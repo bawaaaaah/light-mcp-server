@@ -249,6 +249,8 @@ export async function wsTicket(): Promise<string> {
   return (await json<{ ticket: string }>(await fetch("/api/auth/ws-ticket", { method: "POST", headers: { authorization: `Bearer ${token}` } }))).ticket;
 }
 
+export type VenueCorrectionCommand = <T = unknown>(name: string, args: object) => Promise<T>;
+
 export async function cmd<T = unknown>(name: string, args: unknown = {}): Promise<T> {
   const r = await json<{ ok: boolean; result: T }>(
     await fetch(`/api/plugins/light/commands/${name}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(args) }),

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
-import { cmd } from "../api";
+import { cmd, type VenueCorrectionCommand } from "../api";
 import { useT } from "../i18n-context";
 import { ScopeRadio, type SegmentedRadioHandle } from "./SegmentedRadio";
 
@@ -74,7 +74,7 @@ const NEUTRAL_START = "#808080";
  * wheel's colour → slot correspondence (venue.wheel.get / put / clear, docs/specs/venue-fixtures-stage.md,
  * « Roue de couleurs »), for the whole model or this fixture only. Every change is saved at once.
  */
-export function WheelEntry({ fixtureId, onSaved }: { fixtureId: string; onSaved: () => void }): ReactElement | null {
+export function WheelEntry({ fixtureId, onSaved, command = cmd }: { fixtureId: string; onSaved: () => void; command?: VenueCorrectionCommand }): ReactElement | null {
   const t = useT();
   const [info, setInfo] = useState<WheelInfo | null>(null);
   const [open, setOpen] = useState(false);
@@ -90,14 +90,14 @@ export function WheelEntry({ fixtureId, onSaved }: { fixtureId: string; onSaved:
   const scopeRadio = useRef<SegmentedRadioHandle>(null);
   const load = useCallback(
     (first = false) =>
-      cmd<WheelInfo | null>("venue.wheel.get", { id: fixtureId }).then(
+      command<WheelInfo | null>("venue.wheel.get", { id: fixtureId }).then(
         (w) => {
           setInfo(w); // null: no wheel chosen by colour here, no entry
           if (w && first) setScope(w.applies === "fixture" ? "fixture" : "model");
         },
         () => setInfo(null),
       ),
-    [fixtureId],
+    [fixtureId, command],
   );
   useEffect(() => {
     void load(true);
@@ -121,7 +121,7 @@ export function WheelEntry({ fixtureId, onSaved }: { fixtureId: string; onSaved:
     latest.current = { scope: at, settings: wheel };
     inflight.current += 1;
     chain.current = chain.current
-      .then(() => cmd("venue.wheel.put", { id: fixtureId, scope: at, wheel }).then(saved))
+      .then(() => command("venue.wheel.put", { id: fixtureId, scope: at, wheel }).then(saved))
       .catch((e: Error) => {
         sentTurn.current = null;
         latest.current = null;
@@ -139,7 +139,7 @@ export function WheelEntry({ fixtureId, onSaved }: { fixtureId: string; onSaved:
     if (!confirmed) return;
     setError("");
     latest.current = null;
-    chain.current = chain.current.then(() => cmd("venue.wheel.clear", { id: fixtureId, scope }).then(saved)).catch((e: Error) => setError(e.message));
+    chain.current = chain.current.then(() => command("venue.wheel.clear", { id: fixtureId, scope }).then(saved)).catch((e: Error) => setError(e.message));
   };
   const slotOf = (s: Slot): SlotSettings => current.slots?.[String(s.min)] ?? {};
   const setSlot = (s: Slot, patch: SlotSettings | ((own: SlotSettings) => SlotSettings)) =>

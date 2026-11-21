@@ -1,0 +1,71 @@
+import { createHash } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
+import { z } from "zod";
+import { say } from "../../../core/lang.js";
+import { MAX_DEFINITION_BYTES } from "../data/archive-fixtures.js";
+import { stableStringify } from "../data/store.js";
+import { withDefinitionLocks } from "../venue/definition-lock.js";
+import type { FixtureDefinition } from "../venue/qxf-import.js";
+import type { PatchedFixture, Venue } from "../venue/venue.js";
+import { CommandError } from "./registry.js";
+
+export const correctionTargetSchema = z.object({ fixture: z.string().min(1), version: z.string().length(64), settingsVersion: z.string().length(64).optional() });
+export type CorrectionTarget = z.infer<typeof correctionTargetSchema>;
+
+export interface DefinitionCorrectionTargets {
+  version: string;
+  fixtures: Pick<PatchedFixture, "id" | "name" | "mode" | "universe" | "address">[];
+}
+
+export function definitionCorrectionTargets(venue: Venue, file: { path: string; def: FixtureDefinition }, bytes: Buffer): DefinitionCorrectionTargets {
+  // Use the patch resolver itself, including mode aliases, name precedence and legacy encodings.
+  const fixtures = venue.fixtures.list().flatMap((fixture) => {
+    const { def, mode } = venue.definitionModeFor(fixture);
+    if (def !== file.def || !mode) return [];
+    return [{ id: fixture.id, name: fixture.name, manufacturer: fixture.manufacturer, model: fixture.model,
+      patchMode: fixture.mode, mode: mode.name, modelKey: venue.modelKeyOf(fixture),
+      universe: fixture.universe, address: fixture.address }];
+  }).sort((a, b) => a.id.localeCompare(b.id));
+  const version = createHash("sha256").update(bytes).update(JSON.stringify([venue.store.root, file.path, fixtures])).digest("hex");
+  return { version, fixtures: fixtures.map(({ id, name, mode, universe, address }) => ({ id, name, mode, universe, address })) };
+}
+
+export interface GuardedCorrectionResult<T> { value: T; settingsVersion: string }
+
+type Part = "wheel" | "heads" | "tracks";
+function settingsVersion(venue: Venue, id: string, part: Part): string {
+  const fixture = venue.fixtures.get(id)!;
+  const key = venue.modelKeyOf(fixture);
+  const model = key ? venue.models.get(key)?.overrides[part] : undefined;
+  // The tracks panel can also flip the individual enable switches of all siblings together.
+  const switches = part === "tracks" && key ? venue.fixtures.list().filter((item) => venue.modelKeyOf(item) === key)
+    .map((item) => [item.id, item.overrides?.tracks?.enabled === true] as const).sort(([a], [b]) => a.localeCompare(b)) : undefined;
+  return createHash("sha256").update(stableStringify([part, model, fixture.overrides?.[part], switches])).digest("hex");
+}
+
+const staleTarget = () => new CommandError("failed", say(
+  "L’appareil, son mode ou sa définition a changé. Actualisez la liste et sélectionnez l’appareil à nouveau.",
+  "The fixture, its mode or its definition changed. Refresh the list and select the fixture again.",
+), { staleCorrection: true });
+
+/** A correction opened from a definition must still address its exact file and patch, including a bulk tracks write. */
+export function withCorrectionTarget<T>(venue: Venue, target: CorrectionTarget | undefined, ids: readonly string[], part: Part, readOnly: boolean, run: () => T): T | GuardedCorrectionResult<T> {
+  if (!target) return run();
+  return withDefinitionLocks(venue.libraryDirs, readOnly, () => {
+    venue.refreshDefinitions();
+    const fixture = venue.fixtures.get(target.fixture);
+    const file = fixture && venue.definitionFileFor(fixture.manufacturer, fixture.model);
+    if (!file || !ids.includes(target.fixture) || statSync(file.path).size > MAX_DEFINITION_BYTES) throw staleTarget();
+    const snapshot = definitionCorrectionTargets(venue, file, readFileSync(file.path));
+    const eligible = new Set(snapshot.fixtures.map((item) => item.id));
+    if (target.version !== snapshot.version || !ids.every((id) => eligible.has(id))) throw staleTarget();
+    const before = settingsVersion(venue, target.fixture, part);
+    // An automatic read between two queued edits must not adopt an unseen concurrent write.
+    if ((!readOnly || target.settingsVersion !== undefined) && target.settingsVersion !== before) throw new CommandError("failed", say(
+      "Ces réglages ont changé. Sélectionnez l’appareil à nouveau pour relire ses corrections.",
+      "These settings changed. Select the fixture again to reload its corrections.",
+    ), { staleCorrection: true });
+    const value = run();
+    return { value, settingsVersion: readOnly ? before : settingsVersion(venue, target.fixture, part) };
+  });
+}

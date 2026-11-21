@@ -405,3 +405,51 @@ test("keeps legacy layout for a note edit and reopens a concurrently changed sou
   await reload.click();
   await expect(notes).toHaveValue("Note écrite ailleurs");
 });
+
+test("saves venue corrections independently of the draft and requires a fresh fixture selection after a patch change", async ({ page, request }) => {
+  const fixture = { id: fixedId, name: "Sélection correction", manufacturer: "Test", model: "Spot 7", mode: "Standard", universe: 2, address: 150 };
+  await command(request, "venue.fixture.put", { fixture });
+  const source = { kind: "library", id: "shared/spot.qxf", action: "copy" };
+  const before = await command<{ version: string }>(request, "library.edit.open", { source });
+  await openLibrary(page);
+  await page.getByRole("button", { name: "Nouvelle définition", exact: true }).click();
+  const editor = editorOf(page);
+  const tab = editor.getByRole("tab", { name: "Corrections du lieu" });
+  await tab.click();
+  await expect(editor.getByRole("tabpanel")).toContainText("Enregistrez la définition");
+  await expect(editor.getByRole("combobox")).toHaveCount(0);
+  await editor.getByRole("button", { name: "Fermer" }).click();
+
+  await page.getByRole("button", { name: "Partir d’un modèle" }).click();
+  const choice = page.getByRole("dialog", { name: "Choisir une définition de départ" });
+  await choice.getByRole("searchbox").fill("Spot 7");
+  await choice.getByRole("button", { name: /Test Spot 7/ }).click();
+  await choice.getByRole("button", { name: "Faire une copie" }).click();
+  const notes = editor.getByRole("textbox", { name: "Notes" });
+  await notes.fill("Brouillon local");
+  await editor.getByRole("tab", { name: "Physique" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(tab).toBeFocused();
+  await expect(editor.getByRole("tabpanel")).toContainText("fichier source de cette copie");
+  await expect(editor.getByRole("tabpanel")).toContainText("modifications du brouillon restent en attente");
+  const select = editor.getByRole("combobox", { name: "Appareil du lieu" });
+  const tracks = editor.getByRole("button", { name: /Transitions…/ });
+  await expect(select).toHaveValue("");
+  await expect(tracks).toHaveCount(0);
+  await select.selectOption(fixedId);
+  await tracks.click();
+  const enable = editor.getByRole("button", { name: "Pistes activées sur cet appareil" });
+  await expect(enable).toHaveAttribute("aria-pressed", "false");
+  await enable.click();
+  await expect(enable).toHaveAttribute("aria-pressed", "true");
+  await expect(editor.getByRole("status").filter({ hasText: "Correction enregistrée" })).toBeVisible();
+  expect((await command<{ enabled: boolean }>(request, "venue.tracks.get", { fixture: fixedId })).enabled).toBe(true);
+  expect((await command<{ version: string }>(request, "library.edit.open", { source })).version).toBe(before.version);
+
+  await command(request, "venue.fixture.put", { fixture: { ...fixture, address: 175 } });
+  await expect(select).toHaveValue("");
+  await expect(tracks).toHaveCount(0);
+  await expect(editor.getByRole("status")).toContainText("Le patch a changé");
+  await editor.getByRole("tab", { name: "Identité" }).click();
+  await expect(notes).toHaveValue("Brouillon local");
+});

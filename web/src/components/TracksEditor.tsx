@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
-import { cmd } from "../api";
+import { cmd, type VenueCorrectionCommand } from "../api";
 import { useT } from "../i18n-context";
 import { ScopeRadio, type SegmentedRadioHandle } from "./SegmentedRadio";
 
@@ -29,7 +29,7 @@ const GROUPS: { key: "light" | "colour" | "position" | "other"; kinds: Kind[] }[
  * fixture only. Nothing is ticked at first; the shortcuts tick (or untick) a whole kind. Pan and tilt are saved for the motion
  * layer, which does not exist yet: the editor says so. The colour wheel has no box: it follows its own setting.
  */
-export function TracksEntry({ fixtureId, mode, onSaved }: { fixtureId: string; /** Its DMX mode (T6): the channels listed are read again when it changes. */ mode?: string | undefined; onSaved: () => void }): ReactElement | null {
+export function TracksEntry({ fixtureId, mode, onSaved, command = cmd }: { fixtureId: string; /** Its DMX mode (T6): the channels listed are read again when it changes. */ mode?: string | undefined; onSaved: () => void; command?: VenueCorrectionCommand }): ReactElement | null {
   const t = useT();
   const [info, setInfo] = useState<TracksInfo | null>(null);
   const [open, setOpen] = useState(false);
@@ -47,7 +47,7 @@ export function TracksEntry({ fixtureId, mode, onSaved }: { fixtureId: string; /
   const [pending, setPending] = useState<{ own?: boolean; model?: boolean }>({});
   const load = useCallback(
     (first = false) =>
-      cmd<TracksInfo>("venue.tracks.get", { fixture: fixtureId }).then(
+      command<TracksInfo>("venue.tracks.get", { fixture: fixtureId }).then(
         (x) => {
           setInfo(x);
           if (first) setScope(x.applies === "fixture" ? "fixture" : "model");
@@ -56,7 +56,7 @@ export function TracksEntry({ fixtureId, mode, onSaved }: { fixtureId: string; /
       ),
     // the mode is not sent: a new one (venue.fixture.mode) lists other channels, read again
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `mode` only says when to read again
-    [fixtureId, mode],
+    [fixtureId, mode, command],
   );
   useEffect(() => {
     void load(true);
@@ -76,7 +76,7 @@ export function TracksEntry({ fixtureId, mode, onSaved }: { fixtureId: string; /
     setError("");
     inflight.current += 1;
     chain.current = chain.current
-      .then(() => cmd(name, args))
+      .then(() => command(name, args))
       .then(() => load().then(onSaved))
       .catch((e: Error) => setError(e.message))
       .finally(() => {

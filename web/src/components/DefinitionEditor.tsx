@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import type { DefinitionMigrationReport, QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands";
 import type { Carried } from "../../../src/plugins/light/venue/mode-change";
 import type { QxfDraft } from "../../../src/plugins/light/venue/qxf-draft";
@@ -11,6 +11,7 @@ import { useT } from "../i18n-context";
 import { ChannelFields, DraftText, ModeFields, PhysicalFields } from "./DefinitionEditorFields";
 import { GoboArtworkPreview, type GoboImages, type UploadGobo } from "./GoboArtwork";
 import { DefinitionMigrationPreview, hasMigrationReport, sameMigrationOptions, type MigrationOptions } from "./DefinitionMigrationPreview";
+import { DefinitionVenueCorrections } from "./DefinitionVenueCorrections";
 import { Modal } from "./Modal";
 import { fixtureTypes } from "../qxf-editor-options";
 import "./DefinitionEditor.css";
@@ -45,7 +46,7 @@ type Change = ({ kind: "save"; args: { source: QxfEditSource; version: string; d
 
 type Review = { change: Change; plan: DefinitionPlan };
 const commandOf = (change: Change) => change.kind === "save" ? "library.edit" : "library.edit.restore";
-const sections = ["identity", "channels", "modes", "physical", "history"] as const;
+const sections = ["identity", "channels", "modes", "physical", "corrections", "history"] as const;
 type Section = (typeof sections)[number];
 
 export function DefinitionEditor({ initialSource, onClose, onSaved }: {
@@ -107,6 +108,10 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
     return () => { disposed = true; };
   }, [source, attempt]);
 
+  const correctionSourceChanged = useCallback(() => {
+    setStale("source");
+    setError(t.staleSource);
+  }, [t.staleSource]);
   const reloadDraft = () => {
     if (dirty && !window.confirm(t.reloadConfirm)) return;
     setError("");
@@ -306,6 +311,9 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
                 <PhysicalFields fields={draft.physical} onChange={(physical) => changeDraft({ ...draft, physical })} />
               </>
             )}
+            {tab === "corrections" && (source.kind === "library" && opened
+              ? !sourceUnverified && <DefinitionVenueCorrections key={opened.version} source={source} version={opened.version} dirty={dirty} onStaleSource={correctionSourceChanged} />
+              : <><h3>{t.corrections}</h3><p>{t.correctionDraft}</p></>)}
             {tab === "history" && (
               <>
                 <h3>{t.versionHistory}</h3>
@@ -324,7 +332,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
         {stale === "unknown" && <button type="button" disabled={busy} onClick={() => void run(verifyVersion)}>{t.verifyVersion}</button>}
         {((!draft && error) || stale === "source") && <button type="button" onClick={reloadDraft}>{t.refreshDraft}</button>}
       </div>
-      <footer className="qxf-editor-footer">
+      {(review || tab !== "corrections") && <footer className="qxf-editor-footer">
         {!review && draft && ready && !ready.complete && <p className="hint">{t.required}</p>}
         {!review && ready && invalid && (
           <ul className="warn qxf-validation" aria-live="polite">
@@ -382,7 +390,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
             </>
           )}
         </div>
-      </footer>
+      </footer>}
     </Modal>
   );
 }

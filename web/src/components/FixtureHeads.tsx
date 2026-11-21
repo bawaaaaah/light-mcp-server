@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
-import { cmd } from "../api";
+import { cmd, type VenueCorrectionCommand } from "../api";
 import { useT } from "../i18n-context";
 import { ScopeRadio, type SettingScope as Scope } from "./SegmentedRadio";
 
@@ -27,7 +27,7 @@ interface Heads {
  * its model or this fixture only (venue.fixture.heads.set / .clear). « This model » shows and edits the model's
  * correction, « this fixture only » what this fixture gets. Folded until asked for.
  */
-export function FixtureHeads({ fixture, onSaved }: { fixture: string; onSaved: () => void }): ReactElement {
+export function FixtureHeads({ fixture, onSaved, command = cmd }: { fixture: string; onSaved: () => void; command?: VenueCorrectionCommand }): ReactElement {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [heads, setHeads] = useState<Heads | null>(null);
@@ -42,7 +42,7 @@ export function FixtureHeads({ fixture, onSaved }: { fixture: string; onSaved: (
     let wanted = true;
     const current = () => wanted && id === latest.current;
     setError("");
-    void cmd<Heads>("venue.fixture.heads", { fixture }).then(
+    void command<Heads>("venue.fixture.heads", { fixture }).then(
       (h) => {
         if (!current()) return;
         setHeads(h);
@@ -54,11 +54,11 @@ export function FixtureHeads({ fixture, onSaved }: { fixture: string; onSaved: (
       },
     );
     return () => void (wanted = false);
-  }, [open, fixture]);
+  }, [open, fixture, command]);
   const save = (name: string, args: Record<string, unknown>) => {
     const id = ++latest.current;
     setError("");
-    void cmd<Heads>(name, { fixture, scope, ...args }).then(
+    void command<Heads>(name, { fixture, scope, ...args }).then(
       (h) => {
         onSaved();
         if (id === latest.current) setHeads(h);

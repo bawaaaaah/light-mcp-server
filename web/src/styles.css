@@ -3078,25 +3078,25 @@ button.link-like {
   font-size: 0.8rem;
 }
 /* A switch row of the fixture menu: label left, a ghost toggle right (the app's switches) */
-.widget-menu .invert-row {
+:is(.widget-menu, .qxf-corrections) .invert-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.5em;
 }
-.widget-menu .invert-row > button {
+:is(.widget-menu, .qxf-corrections) .invert-row > button {
   min-width: 2.2em;
 }
 /* Colour wheel editor (WheelEditor.tsx): one row per slot, its colour, its name, what it answers to */
-.widget-menu .wheel-editor {
+:is(.widget-menu, .qxf-corrections) .wheel-editor {
   display: grid;
   gap: 0.4em;
 }
-.widget-menu .wheel-slots {
+:is(.widget-menu, .qxf-corrections) .wheel-slots {
   display: grid;
   gap: 0.25em;
 }
-.widget-menu .wheel-slots ul {
+:is(.widget-menu, .qxf-corrections) .wheel-slots ul {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -3104,71 +3104,71 @@ button.link-like {
   gap: 0.25em;
 }
 /* one row per slot under a header naming the columns: the slot, its real colour, what it also answers to, left out */
-.widget-menu .wheel-head,
-.widget-menu .wheel-slots li {
+:is(.widget-menu, .qxf-corrections) .wheel-head,
+:is(.widget-menu, .qxf-corrections) .wheel-slots li {
   display: grid;
   grid-template-columns: minmax(5.5em, 1fr) minmax(3.6em, auto) minmax(3.2em, auto) auto;
   align-items: center;
   gap: 0.4em;
 }
-.widget-menu .wheel-head {
+:is(.widget-menu, .qxf-corrections) .wheel-head {
   color: var(--muted);
   font-size: 0.75rem;
 }
-.widget-menu .wheel-head span:last-child {
+:is(.widget-menu, .qxf-corrections) .wheel-head span:last-child {
   text-align: right;
 }
-.widget-menu .wheel-real {
+:is(.widget-menu, .qxf-corrections) .wheel-real {
   display: inline-flex;
   align-items: center;
   gap: 0.25em;
   flex-wrap: wrap;
 }
-.widget-menu .wheel-real input[type="color"] {
+:is(.widget-menu, .qxf-corrections) .wheel-real input[type="color"] {
   width: 2em;
   height: 1.8em;
   padding: 0;
   border: none;
   background: none;
 }
-.widget-menu .wheel-colorless {
+:is(.widget-menu, .qxf-corrections) .wheel-colorless {
   grid-column: 1 / -1;
 }
-.widget-menu .wheel-modified {
+:is(.widget-menu, .qxf-corrections) .wheel-modified {
   color: var(--warn);
 }
-.widget-menu .wheel-slot-swatch.none {
+:is(.widget-menu, .qxf-corrections) .wheel-slot-swatch.none {
   background: repeating-linear-gradient(135deg, transparent 0 3px, var(--line) 3px 5px);
 }
-.widget-menu .wheel-confirm {
+:is(.widget-menu, .qxf-corrections) .wheel-confirm {
   align-items: center;
   flex-wrap: wrap;
   gap: 0.4em;
 }
 /* fingers: every control of the editor is a 44 px target */
 @media (pointer: coarse) {
-  .widget-menu .wheel-editor button,
-  .widget-menu .wheel-editor select,
-  .widget-menu .wheel-editor input,
-  .widget-menu .wheel-add {
+  :is(.widget-menu, .qxf-corrections) .wheel-editor button,
+  :is(.widget-menu, .qxf-corrections) .wheel-editor select,
+  :is(.widget-menu, .qxf-corrections) .wheel-editor input,
+  :is(.widget-menu, .qxf-corrections) .wheel-add {
     min-width: 44px;
     min-height: 44px;
   }
 }
 /* Fadeable tracks (TracksEditor.tsx): one box per channel, grouped by kind */
-.widget-menu .tracks-editor {
+:is(.widget-menu, .qxf-corrections) .tracks-editor {
   display: grid;
   gap: 0.4em;
 }
-.widget-menu .tracks-groups {
+:is(.widget-menu, .qxf-corrections) .tracks-groups {
   display: grid;
   gap: 0.4em;
 }
 /* off, the boxes still work (the list is kept for later): told by a dashed frame and the hint above, never dimmed like a disabled control */
-.widget-menu .tracks-groups.off fieldset {
+:is(.widget-menu, .qxf-corrections) .tracks-groups.off fieldset {
   border-style: dashed;
 }
-.widget-menu .tracks-groups fieldset {
+:is(.widget-menu, .qxf-corrections) .tracks-groups fieldset {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -3177,33 +3177,33 @@ button.link-like {
   border: 1px solid var(--line);
   border-radius: 6px;
 }
-.widget-menu .tracks-groups fieldset > .hint {
+:is(.widget-menu, .qxf-corrections) .tracks-groups fieldset > .hint {
   flex-basis: 100%;
 }
-.widget-menu .tracks-channel {
+:is(.widget-menu, .qxf-corrections) .tracks-channel {
   display: inline-flex;
   align-items: center;
   gap: 0.3em;
 }
-.widget-menu .tracks-channel input {
+:is(.widget-menu, .qxf-corrections) .tracks-channel input {
   width: 16px;
   height: 16px;
 }
 @media (pointer: coarse) {
-  .widget-menu .tracks-editor button,
-  .widget-menu .tracks-channel {
+  :is(.widget-menu, .qxf-corrections) .tracks-editor button,
+  :is(.widget-menu, .qxf-corrections) .tracks-channel {
     min-height: 44px;
   }
-  .widget-menu .tracks-channel input {
+  :is(.widget-menu, .qxf-corrections) .tracks-channel input {
     width: 22px;
     height: 22px;
   }
 }
-.widget-menu .wheel-slots li.off .wheel-slot-name {
+:is(.widget-menu, .qxf-corrections) .wheel-slots li.off .wheel-slot-name {
   text-decoration: line-through;
   opacity: 0.6;
 }
-.widget-menu .wheel-slot-swatch {
+:is(.widget-menu, .qxf-corrections) .wheel-slot-swatch {
   display: inline-block;
   width: 1.4em;
   height: 1.4em;
@@ -3212,12 +3212,12 @@ button.link-like {
   border: 2px solid var(--line);
   vertical-align: middle;
 }
-.widget-menu .wheel-slot-name {
+:is(.widget-menu, .qxf-corrections) .wheel-slot-name {
   min-width: 0;
   color: var(--text);
   font-size: 1rem;
 }
-.widget-menu .wheel-add {
+:is(.widget-menu, .qxf-corrections) .wheel-add {
   display: inline-flex;
   align-items: center;
   gap: 0.1em;

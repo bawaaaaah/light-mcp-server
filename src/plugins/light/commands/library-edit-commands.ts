@@ -18,7 +18,7 @@ import { dmxSpan, UNIVERSE_SLOTS } from "../venue/patch-check.js";
 import { modelKeyOrUndefined } from "../venue/overrides.js";
 import { emptyQxfDraft, prepareQxfDraft, qxfDraftSchema, readQxfDraft, type QxfDraft } from "../venue/qxf-edit.js";
 import { qxfFileName } from "../venue/qxf-export.js";
-import { artworkBindingsChanged, parseQxf, qxfArtworkBindings } from "../venue/qxf-import.js";
+import { artworkBindingsChanged, parseQxf, qxfArtworkBindings, type FixtureDefinition } from "../venue/qxf-import.js";
 import type { GoboImageStore } from "../venue/gobo-image-store.js";
 import { managedGoboKey, type GoboReference } from "../venue/gobo-reference.js";
 import { draftValues } from "../venue/qxf-roundtrip.js";
@@ -27,6 +27,7 @@ import { withDefinitionLocks } from "../venue/definition-lock.js";
 import { checkMigrationVenue, readMigrationShow } from "./library-edit-inventory.js";
 import { definitionReferenceChanges, type DefinitionReferenceChanges, type DefinitionShow } from "./library-edit-migration.js";
 import { publishDefinitionMigration } from "./library-edit-publication.js";
+import { definitionCorrectionTargets } from "./definition-corrections.js";
 import { fixtureEditImpact, type FixtureEditImpact } from "./library-edit-impact.js";
 import { ANSWERING_ORIGINS, CommandError, type CommandContext, type CommandRegistry } from "./registry.js";
 
@@ -35,14 +36,15 @@ function checkSize(bytes: number): void {
   if (bytes > MAX_DEFINITION_BYTES) throw new CommandError("invalid", sizeMessage(), { maxBytes: MAX_DEFINITION_BYTES });
 }
 const base64 = z.string().min(1).max(4 * Math.ceil(MAX_DEFINITION_BYTES / 3), { error: sizeMessage }).pipe(z.base64());
+const librarySourceSchema = z.object({ kind: z.literal("library"), id: z.string().min(1), action: z.enum(["copy", "edit"]) });
 export const qxfSourceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("empty") }),
   z.object({ kind: z.literal("import"), base64 }),
-  z.object({ kind: z.literal("library"), id: z.string().min(1), action: z.enum(["copy", "edit"]) }),
+  librarySourceSchema,
 ]);
 export type QxfEditSource = z.infer<typeof qxfSourceSchema>;
 type DefinitionText = ReturnType<typeof readDefinitionText>;
-type SourceFile = { path: string; file: string; folder: "venue" | "shared" };
+type SourceFile = { def: FixtureDefinition; path: string; file: string; folder: "venue" | "shared" };
 const digest = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 const stale = () => new CommandError("failed", say("La source ou le plan a changé. Rouvrez la définition et vérifiez le plan.", "The source or plan changed. Reopen the definition and review the plan."), { stale: true });
 const confirmation = {
@@ -122,7 +124,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       read = decodeDefinition(Buffer.from(source.base64, "base64"));
     }
     const version = openedVersion(source, read);
-    return { read, file: source.kind === "library" && source.action === "edit" ? file : undefined, version };
+    return { read, sourceFile: file, file: source.kind === "library" && source.action === "edit" ? file : undefined, version };
   }
 
   function checkPatchOnDisk(): void {
@@ -312,6 +314,16 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       const { file, read, version } = open(source);
       const draft = read ? readQxfDraft(read.text) : emptyQxfDraft();
       return { draft, images: imagesInDraft(draft, ctx), version, versions: file ? venue.store.history(historyFile(file.file)) : [] };
+    },
+  });
+  reg.register({
+    name: "library.edit.fixtures", title: "Appareils du lieu utilisant cette définition", titleEn: "Venue fixtures using this definition",
+    description: "List patched fixtures resolving this exact saved library file and their effective modes. Pass the returned version and selected fixture as correctionTarget to the venue wheel, heads and tracks commands.",
+    right: "dashboards:view", readOnly: true, profiles: ["setup"], schema: z.object({ source: librarySourceSchema, version: z.string() }),
+    run: ({ source, version }) => {
+      const opened = open(source);
+      if (!opened.sourceFile || !opened.read || opened.version !== version) throw stale();
+      return { file: opened.sourceFile.file, ...definitionCorrectionTargets(venue, opened.sourceFile, opened.read.bytes) };
     },
   });
   reg.register({

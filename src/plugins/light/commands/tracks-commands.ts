@@ -4,6 +4,7 @@
  * `tracks` part of the overrides, venue/overrides.ts); it applies only where the fixture enables its tracks.
  */
 import { z } from "zod";
+import { correctionTargetSchema, withCorrectionTarget } from "./definition-corrections.js";
 import type { CommandRegistry } from "./registry.js";
 import type { ShowRuntime } from "../show/runtime.js";
 import type { ResolvedFixture } from "../venue/venue.js";
@@ -69,8 +70,8 @@ export function registerTracksCommands(reg: CommandRegistry, show: ShowRuntime):
     right: "dashboards:view",
     readOnly: true,
     profiles: ["setup"],
-    schema: z.object({ fixture: z.string() }),
-    run: ({ fixture }) => view(fixture),
+    schema: z.object({ correctionTarget: correctionTargetSchema.optional(), fixture: z.string() }),
+    run: ({ fixture, correctionTarget }) => withCorrectionTarget(venue, correctionTarget, [fixture], "tracks", true, () => view(fixture)),
   });
   reg.register({
     name: "venue.tracks.put",
@@ -82,8 +83,8 @@ export function registerTracksCommands(reg: CommandRegistry, show: ShowRuntime):
       "Sets fadeable tracks. scope fixture (default): on each fixture given, enabled switches its tracks on or off, and fade (channel names, as venue.tracks.get gives them) replaces its own list (null: back to its model's). scope model: fade sets the list of the model of the fixtures given (all of one model), which every fixture of that model without a list of its own follows; enabled is refused there (a fixture enables its own tracks). Nothing ticked means every channel jumps. Returns the first fixture's tracks.",
     right: "show:write",
     profiles: ["setup"],
-    schema: z.object({ fixtures: z.array(z.string()).min(1), scope: Scope.default("fixture"), enabled: z.boolean().optional(), fade: z.array(z.string().min(1)).max(128).nullable().optional() }),
-    run: ({ fixtures, scope, enabled, fade }) => {
+    schema: z.object({ correctionTarget: correctionTargetSchema.optional(), fixtures: z.array(z.string()).min(1), scope: Scope.default("fixture"), enabled: z.boolean().optional(), fade: z.array(z.string().min(1)).max(128).nullable().optional() }),
+    run: ({ fixtures, scope, enabled, fade, correctionTarget }) => withCorrectionTarget(venue, correctionTarget, fixtures, "tracks", false, () => {
       const all = fixtures.map(resolved);
       if (fade) for (const r of all) checkNames(r, fade);
       if (scope === "model") {
@@ -107,7 +108,7 @@ export function registerTracksCommands(reg: CommandRegistry, show: ShowRuntime):
         }
       }
       return { updated: fixtures, ...view(fixtures[0]!) };
-    },
+    }),
   });
   reg.register({
     name: "venue.tracks.clear",
@@ -119,12 +120,12 @@ export function registerTracksCommands(reg: CommandRegistry, show: ShowRuntime):
       "Removes a list of fadeable tracks. scope fixture (default): the fixture's own list goes (it follows its model's again; its tracks stay enabled or not). scope model: the model's list goes (its fixtures without a list of their own have nothing ticked: every channel jumps).",
     right: "show:write",
     profiles: ["setup"],
-    schema: z.object({ fixture: z.string(), scope: Scope.default("fixture") }),
-    run: ({ fixture, scope }) => {
+    schema: z.object({ correctionTarget: correctionTargetSchema.optional(), fixture: z.string(), scope: Scope.default("fixture") }),
+    run: ({ fixture, scope, correctionTarget }) => withCorrectionTarget(venue, correctionTarget, [fixture], "tracks", false, () => {
       const r = resolved(fixture);
       if (scope === "model") venue.putOverridePart(fixture, "model", "tracks", undefined);
       else venue.putOverridePart(fixture, "fixture", "tracks", r.patch.overrides?.tracks?.enabled ? { enabled: true } : undefined);
       return view(fixture);
-    },
+    }),
   });
 }

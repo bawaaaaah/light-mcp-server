@@ -15,6 +15,7 @@ import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
 import { modelKey } from "../../../src/plugins/light/venue/overrides.js";
 import type { FixtureCarried } from "../../../src/plugins/light/venue/mode-change.js";
 import type { QxfDraft } from "../../../src/plugins/light/venue/qxf-edit.js";
+import type { DefinitionCorrectionTargets, GuardedCorrectionResult } from "../../../src/plugins/light/commands/definition-corrections.js";
 import type { QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands.js";
 
 const readFixture = (name: string) => readFileSync(new URL(`../../fixtures/${name}`, import.meta.url));
@@ -319,6 +320,92 @@ describe("private definition editor commands", () => {
     }
     await save(source, draft);
     expect(JSON.stringify(events)).not.to.include("private draft payload");
+  });
+
+  it("lists only fixtures resolving the exact saved file and mode, including an alias, and keeps overrides outside QXF history", async () => {
+    const shared = path.join(root, "fixtures");
+    mkdirSync(shared, { recursive: true });
+    mkdirSync(own, { recursive: true });
+    const bytes = readFixture("wheel-spot.qxf");
+    writeFileSync(path.join(shared, "wheel.qxf"), bytes);
+    writeFileSync(path.join(own, "wheel.qxf"), bytes);
+    const source = privateFile("venue/wheel.qxf");
+    const shadow = { kind: "library", id: "shared/wheel.qxf", action: "copy" } as const;
+    const targets = async (from: QxfEditSource) => run<DefinitionCorrectionTargets>("library.edit.fixtures", { source: from, version: (await open(from)).version });
+    plugin.venue.aliases.put({ id: modelKey("Test", "Former"), from: { manufacturer: "Test", model: "Former" }, to: { manufacturer: "Test", model: "Wheel Spot" }, modes: { Old: "Standard" } });
+    for (const [id, model, mode, address] of [["direct", "Wheel Spot", "Standard", 1], ["alias", "Former", "Old", 11], ["unknown", "Wheel Spot", "Missing", 21]] as const) {
+      plugin.venue.fixtures.put({ id, name: id, manufacturer: "Test", model, mode, universe: 1, address });
+    }
+    expect((await targets(shadow)).fixtures).to.be.empty;
+    const withoutPatchAccess = { origin: "ui" as const, can: (right: string) => right === "show:write" };
+    expect((await failure(plugin.commands.invoke("library.edit.fixtures", { source, version: (await open(source)).version }, withoutPatchAccess))).code).to.equal("forbidden");
+    const snapshot = await targets(source);
+    expect(snapshot.fixtures.map(({ id, mode }) => [id, mode])).to.deep.equal([["alias", "Standard"], ["direct", "Standard"]]);
+    const selection = { fixture: "alias", version: snapshot.version };
+    const get = () => run<GuardedCorrectionResult<{ changeMs: number }>>("venue.wheel.get", { id: "alias", correctionTarget: selection });
+    const { settingsVersion } = await get();
+    await run("venue.wheel.put", { id: "alias", scope: "model", wheel: { changeMs: 405 }, correctionTarget: { ...selection, settingsVersion } });
+    expect((await run<{ changeMs: number }>("venue.wheel.get", { id: "direct" })).changeMs).to.equal(405);
+    const ownWheel = { ...selection, settingsVersion: (await get()).settingsVersion };
+    await run("venue.wheel.put", { id: "alias", scope: "fixture", wheel: { changeMs: 650 }, correctionTarget: ownWheel });
+    expect((await get()).value.changeMs).to.equal(650);
+    expect((await failure(run("venue.wheel.get", { id: "alias", correctionTarget: ownWheel }))).detail).to.deep.equal({ staleCorrection: true });
+    expect((await run<{ changeMs: number }>("venue.wheel.get", { id: "direct" })).changeMs).to.equal(405);
+    expect((await failure(run("venue.wheel.clear", { id: "alias", scope: "fixture", correctionTarget: ownWheel }))).detail).to.deep.equal({ staleCorrection: true });
+    expect((await get()).value.changeMs).to.equal(650);
+    expect(readFileSync(path.join(own, "wheel.qxf"))).to.deep.equal(bytes);
+    expect((await open(source)).versions).to.be.empty;
+    expect((await failure(plugin.commands.invoke("venue.wheel.clear", { id: "alias", scope: "fixture", correctionTarget: ownWheel }, { origin: "ui", can: (r) => r === "dashboards:view" }))).code).to.equal("forbidden");
+    const currentTarget = { ...selection, settingsVersion: (await get()).settingsVersion };
+    rmSync(path.join(own, "wheel.qxf"));
+    expect((await targets(shadow)).fixtures).to.have.length(2);
+    expect((await failure(run("venue.wheel.clear", { id: "alias", scope: "fixture", correctionTarget: currentTarget }))).detail).to.deep.equal({ staleCorrection: true });
+  });
+
+  it("sets and clears the selected fixture’s halo while its model keeps its own correction", async () => {
+    const source = privateFile("venue/wash.qxf");
+    mkdirSync(own, { recursive: true });
+    writeFileSync(path.join(own, "wash.qxf"), readFixture("wash-zones.qxf"));
+    plugin.venue.fixtures.put({ id: "wash", name: "Wash", manufacturer: "Test", model: "Wash Zones", mode: "18 Channel", universe: 1, address: 1 });
+    const targets = await run<DefinitionCorrectionTargets>("library.edit.fixtures", { source, version: (await open(source)).version });
+    const selection = { fixture: "wash", version: targets.version };
+    type View = GuardedCorrectionResult<{ follow: boolean; overrides: { model?: { follow?: boolean }; fixture?: { follow?: boolean } } }>;
+    const get = await run<View>("venue.fixture.heads", { fixture: "wash", correctionTarget: selection });
+    const change = (name: string, scope: "model" | "fixture", previous: View, fields?: { follow: boolean }) =>
+      run<View>(name, { fixture: "wash", scope, ...fields, correctionTarget: { ...selection, settingsVersion: previous.settingsVersion } });
+    const model = await change("venue.fixture.heads.set", "model", get, { follow: false });
+    const fixtureCorrection = await change("venue.fixture.heads.set", "fixture", model, { follow: true });
+    expect(fixtureCorrection.value.overrides).to.deep.equal({ model: { follow: false }, fixture: { follow: true } });
+    const cleared = await change("venue.fixture.heads.clear", "fixture", fixtureCorrection);
+    expect(cleared.value.follow).to.equal(false);
+  });
+
+  it("refuses guarded corrections when the patch, a bulk target or source bytes change before the write", async () => {
+    const created = await save(imported(rgb), await open(imported(rgb)));
+    const source = privateFile(created.id);
+    const { version } = await open(source);
+    const patch = (id: string, address: number) => plugin.venue.fixtures.put({ id, name: id, manufacturer: "Test", model: "Par RGB", mode: "3 Channel", universe: 1, address });
+    patch("a", 1);
+    patch("b", 11);
+    const targets = () => run<DefinitionCorrectionTargets>("library.edit.fixtures", { source, version });
+    const select = async () => {
+      const selection = { fixture: "a", version: (await targets()).version };
+      const { settingsVersion } = await run<GuardedCorrectionResult<unknown>>("venue.tracks.get", { fixture: "a", correctionTarget: selection });
+      return { ...selection, settingsVersion };
+    };
+    const first = await select();
+    const setTracks = (correctionTarget: typeof first, fixtures: string[]) => run("venue.tracks.put", { fixtures, enabled: true, correctionTarget });
+    expect((await failure(setTracks(first, ["a", "not-selected"]))).detail).to.deep.equal({ staleCorrection: true });
+    expect(plugin.venue.fixtures.get("a")?.overrides).to.equal(undefined);
+    patch("b", 23);
+    expect((await failure(setTracks(first, ["a", "b"]))).detail).to.deep.equal({ staleCorrection: true });
+    const second = await select();
+    await setTracks(second, ["a", "b"]);
+    expect(plugin.venue.fixtures.get("b")?.overrides?.tracks?.enabled).to.equal(true);
+    const third = await select();
+    writeFileSync(path.join(own, created.file), Buffer.concat([rgb, Buffer.from("\n")]));
+    expect((await failure(run("venue.tracks.clear", { fixture: "a", correctionTarget: third }))).detail).to.deep.equal({ staleCorrection: true });
+    expect((await failure(targets())).detail).to.deep.equal({ stale: true });
   });
 
   it("copies a shared definition under a free model, refuses in-place writes and detects replaced source bytes", async () => {

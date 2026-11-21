@@ -3,6 +3,7 @@
  * Part of the show commands (show-commands.ts registers them all, with the scope they share: show-command-scope.ts).
  */
 import { z } from "zod";
+import { correctionTargetSchema, withCorrectionTarget } from "./definition-corrections.js";
 import { displayHex } from "../engine/display.js";
 import { accentProblems, headsOf } from "../venue/heads.js";
 import { TravelOverridesSchema, WheelOverridesSchema, type HeadOverrides } from "../venue/overrides.js";
@@ -54,8 +55,8 @@ export function registerFixtureOverrideCommands(common: ShowCommandScope): void 
     right: "dashboards:view",
     readOnly: true,
     profiles: ["setup"],
-    schema: z.object({ fixture: z.string() }),
-    run: ({ fixture }) => headsOfFixture(fixture).view,
+    schema: z.object({ correctionTarget: correctionTargetSchema.optional(), fixture: z.string() }),
+    run: ({ fixture, correctionTarget }) => withCorrectionTarget(venue, correctionTarget, [fixture], "heads", true, () => headsOfFixture(fixture).view),
   });
   reg.register({
     name: "venue.fixture.heads.set",
@@ -67,8 +68,8 @@ export function registerFixtureOverrideCommands(common: ShowCommandScope): void 
       "Corrects a fixture's accent heads (a halo, a ring, a backlight), for its model (default) or this fixture only. accent: the colour channels (names, as venue.fixture.heads gives them) of the accent heads, whole heads only and never every head (an accent needs a full head beside it), checked against every mode of the model (a mode that has none of them keeps the detection by name); [] = no accent (every head is a full one); null = back to the detection by name. follow false: an accent head stays dark unless a look paints it (no colour from the other heads nor from a whole-fixture colour); null = back to the default (true). What is not given stays as set.",
     right: "show:write",
     profiles: ["setup"],
-    schema: z.object({ fixture: z.string(), scope: headsScope, accent: z.array(z.string()).nullable().optional(), follow: z.boolean().nullable().optional() }),
-    run: ({ fixture, scope, accent, follow }) => {
+    schema: z.object({ correctionTarget: correctionTargetSchema.optional(), fixture: z.string(), scope: headsScope, accent: z.array(z.string()).nullable().optional(), follow: z.boolean().nullable().optional() }),
+    run: ({ fixture, scope, accent, follow, correctionTarget }) => withCorrectionTarget(venue, correctionTarget, [fixture], "heads", false, () => {
       const { r, view } = headsOfFixture(fixture);
       if (accent?.length) {
         const { unknown, partial, every } = accentProblems(r.def, accent);
@@ -96,7 +97,7 @@ export function registerFixtureOverrideCommands(common: ShowCommandScope): void 
       const next: HeadOverrides = { ...rest, ...(nextAccent ? { accent: nextAccent } : {}), ...(nextFollow !== undefined ? { follow: nextFollow } : {}) };
       putHeads(fixture, scope, Object.keys(next).length ? next : undefined);
       return headsOfFixture(fixture).view;
-    },
+    }),
   });
   reg.register({
     name: "venue.fixture.heads.clear",
@@ -107,12 +108,12 @@ export function registerFixtureOverrideCommands(common: ShowCommandScope): void 
     description: "Removes the whole heads correction (accent and follow) of a fixture's model (default) or of this fixture only: the halo is found by its channel names again and follows the look (or the model's correction applies again).",
     right: "show:write",
     profiles: ["setup"],
-    schema: z.object({ fixture: z.string(), scope: headsScope }),
-    run: ({ fixture, scope }) => {
+    schema: z.object({ correctionTarget: correctionTargetSchema.optional(), fixture: z.string(), scope: headsScope }),
+    run: ({ fixture, scope, correctionTarget }) => withCorrectionTarget(venue, correctionTarget, [fixture], "heads", false, () => {
       headsOfFixture(fixture); // an unknown fixture is an error
       putHeads(fixture, scope, undefined);
       return headsOfFixture(fixture).view;
-    },
+    }),
   });
   // ---- real travel (T8): a moving head's pan/tilt travel when its definition is wrong, per model, overridable per fixture
   /** A moving head's travel: from the definition, its model's and its own corrections, what applies, and the output's precision. */
@@ -213,8 +214,8 @@ export function registerFixtureOverrideCommands(common: ShowCommandScope): void 
     right: "dashboards:view",
     readOnly: true,
     profiles: ["setup"],
-    schema: idSchema,
-    run: ({ id: fixtureId }) => {
+    schema: idSchema.extend({ correctionTarget: correctionTargetSchema.optional() }),
+    run: ({ id: fixtureId, correctionTarget }) => withCorrectionTarget(venue, correctionTarget, [fixtureId], "wheel", true, () => {
       const found = wheelOrNone(fixtureId);
       if (!found) return null;
       const { f, wheel, slots, key } = found;
@@ -229,7 +230,7 @@ export function registerFixtureOverrideCommands(common: ShowCommandScope): void 
         change: wheel.change,
         changeMs: wheel.changeMs,
       };
-    },
+    }),
   });
   reg.register({
     name: "venue.wheel.put",
@@ -241,8 +242,8 @@ export function registerFixtureOverrideCommands(common: ShowCommandScope): void 
       "Sets the colour → slot correspondence of a lamp fixture's colour wheel, for its whole model (scope model) or for this fixture only (scope fixture, which then replaces the model's settings as a whole). slots, keyed by a slot's first DMX value (\"16\"): color (#rrggbb) its real colour when the definition is wrong or gives none (a range without colour becomes a slot), answers the colours it answers to beside its own (an asked colour nearest one of them lands on it), off never chosen from a painted colour. doubles: split slots may be chosen when a look asks their two colours of the fixture (default true). change: \"mid\" the slot changes at mid-fade in a crossfade (default), \"black\" the dimmer goes through black there, held at 0 for changeMs after the change (the time the wheel takes to turn, default 300 ms: to measure on the fixture). Replaces the wheel settings of that scope.",
     right: "show:write",
     profiles: ["setup"],
-    schema: z.object({ id: z.string(), scope: wheelScope, wheel: WheelOverridesSchema }),
-    run: ({ id: fixtureId, scope, wheel: settings }) => {
+    schema: z.object({ correctionTarget: correctionTargetSchema.optional(), id: z.string(), scope: wheelScope, wheel: WheelOverridesSchema }),
+    run: ({ id: fixtureId, scope, wheel: settings, correctionTarget }) => withCorrectionTarget(venue, correctionTarget, [fixtureId], "wheel", false, () => {
       const { f, slots } = wheelOfFixture(fixtureId);
       const unknown = Object.keys(settings.slots ?? {}).filter((k) => !slots.some((s) => String(s.min) === k));
       if (unknown.length) throw new Error(say(`case inconnue sur cette roue : ${unknown.join(", ")} (une case se nomme par la première valeur de sa plage)`, `no such slot on this wheel: ${unknown.join(", ")} (a slot is named by the first value of its range)`));
@@ -254,7 +255,7 @@ export function registerFixtureOverrideCommands(common: ShowCommandScope): void 
       // a model named without a letter or digit is refused (modelKey): its fixtures are set one by one
       venue.putOverridePart(f.id, scope, "wheel", clean);
       return { scope, wheel: clean };
-    },
+    }),
   });
   reg.register({
     name: "venue.wheel.clear",
@@ -265,13 +266,13 @@ export function registerFixtureOverrideCommands(common: ShowCommandScope): void 
     description: "Removes the colour wheel settings of a fixture's model (scope model) or of this fixture (scope fixture): the model's settings, or the definition, apply again.",
     right: "show:write",
     profiles: ["setup"],
-    schema: z.object({ id: z.string(), scope: wheelScope }),
-    run: ({ id: fixtureId, scope }) => {
+    schema: z.object({ correctionTarget: correctionTargetSchema.optional(), id: z.string(), scope: wheelScope }),
+    run: ({ id: fixtureId, scope, correctionTarget }) => withCorrectionTarget(venue, correctionTarget, [fixtureId], "wheel", false, () => {
       const { f, key } = wheelOfFixture(fixtureId);
       const set = scope === "fixture" ? f.overrides?.wheel : key ? venue.models.get(key)?.overrides.wheel : undefined;
       if (!set) return { cleared: false };
       venue.putOverridePart(f.id, scope, "wheel", undefined);
       return { cleared: true };
-    },
+    }),
   });
 }
