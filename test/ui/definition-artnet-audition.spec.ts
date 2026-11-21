@@ -1,0 +1,214 @@
+import { decode, encode } from "@msgpack/msgpack";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+
+const manufacturer = "Test";
+const model = "Dimmer audition";
+const fixture = "artnet-test-dimmer";
+let sourceId: string;
+
+async function command<T>(request: APIRequestContext, name: string, data: object): Promise<T> {
+  const response = await request.post(`/api/plugins/light/commands/${name}`, { headers: { authorization: "Bearer ui-test-token" }, data });
+  if (!response.ok()) throw new Error(await response.text());
+  return ((await response.json()) as { result: T }).result;
+}
+
+test.beforeAll(async ({ request }) => {
+  const xml = `<FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition">
+    <Manufacturer>${manufacturer}</Manufacturer><Model>${model}</Model><Type>Dimmer</Type>
+    <Channel Name="Dimmer" Preset="IntensityMasterDimmer"/><Mode Name="Simple"><Channel Number="0">Dimmer</Channel></Mode>
+    </FixtureDefinition>`;
+  const source = { kind: "import", base64: Buffer.from(xml).toString("base64") };
+  const opened = await command<{ version: string; draft: object }>(request, "library.edit.open", { source });
+  const args = { source, version: opened.version, draft: opened.draft };
+  const { token } = await command<{ token: string }>(request, "library.edit", { ...args, dryRun: true });
+  sourceId = (await command<{ id: string }>(request, "library.edit", { ...args, token })).id;
+  await command(request, "venue.fixture.put", { fixture: { id: fixture, name: "Gradateur test", manufacturer, model, mode: "Simple", universe: 1, address: 230 } });
+});
+test.afterAll(async ({ request }) => {
+  if (sourceId) {
+    await command(request, "venue.fixture.delete", { id: fixture });
+    await command(request, "library.delete", { id: sourceId, force: true });
+  }
+});
+
+type Verb = "prepare" | "start" | "stop";
+type Reply = { status: number; body: object };
+async function mockPhysical(page: Page, reply: (verb: Verb, body: Record<string, unknown>) => Reply | Promise<Reply>) {
+  const calls: { verb: Verb; body: Record<string, unknown> }[] = [];
+  const endpoint = /\/library\.edit\.audition\.(prepare|start|stop)$/;
+  const intercept = (verb: Verb, body: Record<string, unknown>) => { calls.push({ verb, body }); return reply(verb, body); };
+  await page.route(endpoint, async route => {
+    const verb = endpoint.exec(route.request().url())![1] as Verb;
+    const response = await intercept(verb, route.request().postDataJSON() as Record<string, unknown>);
+    await route.fulfill({ status: response.status, json: response.body });
+  });
+  // Block these same commands on both wire codecs if the app changes transport.
+  await page.routeWebSocket(/\/api\/ws/, ws => {
+    const server = ws.connectToServer();
+    ws.onMessage(async raw => {
+      const msg = (typeof raw === "string" ? JSON.parse(raw) : decode(raw)) as { t: string; id: number; path?: string; body?: Record<string, unknown> };
+      const match = msg.t === "req" && msg.path && endpoint.exec(msg.path);
+      if (match) {
+        const result = await intercept(match[1] as Verb, msg.body ?? {});
+        const answer = { t: "res", id: msg.id, ...result };
+        ws.send(typeof raw === "string" ? JSON.stringify(answer) : Buffer.from(encode(answer)));
+      } else server.send(raw);
+    });
+  });
+  return calls;
+}
+
+const ok = (result: object): Reply => ({ status: 200, body: { ok: true, result } });
+const plan = { token: "test-token", validForMs: 30_000, durationMs: 1000, fixture, name: "Gradateur test",
+  mode: "Simple", channel: "Dimmer", offset: 0, universe: 1, address: 230, requested: 22, value: 16 };
+
+async function comparison(page: Page, maySend = true) {
+  await page.goto("/#token=ui-test-token");
+  await page.getByRole("button", { name: "Bibliothèque", exact: true }).click();
+  await page.getByRole("button", { name: `Actions sur ${manufacturer} ${model}`, exact: true }).click();
+  await page.getByRole("button", { name: "Modifier la définition…" }).click();
+  const editor = page.getByRole("dialog", { name: "Éditeur de définition" });
+  await editor.getByRole("tab", { name: "Simulation DMX" }).click();
+  const simulate = editor.getByRole("button", { name: "Simuler", exact: true });
+  const physical = editor.getByRole("region", { name: "Essai physique Art-Net unicast" });
+  const value = editor.getByLabel("Valeur à simuler");
+  await value.fill("22");
+  await simulate.click();
+  await expect(physical).toHaveCount(0);
+  await editor.getByLabel("Appareil à comparer").selectOption(fixture);
+  await expect(physical).toHaveCount(0);
+  await simulate.click();
+  if (maySend) await expect(physical).toBeVisible();
+  else await expect(editor.getByText("Un essai physique nécessite le droit commands:dmx.")).toBeVisible();
+  return { editor, physical, value, simulate, prepare: physical.getByRole("button", { name: "Préparer l’essai" }),
+    confirm: physical.getByRole("button", { name: "Confirmer et envoyer sur Art-Net" }), stop: physical.getByRole("button", { name: "Arrêter l’essai" }) };
+}
+
+test("prepares without starting, confirms once, and stops the original physical test after a change of input", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => { release = resolve; });
+  const calls = await mockPhysical(page, async verb => {
+    if (verb === "prepare") return ok(plan);
+    if (verb === "start") { await delayed; return ok({ id: "test-run", durationMs: 1000 }); }
+    return ok({ stopped: true, restoration: "restored" });
+  });
+  const { physical, prepare, confirm, stop, value } = await comparison(page);
+  expect(calls).toEqual([]);
+  await prepare.press("Enter");
+  await expect(confirm).toBeVisible();
+  await expect(prepare).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(physical).toContainText("Gradateur test");
+  await expect(physical).toContainText("Dimmer · Univers 1 · adresse 230");
+  await expect(physical.getByText("Octet d’essai avant limites finales", { exact: true })).toBeVisible();
+  await expect(physical.locator("dd")).toHaveText(["22", "16", /1\s?000 ms/]);
+  expect(calls.map(row => row.verb)).toEqual(["prepare"]);
+  const selection = calls[0].body;
+  expect(selection).toEqual({ source: { kind: "library", id: sourceId, action: "edit" }, version: expect.any(String), mode: "mode-0", slot: "slot-0", fixture, value: 22 });
+  await page.keyboard.press("Tab");
+  await expect(confirm).toBeFocused();
+  await confirm.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+  await expect.poll(() => calls.map(row => row.verb)).toEqual(["prepare", "start"]);
+  expect(calls[1].body).toEqual({ ...selection, token: plan.token, confirm: true });
+  await value.fill("23");
+  release();
+  await expect(stop).toBeVisible();
+  await expect(physical.getByRole("status")).toContainText("La durée prévue est écoulée");
+  expect(calls).toHaveLength(2);
+  await stop.click();
+  await expect(physical.getByRole("status")).toHaveText("Trame de retour envoyée par le serveur.");
+  expect(calls[2]).toEqual({ verb: "stop", body: { id: "test-run" } });
+});
+
+test("invalidates physical consent after expiry, changes and late replies, and explains refusals", async ({ page }) => {
+  let attempt = 0;
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  const calls = await mockPhysical(page, async (verb, body) => {
+    if (verb === "prepare") {
+      attempt++;
+      if (attempt === 1) return ok({ ...plan, validForMs: 500 });
+      if (attempt === 2) await delayed;
+      if (attempt === 3) return { status: 403, body: { error: "Commande refusée.", detail: { reason: "session" } } };
+      return ok({ ...plan, requested: body.value, token: `consent-${attempt}` });
+    }
+    return { status: 409, body: { error: "Le patch a changé.", detail: { reason: "patch" } } };
+  });
+  const { physical, prepare, confirm, value, simulate } = await comparison(page);
+  await prepare.click();
+  await expect(confirm).toBeVisible();
+  await expect(physical.getByRole("status")).toContainText("La préparation a expiré.");
+  await expect(confirm).toHaveCount(0);
+  expect(calls.map(row => row.verb)).toEqual(["prepare"]);
+  await prepare.click();
+  await expect.poll(() => attempt).toBe(2);
+  await value.fill("23");
+  const replied = page.waitForResponse(/library\.edit\.audition\.prepare$/);
+  release();
+  await (await replied).finished();
+  await expect(physical).toHaveCount(0);
+  await simulate.click();
+  await prepare.click();
+  await expect(physical.getByRole("alert")).toContainText("Commande refusée. (session)");
+  await expect(confirm).toHaveCount(0);
+  await prepare.click();
+  await expect(confirm).toBeVisible();
+  await value.fill("24");
+  await simulate.click();
+  await expect(prepare).toBeEnabled();
+  await expect(confirm).toHaveCount(0);
+  await prepare.click();
+  await confirm.click();
+  await expect(physical.getByRole("alert")).toContainText("Le patch a changé. (patch)");
+  await expect(prepare).toBeEnabled();
+  expect(calls.map(row => row.verb)).toEqual(["prepare", "prepare", "prepare", "prepare", "prepare", "start"]);
+  expect(calls.at(-1)?.body).toMatchObject({ value: 24, token: "consent-5" });
+});
+
+test("ends a late start by its own id when the operator has left the panel", async ({ page }) => {
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const calls = await mockPhysical(page, async verb => {
+    if (verb === "prepare") return ok(plan);
+    if (verb === "start") { await pending; return ok({ id: "late-test", durationMs: 1000 }); }
+    return ok({ stopped: false, restoration: "not-active" });
+  });
+  const { editor, prepare, confirm } = await comparison(page);
+  await prepare.click();
+  await confirm.click();
+  await expect.poll(() => calls.length).toBe(2);
+  await editor.getByRole("tab", { name: "Canaux" }).click();
+  release();
+  await expect.poll(() => calls.at(-1)).toEqual({ verb: "stop", body: { id: "late-test" } });
+});
+
+test("keeps simulation available without permission to send an Art-Net test", async ({ page }) => {
+  const calls = await mockPhysical(page, () => { throw new Error("Unexpected hardware command"); });
+  await page.route("**/api/auth/me", async route => {
+    const response = await route.fetch();
+    const me = await response.json() as Record<string, unknown>;
+    await route.fulfill({ response, json: { ...me, rights: ["show:write", "dashboards:view"] } });
+  });
+  const { editor, physical } = await comparison(page, false);
+  await expect(editor.getByRole("region", { name: "Résultat de la simulation" })).toContainText("Univers 1 · adresse 230");
+  await expect(physical).toHaveCount(0);
+  expect(calls).toEqual([]);
+});
+
+const touchTest = test.extend({ hasTouch: true, viewport: { width: 390, height: 844 } });
+touchTest("reports a failed restoration after an explicit stop on a phone", async ({ page }) => {
+  const calls = await mockPhysical(page, verb => {
+    if (verb === "prepare") return ok(plan);
+    if (verb === "start") return ok({ id: "failed-restore", durationMs: 1000 });
+    return ok({ stopped: true, restoration: "restoration-failed" });
+  });
+  const { physical, prepare, confirm, stop } = await comparison(page);
+  await prepare.tap();
+  expect((await confirm.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await confirm.tap();
+  await stop.tap();
+  await expect(physical.getByRole("alert")).toHaveText("Le serveur n’a pas pu rétablir la sortie. Vérifiez l’appareil.");
+  await expect(stop).toHaveCount(0);
+  expect(calls.map(row => row.verb)).toEqual(["prepare", "start", "stop"]);
+});

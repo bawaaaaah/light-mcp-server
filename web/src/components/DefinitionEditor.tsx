@@ -313,7 +313,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
             {tab === "corrections" && (source.kind === "library" && opened
               ? !sourceUnverified && <DefinitionVenueCorrections key={opened.version} source={source} version={opened.version} dirty={dirty} onStaleSource={sourceChanged} />
               : <><h3>{t.corrections}</h3><p>{t.correctionDraft}</p></>)}
-            {tab === "audition" && opened && <DefinitionAudition source={source} version={opened.version} draft={draft} initialMode={activeMode}
+            {tab === "audition" && opened && <DefinitionAudition source={source} version={opened.version} draft={draft} saved={opened.draft} initialMode={activeMode}
               sourceUnverified={sourceUnverified} onSourceChanged={sourceChanged} />}
             {tab === "history" && (
               <>

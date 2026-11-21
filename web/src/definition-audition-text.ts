@@ -10,6 +10,16 @@ export const auditionFr = {
   requested: "Valeur demandée", address: "Adresse dans le patch", addressOf: (universe: number, address: number): string => `Univers ${universe} · adresse ${address}`,
   staticValue: "Valeur après règles statiques", observed: "Dernière sortie observée", unknown: "Aucune trame connue",
   parked: "Valeur forcée en console", blackout: "Blackout actif", clamps: "Corrections des règles", limits: "Le calcul applique les règles statiques du patch. Le forçage, le blackout, les durées et les mouvements relèvent de la sortie en direct.",
+  savedOnly: "Enregistrez les modifications du canal avant un essai physique.", physicalRight: "Un essai physique nécessite le droit commands:dmx.",
+  physical: "Essai physique Art-Net unicast", prepareTrial: "Préparer l’essai", prepareHelp: "Vérifiez l’octet et la durée avant de confirmer l’envoi physique.",
+  preparing: "Préparation de l’essai…", ready: "Essai préparé. Vérifiez l’appareil et l’adresse avant l’envoi.",
+  duration: "Durée de l’envoi", durationMs: (ms: number): string => `${ms.toLocaleString("fr-FR")} ms`, transmittedByte: "Octet d’essai avant limites finales",
+  expired: "La préparation a expiré. Préparez de nouveau l’essai.", confirmTrial: "Confirmer et envoyer sur Art-Net",
+  starting: "Démarrage demandé…", running: "Essai démarré par le serveur.", stopTrial: "Arrêter l’essai",
+  stopping: "Arrêt demandé…", elapsed: "La durée prévue est écoulée. Le retour à la sortie normale reste à vérifier.",
+  startRefused: "Le serveur a refusé le démarrage.", startUnknown: "L’état de l’essai est inconnu. Vérifiez la sortie.",
+  restoreSent: "Trame de retour envoyée par le serveur.", restoreFailed: "Le serveur n’a pas pu rétablir la sortie. Vérifiez l’appareil.",
+  noActive: "Le serveur ne signale plus d’essai actif. Le retour de l’appareil reste à vérifier.",
 };
 
 export const auditionEn: typeof auditionFr = {
@@ -24,4 +34,14 @@ export const auditionEn: typeof auditionFr = {
   requested: "Requested value", address: "Patched address", addressOf: (universe, address) => `Universe ${universe} · address ${address}`,
   staticValue: "Value after static rules", observed: "Last observed output", unknown: "No frame observed",
   parked: "Console park value", blackout: "Blackout active", clamps: "Rule adjustments", limits: "The calculation applies the patch’s static rules. Console parks, blackout, timing and movement apply to the live output.",
+  savedOnly: "Save the channel changes before a physical test.", physicalRight: "A physical test requires the commands:dmx permission.",
+  physical: "Physical Art-Net unicast test", prepareTrial: "Prepare test", prepareHelp: "Review the byte and duration before confirming physical output.",
+  preparing: "Preparing the test…", ready: "Test prepared. Check the fixture and address before sending.",
+  duration: "Output duration", durationMs: (ms) => `${ms.toLocaleString("en")} ms`, transmittedByte: "Test byte before final limits",
+  expired: "Preparation expired. Prepare the test again.", confirmTrial: "Confirm and send over Art-Net",
+  starting: "Start requested…", running: "The server started the test.", stopTrial: "Stop test",
+  stopping: "Stop requested…", elapsed: "The scheduled duration has elapsed. Verify that normal output has resumed.",
+  startRefused: "The server refused to start the test.", startUnknown: "The test state is unknown. Check the output.",
+  restoreSent: "The server sent the restoration frame.", restoreFailed: "The server could not restore the output. Check the fixture.",
+  noActive: "The server reports no active test. Verify the fixture’s output.",
 };

@@ -5,10 +5,11 @@ import type { QxfCapabilityDraft, QxfDraft } from "../../../src/plugins/light/ve
 import { ApiError, can, cmd } from "../api";
 import { useMe } from "../app-context";
 import { useT } from "../i18n-context";
+import { ArtNetAudition, type PhysicalSelection } from "./ArtNetAudition";
 import "./DefinitionAudition.css";
 
-export function DefinitionAudition({ source, version, draft, initialMode, sourceUnverified, onSourceChanged }: {
-  source: QxfEditSource; version: string; draft: QxfDraft; initialMode: string;
+export function DefinitionAudition({ source, version, draft, saved, initialMode, sourceUnverified, onSourceChanged }: {
+  source: QxfEditSource; version: string; draft: QxfDraft; saved: QxfDraft; initialMode: string;
   sourceUnverified: boolean; onSourceChanged: () => void;
 }): ReactElement {
   const t = useT().audition;
@@ -90,6 +91,15 @@ export function DefinitionAudition({ source, version, draft, initialMode, source
     if (hidden > 0) start.viewport.scrollTop += hidden + 6;
   }, [preview]);
 
+  const matched = preview?.target.status === "matched" && preview.target.fixture === fixture;
+  const mayTransmit = mayRead && me && can(me, "show:write") && can(me, "commands:dmx");
+  const savedChannel = saved.channels.find(ch => ch.id === channel?.id);
+  const channelSaved = !matched || channel === savedChannel || JSON.stringify(channel) === JSON.stringify(savedChannel);
+  const physical: PhysicalSelection | undefined = matched && mayTransmit && !sourceUnverified && channelSaved &&
+    source.kind === "library" && source.action === "edit" && mode && slot && preview
+    ? { source: { kind: "library", action: "edit", id: source.id }, version, fixture, mode: mode.id, slot: slot.id,
+      ...(range && { range: range.id }), value: preview.value } : undefined;
+
   return <section className="qxf-audition">
     <p className="hint">{t.intro}</p>
     <form ref={form} onSubmit={(event) => { event.preventDefault(); void simulate(); }}>
@@ -126,6 +136,9 @@ export function DefinitionAudition({ source, version, draft, initialMode, source
     <div role="status" className={pending ? undefined : "sr-only"}>{pending ? t.pending : preview ? t.result : ""}</div>
     {error && <p className="error" role="alert">{error}</p>}
     {preview && <AuditionResult preview={preview} mayRead={mayRead} comparisonRef={comparison} />}
+    {matched && source.kind === "library" && source.action === "edit" && (!mayTransmit || !channelSaved) &&
+      <p className="hint">{mayTransmit ? t.savedOnly : t.physicalRight}</p>}
+    <ArtNetAudition selection={physical} onSourceChanged={onSourceChanged} />
   </section>;
 }
 
