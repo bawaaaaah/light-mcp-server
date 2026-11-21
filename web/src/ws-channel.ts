@@ -78,6 +78,11 @@ export class Channel {
     return this.up;
   }
 
+  /** Only the socket that finished its handshake can own a connection-bound command. */
+  get currentConnection(): string | undefined {
+    return this.up ? this.connectionId : undefined;
+  }
+
   /** The link as a page shows it: online, connecting the first time, or reconnecting after it was up. */
   get state(): "online" | "connecting" | "reconnecting" {
     return this.up ? "online" : this.wasUp ? "reconnecting" : "connecting";

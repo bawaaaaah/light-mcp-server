@@ -1,29 +1,40 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
 import type { PhysicalAuditionReview, PhysicalAuditionSelection, PhysicalAuditionStop } from "../../../src/plugins/light/commands/library-audition-commands";
 import type { DmxAudition } from "../../../src/plugins/light/engine/dmx-audition";
-import { ApiError, cmd } from "../api";
+import { ApiError } from "../api";
 import { revealEditorBottom } from "../definition-editor-scroll";
 import { useT } from "../i18n-context";
+import { control } from "../ws";
 
-const prefix = "library.edit.audition.";
-const stopTrial = (id: string) => cmd<PhysicalAuditionStop>(prefix + "stop", { id });
+const subscribeLink = (notify: () => void) => control.onStatus(notify);
+const currentConnection = () => control.currentConnection;
 
-function refusal(error: unknown): string {
-  if (!(error instanceof Error)) return String(error);
-  const detail = error instanceof ApiError ? error.detail : undefined;
-  const message = typeof detail?.message === "string" ? detail.message : error.message;
+async function trialCommand<T>(verb: "prepare" | "start" | "stop", args: object): Promise<T> {
+  const { status, body } = await control.request("POST", `/api/plugins/light/commands/library.edit.audition.${verb}`, args);
+  const envelope = body as { ok?: boolean; result?: T; error?: string; detail?: ApiError["detail"] } | null;
+  if (status >= 400) throw new ApiError(status, envelope?.error ?? "", envelope?.detail);
+  if (envelope?.ok !== true || envelope.result === undefined) throw new Error("invalid reply");
+  return envelope.result;
+}
+const stopTrial = (id: string) => trialCommand<PhysicalAuditionStop>("stop", { id });
+
+function refusal(error: unknown, fallback: string): string {
+  if (!(error instanceof ApiError)) return fallback;
+  const detail = error.detail;
+  const message = typeof detail?.message === "string" ? detail.message : error.message || fallback;
   return typeof detail?.reason === "string" ? `${message} (${detail.reason})` : message;
 }
 
 type Trial =
   | { phase: "starting"; plan: PhysicalAuditionReview }
-  | { phase: "running"; plan: PhysicalAuditionReview; id: string; until: number; elapsed: boolean; stopping: boolean }
-  | { phase: "finished"; message: "startRefused" | "startUnknown" | "restoreSent" | "restoreFailed" | "noActive" };
+  | { phase: "running"; plan: PhysicalAuditionReview; id: string; connection: string; until: number; elapsed: boolean; stopping: boolean }
+  | { phase: "finished"; message: "startRefused" | "startUnknown" | "restored" | "restoreFailed" | "noActive" };
 
 export function ArtNetAudition({ selection, onSourceChanged }: {
   selection?: PhysicalAuditionSelection; onSourceChanged: () => void;
 }): ReactElement | null {
   const t = useT().audition;
+  const connection = useSyncExternalStore(subscribeLink, currentConnection);
   const [trial, setTrial] = useState<Trial>();
   const [error, setError] = useState("");
   const busy = useRef(false);
@@ -54,29 +65,31 @@ export function ArtNetAudition({ selection, onSourceChanged }: {
   }, [until]);
 
   const start = async (args: PhysicalAuditionSelection, plan: PhysicalAuditionReview) => {
-    if (busy.current || liveId.current) return;
+    if (busy.current || liveId.current || !connection || connection !== currentConnection()) return;
     busy.current = true;
     setError("");
     heading.current?.focus({ preventScroll: true });
     setTrial({ phase: "starting", plan });
     try {
-      const result = await cmd<ReturnType<DmxAudition["start"]>>(prefix + "start", { ...args, token: plan.token, confirm: true });
+      const sent = performance.now();
+      const result = await trialCommand<ReturnType<DmxAudition["start"]>>("start", { ...args, token: plan.token, confirm: true });
       if (!mounted.current) {
         await stopTrial(result.id);
         return;
       }
       liveId.current = result.id;
-      setTrial({ phase: "running", plan, id: result.id, until: performance.now() + result.durationMs, elapsed: false, stopping: false });
+      const deadline = sent + result.durationMs;
+      setTrial({ phase: "running", plan, id: result.id, connection, until: deadline, elapsed: performance.now() >= deadline, stopping: false });
     } catch (cause) {
       if (mounted.current) {
-        setError(refusal(cause));
+        setError(refusal(cause, t.noReply));
         setTrial({ phase: "finished", message: cause instanceof ApiError && cause.status < 500 ? "startRefused" : "startUnknown" });
         if (cause instanceof ApiError && cause.detail?.stale === true) onSourceChanged();
       }
     } finally { busy.current = false; }
   };
   const stop = async () => {
-    if (busy.current || !liveId.current) return;
+    if (busy.current || !liveId.current || !currentConnection()) return;
     busy.current = true;
     setError("");
     heading.current?.focus({ preventScroll: true });
@@ -85,12 +98,12 @@ export function ArtNetAudition({ selection, onSourceChanged }: {
       const reply = await stopTrial(liveId.current);
       liveId.current = null;
       if (mounted.current) {
-        setTrial({ phase: "finished", message: reply.restoration === "restored" ? "restoreSent" :
+        setTrial({ phase: "finished", message: reply.restoration === "restored" ? "restored" :
           reply.restoration === "restoration-failed" ? "restoreFailed" : "noActive" });
       }
     } catch (cause) {
       if (mounted.current) {
-        setError(refusal(cause));
+        setError(refusal(cause, t.noReply));
         setTrial(current => current?.phase === "running" ? { ...current, stopping: false } : current);
       }
     } finally { busy.current = false; }
@@ -101,16 +114,17 @@ export function ArtNetAudition({ selection, onSourceChanged }: {
     <h3 ref={heading} tabIndex={-1}>{t.physical}</h3>
     {(trial?.phase === "starting" || trial?.phase === "running") && <p>{trial.plan.name} ({trial.plan.fixture}) · {trial.plan.channel} · {t.addressOf(trial.plan.universe, trial.plan.address)}</p>}
     {trial && <p role={restoreFailed ? "alert" : "status"} className={restoreFailed ? "warn" : undefined}>{trial.phase === "starting" ? t.starting : trial.phase === "finished" ? t[trial.message] :
-      trial.stopping ? t.stopping : trial.elapsed ? t.elapsed : t.running}</p>}
+      trial.stopping ? t.stopping : trial.connection !== connection ? t.outputUnknown : trial.elapsed ? t.elapsed : t.running}</p>}
     {error && <p role="alert" className="error">{error}</p>}
-    {trial?.phase === "running" && <button ref={stopButton} type="button" aria-disabled={trial.stopping || undefined} onClick={() => void stop()}>{t.stopTrial}</button>}
-    {selection && (!trial || trial.phase === "finished") && <PrepareTrial key={JSON.stringify(selection)} selection={selection}
+    {trial?.phase === "running" && <button ref={stopButton} type="button" aria-disabled={trial.stopping || !connection || undefined} onClick={() => void stop()}>{t.stopTrial}</button>}
+    {!connection && <p role="status">{t.controlOffline}</p>}
+    {selection && connection && (!trial || trial.phase === "finished") && <PrepareTrial key={JSON.stringify([connection, selection])} connection={connection} selection={selection}
       onPrepare={() => { setTrial(undefined); setError(""); }} onStart={start} onSourceChanged={onSourceChanged} />}
   </section>;
 }
 
-function PrepareTrial({ selection, onStart, onPrepare, onSourceChanged }: {
-  selection: PhysicalAuditionSelection; onStart: (args: PhysicalAuditionSelection, plan: PhysicalAuditionReview) => Promise<void>;
+function PrepareTrial({ selection, connection, onStart, onPrepare, onSourceChanged }: {
+  connection: string; selection: PhysicalAuditionSelection; onStart: (args: PhysicalAuditionSelection, plan: PhysicalAuditionReview) => Promise<void>;
   onPrepare: () => void; onSourceChanged: () => void;
 }): ReactElement {
   const t = useT().audition;
@@ -134,7 +148,7 @@ function PrepareTrial({ selection, onStart, onPrepare, onSourceChanged }: {
     return () => window.clearTimeout(timer);
   }, [ticket, expire]);
   const prepare = async () => {
-    if (busy.current || ticket) return;
+    if (busy.current || ticket || currentConnection() !== connection) return;
     busy.current = true;
     onPrepare();
     setPending(true);
@@ -142,14 +156,14 @@ function PrepareTrial({ selection, onStart, onPrepare, onSourceChanged }: {
     setMessage(undefined);
     const sent = performance.now();
     try {
-      const plan = await cmd<PhysicalAuditionReview>(prefix + "prepare", selection);
+      const plan = await trialCommand<PhysicalAuditionReview>("prepare", selection);
       if (!mounted.current) return;
       const until = sent + plan.validForMs;
       if (until <= performance.now()) expire();
       else { setTicket({ plan, until }); setMessage("ready"); }
     } catch (cause) {
       if (mounted.current) {
-        setError(refusal(cause));
+        setError(refusal(cause, t.noReply));
         if (cause instanceof ApiError && cause.detail?.stale === true) onSourceChanged();
       }
     } finally {
@@ -158,7 +172,7 @@ function PrepareTrial({ selection, onStart, onPrepare, onSourceChanged }: {
     }
   };
   const confirm = () => {
-    if (!ticket || busy.current) return;
+    if (!ticket || busy.current || currentConnection() !== connection) return;
     if (performance.now() >= ticket.until) { expire(); return; }
     busy.current = true;
     void onStart(selection, ticket.plan);

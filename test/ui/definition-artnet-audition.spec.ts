@@ -1,5 +1,5 @@
 import { decode, encode } from "@msgpack/msgpack";
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page, type WebSocketRoute } from "@playwright/test";
 
 const manufacturer = "Test";
 const model = "Dimmer audition";
@@ -33,23 +33,27 @@ test.afterAll(async ({ request }) => {
 
 type Verb = "prepare" | "start" | "stop";
 type Reply = { status: number; body: object };
-async function mockPhysical(page: Page, reply: (verb: Verb, body: Record<string, unknown>) => Reply | Promise<Reply>) {
+async function mockPhysical(page: Page, reply: (verb: Verb, body: Record<string, unknown>, socket: WebSocketRoute) => Reply | undefined | Promise<Reply | undefined>) {
   const calls: { verb: Verb; body: Record<string, unknown> }[] = [];
   const endpoint = /\/library\.edit\.audition\.(prepare|start|stop)$/;
-  const intercept = (verb: Verb, body: Record<string, unknown>) => { calls.push({ verb, body }); return reply(verb, body); };
+  // Fail closed on HTTP, including an accidental retry after a lost WebSocket acknowledgement.
   await page.route(endpoint, async route => {
-    const verb = endpoint.exec(route.request().url())![1] as Verb;
-    const response = await intercept(verb, route.request().postDataJSON() as Record<string, unknown>);
-    await route.fulfill({ status: response.status, json: response.body });
+    await route.abort();
+    throw new Error("Physical audition unexpectedly used HTTP: " + route.request().url());
   });
-  // Block these same commands on both wire codecs if the app changes transport.
   await page.routeWebSocket(/\/api\/ws/, ws => {
     const server = ws.connectToServer();
     ws.onMessage(async raw => {
-      const msg = (typeof raw === "string" ? JSON.parse(raw) : decode(raw)) as { t: string; id: number; path?: string; body?: Record<string, unknown> };
+      const msg = (typeof raw === "string" ? JSON.parse(raw) : decode(raw)) as { t: string; id: number; method?: string; path?: string; body?: Record<string, unknown> };
       const match = msg.t === "req" && msg.path && endpoint.exec(msg.path);
       if (match) {
-        const result = await intercept(match[1] as Verb, msg.body ?? {});
+        expect(typeof raw).toBe("string"); // JSON control socket, not the binary stream socket
+        expect(msg.method).toBe("POST");
+        const verb = match[1] as Verb;
+        const body = msg.body ?? {};
+        calls.push({ verb, body });
+        const result = await reply(verb, body, ws);
+        if (!result) return;
         const answer = { t: "res", id: msg.id, ...result };
         ws.send(typeof raw === "string" ? JSON.stringify(answer) : Buffer.from(encode(answer)));
       } else server.send(raw);
@@ -86,6 +90,7 @@ async function comparison(page: Page, maySend = true) {
 
 test("prepares without starting, confirms once, and stops the original physical test after a change of input", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.install();
   let release!: () => void;
   const delayed = new Promise<void>((resolve) => { release = resolve; });
   const calls = await mockPhysical(page, async verb => {
@@ -112,13 +117,15 @@ test("prepares without starting, confirms once, and stops the original physical 
   await expect.poll(() => calls.map(row => row.verb)).toEqual(["prepare", "start"]);
   expect(calls[1].body).toEqual({ ...selection, token: plan.token, confirm: true });
   await value.fill("23");
+  await page.clock.pauseAt(new Date(Date.now() + 2000));
+  await page.clock.fastForward(1500);
   release();
   await expect(stop).toBeVisible();
   await expect(value).toBeFocused();
   await expect(physical.getByRole("status")).toContainText("La durée prévue est écoulée");
   expect(calls).toHaveLength(2);
   await stop.click();
-  await expect(physical.getByRole("status")).toHaveText("Trame de retour envoyée par le serveur.");
+  await expect(physical.getByRole("status")).toHaveText("Essai arrêté. Aucune restitution en attente côté serveur.");
   expect(calls[2]).toEqual({ verb: "stop", body: { id: "test-run" } });
 });
 
@@ -167,9 +174,7 @@ test("invalidates physical consent after expiry, changes and late replies, and e
   await prepare.click();
   await expect.poll(() => attempt).toBe(2);
   await value.fill("23");
-  const replied = page.waitForResponse(/library\.edit\.audition\.prepare$/);
   release();
-  await (await replied).finished();
   await expect(physical).toHaveCount(0);
   await simulate.click();
   await prepare.click();
@@ -187,6 +192,33 @@ test("invalidates physical consent after expiry, changes and late replies, and e
   await expect(prepare).toBeEnabled();
   expect(calls.map(row => row.verb)).toEqual(["prepare", "prepare", "prepare", "prepare", "prepare", "start"]);
   expect(calls.at(-1)?.body).toMatchObject({ value: 24, token: "consent-5" });
+});
+
+test("drops the WS ticket on disconnect and never resends a start whose reply was lost", async ({ page }) => {
+  let socket: WebSocketRoute | undefined;
+  let count = 0;
+  const calls = await mockPhysical(page, async (verb, _body, ws) => {
+    socket = ws;
+    if (verb === "prepare") return ok({ ...plan, token: `socket-ticket-${++count}` });
+    if (verb === "start") { await ws.close(); return; }
+    throw new Error("Unexpected stop");
+  });
+  const { physical, prepare, confirm } = await comparison(page);
+  await prepare.click();
+  await expect(confirm).toBeVisible();
+  await socket!.close();
+  await expect(physical.getByText(/La liaison de contrôle est interrompue/)).toBeVisible();
+  await expect(confirm).toHaveCount(0);
+  await expect(prepare).toBeEnabled();
+  await expect(confirm).toHaveCount(0);
+  await prepare.click();
+  await confirm.click();
+  await expect(physical.getByText("L’état de l’essai est inconnu. Vérifiez la sortie.")).toBeVisible();
+  await expect(physical.getByRole("alert")).toHaveText("Aucune réponse confirmée sur la liaison de contrôle.");
+  await expect(prepare).toBeEnabled(); // reconnected: only an explicit new preparation is possible
+  await expect(confirm).toHaveCount(0);
+  expect(calls.map(call => call.verb)).toEqual(["prepare", "prepare", "start"]);
+  expect(calls[2].body.token).toBe("socket-ticket-2");
 });
 
 test("ends a late start by its own id when the operator has left the panel", async ({ page }) => {
@@ -232,7 +264,7 @@ touchTest("reports a failed restoration after an explicit stop on a phone", asyn
   await confirm.tap();
   expect((await stop.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await stop.tap();
-  await expect(physical.getByRole("alert")).toHaveText("Le serveur n’a pas pu rétablir la sortie. Vérifiez l’appareil.");
+  await expect(physical.getByRole("alert")).toHaveText("Le retour à la sortie normale n’est pas confirmé. Vérifiez l’appareil.");
   await expect(stop).toHaveCount(0);
   expect(calls.map(row => row.verb)).toEqual(["prepare", "start", "stop"]);
 });

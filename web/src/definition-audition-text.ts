@@ -18,7 +18,9 @@ export const auditionFr = {
   starting: "Démarrage demandé…", running: "Essai démarré par le serveur.", stopTrial: "Arrêter l’essai",
   stopping: "Arrêt demandé…", elapsed: "La durée prévue est écoulée. Le retour à la sortie normale reste à vérifier.",
   startRefused: "Le serveur a refusé le démarrage.", startUnknown: "L’état de l’essai est inconnu. Vérifiez la sortie.",
-  restoreSent: "Trame de retour envoyée par le serveur.", restoreFailed: "Le serveur n’a pas pu rétablir la sortie. Vérifiez l’appareil.",
+  controlOffline: "La liaison de contrôle est interrompue. Attendez la reconnexion pour préparer un nouvel essai.",
+  noReply: "Aucune réponse confirmée sur la liaison de contrôle.", outputUnknown: "La liaison de l’essai a été interrompue. Vérifiez la sortie de l’appareil.",
+  restored: "Essai arrêté. Aucune restitution en attente côté serveur.", restoreFailed: "Le retour à la sortie normale n’est pas confirmé. Vérifiez l’appareil.",
   noActive: "Le serveur ne signale plus d’essai actif. Le retour de l’appareil reste à vérifier.",
 };
 
@@ -42,6 +44,8 @@ export const auditionEn: typeof auditionFr = {
   starting: "Start requested…", running: "The server started the test.", stopTrial: "Stop test",
   stopping: "Stop requested…", elapsed: "The scheduled duration has elapsed. Verify that normal output has resumed.",
   startRefused: "The server refused to start the test.", startUnknown: "The test state is unknown. Check the output.",
-  restoreSent: "The server sent the restoration frame.", restoreFailed: "The server could not restore the output. Check the fixture.",
+  controlOffline: "The control connection is offline. Wait for it to reconnect before preparing a new test.",
+  noReply: "No response was confirmed on the control connection.", outputUnknown: "The test connection was interrupted. Check the fixture’s output.",
+  restored: "Test stopped. No restoration is pending on the server.", restoreFailed: "Normal output has not been confirmed. Check the fixture.",
   noActive: "The server reports no active test. Verify the fixture’s output.",
 };
