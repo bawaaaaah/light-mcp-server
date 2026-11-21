@@ -34,6 +34,21 @@ describe("placing fixtures along a zone", () => {
     expect(landing(origin, slope, [floorZone("riser", 3.9, 4.3, 0.6)])).to.deep.equal({ x: 4, y: 0, z: 0, floor: true });
   });
 
+  it("includes all floor edges and corners and uses the actual outline inside its bounding box", () => {
+    const riser = floorZone("riser", 0, 2, 0.6);
+    const height = (x: number, y: number) => landing({ x, y, z: 3 }, { x: 0, y: 0, z: -1 }, [riser]).z;
+    for (const [x, y] of [[0, 0], [2, 0], [1, -1], [1, 1], [0, -1], [2, 1]] as const) {
+      expect(height(x, y)).to.equal(0.6);
+    }
+    // An edited polygon replaces its previous bounds, including when its zone ID is unchanged.
+    riser.polygon = [[3, 0], [5, 0], [3, 2]];
+    expect(height(3.5, 0.5)).to.equal(0.6);
+    expect(height(4, 1 + Number.EPSILON)).to.equal(0.6);
+    expect(height(4, 1.00001)).to.equal(0);
+    expect(height(5, 2)).to.equal(0);
+    expect(height(1, 0)).to.equal(0);
+  });
+
   it("allows recessed floors inside their opening, and keeps the ordinary room floor outside it", () => {
     const pit = floorZone("pit", 3.7, 5, -0.6);
     const hit = landing(origin, slope, [pit]);

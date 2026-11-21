@@ -10,7 +10,7 @@ import { z } from "zod";
 import type { PatchedFixture } from "./venue.js";
 import { facingText } from "./orientation.js";
 import { say } from "../../../core/lang.js";
-import { cm, matchesEllipse, isSimplePolygon, isUprightRect, MIN_ZONE_AREA, pointInPolygon, polygonArea, zoneCentre, type Pt } from "./zone-geometry.js";
+import { cm, edgeDistance2, matchesEllipse, isSimplePolygon, isUprightRect, MIN_ZONE_AREA, pointInPolygon, polygonArea, zoneCentre, type Pt } from "./zone-geometry.js";
 
 export { centroid, ellipsePolygon, ELLIPSE_POINTS, isSimplePolygon, isUprightRect, MIN_ZONE_AREA, pointInPolygon, poleOfInaccessibility, polygonArea, zoneCentre } from "./zone-geometry.js";
 
@@ -75,6 +75,35 @@ export type Zone = z.infer<typeof ZoneSchema>;
 
 type Vec = { x: number; y: number; z: number };
 
+// The store replaces a polygon on edits and reloads. Unchanged outlines keep their bounds across preview frames.
+const floorBounds = new WeakMap<Zone["polygon"], { minX: number; maxX: number; minY: number; maxY: number }>();
+const FLOOR_EDGE_EPSILON = 1e-9; // metres, for intersections rounded onto a floor edge
+
+function onFloor(x: number, y: number, polygon: Zone["polygon"]): boolean {
+  let bounds = floorBounds.get(polygon);
+  if (!bounds) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const [px, py] of polygon) {
+      minX = Math.min(minX, px);
+      maxX = Math.max(maxX, px);
+      minY = Math.min(minY, py);
+      maxY = Math.max(maxY, py);
+    }
+    bounds = { minX: minX - FLOOR_EDGE_EPSILON, maxX: maxX + FLOOR_EDGE_EPSILON, minY: minY - FLOOR_EDGE_EPSILON, maxY: maxY + FLOOR_EDGE_EPSILON };
+    floorBounds.set(polygon, bounds);
+  }
+  if (x < bounds.minX || x > bounds.maxX || y < bounds.minY || y > bounds.maxY) return false;
+  if (pointInPolygon(x, y, polygon)) return true;
+  // The even-odd test uses half-open edges. Every rim of a physical floor can receive light.
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    if (edgeDistance2(x, y, polygon[j]!, polygon[i]!) <= FLOOR_EDGE_EPSILON * FLOOR_EDGE_EPSILON) return true;
+  }
+  return false;
+}
+
 /** The nearest horizontal floor reached by a descending beam, or a two-metre direction in the air. */
 export function landing(o: Vec, d: Vec, zones: Zone[]): Vec & { floor: boolean } {
   if (d.z < -0.05) {
@@ -86,11 +115,11 @@ export function landing(o: Vec, d: Vec, zones: Zone[]): Vec & { floor: boolean }
       const x = o.x + ground * d.x;
       const y = o.y + ground * d.y;
       // A recessed zone opens the implicit room floor. Explicit floors can still cover that opening.
-      if (!zones.some(zone => zone.floorHeight < 0 && pointInPolygon(x, y, zone.polygon))) nearest = ground;
+      if (!zones.some(zone => zone.floorHeight < 0 && onFloor(x, y, zone.polygon))) nearest = ground;
     }
     for (const zone of zones) {
       const distance = (zone.floorHeight - o.z) / d.z;
-      if (distance > 0 && distance < nearest && pointInPolygon(o.x + distance * d.x, o.y + distance * d.y, zone.polygon)) {
+      if (distance > 0 && distance < nearest && onFloor(o.x + distance * d.x, o.y + distance * d.y, zone.polygon)) {
         nearest = distance;
         height = zone.floorHeight;
       }

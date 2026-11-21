@@ -73,7 +73,7 @@ function signedDistance(x: number, y: number, poly: readonly Pt[]): number {
 }
 
 /** The square of the distance from (x, y) to the segment a-b. */
-function edgeDistance2(x: number, y: number, a: Pt, b: Pt): number {
+export function edgeDistance2(x: number, y: number, a: Pt, b: Pt): number {
   const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
   const len = dx * dx + dy * dy;
   const t = len ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / len)) : 0;
