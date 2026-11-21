@@ -641,3 +641,104 @@ parisTest("distinguishes subsecond versions and repeated local times in the phon
     await editor.getByRole("button", { name: "Revenir au brouillon" }).click();
   }
 });
+
+test("declares a model mode dependency and diagnoses its matching DMX selector in the console", async ({ page, request }) => {
+  const fixture = { id: fixedId, name: "Appareil avec sélecteur", manufacturer: "Test", model: "Spot 7", mode: "Standard", universe: 2, address: 150 };
+  await command(request, "venue.fixture.put", { fixture });
+  const source = { kind: "library", id: "shared/spot.qxf", action: "copy" };
+  const opened = await command<{ version: string }>(request, "library.edit.open", { source });
+  const { version } = await command<{ version: string }>(request, "library.edit.fixtures", { source, version: opened.version });
+  const readDependencies = (id: string) => command<{ settingsVersion: string; value: { rules: unknown[] } }>(
+    request, "venue.fixture.dependencies.get", { fixture: id, correctionTarget: { fixture: id, version } },
+  );
+  const { value: { rules: baseline } } = await readDependencies(fixedId);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openLibrary(page);
+    await page.getByRole("button", { name: "Partir d’un modèle" }).click();
+    const choice = page.getByRole("dialog", { name: "Choisir une définition de départ" });
+    await choice.getByRole("searchbox").fill("Spot 7");
+    await choice.getByRole("button", { name: /Test Spot 7/ }).click();
+    await choice.getByRole("button", { name: "Faire une copie" }).click();
+
+    const editor = editorOf(page);
+    await editor.getByRole("tab", { name: "Corrections du lieu" }).click();
+    await editor.getByRole("combobox", { name: "Appareil du lieu" }).selectOption(fixedId);
+    const toggle = editor.getByRole("button", { name: "Dépendances DMX…" });
+    let begin!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>(resolve => { begin = resolve; });
+    const held = new Promise<void>(resolve => { release = resolve; });
+    let reads = 0;
+    await page.route("**/commands/venue.fixture.dependencies.get", async route => {
+      if (++reads === 1) {
+        begin();
+        await held;
+      }
+      await route.continue();
+    });
+    try {
+      await toggle.click();
+      await started;
+      await toggle.click();
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    } finally {
+      release();
+    }
+    const form = editor.getByRole("form", { name: "Dépendances DMX…" });
+    await expect(form).toContainText("Ce modèle dans le mode « Standard »");
+    expect(reads).toBe(1);
+    await form.getByRole("button", { name: "Ajouter une condition" }).click();
+    const selector = form.getByRole("combobox", { name: "Canal sélecteur" });
+    await expect(selector).toBeFocused();
+    await selector.selectOption({ label: "5 · Color Wheel" });
+    await expect(form.getByRole("checkbox", { name: "5 · Color Wheel" })).toHaveCount(0);
+    const first = form.getByRole("checkbox", { name: "1 · Pan", exact: true });
+    await first.check();
+    await selector.selectOption("");
+    await expect(first).toBeChecked();
+    await selector.selectOption({ label: "5 · Color Wheel" });
+    await expect(first).toBeChecked();
+    await first.uncheck();
+    await form.getByRole("checkbox", { name: "6 · Dimmer" }).check();
+    const min = form.getByRole("spinbutton", { name: "DMX minimum" });
+    const max = form.getByRole("spinbutton", { name: "DMX maximum" });
+    await min.fill("80");
+    await max.fill("79");
+    const save = form.getByRole("button", { name: "Enregistrer les dépendances" });
+    await expect(save).toBeDisabled();
+    await expect(form.getByText("Le minimum doit être inférieur ou égal au maximum.")).toBeVisible();
+    await max.fill("255");
+    await toggle.click();
+    await toggle.click();
+    await expect(min).toHaveValue("80");
+    await save.click();
+    await expect(editor.getByRole("status").filter({ hasText: "Correction enregistrée" })).toBeVisible();
+    const expected = [{ selector: 4, min: 80, max: 255, blocked: [5] }];
+    expect((await readDependencies("spot")).value.rules).toEqual([...baseline, ...expected]);
+    await snap(form, "desktop-dmx-dependencies");
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await form.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await snap(form, "phone-dmx-dependencies");
+
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole("button", { name: "Console DMX" }).click();
+    await page.getByRole("combobox", { name: "Univers" }).selectOption("2");
+    const diagnostic = page.getByRole("region", { name: "Pourquoi ce canal 155" });
+    await command(request, "dmx.set", { universe: 2, values: { 154: 80, 155: 120 } });
+    await page.getByRole("button", { name: "Pourquoi ce canal 155", exact: true }).click();
+    await expect(diagnostic).toContainText("U2.155 = 120");
+    await expect(diagnostic).toContainText("Color Wheel (DMX 154) vaut de 80 à 255. Valeur calculée : 80.");
+    await snap(diagnostic, "desktop-dmx-dependency-diagnostic");
+    await command(request, "dmx.set", { universe: 2, channel: 154, value: 79 });
+    await expect(diagnostic).not.toContainText("Selon la correction du lieu");
+  } finally {
+    await command(request, "dmx.release", { universe: 2, channels: [154, 155] });
+    const { settingsVersion } = await readDependencies(fixedId);
+    await command(request, "venue.fixture.dependencies.put", {
+      fixture: fixedId, correctionTarget: { fixture: fixedId, version, settingsVersion }, rules: baseline,
+    });
+  }
+});

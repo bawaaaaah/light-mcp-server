@@ -2,6 +2,7 @@
  * A fixture's corrections, per model or per fixture (venue/overrides.ts): heads and accent heads, real pan/tilt travel, colour wheel.
  * Part of the show commands (show-commands.ts registers them all, with the scope they share: show-command-scope.ts).
  */
+import { DependencyRules, ModeDependencies } from "../venue/mode-dependencies.js";
 import { z } from "zod";
 import { correctionTargetSchema, withCorrectionTarget } from "./definition-corrections.js";
 import { displayHex } from "../engine/display.js";
@@ -14,6 +15,27 @@ import type { ShowCommandScope } from "./show-command-scope.js";
 
 export function registerFixtureOverrideCommands(common: ShowCommandScope): void {
   const { reg, show, venue, idSchema } = common;
+  const dependencyTarget = z.object({ fixture: z.string(), correctionTarget: correctionTargetSchema });
+  function dependencies(id: string) {
+    const resolved = venue.resolve(id);
+    if ("error" in resolved) throw new Error(resolved.error);
+    return new ModeDependencies(venue, resolved);
+  }
+  reg.register({
+    name: "venue.fixture.dependencies.get", title: "Dépendances des canaux du mode", titleEn: "Mode channel dependencies",
+    description: "Read the local model's declared selector ranges and unavailable manual channels for this exact DMX mode. Offsets start at zero.",
+    right: "dashboards:view", readOnly: true, profiles: ["setup"], schema: dependencyTarget,
+    run: ({ fixture, correctionTarget }) => withCorrectionTarget(show, correctionTarget, [fixture], "dependencies", true, () => dependencies(fixture).view()),
+  });
+  reg.register({
+    name: "venue.fixture.dependencies.put", title: "Enregistrer les dépendances du mode", titleEn: "Save mode dependencies",
+    description: "Replace the manual-channel dependencies for the selected model and exact mode in this venue. An empty list clears them. Diagnostic only.",
+    right: "show:write", hints: "I", changes: ["patch", "definitions"], profiles: ["setup"], schema: dependencyTarget.extend({ rules: DependencyRules }),
+    run: ({ fixture, correctionTarget, rules }) => withCorrectionTarget(show, correctionTarget, [fixture], "dependencies", false, () => {
+      dependencies(fixture).replace(rules);
+      return dependencies(fixture).view();
+    }),
+  });
   // ---- heads and accent heads (venue/heads.ts): corrected per model, overridden per fixture (venue/overrides.ts)
   const headsScope = z.enum(["model", "fixture"]).default("model").describe("model: every fixture of its manufacturer and model follows; fixture: this one only, over its model's");
   // through the venue's aliases: a merged model's corrections are its target's (T20b)

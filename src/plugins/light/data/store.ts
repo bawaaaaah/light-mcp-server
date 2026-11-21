@@ -242,7 +242,7 @@ export class Collection<T extends { id: string }> {
     return this.store.readHistory(stamp, `${this.name}/${id}.json`);
   }
 
-  delete(id: string, verify?: () => void): boolean {
+  delete(id: string, verify?: () => void, field?: string): boolean {
     this.store.assertAvailable();
     if (!this.items.has(id)) return false;
     const path = join(this.store.root, this.name, `${id}.json`);
@@ -259,7 +259,7 @@ export class Collection<T extends { id: string }> {
       }
     }
     this.items.delete(id);
-    this.store.emit({ collection: this.name, id, kind: "delete" });
+    this.store.emit({ collection: this.name, id, kind: "delete", ...(field ? { field } : {}) });
     return true;
   }
 }

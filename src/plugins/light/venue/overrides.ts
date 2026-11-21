@@ -12,6 +12,8 @@ import { z } from "zod";
 import { say } from "../../../core/lang.js";
 import { normaliseName } from "./qxf-import.js";
 
+import { ModeDependenciesSchema } from "./mode-dependencies.js";
+
 const HexSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 
 /** T18 — one slot of the colour wheel, named by the first DMX value of its range (its `min`). */
@@ -74,6 +76,7 @@ export const TravelOverridesSchema = z.object({
 export type TravelOverrides = z.infer<typeof TravelOverridesSchema>;
 
 export const FixtureOverridesSchema = z.object({
+  dependencies: ModeDependenciesSchema.optional(),
   wheel: WheelOverridesSchema.optional(),
   heads: HeadOverridesSchema.optional(),
   tracks: TrackOverridesSchema.optional(),

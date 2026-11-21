@@ -1,5 +1,6 @@
 /** Consent and target selection for the optional, single-output audition. The caller installs
  * this adapter only with the same audition lease, guarded engine and current route. */
+import { isDependencyEdit } from "../venue/mode-dependencies.js";
 import { z } from "zod";
 import { say } from "../../../core/lang.js";
 import type { AuditionPlan, DmxAudition } from "../engine/dmx-audition.js";
@@ -212,11 +213,11 @@ export function registerPhysicalAudition(reg: CommandRegistry, s: LibraryService
   // A changed setting and its immediate reversal still invalidate the previous consent.
   runtime.store.onChange(() => trial.cancel());
   venue.store.onChange(e => {
-    if (!isPhysicalModeObservation(e)) trial.cancel();
+    if (!isPhysicalModeObservation(e) && !isDependencyEdit(e)) trial.cancel();
   });
   runtime.onAuditionInvalidated = () => trial.cancel();
   const invalidate = (name: string, changes: readonly Domain[] | undefined): void => {
-    if (name !== "venue.fixture.mode.confirm" && !name.startsWith(prefix) && changesAny(changes, [
+    if (name !== "venue.fixture.mode.confirm" && name !== "venue.fixture.dependencies.put" && !name.startsWith(prefix) && changesAny(changes, [
       "machine", "output", "patch", "groups", "rules", "playback", "motion", "definitions",
       "faders", "colours", "settings", "show", "zones", "canvases", "looks", "targets",
     ])) trial.cancel();

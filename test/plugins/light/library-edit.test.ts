@@ -330,6 +330,129 @@ describe("private definition editor commands", () => {
     expect(JSON.stringify(events)).not.to.include("private draft payload");
   });
 
+  it("explains explicit manual-channel dependencies from the guarded output of the exact model and mode", async () => {
+    mkdirSync(own, { recursive: true });
+    const file = path.join(own, "program.qxf");
+    const bytes = rgb.toString().replace('<Mode Name="3 Channel">', '<Channel Name="Program"/><Mode Name="Other"><Channel Number="0">Green</Channel></Mode><Mode Name="3 Channel">')
+      .replace('<Channel Number="2">Blue</Channel>', '<Channel Number="2">Program</Channel>');
+    writeFileSync(file, bytes);
+    for (const [id, mode, address] of [["first", "3 Channel", 5], ["second", "3 Channel", 11], ["other", "Other", 20]] as const)
+      plugin.venue.fixtures.put({ id, name: id, manufacturer: "Test", model: "Par RGB", mode, address, universe: 1 });
+    plugin.venue.aliases.put({ id: modelKey("Test", "Former"), from: { manufacturer: "Test", model: "Former" },
+      to: { manufacturer: "Test", model: "Par RGB" }, modes: { Old: "3 Channel" } });
+    plugin.venue.fixtures.put({ id: "alias", name: "Alias", manufacturer: "Test", model: "Former", mode: "Old", address: 31, universe: 1 });
+    const fixture = "first";
+    const source = privateFile("venue/program.qxf");
+    async function selection() {
+      const { version } = await run<DefinitionCorrectionTargets>("library.edit.fixtures", { source, version: (await open(source)).version });
+      return { fixture, version };
+    }
+    type View = GuardedCorrectionResult<{ stale: boolean; rules: unknown[] }>;
+    const get = (target: { fixture: string; version: string }) => run<View>("venue.fixture.dependencies.get", { fixture, correctionTarget: target });
+    const selected = await selection();
+    const correctionTarget = { ...selected, settingsVersion: (await get(selected)).settingsVersion };
+    const rule = { selector: 2, min: 100, max: 150, blocked: [0, 1] };
+    const put = (rules: unknown[]) => run<View>("venue.fixture.dependencies.put", { fixture, correctionTarget, rules });
+    for (const invalid of [{ ...rule, blocked: [2] }, { ...rule, selector: 3 }, { ...rule, max: 99 }]) await failure(put([invalid]));
+    const motion = await run("position.list", {});
+    const rules = await run("rule.list", {});
+    const frame = plugin.engine.output.get(1).slice();
+    const frames = plugin.engine.frames;
+    const zero = { ...rule, min: 0, max: 0 };
+    const saved = await put([rule, zero]);
+    expect(saved.value.rules).to.deep.equal([rule, zero]);
+    expect(plugin.engine.output.get(1)).to.deep.equal(frame);
+    expect(plugin.engine.frames).to.equal(frames);
+    expect(await run("position.list", {})).to.deep.equal(motion);
+    expect(await run("rule.list", {})).to.deep.equal(rules);
+    expect((await failure(put([]))).detail).to.deep.equal({ staleCorrection: true });
+    const explain = (channel: number) => run<{blockedBy?: unknown[]}>("dmx.explain", { universe: 1, channel });
+    expect((await explain(5)).blockedBy).to.equal(undefined); // no frame rendered yet, including a range starting at zero
+    plugin.engine.park(1, 7, 1);
+    plugin.engine.park(1, 33, 100);
+    for (const value of [99, 100, 150, 151]) {
+      plugin.engine.park(1, 13, value);
+      plugin.engine.render();
+      expect((await explain(11)).blockedBy).to.deep.equal(value >= 100 && value <= 150
+        ? [{ selector: 2, channel: 13, name: "Program", value, min: 100, max: 150 }] : undefined);
+      expect((await explain(5)).blockedBy).to.equal(undefined);
+      expect((await explain(20)).blockedBy).to.equal(undefined);
+    }
+    expect((await explain(31)).blockedBy).to.deep.equal([{ selector: 2, channel: 33, name: "Program", value: 100, min: 100, max: 150 }]);
+    await run("venue.fixture.presence", { fixtures: ["alias"], present: false });
+    expect((await explain(31)).blockedBy).to.equal(undefined);
+    await run("rule.put", { where: "venue", rule: { id: "limit", name: "Limit", level: "venue", target: { channel: "Program" }, max: 135, locked: true } });
+    plugin.engine.render();
+    expect((await explain(11)).blockedBy).to.deep.equal([{ selector: 2, channel: 13, name: "Program", value: 135, min: 100, max: 150 }]);
+    writeFileSync(file, bytes.replace('Number="0">Red', 'Number="0">Blue'));
+    plugin.venue.refreshDefinitions(true);
+    expect((await explain(11)).blockedBy).to.equal(undefined);
+    const fresh = await selection();
+    const stale = await get(fresh);
+    expect(stale.value).to.include({ stale: true });
+    expect(stale.value.rules).to.deep.equal([]);
+    const cleared = await run<View>("venue.fixture.dependencies.put", { fixture, correctionTarget: { ...fresh, settingsVersion: stale.settingsVersion }, rules: [] });
+    expect(cleared.value).to.include({ stale: false });
+    expect((await failure(put([]))).detail).to.deep.equal({ staleCorrection: true });
+  });
+
+  it("suppresses a declaration and rejects edits in personalities affected by a native capability alias", async () => {
+    mkdirSync(own, { recursive: true });
+    const file = path.join(own, "native.qxf");
+    const source = privateFile("venue/native.qxf");
+    writeFileSync(file, rgb);
+    const fixture = "test";
+    plugin.venue.fixtures.put({ id: fixture, name: fixture, manufacturer: "Test", model: "Par RGB", mode: "3 Channel", address: 4, universe: 1 });
+    const select = async () => ({ fixture, version: (await run<DefinitionCorrectionTargets>("library.edit.fixtures", { source, version: (await open(source)).version })).version });
+    const before = await select();
+    const rules = [{ selector: 0, min: 0, max: 255, blocked: [1] }];
+    const read = (correctionTarget: typeof before) => run<GuardedCorrectionResult<unknown>>("venue.fixture.dependencies.get", { fixture, correctionTarget });
+    const put = (correctionTarget: typeof before & { settingsVersion: string }) => run<GuardedCorrectionResult<unknown>>("venue.fixture.dependencies.put", { fixture, correctionTarget, rules });
+    const saved = await read(before);
+    const stored = await put({ ...before, settingsVersion: saved.settingsVersion });
+    plugin.engine.render();
+    const explain = () => run<{ blockedBy?: unknown[] }>("dmx.explain", { universe: 1, channel: 5 });
+    expect((await explain()).blockedBy).to.have.length(1);
+    for (const target of ["Gobo", "Strobe"]) {
+      const alias = '<Capability Min="0" Max="255"><Alias Mode="3 Channel" Channel="Green" With="' + target + '"/></Capability>';
+      writeFileSync(file, rgb.toString().replace('Preset="IntensityRed"/>', 'Preset="IntensityRed">' + alias + '</Channel>'));
+      const selection = await select();
+      expect((await explain()).blockedBy).to.equal(undefined);
+      expect((await failure(read(selection))).message).to.include("QLC+");
+      const key = plugin.venue.modelKeyOf(plugin.venue.fixtures.get(fixture)!)!;
+      const previous = plugin.venue.models.get(key);
+      expect((await failure(put({ ...selection, settingsVersion: stored.settingsVersion }))).message).to.include("QLC+");
+      expect(plugin.venue.models.get(key)).to.deep.equal(previous);
+    }
+  });
+
+  it("edits dependencies in the effective Latin-1 model record without shadowing its other corrections after reload", async () => {
+    mkdirSync(own, { recursive: true });
+    const source = privateFile("venue/latin.qxf");
+    const bytes = readFixture("latin1-eclat.qxf");
+    writeFileSync(path.join(own, "latin.qxf"), bytes);
+    const { draft, version } = await open(source);
+    const fixture = "legacy";
+    const broken = (name: string) => Buffer.from(name, "latin1").toString("utf8");
+    const patch = plugin.venue.fixtures.put({ id: fixture, name: fixture, manufacturer: broken(draft.manufacturer), model: broken(draft.model), mode: draft.modes[0]!.name, universe: 1, address: 1 });
+    const id = modelKey(draft.manufacturer, draft.model);
+    const heads = { follow: false };
+    plugin.venue.models.put({ id, manufacturer: draft.manufacturer, model: draft.model, overrides: { heads } });
+    expect(plugin.venue.modelKeyOf(patch)).not.to.equal(id);
+    expect(plugin.venue.overridesOf(patch).heads).to.deep.equal(heads);
+    const selection = { fixture, version: (await run<DefinitionCorrectionTargets>("library.edit.fixtures", { source, version })).version };
+    const read = () => run<GuardedCorrectionResult<{ rules: unknown[] }>>("venue.fixture.dependencies.get", { fixture, correctionTarget: selection });
+    const put = async (rules: unknown[]) => run("venue.fixture.dependencies.put", { fixture, correctionTarget: { ...selection, settingsVersion: (await read()).settingsVersion }, rules });
+    const rules = [{ selector: 0, min: 100, max: 255, blocked: [1] }];
+    await put(rules);
+    plugin = newSession();
+    expect(plugin.venue.models.list().map(m => m.id)).to.deep.equal([id]);
+    expect(plugin.venue.overridesOf(patch).heads).to.deep.equal(heads);
+    expect((await read()).value.rules).to.deep.equal(rules);
+    await put([]);
+    expect(plugin.venue.models.get(id)?.overrides).to.deep.equal({ heads });
+  });
+
   it("lists only fixtures resolving the exact saved file and mode, including an alias, and keeps overrides outside QXF history", async () => {
     const shared = path.join(root, "fixtures");
     mkdirSync(shared, { recursive: true });

@@ -343,14 +343,15 @@ export function registerVenueCommands(common: ShowCommandScope): void {
     name: "dmx.explain",
     title: "Pourquoi ce canal",
     titleEn: "Why this channel",
-    description: "Why a DMX channel has its value: output value, forcing from the DMX console, the fixture and channel it belongs to, the grand master and the DCAs dosing that fixture (own and effective levels), the channel faders and raw-channel looks writing it, and the rules that bounded it on the last frame. On a pan or tilt channel of a moving head: motion = who places that axis in the motion layer (layer manual/target/look/hold/rest/lock, owner and its look's name, the glide under way: from, to, remainingMs) and the claims it masks (masked); rawLooks then lists a look only when it holds the axis. On a colour channel: its head (fixture.head, accent for a halo) and the looks painting it (paintingLooks: those whose canvas reaches its head, in the order they compose; leaving for one fading out, covered for one a later look covers under looksMerge « last »). track: on a fixture whose tracks are enabled (venue.tracks.get), \"fade\" when the channel follows the transitions, \"jump\" when it jumps (pan/tilt left out).",
+    description: "Why a DMX channel has its value: output value, forcing from the DMX console, the fixture and channel it belongs to, the grand master and the DCAs dosing that fixture (own and effective levels), the channel faders and raw-channel looks writing it, and the rules that bounded it on the last frame. On a pan or tilt channel of a moving head: motion = who places that axis in the motion layer (layer manual/target/look/hold/rest/lock, owner and its look's name, the glide under way: from, to, remainingMs) and the claims it masks (masked); rawLooks then lists a look only when it holds the axis. On a colour channel: its head (fixture.head, accent for a halo) and the looks painting it (paintingLooks: those whose canvas reaches its head, in the order they compose; leaving for one fading out, covered for one a later look covers under looksMerge « last »). blockedBy: declared mode dependencies active on this manual channel in the last local output buffer (inclusive selector range). track: on a fixture whose tracks are enabled (venue.tracks.get), \"fade\" when the channel follows the transitions, \"jump\" when it jumps (pan/tilt left out).",
     right: "dashboards:view",
     readOnly: true,
     profiles: ["setup", "design", "live"],
     schema: z.object({ universe: z.number().int().min(1), channel: z.number().int().min(1).max(512) }),
     run: ({ universe, channel }) => {
       engine.output.check(universe, channel); // an unknown universe is an error, not an empty answer
-      return { universe, channel, value: engine.output.get(universe)[channel - 1] ?? 0, parked: engine.parked(universe)[channel], ...show.explainChannel(universe, channel) };
+      const frame = engine.output.get(universe);
+      return { universe, channel, value: frame[channel - 1] ?? 0, parked: engine.parked(universe)[channel], ...show.explainChannel(universe, channel, engine.hasRendered(universe) ? frame : undefined) };
     },
   });
   reg.register({

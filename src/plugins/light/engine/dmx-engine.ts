@@ -71,6 +71,13 @@ export class DmxEngine {
   /** What still holds after the parks (the locked rules): a forced channel overrides the show, not that. */
   private guard: ((buffers: Uint8Array[]) => void) | undefined;
   frames = 0;
+  private renderedAll = false;
+  private readonly renderedUniverses = new Set<number>();
+
+  /** Before a first render the allocated zero buffers have no diagnostic meaning. */
+  hasRendered(universe: number): boolean {
+    return this.renderedAll || this.renderedUniverses.has(universe);
+  }
 
   constructor(universes: number, tickerOptions: TickerOptions = {}, private readonly audition?: DmxAudition) {
     this.clock = tickerOptions.clock ?? realClock;
@@ -249,7 +256,7 @@ export class DmxEngine {
 
   /** Computes the output buffers. Exposed for tests and previews. */
   render(): readonly Uint8Array[] {
-    if (this.framePhase === "idle" && !this.outstanding) this.computeFrame(this.output.buffers);
+    if (this.framePhase === "idle" && !this.outstanding && this.computeFrame(this.output.buffers)) this.renderedAll = true;
     return this.output.buffers;
   }
 
@@ -331,6 +338,7 @@ export class DmxEngine {
       const revision = this.outputRevision;
       const buffers = staged ? (this.auditionBuffers ??= this.output.buffers.map(buf => new Uint8Array(buf.length))) : this.output.buffers;
       if (!this.computeFrame(buffers, plan)) return;
+      if (!staged) this.renderedAll = true;
       // Renderer, guard and even the sink may retain their own buffers. Only this snapshot
       // describes the approved frame across pre-send work, delivery and observers.
       const approved = staged ? buffers.map(buf => buf.slice()) : buffers;
@@ -358,6 +366,7 @@ export class DmxEngine {
           try {
             this.sink.sendUniverse(i + 1, bytes.slice(), now, currentRevision);
             this.output.buffers[i]!.set(bytes);
+            this.renderedUniverses.add(i + 1);
             siblingsAccepted++;
           } catch (error) {
             // A sibling transport failure must not prevent the reviewed route's guarded return.
@@ -445,6 +454,7 @@ export class DmxEngine {
       return false;
     }
     this.output.get(expected.universe).set(pending.data);
+    this.renderedUniverses.add(expected.universe);
     if (expected.phase === "restore") {
       this.outstanding = undefined;
       this.finishRestore?.("restored");

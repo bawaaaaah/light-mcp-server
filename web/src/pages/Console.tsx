@@ -4,7 +4,7 @@ import { useT } from "../i18n-context";
 import { stream } from "../ws";
 import { quoted } from "../typography";
 import { FixtureReset } from "../components/FixtureReset";
-import type { ResetPreview } from "../../../src/plugins/light/show/runtime";
+import type { ChannelExplanation, ResetPreview } from "../../../src/plugins/light/show/runtime";
 
 interface Patched {
   id: string;
@@ -16,7 +16,7 @@ interface Patched {
 
 const PATCHED_ONLY = "console.patchedOnly";
 
-interface Explain {
+interface Explain extends Pick<ChannelExplanation, "blockedBy"> {
   universe: number;
   channel: number;
   value: number;
@@ -120,6 +120,16 @@ function WhyPanel({ why, onClose, onError }: { why: Explain; onClose: () => void
         ) : (
           <li className="hint">{t.whyNoFixture}</li>
         )}
+        {why.blockedBy?.map(({ selector, channel, name, value, min, max }, index) => (
+          <li key={`${selector}:${min}:${max}:${index}`} className="warn">
+            {t.dmxDependencies.reason
+              .replace("{channel}", String(channel))
+              .replace("{value}", String(value))
+              .replace("{min}", String(min))
+              .replace("{max}", String(max))
+              .replace("{name}", () => name)}
+          </li>
+        ))}
         {why.wheel && (
           <li className="why-wheel">
             {t.whyWheelSlot} {why.wheel.slot} (<WheelColors hex={why.wheel.color} />)
@@ -230,10 +240,29 @@ export function ConsolePage(): ReactElement {
   const [why, setWhy] = useState<Explain | null>(null);
   useEffect(() => {
     if (explained === null) return setWhy(null);
-    const load = () => void cmd<Explain>("dmx.explain", { universe, channel: explained }).then(setWhy, (e: Error) => setError(e.message));
-    load();
-    const poll = window.setInterval(load, 1000);
-    return () => window.clearInterval(poll);
+    let current = true;
+    let polling = false;
+    const load = async () => {
+      if (polling) return;
+      polling = true;
+      try {
+        const result = await cmd<Explain>("dmx.explain", { universe, channel: explained });
+        if (current) setWhy(result);
+      } catch (cause) {
+        if (current) {
+          setWhy(null);
+          setError((cause as Error).message);
+        }
+      } finally {
+        polling = false;
+      }
+    };
+    void load();
+    const poll = window.setInterval(() => void load(), 1000);
+    return () => {
+      current = false;
+      window.clearInterval(poll);
+    };
   }, [explained, universe]);
   const pending = useRef(new Map<number, number>());
   const timer = useRef<number | null>(null);
@@ -376,8 +405,8 @@ export function ConsolePage(): ReactElement {
         )}
       </section>
       {patch !== null && fixtures.length === 0 && <p className="hint">{t.noPatchHere}</p>}
-      {why && <WhyPanel key={`${why.universe}.${why.channel}`} why={why} onClose={closeWhy} onError={setError} />}
-      {!why && <p className="hint">{t.whyChannelHelp}</p>}
+      {why && why.channel === explained && why.universe === universe && <WhyPanel key={`${why.universe}.${why.channel}`} why={why} onClose={closeWhy} onError={setError} />}
+      {(!why || why.channel !== explained || why.universe !== universe) && <p className="hint">{t.whyChannelHelp}</p>}
       {byFixture ? (
         <div className="channels by-fixture">
           {fixtures.map((f) => (

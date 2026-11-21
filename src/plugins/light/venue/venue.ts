@@ -6,6 +6,7 @@
  * per fixture, raw values for special channels) and the venue converts it. A show written on a
  * canvas therefore plays on another venue's kit unchanged — only the canvas rendering differs.
  */
+import { isDependencyEdit } from "./mode-dependencies.js";
 import { FixtureOverridesSchema, mergeOverrides, modelKey, modelKeyOrUndefined, ModelOverridesSchema, type FixtureOverrides, type ModelOverrides, type TravelOverrides } from "./overrides.js";
 import { travelOf } from "./travel.js";
 import { statSync } from "node:fs";
@@ -260,6 +261,7 @@ export class Venue {
     this.models = store.collection("models", ModelOverridesSchema);
     this.aliases = store.collection("aliases", AliasSchema);
     store.onChange(e => {
+      if (isDependencyEdit(e)) return;
       if (isPhysicalModeObservation(e)) {
         const resolved = this.resolved.get(e.id);
         const fixture = this.fixtures.get(e.id);
@@ -516,7 +518,7 @@ export class Venue {
    * A fixture's model corrections: under its model's key (through an alias), else — a Latin-1 definition patched under
    * its old misread names, or the other way round — under the definition's proper names (T20b review 3).
    */
-  private modelRecord(patch: { manufacturer: string; model: string }): ModelOverrides | undefined {
+  modelRecord(patch: { manufacturer: string; model: string }): ModelOverrides | undefined {
     const names = this.modelOf(patch);
     const key = modelKeyOrUndefined(names.manufacturer, names.model);
     const own = key ? this.models.get(key) : undefined;
@@ -556,8 +558,10 @@ export class Venue {
     }
     // an aliased model's corrections are its target's (T20b, decision Q5)
     const names = this.modelOf(f);
-    const id = modelKey(names.manufacturer, names.model);
-    const m = this.models.get(id);
+    const key = modelKey(names.manufacturer, names.model);
+    // A diagnostic edit must never shadow effective corrections stored under a legacy spelling.
+    const m = part === "dependencies" ? this.modelRecord(f) : this.models.get(key);
+    const id = m?.id ?? key;
     const overrides = withPart(m?.overrides);
     const next = Object.keys(overrides).length ? { id, manufacturer: m?.manufacturer ?? names.manufacturer, model: m?.model ?? names.model, overrides } : undefined;
     if (guarded) saveGuardedOverride(this.store, this.models, m, next, part);

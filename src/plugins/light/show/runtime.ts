@@ -11,6 +11,7 @@
  * show/colour-layer.ts, each reading the runtime through a narrow host interface. The public methods of both stay on
  * ShowRuntime as one-line delegates.
  */
+import { ModeDependencies, isDependencyEdit } from "../venue/mode-dependencies.js";
 import { createHash } from "node:crypto";
 import { isPhysicalModeObservation } from "../venue/physical-mode.js";
 import { UNIVERSE_SLOTS } from "../venue/patch-check.js";
@@ -208,6 +209,7 @@ interface ComposePass {
 
 /** What `ShowRuntime.explainChannel` answers: `intensity` is absent when no fixture owns the channel. */
 export interface ChannelExplanation {
+  blockedBy?: ReturnType<ModeDependencies["blocking"]>;
   /** `head`: the colour head (0-based) the channel drives on a fixture with several; `accent` when that head is an accent one (a halo). */
   fixture: { id: string; name: string; offset: number; channel: string | undefined; attribute: FixtureChannel["attribute"] | undefined; definition: boolean; head?: number; accent?: true } | undefined;
   /**
@@ -387,7 +389,7 @@ export class ShowRuntime {
     });
     // a patch change may put another fixture's channel on a remembered slot: the Reset protection forgets
     venue.store.onChange((e) => {
-      if ((e.collection === "fixtures" && !isPhysicalModeObservation(e)) || e.collection === "models") this.atRest.clear();
+      if ((e.collection === "fixtures" && !isPhysicalModeObservation(e)) || (e.collection === "models" && !isDependencyEdit(e))) this.atRest.clear();
     });
     store.onChange((e) => {
       // a named position saved (a command, a version restored): the looks following it know at once what it covers
@@ -1473,7 +1475,7 @@ export class ShowRuntime {
    * raw-channel looks writing it, and the rules that bounded it on the last frame. The caller adds
    * the output value and any forcing from the console, which live in the engine.
    */
-  explainChannel(universe: number, channel: number): ChannelExplanation {
+  explainChannel(universe: number, channel: number, frame?: Uint8Array): ChannelExplanation {
     // an installed fixture first: an absent one on the same address sends nothing there
     const fixture = [...this.venue.installed(), ...this.venue.fixtures.list().filter((f) => this.venue.absent.has(f.id))].find((f) => {
       if (f.universe !== universe || channel < f.address) return false;
@@ -1552,7 +1554,10 @@ export class ShowRuntime {
     const reset = "error" in r || this.venue.absent.has(fixture.id) ? undefined : this.resetPreview(r);
     const until = reset ? this.resets.get(fixture.id) : undefined;
     const remaining = until === undefined ? 0 : until - this.now();
+    const blockedBy = frame && !("error" in r) && !this.venue.absent.has(fixture.id)
+      ? new ModeDependencies(this.venue, r).blocking(offset, frame) : [];
     return {
+      ...(blockedBy.length ? { blockedBy } : {}),
       ...(painting.length ? { paintingLooks: painting } : {}),
       ...(wheel ? { wheel } : {}),
       ...(track ? { track } : {}),

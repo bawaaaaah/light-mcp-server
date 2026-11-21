@@ -190,6 +190,14 @@ describe("what a command changes, measured (T45)", () => {
     ["venue.fixture.put", { fixture: { id: "h1", name: "Tête", manufacturer: "Test", model: "Head", mode: "4 Channel", universe: 1, address: 160 } }],
     ["venue.fixture.mark", { id: "bar-0", name: "Barre jardin" }],
     ["venue.fixture.orient", { id: "spot", facing: "audience" }],
+    ["venue.fixture.dependencies.put", async () => {
+      const fixture = "spot";
+      const source = { kind: "library", id: await definition("Spot 7"), action: "copy" };
+      const opened = await run("library.edit.open", { source }) as { version: string };
+      const { version } = await run("library.edit.fixtures", { source, version: opened.version }) as { version: string };
+      const { settingsVersion } = await run("venue.fixture.dependencies.get", { fixture, correctionTarget: { fixture, version } }) as { settingsVersion: string };
+      return { fixture, correctionTarget: { fixture, version, settingsVersion }, rules: [{ selector: 0, min: 128, max: 255, blocked: [1] }] };
+    }],
     ["venue.fixture.heads.set", { fixture: "bar-0", scope: "fixture", follow: false }],
     ["venue.fixture.heads.clear", { fixture: "bar-0", scope: "fixture" }],
     ["venue.fixture.travel.set", { fixture: "spot", scope: "fixture", panMax: 500 }],
