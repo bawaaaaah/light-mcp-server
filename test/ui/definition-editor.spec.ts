@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { parseQxf } from "../../src/plugins/light/venue/qxf-import.js";
+import type { WheelOverrides } from "../../src/plugins/light/venue/overrides.js";
 import type { QxfDraft } from "../../src/plugins/light/venue/qxf-draft.js";
 
 const manufacturer = "Test Editor";
@@ -469,4 +470,62 @@ test("saves venue corrections independently of the draft and requires a fresh fi
   await expect(editor.getByRole("status")).toContainText("Le patch a changé");
   await editor.getByRole("tab", { name: "Identité" }).click();
   await expect(notes).toHaveValue("Brouillon local");
+});
+
+test("keeps the selected scope’s wheel colour during a delayed reload and describes an absent fixture on a phone", async ({ page, request }) => {
+  const fixture = { id: fixedId, name: "Appareil au nom très long pour l’affichage sur un téléphone", manufacturer: "Test", model: "Spot 7", mode: "Standard", universe: 2, address: 150 };
+  await command(request, "venue.fixture.put", { fixture });
+  const wheelView = () => command<{ model: WheelOverrides | null; own: WheelOverrides | null }>(request, "venue.wheel.get", { id: fixedId });
+  const baseline = (await wheelView()).model;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  try {
+    await command(request, "venue.wheel.put", { id: fixedId, scope: "model", wheel: { slots: { "16": { color: "#ee1111" } } } });
+    await command(request, "venue.fixture.presence", { fixtures: [fixedId], present: false });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openLibrary(page);
+    await page.getByRole("button", { name: "Partir d’un modèle" }).click();
+    const choice = page.getByRole("dialog", { name: "Choisir une définition de départ" });
+    await choice.getByRole("searchbox").fill("Spot 7");
+    await choice.getByRole("button", { name: /Test Spot 7/ }).click();
+    await choice.getByRole("button", { name: "Faire une copie" }).click();
+    const editor = editorOf(page);
+    await editor.getByRole("tab", { name: "Corrections du lieu" }).click();
+    const selection = editor.getByRole("combobox", { name: "Appareil du lieu" });
+    await selection.selectOption(fixedId);
+    await expect(editor.getByText("Cet appareil est absent de ce show.", { exact: true })).toBeVisible();
+    await expect(selection).toHaveAccessibleDescription("Cet appareil est absent de ce show.");
+    await snap(editor, "phone-absent-visible");
+    await editor.getByRole("button", { name: "Roue de couleurs…", exact: true }).click();
+    const panel = editor.getByRole("group", { name: "Roue de couleurs…" });
+    const red = panel.getByLabel("Couleur réelle de la case · Red", { exact: true });
+    await panel.getByRole("radio", { name: "Cet appareil seul" }).click();
+    await expect(red).toHaveValue("#ee1111");
+    let started!: () => void;
+    const fetched = new Promise<void>(resolve => { started = resolve; });
+    await page.route("**/commands/venue.wheel.get", async route => {
+      const response = await route.fetch();
+      started();
+      await held;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    await red.fill("#aa2222");
+    await fetched;
+    await panel.getByRole("radio", { name: "Ce modèle", exact: true }).click();
+    await expect(red).toHaveValue("#ee1111");
+    release();
+    await expect(editor.getByRole("status").filter({ hasText: "Correction enregistrée" })).toBeVisible();
+    await expect(red).toHaveValue("#ee1111");
+    await snap(editor, "phone-wheel-confirmed-model");
+    const saved = await wheelView();
+    expect(saved.model?.slots?.["16"]?.color).toBe("#ee1111");
+    expect(saved.own?.slots?.["16"]?.color).toBe("#aa2222");
+    await panel.getByRole("radio", { name: "Cet appareil seul" }).click();
+    await expect(red).toHaveValue("#aa2222");
+  } finally {
+    release();
+    await command(request, "venue.fixture.presence", { fixtures: [fixedId], present: true });
+    if (baseline) await command(request, "venue.wheel.put", { id: fixedId, scope: "model", wheel: baseline });
+    else await command(request, "venue.wheel.clear", { id: fixedId, scope: "model" });
+  }
 });

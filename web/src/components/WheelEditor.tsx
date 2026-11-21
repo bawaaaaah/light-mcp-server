@@ -84,8 +84,8 @@ export function WheelEntry({ fixtureId, onSaved, command = cmd }: { fixtureId: s
   const [turn, setTurn] = useState("");
   // puts go one after the other, each built on the settings the one before sent (two quick edits never overwrite each other)
   const chain = useRef<Promise<unknown>>(Promise.resolve());
-  const latest = useRef<{ scope: Scope; settings: WheelSettings } | null>(null);
-  const inflight = useRef(0);
+  const latest = useRef<Partial<Record<Scope, WheelSettings>>>({});
+  const inflight = useRef({ model: 0, fixture: 0 });
   const sentTurn = useRef<number | null>(null);
   const scopeRadio = useRef<SegmentedRadioHandle>(null);
   const load = useCallback(
@@ -109,27 +109,27 @@ export function WheelEntry({ fixtureId, onSaved, command = cmd }: { fixtureId: s
   useEffect(() => {
     sentTurn.current = null;
     setTurn(String(shownTurn));
-  }, [shownTurn]);
+  }, [fixtureId, scope, shownTurn]);
   if (!info) return null;
   const saved = () => load().then(onSaved);
   /** The settings of this scope as the last put left them, else as loaded. */
-  const base = (): WheelSettings => (latest.current?.scope === scope ? latest.current.settings : current);
+  const base = (): WheelSettings => (latest.current[scope] ?? current);
   const save = (edit: (c: WheelSettings) => WheelSettings) => {
     setError("");
     const wheel = edit(base());
     const at = scope;
-    latest.current = { scope: at, settings: wheel };
-    inflight.current += 1;
+    latest.current[at] = wheel;
+    inflight.current[at] += 1;
     chain.current = chain.current
       .then(() => command("venue.wheel.put", { id: fixtureId, scope: at, wheel }).then(saved))
       .catch((e: Error) => {
         sentTurn.current = null;
-        latest.current = null;
+        delete latest.current[at];
         setError(e.message);
       })
       .finally(() => {
-        inflight.current -= 1;
-        if (inflight.current === 0) latest.current = null;
+        inflight.current[at] -= 1;
+        if (inflight.current[at] === 0) delete latest.current[at];
       });
   };
   /** Asked inline, never in a window; the focus goes back to the scope in force once answered. */
@@ -138,7 +138,7 @@ export function WheelEntry({ fixtureId, onSaved, command = cmd }: { fixtureId: s
     scopeRadio.current?.focus();
     if (!confirmed) return;
     setError("");
-    latest.current = null;
+    delete latest.current[scope];
     chain.current = chain.current.then(() => command("venue.wheel.clear", { id: fixtureId, scope }).then(saved)).catch((e: Error) => setError(e.message));
   };
   const slotOf = (s: Slot): SlotSettings => current.slots?.[String(s.min)] ?? {};
@@ -190,7 +190,7 @@ export function WheelEntry({ fixtureId, onSaved, command = cmd }: { fixtureId: s
               <span>{t.wheelColAnswers}</span>
               <span>{t.wheelColOff}</span>
             </div>
-            <ul>
+            <ul key={fixtureId + "/" + scope}>
               {info.slots.map((s) => {
                 const own = slotOf(s);
                 const real = own.color ?? s.color;

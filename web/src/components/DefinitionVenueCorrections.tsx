@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactElement } from "react";
 import type { CorrectionTarget, DefinitionCorrectionTargets, GuardedCorrectionResult } from "../../../src/plugins/light/commands/definition-corrections";
 import type { QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands";
 import { ApiError, cmd, type VenueCorrectionCommand } from "../api";
@@ -58,6 +58,8 @@ export function DefinitionVenueCorrections({ source, version, dirty, onStaleSour
     targets: Targets | undefined; selected: CorrectionTarget | undefined; changed: boolean;
   }>({ targets: undefined, selected: undefined, changed: false });
   const [error, setError] = useState("");
+  const absenceHint = useId();
+  const isAbsent = selected && targets?.fixtures.some(item => item.id === selected.fixture && item.absent);
   const chooser = useRef<HTMLSelectElement>(null);
   const refreshButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -105,7 +107,7 @@ export function DefinitionVenueCorrections({ source, version, dirty, onStaleSour
       {targets && targets.fixtures.length > 0 && (
         <label className="field qxf-correction-fixture">
           <span>{t.correctionFixture}</span>
-          <select ref={chooser} value={selected?.fixture ?? ""} onChange={(event) => select(event.target.value)}>
+          <select ref={chooser} aria-describedby={isAbsent ? absenceHint : undefined} value={selected?.fixture ?? ""} onChange={(event) => select(event.target.value)}>
             <option value="">{t.correctionChoose}</option>
             {targets.fixtures.map((fixture) => <option key={fixture.id} value={fixture.id}>
               {fixture.name} · {fixture.mode} · U{fixture.universe}/{fixture.address}{fixture.absent && ` · ${t.correctionAbsent}`}
@@ -113,6 +115,7 @@ export function DefinitionVenueCorrections({ source, version, dirty, onStaleSour
           </select>
         </label>
       )}
+      {isAbsent && <p id={absenceHint} className="hint" role="status">{t.correctionAbsentSelected}</p>}
       {changed && <p role="status">{t.correctionChanged}</p>}
       {targets?.fixtures.length === 0 && <p className="hint" role="status">{t.correctionNone}</p>}
       {!targets && !error && <p className="hint" role="status">{texts.loading}</p>}
