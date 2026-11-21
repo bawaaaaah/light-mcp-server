@@ -41,7 +41,7 @@ interface DefinitionPlan {
 }
 
 type Change = ({ kind: "save"; args: { source: QxfEditSource; version: string; draft: QxfDraft } } |
-  { kind: "restore"; args: { id: string; previous: string } }) & { migrationOptions?: MigrationOptions };
+  { kind: "restore"; args: { id: string; previous: string; version: string } }) & { migrationOptions?: MigrationOptions };
 
 type Review = { change: Change; plan: DefinitionPlan };
 const commandOf = (change: Change) => change.kind === "save" ? "library.edit" : "library.edit.restore";
@@ -214,8 +214,8 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
     });
   };
   const restore = (previous: string) => {
-    if (!privateFile || sourceUnverified || (dirty && !window.confirm(t.discard))) return;
-    preview({ kind: "restore", args: { id: source.id, previous } });
+    if (!privateFile || !opened || sourceUnverified || (dirty && !window.confirm(t.discard))) return;
+    preview({ kind: "restore", args: { id: source.id, previous, version: opened.version } });
   };
   const focusTab = (next: Section) => {
     setTab(next);
@@ -372,7 +372,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
                   await downloadLibraryDefinition(source.id);
                 })}>{texts.qxfExport}</button>
               )}
-              {lastVersion && <button type="button" className="ghost" disabled={busy || sourceUnverified} onClick={() => restore(lastVersion)}>{t.undoSave}</button>}
+              {lastVersion && <button type="button" className="ghost" disabled={busy || !opened || sourceUnverified} onClick={() => restore(lastVersion)}>{t.undoSave}</button>}
               {draft && opened && (
                 <button ref={previewButton} className="primary" type="button" disabled={busy || sourceUnverified || !ready?.complete || Boolean(invalid)}
                   onClick={() => preview({ kind: "save", args: { source, version: opened.version, draft } })}>

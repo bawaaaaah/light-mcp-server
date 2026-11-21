@@ -177,6 +177,19 @@ test("maps a renamed mode and keeps the draft when the restoration source change
   const inverseMapping = editor.getByRole("combobox", { name: "Mode de remplacement pour Scène" });
   const recalculate = editor.getByRole("button", { name: "Recalculer l’aperçu DMX" });
   const restore = editor.getByRole("button", { name: "Restaurer cette version", exact: true });
+  const reload = editor.getByRole("button", { name: "Rouvrir la définition" });
+  await writeConcurrentNote(request, "Note avant le premier aperçu");
+  page.once("dialog", async (dialog) => { await dialog.accept(); });
+  await undo.click();
+  await expect(editor.getByRole("alert")).toContainText("La définition d’origine a changé.");
+  await expect(inverseMapping).toHaveCount(0);
+  await expect(restore).toHaveCount(0);
+  await expect(undo).toBeDisabled();
+  await expect(notes).toHaveValue("Brouillon local");
+  page.once("dialog", async (dialog) => { await dialog.accept(); });
+  await reload.click();
+  await expect(notes).toHaveValue("Note avant le premier aperçu");
+  await notes.fill("Brouillon local");
   page.once("dialog", async (dialog) => { await dialog.accept(); });
   await undo.click();
   await inverseMapping.selectOption("Standard");
@@ -188,7 +201,6 @@ test("maps a renamed mode and keeps the draft when the restoration source change
   await editor.getByRole("button", { name: "Revenir au brouillon" }).click();
   await expect(notes).toHaveValue("Brouillon local");
   await expect(undo).toBeDisabled();
-  const reload = editor.getByRole("button", { name: "Rouvrir la définition" });
   page.once("dialog", async (dialog) => { await dialog.dismiss(); });
   await reload.click();
   await expect(notes).toHaveValue("Brouillon local");

@@ -102,6 +102,10 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     }
   }
 
+  function openedVersion(source: QxfEditSource, read: DefinitionText | undefined): string {
+    return digest(stableStringify([place(), source.kind === "library" ? source : source.kind, read && digest(read.bytes)]));
+  }
+
   function open(source: QxfEditSource) {
     let file: SourceFile | undefined;
     let read: DefinitionText | undefined;
@@ -117,7 +121,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       checkSize(Buffer.byteLength(source.base64, "base64"));
       read = decodeDefinition(Buffer.from(source.base64, "base64"));
     }
-    const version = digest(stableStringify([place(), source.kind === "library" ? source : source.kind, read && digest(read.bytes)]));
+    const version = openedVersion(source, read);
     return { read, file: source.kind === "library" && source.action === "edit" ? file : undefined, version };
   }
 
@@ -338,9 +342,9 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
   });
   reg.register({
     name: "library.edit.restore", title: "Revenir à une version de la définition", titleEn: "Restore a fixture definition version",
-    description: "Restore exact bytes from the private file’s own version history. Preview with dryRun and submit the returned token. The patch checks and the backup of the version being replaced are the same as for library.edit.",
+    description: "Restore exact bytes from the private file’s own version history. Pass the version from library.edit.open to keep the preview and restore bound to the version you saw. Preview with dryRun and submit the returned token. The patch checks and the backup of the version being replaced are the same as for library.edit.",
     right: "show:write", hints: "D", changes: ["definitions", "patch", "looks", "faders", "canvases", "motion"], profiles: ["setup"],
-    schema: z.object({ id: z.string().min(1), previous: z.string().min(1), ...confirmation }), dry: (a) => a.dryRun,
+    schema: z.object({ id: z.string().min(1), previous: z.string().min(1), version: z.string().optional(), ...confirmation }), dry: (a) => a.dryRun,
     eventArgs: ({ id, previous }) => ({ id, previous }),
     run: async (a, ctx) => {
       const key = await s.definitionReviewKey?.();
@@ -348,6 +352,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
         if (parseLibraryId(a.id).folder !== "venue") throw new CommandError("invalid", say("Une version privée du lieu est requise.", "A private venue version is required."));
         const file = libraryFile(a.id);
         const read = readDefinitionText(file.path);
+        if (a.version !== undefined && a.version !== openedVersion({ kind: "library", action: "edit", id: a.id }, read)) throw stale();
         const bytes = venue.store.readHistoryBytes(a.previous, historyFile(file.file));
         if (!bytes) throw new CommandError("invalid", say("Version inconnue pour cette définition.", "Unknown version of this definition."));
         const current = qxfArtworkBindings(read.text);
