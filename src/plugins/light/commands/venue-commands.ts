@@ -9,6 +9,9 @@ import { GENERIC_DIMMER, sameName } from "../venue/qxf-import.js";
 import { trackNamesProblem } from "../venue/tracks.js";
 import { stopsOutsideTravel } from "../venue/stops-check.js";
 import { channelModes } from "../venue/channel-modes.js";
+import { modeChannels, modePreview, namedRanges } from "../venue/channel-list.js";
+import { aliasOf } from "../venue/aliases.js";
+import { fixtureNameKey } from "../venue/names.js";
 import { sameNameMessage, sameSignatureMessage } from "../venue/definition-duplicates.js";
 import { GroupSchema } from "../show/model.js";
 import { RESET_ORIGINS, RESET_WINDOW_MS, resetChannels } from "../rules/reset-protection.js";
@@ -25,15 +28,50 @@ export function registerVenueCommands(common: ShowCommandScope): void {
     name: "venue.library",
     title: "Bibliothèque de fixtures",
     titleEn: "Fixture library",
-    description: "Fixture definitions available (manufacturer, model, modes with channel count and heads), the .qxf files then QLC+'s built-in generic dimmer.",
+    description: "Fixture definitions available (manufacturer, model, modes with channel count and heads), the .qxf files then QLC+'s built-in generic dimmer. forPatch gives each mode's footprint as it resolves in the patch, through model aliases, and omits modes that would not resolve.",
     right: "dashboards:view",
     readOnly: true,
     profiles: ["setup"],
-    schema: z.object({ search: z.string().optional() }),
-    run: ({ search }) =>
-      (venue.refreshDefinitions(), [...venue.definitions, GENERIC_DIMMER])
-        .filter((d) => !search || `${d.manufacturer} ${d.model}`.toLowerCase().includes(search.toLowerCase()))
-        .map((d) => ({ manufacturer: d.manufacturer, model: d.model, type: d.type, modes: d.modes.map((m) => ({ name: m.name, channels: m.channels.length, heads: m.heads.length })) })),
+    schema: z.object({ search: z.string().optional(), forPatch: z.boolean().optional() }),
+    run: ({ search, forPatch }) => {
+      venue.refreshDefinitions();
+      const definitions = [...venue.definitions, GENERIC_DIMMER];
+      // The first file wins. Index it once so a large catalogue does not require one linear lookup per model.
+      const winners = forPatch ? new Map(definitions.toReversed().map((d) => [fixtureNameKey(d), d])) : undefined;
+      const query = search?.toLowerCase();
+      return definitions
+        .filter((d) => !query || `${d.manufacturer} ${d.model}`.toLowerCase().includes(query))
+        .map(({ manufacturer, model, type, modes: fileModes }) => {
+          const names = { manufacturer, model };
+          const sourceModes = winners?.get(fixtureNameKey(names))?.modes ?? fileModes;
+          const alias = forPatch && aliasOf(venue.aliases, manufacturer, model);
+          const seen = new Set<string>();
+          const modes = sourceModes.flatMap((source) => {
+            if (forPatch && seen.has(source.name)) return [];
+            seen.add(source.name);
+            const mode = alias ? venue.definitionModeFor({ ...names, mode: source.name }).mode : source;
+            return mode ? [{ name: source.name, channels: mode.channels.length, heads: mode.heads.length }] : [];
+          });
+          return { ...names, type, modes };
+        });
+    },
+  });
+  reg.register({
+    name: "venue.library.mode",
+    title: "Canaux d’un mode de la bibliothèque",
+    titleEn: "Library mode channels",
+    description: "The ordered channels of one DMX mode of a library model, with their names, attributes, colour components, zone numbers and DMX ranges from the definition with their capability kinds. Offsets are 0-based, zone numbers are 1-based. No fixture needs to be patched.",
+    right: "dashboards:view",
+    readOnly: true,
+    profiles: ["setup"],
+    schema: z.object({ manufacturer: z.string(), model: z.string(), mode: z.string() }),
+    run: (names) => {
+      venue.refreshDefinitions();
+      const { def, mode } = venue.definitionModeFor(names);
+      if (!def) throw new CommandError("invalid", say(`définition introuvable : ${names.manufacturer} ${names.model}`, `definition not found: ${names.manufacturer} ${names.model}`));
+      if (!mode) throw new CommandError("invalid", say(`mode inconnu pour ${names.model} : ${names.mode}`, `unknown mode for ${names.model}: ${names.mode}`));
+      return modePreview(def, mode);
+    },
   });
   reg.register({
     name: "venue.fixture.list",
@@ -96,12 +134,11 @@ export function registerVenueCommands(common: ShowCommandScope): void {
         const channels =
           "error" in r
             ? []
-            : r.mode.channels.map((name, offset) => {
-                const ch = r.def.channels.get(name);
-                const caps = ch?.capabilities ?? [];
-                // modes: the same ranges grouped (variants of one mode, a continuous one), computed, never stored (venue/channel-modes.ts)
-                return { offset, name, attribute: ch?.attribute ?? "other", ...(ch?.color ? { color: ch.color } : {}), ...(caps.length > 1 ? { ranges: caps.map(({ min, max, name: n }) => ({ min, max, name: n })), modes: channelModes(caps) } : {}) };
-              });
+            : modeChannels(r.def, r.mode).map(({ capabilities, ...channel }) => ({
+                ...channel,
+                // Grouped variants for the live panel, alongside the original ranges.
+                ...(capabilities.length > 1 ? { ranges: namedRanges(capabilities), modes: channelModes(capabilities) } : {}),
+              }));
         return { id: f.id, name: f.name, model: `${f.manufacturer} ${f.model}`, universe: f.universe, address: f.address, ...(f.color ? { color: f.color } : {}), ...("error" in r ? {} : { type: r.def.type }), channels };
       }),
   });

@@ -10,12 +10,12 @@ import { z } from "zod";
 import { CommandError, type CommandRegistry } from "./registry.js";
 import type { ShowRuntime } from "../show/runtime.js";
 import type { PatchedFixture, Venue } from "../venue/venue.js";
-import { GENERIC_DIMMER, findMode, normaliseName, parseQxf, sameName, type FixtureDefinition } from "../venue/qxf-import.js";
+import { GENERIC_DIMMER, findMode, parseQxf, sameName, type FixtureDefinition } from "../venue/qxf-import.js";
 import { describeDiff, diffDefinitions, findDuplicateDefinitions } from "../venue/definition-duplicates.js";
 import { aliasOf, aliasTarget, modeTable, retargetAliases, storedModes, type Alias } from "../venue/aliases.js";
 import { modelKey, modelKeyOrUndefined } from "../venue/overrides.js";
 import { decodeDefinition, definitionFileName } from "../venue/definition-files.js";
-import { isGenericDimmer } from "../venue/names.js";
+import { fixtureNameKey, isGenericDimmer } from "../venue/names.js";
 import { normalisedDefinition, resolveModels } from "../data/archive-fixtures.js";
 import { copyDefinition, emptyTrash, otherVenuesUsage, venueName, writeWhole, folderOf, freeFileName, libraryId, listTrash, moveToTrash, otherVenuesUsing, parseLibraryId, readDefinitionText, renameDefinition, restoreDirOf, restoreFromTrash, trashEntry, writeDefinition, type LibraryDirs, type LibraryFolder } from "../venue/library.js";
 import { say } from "../../../core/lang.js";
@@ -61,13 +61,11 @@ const fileById = (venue: Venue, id: string): LibraryFile => {
 
 const sameModel = (a: { manufacturer: string; model: string }, b: { manufacturer: string; model: string }) => sameName(a.manufacturer, b.manufacturer) && sameName(a.model, b.model);
 
-const nameKey = (m: { manufacturer: string; model: string }) => `${normaliseName(m.manufacturer)}|${normaliseName(m.model)}`;
-
 /** The file each model resolves to (the first in reading order), by its normalised names: one pass, for large libraries. */
 function winnersOf(files: readonly { path: string; def: FixtureDefinition }[]): Map<string, string> {
   const out = new Map<string, string>();
   for (const f of files) {
-    const k = nameKey(f.def);
+    const k = fixtureNameKey(f.def);
     if (!out.has(k)) out.set(k, path.resolve(f.path));
   }
   return out;
@@ -79,8 +77,8 @@ function usageByFile(venue: Venue, winners = winnersOf(venue.libraryFiles())): M
   for (const f of venue.fixtures.list()) {
     const to = aliasTarget(venue.aliases, f);
     // by its names, else as the venue resolves it (a Latin-1 file under its old misread names: answersTo)
-    const legacy = winners.has(nameKey(to)) ? undefined : venue.definitionFileFor(to.manufacturer, to.model)?.path;
-    const key = winners.get(nameKey(to)) ?? (legacy ? path.resolve(legacy) : isGenericDimmer(to.manufacturer, to.model) ? BUILTIN_ID : undefined);
+    const legacy = winners.has(fixtureNameKey(to)) ? undefined : venue.definitionFileFor(to.manufacturer, to.model)?.path;
+    const key = winners.get(fixtureNameKey(to)) ?? (legacy ? path.resolve(legacy) : isGenericDimmer(to.manufacturer, to.model) ? BUILTIN_ID : undefined);
     if (key) out.set(key, [...(out.get(key) ?? []), f]);
   }
   return out;
@@ -242,7 +240,7 @@ export function registerLibraryCommands(reg: CommandRegistry, s: LibraryServices
       const key = modelKeyOrUndefined(f.def.manufacturer, f.def.model);
       const alias = aliasOf(venue.aliases, f.def.manufacturer, f.def.model);
       // only the file in use is followed: an ignored copy of the model is not what the aliases resolve
-      const from = winners.get(nameKey(f.def)) === path.resolve(f.path) ? aliases.filter((a) => sameModel(a.to, f.def)) : [];
+      const from = winners.get(fixtureNameKey(f.def)) === path.resolve(f.path) ? aliases.filter((a) => sameModel(a.to, f.def)) : [];
       return {
         id: f.id,
         file: f.file,
@@ -252,7 +250,7 @@ export function registerLibraryCommands(reg: CommandRegistry, s: LibraryServices
         type: f.def.type,
         modes: f.def.modes.map((m) => ({ name: m.name, channels: m.channels.length, heads: m.heads.length })),
         /** This file is the one the library uses for its model (the first in reading order). */
-        winner: winners.get(nameKey(f.def)) === path.resolve(f.path),
+        winner: winners.get(fixtureNameKey(f.def)) === path.resolve(f.path),
         /** Every file of this model (itself included), when there are several. */
         copies: copies.get(f.id) ?? [],
         /** Other names with the same structure (modes, channels, ranges): the first few, and how many there are. */

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
 import { cmd, lightState } from "../api";
 import { useNav } from "../app-context";
 import { useT } from "../i18n-context";
@@ -10,6 +10,7 @@ import { AIM_COLOR, StagePlan, type DrawnZone, type PlanZone } from "../componen
 import { Calibration } from "../components/Calibration";
 import { RulesPanel } from "../components/RulesPanel";
 import { FixtureMenu } from "../components/FixtureMenu";
+import { FixtureModePreview } from "../components/FixtureModePreview";
 import { hasQxfFile, QxfExport } from "../components/QxfExport";
 import { ZoneMenu } from "../components/ZoneMenu";
 import { confirmDelete } from "../components/confirmDelete";
@@ -159,11 +160,19 @@ export function VenuePage(): ReactElement {
     void cmd<VenueRow[]>("venue.list").then(setVenueRows).catch((e: Error) => setError(e.message));
     void cmd<ShowRow[]>("show.list").then(setShowRows).catch(() => undefined);
   }, []);
+  const libraryRead = useRef(0);
+  const loadLibrary = useCallback(() => {
+    const request = ++libraryRead.current;
+    void cmd<Def[]>("venue.library", { forPatch: true }).then((defs) => {
+      if (request === libraryRead.current) setLibrary(defs);
+    }, () => undefined);
+  }, []);
   useEffect(() => {
     refresh();
-    void cmd<Def[]>("venue.library").then(setLibrary).catch(() => undefined);
-  }, [refresh]);
+    loadLibrary();
+  }, [refresh, loadLibrary]);
   useDomainEvents(["patch", "canvases", "zones", "show", "shows"], refresh);
+  useDomainEvents(["definitions", "show"], loadLibrary);
   const run = (name: string, args: unknown) => cmd(name, args).catch((e: Error) => setError(e.message));
   /** The open venue's row (venue.list), and the other shows that play on it. */
   const openVenue = useMemo(() => venueRows.find((v) => v.active), [venueRows]);
@@ -199,6 +208,7 @@ export function VenuePage(): ReactElement {
 
   const shown = useMemo(() => library.filter((d) => `${d.manufacturer} ${d.model}`.toLowerCase().includes(search.toLowerCase())).slice(0, 50), [library, search]);
   const def = library.find((d) => `${d.manufacturer}|${d.model}` === draft.def);
+  const mode = def?.modes.find((m) => m.name === draft.mode)?.name ?? "";
   const nextAddress = (universe: number) => {
     const used = fixtures.filter((f) => f.universe === universe);
     return used.reduce((m, f) => Math.max(m, f.address + (f.channels ?? 1)), 1);
@@ -508,32 +518,26 @@ export function VenuePage(): ReactElement {
               {t.libraryPage.manageLibrary} <span aria-hidden="true">→</span>
             </button>
           </h2>
+          <h3>{t.modePreview.addFixture}</h3>
           <input className="search" type="search" aria-label={t.search} placeholder={t.search} value={search} onChange={(e) => setSearch(e.target.value)} />
+          <select className="fixture-definition" aria-label={t.definition} value={draft.def} onChange={(e) => setDraft({ ...draft, def: e.target.value, mode: "" })}>
+            <option value="">—</option>
+            {(def && !shown.includes(def) ? [def, ...shown] : shown).map((d) => (
+              <option key={`${d.manufacturer}|${d.model}`} value={`${d.manufacturer}|${d.model}`}>
+                {d.manufacturer} {d.model}
+              </option>
+            ))}
+          </select>
+          {def && <FixtureModePreview key={`preview:${draft.def}`} definition={def} mode={mode} universe={draft.universe} address={draft.address} onPick={(selectedMode) => setDraft((d) => ({ ...d, mode: selectedMode }))} />}
           <div className="editor">
-            <select aria-label={t.definition} value={draft.def} onChange={(e) => setDraft({ ...draft, def: e.target.value, mode: "" })}>
-              <option value="">—</option>
-              {shown.map((d) => (
-                <option key={`${d.manufacturer}|${d.model}`} value={`${d.manufacturer}|${d.model}`}>
-                  {d.manufacturer} {d.model}
-                </option>
-              ))}
-            </select>
-            <select aria-label={t.mode} value={draft.mode} onChange={(e) => setDraft({ ...draft, mode: e.target.value })}>
-              <option value="">{t.mode}</option>
-              {def?.modes.map((m) => (
-                <option key={m.name} value={m.name}>
-                  {m.name} ({m.channels} ch{m.heads ? `, ${m.heads} ${t.headCount}` : ""})
-                </option>
-              ))}
-            </select>
             <input placeholder={t.name} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
             <label className="inline">
               U
-              <input type="number" min={1} max={16} value={draft.universe} onChange={(e) => setDraft({ ...draft, universe: Number(e.target.value) })} title={t.universe} />
+              <input type="number" min={1} max={16} value={draft.universe} onChange={(e) => setDraft({ ...draft, universe: Number(e.target.value) })} aria-label={t.universe} />
             </label>
             <label className="inline">
               @
-              <input type="number" min={1} max={512} value={draft.address} onChange={(e) => setDraft({ ...draft, address: Number(e.target.value) })} title={t.address} />
+              <input type="number" min={1} max={512} value={draft.address} onChange={(e) => setDraft({ ...draft, address: Number(e.target.value) })} aria-label={t.address} />
             </label>
             <button className="ghost" title={t.firstFreeAddress} onClick={() => setDraft({ ...draft, address: nextAddress(draft.universe) })}>
               {t.auto}
@@ -541,12 +545,12 @@ export function VenuePage(): ReactElement {
             <input placeholder={t.rolePlaceholder} value={draft.role} onChange={(e) => setDraft({ ...draft, role: e.target.value })} />
             <button
               className="primary"
-              disabled={!def || !draft.mode || !draft.name}
+              disabled={!def || !mode || !draft.name}
               onClick={() =>
                 void run("venue.fixture.put", {
-                  fixture: { id: slug(draft.name), name: draft.name, manufacturer: def!.manufacturer, model: def!.model, mode: draft.mode, universe: draft.universe, address: draft.address, ...(draft.role ? { role: draft.role } : {}) },
+                  fixture: { id: slug(draft.name), name: draft.name, manufacturer: def!.manufacturer, model: def!.model, mode, universe: draft.universe, address: draft.address, ...(draft.role ? { role: draft.role } : {}) },
                 }).then((r) => {
-                  setDraft({ ...draft, name: "" });
+                  setDraft((d) => d.name === draft.name ? { ...d, name: "" } : d);
                   const warning = (r as { warning?: string } | undefined)?.warning;
                   if (warning) setError(warning); // patched, but said: channels already used, definition missing…
                 })

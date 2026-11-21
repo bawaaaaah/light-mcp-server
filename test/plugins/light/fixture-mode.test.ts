@@ -1,10 +1,11 @@
 import { expect } from "chai";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync as writeFixtureFile } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
 import { systemContext, type CommandError } from "../../../src/plugins/light/commands/registry.js";
+import type { ModePreview } from "../../../src/plugins/light/venue/channel-list.js";
 import { IntentionSchema } from "../../../src/plugins/light/knowledge/intentions.js";
 
 /**
@@ -29,12 +30,71 @@ describe("fixture modes: DMX mode and a channel's working mode (T6)", () => {
   beforeEach(async () => {
     dataRoot = join(mkdtempSync(join(tmpdir(), "light-fixture-mode-")), "data");
     mkdirSync(join(dataRoot, "fixtures"), { recursive: true });
-    for (const f of ["mode-par.qxf", "bar4.qxf"]) copyFileSync(new URL(`../../fixtures/${f}`, import.meta.url), join(dataRoot, "fixtures", f));
+    for (const f of ["mode-par.qxf", "bar4.qxf", "mode-preview.qxf"]) copyFileSync(new URL(`../../fixtures/${f}`, import.meta.url), join(dataRoot, "fixtures", f));
     let cfg: Record<string, unknown> = { discovery: false, output: { routes: [] }, osc: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } };
     plugin = new LightPlugin({ eventBus: new EventBus(), config: { get: () => cfg, set: async (c) => void (cfg = c as Record<string, unknown>) }, dataRoot, midiNative: null });
     await run("venue.fixture.put", { fixture: { id: "par", name: "Par", manufacturer: "Test", model: "Mode Par", mode: "6 Channel", universe: 1, address: 1 } });
     await run("venue.fixture.put", { fixture: { id: "bar", name: "Barre", manufacturer: "Test", model: "Bar 4", mode: "15 Channel", universe: 1, address: 8 } });
     await run("venue.canvas.put", { canvas: { id: "none", name: "Vide", topology: "line", cells: 1, render: [] } });
+  });
+
+  it("reads library modes before patching, with zones, repeated channels and original DMX ranges", async () => {
+    const before = await run("venue.fixture.list");
+    const read = (mode: string) => run("venue.library.mode", { manufacturer: "Test", model: "Mode Par", mode }) as Promise<ModePreview>;
+    const pixel = await read("Pixel");
+    expect(pixel.channels.map((c) => [c.offset, c.name, c.zones])).to.deep.equal([
+      [0, "Dimmer", []], [1, "Red 1", [1]], [2, "Green 1", [1]], [3, "Blue 1", [1]], [4, "Red 2", [2]],
+      [5, "Green 2", [2]], [6, "Blue 2", [2]], [7, "Macro", []], [8, "Macro", []],
+    ]);
+    expect(pixel.channels[1]).to.deep.include({ attribute: "color", color: "red", ranges: [] });
+    expect(pixel.channels[7]?.ranges).to.deep.include({ name: "Rainbow", min: 10, max: 127, kind: "other" });
+    const standard = await read("8 Channel");
+    expect(standard.channels[0]?.ranges).to.deep.equal([{ name: "Strobe Off", min: 0, max: 10, kind: "neutral" }, { name: "Strobe", min: 11, max: 255, kind: "strobe" }]);
+    expect(await run("venue.fixture.list")).to.deep.equal(before);
+    expect((await refusal(read("unset"))).message).to.contain("mode inconnu");
+  });
+
+  it("handles a generic dimmer, a mode with no channels and a definition with no modes", async () => {
+    const read = (manufacturer: string, model: string, mode: string) => run("venue.library.mode", { manufacturer, model, mode }) as Promise<ModePreview>;
+    expect((await read("Generic", "Generic", "2 Channel")).channels).to.deep.equal([
+      { offset: 0, name: "Dimmer 1", attribute: "intensity", ranges: [{ name: "Intensity", min: 0, max: 255, kind: "other" }], zones: [] },
+      { offset: 1, name: "Dimmer 2", attribute: "intensity", ranges: [{ name: "Intensity", min: 0, max: 255, kind: "other" }], zones: [] },
+    ]);
+    writeFixtureFile(join(dataRoot, "fixtures", "empty-mode.qxf"), "<FixtureDefinition><Manufacturer>Test</Manufacturer><Model>Empty Mode</Model><Type>Dimmer</Type><Mode Name='Empty'/></FixtureDefinition>");
+    expect(await read("Test", "Empty Mode", "Empty")).to.deep.equal({ name: "Empty", channels: [] });
+    writeFixtureFile(join(dataRoot, "fixtures", "no-modes.qxf"), "<FixtureDefinition><Manufacturer>Test</Manufacturer><Model>No Modes</Model><Type>Dimmer</Type></FixtureDefinition>");
+    expect(await run("venue.library", { search: "No Modes" })).to.deep.equal([{ manufacturer: "Test", model: "No Modes", type: "Dimmer", modes: [] }]);
+    expect((await refusal(read("Test", "No Modes", "Empty"))).message).to.contain("mode inconnu");
+  });
+
+  it("resolves add-fixture mode footprints through model aliases, keeping usable source mode names", async () => {
+    const names = { manufacturer: "Test", model: "Preview Fixture", mode: "Standard" };
+    await run("library.merge", { keep: "shared/mode-par.qxf", drop: ["shared/mode-preview.qxf"], as: "alias", modes: { Standard: "8 Channel" } });
+    const search = { search: names.model };
+    const definition = { manufacturer: names.manufacturer, model: names.model, type: "Color Changer" };
+    expect(await run("venue.library", search)).to.deep.equal([{ ...definition, modes: [
+      { name: "Standard", channels: 6, heads: 0 }, { name: "Colour Only", channels: 3, heads: 0 },
+    ] }]);
+    expect(await run("venue.library", { ...search, forPatch: true })).to.deep.equal([{ ...definition, modes: [{ name: "Standard", channels: 8, heads: 0 }] }]);
+    const preview = await run("venue.library.mode", names) as ModePreview;
+    expect(preview.name).to.equal("8 Channel");
+    expect(preview.channels).to.have.length(8);
+    expect((await refusal(run("venue.library.mode", { ...names, mode: "Colour Only" }))).message).to.contain("mode inconnu");
+    await run("venue.fixture.put", { fixture: { ...names, id: "alias", name: "Alias", universe: 1, address: 506 } });
+    const patch = (await run("venue.fixture.list") as { id: string }[]).find((f) => f.id === "alias");
+    expect(patch).to.deep.include({ mode: "Standard", channels: 8, resolvesAs: { manufacturer: "Test", model: "Mode Par", mode: "8 Channel" } });
+  });
+
+  it("preserves the capability kind of a gobo range whose name is only the shape", async () => {
+    const names = { manufacturer: "Test", model: "Preview Fixture", mode: "Standard" };
+    const preview = await run("venue.library.mode", names) as ModePreview;
+    expect(preview.channels[4]).to.deep.include({
+      name: "Wheel 1",
+      ranges: [{ name: "Open", min: 0, max: 9, kind: "neutral" }, { name: "Triangle", min: 10, max: 20, kind: "gobo" }],
+    });
+    await run("venue.fixture.put", { fixture: { ...names, id: "gobo", name: "Gobo", universe: 1, address: 30 } });
+    const patched = (await run("venue.fixture.channels") as { id: string; channels: { ranges?: unknown }[] }[]).find((f) => f.id === "gobo");
+    expect(patched?.channels[4]?.ranges).to.deep.equal([{ name: "Open", min: 0, max: 9 }, { name: "Triangle", min: 10, max: 20 }]);
   });
 
   it("refuses a mode the definition does not have, naming those it has, and a fixture without a definition", async () => {

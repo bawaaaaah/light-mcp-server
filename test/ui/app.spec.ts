@@ -4314,6 +4314,147 @@ test("venue: the fixture menu checks a move before sending it, opens from the pl
   expect(errors.filter((e) => !e.includes("status of 409"))).toEqual([]);
 });
 
+test("T56 venue: compares DMX footprints and channel ranges before adding a fixture on a phone", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await login(page);
+  await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+  const library = page.locator("section", { has: page.getByRole("heading", { name: "Ajouter un appareil" }) });
+  const model = library.getByRole("combobox", { name: "Définition" });
+  const mode = library.getByRole("region", { name: "Mode", exact: true });
+  const add = library.getByRole("button", { name: "Patcher" });
+  const patched = async () => ((await api(page, "venue.fixture.list")) as { id: string; mode: string; universe: number; address: number }[]).find((f) => f.id === "par-apercu");
+  const six = mode.getByRole("button", { name: /^6 Channel/ });
+  const eight = mode.getByRole("button", { name: /^8 Channel/ });
+  const pixel = mode.getByRole("button", { name: /^Pixel (?!reversed)/ });
+  try {
+    await expect(mode).toHaveCount(0);
+    await library.getByRole("searchbox", { name: "Rechercher", exact: true }).fill("Mode Par");
+    await model.selectOption("Test|Mode Par");
+    await expect(six).toContainText("6 canaux · U1.1–6");
+    await expect(eight).toContainText("8 canaux · U1.1–8");
+    await expect(add).toBeDisabled();
+    await library.getByRole("spinbutton", { name: "Univers" }).fill("2");
+    const address = library.getByRole("spinbutton", { name: "Adresse" });
+    await address.fill("506");
+    await expect(six).toContainText("U2.506–511");
+    await expect(six).not.toContainText("dépasse 512");
+    await expect(eight).toContainText("U2.506–513");
+    await expect(eight).toContainText("dépasse 512");
+    await six.press("Enter");
+    await expect(six).toHaveAttribute("aria-current", "true");
+    const sixChannels = library.getByRole("region", { name: "Canaux du mode 6 Channel" });
+    await expect(sixChannels.getByRole("rowheader")).toHaveText([/^Dimmer/, /^Red/, /^Green/, /^Blue/, /^Program/, /^Speed/]);
+    await expect(sixChannels).toContainText("8–39 Auto 1");
+    await expect(sixChannels).toContainText("168–211 Color fade slow");
+    await expect(six).toBeFocused();
+    await six.press("ArrowDown");
+    await expect(eight).toBeFocused();
+    await eight.press("Enter");
+    const eightChannels = library.getByRole("region", { name: "Canaux du mode 8 Channel" });
+    await expect(eightChannels.getByRole("rowheader").first()).toContainText("Strobe");
+    await expect(eightChannels).toContainText("11–255 Strobe");
+    await pixel.click();
+    const pixelChannels = library.getByRole("region", { name: "Canaux du mode Pixel" });
+    await expect(pixelChannels.getByRole("rowheader", { name: /Red 2/ })).toContainText("zone 2");
+    await expect(pixelChannels.getByRole("rowheader", { name: /Macro/ })).toHaveCount(2);
+    await expect(pixelChannels).toContainText("10–127 Rainbow");
+    expect(await pixelChannels.evaluate((el) => el.scrollWidth)).toBe(await pixelChannels.evaluate((el) => el.clientWidth));
+    await pixelChannels.scrollIntoViewIfNeeded();
+    await library.screenshot({ path: "test-results/t56-fixture-mode-mobile.png" });
+    expect(await patched()).toBeUndefined();
+
+    await address.fill("400");
+    await expect(pixel).toContainText("U2.400–408");
+    await library.getByPlaceholder("Nom", { exact: true }).fill("Par aperçu");
+    await add.click();
+    await expect.poll(patched).toMatchObject({ mode: "Pixel", universe: 2, address: 400 });
+  } finally {
+    if (!page.isClosed() && await patched()) await api(page, "venue.fixture.delete", { id: "par-apercu" });
+  }
+  expect(errors).toEqual([]);
+});
+
+test("T56 venue: a delayed mode read cannot overwrite a newer selection", async ({ page }) => {
+  const errors = watchErrors(page);
+  await login(page);
+  const endpoint = "**/commands/venue.library.mode";
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(endpoint, async (route) => {
+    if ((route.request().postDataJSON() as { mode: string }).mode === "6 Channel") await held;
+    await route.continue();
+  });
+  try {
+    await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+    const library = page.locator("section", { has: page.getByRole("heading", { name: "Ajouter un appareil" }) });
+    const model = library.getByRole("combobox", { name: "Définition" });
+    await model.selectOption("Test|Mode Par");
+    const mode = library.getByRole("region", { name: "Mode", exact: true });
+    const first = page.waitForRequest((req) => req.url().endsWith("venue.library.mode") && (req.postDataJSON() as { mode: string }).mode === "6 Channel");
+    await mode.getByRole("button", { name: /^6 Channel/ }).click();
+    await first;
+    await mode.getByRole("button", { name: /^8 Channel/ }).click();
+    const channels = library.getByRole("region", { name: "Canaux du mode 8 Channel" });
+    await expect(channels).toBeVisible();
+    const late = page.waitForResponse((res) => res.url().endsWith("venue.library.mode") && (res.request().postDataJSON() as { mode: string }).mode === "6 Channel");
+    release();
+    await late;
+    await expect(channels).toBeVisible();
+    await expect(library.getByRole("region", { name: "Canaux du mode 6 Channel" })).toHaveCount(0);
+    await mode.getByRole("button", { name: /^6 Channel/ }).click();
+    await expect(library.getByRole("region", { name: "Canaux du mode 6 Channel" })).toBeVisible();
+    await model.selectOption("Generic|Generic");
+    await expect(library.getByRole("region", { name: "Canaux du mode 6 Channel" })).toHaveCount(0);
+    const search = mode.getByRole("searchbox", { name: "Rechercher un mode" });
+    await search.fill("64 Channel");
+    await search.press("Enter");
+    await expect(library.getByRole("region", { name: "Canaux du mode 64 Channel" }).getByRole("rowheader")).toHaveCount(64);
+    await expect(library.getByRole("button", { name: "Patcher" })).toBeDisabled();
+  } finally {
+    release();
+    await page.unroute(endpoint);
+  }
+  expect(errors).toEqual([]);
+});
+
+test("T56 venue: names a gobo slot and compares an aliased model with its effective DMX footprint", async ({ page }) => {
+  const errors = watchErrors(page);
+  await login(page);
+  const filename = "mode-preview.qxf";
+  const xml = readFileSync(new URL("../fixtures/mode-preview.qxf", import.meta.url), "utf8");
+  const added = await api(page, "fixture.definition.add", { name: filename, xml });
+  expect(added).toMatchObject({ file: filename, folder: "shared" });
+  try {
+    await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+    const library = page.locator("section", { has: page.getByRole("heading", { name: "Ajouter un appareil" }) });
+    await library.getByRole("combobox", { name: "Définition" }).selectOption("Test|Preview Fixture");
+    await library.getByRole("spinbutton", { name: "Univers" }).fill("2");
+    await library.getByRole("spinbutton", { name: "Adresse DMX" }).fill("506");
+    const modes = library.getByRole("region", { name: "Mode", exact: true });
+    const standard = modes.getByRole("button", { name: /^Standard/ });
+    await expect(standard).toContainText("6 canaux · U2.506–511");
+    await standard.click();
+    const channels = library.getByRole("region", { name: "Canaux du mode Standard", exact: true });
+    await expect(channels.getByRole("row", { name: /Wheel 1/ })).toContainText("10–20 Triangle · gobos");
+    const merge = await api(page, "library.merge", { keep: "shared/mode-par.qxf", drop: [`shared/${filename}`], as: "alias", modes: { Standard: "8 Channel" } });
+    expect(merge).toMatchObject({ merged: true });
+    await expect(modes.getByRole("button", { name: /^Colour Only/ })).toHaveCount(0);
+    await expect(standard).toContainText("8 canaux · U2.506–513");
+    await expect(standard).toContainText("dépasse 512");
+    const targetChannels = library.getByRole("region", { name: "Canaux du mode 8 Channel", exact: true });
+    await expect(targetChannels.getByRole("rowheader")).toHaveCount(8);
+    await expect(targetChannels.getByRole("rowheader").first()).toContainText("Strobe");
+    await expect(channels).toHaveCount(0);
+  } finally {
+    if (!page.isClosed()) {
+      await api(page, "library.unalias", { id: "test_previewfixture" });
+      await api(page, "library.delete", { id: `shared/${filename}` });
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
 /** T6: the synthetic « Mode Par » (test/fixtures/mode-par.qxf, in the library of the UI server), patched by the test itself. */
 const modePar = (extra: Record<string, unknown> = {}) => ({ id: "mode-par", name: "Par à modes", manufacturer: "Test", model: "Mode Par", mode: "6 Channel", universe: 2, address: 200, ...extra });
 

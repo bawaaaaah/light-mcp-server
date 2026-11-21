@@ -26,6 +26,10 @@ export const normaliseName = (s: string): string =>
 
 export const sameName = (a: string, b: string): boolean => normaliseName(a) === normaliseName(b);
 
+/** Pair of names as the library compares them, including names with no Latin letter or digit. */
+export const fixtureNameKey = (names: { manufacturer: string; model: string }): string =>
+  `${normaliseName(names.manufacturer)}|${normaliseName(names.model)}`;
+
 /** QLC+'s built-in generic dimmer: manufacturer and model « Generic », no .qxf file (QLC+ creates it in its code). */
 export const GENERIC_DIMMER_NAMES = { manufacturer: "Generic", model: "Generic" } as const;
 

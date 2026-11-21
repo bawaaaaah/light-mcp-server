@@ -339,8 +339,18 @@ export class Venue {
 
   /** The definition a model resolves to: through the venue's aliases (T20b), then the library (the first file wins). */
   definitionFor(manufacturer: string, model: string): FixtureDefinition | undefined {
-    const to = aliasTarget(this.aliases, { manufacturer, model });
-    return findDefinition(this.definitions, to.manufacturer, to.model) ?? this.legacyDefinition(to.manufacturer, to.model);
+    return this.namedDefinition(aliasTarget(this.aliases, { manufacturer, model }));
+  }
+
+  private namedDefinition({ manufacturer, model }: { manufacturer: string; model: string }): FixtureDefinition | undefined {
+    return findDefinition(this.definitions, manufacturer, model) ?? this.legacyDefinition(manufacturer, model);
+  }
+
+  /** Resolve the definition and mode exactly as a fixture using these names in the patch would. */
+  definitionModeFor(names: { manufacturer: string; model: string; mode: string }): { to: ReturnType<typeof aliasTarget>; def: FixtureDefinition | undefined; mode: FixtureMode | undefined } {
+    const to = aliasTarget(this.aliases, names);
+    const def = this.namedDefinition(to);
+    return { to, def, mode: def && findMode(def, to.mode ?? names.mode) };
   }
 
   /**
@@ -598,9 +608,7 @@ export class Venue {
     if (!patch) result = { get error() { return say(`fixture inconnue : ${fixtureId}`, `unknown fixture: ${fixtureId}`); } };
     else {
       // through the venue's aliases (T20b): the target's definition, the mode by the alias' table
-      const to = aliasTarget(this.aliases, patch);
-      const def = findDefinition(this.definitions, to.manufacturer, to.model) ?? this.legacyDefinition(to.manufacturer, to.model);
-      const mode = def ? findMode(def, to.mode ?? patch.mode) : undefined;
+      const { to, def, mode } = this.definitionModeFor(patch);
       // an alias whose target has no definition (deleted since) says where it points, in the reader's language too
       const lost = to.alias && !def ? to : undefined;
       if (!def || !mode)
