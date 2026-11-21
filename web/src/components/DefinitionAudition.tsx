@@ -4,6 +4,7 @@ import type { QxfEditSource } from "../../../src/plugins/light/commands/library-
 import type { QxfCapabilityDraft, QxfDraft } from "../../../src/plugins/light/venue/qxf-draft";
 import { ApiError, can, cmd } from "../api";
 import { useMe } from "../app-context";
+import { revealEditorBottom } from "../definition-editor-scroll";
 import { useT } from "../i18n-context";
 import { ArtNetAudition } from "./ArtNetAudition";
 import type { PhysicalAuditionSelection } from "../../../src/plugins/light/commands/library-audition-commands";
@@ -88,8 +89,7 @@ export function DefinitionAudition({ source, version, draft, saved, initialMode,
     if (!preview || !comparison.current) return;
     const start = reading.current;
     if (!start || document.activeElement !== start.focus || start.viewport.scrollTop !== start.scrollTop) return;
-    const hidden = comparison.current.getBoundingClientRect().bottom - start.viewport.getBoundingClientRect().bottom;
-    if (hidden > 0) start.viewport.scrollTop += hidden + 6;
+    revealEditorBottom(comparison.current);
   }, [preview]);
 
   const matched = preview?.target.status === "matched" && preview.target.fixture === fixture;

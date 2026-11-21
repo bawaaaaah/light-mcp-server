@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactEl
 import type { PhysicalAuditionReview, PhysicalAuditionSelection, PhysicalAuditionStop } from "../../../src/plugins/light/commands/library-audition-commands";
 import type { DmxAudition } from "../../../src/plugins/light/engine/dmx-audition";
 import { ApiError, cmd } from "../api";
+import { revealEditorBottom } from "../definition-editor-scroll";
 import { useT } from "../i18n-context";
 
 const prefix = "library.edit.audition.";
@@ -29,6 +30,13 @@ export function ArtNetAudition({ selection, onSourceChanged }: {
   const mounted = useRef(false);
   const liveId = useRef<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
+  const activeId = trial?.phase === "running" ? trial.id : undefined;
+  useLayoutEffect(() => {
+    if (activeId && stopButton.current && document.activeElement === heading.current) {
+      revealEditorBottom(stopButton.current);
+    }
+  }, [activeId]);
   useLayoutEffect(() => {
     mounted.current = true;
     return () => {
@@ -95,7 +103,7 @@ export function ArtNetAudition({ selection, onSourceChanged }: {
     {trial && <p role={restoreFailed ? "alert" : "status"} className={restoreFailed ? "warn" : undefined}>{trial.phase === "starting" ? t.starting : trial.phase === "finished" ? t[trial.message] :
       trial.stopping ? t.stopping : trial.elapsed ? t.elapsed : t.running}</p>}
     {error && <p role="alert" className="error">{error}</p>}
-    {trial?.phase === "running" && <button type="button" aria-disabled={trial.stopping || undefined} onClick={() => void stop()}>{t.stopTrial}</button>}
+    {trial?.phase === "running" && <button ref={stopButton} type="button" aria-disabled={trial.stopping || undefined} onClick={() => void stop()}>{t.stopTrial}</button>}
     {selection && (!trial || trial.phase === "finished") && <PrepareTrial key={JSON.stringify(selection)} selection={selection}
       onPrepare={() => { setTrial(undefined); setError(""); }} onStart={start} onSourceChanged={onSourceChanged} />}
   </section>;

@@ -114,11 +114,34 @@ test("prepares without starting, confirms once, and stops the original physical 
   await value.fill("23");
   release();
   await expect(stop).toBeVisible();
+  await expect(value).toBeFocused();
   await expect(physical.getByRole("status")).toContainText("La durée prévue est écoulée");
   expect(calls).toHaveLength(2);
   await stop.click();
   await expect(physical.getByRole("status")).toHaveText("Trame de retour envoyée par le serveur.");
   expect(calls[2]).toEqual({ verb: "stop", body: { id: "test-run" } });
+});
+
+test("reveals the whole stop button above the desktop footer on first activation", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const calls = await mockPhysical(page, verb => {
+    if (verb === "prepare") return ok(plan);
+    if (verb === "start") return ok({ id: "visible-stop", durationMs: 1000 });
+    return ok({ stopped: true, restoration: "restored" });
+  });
+  const { physical, prepare, confirm, stop } = await comparison(page);
+  await prepare.press("Enter");
+  await expect(confirm).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(confirm).toBeFocused();
+  await confirm.scrollIntoViewIfNeeded();
+  const outerScroll = await page.evaluate(() => window.scrollY);
+  await confirm.click();
+  await expect(stop).toBeInViewport({ ratio: 1 });
+  await expect(physical.getByRole("heading")).toBeFocused();
+  expect(await page.evaluate(() => window.scrollY)).toBe(outerScroll);
+  await stop.click();
+  expect(calls.map(call => call.verb)).toEqual(["prepare", "start", "stop"]);
 });
 
 test("invalidates physical consent after expiry, changes and late replies, and explains refusals", async ({ page }) => {
@@ -207,6 +230,7 @@ touchTest("reports a failed restoration after an explicit stop on a phone", asyn
   await prepare.tap();
   expect((await confirm.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await confirm.tap();
+  expect((await stop.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await stop.tap();
   await expect(physical.getByRole("alert")).toHaveText("Le serveur n’a pas pu rétablir la sortie. Vérifiez l’appareil.");
   await expect(stop).toHaveCount(0);
