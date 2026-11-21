@@ -120,8 +120,8 @@ export function DefinitionAudition({ source, version, draft, initialMode, source
         </select>
       </label>}
       {!mayRead && <p className="hint">{t.readRight}</p>}
-      {mayRead && source.kind === "library" && !fixtures && channel && <p className="hint">{t.findFixtures}</p>}
-      <button type="submit" disabled={!channel || !valid || sourceUnverified} aria-disabled={pending || undefined}>{t.run}</button>
+      {mayRead && source.kind === "library" && !sourceUnverified && !fixtures && channel && <p className="hint">{t.findFixtures}</p>}
+      <button type="submit" disabled={!channel || !valid} aria-disabled={pending || sourceUnverified || undefined}>{t.run}</button>
     </form>
     <div role="status" className={pending ? undefined : "sr-only"}>{pending ? t.pending : preview ? t.result : ""}</div>
     {error && <p className="error" role="alert">{error}</p>}

@@ -550,6 +550,8 @@ test("offers to reopen a changed simulation source and preserves the local draft
 
   // Delay the real refusal while the operator changes the value. Only the next, still-current refusal may mark the editor stale.
   const url = "**/commands/library.edit.audition.preview";
+  let attempts = 0;
+  page.on("request", (r) => { if (r.url().endsWith("/library.edit.audition.preview")) attempts++; });
   let ready!: () => void;
   let release!: () => void;
   const received = new Promise<void>((resolve) => { ready = resolve; });
@@ -561,6 +563,8 @@ test("offers to reopen a changed simulation source and preserves the local draft
     await route.fulfill({ response });
   }, { times: 1 });
   const run = editor.getByRole("button", { name: "Simuler", exact: true });
+  const findFixtures = editor.getByText(/Simulez ce canal/);
+  await expect(findFixtures).toBeVisible();
   await run.click();
   await received;
   await editor.getByLabel("Valeur à simuler").fill("10");
@@ -572,6 +576,10 @@ test("offers to reopen a changed simulation source and preserves the local draft
   await run.click();
   await expect(editor.getByRole("alert")).toContainText("La définition d’origine a changé");
   await expect(run).toBeDisabled();
+  await expect(run).toBeFocused();
+  await expect(findFixtures).toHaveCount(0);
+  await run.click({ force: true });
+  await page.keyboard.press("Enter");
 
   await editor.getByRole("tab", { name: "Identité" }).click();
   page.once("dialog", (dialog) => void dialog.dismiss());
@@ -580,6 +588,7 @@ test("offers to reopen a changed simulation source and preserves the local draft
   page.once("dialog", (dialog) => void dialog.accept());
   await reopen.click();
   await expect(notes).toHaveValue("Enregistré ailleurs");
+  expect(attempts).toBe(2);
   await simulation.click();
   await run.click();
   await expect(editor.getByRole("region", { name: "Résultat de la simulation" })).toBeVisible();
