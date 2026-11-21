@@ -5,7 +5,7 @@ Point d'entrée pour un agent ou un humain qui reprend le projet. **À lire en p
 ## Reprise du chantier lyres (2026-11-21)
 
 - La branche locale `fix/t2-look-restart-mid-fade` porte la reprise. La [liste de travail](todo.md) détaille les lots et les essais en régie encore ouverts.
-- T50 permet d’exporter et d’importer l’installation au format `.lightinstall`. T56 prévisualise les canaux des modes multicanaux avant d’ajouter un appareil à la scène. T22 permet d’attester le mode lu sur l’appareil depuis **Lieu → Patch** et rappelle les vérifications en attente dans le diagnostic du show.
+- T50 permet d’exporter et d’importer l’installation au format `.lightinstall`. T56 prévisualise les canaux des modes multicanaux avant d’ajouter un appareil à la scène. T22 permet d’attester le mode lu sur l’appareil depuis **Lieu → Patch** et rappelle les vérifications en attente dans le diagnostic du show. Le menu du projecteur propose un Reset confirmé. Les corrections du lieu peuvent déclarer qu’une plage de programme prend la main sur certains canaux, et la console DMX explique cette dépendance à partir de la dernière valeur calculée.
 - L’éditeur de définition T39 réunit les corrections du lieu, la simulation DMX, l’historique de migration et l’essai temporaire Art-Net unicast avec confirmation. L’accusé porte sur la remise locale du datagramme. La réception et le retour sur le projecteur attendent un essai en régie. Les images de roue et de gobo T19 acceptent les formats PNG et SVG statiques.
 
 ## Où on en est (2026-10-22)
