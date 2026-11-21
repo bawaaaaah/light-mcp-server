@@ -331,8 +331,8 @@ export class ShowRuntime {
   motionLock: (head: string) => LockLevel = (head) => lockOf(this.settings.motionLock, head);
   /** The slots (0-based, per universe) the DMX console forces: the hard lock leaves them to it (decision Q4). Set by the plugin. */
   consoleSlots: () => ReadonlyMap<number, ReadonlySet<number>> = () => new Map();
-  /** The output router's current configuration generation, checked when a browser confirms a Reset. */
-  routingRevision: () => number = () => 0;
+  /** The output router instance and routing configuration checked when a browser confirms a Reset. */
+  resetRoutingIdentity: () => string = () => "";
   /** The slot each colour wheel holds (venue.toDmx): kept from frame to frame, a slot changes only for one clearly closer (color-wheel.ts). */
   private readonly wheels = new Map<string, WheelChoice>();
   lastErrors: string[] = [];
@@ -1636,7 +1636,7 @@ export class ShowRuntime {
     if (!channels.length) return undefined;
     const { id, name, universe, address } = fixture.patch;
     const signature = createHash("sha256").update(JSON.stringify([
-      this.store.root, this.venue.store.root, this.routingRevision(), id, name, universe, address,
+      this.store.root, this.venue.store.root, this.resetRoutingIdentity(), id, name, universe, address,
       fixture.def.manufacturer, fixture.def.model, fixture.mode.name, channels,
     ])).digest("hex");
     return { channels, signature };

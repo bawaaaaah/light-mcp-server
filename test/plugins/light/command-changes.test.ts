@@ -82,12 +82,18 @@ describe("what a command changes, measured (T45)", () => {
   // Coverage and eligible fixtures in the same read also depend on the patch. The recorded session is the calibration domain.
   const surveySession = async () => ((await run("calibration.shared.get")) as { session: SharedCalibrationSession | null }).session;
 
+  /** The reset ranges are patch metadata; the confirmation signature additionally depends on output routing. */
+  const patchFixtures = async () => {
+    const fixtures = (await run("venue.fixture.list")) as { reset?: { channels: unknown[] } }[];
+    return JSON.stringify(fixtures.map(({ reset, ...fixture }) => reset ? { ...fixture, reset: { channels: reset.channels } } : fixture));
+  };
+
   /** What each domain shows, as its screens read it. */
   const observe = async (): Promise<Partial<Record<Domain, string>>> => {
     const state = plugin.state();
     return {
       patch:
-        (await read("venue.fixture.list")) +
+        (await patchFixtures()) +
         (await read("venue.fixture.channels")) +
         (await read("venue.fixture.travel", { fixture: "spot" })) +
         (await read("venue.fixture.heads", { fixture: "bar-0" })) +
@@ -120,7 +126,7 @@ describe("what a command changes, measured (T45)", () => {
       playback: JSON.stringify([plugin.runtime.activeLooks(), await run("song.state"), ((await run("tempo.get")) as { bpm: number }).bpm]),
       motion: (await read("position.list")) + JSON.stringify(state.motionLock),
       output: JSON.stringify([state.blackout, state.parked, plugin.engine.parked(1)]),
-      machine: JSON.stringify(state.standby),
+      machine: JSON.stringify(plugin.router.getConfig()),
     };
   };
 

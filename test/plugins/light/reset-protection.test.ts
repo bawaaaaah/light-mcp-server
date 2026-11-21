@@ -50,21 +50,26 @@ function oneChannel(ranges: [number, number, string, string?][], channel = "Ctl"
 }
 
 /** Two heads (control channels at DMX 4 and 24) on a plugin whose clock the test moves. */
-async function setup(opts: { standby?: boolean } = {}) {
+async function setup(opts: { standby?: boolean; portAddress?: number } = {}) {
   const dataRoot = join(mkdtempSync(join(tmpdir(), "light-reset-")), "data");
   mkdirSync(join(dataRoot, "fixtures"), { recursive: true });
   writeFileSync(join(dataRoot, "fixtures", "head.qxf"), HEAD);
   writeFileSync(join(dataRoot, "fixtures", "lamp.qxf"), LAMP);
   const cfg = { universes: 2, discovery: false, output: { routes: [] }, osc: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } };
   let now = 1000;
-  const plugin = new LightPlugin({ eventBus: new EventBus(), config: { get: () => cfg, set: async () => undefined }, dataRoot, midiNative: null, now: () => now, ...(opts.standby ? { standby: true } : {}) });
+  const open = (portAddress?: number) => new LightPlugin({
+    eventBus: new EventBus(),
+    config: { get: () => portAddress === undefined ? cfg : { ...cfg, output: { routes: [{ universe: 1, artnet: { portAddress, send: "nodes", targets: [] } }] } }, set: async () => undefined },
+    dataRoot, midiNative: null, now: () => now, ...(opts.standby ? { standby: true } : {}),
+  });
+  const plugin = open(opts.portAddress);
   // a voluntary reset is accepted where someone can confirm: the command line here
   const run = (name: string, args: unknown = {}, origin: Origin = "cli") => plugin.commands.invoke(name, args, systemContext(origin));
   for (const [id, address] of [["h1", 1], ["h2", 21]] as const) await run("venue.fixture.put", { fixture: { id, name: id.toUpperCase(), manufacturer: "Test", model: "Head", mode: "4 Channel", universe: 1, address } });
   const at = (channel: number) => plugin.engine.render()[0]![channel - 1]!;
   const control = (address: number) => at(address + 3);
   const refusal = (name: string, args: unknown = {}, origin: Origin = "cli") => run(name, args, origin).then(() => "", (e: Error) => e);
-  return { plugin, run, at, control, refusal, advance: (ms: number) => (now += ms) };
+  return { plugin, open, run, at, control, refusal, advance: (ms: number) => (now += ms) };
 }
 
 describe("Reset channel protection (built-in locked rule)", () => {
@@ -142,10 +147,38 @@ describe("Reset channel protection (built-in locked rule)", () => {
     await expectMismatch("h1", beforeVenue);
     expect(control(41)).to.equal(0);
 
+    const route = (portAddress: number) => run("output.route", { universe: 1, artnet: { portAddress, send: "nodes", targets: [] } });
+    await route(1);
     const beforeRoute = await signature("h1");
-    await run("output.route", { universe: 1, artnet: { portAddress: 1, send: "nodes", targets: [] } });
+    await run("output.standby", { on: true });
+    expect(await signature("h1")).to.equal(beforeRoute);
+    await run("output.standby", { on: false });
+    expect(await signature("h1")).to.equal(beforeRoute);
+    await route(2);
     await expectMismatch("h1", beforeRoute);
+    await route(1);
+    await expectMismatch("h1", beforeRoute);
+    const beforeConfig = await signature("h1");
+    plugin.router.setConfig({ ...plugin.router.getConfig(), artnetPort: 16455 });
+    await expectMismatch("h1", beforeConfig);
     expect(control(41)).to.equal(0);
+  });
+
+  it("refuses a browser confirmation from a previous output router on the same venue", async () => {
+    const { run, open } = await setup({ portAddress: 1 });
+    const location = { universe: 1, channel: 4 };
+    const before = (await run("dmx.explain", location)) as { reset: { signature: string } };
+
+    const restarted = open(2);
+    const browser = systemContext("ui");
+    const fresh = (await restarted.commands.invoke("dmx.explain", location, browser)) as typeof before;
+    const args = { id: "h1", confirm: true, resetSignature: before.reset.signature };
+    const refusal = await restarted.commands.invoke("fixture.reset", args, browser).catch((error: Error) => error);
+    expect(refusal).to.have.property("message").that.includes("confirmation ne correspond plus");
+    const value = () => restarted.engine.render()[0]![3];
+    expect(value()).to.equal(0);
+    await restarted.commands.invoke("fixture.reset", { ...args, resetSignature: fresh.reset.signature }, browser);
+    expect(value()).to.equal(227);
   });
 
   it("refuses a second browser reset without extending the active window", async () => {

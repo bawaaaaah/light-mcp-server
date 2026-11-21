@@ -122,8 +122,9 @@ export class OutputRouter {
   private resumePermit?: ResumePermit;
   private outputStopped = false;
   private routeRevision = 0;
-  /** Advances when configured outputs are changed, stopped or handed off. */
-  get routingRevision(): number { return this.routeRevision; }
+  private routeConfigurationRevision = 0;
+  /** Reset previews expire when routing changes or this output router is replaced. */
+  get resetRoutingIdentity(): string { return `${this.cid.toString("hex")}:${this.routeConfigurationRevision}`; }
   private routeSnapshot?: {
     socket: ArtNetDatagramSocket;
     network: string;
@@ -187,6 +188,9 @@ export class OutputRouter {
 
   setConfig(config: OutputConfig): void {
     this.beforeRouteChange();
+    const { standby: _nextStandby, ...nextRouting } = config;
+    const { standby: _currentStandby, ...currentRouting } = this.config;
+    if (!sameValue(nextRouting, currentRouting)) this.routeConfigurationRevision++;
     if (!sameValue(config.routes, this.config.routes)) this.lastSent.clear();
     this.noteArtnetChanges(config.routes);
     this.config = this.guardedChanges ? structuredClone(config) : config;
@@ -205,6 +209,7 @@ export class OutputRouter {
   /** New routes, sent at the next frame (not after the keep-alive): the light moves at once. */
   setRoutes(routes: UniverseRoute[]): void {
     this.beforeRouteChange();
+    if (!sameValue(routes, this.config.routes)) this.routeConfigurationRevision++;
     this.noteArtnetChanges(routes);
     this.config = { ...this.config, routes: this.guardedChanges ? structuredClone(routes) : routes };
     this.lastSent.clear();
