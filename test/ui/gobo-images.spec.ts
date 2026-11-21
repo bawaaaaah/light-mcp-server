@@ -199,10 +199,10 @@ for (const [layout, width, height, format] of [
   });
 }
 
-test.describe("generic gobo patterns", () => {
-  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+const phoneTest = test.extend({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
-  test("attaches only a chosen pattern and reuses its managed image across ranges", async ({ page, request }) => {
+test.describe("generic gobo patterns", () => {
+  phoneTest("attaches only a chosen pattern and reuses its managed image across ranges", async ({ page, request }) => {
     let uploads = 0;
     page.on("request", (r) => { if (r.url().endsWith("/library.gobo.put")) uploads++; });
     await page.goto("/#token=ui-test-token");
@@ -222,8 +222,15 @@ test.describe("generic gobo patterns", () => {
     const picture = range.getByRole("img", { name: "Image de Rosace" });
     const motifs = new Set<string | null>();
     for (const [i, name] of ["Point", "Étoile", "Rayons", "Anneaux"].entries()) {
-      if (i === 0) await page.keyboard.press("Enter");
-      else {
+      if (i === 0) {
+        await page.route("**/library.gobo.put", async (route) => {
+          const response = await route.fetch();
+          await expect(choose).toBeDisabled();
+          await expect(range.getByRole("status")).toBeVisible();
+          await route.fulfill({ response });
+        }, { times: 1 });
+        await page.keyboard.press("Enter");
+      } else {
         await choose.tap();
         await palette.getByRole("button", { name }).tap();
       }
@@ -268,7 +275,7 @@ test("closes the palette when switching to the same range index on another chann
   await expect(orange.getByRole("button", { name: "Anneaux" })).toHaveCount(0);
 });
 
-test("waits for an artwork attachment before reopening a changed source", async ({ page, request }) => {
+phoneTest("waits for an artwork attachment before reopening a changed source", async ({ page, request }) => {
   await page.goto("/#token=ui-test-token");
   await page.getByRole("button", { name: "Bibliothèque", exact: true }).click();
   await chooseFile(page, page.getByRole("button", { name: "Ouvrir un .qxf" }), "artwork.qxf", "application/xml", fixture);
@@ -306,11 +313,14 @@ test("waits for an artwork attachment before reopening a changed source", async 
   await upload;
   try {
     await expect(reopen).toBeDisabled();
-    await reopen.click({ force: true });
+    await reopen.tap({ force: true });
+    await expect(reopen).toBeFocused();
+    await page.keyboard.press("Enter");
     expect(confirmations).toBe(0);
   } finally { release(); }
   await expect(range.getByRole("img", { name: "Image de Rosace" })).toHaveJSProperty("naturalWidth", 64);
   await expect(reopen).toBeEnabled();
+  await expect(reopen).toBeFocused();
   await reopen.click();
   await expect(range.locator("code")).toHaveText(missingReference);
   await editor.getByRole("tab", { name: "Identité" }).click();
