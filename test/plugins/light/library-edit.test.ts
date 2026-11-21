@@ -355,7 +355,7 @@ describe("private definition editor commands", () => {
     const put = (rules: unknown[]) => run<View>("venue.fixture.dependencies.put", { fixture, correctionTarget, rules });
     for (const invalid of [{ ...rule, blocked: [2] }, { ...rule, selector: 3 }, { ...rule, max: 99 }]) await failure(put([invalid]));
     const motion = await run("position.list", {});
-    const rules = await run("rule.list", {});
+    const safetyRules = await run("rule.list", {});
     const frame = plugin.engine.output.get(1).slice();
     const frames = plugin.engine.frames;
     const zero = { ...rule, min: 0, max: 0 };
@@ -364,7 +364,7 @@ describe("private definition editor commands", () => {
     expect(plugin.engine.output.get(1)).to.deep.equal(frame);
     expect(plugin.engine.frames).to.equal(frames);
     expect(await run("position.list", {})).to.deep.equal(motion);
-    expect(await run("rule.list", {})).to.deep.equal(rules);
+    expect(await run("rule.list", {})).to.deep.equal(safetyRules);
     expect((await failure(put([]))).detail).to.deep.equal({ staleCorrection: true });
     const explain = (channel: number) => run<{blockedBy?: unknown[]}>("dmx.explain", { universe: 1, channel });
     expect((await explain(5)).blockedBy).to.equal(undefined); // no frame rendered yet, including a range starting at zero
@@ -415,7 +415,7 @@ describe("private definition editor commands", () => {
     expect((await explain()).blockedBy).to.have.length(1);
     for (const target of ["Gobo", "Strobe"]) {
       const alias = '<Capability Min="0" Max="255"><Alias Mode="3 Channel" Channel="Green" With="' + target + '"/></Capability>';
-      writeFileSync(file, rgb.toString().replace('Preset="IntensityRed"/>', 'Preset="IntensityRed">' + alias + '</Channel>'));
+      writeFileSync(file, rgb.toString().replace('Preset="IntensityRed"/>', 'Preset="IntensityRed">' + alias + "</Channel>"));
       const selection = await select();
       expect((await explain()).blockedBy).to.equal(undefined);
       expect((await failure(read(selection))).message).to.include("QLC+");
@@ -443,12 +443,12 @@ describe("private definition editor commands", () => {
     const selection = { fixture, version: (await run<DefinitionCorrectionTargets>("library.edit.fixtures", { source, version })).version };
     const read = () => run<GuardedCorrectionResult<{ rules: unknown[] }>>("venue.fixture.dependencies.get", { fixture, correctionTarget: selection });
     const put = async (rules: unknown[]) => run("venue.fixture.dependencies.put", { fixture, correctionTarget: { ...selection, settingsVersion: (await read()).settingsVersion }, rules });
-    const rules = [{ selector: 0, min: 100, max: 255, blocked: [1] }];
-    await put(rules);
+    const expectedRules = [{ selector: 0, min: 100, max: 255, blocked: [1] }];
+    await put(expectedRules);
     plugin = newSession();
     expect(plugin.venue.models.list().map(m => m.id)).to.deep.equal([id]);
     expect(plugin.venue.overridesOf(patch).heads).to.deep.equal(heads);
-    expect((await read()).value.rules).to.deep.equal(rules);
+    expect((await read()).value.rules).to.deep.equal(expectedRules);
     await put([]);
     expect(plugin.venue.models.get(id)?.overrides).to.deep.equal({ heads });
   });

@@ -50,7 +50,7 @@ export class ModeDependencies {
     ));
   }
 
-  view() {
+  view(): { mode: string; channels: string[]; rules: DependencyRule[]; stale: boolean } {
     this.checkAliases();
     const { name: mode, channels } = this.fixture.mode;
     return { mode, channels, rules: this.rules, stale: this.stale };
@@ -69,13 +69,13 @@ export class ModeDependencies {
     this.venue.putOverridePart(patch.id, "model", "dependencies", Object.keys(next).length ? next : undefined, true);
   }
 
-  blocking(offset: number, frame: Uint8Array) {
+  blocking(manualOffset: number, frame: Uint8Array): { selector: number; channel: number; name: string; value: number; min: number; max: number }[] {
     const { mode, patch } = this.fixture;
     return this.rules.flatMap(({ selector, min, max, blocked }) => {
       const channel = patch.address + selector;
       const value = frame[channel - 1];
       const name = mode.channels[selector];
-      return name !== undefined && value !== undefined && value >= min && value <= max && blocked.includes(offset)
+      return name !== undefined && value !== undefined && value >= min && value <= max && blocked.includes(manualOffset)
         ? [{ selector, channel, name, value, min, max }] : [];
     });
   }
