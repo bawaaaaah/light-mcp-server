@@ -8,11 +8,11 @@ import { FolderStore } from "../../../src/plugins/light/data/store.js";
 import { ShowRuntime } from "../../../src/plugins/light/show/runtime.js";
 import { Venue } from "../../../src/plugins/light/venue/venue.js";
 import { DmxAudition, type AuditionPlan } from "../../../src/plugins/light/engine/dmx-audition.js";
-import { DmxEngine } from "../../../src/plugins/light/engine/dmx-engine.js";
+import { DmxEngine, type GuardedDelivery } from "../../../src/plugins/light/engine/dmx-engine.js";
 import { FakeClock } from "./ticker-clock.js";
 
 describe("single-slot DMX audition (in-memory sink)", () => {
-  const plan: AuditionPlan = { fixture: "spot", universe: 1, channel: 2, value: 190, revision: "review A" };
+  const plan: AuditionPlan = { fixture: "spot", universe: 1, channel: 2, value: 190, route: "path A", revision: "review A" };
   let clock: FakeClock;
   let engine: DmxEngine;
   let trial: DmxAudition;
@@ -22,6 +22,7 @@ describe("single-slot DMX audition (in-memory sink)", () => {
   let endInGuard: (() => void) | undefined;
   let sent: number[][];
   let renders: number;
+  let accept: (delivery: Readonly<GuardedDelivery>) => Readonly<GuardedDelivery> | undefined;
   let beforeSend: (() => void) | undefined;
 
   beforeEach(() => {
@@ -46,7 +47,16 @@ describe("single-slot DMX audition (in-memory sink)", () => {
       endInGuard?.();
     });
     sent = [];
-    engine.setOutputSink(buffers => sent.push(Array.from(buffers[0]!.slice(0, 2))), () => beforeSend?.());
+    accept = delivery => delivery.route === "path A" && delivery.universe === 1 ? delivery : undefined;
+    const send = (buffers: readonly Uint8Array[]) => { sent.push(Array.from(buffers[0]!.slice(0, 2))); };
+    engine.setOutputSink({
+      send,
+      sendGuarded(buffers, _now, delivery) {
+        const receipt = accept(delivery);
+        if (receipt === delivery) send(buffers);
+        return receipt;
+      },
+    }, () => beforeSend?.());
     engine.start();
     clock.advance(0);
   });
@@ -59,7 +69,7 @@ describe("single-slot DMX audition (in-memory sink)", () => {
     let token = prepare().token;
     expect(() => start(token, "other")).to.throw();
     expect(() => start(token, "operator", false)).to.throw();
-    for (const changed of [{ revision: "review B" }, { fixture: "other" }, { channel: 3 }, { universe: 2 }, { value: 4 }]) {
+    for (const changed of [{ route: "path B" }, { revision: "review B" }, { fixture: "other" }, { channel: 3 }, { universe: 2 }, { value: 4 }]) {
       token = prepare().token;
       current = { ...plan, ...changed };
       expect(() => start(token)).to.throw();
@@ -216,6 +226,84 @@ describe("single-slot DMX audition (in-memory sink)", () => {
     expect(sent.at(-1)).to.deep.equal([0, 0]);
   });
 
+  it("rechecks external safety generation when the guarded return has already been rendered", async () => {
+    let ceiling = 255;
+    show = 10;
+    current = { ...plan, value: 20 };
+    engine.setGuard(buffers => { buffers[0]![1] = Math.min(buffers[0]![1]!, ceiling); });
+    clock.advance(50);
+    const baseline = sent.length - 1;
+    start(prepare().token);
+    clock.advance(4);
+    beforeSend = () => { beforeSend = undefined; ceiling = 0; trial.cancel(); };
+    const stopped = engine.stop();
+    clock.advance(50);
+    expect(await stopped).to.equal("stopped");
+    expect(sent.slice(baseline).map(frame => frame[1])).to.deep.equal([10, 20, 0]);
+  });
+
+  it("requires fresh acceptance of the original destination for every trial and release", async () => {
+    let old: Readonly<GuardedDelivery> | undefined;
+    accept = delivery => { old = delivery; return delivery; };
+    start(prepare().token);
+    clock.advance(4);
+    const count = sent.length;
+    expect(old).to.include({ universe: 1, route: "path A", phase: "audition" });
+    // A silent route, or a replay of the last accepted packet, cannot confirm another frame.
+    accept = () => old;
+    clock.advance(50);
+    expect(trial.current()).to.equal(undefined);
+    expect(sent).to.have.length(count);
+    const attempted: Readonly<GuardedDelivery>[] = [];
+    accept = delivery => {
+      attempted.push(delivery);
+      return { ...delivery, universe: 2, route: "path B" };
+    };
+    const stopped = engine.stop();
+    clock.advance(150);
+    expect(attempted.length).to.be.greaterThan(1);
+    expect(attempted.every(d => d.universe === 1 && d.route === "path A" && d.phase === "restore")).to.equal(true);
+    accept = () => undefined; // standby
+    clock.advance(100);
+    expect(await stopped).to.equal("restoration-failed");
+    expect(sent).to.have.length(count);
+    expect(engine.output.get(1)[1]).to.equal(130);
+  });
+
+  it("never gives trial or restoration bytes to a legacy sink that only implements ordinary send", async () => {
+    await engine.stop();
+    engine = new DmxEngine(1, { clock, rateHz: 20 }, trial);
+    engine.setRenderer((buffers, insert) => { buffers[0]![1] = 12; insert?.(); });
+    engine.setGuard(() => {});
+    const ordinary: number[] = [];
+    engine.setOutputSink(buffers => { ordinary.push(buffers[0]![1]!); });
+    engine.start();
+    clock.advance(0);
+    expect(ordinary).to.deep.equal([12]);
+    start(prepare().token);
+    clock.advance(50);
+    expect(trial.current()).to.equal(undefined);
+    const stopped = engine.stop();
+    clock.advance(250);
+    expect(await stopped).to.equal("restoration-failed");
+    expect(ordinary).to.deep.equal([12]);
+  });
+
+  it("recovers when the original route explicitly accepts the ordinary frame after a silent interval", async () => {
+    start(prepare().token);
+    clock.advance(4);
+    const count = sent.length;
+    accept = () => undefined;
+    const stopped = engine.stop();
+    clock.advance(100);
+    expect(sent).to.have.length(count);
+    show = 40;
+    accept = delivery => delivery.universe === 1 && delivery.route === "path A" && delivery.phase === "restore" ? delivery : undefined;
+    clock.advance(50);
+    expect(await stopped).to.equal("stopped");
+    expect(sent.at(-1)).to.deep.equal([77, 40]);
+  });
+
   it("keeps the plugin router attached until the engine stop result and reports a failed return", async () => {
     const dir = mkdtempSync(join(tmpdir(), "light-stop-"));
     try {
@@ -239,7 +327,7 @@ describe("single-slot DMX audition (in-memory sink)", () => {
   });
 
   it("rejects invalid channel bounds and never publishes when the renderer omits the insertion point", () => {
-    for (const changes of [{ channel: 0 }, { channel: 513 }, { value: -1 }, { value: 256 }, { universe: 0 }, { value: 0.5 }]) {
+    for (const changes of [{ route: "" }, { channel: 0 }, { channel: 513 }, { value: -1 }, { value: 256 }, { universe: 0 }, { value: 0.5 }]) {
       current = { ...plan, ...changes };
       expect(() => prepare()).to.throw();
     }

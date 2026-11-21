@@ -14,6 +14,8 @@ export const AUDITION_MS = 1000;
 export interface AuditionPlan {
   fixture: string;
   universe: number;
+  /** Opaque identity of the reviewed local output and its effective destinations, assigned by the sink. */
+  route: string;
   channel: number;
   value: number;
   /** The reviewed source, selection, patch, route and protections. */
@@ -40,7 +42,7 @@ const stale = () => new Error(say("Relisez et confirmez l’essai DMX.", "Review
 
 function checked(read: () => AuditionPlan | undefined): Readonly<AuditionPlan> {
   const target = read();
-  if (!target || !target.fixture || !target.revision || !Number.isInteger(target.universe) || target.universe < 1
+  if (!target || !target.fixture || !target.revision || !target.route || !Number.isInteger(target.universe) || target.universe < 1
     || !Number.isInteger(target.channel) || target.channel < 1 || target.channel > 512
     || !Number.isInteger(target.value) || target.value < 0 || target.value > 255) throw refused();
   return Object.freeze({ ...target });
@@ -52,6 +54,9 @@ export class DmxAudition {
   private session?: Session;
 
   constructor(private readonly clock: TickerClock, private readonly requestFrame: () => void) {}
+
+  /** Version of the trusted review and safety state, including invalidations after the session ends. */
+  get safetyRevision(): number { return this.generation; }
 
   prepare(actor: string, read: () => AuditionPlan | undefined): { token: string; durationMs: number; validForMs: number } {
     if (!actor || this.current()) throw refused();
@@ -73,7 +78,7 @@ export class DmxAudition {
     const plan = checked(read);
     const before = pending.plan;
     if (before.fixture !== plan.fixture || before.universe !== plan.universe || before.channel !== plan.channel ||
-        before.value !== plan.value || before.revision !== plan.revision || !eligible() || this.clock.now() >= pending.expires || this.generation !== generation) throw stale();
+        before.value !== plan.value || before.route !== plan.route || before.revision !== plan.revision || !eligible() || this.clock.now() >= pending.expires || this.generation !== generation) throw stale();
     const id = randomUUID();
     const expires = this.clock.now() + AUDITION_MS;
     const timer = this.clock.setTimeout(() => this.stop(id), AUDITION_MS);

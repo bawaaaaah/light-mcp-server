@@ -7,7 +7,16 @@ import type { AuditionPlan, DmxAudition } from "./dmx-audition.js";
 import { realClock, Ticker, type TickerClock, type TickerOptions } from "./ticker.js";
 import { UniverseStore } from "../output/universes.js";
 
-type OutputSink = (buffers: readonly Uint8Array[], nowMs: number) => void;
+export interface GuardedDelivery extends Pick<AuditionPlan, "universe" | "route"> {
+  phase: "audition" | "restore";
+}
+
+interface OutputSink {
+  send(buffers: readonly Uint8Array[], nowMs: number): void;
+  /** Reject before handing bytes to a different or inactive destination. Return this exact per-frame
+   * object only after all reviewed local outputs accepted this frame. No device acknowledgement is implied. */
+  sendGuarded?(buffers: readonly Uint8Array[], nowMs: number, expected: Readonly<GuardedDelivery>): Readonly<GuardedDelivery> | undefined;
+}
 export type EngineFrameListener = (nowMs: number) => void;
 
 export type EngineStopResult = "stopped" | "restoration-failed";
@@ -76,9 +85,9 @@ export class DmxEngine {
   }
 
   /** One synchronous transfer to the output router. Observers run after this boundary. */
-  setOutputSink(sink: OutputSink, beforeSend?: () => void): void {
+  setOutputSink(sink: OutputSink | OutputSink["send"], beforeSend?: () => void): void {
     if (this.sink) throw new Error("DMX output sink is already installed");
-    this.sink = sink;
+    this.sink = typeof sink === "function" ? { send: sink } : sink;
     this.beforeSend = beforeSend;
   }
 
@@ -231,13 +240,15 @@ export class DmxEngine {
       let plan = this.stopResult ? undefined : this.audition?.current();
       if (plan) {
         this.outstanding ??= plan;
-        if (this.outstanding !== plan || this.blackout || !this.sink || !this.guard || plan.universe > this.output.count || this.programmer.get(plan.universe)?.has(plan.channel)) {
+        if (this.outstanding !== plan || this.blackout || !this.sink?.sendGuarded || !this.guard || plan.universe > this.output.count || this.programmer.get(plan.universe)?.has(plan.channel)) {
           this.audition?.cancel();
           plan = undefined;
         }
       }
       // Public buffers keep the last committed frame throughout trial rendering and pre-send work.
-      const staged = Boolean(this.outstanding);
+      const owed = this.outstanding;
+      const staged = Boolean(owed);
+      const safety = this.audition?.safetyRevision;
       const revision = this.outputRevision;
       const buffers = staged ? (this.auditionBuffers ??= this.output.buffers.map(buf => new Uint8Array(buf.length))) : this.output.buffers;
       if (!this.computeFrame(buffers, plan)) return;
@@ -251,11 +262,20 @@ export class DmxEngine {
         return;
       }
       if (plan && this.audition?.current() !== plan) return;
-      // A console edit or blackout can also arrive while the ordinary return frame is staged.
-      if (staged && (!this.sink || this.outputRevision !== revision)) return;
-      this.sink?.(transfer, now);
-      if (staged) approved.forEach((buf, i) => this.output.buffers[i]!.set(buf));
-      if (!plan) this.outstanding = undefined;
+      if (owed) {
+        // Safety changes still invalidate the guarded return after the trial session is gone.
+        if (this.outputRevision !== revision || this.audition?.safetyRevision !== safety) return;
+        const expected: Readonly<GuardedDelivery> = Object.freeze({ universe: owed.universe, route: owed.route, phase: plan ? "audition" : "restore" });
+        if (this.sink?.sendGuarded?.(transfer, now, expected) !== expected) {
+          if (plan) this.audition?.cancel();
+          return;
+        }
+        approved.forEach((buf, i) => this.output.buffers[i]!.set(buf));
+        // A synchronous acceptance can itself trigger a safety transition. The new guarded return is still due.
+        if (!plan && this.outputRevision === revision && this.audition?.safetyRevision === safety) this.outstanding = undefined;
+      } else {
+        this.sink?.send(transfer, now);
+      }
       this.frames++;
       for (const listener of this.listeners) {
         if (plan && this.audition?.current() !== plan) break;
