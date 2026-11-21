@@ -1,6 +1,6 @@
 /**
- * What a page relays of its Web MIDI inputs (docs/specs/midi.md, « Web MIDI »): **one request per window of 15 ms for the
- * whole page**, every input together (at most ~67 a second, whatever the number of controls), carrying all that changed:
+ * What a page relays of its Web MIDI inputs (docs/specs/midi.md, « Web MIDI »): **a configurable window for the
+ * whole page** (15 ms by default), every input together, carrying all that changed:
  * - notes, program changes and the transport (Start, Continue, Song Position): every one, in the order they came;
  * - per continuous control that moved (a CC, a wheel, an aftertouch: its input, status, channel and number): every value
  *   where it turned within the window (its successive extremes, which a window's minimum and maximum alone would not all
@@ -17,7 +17,7 @@
  * go again a few windows at most, then stops for good (`stop`: no window, a late 429 ignored). Pure of the browser: the
  * clock is given.
  */
-import { MAX_BATCH } from "../../src/plugins/light/midi/relay-limits.js";
+import { DEFAULT_WEB_MIDI_RELAY, MAX_BATCH } from "../../src/plugins/light/midi/relay-limits.js";
 
 /** One MIDI message of an input. */
 export interface RelayedMessage {
@@ -90,15 +90,27 @@ export class MidiBatcher {
   /** Requests not answered yet (accepted, refused or dropped). */
   private inFlight = 0;
   private seq = 0;
+  private discardedThrough = 0;
   private timer: unknown;
+  private windowStartedAt = 0;
 
   constructor(
     /** `done.dropped`: the server dropped it (429); `done.settled`: any other answer (or none: the link went). */
     private readonly send: (batch: RelayBatch, done: { dropped: () => void; settled: () => void }) => void,
     private readonly later: (fn: () => void, ms: number) => unknown,
     private readonly cancel: (handle: unknown) => void,
-    private readonly everyMs = 15,
+    private everyMs = DEFAULT_WEB_MIDI_RELAY.batchWindowMs,
+    private readonly now: () => number = () => performance.now(),
   ) {}
+
+  /** Resize the open window from its first send, keeping pending messages and retries in order. */
+  setWindowMs(ms: number): void {
+    if (ms === this.everyMs) return;
+    this.everyMs = ms;
+    if (this.timer === undefined) return;
+    this.cancel(this.timer);
+    this.scheduleWindow(Math.max(0, this.windowStartedAt + ms - this.now()));
+  }
 
   /** A message received from one of the page's inputs. */
   push(port: string, bytes: number[]): void {
@@ -126,6 +138,16 @@ export class MidiBatcher {
       this.emit();
       this.open();
     }
+  }
+
+  /** Drop queued messages and suppress late retries of batches sent before a refusal. */
+  discardPending(): void {
+    if (this.timer !== undefined) this.cancel(this.timer);
+    this.timer = undefined;
+    this.discardedThrough = this.seq;
+    this.discrete.length = 0;
+    this.controls.clear();
+    this.checkEnd();
   }
 
   /** Sends what waits now and closes the window (an input going, the relay stopping): its last values never lost. */
@@ -169,6 +191,11 @@ export class MidiBatcher {
 
   private open(): void {
     if (this.timer !== undefined) return; // after stop() nothing opens one: no push, and dropped() sends nothing again
+    this.windowStartedAt = this.now();
+    this.scheduleWindow(this.everyMs);
+  }
+
+  private scheduleWindow(delay: number): void {
     this.timer = this.later(() => {
       this.timer = undefined;
       // ending, past its tries: what still waits is let go with the relay (it stops once every request is answered);
@@ -179,7 +206,7 @@ export class MidiBatcher {
         this.open();
       }
       this.checkEnd();
-    }, this.everyMs);
+    }, delay);
   }
 
   /** What waits: the notes, and per control its turns then its last value (each control's own order kept). */
@@ -239,7 +266,7 @@ export class MidiBatcher {
   private dropped(arrived: Arrived[]): void {
     if (this.stopped) return; // the relay ended: nothing goes again
     // an input unplugged: nothing of it from before is sent again (what it sent once plugged in again, yes)
-    arrived = arrived.filter((a) => a.seq > (this.forgotten.get(a.message.port) ?? 0));
+    arrived = arrived.filter((a) => a.seq > Math.max(this.discardedThrough, this.forgotten.get(a.message.port) ?? 0));
     const latest = new Map<string, Arrived>();
     for (const a of arrived) if (continuous(a.message.bytes[0]!)) latest.set(controlOf(a.message), a);
     let again = false;

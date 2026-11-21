@@ -12,6 +12,7 @@ import { useColourPresets } from "../hooks/useColourPresets";
 import { describeMonitor, type MonitorEntry } from "../midi-monitor";
 import { relayOver } from "../web-midi-relay";
 import { MidiBatcher } from "../midi-coalesce";
+import { useWebMidiPolicy, webMidiPolicy } from "../web-midi-policy";
 
 interface Status {
   localAvailable: boolean;
@@ -183,10 +184,11 @@ let previousRelay: Promise<void> = Promise.resolve();
 /** The hub's channel as `useSyncExternalStore` reads it: one subscription for every render. */
 const subscribeLink = (fn: () => void) => control.onStatus(fn);
 const linkState = () => control.state;
+const WEB_MIDI_FORBIDDEN_PAUSE_MS = 1000;
 
 /**
  * Web MIDI: the controllers plugged into this browser's device relay their messages to the server, over the live control
- * connection (`relayOver`), every input of the page in one batch per 15 ms window (`MidiBatcher`). One tab per browser
+ * connection (`relayOver`), every input of the page in one batch per configurable window (`MidiBatcher`). One tab per browser
  * relays (a Web Lock): another waits, and says so.
  */
 function useWebMidi(enabled: boolean): { inputs: string[]; error: string; waiting: boolean; paused: boolean; stopped: boolean } {
@@ -208,25 +210,42 @@ function useWebMidi(enabled: boolean): { inputs: string[]; error: string; waitin
       return;
     }
     let stopped = false;
+    let stoppedOnForbidden = false;
+    let pauseUntil = 0;
     let access: MIDIAccess | undefined;
     // what answers once this relay has stopped (its inputs said gone on the way out) changes nothing said: the next one says its own
     const outcome = {
-      ok: () => void (stopped || setError("")),
-      refused: (why: string) => void (stopped || setError(`${t.webMidiRefused}${t.colon} ${why}`)),
+      ok: () => void (stopped || stoppedOnForbidden || performance.now() < pauseUntil || setError("")),
+      refused: (why: string) => void (stopped || stoppedOnForbidden || performance.now() < pauseUntil || setError(`${t.webMidiRefused}${t.colon} ${why}`)),
       forbidden: () => {
-        if (stopped) return;
+        if (stopped || stoppedOnForbidden) return;
+        if (webMidiPolicy.get()?.stopOnForbidden === false) {
+          const now = performance.now();
+          if (now < pauseUntil) return;
+          pauseUntil = now + WEB_MIDI_FORBIDDEN_PAUSE_MS;
+          batcher.discardPending();
+          setError(t.webMidiForbiddenContinuing);
+          return;
+        }
+        stoppedOnForbidden = true;
+        batcher.stop();
         setError(t.webMidiForbidden); // the right is said there: the server's own words would say it twice
         setForbidden(true);
       },
     };
     /** The inputs relayed: one gone is said to the server, which releases what its wheels held (midi.web.closed). */
     let relayed: string[] = [];
-    /** The whole page's inputs in one request per 15 ms window (midi-coalesce.ts); a batch dropped (429) is given back to it. */
+    /** The whole page's inputs in one request per window (midi-coalesce.ts); a batch dropped (429) is given back to it. */
     const batcher = new MidiBatcher(
       (batch, done) => relayOver(control, "midi.in", batch, { ...outcome, dropped: done.dropped, settled: done.settled }),
       (fn, ms) => setTimeout(fn, ms),
       (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+      webMidiPolicy.get()?.batchWindowMs,
     );
+    const offPolicy = webMidiPolicy.subscribe(() => {
+      const policy = webMidiPolicy.get();
+      if (policy) batcher.setWindowMs(policy.batchWindowMs);
+    });
     /** Inputs unplugged: what waits goes first (a rest included), then nothing of theirs again, then their « closed ». */
     const closed = (names: string[]) => {
       if (!names.length) return;
@@ -244,6 +263,7 @@ function useWebMidi(enabled: boolean): { inputs: string[]; error: string; waitin
         const name = input.name ?? input.id;
         names.push(name);
         input.onmidimessage = (e) => {
+          if (performance.now() < pauseUntil) return;
           const data = e.data;
           if (!data || data.length === 0 || data[0] === 0xf8 || data[0] === 0xfe) return; // clock/active sensing stay local
           batcher.push(webMidiPort(name), Array.from(data).slice(0, 3));
@@ -289,6 +309,7 @@ function useWebMidi(enabled: boolean): { inputs: string[]; error: string; waitin
     });
     return () => {
       stopped = true;
+      offPolicy();
       setWaiting(false);
       access?.inputs.forEach((input) => (input.onmidimessage = null));
       if (access) access.onstatechange = null;
@@ -395,7 +416,8 @@ export function MidiPage(): ReactElement {
     const inputs = status?.profileConfig?.inputs ?? [];
     saveProfile({ inputs: on ? [...inputs, name] : inputs.filter((p) => !name.toLowerCase().includes(p.toLowerCase())) });
   };
-  const web = useWebMidi(webMidi);
+  const webPolicy = useWebMidiPolicy();
+  const web = useWebMidi(webMidi && webPolicy !== undefined);
   /** A message and what it did: the mappings it matched, each command, and the time it took when long. */
   useEffect(() => {
     const load = () => void cmd<Status>("midi.status").then(setStatus).catch(() => undefined);

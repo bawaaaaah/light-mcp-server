@@ -81,11 +81,12 @@ export interface McpPlugin {
   /**
    * Routes whose requests over a live connection carry a sustained flow (a browser's Web MIDI): each an exact path relative
    * to `/api/plugins/<id>/` (no prefix match, no query), whatever the method, on control connections only (a stream
-   * connection serves no request). They share a rate of their own per connection, 400 a second with 800 ahead, not
-   * configurable; past it a request is dropped — answered 429 and said to `liveRequestDropped` — never a reason to close the
-   * connection the whole tab shares. Read once when the hub starts.
+   * connection serves no request). Routes of one plugin share a bucket per connection. The hub answers excess
+   * requests with 429 and calls `liveRequestDropped`, leaving the connection open. Read once at startup.
    */
   liveLossyRoutes?(): readonly string[];
+  /** Read for each request, including on existing connections. Defaults to 400 requests/s with a burst of 800. */
+  liveLossyLimits?(): { ratePerSecond: number; burst: number };
   /** A request to a lossy route dropped (its rate exceeded), for the plugin to count and show. */
   liveRequestDropped?(route: string, connectionId: string): void;
 }

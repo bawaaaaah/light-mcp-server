@@ -2,7 +2,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { ScopedConfigStore } from "../../core/config-store.js";
-import { MidiProfileSchema, PortLossSchema } from "./commands/midi-commands.js";
+import { MidiProfileSchema, PortLossSchema, WebMidiRelaySchema } from "./commands/midi-commands.js";
+import type { WebMidiRelayPolicy } from "./midi/relay-limits.js";
 import { portPath } from "./output/dmx-usb.js";
 
 const RouteSchema = z.object({
@@ -35,6 +36,7 @@ export const LightConfigSchema = z.object({
       profiles: z.record(z.string(), MidiProfileSchema).prefault({ local: MidiProfileSchema.parse({ inputs: ["IAC"] }) }),
       active: z.string().default("local"),
       portLoss: PortLossSchema,
+      webMidiRelay: WebMidiRelaySchema,
     })
     .prefault({}),
   osc: z.object({ enabled: z.boolean().default(true), port: z.number().int().min(0).max(65535).default(9000), allow: z.array(z.string()).default([]) }).prefault({}),
@@ -67,6 +69,7 @@ export interface ConfigSection<K extends keyof LightConfig> {
 export class ConfigCell {
   private pending: Partial<LightConfig> = {};
   private writeRevision = 0;
+  private writes?: Promise<void>;
 
   /** Includes settings staged for restart even when the live config has the same identity. */
   get revision(): number { return this.writeRevision; }
@@ -116,13 +119,12 @@ export class ConfigCell {
       if (isDeepStrictEqual(this.value[key], next[key])) {
         continue;
       }
-      if (key === "output" && this.pending.output) {
-        // A standby or route edit while waiting for restart must retain the imported socket binding.
-        const keys = new Set([...Object.keys(this.value.output), ...Object.keys(next.output)] as (keyof LightConfig["output"])[]);
-        for (const field of keys) {
-          if (!isDeepStrictEqual(this.value.output[field], next.output[field])) {
-            Object.assign(this.pending.output, { [field]: next.output[field] });
-          }
+      if ((key === "output" || key === "midi") && this.pending[key]) {
+        // Merge only changed live fields; the import can stage a different binding or MIDI profile for restart.
+        const before: Record<string, unknown> = this.value[key];
+        const after: Record<string, unknown> = next[key];
+        for (const field of new Set([...Object.keys(before), ...Object.keys(after)])) {
+          if (!isDeepStrictEqual(before[field], after[field])) Object.assign(this.pending[key], { [field]: after[field] });
         }
       } else {
         delete this.pending[key];
@@ -131,8 +133,33 @@ export class ConfigCell {
     this.value = next;
   }
 
-  save(): Promise<void> | undefined {
-    return this.store()?.set(this.persisted());
+  private enqueue<T>(write: () => Promise<T>): Promise<T> {
+    const pending = this.writes ? this.writes.then(write) : write();
+    const finish = () => { if (this.writes === tail) this.writes = undefined; };
+    const tail: Promise<void> = pending.then(finish, finish);
+    this.writes = tail;
+    return pending;
+  }
+
+  save(): Promise<void> {
+    return this.enqueue(async () => { await this.store()?.set(this.persisted()); });
+  }
+
+  /** Keep the live policy until the write succeeds. Other saves see the result in queue order. */
+  configureWebMidi(patch: Partial<WebMidiRelayPolicy>): Promise<WebMidiRelayPolicy> {
+    return this.enqueue(async () => {
+      const persisted = this.persisted();
+      const webMidiRelay = { ...persisted.midi.webMidiRelay, ...patch };
+      await this.store()?.set({ ...persisted, midi: { ...persisted.midi, webMidiRelay } });
+      const midi = this.value.midi;
+      const active = { ...midi.webMidiRelay, ...patch };
+      this.value = { ...this.value, midi: { ...midi, webMidiRelay: active } };
+      if (this.pending.midi) {
+        this.pending.midi = { ...this.pending.midi, webMidiRelay: { ...this.pending.midi.webMidiRelay, ...patch } };
+      }
+      this.writeRevision++;
+      return active;
+    });
   }
 
   /** The access to one section only (midi for the MIDI wiring, os2l and ableset for the external sync). */

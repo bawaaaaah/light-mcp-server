@@ -224,6 +224,22 @@ describe("command store (web)", () => {
     expect(f.calls).to.have.length(1);
   });
 
+  it("can clear cached state and ignore a pending answer when it is subscribed again", async () => {
+    const f = fakeDeps();
+    const store = createCommandStore(options({ resetOnStop: true }), f.deps);
+    const off = store.subscribe(() => undefined);
+    await f.answer([{ id: "a", v: 1 }]);
+    store.refresh();
+    off();
+    store.subscribe(() => undefined);
+    expect(f.calls).to.have.length(2);
+    expect(store.get().loaded).to.equal(false);
+    await f.answer([{ id: "a", v: 2 }]);
+    expect(store.get().loaded).to.equal(false);
+    await f.answer([{ id: "a", v: 3 }]);
+    expect(store.get()).to.deep.equal({ rows: [{ id: "a", v: 3 }], loaded: true });
+  });
+
   it("gives map the number of its read and a way to read once more", async () => {
     const f = fakeDeps();
     const reads: number[] = [];

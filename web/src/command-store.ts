@@ -46,6 +46,8 @@ export interface CommandStoreOptions<State, Answer> {
   retryMs?: number;
   /** Nobody listens any more (a timer of its own to clear). */
   onStop?: () => void;
+  /** Discard cached state and outstanding reads when the last listener leaves. */
+  resetOnStop?: boolean;
 }
 
 export interface CommandStore<State> {
@@ -63,13 +65,14 @@ export interface CommandStore<State> {
 export const RETRY_MS = 2000;
 
 export function createCommandStore<State, Answer, H = unknown>(options: CommandStoreOptions<State, Answer>, deps: CommandStoreDeps<H>): CommandStore<State> {
-  const { command, domains, topics = [], onCommand, map, loaded, retryMs = RETRY_MS, onStop } = options;
+  const { command, domains, topics = [], onCommand, map, loaded, retryMs = RETRY_MS, onStop, resetOnStop } = options;
   const ignore = new Set(options.ignore ?? []);
   const listeners = new Set<() => void>();
   let state = options.initial;
   let reading = false;
   let again = false;
   let started = 0;
+  let generation = 0;
   let retry: { handle: H } | undefined;
   let stop: (() => void) | undefined;
 
@@ -91,17 +94,24 @@ export function createCommandStore<State, Answer, H = unknown>(options: CommandS
   };
 
   const refresh = (): void => {
+    if (resetOnStop && !listeners.size) return;
     if (reading) {
       again = true;
       return;
     }
     reading = true;
     const read = ++started;
+    const current = generation;
     void deps
       .cmd<Answer>(command)
-      .then((answer) => set(map(answer, state, { read, readAgain: () => (again = true) })))
-      .catch(scheduleRetry)
+      .then((answer) => {
+        if (current === generation) set(map(answer, state, { read, readAgain: () => (again = true) }));
+      })
+      .catch(() => {
+        if (current === generation) scheduleRetry();
+      })
       .finally(() => {
+        if (current !== generation) return;
         reading = false;
         if (again && listeners.size) {
           again = false;
@@ -138,6 +148,11 @@ export function createCommandStore<State, Answer, H = unknown>(options: CommandS
       again = false;
       if (retry) deps.clearTimer(retry.handle);
       retry = undefined;
+      if (resetOnStop) {
+        generation++;
+        reading = false;
+        state = options.initial;
+      }
       onStop?.();
     };
   };

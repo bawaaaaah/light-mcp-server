@@ -5,7 +5,19 @@ import WebSocket from "ws";
 import { EventBus } from "../src/core/event-bus.js";
 import type { AuthMiddleware } from "../src/core/auth.js";
 import type { McpPlugin } from "../src/core/plugin.js";
-import { WsHub } from "../src/core/ws-hub.js";
+import { TokenBucket, WsHub } from "../src/core/ws-hub.js";
+
+describe("Web MIDI rate changes", () => {
+  it("never refills the idle interval retroactively at a faster rate", () => {
+    const slow = { ratePerSecond: 1, burst: 1 };
+    const fast = { ratePerSecond: 2000, burst: 4000 };
+    const bucket = new TokenBucket(slow, 0);
+    expect(bucket.take(slow, 0)).to.equal(true);
+    expect(bucket.take(fast, 5000)).to.equal(true);
+    expect(bucket.take(fast, 5000)).to.equal(false);
+    expect(bucket.take(fast, 5000.5)).to.equal(true);
+  });
+});
 
 /**
  * The hub's connections as plugins see them (docs/architecture.md, « WebSocket »): each one's id in its « hello », its
@@ -20,15 +32,18 @@ describe("WebSocket hub: live connections", () => {
   const auth = { consumeStreamTicket: (ticket: string) => ticket.split(":")[0], isValidCredential: () => true } as unknown as AuthMiddleware;
   const dropped: string[] = [];
   const handled: unknown[] = [];
+  let limits = { ratePerSecond: 400, burst: 800 };
   const plugin = {
     id: "test",
     liveTopics: () => ({}),
     liveConnectionClosed: (id: string) => void closed.push(id),
+    liveLossyLimits: () => limits,
     liveLossyRoutes: () => ["commands/midi.in"],
     liveRequestDropped: (route: string) => void dropped.push(route),
   } as unknown as McpPlugin;
 
   beforeEach(async () => {
+    limits = { ratePerSecond: 400, burst: 800 };
     closed.length = 0;
     dropped.length = 0;
     handled.length = 0;
@@ -115,6 +130,17 @@ describe("WebSocket hub: live connections", () => {
       };
       next();
     });
+
+  it("applies an edited burst to an open connection and starts each new connection with its own credit", async () => {
+    const first = await open("token-a");
+    expect(await flood(first.ws, 1, 0)).to.deep.equal([200]);
+    limits = { ratePerSecond: 1, burst: 1 };
+    expect(await flood(first.ws, 2, 0)).to.deep.equal([200, 429]);
+    const second = await open("token-b");
+    expect(await flood(second.ws, 2, 0)).to.deep.equal([200, 429]);
+    first.ws.close();
+    second.ws.close();
+  });
 
   it("a sustained Web MIDI flow (200/s for 5 s) closes nothing, and its last value arrives", async function () {
     this.timeout(15_000);

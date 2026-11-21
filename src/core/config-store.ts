@@ -291,8 +291,11 @@ export class ConfigStore {
   }
 
   async setPluginConfig(id: string, config: unknown): Promise<void> {
+    const previous = this.data.plugins[id];
     this.data.plugins[id] = config;
-    await this.persist();
+    await this.persist(() => {
+      if (this.data.plugins[id] === config) this.data.plugins[id] = previous;
+    });
   }
 
   installationServerConfig(): PersistedConfigFile["server"] {
@@ -333,8 +336,11 @@ export class ConfigStore {
     };
   }
 
-  private persist(): Promise<void> {
-    const result = this.writeQueue.then(() => this.writeNow());
+  private persist(rollback?: () => void): Promise<void> {
+    const result = this.writeQueue.then(() => this.writeNow()).catch((error: unknown) => {
+      rollback?.();
+      throw error;
+    });
     // Keep the queue alive even if this write fails, so later writes aren't
     // permanently blocked behind a rejected promise.
     this.writeQueue = result.catch(() => undefined);

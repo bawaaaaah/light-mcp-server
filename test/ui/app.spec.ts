@@ -19,9 +19,9 @@ function watchErrors(page: Page): string[] {
 /** PINs set by test/ui/server.ts, and the user each one belongs to. */
 const PIN_USERS: Record<string, string> = { "1234": "regisseur", "9999": "admin", "5678": "benevole", "1357": "lecture" };
 
-async function login(page: Page, pin = "1234"): Promise<void> {
+async function login(page: Page, pin = "1234", user = PIN_USERS[pin]!): Promise<void> {
   await page.goto("/");
-  await page.locator("form.pin-login select").selectOption(PIN_USERS[pin]!);
+  await page.locator("form.pin-login select").selectOption(user);
   await page.getByPlaceholder(/PIN/).fill(pin);
   await page.locator("form.pin-login button").click();
   await expect(page.locator("header.top")).toBeVisible();
@@ -7181,7 +7181,15 @@ async function fakeWebMidi(page: Page): Promise<(bytes: number[]) => Promise<voi
       for (const el of dom.document.querySelectorAll("[role=status]")) g.statusSeen.push(el.textContent ?? "");
     }).observe(dom.document, { subtree: true, childList: true, characterData: true });
   });
-  return (bytes) => page.evaluate((b) => (globalThis as unknown as { fakePad: { onmidimessage: (e: { data: Uint8Array }) => void } }).fakePad.onmidimessage({ data: new Uint8Array(b) }), bytes);
+  return (bytes) => playWebMidi(page, [bytes]);
+}
+
+/** Deliver a group of synthetic MIDI messages in the same browser turn. */
+async function playWebMidi(page: Page, messages: number[][]): Promise<void> {
+  await page.evaluate((group) => {
+    const { fakePad } = globalThis as unknown as { fakePad: { onmidimessage: (event: { data: Uint8Array }) => void } };
+    for (const bytes of group) fakePad.onmidimessage({ data: new Uint8Array(bytes) });
+  }, messages);
 }
 
 test("Web MIDI: the first connection never says « paused », even while it is on its way", async ({ page }) => {
@@ -7246,6 +7254,156 @@ test("Web MIDI: a right missing (403) stops the relay, says how to resume, and l
   await expect(status).toHaveText("Pad");
   await expect(alert).toHaveCount(0);
   await relay.uncheck();
+});
+
+test("Web MIDI: an administrator saves the relay policy and an open browser applies it", async ({ page, browser }) => {
+  const admin = await browser.newPage();
+  const play = await fakeWebMidi(page);
+  let received = 0;
+  await page.routeWebSocket(/\/api\/ws/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const request = JSON.parse(String(message)) as { t: string; id?: number; path?: string };
+      if (request.t === "req" && request.path?.endsWith("/midi.in")) {
+        received++;
+        const reply = (code: number) => ws.send(JSON.stringify({ t: "res", id: request.id, status: code, body: {} }));
+        if (received === 1) setTimeout(() => reply(429), 150);
+        else reply(received === 2 ? 403 : 200);
+      } else server.send(message);
+    });
+  });
+  await login(page);
+  const settingsLink = page.getByRole("button", { name: "Réglages" });
+  await settingsLink.click();
+  await expect(page.getByRole("heading", { name: "Relais Web MIDI" })).toHaveCount(0);
+  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  const relay = page.getByRole("checkbox", { name: /MIDI de ce navigateur/ });
+  const status = page.locator(".midi .bar span[role=status]").first();
+  const alert = page.locator(".midi .bar [role=alert]");
+  await relay.check();
+  await expect(status).toHaveText("Pad");
+
+  await login(admin, "9999");
+  try {
+    await admin.getByRole("button", { name: "Réglages" }).click();
+    await admin.getByRole("link", { name: "Relais Web MIDI" }).click();
+    const panel = admin.locator("#settings-web-midi");
+    const window = panel.getByLabel("Fenêtre de regroupement (ms)");
+    const rate = panel.getByLabel("Débit (lots/s)");
+    const burst = panel.getByLabel("Réserve (lots)");
+    const stop = panel.getByRole("checkbox", { name: /Arrêter le relais/ });
+    await expect(window).toHaveValue("15");
+    await expect(rate).toHaveValue("400");
+    await expect(burst).toHaveValue("800");
+    await expect(stop).toBeChecked();
+    await panel.screenshot({ path: "test-results/web-midi-admin-desktop.png" });
+    await admin.setViewportSize({ width: 390, height: 844 });
+    await expect(panel).toBeVisible();
+    await panel.screenshot({ path: "test-results/web-midi-admin-phone.png" });
+    await window.fill("40");
+    await rate.fill("501");
+    await burst.fill("901");
+    await stop.uncheck();
+    const read = page.waitForResponse(async (response) => {
+      if (!response.url().endsWith("/midi.web.policy") || !response.ok()) return false;
+      const answer = await response.json() as { result: { stopOnForbidden: boolean } };
+      return !answer.result.stopOnForbidden;
+    });
+    await panel.getByRole("button", { name: "Enregistrer" }).click();
+    await expect(panel.getByRole("status")).toHaveText("Réglage enregistré");
+    await read;
+    expect(await api(admin, "midi.status")).toMatchObject({
+      webMidiRelay: { batchWindowMs: 40, ratePerSecond: 501, burst: 901, stopOnForbidden: false },
+    });
+    await playWebMidi(page, [[0x90, 40, 100], [0x90, 41, 100], [0xb0, 7, 100]]);
+    await expect(alert).toContainText("Le relais reprend après une courte pause.");
+    await expect(status).toHaveText("Pad");
+    await play([0x80, 40, 0]);
+    await page.waitForTimeout(220);
+    expect(received).toBe(2); // queued CC, new note and late 429 retry were all dropped
+    await page.waitForTimeout(850);
+    expect(received).toBe(2); // 403 was never retried
+    await play([0x90, 42, 100]);
+    await expect.poll(() => received).toBe(3);
+    await expect(alert).toHaveCount(0);
+    await relay.uncheck();
+  } finally {
+    await api(admin, "midi.web.configure", { batchWindowMs: 15, ratePerSecond: 400, burst: 800, stopOnForbidden: true });
+    await admin.close();
+  }
+});
+
+test("Web MIDI: custom roles can administer or relay without dashboard access", async ({ page, browser }) => {
+  const request = page.request;
+  const headers = { authorization: "Bearer ui-test-token" };
+  const settingsPeer = await browser.newPage();
+  const adminRole = await request.post("/api/auth/roles", { headers, data: { name: "Test administration MIDI", rights: ["auth:admin"] } });
+  expect(adminRole.status()).toBe(201);
+  const { id: adminRoleId } = await adminRole.json() as { id: string };
+  const midiRole = await request.post("/api/auth/roles", { headers, data: { name: "Test relais MIDI", rights: ["midi:configure", "midi:input"] } });
+  expect(midiRole.status()).toBe(201);
+  const { id: midiRoleId } = await midiRole.json() as { id: string };
+  const addUser = async (name: string, role: string, pin: string): Promise<string> => {
+    const response = await request.post("/api/auth/users", { headers, data: { name, role, pin } });
+    expect(response.status()).toBe(201);
+    return (await response.json() as { id: string }).id;
+  };
+  const adminId = await addUser("Test administration MIDI", adminRoleId, "4664");
+  const midiId = await addUser("Test relais MIDI", midiRoleId, "7447");
+
+  try {
+    await login(settingsPeer, "9999");
+    await login(page, "4664", adminId);
+    await page.getByRole("button", { name: "Réglages" }).click();
+    await expect(page.locator("#settings-output, #settings-activity")).toHaveCount(0);
+    const panel = page.locator("#settings-web-midi");
+    const rate = panel.getByLabel("Débit (lots/s)");
+    const save = panel.getByRole("button", { name: "Enregistrer" });
+    await expect(rate).toHaveValue("400");
+    await rate.fill("410");
+    await rate.fill("400");
+    await expect(save).toBeDisabled();
+    await api(settingsPeer, "midi.web.configure", { ratePerSecond: 625 });
+    await expect(rate).toHaveValue("625");
+    await panel.getByLabel("Fenêtre de regroupement (ms)").fill("27");
+    await save.click();
+    await expect(panel.getByRole("status")).toHaveText("Réglage enregistré");
+    expect(await api(settingsPeer, "midi.web.policy")).toMatchObject({ batchWindowMs: 27, ratePerSecond: 625 });
+
+    const operator = await browser.newPage();
+    try {
+      const play = await fakeWebMidi(operator);
+      let sent = 0;
+      await operator.routeWebSocket(/\/api\/ws/, (ws) => {
+        const server = ws.connectToServer();
+        ws.onMessage((message) => {
+          const command = JSON.parse(String(message)) as { t: string; id?: number; path?: string };
+          if (command.t === "req" && command.path?.endsWith("/midi.in")) {
+            sent++;
+            ws.send(JSON.stringify({ t: "res", id: command.id, status: 200, body: { ok: true } }));
+          } else server.send(message);
+        });
+      });
+      await login(operator, "7447", midiId);
+      await expect(operator.getByRole("button", { name: "Réglages" })).toHaveCount(0);
+      await operator.locator("nav.pages button", { hasText: "MIDI" }).click();
+      const checkbox = operator.getByRole("checkbox", { name: /MIDI de ce navigateur/ });
+      await checkbox.check();
+      await expect(operator.locator(".midi .bar span[role=status]").first()).toHaveText("Pad");
+      await play([0x90, 40, 100]);
+      await expect.poll(() => sent).toBe(1);
+      await checkbox.uncheck();
+    } finally {
+      await operator.close();
+    }
+  } finally {
+    await api(settingsPeer, "midi.web.configure", { batchWindowMs: 15, ratePerSecond: 400 });
+    await settingsPeer.close();
+    await request.delete(`/api/auth/users/${adminId}`, { headers });
+    await request.delete(`/api/auth/users/${midiId}`, { headers });
+    await request.delete(`/api/auth/roles/${adminRoleId}`, { headers });
+    await request.delete(`/api/auth/roles/${midiRoleId}`, { headers });
+  }
 });
 
 test("Web MIDI: a batch dropped by the server (429) goes again at the next window, once taken never again", async ({ page }) => {

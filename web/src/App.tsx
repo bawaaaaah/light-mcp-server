@@ -309,7 +309,7 @@ export function App(): ReactElement | null {
 
   if (!checked) return unreachableServer ? <p className="unreachable" role="alert">{t.serverUnreachable}</p> : null;
   if (!role) return <Login t={t} onLogin={setRole} initialError={linkError} />;
-  const allowed = (p: Page) => !PAGE_RIGHTS[p] || can(role, PAGE_RIGHTS[p]);
+  const allowed = (p: Page) => !PAGE_RIGHTS[p] || can(role, PAGE_RIGHTS[p]) || (p === "settings" && can(role, "auth:admin"));
   const pages = PAGES.filter(allowed);
   const shown: Page = allowed(page) ? page : (pages[0] ?? "account");
   return (

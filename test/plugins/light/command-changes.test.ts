@@ -126,7 +126,7 @@ describe("what a command changes, measured (T45)", () => {
       playback: JSON.stringify([plugin.runtime.activeLooks(), await run("song.state"), ((await run("tempo.get")) as { bpm: number }).bpm]),
       motion: (await read("position.list")) + JSON.stringify(state.motionLock),
       output: JSON.stringify([state.blackout, state.parked, plugin.engine.parked(1)]),
-      machine: JSON.stringify(plugin.router.getConfig()),
+      machine: JSON.stringify([plugin.router.getConfig(), ((await run("midi.status")) as { webMidiRelay: unknown }).webMidiRelay]),
     };
   };
 
@@ -134,7 +134,8 @@ describe("what a command changes, measured (T45)", () => {
   const measure = async (name: string, args: unknown = {}): Promise<Domain[]> => {
     const before = await observe();
     const reloadsBefore = reloads;
-    await run(name, args);
+    if (name === "midi.web.configure") await plugin.commands.invoke(name, args, systemContext("ui"));
+    else await run(name, args);
     const after = await observe();
     const changed = (Object.keys(after) as Domain[]).filter((d) => after[d] !== before[d]);
     return reloads > reloadsBefore ? ["show", ...changed] : changed;
@@ -348,6 +349,7 @@ describe("what a command changes, measured (T45)", () => {
     ["midi.mapping.put", () => ({ mapping: { id: "n1", input: { type: "note", channel: 1, number: 40 }, on: { command: "look.go", args: { id: ids.look0 } } } })],
     ["midi.mapping.delete", { id: "n1" }],
     ["midi.profile.save", { name: "x", profile: { inputs: [], rtp: { enabled: false } } }],
+    ["midi.web.configure", { ratePerSecond: 123 }],
     ["midi.portloss.set", { web: "keep" }],
     ["selftest.run", {}],
     ["dashboard.generate", { id: "d1", name: "Principal" }],
@@ -428,6 +430,7 @@ describe("what a command changes, measured (T45)", () => {
         await setup?.();
         const given = typeof args === "function" ? await (args as () => unknown)() : args;
         const changed = await measure(name, given);
+        if (name === "midi.web.configure") expect(changed, name).to.deep.equal(["machine"]);
         if (name.startsWith("calibration.shared.")) {
           const expected = name.endsWith(".solve") ? ["patch", "proposals"] : name.endsWith(".aim") ? ["motion"] : ["calibration"];
           expect(changed, name).to.include.members(expected);

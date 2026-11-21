@@ -569,7 +569,8 @@ export class AuthService implements AuthMiddleware {
   }
 
   can(credential: string | undefined, right: string): boolean {
-    return this.roleOf(credential)?.rights.some((g) => rightMatches(g, right)) ?? false;
+    const role = this.roleOf(credential);
+    return !!role && (right === "authenticated" || role.rights.some((g) => rightMatches(g, right)));
   }
 
   /**

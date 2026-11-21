@@ -15,7 +15,7 @@ import type { TempoClock } from "../timing/tempo.js";
 import type { Collection, FolderStore } from "../data/store.js";
 import type { LoopDelay } from "../../../core/loop-delay.js";
 import { say } from "../../../core/lang.js";
-import type { ConfigSection, LightConfig } from "../light-config.js";
+import type { ConfigCell, ConfigSection, LightConfig } from "../light-config.js";
 import { frozenFor } from "../show/motion-summary.js";
 
 const MIDI_JOURNAL_SIZE = 300;
@@ -56,6 +56,7 @@ export interface MidiWiringDeps {
   loopDelay: LoopDelay;
   /** The MIDI profiles and the active one. */
   config: ConfigSection<"midi">;
+  configureWebMidi: ConfigCell["configureWebMidi"];
   /** Test seam: no native MIDI. */
   midiNative?: null;
   publish: (type: string, payload: unknown) => void;
@@ -125,6 +126,8 @@ export class MidiWiring {
         if (name === config.get().active) await this.changeProfile();
         await config.save();
       },
+      webMidiRelay: () => config.get().webMidiRelay,
+      setWebMidiRelay: deps.configureWebMidi,
       portLoss: () => this.portLoss(),
       clientOpen: (client) => !this.closedClients.has(client),
       webMidiDropped: () => this.droppedTotal,

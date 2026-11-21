@@ -66,6 +66,16 @@ describe("named users", () => {
     return s;
   };
 
+  it("permits authenticated reads with an empty role and refuses a missing or invalid session", async () => {
+    const auth = new AuthService("master", await store({ roles: [{ id: "empty", name: "Empty", rights: [] }] }));
+    const user = await auth.addUser({ name: "Operator", role: "empty", pin: "4321" });
+    const { token } = auth.login("4321", user.id);
+    expect(auth.can(token, "authenticated")).to.equal(true);
+    expect(auth.can(token, "auth:admin")).to.equal(false);
+    expect(auth.can(undefined, "authenticated")).to.equal(false);
+    expect(auth.can("unknown", "authenticated")).to.equal(false);
+  });
+
   it("turns the PINs of the roles (before users) into one user per role, same PIN", async () => {
     const roles = [
       { id: "admin", name: "Administrateur du lieu", rights: ["*"] },

@@ -99,6 +99,8 @@ describe("Web MIDI batches: one request per 15 ms window for the whole page", ()
         return t;
       },
       (h) => void ((h as { cancelled: boolean }).cancelled = true),
+      undefined,
+      () => now,
     );
     const advance = (ms: number) => {
       for (let i = 0; i < ms; i++) {
@@ -114,6 +116,19 @@ describe("Web MIDI batches: one request per 15 ms window for the whole page", ()
     const messages = () => sent.flatMap((s) => s.batch.messages);
     return { b, sent, advance, messages, now: () => now };
   };
+
+  it("resizes an open window without dropping its pending values or restarting its clock", () => {
+    const h = harness();
+    h.b.push(PAD, [0xb0, 7, 10]);
+    h.advance(2);
+    h.b.push(PAD, [0xb0, 7, 30]);
+    h.b.setWindowMs(6);
+    h.advance(3);
+    expect(h.sent.map((s) => s.at)).to.deep.equal([0]);
+    h.advance(1);
+    expect(h.sent.map((s) => s.at)).to.deep.equal([0, 6]);
+    expect(h.messages().map((m) => m.bytes[2])).to.deep.equal([10, 30]);
+  });
 
   it("the first message of a gesture goes at once; a note too, with what waits", () => {
     const h = harness();
@@ -340,6 +355,17 @@ describe("Web MIDI batches: one request per 15 ms window for the whole page", ()
     h.b.push(PAD, [0xa0, 41, 40]);
     h.advance(20);
     expect(h.messages().map((m) => m.bytes)).to.deep.equal([[0xd0, 10], [0xd0, 90], [0xd0, 10], [0xe0, 0, 64], [0xe0, 5, 64], [0xa0, 40, 10], [0xa0, 41, 20], [0xa0, 40, 30], [0xa0, 41, 40]]);
+  });
+
+  it("discards pending messages and late retries but accepts new input after a pause", () => {
+    const h = harness((_batch, n) => n === 1 ? { later: 25 } : "ok");
+    h.b.push(PAD, [0xb0, 7, 10]);
+    h.b.push(PAD, [0xb0, 7, 20]);
+    h.b.discardPending();
+    h.advance(40);
+    expect(h.messages().map((m) => m.bytes[2])).to.deep.equal([10]);
+    h.b.push(PAD, [0xb0, 7, 30]);
+    expect(h.messages().map((m) => m.bytes[2])).to.deep.equal([10, 30]);
   });
 
   it("a 429 that comes after the relay stopped sends nothing; the page left while the server drops: nothing after", () => {

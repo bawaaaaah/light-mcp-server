@@ -13,7 +13,7 @@ export interface RelayOutcome {
   ok: () => void;
   /** Refused (by its connection, already said closed; or another error): said; the relay goes on. */
   refused: (why: string) => void;
-  /** Refused for a right missing (403): said, and the relay stops (more would only be refused). */
+  /** Refused for a right missing (403): the page decides whether to stop the relay. */
   forbidden: () => void;
   /** Dropped by the server past the flow's rate (429): counted and said there; the page may send it again. */
   dropped?: () => void;
@@ -30,7 +30,7 @@ const DROPPED = 429;
 /**
  * Sends a command over `channel`, only while it is online: while it reconnects, a message is dropped, never kept for later
  * (a wheel held must not fire late). A connection the server says closed (422) is opened again; a missing right (403)
- * stops the relay without touching the connection every page shares.
+ * is reported to the page without touching the connection every page shares.
  */
 export function relayOver(channel: Pick<Channel, "online" | "request" | "reconnect">, command: string, body: unknown, outcome: RelayOutcome): void {
   if (!channel.online) return outcome.settled?.();

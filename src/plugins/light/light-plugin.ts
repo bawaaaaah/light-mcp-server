@@ -239,7 +239,7 @@ export class LightPlugin implements McpPlugin {
     registerTracksCommands(this.commands, this.runtime, dataRoot);
 
     // MIDI: the show's mappings, the hub, the midi.* commands
-    this.midi = new MidiWiring({ commands: this.commands, engine: this.engine, router: this.router, runtime: this.runtime, show: this.show, mapper: this.mapper, tempo: this.tempo, loopDelay: this.loopDelay, config: config.section("midi"), ...(opts.midiNative === null ? { midiNative: null } : {}), publish, state: () => this.state() });
+    this.midi = new MidiWiring({ commands: this.commands, engine: this.engine, router: this.router, runtime: this.runtime, show: this.show, mapper: this.mapper, tempo: this.tempo, loopDelay: this.loopDelay, config: config.section("midi"), configureWebMidi: (patch) => config.configureWebMidi(patch), ...(opts.midiNative === null ? { midiNative: null } : {}), publish, state: () => this.state() });
     this.hub = this.midi.hub;
     const mappings = this.midi.mappings;
     registerSelftestCommands(this.commands, this.engine, this.runtime, () => mappings.list(), () => this.tempo.state().bpm);
@@ -846,6 +846,10 @@ export class LightPlugin implements McpPlugin {
   /** A browser's Web MIDI relay is a sustained flow: past its own rate a message is dropped, never the connection closed. */
   liveLossyRoutes(): readonly string[] {
     return ["commands/midi.in"];
+  }
+
+  liveLossyLimits(): { ratePerSecond: number; burst: number } {
+    return this.config.midi.webMidiRelay;
   }
 
   /** A Web MIDI batch dropped (its rate exceeded): counted, and said on the MIDI page's monitor. */

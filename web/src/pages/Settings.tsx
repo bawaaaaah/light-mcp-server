@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { can, cmd, type Role } from "../api";
 import { useT } from "../i18n-context";
 import { UsersPanel } from "../components/UsersPanel";
+import { WebMidiRelayPanel } from "../components/WebMidiRelayPanel";
 import { RolesPanel } from "../components/RolesPanel";
 import { ActivityPanel, OnlinePanel } from "../components/ActivityPanel";
 import { jumpTo } from "../util";
@@ -324,6 +325,8 @@ export function SettingsPage({ role }: { role: Role }): ReactElement {
   const [added, setAdded] = useState<number[]>([]);
   const [ports, setPorts] = useState<UsbPort[]>([]);
   const routing = can(role, "commands:output");
+  const admin = can(role, "auth:admin");
+  const showSettings = can(role, "show:write");
 
   const load = useCallback(() => {
     void cmd<Node[]>("nodes.list").then(setNodes).catch(() => undefined);
@@ -332,11 +335,12 @@ export function SettingsPage({ role }: { role: Role }): ReactElement {
   }, []);
   const loadPorts = useCallback(() => void cmd<{ ports: UsbPort[] }>("output.usb.list").then((r) => setPorts(r.ports)).catch(() => undefined), []);
   useEffect(() => {
+    if (!showSettings) return;
     load();
     loadPorts();
     const timer = setInterval(load, 3000);
     return () => clearInterval(timer);
-  }, [load, loadPorts]);
+  }, [load, loadPorts, showSettings]);
   // the light moves at once: asked first, unless nothing is sent (standby)
   const route = (universe: number, change: RouteChange, question = t.routeConfirm) => {
     if (!output?.standby && !confirm(question)) return;
@@ -358,12 +362,13 @@ export function SettingsPage({ role }: { role: Role }): ReactElement {
   return (
     <div className="settings">
       <nav className="jump" aria-label={t.onThisPage}>
-        <a href="#settings-output" onClick={(e) => jumpTo(e, "settings-output")}>{t.output}</a>
+        {showSettings && <a href="#settings-output" onClick={(e) => jumpTo(e, "settings-output")}>{t.output}</a>}
+        {admin && <a href="#settings-web-midi" onClick={(e) => jumpTo(e, "settings-web-midi")}>{t.webMidiRelay.title}</a>}
         <a href="#settings-users" onClick={(e) => jumpTo(e, "settings-users")}>{t.users}</a>
-        {can(role, "auth:admin") && <a href="#settings-roles" onClick={(e) => jumpTo(e, "settings-roles")}>{t.roles}</a>}
-        <a href="#settings-activity" onClick={(e) => jumpTo(e, "settings-activity")}>{t.activity}</a>
+        {admin && <a href="#settings-roles" onClick={(e) => jumpTo(e, "settings-roles")}>{t.roles}</a>}
+        {showSettings && <a href="#settings-activity" onClick={(e) => jumpTo(e, "settings-activity")}>{t.activity}</a>}
       </nav>
-      <div className="cols" id="settings-output">
+      {showSettings && <div className="cols" id="settings-output">
         <section>
           <h2>{t.output}</h2>
           {output && (
@@ -527,19 +532,22 @@ export function SettingsPage({ role }: { role: Role }): ReactElement {
             </div>
           )}
         </section>
-      </div>
+      </div>}
+      {admin && <WebMidiRelayPanel />}
       <section id="settings-users">
         <UsersPanel role={role} />
       </section>
-      {can(role, "auth:admin") && (
+      {admin && (
         <section id="settings-roles">
           <RolesPanel />
         </section>
       )}
-      <section id="settings-activity">
-        <OnlinePanel />
-        <ActivityPanel />
-      </section>
+      {showSettings && (
+        <section id="settings-activity">
+          <OnlinePanel />
+          <ActivityPanel />
+        </section>
+      )}
     </div>
   );
 }

@@ -405,15 +405,27 @@ describe("pitch bend through the plugin", () => {
     expect(journal[0]).to.deep.include({ port, source: "web", msg: { type: "release", cause: "mapping" } });
   });
 
-  it("the setting is read again after a restart", async function () {
+  it("restores port loss and the admin relay policy from machine config", async function () {
     this.timeout(10_000);
     let stored: unknown = { discovery: false, output: { routes: [] }, osc: { enabled: false }, os2l: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } };
     const config = { get: () => stored, set: async (v: unknown) => void (stored = v) };
     const start = () => {
       const dataRoot = join(mkdtempSync(join(tmpdir(), "light-portloss-")), "data");
       const plugin = new LightPlugin({ eventBus: new EventBus(), config, dataRoot, midiNative: null } as never);
-      return (name: string, args: unknown = {}) => plugin.commands.invoke(name, args, systemContext());
+      return (name: string, args: unknown = {}, ctx = systemContext("ui")) => plugin.commands.invoke(name, args, ctx);
     };
+    const run = start();
+    const defaults = { batchWindowMs: 15, ratePerSecond: 400, burst: 800, stopOnForbidden: true };
+    expect(await run("midi.status")).to.have.deep.property("webMidiRelay", defaults);
+    expect(await run("midi.web.policy", {}, { origin: "ui", can: (right) => right === "authenticated" })).to.deep.equal(defaults);
+    const next = { ...defaults, batchWindowMs: 30, stopOnForbidden: false };
+    expect(await run("midi.web.configure", { batchWindowMs: 30, stopOnForbidden: false })).to.deep.equal(next);
+    for (const patch of [{ burst: 0 }, { ratePerSecond: 2001 }, { batchWindowMs: 1.5 }, { stopOnForbidden: "false" }]) {
+      expect(await run("midi.web.configure", patch).then(() => false, () => true)).to.equal(true);
+    }
+    const restricted = { origin: "ui" as const, can: (right: string) => right === "midi:configure" };
+    expect(await run("midi.web.configure", { burst: 1 }, restricted).then(() => false, () => true)).to.equal(true);
+    expect(await start()("midi.status")).to.have.deep.property("webMidiRelay", next);
     await start()("midi.portloss.set", { rtp: "keep" });
     expect(((await start()("midi.status")) as { portLoss: object }).portLoss).to.deep.equal({ local: "release", rtp: "keep", web: "release" });
   });

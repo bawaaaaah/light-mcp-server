@@ -2,13 +2,13 @@
  * MIDI, tempo and OSC commands: inputs and profiles, mappings and learn, Web MIDI relay, tempo.
  */
 import { z } from "zod";
-import type { CommandRegistry } from "./registry.js";
+import { ANSWERING_ORIGINS, type CommandRegistry } from "./registry.js";
 import type { MidiHub, HubMessage } from "../midi/hub.js";
 import { MappingSchema, type Mapping, type MidiMapper } from "../midi/mapping.js";
 import type { Collection } from "../data/store.js";
 import type { TempoClock } from "../timing/tempo.js";
 import { oscRoutes } from "../osc/server.js";
-import { MAX_BATCH } from "../midi/relay-limits.js";
+import { DEFAULT_WEB_MIDI_RELAY, MAX_BATCH, WEB_MIDI_RELAY_BOUNDS, type WebMidiRelayPolicy } from "../midi/relay-limits.js";
 import { say } from "../../../core/lang.js";
 import type { LoopDelayStats } from "../../../core/loop-delay.js";
 
@@ -45,6 +45,16 @@ export const PortLossSchema = z
   .prefault({});
 export type PortLoss = z.infer<typeof PortLossSchema>;
 
+const relayInteger = ({ min, max }: { min: number; max: number }) => z.number().int().min(min).max(max);
+
+const WebMidiRelayFields = z.strictObject({
+  batchWindowMs: relayInteger(WEB_MIDI_RELAY_BOUNDS.batchWindowMs),
+  ratePerSecond: relayInteger(WEB_MIDI_RELAY_BOUNDS.ratePerSecond),
+  burst: relayInteger(WEB_MIDI_RELAY_BOUNDS.burst),
+  stopOnForbidden: z.boolean(),
+});
+export const WebMidiRelaySchema = WebMidiRelayFields.prefault(DEFAULT_WEB_MIDI_RELAY);
+
 export interface MidiServices {
   /** The last MIDI messages and what each did. */
   journal: () => { at: number; port: string; msg: object; matched: { id: string; mode: string }[]; calls: { command: string; ok: boolean }[]; ms: number }[];
@@ -59,6 +69,8 @@ export interface MidiServices {
   selectProfile: (name: string) => Promise<void>;
   saveProfile: (name: string, profile: MidiProfile) => Promise<void>;
   portLoss: () => PortLoss;
+  webMidiRelay: () => WebMidiRelayPolicy;
+  setWebMidiRelay: (patch: Partial<WebMidiRelayPolicy>) => Promise<WebMidiRelayPolicy>;
   /** Web MIDI requests (batches) dropped past their rate since the server started. */
   webMidiDropped: () => number;
   /** Whether a browser's live connection is still open (not yet said closed). */
@@ -81,7 +93,33 @@ export function registerMidiCommands(reg: CommandRegistry, s: MidiServices): voi
     readOnly: true,
     profiles: ["setup", "live"],
     schema: z.object({}),
-    run: () => ({ ...s.hub.status(), profile: s.activeProfile(), profiles: Object.keys(s.profiles()), profileConfig: s.profiles()[s.activeProfile()], portLoss: s.portLoss(), webMidiDropped: s.webMidiDropped(), node: s.loopDelay() }),
+    run: () => ({ ...s.hub.status(), profile: s.activeProfile(), profiles: Object.keys(s.profiles()), profileConfig: s.profiles()[s.activeProfile()], portLoss: s.portLoss(), webMidiRelay: s.webMidiRelay(), webMidiDropped: s.webMidiDropped(), node: s.loopDelay() }),
+  });
+
+  reg.register({
+    name: "midi.web.policy",
+    title: "Réglages du relais Web MIDI",
+    titleEn: "Web MIDI relay settings",
+    description: "Reads only the machine-wide browser MIDI relay policy for the authenticated caller.",
+    right: "authenticated",
+    origins: ANSWERING_ORIGINS,
+    readOnly: true,
+    schema: z.object({}),
+    run: () => s.webMidiRelay(),
+  });
+
+  reg.register({
+    name: "midi.web.configure",
+    title: "Configurer le relais Web MIDI",
+    titleEn: "Configure Web MIDI relay",
+    description: "Updates machine-wide browser MIDI batching, per-connection rate and burst, and whether to stop relaying on HTTP 403.",
+    right: "auth:admin",
+    origins: ANSWERING_ORIGINS,
+    changes: ["machine"],
+    hints: "I",
+    profiles: ["setup"],
+    schema: WebMidiRelayFields.partial(),
+    run: (patch) => s.setWebMidiRelay(Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined))),
   });
 
   reg.register({

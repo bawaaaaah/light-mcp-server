@@ -177,9 +177,29 @@ export interface WsRestResponse {
   body: unknown;
 }
 
-interface TokenBucket {
-  tokens: number;
-  updatedAt: number;
+interface RateLimits {
+  ratePerSecond: number;
+  burst: number;
+}
+
+/** On a policy transition, accrue the elapsed interval at the lower rate and within both burst caps. */
+export class TokenBucket {
+  private tokens: number;
+
+  constructor(private limits: RateLimits, private updatedAt = performance.now()) {
+    this.tokens = limits.burst;
+  }
+
+  take(limits: RateLimits, now = performance.now()): boolean {
+    const elapsed = Math.max(0, now - this.updatedAt) / 1000;
+    const earned = elapsed * Math.min(this.limits.ratePerSecond, limits.ratePerSecond);
+    this.tokens = Math.min(this.limits.burst, limits.burst, this.tokens + earned);
+    this.limits = limits;
+    this.updatedAt = now;
+    if (this.tokens < 1) return false;
+    this.tokens--;
+    return true;
+  }
 }
 
 interface Connection {
@@ -195,8 +215,8 @@ interface Connection {
   /** topic id → the group it sits in */
   readonly subscriptions: Map<string, SubscriberGroup>;
   readonly bucket: TokenBucket;
-  /** The lossy routes' own bucket (LOSSY_LIMITS). */
-  readonly lossyBucket: TokenBucket;
+  /** Each plugin with lossy routes has an independent bucket on this connection. */
+  readonly lossyBuckets: Map<McpPlugin, TokenBucket>;
   readonly remoteAddress: string | undefined;
   readonly forwardedHeaders: Record<string, string>;
   inFlight: number;
@@ -431,8 +451,8 @@ export class WsHub {
       alive: true,
       congestedSince: undefined,
       subscriptions: new Map(),
-      bucket: { tokens: LIMITS[spec.channel].burst, updatedAt: Date.now() },
-      lossyBucket: { tokens: LOSSY_LIMITS.burst, updatedAt: Date.now() },
+      bucket: new TokenBucket(LIMITS[spec.channel]),
+      lossyBuckets: new Map(),
       remoteAddress: upgrade.socket.remoteAddress,
       forwardedHeaders: pickHeaders(upgrade, FORWARDED_HEADERS),
       inFlight: 0,
@@ -506,15 +526,6 @@ export class WsHub {
     this.dropConnection(conn);
   }
 
-  private takeToken(bucket: TokenBucket, limits: { ratePerSecond: number; burst: number }): boolean {
-    const now = Date.now();
-    bucket.tokens = Math.min(limits.burst, bucket.tokens + ((now - bucket.updatedAt) / 1000) * limits.ratePerSecond);
-    bucket.updatedAt = now;
-    if (bucket.tokens < 1) return false;
-    bucket.tokens -= 1;
-    return true;
-  }
-
   private onMessage(conn: Connection, data: RawData, isBinary: boolean): void {
     if (!this.connections.has(conn)) return;
 
@@ -528,7 +539,7 @@ export class WsHub {
 
     const parsed = ClientMessageSchema.safeParse(decoded);
     if (!parsed.success) {
-      if (!this.takeToken(conn.bucket, LIMITS[conn.channel])) {
+      if (!conn.bucket.take(LIMITS[conn.channel])) {
         this.closeConnection(conn, WS_CLOSE.tooManyMessages, "too many messages");
         return;
       }
@@ -542,7 +553,13 @@ export class WsHub {
     // anything else spends the common one, and past it the connection is closed. Read once decoded (bounded by maxPayload)
     const lossy = message.t === "req" && conn.channel === "control" ? this.lossyRoutes.get(message.path) : undefined;
     if (lossy) {
-      if (!this.takeToken(conn.lossyBucket, LOSSY_LIMITS)) {
+      const limits = lossy.plugin.liveLossyLimits?.() ?? LOSSY_LIMITS;
+      let bucket = conn.lossyBuckets.get(lossy.plugin);
+      if (!bucket) {
+        bucket = new TokenBucket(limits);
+        conn.lossyBuckets.set(lossy.plugin, bucket);
+      }
+      if (!bucket.take(limits)) {
         this.send(conn, { t: "res", id: message.id, status: 429, body: { error: "dropped: too many messages" } });
         try {
           lossy.plugin.liveRequestDropped?.(lossy.route, conn.id);
@@ -551,7 +568,7 @@ export class WsHub {
         }
         return;
       }
-    } else if (!this.takeToken(conn.bucket, LIMITS[conn.channel])) {
+    } else if (!conn.bucket.take(LIMITS[conn.channel])) {
       this.closeConnection(conn, WS_CLOSE.tooManyMessages, "too many messages");
       return;
     }

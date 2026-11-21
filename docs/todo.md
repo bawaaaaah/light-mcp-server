@@ -17,7 +17,7 @@ Le travail continue avec un autre modèle. Branche de travail : `fix/t2-look-res
 1. **T54 : intégré le 2026-11-18** (dix-neuf revues, fiche plus bas).
 2. **Restes des revues côté web : intégrés le 2026-11-18** (éditeur MIDI pitch bend, molette, relais Web MIDI, « ignorer les répétitions » ; fiche « Restes des revues, côté web » plus bas, décisions dans `decisions.md` et la spec MIDI).
 
-**Trois choix techniques à faire valider par l'utilisateur** (écrits dans la spec MIDI, pas encore dans `decisions.md`) : regroupement des messages Web MIDI sur 15 ms ; limite de 400 lots/s (800 d'avance) par connexion pour `midi.in` ; arrêt du relais Web MIDI sur un 403 (droit manquant).
+**Relais Web MIDI** : les trois choix techniques sont validés comme valeurs par défaut et réglables dans Administration (voir [la spec MIDI](specs/midi.md)).
 
 **Défauts relevés, à corriger plus tard** :
 - **Corrigé (2026-11-21)** : `test/e2e/server.test.ts` utilise des ports choisis au lancement pour Art-Net et RTP-MIDI. OS2L utilisait déjà un port éphémère. Deux suites E2E lancées en parallèle passent chacune leurs 25 tests sur macOS.
