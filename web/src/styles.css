@@ -3059,6 +3059,14 @@ button.link-like {
   margin: 0.2em 0 0;
   padding-left: 1.2em;
 }
+.widget-menu .fixture-reset > .hint {
+  margin: 0.4em 0 0;
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .widget-menu .fixture-reset button {
+    min-height: 44px;
+  }
+}
 /* the delete, apart from the move: a slip of the finger must not reach it */
 .widget-menu .menu-danger {
   border-top: 1px solid var(--line);

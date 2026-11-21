@@ -11,6 +11,7 @@
  * show/colour-layer.ts, each reading the runtime through a narrow host interface. The public methods of both stay on
  * ShowRuntime as one-line delegates.
  */
+import { createHash } from "node:crypto";
 import { isPhysicalModeObservation } from "../venue/physical-mode.js";
 import { UNIVERSE_SLOTS } from "../venue/patch-check.js";
 import { planFixtureReferences, type Remap } from "../venue/mode-change.js";
@@ -252,7 +253,7 @@ export interface ChannelExplanation {
   /** The colour wheel of a lamp-only fixture: the slot it holds (its real colour) and, while a look asks a colour of it, that colour and the gap between them (OKLab, 0 = the same). */
   wheel?: { slot: string; color: string; asked?: string; gap: number };
   /** Its Reset channels (the range a voluntary reset sends), and the seconds left while one runs. */
-  reset?: { channels: ResetChannel[]; secondsLeft?: number };
+  reset?: ResetPreview & { secondsLeft?: number };
   /** On a fixture whose tracks are enabled (T5): whether this channel follows the transitions or jumps (pan/tilt left out: the motion layer's). */
   track?: "fade" | "jump";
   /**
@@ -263,6 +264,11 @@ export interface ChannelExplanation {
    * `released` when it was handed back. Looks that write the channel raw are listed in `rawLooks` only when they hold the axis.
    */
   motion?: MotionExplanation;
+}
+
+export interface ResetPreview {
+  channels: ResetChannel[];
+  signature: string;
 }
 
 export class ShowRuntime {
@@ -325,6 +331,8 @@ export class ShowRuntime {
   motionLock: (head: string) => LockLevel = (head) => lockOf(this.settings.motionLock, head);
   /** The slots (0-based, per universe) the DMX console forces: the hard lock leaves them to it (decision Q4). Set by the plugin. */
   consoleSlots: () => ReadonlyMap<number, ReadonlySet<number>> = () => new Map();
+  /** The output router's current configuration generation, checked when a browser confirms a Reset. */
+  routingRevision: () => number = () => 0;
   /** The slot each colour wheel holds (venue.toDmx): kept from frame to frame, a slot changes only for one clearly closer (color-wheel.ts). */
   private readonly wheels = new Map<string, WheelChoice>();
   lastErrors: string[] = [];
@@ -1541,6 +1549,9 @@ export class ShowRuntime {
           return level === 1 ? l : { ...l, level };
         })
       : [];
+    const reset = "error" in r || this.venue.absent.has(fixture.id) ? undefined : this.resetPreview(r);
+    const until = reset ? this.resets.get(fixture.id) : undefined;
+    const remaining = until === undefined ? 0 : until - this.now();
     return {
       ...(painting.length ? { paintingLooks: painting } : {}),
       ...(wheel ? { wheel } : {}),
@@ -1553,9 +1564,7 @@ export class ShowRuntime {
       rawLooks: motion ? rawLooks.filter((l) => `look:${l.id}` === motion.owner) : rawLooks,
       ...(motion ? { motion } : {}),
       clamps,
-      ...(!("error" in r) && resetChannels(r).length
-        ? { resettable: true as const, reset: { channels: resetChannels(r), ...(this.resetting(fixture.id) ? { secondsLeft: Math.ceil((this.resets.get(fixture.id)! - this.now()) / 1000) } : {}) } }
-        : {}),
+      ...(reset ? { resettable: true as const, reset: { ...reset, ...(remaining > 0 ? { secondsLeft: Math.ceil(remaining / 1000) } : {}) } } : {}),
     };
   }
 
@@ -1620,6 +1629,18 @@ export class ShowRuntime {
 
   /** Voluntary resets (`fixture.reset`): fixture id → when the protection of its Reset channels comes back (runtime clock). */
   private readonly resets = new Map<string, number>();
+
+  /** Binds a browser's confirmation to the fixture, its current patch and the Reset ranges it displayed. */
+  resetPreview(fixture: ResolvedFixture): ResetPreview | undefined {
+    const channels = resetChannels(fixture);
+    if (!channels.length) return undefined;
+    const { id, name, universe, address } = fixture.patch;
+    const signature = createHash("sha256").update(JSON.stringify([
+      this.store.root, this.venue.store.root, this.routingRevision(), id, name, universe, address,
+      fixture.def.manufacturer, fixture.def.model, fixture.mode.name, channels,
+    ])).digest("hex");
+    return { channels, signature };
+  }
 
   /**
    * Resets a fixture on purpose: for RESET_WINDOW_MS, its Reset channels get the value that triggers

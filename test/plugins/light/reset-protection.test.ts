@@ -55,7 +55,7 @@ async function setup(opts: { standby?: boolean } = {}) {
   mkdirSync(join(dataRoot, "fixtures"), { recursive: true });
   writeFileSync(join(dataRoot, "fixtures", "head.qxf"), HEAD);
   writeFileSync(join(dataRoot, "fixtures", "lamp.qxf"), LAMP);
-  const cfg = { discovery: false, output: { routes: [] }, osc: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } };
+  const cfg = { universes: 2, discovery: false, output: { routes: [] }, osc: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } };
   let now = 1000;
   const plugin = new LightPlugin({ eventBus: new EventBus(), config: { get: () => cfg, set: async () => undefined }, dataRoot, midiNative: null, now: () => now, ...(opts.standby ? { standby: true } : {}) });
   // a voluntary reset is accepted where someone can confirm: the command line here
@@ -102,6 +102,67 @@ describe("Reset channel protection (built-in locked rule)", () => {
     expect(why.clamps.find((c) => c.rule === RESET_RULE_ID)!.name).to.equal("Protection du canal Reset");
     expect(why.resettable).to.equal(true);
     expect(why.reset!.channels.map((c) => c.range)).to.deep.equal(["Reset (200–255)"]);
+  });
+
+  it("binds both browser previews to the same fixture, DMX address, Reset ranges, open show and venue, and output routing", async () => {
+    const { run, refusal, plugin, control } = await setup();
+    const signature = async (id: string) => {
+      const fixtures = (await run("venue.fixture.list")) as { id: string; reset: { signature: string } }[];
+      return fixtures.find((f) => f.id === id)!.reset.signature;
+    };
+    const expectMismatch = async (id: string, resetSignature: string) => {
+      expect(await refusal("fixture.reset", { id, confirm: true, resetSignature }, "ui")).to.have.property("message").that.includes("confirmation ne correspond plus");
+    };
+    const initial = await signature("h1");
+    const why = (await run("dmx.explain", { universe: 1, channel: 4 })) as { reset: { signature: string } };
+    expect(why.reset.signature).to.equal(initial);
+    await expectMismatch("h2", initial);
+    expect(control(21)).to.equal(0);
+
+    const fixture = plugin.venue.fixtures.get("h1")!;
+    await run("venue.fixture.put", { fixture: { ...fixture, address: 41 } });
+    await expectMismatch("h1", initial);
+    expect(control(41)).to.equal(0);
+    const beforeUniverse = await signature("h1");
+    await run("venue.fixture.put", { fixture: { ...fixture, address: 41, universe: 2 } });
+    await expectMismatch("h1", beforeUniverse);
+    expect(plugin.engine.render()[1]![43]).to.equal(0);
+    await run("venue.fixture.put", { fixture: { ...fixture, address: 41 } });
+
+    const beforeEdit = await signature("h1");
+    await run("fixture.definition.add", { name: "head.qxf", xml: HEAD.replace('Max="199"', 'Max="209"').replace('Min="200"', 'Min="210"'), replace: true });
+    await expectMismatch("h1", beforeEdit);
+    expect(control(41)).to.equal(0);
+
+    const beforeSwitch = await signature("h1");
+    await run("show.create", { name: "Même lieu", venue: "current" });
+    await expectMismatch("h1", beforeSwitch);
+    const beforeVenue = await signature("h1");
+    await run("show.venue.detach");
+    await expectMismatch("h1", beforeVenue);
+    expect(control(41)).to.equal(0);
+
+    const beforeRoute = await signature("h1");
+    await run("output.route", { universe: 1, artnet: { portAddress: 1, send: "nodes", targets: [] } });
+    await expectMismatch("h1", beforeRoute);
+    expect(control(41)).to.equal(0);
+  });
+
+  it("refuses a second browser reset without extending the active window", async () => {
+    const { run, refusal, control, advance } = await setup();
+    const { reset } = (await run("dmx.explain", { universe: 1, channel: 4 })) as { reset: { signature: string } };
+    const args = { id: "h1", confirm: true, resetSignature: reset.signature };
+    expect(await refusal("fixture.reset", { ...args, confirm: false }, "ui")).to.have.property("message").that.includes("confirmation ne correspond plus");
+    expect(control(1)).to.equal(0);
+    await run("fixture.reset", args, "ui");
+    advance(1000);
+    expect(control(1)).to.equal(227);
+    expect(await refusal("fixture.reset", args, "ui")).to.have.property("message").that.includes("déjà en cours");
+    expect(await refusal("fixture.reset", { id: "h1", confirm: true }, "ui")).to.have.property("message").that.includes("déjà en cours");
+    advance(RESET_WINDOW_MS - 1000);
+    expect(control(1)).to.equal(0);
+    await run("fixture.reset", args, "ui");
+    expect(control(1)).to.equal(227);
   });
 
   it("never pushes a channel into another maintenance range: Lamp off and Lamp on stay out of reach", async () => {

@@ -15,7 +15,7 @@ import { aliasOf } from "../venue/aliases.js";
 import { fixtureNameKey } from "../venue/names.js";
 import { sameNameMessage, sameSignatureMessage } from "../venue/definition-duplicates.js";
 import { GroupSchema } from "../show/model.js";
-import { RESET_ORIGINS, RESET_WINDOW_MS, resetChannels } from "../rules/reset-protection.js";
+import { RESET_ORIGINS, RESET_WINDOW_MS } from "../rules/reset-protection.js";
 import { TYPE_TAGS } from "../venue/grouping.js";
 import { FACING_NAMES, facingOf, orientTo, wrapYaw } from "../venue/orientation.js";
 import { arrangeAlong, EDGES, mountHeight } from "../venue/arrange.js";
@@ -86,7 +86,7 @@ export function registerVenueCommands(common: ShowCommandScope): void {
     name: "venue.fixture.list",
     title: "Patch",
     titleEn: "Patch",
-    description: "Patched fixtures of the venue (address, mode, role, position, orientation; facing names the orientation when it is one of venue.fixture.orient's; movable says the fixture carries pan or tilt channels: the invert switches live on these only; resolvesAs the manufacturer, model and mode it really plays when its model is an alias of another (library.merge); channels its DMX footprint, the channel count of its mode, missing when its definition or mode is not found; physicalMode reports the operator’s observation, ordered mode signature and next free address).",
+    description: "Patched fixtures of the venue (address, mode, role, position, orientation; facing names the orientation when it is one of venue.fixture.orient's; movable says the fixture carries pan or tilt channels: the invert switches live on these only; resolvesAs the manufacturer, model and mode it really plays when its model is an alias of another (library.merge); channels its DMX footprint, the channel count of its mode, missing when its definition or mode is not found; physicalMode reports the operator’s observation, ordered mode signature and next free address; reset gives the Reset ranges and confirmation signature for a present fixture).",
     right: "dashboards:view",
     readOnly: true,
     profiles: ["setup", "design"],
@@ -99,7 +99,9 @@ export function registerVenueCommands(common: ShowCommandScope): void {
         const { physicalModeSignature: _signature, ...base } = f;
         // patched under a model that is an alias (T20b): the definition and mode it really plays
         const aliased = !("error" in r) && (!sameName(r.def.manufacturer, f.manufacturer) || !sameName(r.def.model, f.model));
-        return { ...base, physicalMode: physicalModes.get(f.id)!, ...(venue.absent.has(f.id) ? { absent: true } : {}), ...("error" in r ? {} : { channels: r.mode.channels.length, ...(r.pan || r.tilt ? { movable: true } : {}) }), ...(aliased ? { resolvesAs: { manufacturer: r.def.manufacturer, model: r.def.model, mode: r.mode.name } } : {}), ...(facing ? { facing } : {}) };
+        const absent = venue.absent.has(f.id);
+        const reset = absent || "error" in r ? undefined : show.resetPreview(r);
+        return { ...base, ...(reset ? { reset } : {}), physicalMode: physicalModes.get(f.id)!, ...(absent ? { absent: true } : {}), ...("error" in r ? {} : { channels: r.mode.channels.length, ...(r.pan || r.tilt ? { movable: true } : {}) }), ...(aliased ? { resolvesAs: { manufacturer: r.def.manufacturer, model: r.def.model, mode: r.mode.name } } : {}), ...(facing ? { facing } : {}) };
       });
     },
   });
@@ -380,8 +382,13 @@ export function registerVenueCommands(common: ShowCommandScope): void {
     description: `Resets a fixture on purpose: each of its Reset channels (ranges tagged reset in its definition) gets the middle of its Reset range (the « all » one when there are several) for ${RESET_WINDOW_MS / 1000} s, over the show and the DMX console, the built-in Reset protection lifted on those channels only (a twin on the same address shares them); then the protection comes back. A moving head swings and may go dark while it resets: not during a song. Ask the user first, naming the fixture and the range, and send confirm: true only on their yes. Only from the interface, an AI client or the command line (never MIDI, OSC, OS2L nor a song). Refused for a fixture without a Reset channel, during a Blackout or on output standby (checked before asking), or when another locked rule or the end of the universe (a channel past 512) keeps every Reset channel from its value; warning when it keeps some of them.`,
     right: "show:write",
     profiles: ["setup"],
-    schema: z.object({ id: z.string(), confirm: z.boolean().default(false).describe("the user agreed to reset this fixture now") }),
-    run: ({ id: i, confirm }, ctx) => {
+    schema: z.object({
+      id: z.string(),
+      confirm: z.boolean().default(false).describe("the user agreed to reset this fixture now"),
+      resetSignature: z.string().regex(/^[a-f0-9]{64}$/).optional().describe("the signature of the Reset preview shown to the user by the interface"),
+    }),
+    eventArgs: ({ id, confirm }) => ({ id, confirm }),
+    run: ({ id: i, confirm, resetSignature }, ctx) => {
       if (!RESET_ORIGINS.includes(ctx.origin))
         throw new CommandError(
           "failed",
@@ -394,13 +401,17 @@ export function registerVenueCommands(common: ShowCommandScope): void {
       if (!f) throw new Error(say(`fixture inconnue : ${i}`, `unknown fixture: ${i}`));
       if (venue.absent.has(i)) throw new Error(say(`${i} est absent pour ce show : rien ne lui est envoyé`, `${i} is absent for this show: nothing is sent to it`));
       const r = venue.resolve(i);
-      const channels = "error" in r ? [] : resetChannels(r);
-      if (!channels.length) throw new Error(say(`${f.name} n'a pas de canal Reset dans sa définition`, `${f.name} has no Reset channel in its definition`));
+      const preview = "error" in r ? undefined : show.resetPreview(r);
+      if (resetSignature !== undefined && (!confirm || resetSignature !== preview?.signature))
+        throw new CommandError("failed", say("La confirmation ne correspond plus à la réinitialisation proposée. Vérifiez l’appareil et ses plages Reset, puis confirmez à nouveau.", "The confirmation no longer matches the proposed reset. Check the fixture and its Reset ranges, then confirm again."));
+      if (!preview) throw new Error(say(`${f.name} n'a pas de canal Reset dans sa définition`, `${f.name} has no Reset channel in its definition`));
+      if (ctx.origin === "ui" && show.resetting(i))
+        throw new CommandError("failed", say("Une réinitialisation de cet appareil est déjà en cours.", "A reset of this fixture is already under way."));
       // before asking the user: a yes would be for nothing
       if (engine.isBlackout()) throw new CommandError("failed", say("Blackout en cours : la valeur Reset ne sortirait pas (le lever d'abord)", "Blackout is on: the Reset value would not go out (lift it first)"));
       if (standby()) throw new CommandError("failed", say("sortie en veille : rien n'atteint les projecteurs (Réglages → Reprendre la main)", "output on standby: nothing reaches the fixtures (Settings → Take over)"));
       if (ctx.origin === "mcp" && !confirm) {
-        const ranges = channels.map((c) => `${c.name} : ${c.range}${c.others.length ? say(` (autres plages Reset non envoyées : ${c.others.join(", ")})`, ` (other Reset ranges, not sent: ${c.others.join(", ")})`) : ""}`).join(", ");
+        const ranges = preview.channels.map((c) => `${c.name} : ${c.range}${c.others.length ? say(` (autres plages Reset non envoyées : ${c.others.join(", ")})`, ` (other Reset ranges, not sent: ${c.others.join(", ")})`) : ""}`).join(", ");
         throw new CommandError(
           "failed",
           say(

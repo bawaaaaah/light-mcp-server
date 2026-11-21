@@ -6,6 +6,8 @@ import { useFloatingMenu, useMenuFocus } from "./menu";
 import { DmxModeSection } from "./DmxModeSection";
 import { hasQxfFile, QxfExport } from "./QxfExport";
 import { FixtureHeads } from "./FixtureHeads";
+import { FixtureReset } from "./FixtureReset";
+import type { ResetPreview } from "../../../src/plugins/light/show/runtime";
 import { WheelEntry } from "./WheelEditor";
 import { TracksEntry } from "./TracksEditor";
 import { LockChoice } from "./MotionLockButton";
@@ -21,6 +23,8 @@ export interface MarkedFixture {
   movable?: boolean;
   /** How many DMX channels it takes, as the server resolves its mode (venue.fixture.list); unknown: its end is not checked. */
   channels?: number;
+  /** Reset ranges of the resolved mode, listed for present fixtures only. */
+  reset?: ResetPreview;
   color?: string;
   /** Its definition and DMX mode (venue.fixture.list): the mode list comes from the definition's (T6). */
   manufacturer?: string;
@@ -32,7 +36,7 @@ export interface MarkedFixture {
 
 /** Strips what venue.fixture.list adds to a patched fixture, to write the rest back whole. */
 function patched(listed: Record<string, unknown>): Record<string, unknown> {
-  const { absent: _absent, movable: _movable, channels: _channels, facing: _facing, physicalMode: _physicalMode, ...stored } = listed;
+  const { absent: _absent, movable: _movable, channels: _channels, facing: _facing, physicalMode: _physicalMode, reset: _reset, ...stored } = listed;
   return stored;
 }
 
@@ -285,6 +289,11 @@ export function FixtureMenu({
               <li key={m}>{m}</li>
             ))}
           </ul>
+        </div>
+      )}
+      {fixture.reset && (
+        <div className="fixture-reset">
+          <FixtureReset fixture={fixture} preview={fixture.reset} onError={setError} />
         </div>
       )}
       <div className="menu-danger">

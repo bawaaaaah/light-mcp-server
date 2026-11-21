@@ -3,6 +3,8 @@ import { cmd, lightState } from "../api";
 import { useT } from "../i18n-context";
 import { stream } from "../ws";
 import { quoted } from "../typography";
+import { FixtureReset } from "../components/FixtureReset";
+import type { ResetPreview } from "../../../src/plugins/light/show/runtime";
 
 interface Patched {
   id: string;
@@ -54,7 +56,7 @@ interface Explain {
   /** Its fixture has Reset channels, held at rest by the built-in protection: fixture.reset resets it on purpose. */
   resettable?: boolean;
   /** Those channels, the Reset range each would send, and the seconds left while a reset runs. */
-  reset?: { channels: { name: string; range: string; others: string[] }[]; secondsLeft?: number };
+  reset?: ResetPreview & { secondsLeft?: number };
 }
 
 /** The last DMX slot of a universe: a fixture running past it loses its last channels. */
@@ -87,11 +89,6 @@ function WheelColors({ hex }: { hex: string }) {
 function WhyPanel({ why, onClose, onError }: { why: Explain; onClose: () => void; onError: (message: string) => void }) {
   const t = useT();
   const f = why.fixture;
-  /** What the last reset answered (a warning when part of it could not go out), until its window ends. */
-  const [status, setStatus] = useState<{ text: string; warn: boolean } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
   // Escape closes the panel, like the ✕ (a modal open above it keeps its own Escape)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -100,24 +97,6 @@ function WhyPanel({ why, onClose, onError }: { why: Explain; onClose: () => void
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
-  const running = why.reset?.secondsLeft;
-  /** A voluntary reset: the built-in protection is lifted on this fixture's Reset channels, a few seconds. */
-  const reset = (fixture: { id: string; name: string }) => {
-    // the range sent, and the channel's other Reset ranges left alone: the user knows which reset goes out
-    const ranges = (why.reset?.channels ?? []).map((c) => `${c.name}${t.colon} ${c.range}${c.others.length ? ` — ${t.resetOthers.replace("{list}", c.others.join(", "))}` : ""}`).join(", ");
-    if (!confirm(t.resetFixtureConfirm.replace("{name}", quoted(t, fixture.name)).replace("{ranges}", ranges))) return;
-    setBusy(true);
-    void cmd<{ seconds: number; warning?: string }>("fixture.reset", { id: fixture.id, confirm: true })
-      .then(
-        (r) => {
-          setStatus({ text: r.warning ?? t.resetFixtureDone.replace("{s}", String(r.seconds)), warn: Boolean(r.warning) });
-          window.clearTimeout(timer.current);
-          timer.current = window.setTimeout(() => setStatus(null), r.seconds * 1000);
-        },
-        (e: Error) => onError(e.message),
-      )
-      .finally(() => setBusy(false));
-  };
   return (
     <section className="report why" aria-label={`${t.whyChannel} ${why.channel}`}>
       <div className="row">
@@ -217,18 +196,8 @@ function WhyPanel({ why, onClose, onError }: { why: Explain; onClose: () => void
           </li>
         ))}
       </ul>
-      {f && why.resettable && (
-        <>
-          <div className="row">
-            <button className="danger" disabled={busy || status !== null || running !== undefined} onClick={() => reset(f)}>
-              {t.resetFixture}
-            </button>
-            <span role="status" className={status?.warn ? "warn" : "hint"}>
-              {status?.text ?? (running !== undefined ? t.resetFixtureRunning.replace("{s}", String(running)) : "")}
-            </span>
-          </div>
-          <p className="hint">{t.resetFixtureHelp}</p>
-        </>
+      {f && why.resettable && why.reset && (
+        <FixtureReset key={f.id} fixture={f} preview={why.reset} secondsLeft={why.reset.secondsLeft} onError={onError} />
       )}
     </section>
   );

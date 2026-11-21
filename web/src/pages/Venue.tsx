@@ -10,7 +10,7 @@ import { AIM_COLOR, StagePlan, type DrawnZone, type PlanFixture, type PlanZone }
 import { Calibration } from "../components/Calibration";
 import { SharedSights } from "../components/SharedSights";
 import { RulesPanel } from "../components/RulesPanel";
-import { FixtureMenu } from "../components/FixtureMenu";
+import { FixtureMenu, type MarkedFixture } from "../components/FixtureMenu";
 import { FixtureModePreview } from "../components/FixtureModePreview";
 import { PhysicalModeDialog, PhysicalModeStatus, type PhysicalModeFixture, type PhysicalModeReview } from "../components/PhysicalMode";
 import { hasQxfFile, QxfExport } from "../components/QxfExport";
@@ -31,7 +31,7 @@ interface Def {
   type: string;
   modes: { name: string; channels: number; heads: number }[];
 }
-interface Fixture extends PhysicalModeFixture {
+interface Fixture extends PhysicalModeFixture, Pick<MarkedFixture, "reset"> {
   manufacturer: string;
   model: string;
   /** Patched under a model that is an alias (T20b): the definition and mode it really plays. */
@@ -180,7 +180,7 @@ export function VenuePage(): ReactElement {
     refresh();
     loadLibrary();
   }, [refresh, loadLibrary]);
-  useDomainEvents(["patch", "canvases", "zones", "show", "shows", "definitions"], refresh);
+  useDomainEvents(["patch", "canvases", "zones", "show", "shows", "definitions", "machine"], refresh);
   useDomainEvents(["definitions", "show"], loadLibrary);
   const run = (name: string, args: unknown) => cmd(name, args).catch((e: Error) => setError(e.message));
   /** The open venue's row (venue.list), and the other shows that play on it. */

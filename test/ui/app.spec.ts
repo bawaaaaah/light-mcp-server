@@ -5165,11 +5165,11 @@ test("DCA: the group editor, the fader editor and the raw channels say what a DC
 });
 
 // ---- DMX console: the built-in Reset protection and a voluntary reset (T22)
+const resetHeadXml = `<?xml version="1.0" encoding="UTF-8"?><FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition"><Manufacturer>Test</Manufacturer><Model>Reset Head</Model><Type>Moving Head</Type><Channel Name="Pan" Preset="PositionPan"/><Channel Name="Tilt" Preset="PositionTilt"/><Channel Name="Dimmer" Preset="IntensityDimmer"/><Channel Name="Control"><Group Byte="0">Maintenance</Group><Capability Min="0" Max="149">No function</Capability><Capability Min="150" Max="199">Reset pan/tilt</Capability><Capability Min="200" Max="255">Reset all</Capability></Channel><Mode Name="4 Channel"><Channel Number="0">Pan</Channel><Channel Number="1">Tilt</Channel><Channel Number="2">Dimmer</Channel><Channel Number="3">Control</Channel></Mode></FixtureDefinition>`;
 test("DMX console: a Reset channel stays at rest, says why, and « Réinitialiser l'appareil » resets that fixture", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  const xml = `<?xml version="1.0" encoding="UTF-8"?><FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition"><Manufacturer>Test</Manufacturer><Model>Reset Head</Model><Type>Moving Head</Type><Channel Name="Pan" Preset="PositionPan"/><Channel Name="Tilt" Preset="PositionTilt"/><Channel Name="Dimmer" Preset="IntensityDimmer"/><Channel Name="Control"><Group Byte="0">Maintenance</Group><Capability Min="0" Max="149">No function</Capability><Capability Min="150" Max="199">Reset pan/tilt</Capability><Capability Min="200" Max="255">Reset all</Capability></Channel><Mode Name="4 Channel"><Channel Number="0">Pan</Channel><Channel Number="1">Tilt</Channel><Channel Number="2">Dimmer</Channel><Channel Number="3">Control</Channel></Mode></FixtureDefinition>`;
-  await api(page, "fixture.definition.add", { name: "test-reset-head.qxf", xml, replace: true });
+  await api(page, "fixture.definition.add", { name: "test-reset-head.qxf", xml: resetHeadXml, replace: true });
   await api(page, "venue.fixture.put", { fixture: { id: "reset-head", name: "Tête reset", manufacturer: "Test", model: "Reset Head", mode: "4 Channel", universe: 1, address: 100 } });
   await api(page, "dmx.set", { universe: 1, channel: 103, value: 250 }); // forced into its Reset range
   try {
@@ -5209,6 +5209,72 @@ test("DMX console: a Reset channel stays at rest, says why, and « Réinitialise
     for (const id of ["reset-head", "late-head"]) await api(page, "venue.fixture.delete", { id }).catch(() => undefined);
   }
   expect(errors).toEqual([]);
+});
+
+test("venue: the fixture menu confirms reset for the exact fixture and reports the command response", async ({ page }) => {
+  const calls: unknown[] = [];
+  await page.route("**/commands/fixture.reset", async (route) => {
+    calls.push(route.request().postDataJSON());
+    await route.fulfill({ json: { result: { seconds: 5, warning: "Réinitialisation partielle (simulation)" } } });
+  });
+  await login(page);
+  await api(page, "fixture.definition.add", { name: "test-reset-head.qxf", xml: resetHeadXml, replace: true });
+  // Shares the first bar's address: resolving a Console channel would pick the wrong fixture.
+  await api(page, "venue.fixture.put", { fixture: { id: "menu-reset-head", name: "Tête reset menu", manufacturer: "Test", model: "Reset Head", mode: "4 Channel", universe: 1, address: 16 } });
+  try {
+    await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+    const menu = page.getByRole("dialog", { name: "Réglages de l'appareil" });
+    const reset = menu.getByRole("button", { name: "Réinitialiser l'appareil" });
+    await page.getByRole("row").filter({ hasText: "Bar 1" }).press("Shift+F10");
+    await expect(menu).toBeVisible();
+    await expect(reset).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await page.getByRole("row").filter({ hasText: "Tête reset menu" }).press("Shift+F10");
+    await expect(reset).toHaveClass(/danger/);
+    await expect(menu).toContainText("pas pendant un chant");
+    let asked = "";
+    page.once("dialog", (d) => ((asked = d.message()), void d.dismiss()));
+    await reset.click();
+    expect(asked).toContain("Tête reset menu");
+    expect(asked).toContain("Control : Reset all (200–255)");
+    expect(asked).toContain("Reset pan/tilt (150–199)");
+    expect(calls).toEqual([]);
+    page.once("dialog", (d) => void d.accept());
+    await reset.click();
+    await expect(menu.getByRole("status").filter({ hasText: "Réinitialisation partielle (simulation)" })).toBeVisible();
+    await expect(reset).toBeDisabled();
+    const fixtures = (await api(page, "venue.fixture.list")) as { id: string; reset?: { signature: string } }[];
+    const resetSignature = fixtures.find((f) => f.id === "menu-reset-head")?.reset?.signature;
+    expect(resetSignature).toMatch(/^[a-f0-9]{64}$/);
+    expect(calls).toEqual([{ id: "menu-reset-head", confirm: true, resetSignature }]);
+  } finally {
+    await api(page, "venue.fixture.delete", { id: "menu-reset-head" });
+  }
+});
+
+test("DMX console: reset submits the preview signature and reports refusal without success feedback", async ({ page }) => {
+  const calls: unknown[] = [];
+  await page.route("**/commands/fixture.reset", async (route) => {
+    calls.push(route.request().postDataJSON());
+    await route.fulfill({ status: 422, json: { error: "Une réinitialisation de cet appareil est déjà en cours." } });
+  });
+  await login(page);
+  await api(page, "fixture.definition.add", { name: "test-reset-head.qxf", xml: resetHeadXml, replace: true });
+  await api(page, "venue.fixture.put", { fixture: { id: "console-reset-head", name: "Tête reset console", manufacturer: "Test", model: "Reset Head", mode: "4 Channel", universe: 1, address: 100 } });
+  try {
+    await page.getByRole("button", { name: "Console DMX" }).click();
+    await page.getByRole("region", { name: "Tête reset console" }).getByRole("button", { name: "Pourquoi ce canal 103" }).click();
+    const why = page.getByRole("region", { name: "Pourquoi ce canal 103" });
+    page.once("dialog", (d) => void d.accept());
+    await why.getByRole("button", { name: "Réinitialiser l'appareil" }).click();
+    await expect(page.getByText("Une réinitialisation de cet appareil est déjà en cours.")).toBeVisible();
+    await expect(why.getByRole("status")).toHaveText("");
+    const explanation = (await api(page, "dmx.explain", { universe: 1, channel: 103 })) as { reset: { signature: string } };
+    expect(explanation.reset.signature).toMatch(/^[a-f0-9]{64}$/);
+    expect(calls).toEqual([{ id: "console-reset-head", confirm: true, resetSignature: explanation.reset.signature }]);
+  } finally {
+    await api(page, "venue.fixture.delete", { id: "console-reset-head" });
+  }
 });
 
 // ---- DMX console: who places a moving head's pan (the motion layer, T25)

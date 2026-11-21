@@ -122,6 +122,8 @@ export class OutputRouter {
   private resumePermit?: ResumePermit;
   private outputStopped = false;
   private routeRevision = 0;
+  /** Advances when configured outputs are changed, stopped or handed off. */
+  get routingRevision(): number { return this.routeRevision; }
   private routeSnapshot?: {
     socket: ArtNetDatagramSocket;
     network: string;
