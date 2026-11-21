@@ -1556,6 +1556,9 @@ table.cues select {
 }
 
 /* Live 2D stage preview */
+.stage-plan > .row {
+  flex-wrap: wrap;
+}
 .stage-plan svg {
   display: block;
   width: 100%;
@@ -3036,6 +3039,9 @@ button.link-like {
   .library-table .maker {
     display: block;
   }
+}
+.widget-menu > p.error {
+  cursor: default;
 }
 /* fixtures sharing channels: a sentence per pair, wrapped (a .badge would keep it on one line) */
 .widget-menu .overlap-alert {

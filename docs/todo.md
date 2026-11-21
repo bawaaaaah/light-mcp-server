@@ -21,8 +21,8 @@ Le travail continue avec un autre modèle. Branche de travail : `fix/t2-look-res
 
 **Défauts relevés, à corriger plus tard** :
 - **Corrigé (2026-11-21)** : `test/e2e/server.test.ts` utilise des ports choisis au lancement pour Art-Net et RTP-MIDI. OS2L utilisait déjà un port éphémère. Deux suites E2E lancées en parallèle passent chacune leurs 25 tests sur macOS.
-- Les tests UI « tour tablet · admin » et « · regisseur » échouent lancés seuls (840 px au lieu de 820), passent dans la suite complète.
-- `p.error` du menu des widgets hérite de `cursor: pointer` sans être cliquable.
+- **Corrigé (2026-11-21)** : la barre d’outils du plan de scène revient à la ligne sur tablette. Les deux parcours isolés « tour tablet · admin » et « · regisseur » tiennent dans les 820 px.
+- **Corrigé (2026-11-21)** : le message d’erreur du menu des widgets affiche le curseur standard.
 
 **Ensuite** : T30, puis la livraison 2 de T20b (avec T39). Les essais sur projecteurs restent à faire pour T8, T23, T24, T25, T26, T27, T28, T29, T32, T41 et T42. La page Bibliothèque (T20b) reste à essayer en régie.
 

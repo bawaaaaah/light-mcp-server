@@ -2044,7 +2044,9 @@ test("dashboards: a smoothing whose write is refused is said not saved, and the 
     const liss = page.locator(".widget-menu").getByLabel("Lissage");
     await expect(liss).toHaveValue("2");
     await liss.selectOption("10");
-    await expect(page.locator(".widget-menu p.error")).toHaveText(/écriture refusée pour le test/); // said not saved
+    const error = page.locator(".widget-menu p.error");
+    await expect(error).toHaveText(/écriture refusée pour le test/);
+    await expect(error).toHaveCSS("cursor", "default");
     expect(((await api(page, "group.list")) as G[]).find((x) => x.id === dca.target)?.master?.smoothing?.msPerStep).toBe(2);
     await page.keyboard.press("Escape");
     await page.locator(`.dgrid .cell[data-widget="${dca.id}"]`).click({ button: "right" });
