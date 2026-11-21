@@ -344,6 +344,10 @@ describe("what a command changes, measured (T45)", () => {
     ["song.delete", { id: "chant" }],
     ["group.delete", { id: "g1", force: true }],
     ["stage.zone.delete", { id: "z1", force: true }],
+    ["venue.fixture.mode.confirm", async () => {
+      const modes = (await run("venue.fixture.list")) as { id: string; physicalMode: { signature: string } }[];
+      return { id: "spot", signature: modes.find(f => f.id === "spot")!.physicalMode.signature };
+    }],
     ["venue.fixture.mode", { id: "spot", mode: "Basic", force: true }],
     // a fixture not installed, held in a named position: its line in the settings and the position go with it
     ["venue.fixture.delete", { id: "h1", force: true }, async () => (await run("position.preset.save", { fixtures: ["h1"], id: "pos-h1", name: "Tête" }), run("venue.fixture.presence", { fixtures: ["h1"], present: false }))],

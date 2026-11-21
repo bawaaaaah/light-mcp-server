@@ -16,6 +16,7 @@ import { saveGuardedOverride } from "./override-file.js";
 import { answersTo, legacyNamesOf, listQxfFiles, readDefinitionText } from "./definition-files.js";
 import type { Point3 } from "./target-aim.js";
 import type { GoboImageKey } from "./gobo-image.js";
+import { physicalMode, physicalModeSignature, nextFreeAddresses, unconfirmedModeNote, type PhysicalMode, type UnconfirmedMode } from "./physical-mode.js";
 import { projectedGobo, type GoboSlots, type GoboWheel } from "./gobo-projection.js";
 import type { RangeArtwork } from "./gobo-reference.js";
 import { findDefinition, findMode, parseLibraryQxf, strobeHz, type FixtureCapability, type FixtureChannel, type ColorComponent, type FixtureDefinition, type FixtureMode } from "./qxf-import.js";
@@ -62,6 +63,8 @@ export const PatchedFixtureSchema = z.object({
   manufacturer: z.string(),
   model: z.string(),
   mode: z.string(),
+  /** Recorded only after the operator checks the mode on this fixture. */
+  physicalModeSignature: z.string().optional(),
   universe: z.number().int().min(1),
   address: z.number().int().min(1).max(512), // 1-based DMX start address
   role: z.string().optional(),
@@ -101,6 +104,7 @@ export const PatchedFixtureSchema = z.object({
   /** This fixture's own corrections of its definition, over its model's (venue/overrides.ts). */
   overrides: FixtureOverridesSchema.optional(),
 });
+export const FixtureEditSchema = PatchedFixtureSchema.omit({ physicalModeSignature: true });
 export type PatchedFixture = z.infer<typeof PatchedFixtureSchema>;
 
 /** One canvas cell's target: a fixture head (or the whole fixture when it has no heads). */
@@ -460,6 +464,22 @@ export class Venue {
     return undefined;
   }
 
+  /** A normal patch edit may carry forward only the observation of the same effective mode. */
+  prepareFixtureEdit(after: z.infer<typeof FixtureEditSchema>, before = this.fixtures.get(after.id)): PatchedFixture {
+    if (!before?.physicalModeSignature) return after;
+    const current = this.definitionModeFor(before);
+    const next = this.definitionModeFor(after);
+    if (!current.def || !current.mode || current.def !== next.def || current.mode !== next.mode) return after;
+    const signature = physicalModeSignature(path.basename(this.store.root), after.id, current.def, current.mode);
+    return signature === before.physicalModeSignature ? { ...after, physicalModeSignature: signature } : after;
+  }
+
+  physicalModes(ranges = this.patchRanges(true)): Map<string, PhysicalMode> {
+    const free = nextFreeAddresses(ranges);
+    const venue = path.basename(this.store.root);
+    return new Map(this.fixtures.list().map(f => [f.id, physicalMode(venue, f, this.resolve(f.id), free.get(f.id) ?? null)]));
+  }
+
   /** Each patched fixture's DMX footprint (one channel, said unknown, when its definition is missing); the absent ones too on demand. */
   patchRanges(withAbsent = false): PatchedRange[] {
     return (withAbsent ? this.fixtures.list() : this.installed()).map((f) => {
@@ -554,20 +574,25 @@ export class Venue {
    * fixtures only, as the overlap check).
    */
   patchNotes(): {
+    unconfirmedModes: UnconfirmedMode[];
     gaps: { universe: number; gaps: PatchGap[]; message: string }[];
     sameNames: { model: string; name: string; ids: string[]; message: string }[];
     approximate?: ReturnType<typeof approximatePlacement>;
     noPosition: { id: string; moving: boolean; message: string }[];
   } {
     const name = (id: string) => this.fixtures.get(id)?.name ?? id;
-    const looks: PatchedLook[] = this.installed().map((f) => {
+    const ranges = this.patchRanges(true);
+    const modes = this.physicalModes(ranges);
+    const installed = this.installed();
+    const looks: PatchedLook[] = installed.map((f) => {
       const r = this.resolve(f.id);
       return { id: f.id, name: f.name, model: `${f.manufacturer} ${f.model}`, moving: !("error" in r) && Boolean(r.pan || r.tilt), hasPosition: Boolean(f.position), placed: Boolean(f.mount || f.target) };
     });
     const approximate = looks.flatMap(f => f.moving ? approximatePlacement(f.id, f.name, this.fixtures.get(f.id)?.position?.uncertainty) : []);
     return {
       ...(approximate.length ? { approximate } : {}),
-      gaps: gapsByUniverse(patchGaps(this.patchRanges(true))).map((gaps) => ({ universe: gaps[0]!.universe, gaps, message: gapsMessage(gaps, name) })),
+      unconfirmedModes: installed.flatMap(f => unconfirmedModeNote(f, modes.get(f.id)!)),
+      gaps: gapsByUniverse(patchGaps(ranges)).map((gaps) => ({ universe: gaps[0]!.universe, gaps, message: gapsMessage(gaps, name) })),
       sameNames: sameModelSameName(looks).map((s) => ({ ...s, message: sameModelNameMessage(s) })),
       noPosition: missingPositions(looks).map((p) => ({ ...p, message: noPositionMessage(p, name) })),
     };

@@ -8,6 +8,8 @@ import { CanvasOpSchema, type Impact } from "../venue/canvas-edit.js";
 import { clampPoint } from "../venue/target-aim.js";
 import { StagePointSchema, TargetSchema, type Group, type Look } from "../show/model.js";
 import { missingSubLookLinks, subLookExclusiveGroupIssue, subLookExclusiveWriteIssue, subLookIssueMessage, subLookWriteIssue } from "../show/sub-looks.js";
+import { FixtureEditSchema } from "../venue/venue.js";
+import { fixtureRollbackContext } from "./venue-commands.js";
 import { lookRestoreContext } from "./look-commands.js";
 import { stableStringify } from "../data/store.js";
 import { fillBasis } from "../show/position-presets.js";
@@ -164,7 +166,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
     try {
       look = collection === "looks" ? show.looks.validate(object) : undefined;
       group = collection === "groups" ? show.groups.validate(object) : undefined;
-      parsed = look ?? group ?? coll.validate(object);
+      parsed = collection === "fixtures" ? venue.prepareFixtureEdit(FixtureEditSchema.parse(object)) : look ?? group ?? coll.validate(object);
     } catch (err) {
       const issues = err instanceof z.ZodError ? err.issues.map((i) => `${i.path.join(".") || "(objet)"}${say(" : ", ": ")}${i.message}`) : [String(err)];
       return { valid: false as const, collection, issues };
@@ -295,7 +297,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
    * proposal that changed a canvas and the steps of its looks together is refused though it would line up
    * again; `force` takes it back.
    */
-  const takeBack = async (done: Applied[], ctx: Parameters<Parameters<typeof reg.register>[0]["run"]>[1], pass: Passes, appliedLookGraph?: AppliedLookGraph, finish?: () => Promise<void>) => {
+  const takeBack = async (done: Applied[], ctx: Parameters<Parameters<typeof reg.register>[0]["run"]>[1], pass: Passes & { rollback?: boolean }, appliedLookGraph?: AppliedLookGraph, finish?: () => Promise<void>) => {
     const checkSameShow = () => {
       if (appliedLookGraph && show.store.root !== appliedLookGraph.showDir) {
         throw new CommandError("invalid", say("ouvrir le show où la proposition a été appliquée", "open the show where the proposal was applied"));
@@ -323,7 +325,10 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
         else {
           const p = putOf(a.command);
           const missing = a.collection === "looks" ? appliedLookGraph?.missing.get(a.id) : undefined;
-          await reg.invoke(p.restore ?? a.command, { ...Object.fromEntries((p.keep ?? []).map((k) => [k, a.args[k]])), [p.key]: keepLive(a.collection, a.before, coll.get(a.id)) }, missing ? lookRestoreContext(ctx, missing) : ctx);
+          let restoreContext = ctx;
+          if (missing) restoreContext = lookRestoreContext(ctx, missing);
+          if (a.collection === "fixtures" && pass.rollback) restoreContext = fixtureRollbackContext(ctx, venue.fixtures.validate(a.before));
+          await reg.invoke(p.restore ?? a.command, { ...Object.fromEntries((p.keep ?? []).map((k) => [k, a.args[k]])), [p.key]: keepLive(a.collection, a.before, coll.get(a.id)) }, restoreContext);
         }
       }
       checkSameShow();
@@ -446,7 +451,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
         }
       } catch (err) {
         try {
-          await takeBack(done, ctx, { force: true, shared: true }, appliedLookGraph);
+          await takeBack(done, ctx, { force: true, shared: true, rollback: true }, appliedLookGraph);
         } catch (back) {
           // the take-back itself failed: what it could not put back is said, never a bare error (the state is partial)
           const left = done.map((a) => `${a.collection}/${a.id}`).join(", ");

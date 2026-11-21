@@ -90,7 +90,10 @@ describe("patch check: overlapping DMX channels", () => {
     const plugin = new LightPlugin({ eventBus: new EventBus(), config: { get: () => cfg, set: async () => undefined }, dataRoot, midiNative: null });
     const run = (name: string, args: unknown = {}) => plugin.commands.invoke(name, args, systemContext());
     await run("import.qxw", { xml: readFileSync(new URL("../../fixtures/synthetic.qxw", import.meta.url), "utf8"), apply: true });
-    expect(await run("venue.patch.check")).to.deep.equal({
+    const report = await run("venue.patch.check") as { info: { unconfirmedModes: { id: string; channels: number }[] }; overlaps: unknown[] };
+    const { unconfirmedModes, ...otherNotes } = report.info;
+    expect(unconfirmedModes.map(m => m.channels)).to.deep.equal([15, 15]);
+    expect({ ...report, info: otherNotes }).to.deep.equal({
       overlaps: [],
       beyondUniverse: [],
       missingDefinitions: [],

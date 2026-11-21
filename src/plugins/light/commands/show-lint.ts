@@ -229,6 +229,7 @@ export function registerShowLint(reg: CommandRegistry, { runtime, songs, mapping
       for (const o of runtime.venue.patchProblems()) warn(say(`projecteur ${o.b}`, `fixture ${o.b}`), say(`${o.message} : deux projecteurs écrivent les mêmes canaux`, `${o.message}: two fixtures write the same channels`));
       for (const b of runtime.venue.patchBeyond()) warn(say(`projecteur ${b.id}`, `fixture ${b.id}`), b.message);
       const notes = runtime.venue.patchNotes();
+      for (const m of notes.unconfirmedModes) note(say(`projecteur ${m.id}`, `fixture ${m.id}`), m.message);
       for (const g of notes.gaps) note(say(`univers ${g.universe}`, `universe ${g.universe}`), g.message);
       for (const s of notes.sameNames) note(say(`projecteur ${s.ids.join(", ")}`, `fixture ${s.ids.join(", ")}`), s.message);
       for (const p of notes.approximate ?? []) warn(say(`projecteur ${p.id}`, `fixture ${p.id}`), p.message);

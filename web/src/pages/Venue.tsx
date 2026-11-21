@@ -12,6 +12,7 @@ import { SharedSights } from "../components/SharedSights";
 import { RulesPanel } from "../components/RulesPanel";
 import { FixtureMenu } from "../components/FixtureMenu";
 import { FixtureModePreview } from "../components/FixtureModePreview";
+import { PhysicalModeDialog, PhysicalModeStatus, type PhysicalModeFixture, type PhysicalModeReview } from "../components/PhysicalMode";
 import { hasQxfFile, QxfExport } from "../components/QxfExport";
 import { ZoneMenu } from "../components/ZoneMenu";
 import { confirmDelete } from "../components/confirmDelete";
@@ -30,16 +31,12 @@ interface Def {
   type: string;
   modes: { name: string; channels: number; heads: number }[];
 }
-interface Fixture {
-  id: string;
-  name: string;
+interface Fixture extends PhysicalModeFixture {
   manufacturer: string;
   model: string;
   /** Patched under a model that is an alias (T20b): the definition and mode it really plays. */
   resolvesAs?: { manufacturer: string; model: string; mode: string };
   mode: string;
-  universe: number;
-  address: number;
   role?: string;
   target?: string;
   mount?: string;
@@ -51,8 +48,6 @@ interface Fixture {
   color?: string;
   /** Its own corrections (venue/overrides.ts): enabled fadeable tracks (T5) show as a badge in the patch. */
   overrides?: { tracks?: { enabled?: boolean } };
-  /** Not installed for the open show: dark, no DMX. */
-  absent?: boolean;
   /** Its DMX footprint, as the server resolves its mode; missing without its definition or mode. */
   channels?: number;
 }
@@ -83,10 +78,13 @@ export function VenuePage(): ReactElement {
   const t = useT();
   const nav = useNav();
   const me = useMe();
+  const canWrite = me !== null && can(me, "show:write");
   const [surveyOpened, setSurveyOpened] = useState(false);
   const lockView = useMotionLock();
   const [library, setLibrary] = useState<Def[]>([]);
   const [fixtures, setFixtures] = useState<Fixture[]>([]);
+  const [physicalReview, setPhysicalReview] = useState<PhysicalModeReview | null>(null);
+  const patchHeading = useRef<HTMLHeadingElement>(null);
   const [canvases, setCanvases] = useState<Canvas[]>([]);
   const [zones, setZones] = useState<Zone[]>([]);
   /** The show's 3D targets (T24): drawn on the plan, managed in « Cibles » under it. */
@@ -150,8 +148,14 @@ export function VenuePage(): ReactElement {
   /** Fixtures whose .qxf is not in the library (their channels are not decoded). */
   const [undefinedFixtures, setUndefinedFixtures] = useState<Set<string>>(new Set());
 
+  const fixtureRead = useRef(0);
   const refresh = useCallback(() => {
-    void cmd<Fixture[]>("venue.fixture.list").then(setFixtures).catch((e: Error) => setError(e.message));
+    const request = ++fixtureRead.current;
+    void cmd<Fixture[]>("venue.fixture.list").then((list) => {
+      if (request === fixtureRead.current) setFixtures(list);
+    }, (e: Error) => {
+      if (request === fixtureRead.current) setError(e.message);
+    });
     void cmd<{ overlaps: { a: string; b: string; message: string }[]; missingDefinitions: { id: string }[] }>("venue.patch.check")
       .then(({ overlaps: list, missingDefinitions }) => {
         setUndefinedFixtures(new Set(missingDefinitions.map((m) => m.id)));
@@ -176,7 +180,7 @@ export function VenuePage(): ReactElement {
     refresh();
     loadLibrary();
   }, [refresh, loadLibrary]);
-  useDomainEvents(["patch", "canvases", "zones", "show", "shows"], refresh);
+  useDomainEvents(["patch", "canvases", "zones", "show", "shows", "definitions"], refresh);
   useDomainEvents(["definitions", "show"], loadLibrary);
   const run = (name: string, args: unknown) => cmd(name, args).catch((e: Error) => setError(e.message));
   /** The open venue's row (venue.list), and the other shows that play on it. */
@@ -214,6 +218,7 @@ export function VenuePage(): ReactElement {
   const shown = useMemo(() => library.filter((d) => `${d.manufacturer} ${d.model}`.toLowerCase().includes(search.toLowerCase())).slice(0, 50), [library, search]);
   const def = library.find((d) => `${d.manufacturer}|${d.model}` === draft.def);
   const mode = def?.modes.find((m) => m.name === draft.mode)?.name ?? "";
+  const reviewedFixture = physicalReview && fixtures.find((fixture) => fixture.id === physicalReview.id);
   const nextAddress = (universe: number) => {
     const used = fixtures.filter((f) => f.universe === universe);
     return used.reduce((m, f) => Math.max(m, f.address + (f.channels ?? 1)), 1);
@@ -255,7 +260,7 @@ export function VenuePage(): ReactElement {
       </nav>
       <div className="cols" id="venue-patch">
         <section>
-          <h2>{t.patch} ({fixtures.length})</h2>
+          <h2 ref={patchHeading} tabIndex={-1}>{t.patch} ({fixtures.length})</h2>
           {fixtures.length === 0 && <p className="hint">{t.noPatchYet}</p>}
           <table className="listing">
             <thead>
@@ -323,6 +328,7 @@ export function VenuePage(): ReactElement {
                         {t.noDefinition}
                       </span>
                     )}
+                    <PhysicalModeStatus fixture={f} canWrite={canWrite} onOpen={setPhysicalReview} />
                   </td>
                   <td className="nowrap" title={overlaps[f.id]?.join("\n")}>
                     U{f.universe}.{f.address}
@@ -341,6 +347,28 @@ export function VenuePage(): ReactElement {
               ))}
             </tbody>
           </table>
+          {physicalReview && (
+            <PhysicalModeDialog
+              review={physicalReview}
+              current={reviewedFixture ?? undefined}
+              canWrite={canWrite}
+              onClose={() => {
+                setPhysicalReview(null);
+                if (!canWrite || !reviewedFixture?.physicalMode || reviewedFixture.physicalMode.status === "unavailable" || reviewedFixture.absent) {
+                  requestAnimationFrame(() => patchHeading.current?.focus());
+                }
+              }}
+              onRefresh={refresh}
+              onSaved={(physicalMode) => {
+                setFixtures((list) => list.map((fixture) =>
+                  fixture.id === physicalReview.id && fixture.physicalMode?.status !== "unavailable" && fixture.physicalMode?.signature === physicalReview.physicalMode.signature
+                    ? { ...fixture, physicalMode }
+                    : fixture,
+                ));
+                refresh();
+              }}
+            />
+          )}
           {menu &&
             (() => {
               const f = fixtures.find((x) => x.id === menu.id);

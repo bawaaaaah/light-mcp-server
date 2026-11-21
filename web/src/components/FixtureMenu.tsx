@@ -30,9 +30,9 @@ export interface MarkedFixture {
   orientation?: { invertPan?: boolean; invertTilt?: boolean };
 }
 
-/** Strips what venue.fixture.list adds to a patched fixture (absence, movable, footprint, facing), to write the rest back whole. */
+/** Strips what venue.fixture.list adds to a patched fixture, to write the rest back whole. */
 function patched(listed: Record<string, unknown>): Record<string, unknown> {
-  const { absent: _absent, movable: _movable, channels: _channels, facing: _facing, ...stored } = listed;
+  const { absent: _absent, movable: _movable, channels: _channels, facing: _facing, physicalMode: _physicalMode, ...stored } = listed;
   return stored;
 }
 

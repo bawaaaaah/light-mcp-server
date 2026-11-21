@@ -3,8 +3,8 @@
  * Part of the show commands (show-commands.ts registers them all, with the scope they share: show-command-scope.ts).
  */
 import { z } from "zod";
-import { CommandError } from "./registry.js";
-import { DegreeRangeSchema, PatchedFixtureSchema } from "../venue/venue.js";
+import { ANSWERING_ORIGINS, CommandError, type CommandContext } from "./registry.js";
+import { DegreeRangeSchema, FixtureEditSchema, PatchedFixtureSchema, type PatchedFixture } from "../venue/venue.js";
 import { GENERIC_DIMMER, sameName } from "../venue/qxf-import.js";
 import { trackNamesProblem } from "../venue/tracks.js";
 import { stopsOutsideTravel } from "../venue/stops-check.js";
@@ -20,6 +20,14 @@ import { FACING_NAMES, facingOf, orientTo, wrapYaw } from "../venue/orientation.
 import { arrangeAlong, EDGES, mountHeight } from "../venue/arrange.js";
 import { say } from "../../../core/lang.js";
 import type { ShowCommandScope } from "./show-command-scope.js";
+
+const rollbackFixture = Symbol("rollbackFixture");
+type FixtureRollbackContext = CommandContext & { [rollbackFixture]?: PatchedFixture };
+
+/** Only compensation for a failed proposal may carry back the fixture's recorded before-image. */
+export function fixtureRollbackContext(ctx: CommandContext, before: PatchedFixture): FixtureRollbackContext {
+  return { ...ctx, [rollbackFixture]: before };
+}
 
 export function registerVenueCommands(common: ShowCommandScope): void {
   const { reg, engine, show, standby, venue, keepFrozenFlips, removable, sharedWithOrRefuse } = common;
@@ -77,20 +85,42 @@ export function registerVenueCommands(common: ShowCommandScope): void {
     name: "venue.fixture.list",
     title: "Patch",
     titleEn: "Patch",
-    description: "Patched fixtures of the venue (address, mode, role, position, orientation; facing names the orientation when it is one of venue.fixture.orient's; movable says the fixture carries pan or tilt channels: the invert switches live on these only; resolvesAs the manufacturer, model and mode it really plays when its model is an alias of another (library.merge); channels its DMX footprint, the channel count of its mode, missing when its definition or mode is not found).",
+    description: "Patched fixtures of the venue (address, mode, role, position, orientation; facing names the orientation when it is one of venue.fixture.orient's; movable says the fixture carries pan or tilt channels: the invert switches live on these only; resolvesAs the manufacturer, model and mode it really plays when its model is an alias of another (library.merge); channels its DMX footprint, the channel count of its mode, missing when its definition or mode is not found; physicalMode reports the operator’s observation, ordered mode signature and next free address).",
     right: "dashboards:view",
     readOnly: true,
     profiles: ["setup", "design"],
     schema: z.object({}),
-    run: () =>
-      venue.fixtures.list().map((f) => {
+    run: () => {
+      const physicalModes = venue.physicalModes();
+      return venue.fixtures.list().map((f) => {
         const r = venue.resolve(f.id);
         const facing = facingOf(f.orientation);
-        const base = venue.absent.has(f.id) ? { ...f, absent: true } : f;
+        const { physicalModeSignature: _signature, ...base } = f;
         // patched under a model that is an alias (T20b): the definition and mode it really plays
         const aliased = !("error" in r) && (!sameName(r.def.manufacturer, f.manufacturer) || !sameName(r.def.model, f.model));
-        return { ...base, ...("error" in r ? {} : { channels: r.mode.channels.length, ...(r.pan || r.tilt ? { movable: true } : {}) }), ...(aliased ? { resolvesAs: { manufacturer: r.def.manufacturer, model: r.def.model, mode: r.mode.name } } : {}), ...(facing ? { facing } : {}) };
-      }),
+        return { ...base, physicalMode: physicalModes.get(f.id)!, ...(venue.absent.has(f.id) ? { absent: true } : {}), ...("error" in r ? {} : { channels: r.mode.channels.length, ...(r.pan || r.tilt ? { movable: true } : {}) }), ...(aliased ? { resolvesAs: { manufacturer: r.def.manufacturer, model: r.def.model, mode: r.mode.name } } : {}), ...(facing ? { facing } : {}) };
+      });
+    },
+  });
+  reg.register({
+    name: "venue.fixture.mode.confirm",
+    title: "Confirmer le mode lu sur l’appareil",
+    titleEn: "Confirm the mode observed on the fixture",
+    hints: "I", changes: ["patch"], right: "show:write", origins: ANSWERING_ORIGINS, profiles: ["setup"],
+    description: "Records the operator’s observation of the DMX mode on one installed fixture. Pass the signature displayed by venue.fixture.list after checking the physical fixture. Returns physicalMode.",
+    schema: z.object({ id: z.string(), signature: z.string().regex(/^[a-f0-9]{64}$/) }),
+    run: ({ id, signature }) => {
+      const patch = venue.fixtures.get(id);
+      const mode = venue.physicalModes().get(id);
+      if (!patch || !mode || mode.status === "unavailable") throw new CommandError("invalid",
+        say("Le mode de cet appareil est indisponible.", "This fixture’s mode is unavailable."), { reason: "unavailable" });
+      if (venue.absent.has(id)) throw new CommandError("invalid",
+        say("Cet appareil est absent du show.", "This fixture is absent from the show."), { reason: "absent" });
+      if (mode.signature !== signature) throw new CommandError("invalid",
+        say("Le mode a changé. Relisez le patch avant de confirmer.", "The mode changed. Read the patch again before confirming."), { reason: "stale" });
+      if (mode.status !== "confirmed") venue.fixtures.updateField(id, "physicalModeSignature", signature);
+      return { physicalMode: { ...mode, status: "confirmed" as const } };
+    },
   });
   reg.register({
     name: "venue.fixture.presence",
@@ -152,8 +182,8 @@ export function registerVenueCommands(common: ShowCommandScope): void {
     description: "Creates or updates a patched fixture (manufacturer/model/mode from the library, universe, 1-based address, role, tags, position). A universe beyond the output's is refused (unless the fixture is already there); `warning` says what is patched anyway: channels shared with another fixture, a fixture ending past channel 512 (its last channels are dropped), a missing definition, absent for this show.",
     right: "show:write",
     profiles: ["setup"],
-    schema: z.object({ fixture: PatchedFixtureSchema }),
-    run: ({ fixture }) => {
+    schema: z.object({ fixture: FixtureEditSchema }),
+    run: ({ fixture }, ctx: FixtureRollbackContext) => {
       // a universe the output does not have: its light would go nowhere. A fixture already there (an
       // older patch, a smaller config) can still be edited where it is.
       const before = venue.fixtures.get(fixture.id);
@@ -164,7 +194,7 @@ export function registerVenueCommands(common: ShowCommandScope): void {
       const def = fixture.overrides?.tracks?.fade && venue.definitionFor(fixture.manufacturer, fixture.model);
       const tracksProblem = def ? trackNamesProblem(def, fixture.overrides!.tracks!.fade!) : undefined;
       if (tracksProblem) throw new CommandError("invalid", tracksProblem);
-      const saved = venue.fixtures.put(fixture);
+      const saved = venue.fixtures.put(venue.prepareFixtureEdit(fixture, ctx[rollbackFixture] ?? before));
       const r = venue.resolve(saved.id);
       // patched anyway (two lamps on one address can be wanted), but said at once
       const warnings = [
@@ -317,7 +347,7 @@ export function registerVenueCommands(common: ShowCommandScope): void {
     name: "venue.patch.check",
     title: "Vérifier le patch",
     titleEn: "Check the patch",
-    description: "The patch's problems: fixtures whose DMX channels overlap (two of the same model and mode on one address, wired as twins, are not reported) with the shared channels and a sentence, fixtures ending past channel 512 (beyondUniverse: their last channels are never sent), information notes (info: gaps, unused channels between two fixtures, as [{universe, gaps: [{universe, from, to, after, before}], message}] one line per universe; sameNames, fixtures of one model sharing a name; approximate, moving heads with placement uncertainty above 0.5 m; noPosition, moving heads or fixtures given a mount or a target zone but no stage position), and fixtures without a definition in the library (their channels are not decoded: add the .qxf), and duplicate definitions across the whole library (duplicateDefinitions: one model in several .qxf files, with the file used today, the first in reading order, and how the others differ; one structure under two names). `show.lint` reports only those of models the venue patches.",
+    description: "The patch's problems: fixtures whose DMX channels overlap (two of the same model and mode on one address, wired as twins, are not reported) with the shared channels and a sentence, fixtures ending past channel 512 (beyondUniverse: their last channels are never sent), information notes (info: unconfirmedModes, installed fixtures whose physical mode still needs an operator check; gaps, unused channels between two fixtures, as [{universe, gaps: [{universe, from, to, after, before}], message}] one line per universe; sameNames, fixtures of one model sharing a name; approximate, moving heads with placement uncertainty above 0.5 m; noPosition, moving heads or fixtures given a mount or a target zone but no stage position), and fixtures without a definition in the library (their channels are not decoded: add the .qxf), and duplicate definitions across the whole library (duplicateDefinitions: one model in several .qxf files, with the file used today, the first in reading order, and how the others differ; one structure under two names). `show.lint` reports only those of models the venue patches.",
     right: "dashboards:view",
     readOnly: true,
     profiles: ["setup"],

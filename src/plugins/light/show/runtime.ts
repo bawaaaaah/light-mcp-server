@@ -378,7 +378,7 @@ export class ShowRuntime {
     });
     // a patch change may put another fixture's channel on a remembered slot: the Reset protection forgets
     venue.store.onChange((e) => {
-      if (e.collection === "fixtures" || e.collection === "models") this.atRest.clear();
+      if ((e.collection === "fixtures" && e.field !== "physicalModeSignature") || e.collection === "models") this.atRest.clear();
     });
     store.onChange((e) => {
       // a named position saved (a command, a version restored): the looks following it know at once what it covers
