@@ -326,7 +326,8 @@ Revue de la structure après T43 à T51 (commit 7f341c1) : jscpd 0,05 % de ligne
 ### T42 — LED blanche tirée automatiquement d'une couleur RVB, en option par look (demandé le 2026-11-16)
 - **Besoin** : sur un projecteur RGBW (LED blanche, parfois ambre ou UV), le moteur n'allume la LED blanche que si la couleur la demande explicitement (`#rrggbb+wNN`). L'utilisateur veut une **option par look** : quand elle est cochée, la part commune de rouge, vert et bleu passe sur la LED blanche (un blanc ou un pastel allume la LED W, plus lumineux et plus propre).
 - **À prévoir** : la case dans l'éditeur de look, le calcul (part de blanc = min(R, V, B), retirée des trois), ce qui se passe avec un preset de couleur appliqué (T41) par-dessus un tel look, l'ambre et l'UV, l'aperçu, la sortie identique pour les looks sans l'option.
-- **Rang** : moyen (moteur de couleur). À planifier.
+- **Codé** : case « Blanc automatique (RVBW) » dans l’éditeur, extraction sur chaque tête RVBW avec priorité au blanc explicite, couleur manuelle indépendante. Voir [la spec](specs/engine-effects-timing.md#blanc-automatique-t42). Essai sur le matériel à faire.
+
 ## 🟠 Définitions de projecteurs (analyse du 2026-11-07 : une lyre wash, une lyre spot à roue, une machine à fumée RGB)
 
 Constats, relevés dans le code ([venue.ts](../src/plugins/light/venue/venue.ts), [qxf-import.ts](../src/plugins/light/venue/qxf-import.ts)) et dans les `.qxf` de `data/fixtures/` (privé, rien de tout ça ne va dans le dépôt) :

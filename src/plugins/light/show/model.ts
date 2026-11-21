@@ -37,6 +37,8 @@ export const LookSchema = z.object({
   technique: TechniqueSchema,
   /** By reference: the technique's colours come from this palette (changing it updates the look). */
   palette: z.string().optional(),
+  /** Move the common RGB component of each colour onto the white emitter of RGBW heads. */
+  autoWhite: z.boolean().optional(),
   timing: TimingSchema.prefault({}),
   /** Moving heads: position or Move FX played with the look (docs/specs/engine-effects-timing.md). */
   move: MoveSchema.optional(),

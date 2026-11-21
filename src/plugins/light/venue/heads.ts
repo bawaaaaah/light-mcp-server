@@ -15,6 +15,11 @@ import type { HeadOverrides } from "./overrides.js";
 
 export type HeadComponents = Partial<Record<ColorComponent, number>>;
 
+/** Whether a head has separate red, green, blue and white emitters. */
+export function hasRgbw(c: HeadComponents): boolean {
+  return c.red !== undefined && c.green !== undefined && c.blue !== undefined && c.white !== undefined;
+}
+
 export interface FixtureHeads {
   /** Head index → component → channel offset. Index -1 alone: one colour for the whole fixture. */
   heads: Map<number, HeadComponents>;

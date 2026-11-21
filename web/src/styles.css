@@ -1269,6 +1269,11 @@ input.swatch {
   width: 2em;
   color: var(--muted);
 }
+.look-editor .auto-white-option {
+  align-self: flex-start;
+  min-height: 2.75rem;
+  color: var(--text);
+}
 .look-editor .actions {
   margin-top: 0.8em;
   flex-wrap: wrap;

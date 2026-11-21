@@ -7,7 +7,7 @@
  * n-1-k), so colour radiates from the centre, like the user's own generator.
  */
 import { z } from "zod";
-import type { Color } from "../venue/frame-merge.js";
+import { AUTO_WHITE, mapRgbwWhole, type Color } from "../venue/frame-merge.js";
 import { say } from "../../../core/lang.js";
 
 export type CellState = Color | null; // null: cell not driven by this technique
@@ -78,10 +78,22 @@ export function hexToColor(hex: string): Color {
   return c;
 }
 
+/** Move the common RGB part to W, preserving any white value the author supplied (including +w0). */
+export function extractWhite(color: Color): Color {
+  const { red = 0, green = 0, blue = 0, white } = color;
+  const common = Math.min(red, green, blue);
+  if (white !== undefined || common <= 0) return color;
+  return { ...color, red: red - common, green: green - common, blue: blue - common, white: common };
+}
+
 export const OFF: Color = { red: 0, green: 0, blue: 0, white: 0 };
 
 export function scaleColor(c: Color, k: number): Color {
-  return Object.fromEntries(Object.entries(c).map(([key, v]) => [key, (v ?? 0) * k])) as Color;
+  return mapRgbwWhole(c, (color) => {
+    const out: Color = Object.fromEntries(Object.entries(color).map(([key, v]) => [key, (v ?? 0) * k]));
+    if (k > 0 && color[AUTO_WHITE]) out[AUTO_WHITE] = color[AUTO_WHITE];
+    return out;
+  });
 }
 
 /** Deterministic pseudo-random (mulberry32) so a technique renders the same steps every time. */

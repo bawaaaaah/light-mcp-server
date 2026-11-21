@@ -3,8 +3,10 @@
  * colours applied by hand, one per fixture, above the looks until released, the Panic or a new look on them. The
  * fades themselves are pure (show/manual-colour.ts); this keeps the entries and lays them over a composed frame.
  */
-import type { AttributeFrame, Venue } from "../venue/venue.js";
-import type { Color } from "../venue/frame-merge.js";
+import type { AttributeFrame, ResolvedFixture, Venue } from "../venue/venue.js";
+import { AUTO_WHITE, mapRgbwWhole, wholeColorAt, type Color, type LooksMerge } from "../venue/frame-merge.js";
+import { hasRgbw } from "../venue/heads.js";
+import { composeTracks, type TrackLayer } from "../venue/tracks.js";
 import { gone, hueUnderManual, MANUAL_COLOUR_FADE_MS, manualColourOf, nextManual, settled, underManual, type ManualColour } from "./manual-colour.js";
 import type { Look } from "./model.js";
 
@@ -13,16 +15,22 @@ export interface ColourHost {
   /** The runtime clock. */
   now(): number;
   /** The cells of a canvas and the patch: which fixtures a look paints, which fixtures exist. */
-  readonly venue: Pick<Venue, "cellTargets" | "fixtures">;
+  readonly venue: Pick<Venue, "cellTargets" | "fixtures" | "resolve">;
   /** The fixtures a look leaves out (the groups whose presets exclude it). */
   excludedFrom(look: Look): ReadonlySet<string>;
   /** The looks playing, then those still fading out on exit. */
   lightingLooks(): Iterable<Look>;
 }
 
+interface HeldColour {
+  fade: ManualColour;
+  /** The brightness measure chosen on each RGBW head, kept through the fade back to the looks. */
+  visualByHead: Map<number, boolean>;
+}
+
 export class ColourLayer {
   /** Colours applied by hand (show/manual-colour.ts): above the looks, one per fixture, until released. */
-  private readonly manualColours = new Map<string, ManualColour>();
+  private readonly manualColours = new Map<string, HeldColour>();
 
   constructor(private readonly host: ColourHost) {}
 
@@ -36,13 +44,16 @@ export class ColourLayer {
     const to = hex === null ? null : manualColourOf(hex);
     const done: string[] = [];
     for (const f of fixtures) {
-      const prev = this.manualColours.get(f);
+      const held = this.manualColours.get(f);
+      const prev = held?.fade;
       if (hex === null && !prev) continue;
       if (prev && prev.hex === hex && settled(prev, now)) {
         done.push(f);
         continue;
       }
-      this.manualColours.set(f, nextManual(prev, to, hex, now, fadeMs));
+      const fade = nextManual(prev, to, hex, now, fadeMs);
+      if (held && (!to || prev?.to)) held.fade = fade;
+      else this.manualColours.set(f, { fade, visualByHead: new Map() });
       done.push(f);
     }
     return done;
@@ -50,7 +61,7 @@ export class ColourLayer {
 
   /** Gives the looks their colour back on these fixtures (every fixture holding one when none is given), fading. */
   release(fixtures?: Iterable<string>, fadeMs: number = MANUAL_COLOUR_FADE_MS): string[] {
-    const ids = fixtures ? [...fixtures].filter((f) => this.manualColours.get(f)?.to) : [...this.manualColours].filter(([, m]) => m.to).map(([f]) => f);
+    const ids = fixtures ? [...fixtures].filter((f) => this.manualColours.get(f)?.fade.to) : [...this.manualColours].filter(([, m]) => m.fade.to).map(([f]) => f);
     return this.set(ids, null, fadeMs);
   }
 
@@ -61,7 +72,7 @@ export class ColourLayer {
 
   /** Drops every manual colour at once (the Panic: safety first, no fade). */
   clear(): string[] {
-    const ids = [...this.manualColours].filter(([, m]) => m.to).map(([f]) => f);
+    const ids = [...this.manualColours].filter(([, m]) => m.fade.to).map(([f]) => f);
     this.manualColours.clear();
     return ids;
   }
@@ -73,7 +84,7 @@ export class ColourLayer {
 
   /** Drops the entries whose fade back to the looks is over: on a real frame only (strictBounds samples ahead, I1). */
   prune(now: number): void {
-    for (const [f, m] of this.manualColours) if (gone(m, now)) this.manualColours.delete(f);
+    for (const [f, m] of this.manualColours) if (gone(m.fade, now)) this.manualColours.delete(f);
   }
 
   /**
@@ -87,12 +98,12 @@ export class ColourLayer {
 
   /** The colour a fixture holds by hand (`#rrggbb`), if any (a release fading out holds none). */
   colourOf(fixture: string): string | undefined {
-    return this.manualColours.get(fixture)?.hex ?? undefined;
+    return this.manualColours.get(fixture)?.fade.hex ?? undefined;
   }
 
   /** The colours held by hand now, by fixture: a release fading out holds none. */
   held(): Record<string, string> {
-    return Object.fromEntries([...this.manualColours].flatMap(([f, m]) => (m.hex ? [[f, m.hex] as const] : [])));
+    return Object.fromEntries([...this.manualColours].flatMap(([f, m]) => (m.fade.hex ? [[f, m.fade.hex] as const] : [])));
   }
 
   /** Puts colours held by hand back (panic.undo), at once (review 2 m1: the undo puts back what showed, without a fade). */
@@ -104,19 +115,84 @@ export class ColourLayer {
   }
 
   /** The manual colours over what the looks paint on this frame: their colours, their wheels' hues, their tracks' layers. */
-  apply(frame: AttributeFrame, now: number): void {
-    if (!this.manualColours.size) return;
-    const heads = (f: string, colors: ReadonlyMap<number, Color>, at = underManual): Map<number, Color> => {
-      const m = this.manualColours.get(f)!;
-      return new Map([...colors].map(([h, c]) => [h, at(m, c, now)]));
-    };
-    for (const f of this.manualColours.keys()) {
+  apply(frame: AttributeFrame, now: number, merge: LooksMerge, remember: boolean): void {
+    for (const [f, held] of this.manualColours) {
+      const fixture = this.host.venue.resolve(f);
+      const rgbw = new Set<number>();
+      if (!("error" in fixture)) for (const [head, components] of fixture.heads) if (hasRgbw(components)) rgbw.add(head);
+      // Speculative strictBounds frames may read settled choices but may not establish a gesture's choices.
+      const choices = remember ? held.visualByHead : new Map(held.visualByHead);
       const colors = frame.colors.get(f);
-      if (colors) frame.colors.set(f, heads(f, colors));
+      if (colors) frame.colors.set(f, this.paintHeads(colors, fixture, rgbw, held.fade, choices, now));
       const by = frame.paintedBy.get(f);
-      // the wheel's slot follows the hue, never a mix of two (it switches at mid-fade); its level follows the heads
-      if (by) frame.paintedBy.set(f, by.map((p) => ({ ...p, heads: heads(f, p.heads), hues: heads(f, p.hues ?? p.heads, hueUnderManual) })));
-      for (const layer of frame.tracks.get(f) ?? []) if (layer.colors) layer.colors = heads(f, layer.colors);
+      // The wheel's slot follows the hue, never a mix of two (it switches at mid-fade).
+      if (by) {
+        const paint = (lookColors: ReadonlyMap<number, Color>, at = underManual) => new Map([...lookColors].map(([h, c]) => [h, at(held.fade, c, now)]));
+        frame.paintedBy.set(f, by.map((p) => ({ ...p, heads: paint(p.heads), hues: paint(p.hues ?? p.heads, hueUnderManual) })));
+      }
+      const layers = frame.tracks.get(f);
+      if (layers && !("error" in fixture)) {
+        this.chooseTrackBrightness(fixture, layers, rgbw, choices, { merge, intensity: 1, lit: frame.lit.has(f) });
+        for (const layer of layers) if (layer.colors) layer.colors = this.paintHeads(layer.colors, fixture, rgbw, held.fade, choices, now);
+      }
+    }
+  }
+
+  private paintHeads(
+    colors: ReadonlyMap<number, Color>,
+    fixture: ResolvedFixture | { error: string },
+    rgbw: ReadonlySet<number>,
+    fade: ManualColour,
+    choices: Map<number, boolean>,
+    now: number,
+  ): Map<number, Color> {
+    const out = new Map<number, Color>();
+    for (const [head, color] of colors) if (!rgbw.has(head)) out.set(head, underManual(fade, color, now, false));
+    if ("error" in fixture) return out;
+    // A different look may change how the sheet addresses a head. Use its physical index for both wildcard and explicit paint.
+    for (const head of rgbw) {
+      const color = colourOnHead(colors, fixture, head);
+      if (!color) continue;
+      const previous = choices.get(head);
+      const visual = previous ?? Boolean(color[AUTO_WHITE]);
+      if (previous === undefined) choices.set(head, visual);
+      out.set(head, underManual(fade, color, now, visual));
+    }
+    return out;
+  }
+
+  private chooseTrackBrightness(
+    fixture: ResolvedFixture,
+    layers: readonly TrackLayer[],
+    rgbw: ReadonlySet<number>,
+    choices: Map<number, boolean>,
+    opts: Parameters<typeof composeTracks>[3],
+  ): void {
+    if (!fixture.tracks) return;
+    const pending = [...rgbw].filter((head) => !choices.has(head) && layers.some((l) => colourOnHead(l.colors, fixture, head)));
+    if (!pending.length) return;
+
+    // A track may be covered or at zero weight. Compare the composed layers with their opted-in emitters
+    // removed to identify auto-white light still contributing to the visible outputs.
+    let removed = false;
+    const withoutAuto = (color: Color): Color => {
+      const emitters = color[AUTO_WHITE];
+      if (!emitters) return color;
+      removed = true;
+      if (emitters === true) return {};
+      const result = { ...color };
+      for (const component of emitters) delete result[component];
+      return result;
+    };
+    const legacy = layers.map((layer) =>
+      layer.colors ? { ...layer, colors: new Map([...layer.colors].map(([head, color]) => [head, mapRgbwWhole(color, withoutAuto)])) } : layer,
+    );
+    const before = removed ? composeTracks(fixture, fixture.tracks, layers, opts) : new Map();
+    const after = removed ? composeTracks(fixture, fixture.tracks, legacy, opts) : new Map();
+    for (const head of pending) {
+      const components = fixture.heads.get(head);
+      const visual = Object.values(components ?? {}).some((offset) => before.get(offset) !== after.get(offset));
+      choices.set(head, visual);
     }
   }
 
@@ -132,4 +208,10 @@ export class ColourLayer {
     for (const f of this.host.excludedFrom(look)) out.delete(f);
     return out;
   }
+}
+
+/** A head's colour on one sheet, applying the same wildcard rule as the DMX renderer. */
+function colourOnHead(colors: ReadonlyMap<number, Color> | undefined, fixture: ResolvedFixture, head: number): Color | undefined {
+  if (!colors) return undefined;
+  return colors.get(head) ?? (fixture.accent.has(head) && !fixture.follow ? undefined : wholeColorAt(colors.get(-1), head));
 }

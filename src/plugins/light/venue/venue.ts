@@ -16,7 +16,7 @@ import { answersTo, legacyNamesOf, listQxfFiles, readDefinitionText } from "./de
 import { findDefinition, findMode, parseQxf, strobeHz, type ColorComponent, type FixtureDefinition, type FixtureMode } from "./qxf-import.js";
 import type { Position } from "../engine/move.js";
 import { displayHex } from "../engine/display.js";
-import { headsOf } from "./heads.js";
+import { hasRgbw, headsOf } from "./heads.js";
 import { aliasedDefinitions, AliasSchema, aliasTarget, type Alias } from "./aliases.js";
 import { findDuplicateDefinitions, type DuplicateReport } from "./definition-duplicates.js";
 import {
@@ -41,7 +41,7 @@ import { beamDirection, isHung } from "./orientation.js";
 import { landing, type Zone } from "./stage.js";
 import { say } from "../../../core/lang.js";
 import { slotAt, wheelFrame, wheelOf, type LookPaint, type Wheel, type WheelFrame, type WheelHeld } from "./color-wheel.js";
-import { brighter, heldUnderDimmer, machineFade, rawLevelApplies, rawOver, rawValue, type CoarseFine, type Color, type FrameColors, type LooksMerge, type RawWrite } from "./frame-merge.js";
+import { brighter, heldUnderDimmer, machineFade, rawLevelApplies, rawOver, rawValue, rgbwWhole, wholeColorAt, type CoarseFine, type Color, type FrameColors, type LooksMerge, type RawWrite } from "./frame-merge.js";
 import { composeTracks, motionOffsets, tracksOf, verbatimOffsets, type ResolvedTracks, type TrackLayer } from "./tracks.js";
 
 /** A range of logical degrees [from, to], from ≤ to (T8 stops). */
@@ -546,6 +546,30 @@ export class Venue {
     }
   }
 
+  /** On this look's sheet, use the colours with white extracted only on heads with all four emitters. */
+  useRgbwColors(colors: FrameColors, rgbw: ReadonlyMap<string, ReadonlyMap<number, Color>>): void {
+    for (const [fixture, sheet] of colors) {
+      const r = this.resolve(fixture);
+      const converted = rgbw.get(fixture);
+      if ("error" in r || !converted) continue;
+      const whole = sheet.get(-1);
+      const wholeRgbw = converted.get(-1);
+      const eligible = new Set<number>();
+      for (const [head, c] of r.heads) {
+        if (hasRgbw(c)) eligible.add(head);
+      }
+      if (!eligible.size) continue;
+      if (whole && wholeRgbw) {
+        // Keep the whole-fixture target as a fallback. Its emitter mix depends on the receiving head.
+        sheet.set(-1, eligible.size === r.heads.size ? wholeRgbw : rgbwWhole(whole, wholeRgbw, eligible));
+      }
+      for (const head of eligible) {
+        const own = converted.get(head);
+        if (head !== -1 && own) sheet.set(head, own);
+      }
+    }
+  }
+
   /** The colour head a channel of a resolved fixture belongs to, and whether it is an accent one (dmx.explain). */
   headOf(r: ResolvedFixture, offset: number): { head: number; accent: boolean } | undefined {
     for (const [head, comps] of r.heads) if (Object.values(comps).includes(offset)) return { head, accent: r.accent.has(head) };
@@ -782,7 +806,7 @@ export class Venue {
         // what follows the look on an accent head (a halo) is painted per look already (followAccents): a whole-fixture
         // colour reaches it here only when it follows
         for (const [h, comps] of r.heads) {
-          const color = painted.get(h) ?? (r.accent.has(h) && !r.follow ? undefined : painted.get(-1));
+          const color = painted.get(h) ?? (r.accent.has(h) && !r.follow ? undefined : wholeColorAt(painted.get(-1), h));
           if (!color) continue;
           for (const [comp, off] of Object.entries(comps) as [ColorComponent, number][]) write(off, (color[comp] ?? 0) * 255 * colorScale);
         }

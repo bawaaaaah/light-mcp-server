@@ -23,7 +23,7 @@ import type { AimOptions } from "../venue/aim.js";
 import type { ColorComponent, FixtureChannel } from "../venue/qxf-import.js";
 import { motionOffsets, verbatimOffsets, type TrackLayer } from "../venue/tracks.js";
 import { emptyFrame, type AttributeFrame, type Canvas, type ResolvedFixture, type Venue, type WheelChoice } from "../venue/venue.js";
-import { addWeighted, mergeColors, rawLevelApplies, settle, splitByShown, weighted, type Color, type FrameColors, type RawWrite, type WeightedColors } from "../venue/frame-merge.js";
+import { AUTO_WHITE, addWeighted, mergeColors, rawLevelApplies, settle, splitByShown, weighted, wholeColorAt, type Color, type FrameColors, type RawWrite, type WeightedColors } from "../venue/frame-merge.js";
 import { slotHex } from "../venue/color-wheel.js";
 import type { PathWarning } from "../venue/path-check.js";
 import { applyHolds, applyRules, applySpeeds, applySteady, RuleProgramSchema, RuleSchema, rulesInForce, type Clamp, type Rule, type RuleProgram } from "../rules/rules.js";
@@ -414,7 +414,7 @@ export class ShowRuntime {
     const steps = this.stepsOf(look);
     // entry fade (« pas 0 d'entrée », a QLC+ scene's fade in): from black on the cells the look paints
     const entry = withEntry && look.timing.entryFade > 0 ? steps[0]!.map((c) => (c ? OFF : null)) : null;
-    return new LookPlayer(steps, look.timing, seedOf(look.id), entry);
+    return new LookPlayer(steps, look.timing, seedOf(look.id), entry, look.autoWhite);
   }
 
   /**
@@ -982,12 +982,13 @@ export class ShowRuntime {
     const whole = heads.get(-1);
     if (whole) {
       heads.delete(-1);
-      for (const h of r.heads.keys()) if (!heads.has(h) && (!r.accent.has(h) || r.follow)) heads.set(h, whole);
+      for (const h of r.heads.keys()) if (!heads.has(h) && (!r.accent.has(h) || r.follow)) heads.set(h, wholeColorAt(whole, h));
     }
     const lowest = Math.min(...values);
     for (const [h, c] of heads) {
       const comps = r.heads.get(h) ?? {};
       const out: Color = {};
+      if (c[AUTO_WHITE]) out[AUTO_WHITE] = c[AUTO_WHITE];
       for (const [comp, v] of Object.entries(c) as [ColorComponent, number][]) {
         const offset = comps[comp];
         out[comp] = v * ((offset === undefined ? undefined : levels.get(offset)) ?? lowest);
@@ -1490,7 +1491,7 @@ export class ShowRuntime {
       // manual colours whose fade back to the looks is over go, on a real frame only (strictBounds samples ahead, I1)
       this.colours.prune(now);
       const run = this.motion.run(tempo.bpm ?? FALLBACK_BPM);
-      const errors = this.motion.frame(run, () => this.compose(buffers, now, tempo.beats, this.wheels, run));
+      const errors = this.motion.frame(run, () => this.compose(buffers, now, tempo.beats, this.wheels, run, true));
       // Rules mask: last stage of the show's output.
       this.lastClamps = this.mask(buffers, this.rulesInForce());
       this.lastErrors = errors;
@@ -1592,22 +1593,22 @@ export class ShowRuntime {
    * The show's output before the rules: looks, positions, levels, raw channels, channel faders. In this order: the fades
    * over drop, then each look on its own sheet merged onto the others (show setting looksMerge) — the looks fading out on
    * exit, those leaving under an incoming look, then the looks playing, so that a look just started (or still playing)
-   * wins over the one leaving in colours, their weight riding into their raw channels the same way —, the colours
-   * applied by hand over them, the motion layer, the intensities, venue.toDmx, the channel faders.
+   * wins over the one leaving in colours, their weight riding into their raw channels the same way —, positions
+   * and intensities, the colours applied by hand over the looks, venue.toDmx, the channel faders.
    */
-  private compose(buffers: Uint8Array[], now: number, beats: number, wheels: Map<string, WheelChoice>, run: MotionRun): string[] {
+  private compose(buffers: Uint8Array[], now: number, beats: number, wheels: Map<string, WheelChoice>, run: MotionRun, rememberManual = false): string[] {
     this.dropEndedFades();
     const pass = this.startPass(now, beats);
     this.composeExits(pass);
     const rising = this.risingColours(pass);
     const shared = this.composeLeaving(pass, rising);
     this.composePlaying(pass, rising, shared);
-    // the colours applied by hand (T41) replace what the looks paint on their fixtures, at the looks' brightness
-    this.colours.apply(pass.frame, now);
     // The motion layer (engine/motion.ts, T25): a position for every installed moving head, on every frame — who
     // claims it (looks, raw pan/tilt, manual), where its rest is, and how it glides there from what was really sent.
     this.motion.place(pass.frame, now, beats, run, pass.errors);
     this.composeLevels(pass);
+    // Manual colours use the looks' brightness, including fadeable tracks in their final paint order.
+    this.colours.apply(pass.frame, now, this.settings.looksMerge, rememberManual);
     pass.errors.push(...this.venue.toDmx(pass.frame, buffers, wheels, { now, merge: this.settings.looksMerge }));
     this.applyChannelFaders(buffers, pass.doses);
     return pass.errors;
@@ -1873,6 +1874,20 @@ export class ShowRuntime {
     return colors;
   }
 
+  /** Paint both variants of an auto-white look and let the resolved head choose its emitter mix. */
+  private paintLook(canvas: string, step: Step, rgbw?: Step): FrameColors {
+    const sheet = emptyFrame();
+    this.venue.paintCanvas(sheet, canvas, step);
+    this.venue.followAccents(sheet.colors);
+    if (rgbw) {
+      const alternate = emptyFrame();
+      this.venue.paintCanvas(alternate, canvas, rgbw);
+      this.venue.followAccents(alternate.colors);
+      this.venue.useRgbwColors(sheet.colors, alternate.colors);
+    }
+    return sheet.colors;
+  }
+
   /**
    * What a look paints at full, before its fades and its masters: a colour wheel pre-positions on it while the light is
    * still dark. Painted once per look and frame (`ComposePass.full`), and only for a look that reaches a wheel.
@@ -1880,15 +1895,13 @@ export class ShowRuntime {
   private atFull(pass: ComposePass, look: Look, player: LookPlayer): FrameColors {
     let own = pass.full.get(player);
     if (!own) {
-      const sheet = emptyFrame();
+      const { now, beats } = pass;
       try {
-        this.venue.paintCanvas(sheet, look.canvas, player.state(pass.now, pass.beats));
+        own = this.paintLook(look.canvas, player.state(now, beats), look.autoWhite ? player.state(now, beats, true) : undefined);
       } catch {
-        // told once already, by the look's own colours
+        own = new Map(); // told once already, by the look's own colours
       }
-      // the halo spelt out as in colorsOf, so that the same heads are read at full and now
-      this.venue.followAccents(sheet.colors);
-      pass.full.set(player, (own = sheet.colors));
+      pass.full.set(player, own);
     }
     return own;
   }
@@ -1898,25 +1911,24 @@ export class ShowRuntime {
    * including it (lookLevelOn: not by those already dosing the fixture), its exclusions taken out.
    */
   private colorsOf(pass: ComposePass, look: Look, player: LookPlayer, fade: number): FrameColors {
-    const { doses } = pass;
-    let step: Step = player.render(pass.now, pass.beats);
-    const excluded = this.excludedFrom(look);
-    if (fade < 1) step = step.map((c) => (c ? scaleColor(c, fade) : c));
-    const own = emptyFrame();
+    const { doses, now, beats } = pass;
+    const step = (rgbw = false): Step => {
+      const rendered = player.render(now, beats, rgbw);
+      return fade < 1 ? rendered.map((c) => (c ? scaleColor(c, fade) : c)) : rendered;
+    };
+    let own: FrameColors;
     try {
-      this.venue.paintCanvas(own, look.canvas, step);
+      own = this.paintLook(look.canvas, step(), look.autoWhite ? step(true) : undefined);
     } catch (err) {
       pass.errors.push((err as Error).message);
+      return new Map();
     }
-    for (const f of excluded) own.colors.delete(f);
-    // the halo as this look shows it, before any merge or fade: it then fades and merges like any head
-    this.venue.followAccents(own.colors);
-    // the groups including the look dose it per fixture, its halo with it: a factor per fixture (or per channel)
-    // commutes with how paintCanvas merges the cells there (highest, mean), so it can come after the paint
+    for (const f of this.excludedFrom(look)) own.delete(f);
+    // Dose after white extraction so a DCA linked to one emitter still controls that emitter.
     let dosed = false;
-    if (doses.isIncluded(look.id)) for (const [f, heads] of own.colors) dosed = this.doseLookColours(doses, look.id, f, heads) || dosed;
-    if (fade >= 1 && !dosed) pass.full1.add(own.colors);
-    return own.colors;
+    if (doses.isIncluded(look.id)) for (const [f, heads] of own) dosed = this.doseLookColours(doses, look.id, f, heads) || dosed;
+    if (fade >= 1 && !dosed) pass.full1.add(own);
+    return own;
   }
 
   /** The master dimmer of a colour fixture, which the show holds at full and the DCAs dose (not a lamp's, nor one no colour paints): a channel fader on it doses it. */

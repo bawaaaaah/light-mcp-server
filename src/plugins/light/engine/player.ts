@@ -7,8 +7,9 @@
  *   its exclusive group comes in over it instead (ShowRuntime, crossfade).
  */
 import { z } from "zod";
-import { rng, type CellState, type Step } from "./techniques.js";
-import type { Color } from "../venue/frame-merge.js";
+import { extractWhite, rng, type CellState, type Step } from "./techniques.js";
+import { AUTO_WHITE, retainAutoWhite, type Color } from "../venue/frame-merge.js";
+import type { ColorComponent } from "../venue/qxf-import.js";
 
 /** A duration in beats (follows the tempo) or in seconds (fixed). */
 export const EverySchema = z.union([z.object({ beats: z.number().positive() }), z.object({ seconds: z.number().positive() })]);
@@ -36,9 +37,10 @@ export const TimingSchema = z.object({
 export type Timing = z.infer<typeof TimingSchema>;
 
 export function mixColor(a: Color, b: Color, t: number): Color {
-  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof Color>;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<ColorComponent>;
   const out: Color = {};
   for (const k of keys) out[k] = (a[k] ?? 0) * (1 - t) + (b[k] ?? 0) * t;
+  retainAutoWhite(out, t < 1 ? a : undefined, t > 0 ? b : undefined);
   return out;
 }
 
@@ -107,13 +109,17 @@ export class LookPlayer {
   private startBeats = 0;
   private startMs = 0;
   private readonly sequence: (i: number) => number;
+  private readonly rgbwSteps: Step[] | undefined;
 
   constructor(
     readonly steps: Step[],
     readonly timing: Timing,
     seed: number,
     private readonly entry: Step | null = null,
+    autoWhite = false,
   ) {
+    // Extract per authored sample so that attacks also interpolate smoothly to and from an explicit W.
+    if (autoWhite) this.rgbwSteps = steps.map((step) => step.map((color) => color && { ...extractWhite(color), [AUTO_WHITE]: true }));
     this.sequence = stepSequence({ order: timing.order, n: steps.length, weights: timing.weights, seed });
   }
 
@@ -153,19 +159,20 @@ export class LookPlayer {
   }
 
   /** The look's colours at this time without its entry fade: what it shows once risen (a colour wheel pre-positions on it). */
-  state(nowMs: number, beats: number): Step {
+  state(nowMs: number, beats: number, rgbw = false): Step {
+    const steps = rgbw ? (this.rgbwSteps ?? this.steps) : this.steps;
     const pos = Math.max(0, this.position(nowMs, beats));
     const i = Math.floor(pos);
     const frac = pos - i;
-    const cur = this.steps[this.stepAt(i)]!;
-    if (this.steps.length === 1 || this.timing.attack === 0 || i === 0) return cur;
-    const prev = this.steps[this.stepAt(i - 1)]!;
+    const cur = steps[this.stepAt(i)]!;
+    if (steps.length === 1 || this.timing.attack === 0 || i === 0) return cur;
+    const prev = steps[this.stepAt(i - 1)]!;
     return frac >= this.timing.attack ? cur : mixStep(prev, cur, ease(frac / this.timing.attack));
   }
 
-  render(nowMs: number, beats: number): Step {
+  render(nowMs: number, beats: number, rgbw = false): Step {
     const elapsedS = (nowMs - this.startMs) / 1000;
-    const state = this.state(nowMs, beats);
+    const state = this.state(nowMs, beats, rgbw);
     if (this.entry && this.timing.entryFade > 0 && elapsedS < this.timing.entryFade) return mixStep(this.entry, state, ease(elapsedS / this.timing.entryFade));
     return state;
   }

@@ -18,7 +18,7 @@
 import type { ColorComponent, FixtureDefinition, FixtureMode } from "./qxf-import.js";
 import type { TrackOverrides } from "./overrides.js";
 import type { WheelFrame } from "./color-wheel.js";
-import { rawOver, type Color, type CoarseFine, type LooksMerge } from "./frame-merge.js";
+import { rawOver, wholeColorAt, type Color, type CoarseFine, type LooksMerge } from "./frame-merge.js";
 import { say } from "../../../core/lang.js";
 
 /** What the engine reads of a fixture's enabled tracks: the offsets that fade (coarse and fine) and, per axis, what the motion layer does. */
@@ -293,7 +293,7 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
     if (colour) {
       let v = raw;
       if (v === undefined) {
-        const c = l.colors?.get(colour.head) ?? (r.accent.has(colour.head) && !r.follow ? undefined : l.colors?.get(-1));
+        const c = l.colors?.get(colour.head) ?? (r.accent.has(colour.head) && !r.follow ? undefined : wholeColorAt(l.colors?.get(-1), colour.head));
         if (c) v = (c[colour.comp] ?? 0) * 255;
       }
       return v === undefined ? undefined : v * levelAt(l, o);

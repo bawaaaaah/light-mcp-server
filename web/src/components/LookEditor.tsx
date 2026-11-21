@@ -57,6 +57,7 @@ export interface LookDraft {
   canvas: string;
   technique: Record<string, unknown> & { kind: string };
   palette?: string;
+  autoWhite?: boolean;
   timing: { every: Every; attack: number; order: string; weights?: number[]; entryFade: number; exitFade: number };
   move?: Move;
   channels?: LookChannelsDraft;
@@ -424,6 +425,7 @@ export function LookEditor({ initial, existing, folders, onClose }: { initial: L
   /** The target list, where a Save refused for want of a target takes the focus. */
   const targetPicker = useRef<HTMLDivElement | null>(null);
   const aimId = useId();
+  const autoWhiteHelpId = useId();
   const aimAtTarget = (): void => {
     setAim("target");
     if (look.move?.at?.target) return;
@@ -699,6 +701,14 @@ export function LookEditor({ initial, existing, folders, onClose }: { initial: L
         </label>
       </div>
 
+      {look.technique.kind !== "aucune" && (
+        <div className="field">
+          <label className="inline auto-white-option">
+            <input type="checkbox" checked={look.autoWhite ?? false} aria-describedby={autoWhiteHelpId} onChange={(e) => set({ autoWhite: e.target.checked || undefined })} /> {t.autoWhite}
+          </label>
+          <small id={autoWhiteHelpId} className="hint">{t.autoWhiteHelp}</small>
+        </div>
+      )}
       {schema && <SchemaFields schema={schema} values={look.technique} onChange={(v) => set({ technique: v as LookDraft["technique"] })} skip={look.palette ? ["colors", "color", "base"] : []} />}
       {look.technique.kind === "pas" && <StepsEditor steps={(look.technique.steps as string[][]) ?? [[]]} cells={cells} blocks={shown.blocks} order={shown.order} onChange={(steps) => set({ technique: { ...look.technique, steps } })} />}
 

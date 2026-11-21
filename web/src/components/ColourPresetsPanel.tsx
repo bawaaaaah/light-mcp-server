@@ -111,8 +111,8 @@ function ColourForm({ preset, onClose }: { preset?: ColourPresetRow; onClose: ()
   const id = useId();
   const [name, setName] = useState(preset?.name ?? "");
   const [color, setColor] = useState(screenHex(preset?.color ?? "#ff8000"));
-  // the white LED's part as a look writes it (+wNN, decision C4): 0 = none
-  const [white, setWhite] = useState(() => Number(/\+w(\d+)$/.exec(preset?.color ?? "")?.[1] ?? 0));
+  // An empty field omits the suffix; an explicit zero protects the RGB mixture in an auto-white look.
+  const [white, setWhite] = useState(() => /\+w(\d+)$/.exec(preset?.color ?? "")?.[1] ?? "");
   // a name another colour has (show or library): allowed, said before it is saved (they are told apart by their place)
   const { presets } = useColourPresets();
   const key = name.trim().toLowerCase();
@@ -124,8 +124,8 @@ function ColourForm({ preset, onClose }: { preset?: ColourPresetRow; onClose: ()
   const save = async () => {
     if (!name.trim()) return setProblem(w.nameRequired);
     try {
-      const w8 = Math.max(0, Math.min(255, Math.round(white) || 0));
-      await cmd("colour.preset.put", { preset: { ...(preset ? { id: preset.id, notes: preset.notes } : {}), name: name.trim(), color: w8 ? `${color}+w${w8}` : color }, scope, ...(preset ? {} : { favorite: fav }) });
+      const w8 = Math.max(0, Math.min(255, Math.round(Number(white)) || 0));
+      await cmd("colour.preset.put", { preset: { ...(preset ? { id: preset.id, notes: preset.notes } : {}), name: name.trim(), color: white !== "" ? `${color}+w${w8}` : color }, scope, ...(preset ? {} : { favorite: fav }) });
       colourPresetsStore.refresh();
       if (preset) onClose();
       else {
@@ -163,7 +163,7 @@ function ColourForm({ preset, onClose }: { preset?: ColourPresetRow; onClose: ()
         </label>
         <label className="field" title={w.whiteHelp}>
           <span>{w.white}</span>
-          <input type="number" className="colour-white" min={0} max={255} step={1} inputMode="numeric" value={white} onChange={(e) => setWhite(Number(e.target.value))} />
+          <input type="number" className="colour-white" min={0} max={255} step={1} inputMode="numeric" value={white} onChange={(e) => setWhite(e.target.value)} />
         </label>
         {!preset && (
           <fieldset className="colour-scope">

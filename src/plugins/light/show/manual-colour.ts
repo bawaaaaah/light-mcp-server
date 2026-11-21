@@ -8,8 +8,9 @@
  * one entry per fixture and applies it to every head colour the looks paint on that fixture.
  */
 import { ease, mixColor } from "../engine/player.js";
+import { lightRgb } from "../engine/display.js";
 import { hexToColor } from "../engine/techniques.js";
-import type { Color } from "../venue/frame-merge.js";
+import { AUTO_WHITE, type Color } from "../venue/frame-merge.js";
 
 /** Default length of the fade into and out of a manual colour. */
 export const MANUAL_COLOUR_FADE_MS = 1000;
@@ -35,9 +36,12 @@ export const manualColourOf = (hex: string): Color => hexToColor(hex);
 /** The brightness a colour carries: its strongest component. */
 export const levelOf = (c: Color): number => Math.max(0, ...Object.values(c).map((v) => v ?? 0));
 
+/** On an auto-white head, the emitter mix is interchangeable for brightness purposes. */
+const visualLevelOf = (c: Color): number => Math.max(...lightRgb(c));
+
 /** `c` brought to the brightness `level` (its hue kept); black stays black. */
-const atLevel = (c: Color, level: number): Color => {
-  const top = levelOf(c);
+const atLevel = (c: Color, level: number, measure: (c: Color) => number): Color => {
+  const top = measure(c);
   if (top <= 0) return c;
   return Object.fromEntries(Object.entries(c).map(([k, v]) => [k, ((v ?? 0) * level) / top])) as Color;
 };
@@ -47,10 +51,10 @@ const atLevel = (c: Color, level: number): Color => {
  * emitters of the fixture (amber, UV, a white it does not name) at 0: replaced. The venue renders it as it renders a
  * look's colour, a colour wheel included. Its brightness is normalised: a dim preset gives the same colour as a bright one.
  */
-export function recolour(c: Color, to: Color): Color {
+export function recolour(c: Color, to: Color, visual = Boolean(c[AUTO_WHITE])): Color {
   const out = Object.fromEntries(EMITTERS.map((k) => [k, to[k] ?? 0])) as Color;
-  if (levelOf(to) <= 0) return Object.fromEntries(EMITTERS.map((k) => [k, 0])) as Color;
-  return atLevel(out, levelOf(c));
+  const measure = visual ? visualLevelOf : levelOf;
+  return atLevel(out, measure(c), measure);
 }
 
 /** How far a fade has gone at `now` (eased, 1 once over or with no length). */
@@ -60,13 +64,14 @@ const progress = (m: ManualColour, now: number): number => (m.ms <= 0 ? 1 : ease
  * What a head the looks paint `c` shows under the manual colour `m` at `now`: a mix through the fade, kept at the look's
  * brightness all along (no dip at mid-fade, decision M3 of the review).
  */
-export function underManual(m: ManualColour, c: Color, now: number): Color {
-  const before = m.prev ? underManual(m.prev, c, now) : c;
-  const after = m.to ? recolour(c, m.to) : c;
+export function underManual(m: ManualColour, c: Color, now: number, visual = Boolean(c[AUTO_WHITE])): Color {
+  const before = m.prev ? underManual(m.prev, c, now, visual) : c;
+  const after = m.to ? recolour(c, m.to, visual) : c;
   const t = progress(m, now);
   if (t >= 1) return after;
   if (t <= 0) return before;
-  return atLevel(mixColor(before, after, t), levelOf(c));
+  const measure = visual ? visualLevelOf : levelOf;
+  return atLevel(mixColor(before, after, t), measure(c), measure);
 }
 
 /** The hue a colour wheel is asked for under `m`: never a mix, the old one until mid-fade, the new one after (B1). */

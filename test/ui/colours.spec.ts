@@ -155,6 +155,75 @@ test("colour presets: the look editor picks a saved colour beside a colour field
   expect(errors).toEqual([]);
 });
 
+test("blanc automatique is a keyboard-accessible look option that persists (T42)", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await login(page);
+  const id = "t42-white";
+  const { canvas } = (await asDesk(page, "look.get", { id: "checker" })) as { canvas: string };
+  await asDesk(page, "look.put", { look: { id, name: "T42 White", canvas, technique: { kind: "plat", color: "#ff8060" } } });
+  try {
+    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    const edit = page.getByRole("button", { name: "Modifier T42 White" });
+    await edit.click();
+    const editor = page.locator(".look-editor");
+    const checkbox = editor.getByRole("checkbox", { name: "Blanc automatique (RVBW)" });
+    await expect(checkbox).toBeVisible();
+    await expect(checkbox).toHaveAccessibleDescription(/part commune/);
+    await expect(checkbox).not.toBeChecked();
+    await checkbox.focus();
+    await page.keyboard.press("Space");
+    await expect(checkbox).toBeChecked();
+    const save = editor.getByRole("button", { name: "Enregistrer", exact: true });
+    await save.click();
+    await expect(editor).toBeHidden();
+    expect(await asDesk(page, "look.get", { id })).toMatchObject({ autoWhite: true });
+    await edit.click();
+    await expect(checkbox).toBeChecked();
+    await checkbox.uncheck();
+    await save.click();
+    await expect(editor).toBeHidden();
+    expect(await asDesk(page, "look.get", { id })).not.toMatchObject({ autoWhite: true });
+  } finally {
+    await asDesk(page, "look.delete", { id, force: true });
+  }
+  expect(errors).toEqual([]);
+});
+
+test("explicit and automatic W survive preset editing and replacement (T42)", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await login(page);
+  const id = "t42-preset";
+  const { canvas } = (await asDesk(page, "look.get", { id: "checker" })) as { canvas: string };
+  const savePreset = async (name: string, color: string) => {
+    const saved = (await asDesk(page, "colour.preset.put", { preset: { name, color }, favorite: true })) as { preset: { id: string } };
+    return saved.preset.id;
+  };
+  const explicit = await savePreset("T42 explicite", "#123456+w0");
+  const automatic = await savePreset("T42 gris", "#808080");
+  await asDesk(page, "look.put", { look: { id, name: "T42 Preset", canvas, technique: { kind: "plat", color: "#123456+w0" }, autoWhite: true } });
+  try {
+    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    const section = page.locator("section.colours");
+    await section.getByRole("button", { name: "Modifier la couleur T42 explicite" }).click();
+    const form = section.getByRole("form", { name: "Modifier la couleur « T42 explicite »" });
+    await form.getByRole("textbox", { name: "Nom" }).fill("T42 renommé");
+    await form.getByRole("button", { name: "Enregistrer" }).click();
+    await expect.poll(async () => (await listed(page)).presets.find((p) => p.id === explicit)).toMatchObject({ name: "T42 renommé", color: "#123456+w0" });
+
+    await page.getByRole("button", { name: "Modifier T42 Preset" }).click();
+    const editor = page.locator(".look-editor");
+    await editor.locator(".colour-with-presets").getByRole("button").click();
+    await page.locator(".colour-menu .colour-favorites").getByRole("button", { name: "T42 gris" }).click();
+    await editor.getByRole("button", { name: "Enregistrer", exact: true }).click();
+    await expect(editor).toBeHidden();
+    expect(await asDesk(page, "look.get", { id })).toMatchObject({ technique: { kind: "plat", color: "#808080" }, autoWhite: true });
+  } finally {
+    await asDesk(page, "look.delete", { id, force: true });
+    for (const presetId of [explicit, automatic]) await asDesk(page, "colour.preset.delete", { id: presetId, force: true });
+  }
+});
+
 test("colour presets: applied by hand from a fixture's panel, the Live widget and a group fader; 44 px to the finger (T41)", async ({ page, browser }) => {
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1400, height: 900 });

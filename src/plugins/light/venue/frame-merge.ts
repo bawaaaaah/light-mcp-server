@@ -6,7 +6,40 @@
  */
 import type { ColorComponent } from "./qxf-import.js";
 
-export type Color = Partial<Record<ColorComponent, number>>; // components 0..1
+/** Which emitters carry an auto-white look's light: true for an unmerged RGBW sample. */
+export const AUTO_WHITE = Symbol("autoWhite");
+/** A whole-fixture colour whose RGBW heads have their own emitter mix. */
+const RGBW_WHOLE = Symbol("rgbwWhole");
+export type Color = Partial<Record<ColorComponent, number>> & {
+  [AUTO_WHITE]?: true | ReadonlySet<ColorComponent>;
+  [RGBW_WHOLE]?: { heads: ReadonlySet<number>; rgb: Color; rgbw: Color };
+}; // components 0..1
+
+/** A whole-fixture fallback with different emitter mixes for RGBW heads and all others. */
+export function rgbwWhole(rgb: Color, rgbw: Color, heads: ReadonlySet<number>): Color {
+  return { ...rgb, [RGBW_WHOLE]: { heads, rgb, rgbw } };
+}
+
+/** The emitter mix of a whole-fixture colour on a particular head. */
+export function wholeColorAt<T extends Color | undefined>(whole: T, head: number): Color | T {
+  const mixes = whole?.[RGBW_WHOLE];
+  if (!mixes || head === -1) return whole;
+  return mixes.heads.has(head) ? mixes.rgbw : mixes.rgb;
+}
+
+/** Apply the same operation to the two emitter mixes of a whole-fixture colour. */
+export function mapRgbwWhole(color: Color, map: (color: Color) => Color): Color {
+  const mixes = color[RGBW_WHOLE];
+  return mixes ? rgbwWhole(map(mixes.rgb), map(mixes.rgbw), mixes.heads) : map(color);
+}
+
+/** Combine the matching emitter mixes independently when merging colours from the same fixture. */
+function mergeRgbwWhole(out: Color, a: Color, b: Color, merge: (a: Color, b: Color) => Color): Color {
+  const left = a[RGBW_WHOLE];
+  const right = b[RGBW_WHOLE];
+  const mixes = left ?? right;
+  return mixes ? rgbwWhole(out, merge(left?.rgbw ?? a, right?.rgbw ?? b), mixes.heads) : out;
+}
 
 /**
  * One look's write on a raw channel (docs/specs/engine-effects-timing.md, « Fondu des canaux bruts d'un
@@ -98,11 +131,27 @@ export type FrameColors = Map<string, Map<number, Color>>;
 /** How the colours of several looks playing on the same fixture combine (show setting `looksMerge`). */
 export type LooksMerge = "last" | "highest";
 
+/** After mixing, keep the auto-white marker on the emitters whose light still comes from an opted-in look. */
+export function retainAutoWhite(out: Color, a: Color | undefined, b: Color | undefined, highest = false): void {
+  const owns = (source: Color | undefined, component: ColorComponent, value: number): boolean => {
+    const marker = source?.[AUTO_WHITE];
+    const level = source?.[component] ?? 0;
+    return (marker === true || marker?.has(component) === true) && level > 0 && (!highest || level === value);
+  };
+  if (!a?.[AUTO_WHITE] && !b?.[AUTO_WHITE]) return;
+  const emitters = new Set<ColorComponent>();
+  for (const [component, value] of Object.entries(out) as [ColorComponent, number][]) {
+    if (value > 0 && (owns(a, component, value) || owns(b, component, value))) emitters.add(component);
+  }
+  if (emitters.size) out[AUTO_WHITE] = emitters;
+}
+
 /** Each colour component at the higher of the two. */
 export const brighter = (a: Color, b: Color): Color => {
-  const out: Color = { ...a };
+  const { [AUTO_WHITE]: _autoWhite, ...out } = a[RGBW_WHOLE]?.rgb ?? a;
   for (const [k, v] of Object.entries(b) as [ColorComponent, number][]) out[k] = Math.max(out[k] ?? 0, v);
-  return out;
+  retainAutoWhite(out, a, b, true);
+  return mergeRgbwWhole(out, a, b, brighter);
 };
 
 /**
@@ -124,19 +173,34 @@ export function mergeColors(into: FrameColors, from: FrameColors, how: LooksMerg
     const whole = heads.get(-1);
     for (const [h, c] of heads) {
       if (h === -1) continue;
-      const base = dst.get(h) ?? dst.get(-1);
-      dst.set(h, base ? brighter(base, whole ? brighter(c, whole) : c) : c);
+      const base = dst.get(h) ?? wholeColorAt(dst.get(-1), h);
+      const wholeHere = wholeColorAt(whole, h);
+      dst.set(h, base ? brighter(base, wholeHere ? brighter(c, wholeHere) : c) : c);
     }
     if (whole) {
-      for (const [h, c] of dst) if (h !== -1 && !heads.has(h)) dst.set(h, brighter(c, whole));
+      for (const [h, c] of dst) if (h !== -1 && !heads.has(h)) dst.set(h, brighter(c, wholeColorAt(whole, h)));
       const before = dst.get(-1);
       dst.set(-1, before ? brighter(before, whole) : whole);
     }
   }
 }
 
+interface WeightedColor {
+  color: Color;
+  weight: number;
+}
+
 /** Colours already scaled by their weight, with the weight that painted each cell (a crossfade's looks add up). */
-export type WeightedColors = Map<string, Map<number, { color: Color; weight: number }>>;
+export type WeightedColors = Map<string, Map<number, WeightedColor>>;
+
+function weightedOnHead(heads: ReadonlyMap<number, WeightedColor>, head: number): WeightedColor | undefined {
+  const own = heads.get(head);
+  if (own) return own;
+  const whole = heads.get(-1);
+  if (!whole) return undefined;
+  const color = wholeColorAt(whole.color, head);
+  return color === whole.color ? whole : { color, weight: whole.weight };
+}
 
 /** A sheet of colours (already scaled by `weight`) as weighted colours. */
 export function weighted(colors: FrameColors, weight: number): WeightedColors {
@@ -153,7 +217,8 @@ export function addWeighted(a: WeightedColors, b: WeightedColors): WeightedColor
   const add = (x: Color, y: Color): Color => {
     const sum: Color = {};
     for (const k of new Set([...Object.keys(x), ...Object.keys(y)]) as Set<ColorComponent>) sum[k] = (x[k] ?? 0) + (y[k] ?? 0);
-    return sum;
+    retainAutoWhite(sum, x, y);
+    return mergeRgbwWhole(sum, x, y, add);
   };
   for (const fixture of new Set([...a.keys(), ...b.keys()])) {
     const ha = a.get(fixture);
@@ -162,10 +227,10 @@ export function addWeighted(a: WeightedColors, b: WeightedColors): WeightedColor
       out.set(fixture, new Map(ha ?? hb));
       continue;
     }
-    const heads = new Map<number, { color: Color; weight: number }>();
+    const heads = new Map<number, WeightedColor>();
     for (const h of new Set([...ha.keys(), ...hb.keys()])) {
-      const x = ha.get(h) ?? (h === -1 ? undefined : ha.get(-1));
-      const y = hb.get(h) ?? (h === -1 ? undefined : hb.get(-1));
+      const x = weightedOnHead(ha, h);
+      const y = weightedOnHead(hb, h);
       const c = x && y ? { color: add(x.color, y.color), weight: x.weight + y.weight } : (x ?? y);
       if (c) heads.set(h, c);
     }
@@ -187,7 +252,12 @@ export function settle(w: WeightedColors): FrameColors {
       new Map(
         [...heads].map(([h, { color, weight }]) => {
           const k = 1 / Math.max(1, weight);
-          return [h, Object.fromEntries(Object.entries(color).map(([c, v]) => [c, Math.min(1, (v ?? 0) * k)])) as Color];
+          const settledColor = mapRgbwWhole(color, (mix) => {
+            const scaled: Color = Object.fromEntries(Object.entries(mix).map(([c, v]) => [c, Math.min(1, (v ?? 0) * k)]));
+            if (mix[AUTO_WHITE]) scaled[AUTO_WHITE] = mix[AUTO_WHITE];
+            return scaled;
+          });
+          return [h, settledColor];
         }),
       ),
     );
@@ -210,10 +280,10 @@ export function splitByShown(w: WeightedColors, of: FrameColors): { inside: Weig
     } else if (shown.has(-1)) {
       inside.set(fixture, heads);
     } else {
-      const own = new Map<number, { color: Color; weight: number }>();
+      const own = new Map<number, WeightedColor>();
       for (const h of shown.keys()) {
-        const c = heads.get(h) ?? heads.get(-1);
-        if (c) own.set(h, c);
+        const color = weightedOnHead(heads, h);
+        if (color) own.set(h, color);
       }
       if (own.size) inside.set(fixture, own);
       const rest = new Map([...heads].filter(([h]) => !shown.has(h)));

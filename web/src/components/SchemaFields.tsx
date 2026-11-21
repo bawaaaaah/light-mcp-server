@@ -49,11 +49,10 @@ export function ColorInput({ value, onChange, title }: { value: string; onChange
 export function PresetColorInput({ value, onChange, field }: { value: string; onChange: (v: string) => void; field: string }): ReactElement {
   const t = useT();
   const { presets } = useColourPresets();
-  const { suffix } = splitColor(value);
   return (
     <span className="colour-with-presets">
       <ColorInput value={value} onChange={onChange} />
-      {presets.length > 0 && <ColourPresetPicker title={t.colours.pickFor.replace("{field}", () => field)} onPick={(p) => onChange(p.color.includes("+w") ? p.color : p.color + suffix)} />}
+      {presets.length > 0 && <ColourPresetPicker title={t.colours.pickFor.replace("{field}", () => field)} onPick={(p) => onChange(p.color)} />}
     </span>
   );
 }
