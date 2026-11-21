@@ -13,6 +13,7 @@ import { GoboArtworkPreview, type GoboImages, type UploadGobo } from "./GoboArtw
 import { DefinitionMigrationPreview, hasMigrationReport, sameMigrationOptions, type MigrationOptions } from "./DefinitionMigrationPreview";
 import { DefinitionVenueCorrections } from "./DefinitionVenueCorrections";
 import { Modal } from "./Modal";
+import { DefinitionAudition } from "./DefinitionAudition";
 import { fixtureTypes } from "../qxf-editor-options";
 import "./DefinitionEditor.css";
 
@@ -46,7 +47,7 @@ type Change = ({ kind: "save"; args: { source: QxfEditSource; version: string; d
 
 type Review = { change: Change; plan: DefinitionPlan };
 const commandOf = (change: Change) => change.kind === "save" ? "library.edit" : "library.edit.restore";
-const sections = ["identity", "channels", "modes", "physical", "corrections", "history"] as const;
+const sections = ["identity", "channels", "modes", "physical", "corrections", "audition", "history"] as const;
 type Section = (typeof sections)[number];
 
 export function DefinitionEditor({ initialSource, onClose, onSaved }: {
@@ -314,6 +315,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
             {tab === "corrections" && (source.kind === "library" && opened
               ? !sourceUnverified && <DefinitionVenueCorrections key={opened.version} source={source} version={opened.version} dirty={dirty} onStaleSource={correctionSourceChanged} />
               : <><h3>{t.corrections}</h3><p>{t.correctionDraft}</p></>)}
+            {tab === "audition" && opened && <DefinitionAudition source={source} version={opened.version} draft={draft} initialMode={activeMode} />}
             {tab === "history" && (
               <>
                 <h3>{t.versionHistory}</h3>

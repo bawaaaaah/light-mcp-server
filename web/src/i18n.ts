@@ -1,7 +1,9 @@
 /** UI texts, FR + EN (docs/specs/ui-dashboards.md). */
+import { auditionFr, auditionEn } from "./definition-audition-text.js";
 import type { MidiType } from "./mappingActions.js";
 
 const fr = {
+  audition: auditionFr,
   notes: "Notes",
   noNotes: "Aucune note.",
   loading: "Chargement…",
@@ -96,6 +98,7 @@ const fr = {
     correctionNone: "Aucun appareil du lieu n’utilise un mode de ce fichier. Vérifiez son affectation dans le patch.",
     correctionRefresh: "Actualiser les appareils",
     correctionSaved: "Correction enregistrée dans le lieu.",
+    audition: auditionFr.title,
     history: "Versions",
     addChannel: "Ajouter un canal",
     channel: "Canal",
@@ -2601,6 +2604,7 @@ const fr = {
   },
 };
 const en: typeof fr = {
+  audition: auditionEn,
   notes: "Notes",
   noNotes: "No notes.",
   loading: "Loading…",
@@ -2695,6 +2699,7 @@ const en: typeof fr = {
     correctionNone: "No fixture in the venue uses a mode from this file. Check its assignment in the patch.",
     correctionRefresh: "Refresh fixtures",
     correctionSaved: "Correction saved to the venue.",
+    audition: auditionEn.title,
     history: "Versions",
     addChannel: "Add channel",
     channel: "Channel",
