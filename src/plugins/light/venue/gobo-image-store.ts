@@ -48,8 +48,8 @@ export class GoboImageStore {
     this.folder = path.resolve(dataRoot, "gobos");
   }
 
-  put(bytes: Uint8Array): GoboImageInfo {
-    return this.publish(decodeGoboImage(bytes));
+  put(bytes: Uint8Array, onCreated?: () => void): GoboImageInfo {
+    return this.publish(decodeGoboImage(bytes), onCreated);
   }
 
   putBase64(value: string): GoboImageInfo {
@@ -76,7 +76,7 @@ export class GoboImageStore {
     return true;
   }
 
-  private publish(image: GoboImage): GoboImageInfo {
+  private publish(image: GoboImage, onCreated?: () => void): GoboImageInfo {
     const { bytes, ...info } = image;
     const existing = this.get(info);
     if (existing) {
@@ -96,6 +96,7 @@ export class GoboImageStore {
       // Unlike rename, a hard link publishes complete bytes only if the name is still free.
       try {
         linkSync(temporary, target);
+        onCreated?.();
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
         const winner = this.get(info);

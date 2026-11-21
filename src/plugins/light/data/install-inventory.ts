@@ -2,6 +2,9 @@ import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { decodeDefinition } from "../venue/definition-files.js";
+import { managedGoboKey } from "../venue/gobo-reference.js";
+import { GoboImageStore } from "../venue/gobo-image-store.js";
+import { managedArtworkReferences } from "./archive-gobos.js";
 import { parseQxf } from "../venue/qxf-import.js";
 import type { z } from "zod";
 import { say } from "../../../core/lang.js";
@@ -28,6 +31,12 @@ export function installPath(root: string, name: string): string {
 }
 
 export function readInstallFile(root: string, name: string): Buffer {
+  const asset = managedGoboKey(name);
+  if (asset) {
+    const image = new GoboImageStore(root).get(asset);
+    if (!image) throw new Error(say(`Image de gobo absente : ${name}`, `Missing gobo artwork: ${name}`));
+    return image.bytes;
+  }
   const full = installPath(root, name);
   const stat = lstatSync(full);
   if (!stat.isFile()) throw new Error(say(`Fichier attendu : ${name}`, `Expected a file: ${name}`));
@@ -36,8 +45,10 @@ export function readInstallFile(root: string, name: string): Buffer {
 }
 
 /** Walk only installation folders; the live state, journal, config and generated exports are never file leaves. */
-export function inventoryInstallFiles(root: string): InstallItem[] {
+export function inventoryInstallFiles(root: string, artworkSelection?: ReadonlySet<string>): InstallItem[] {
   const items = new Map<string, InstallItem>();
+  const store = new GoboImageStore(root);
+  const available = new Map<string, boolean>();
   const read = (name: string) => readInstallFile(root, name);
   const itemFor = (key: string, kind: InstallItem["kind"]) => {
     let item = items.get(key);
@@ -115,15 +126,23 @@ export function inventoryInstallFiles(root: string): InstallItem[] {
         item.label = settings.name || item.label;
         item.dependencies = ["venues/" + settings.venue];
       }
-      item.digest = installDigest(item.paths, read);
+      const definitionBytes = item.kind === "definition" ? read(item.key) : undefined;
+      item.digest = installDigest(item.paths, definitionBytes ? () => definitionBytes : read);
       if (item.kind === "trash") {
         validateInstallTrash(item, read);
-      } else if (item.kind === "definition") {
+      } else if (definitionBytes) {
         try {
-          const model = parseQxf(decodeDefinition(read(item.key)).text);
+          const model = parseQxf(decodeDefinition(definitionBytes).text);
           item.manufacturer = model.manufacturer;
           item.label = model.model || item.label;
         } catch { /* Keep an unreadable local definition transferable under its original name. */ }
+        if (artworkSelection && !artworkSelection.has(item.key)) continue;
+        const refs = managedArtworkReferences([definitionBytes], true);
+        const gobos = Array.from(refs).filter((ref) => {
+          if (!available.has(ref)) available.set(ref, Boolean(store.get(managedGoboKey(ref)!)));
+          return available.get(ref);
+        }).sort();
+        if (gobos.length) item.gobos = gobos;
       } else if (item.kind === "show") {
         const prefix = item.key + "/";
         const deps = new Set(item.dependencies);

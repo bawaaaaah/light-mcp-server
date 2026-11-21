@@ -14,7 +14,8 @@ export type { Mapping } from "../plugins/light/midi/mapping.js";
 export type { PatchedFixture, Canvas } from "../plugins/light/venue/venue.js";
 import { encodeInstallUpload, INSTALL_UPLOAD_TYPE } from "../plugins/light/data/install-wire.js";
 import type { InstallItem, InstallKind } from "../plugins/light/data/install-archive.js";
-export type { InstallItem, InstallKind };
+import type { InstallPreview as InstallationPreview } from "../plugins/light/data/install-plan.js";
+export type { InstallItem, InstallKind, InstallationPreview };
 
 export interface InstallationImportOptions {
   selected?: string[];
@@ -25,15 +26,6 @@ export interface InstallationImportOptions {
   password?: string;
   dryRun?: boolean;
 }
-
-export interface InstallationPreview {
-  items: InstallItem[];
-  rows: { key: string; status: "new" | "identical" | "different" | "removed"; target: string; selected: boolean }[];
-  warnings: string[];
-  errors: string[];
-  encrypted: boolean;
-}
-
 
 export class LightError extends Error {
   constructor(

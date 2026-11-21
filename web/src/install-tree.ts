@@ -48,9 +48,11 @@ export function installTree(items: readonly InstallItem[], t: InstallTexts, stat
     const local = ["settings/output.json", "settings/midi.json", "settings/server.json"].includes(item.key);
     const definitionVenue = item.kind === "definition" && item.key.startsWith("venues/") ? item.key.split("/")[1] : undefined;
     const description = unavailable ?? (secretDisabled ? t.disabledSecrets : local ? t.local : venue ? fill(t.venue, { label: venue.label }) : definitionVenue ? fill(t.venue, { label: definitionVenue }) : undefined);
+    const badges = status ? [t.statuses[status]] : [];
+    if (item.gobos?.length && !removed) badges.push(fill(item.gobos.length === 1 ? t.artworkOne : t.artworkMany, { count: item.gobos.length }));
     return {
       key: removed ? removalKey(item.key) : item.key, label: installItemLabel(item, t), description,
-      disabled: unavailable !== undefined || secretDisabled || status === "identical", badges: status ? [t.statuses[status]] : undefined,
+      disabled: unavailable !== undefined || secretDisabled || status === "identical", badges: badges.length ? badges : undefined,
       dependencies: removed ? undefined : item.dependencies,
     };
   };

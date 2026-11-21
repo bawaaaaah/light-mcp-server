@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { z } from "zod";
 import { say } from "../../../core/lang.js";
+import { GOBO_REFERENCE_PREFIX, managedGoboKey } from "../venue/gobo-reference.js";
+import { checkGoboBytes, isArchiveGobo, managedArtworkReferences } from "./archive-gobos.js";
 import { TrashMetaSchema } from "../venue/library.js";
 import { MAX_ARCHIVE_BYTES } from "./archive.js";
 import { MAX_DEFINITION_BYTES } from "./archive-fixtures.js";
@@ -15,6 +17,8 @@ export const InstallKindSchema = z.enum(["show", "venue", "definition", "intenti
 export type InstallKind = z.infer<typeof InstallKindSchema>;
 const itemSchema = z.object({
   key: z.string(), kind: InstallKindSchema, label: z.string(), manufacturer: z.string().optional(), unavailable: z.string().optional(),
+  /** Canonical ZIP members belonging to this definition; several leaves can share one. */
+  gobos: z.array(z.string()).optional(),
   dependencies: z.array(z.string()), paths: z.array(z.string()), digest: z.string().regex(/^[0-9a-f]{64}$/),
 }).strict();
 export type InstallItem = z.infer<typeof itemSchema>;
@@ -68,6 +72,7 @@ function kindOfKey(key: string): InstallKind | undefined {
 }
 
 export function checkInstallSize(name: string, size: number): void {
+  if (isArchiveGobo(name, size)) return;
   const limit = name === "manifest.json" ? MAX_MANIFEST_BYTES : name.endsWith(".qxf") ? MAX_DEFINITION_BYTES : MAX_ARCHIVE_BYTES;
   if (size > limit) throw invalid(say(`fichier trop gros : ${name}`, `file too large: ${name}`));
 }
@@ -114,6 +119,25 @@ export function selectInstallItems(items: readonly InstallItem[], selected: read
   return result;
 }
 
+/** Attachments are shared ZIP members. Each definition's claims must exactly match the
+ * included artwork that its real QXF references, including when two definitions use one blob. */
+function verifyInstallArtwork(items: readonly InstallItem[], files: ReadonlyMap<string, Uint8Array>): Set<string> {
+  const names = new Set(Array.from(files.keys()).filter((name) => name.startsWith(GOBO_REFERENCE_PREFIX)));
+  const claimed = new Set<string>();
+  for (const item of items) {
+    if (item.gobos && item.kind !== "definition") throw invalid(item.key);
+    if (item.kind !== "definition" || (!names.size && !item.gobos?.length)) continue;
+    const refs = managedArtworkReferences([files.get(item.key)!], true);
+    const expected = Array.from(refs).filter((name) => names.has(name));
+    const listed = new Set(item.gobos);
+    if (listed.size !== (item.gobos?.length ?? 0) || listed.size !== expected.length || expected.some((ref) => !listed.has(ref))) throw invalid(item.key);
+    for (const name of listed) claimed.add(name);
+  }
+  if (claimed.size !== names.size) throw invalid("gobos");
+  for (const name of names) checkGoboBytes(name, files.get(name)!);
+  return names;
+}
+
 export async function packInstall(items: readonly InstallItem[], selected: readonly string[], read: (name: string) => Uint8Array, now = new Date(), password?: string): Promise<Uint8Array> {
   const chosen = selectInstallItems(items, selected).map((item) => ({ ...item }));
   const manifest = { format: "light-installation", version: 1, createdAt: now.toISOString(), items: chosen, encrypted: Boolean(password && chosen.some((item) => item.kind === "secret")) };
@@ -142,6 +166,18 @@ export async function packInstall(items: readonly InstallItem[], selected: reado
       if (total > MAX_ARCHIVE_BYTES) throw invalid(say("archive trop grosse", "archive too large"));
     }
   }
+  for (const item of chosen) for (const name of item.gobos ?? []) {
+    if (!managedGoboKey(name) || item.kind !== "definition") throw invalid(item.key);
+    if (Object.hasOwn(files, name)) continue;
+    if (seen.size >= MAX_PATHS) throw invalid(name);
+    const bytes = read(name);
+    checkInstallSize(name, bytes.byteLength);
+    total += bytes.byteLength;
+    if (total > MAX_ARCHIVE_BYTES) throw invalid(say("archive trop grosse", "archive too large"));
+    seen.add(name);
+    files[name] = bytes;
+  }
+  verifyInstallArtwork(chosen, new Map(Object.entries(files)));
   files["manifest.json"] = strToU8(JSON.stringify(manifest));
   return zipSync(files, { level: 6, mtime: new Date(2026, 0, 1) });
 }
@@ -153,7 +189,7 @@ export async function readInstall(bytes: Uint8Array, password?: string, selected
   let total = 0;
   const entries = unzipSync(bytes, { filter(entry) {
     const name = entry.name;
-    if (name !== "manifest.json" && !installOwner(name)) throw invalid(name);
+    if (name !== "manifest.json" && !isArchiveGobo(name, entry.originalSize) && !installOwner(name)) throw invalid(name);
     const normalized = foldedInstallPath(name);
     if (seen.has(normalized) || seen.size > MAX_PATHS) throw invalid(name);
     seen.add(normalized);
@@ -194,6 +230,7 @@ export async function readInstall(bytes: Uint8Array, password?: string, selected
     else if (!encrypted && installDigest(item.paths, (name) => files.get(name)!) !== item.digest) throw invalid(item.key);
     if (item.kind === "trash") validateInstallTrash(item, (name) => files.get(name)!);
   }
+  for (const name of verifyInstallArtwork(manifest.items, files)) claimed.add(name);
   if (claimed.size !== files.size) throw invalid(say("fichiers non déclarés", "undeclared files"));
   return { manifest, files };
 }

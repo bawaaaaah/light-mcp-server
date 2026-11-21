@@ -1,7 +1,10 @@
+import path from "node:path";
+import { withDefinitionLocks } from "../venue/definition-lock.js";
 import { z } from "zod";
 import { say } from "../../../core/lang.js";
+import { GoboImageStore } from "../venue/gobo-image-store.js";
 import { MAX_ARCHIVE_BYTES } from "../data/archive.js";
-import { packInstall, readInstall } from "../data/install-archive.js";
+import { installOwner, packInstall, readInstall } from "../data/install-archive.js";
 import { inventoryInstallFiles, readInstallFile } from "../data/install-inventory.js";
 import type { InstallMachine } from "../data/install-machine.js";
 import { InstallOptionsSchema, planInstall, type InstallOptions } from "../data/install-plan.js";
@@ -20,10 +23,11 @@ const archiveField = z.string().min(1).max(Math.ceil((MAX_ARCHIVE_BYTES + 16 * 1
 const importSchema = InstallOptionsSchema.extend({ archive: archiveField });
 
 export function registerInstallCommands(reg: CommandRegistry, service: InstallationServices): void {
-  const inspect = () => {
+  const artwork = new GoboImageStore(service.dataRoot);
+  const inspect = (artworkSelection?: ReadonlySet<string>) => {
     const machine = service.machine();
     const snapshot = machine?.snapshot();
-    const items = inventoryInstallFiles(service.dataRoot).concat(snapshot?.items ?? []);
+    const items = inventoryInstallFiles(service.dataRoot, artworkSelection).concat(snapshot?.items ?? []);
     return { machine, snapshot, items };
   };
   let applying = false;
@@ -31,15 +35,22 @@ export function registerInstallCommands(reg: CommandRegistry, service: Installat
     if (applying) throw new Error(say("Une restauration est déjà en cours", "An installation restore is in progress"));
     if (apply) applying = true;
     try {
-      const content = await readInstall(bytes, options.importSecrets ? options.password : undefined, options.selected && new Set(options.selected));
-      if (apply) service.flush();
+      const requested = options.selected && new Set(options.selected);
+      const content = await readInstall(bytes, options.importSecrets ? options.password : undefined, requested);
+      // A definition-only comparison needs no buffered live show data. Defer its flush until
+      // an actual change requires a pre-import backup.
+      const definitionsOnly = requested !== undefined && [...requested].every((key) => installOwner(key)?.kind === "definition");
+      if (apply && !definitionsOnly) service.flush();
       const { items, machine, snapshot } = inspect();
       const preview = planInstall(content, items, options, service.current());
-      const changes = prepareInstallChanges(content, items, preview, machine);
+      const changes = prepareInstallChanges(content, items, preview, machine, artwork, requested);
       if (!apply) return preview;
       if (preview.errors.length) throw new Error(preview.errors.join("\n"));
       const affected = preview.rows.filter((row) => row.selected).map((row) => row.target);
-      const backup = await applyInstallChanges(service.dataRoot, items, snapshot, changes, () => service.reload(affected));
+      if (!affected.length && !changes.gobos?.size) return preview;
+      if (definitionsOnly) service.flush();
+      const before = definitionsOnly ? inspect() : { items, snapshot };
+      const backup = await applyInstallChanges(service.dataRoot, before.items, before.snapshot, changes, () => service.reload(affected));
       return { ...preview, backup };
     } finally { if (apply) applying = false; }
   };
@@ -50,12 +61,12 @@ export function registerInstallCommands(reg: CommandRegistry, service: Installat
   reg.register({
     name: "install.export", title: "Exporter l’installation", titleEn: "Export installation", description: "Exports exactly the selected installation items as a base64 ZIP. A password encrypts selected secrets.", right: "auth:admin", origins: ANSWERING_ORIGINS, readOnly: true, profiles: ["setup"],
     schema: z.object({ selected: z.array(z.string()), password: z.string().max(1024).optional() }),
-    run: async ({ selected, password }, ctx) => {
+    run: ({ selected, password }, ctx) => withDefinitionLocks([path.join(service.dataRoot, "fixtures")], false, async () => {
       service.flush();
-      const { items, snapshot } = inspect();
+      const { items, snapshot } = inspect(new Set(selected));
       const bytes = await packInstall(items, selected, (name) => snapshot?.files.get(name) ?? readInstallFile(service.dataRoot, name), new Date(), password);
       return ctx.binary ? bytes : { archive: Buffer.from(bytes).toString("base64") };
-    },
+    }),
   });
   reg.register({
     name: "install.preview", title: "Aperçu de l’import", titleEn: "Preview installation import", description: "Compares the selected archive items with this installation, including dependencies, conflicts and removals.", right: "auth:admin", origins: ANSWERING_ORIGINS, readOnly: true, profiles: ["setup"],

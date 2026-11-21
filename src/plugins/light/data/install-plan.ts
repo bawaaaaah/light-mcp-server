@@ -1,3 +1,4 @@
+import type { GoboRestoreSummary } from "./archive-gobos.js";
 import { canRemoveInstallItem, defaultInstallItem } from "./install-wire.js";
 export { defaultInstallItem } from "./install-wire.js";
 import { z } from "zod";
@@ -14,7 +15,7 @@ export const InstallOptionsSchema = z.object({
 });
 export type InstallOptions = z.infer<typeof InstallOptionsSchema>;
 export interface InstallRow { key: string; target: string; status: "new" | "identical" | "different" | "removed"; selected: boolean }
-export interface InstallPreview { items: InstallItem[]; rows: InstallRow[]; warnings: string[]; errors: string[]; encrypted: boolean }
+export interface InstallPreview { items: InstallItem[]; rows: InstallRow[]; warnings: string[]; errors: string[]; encrypted: boolean; gobos?: GoboRestoreSummary }
 
 function copyKey(key: string, reserved: Set<string>): string {
   const [group, id] = key.split("/");
@@ -39,7 +40,9 @@ export function planInstall(content: InstallContent, current: readonly InstallIt
   for (const key of selected ?? []) if (!reserved.has(key)) errors.push(say(`Élément inconnu : ${key}`, `Unknown item: ${key}`));
   for (const item of content.manifest.items) {
     const previous = existing.get(item.key);
-    const status = !previous ? "new" : item.digest === previous.digest ? "identical" : "different";
+    const previousGobos = new Set(previous?.gobos);
+    const same = previous && item.digest === previous.digest && !item.gobos?.some((ref) => !previousGobos.has(ref));
+    const status = !previous ? "new" : same ? "identical" : "different";
     const checked = (selected?.has(item.key) ?? (item.kind === "secret" ? options.importSecrets : defaultInstallItem(item))) && (item.kind !== "secret" || options.importSecrets);
     const copy = checked && copies.has(item.key);
     if (copy && !(options.mode === "merge" && status === "different" && (item.kind === "show" || item.kind === "venue"))) errors.push(say(`Copie impossible : ${item.key}`, `Cannot import as a copy: ${item.key}`));

@@ -222,7 +222,7 @@ export function registerLibraryCommands(reg: CommandRegistry, s: LibraryServices
   const venue = s.runtime.venue;
   const now = () => s.now?.() ?? Date.now();
   const artwork = new GoboImageStore(s.dataRoot);
-  registerGoboCommands(reg, artwork);
+  registerGoboCommands(reg, artwork, path.join(s.dataRoot, "fixtures"));
   registerLibraryEditCommands(reg, s, (id) => fileById(venue, id), artwork);
   const IdSchema = z.string().min(1).describe("a definition: venue/<file> (this venue's own folder) or shared/<file> (data/fixtures), as library.list gives it");
 

@@ -21,11 +21,13 @@ export function capabilityResourceSignature(bytes: Uint8Array): string {
   return JSON.stringify(Array.from(usages(bytes), (u) => JSON.stringify([u.channel, u.occurrence, u.index, u.kind, u.value])).sort());
 }
 
-function references(defs: Iterable<Uint8Array>, skipInvalid = false): Set<string> {
+export function managedArtworkReferences(defs: Iterable<Uint8Array>, skipInvalid = false): Set<string> {
   const result = new Set<string>();
   for (const bytes of defs) {
     try {
-      for (const use of usages(bytes)) if ((use.kind === "reference" || use.kind === "artwork") && managedGoboKey(use.value)) result.add(use.value);
+      const found = new Set<string>();
+      for (const use of usages(bytes)) if ((use.kind === "reference" || use.kind === "artwork") && managedGoboKey(use.value)) found.add(use.value);
+      for (const name of found) result.add(name);
     } catch (error) {
       // An unreadable archived QXF is reported in the fixture plan and cannot justify adding a blob.
       if (!skipInvalid) throw error;
@@ -36,7 +38,7 @@ function references(defs: Iterable<Uint8Array>, skipInvalid = false): Set<string
 
 export function packGobos(defs: Iterable<Uint8Array>, store: GoboImageStore, budget: number): Blobs {
   const blobs: Blobs = {};
-  for (const reference of Array.from(references(defs)).sort()) {
+  for (const reference of Array.from(managedArtworkReferences(defs)).sort()) {
     const key = managedGoboKey(reference)!;
     const image = store.get(key);
     if (!image) continue;
@@ -54,6 +56,13 @@ export function isArchiveGobo(name: string, size: number): boolean {
   return true;
 }
 
+export function checkGoboBytes(name: string, bytes: Uint8Array): void {
+  const key = managedGoboKey(name);
+  if (!key) throw invalid();
+  const image = decodeGoboImage(bytes);
+  if (image.id !== key.id || image.format !== key.format || !image.bytes.equals(bytes)) throw invalid();
+}
+
 export function checkArchiveGobos(manifest: unknown, blobs: Blobs, defs: Iterable<Uint8Array>): void {
   const names = Object.keys(blobs);
   if (manifest === undefined && !names.length) return; // older archives
@@ -61,13 +70,10 @@ export function checkArchiveGobos(manifest: unknown, blobs: Blobs, defs: Iterabl
       manifest.some((item: unknown) => typeof item !== "string" || !managedGoboKey(item) || !Object.hasOwn(blobs, item)) ||
       new Set(manifest).size !== names.length) throw invalid();
   if (!names.length) return;
-  const referenced = references(defs, true);
+  const referenced = managedArtworkReferences(defs, true);
   for (const name of names) {
-    const key = managedGoboKey(name);
-    if (!key || !referenced.has(name)) throw invalid();
-    const bytes = blobs[name];
-    const image = decodeGoboImage(bytes);
-    if (image.id !== key.id || image.format !== key.format || !image.bytes.equals(bytes)) throw invalid();
+    if (!referenced.has(name)) throw invalid();
+    checkGoboBytes(name, blobs[name]);
   }
 }
 
@@ -81,7 +87,7 @@ export interface GoboRestoreSummary {
 export function planRestoreGobos(plan: FixturePlan, policy: FixturePolicy, blobs: Blobs, store: GoboImageStore): GoboRestoreSummary | undefined {
   if (policy === "none") return undefined;
   const selected = plan.entries.filter((entry) => entry.status !== "differs" || policy === "replace").map((entry) => entry.bytes);
-  const needed = references(selected);
+  const needed = managedArtworkReferences(selected);
   if (!needed.size) return undefined;
   const summary: GoboRestoreSummary = { import: [], unchanged: [], missing: [] };
   for (const name of Array.from(needed).sort()) {
