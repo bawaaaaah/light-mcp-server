@@ -22,7 +22,10 @@
  * reticle on its aiming point; in « Viser », a click in it aims at that point (the exact point with Alt / Option).
  */
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type ReactElement } from "react";
-import { cmd } from "../api";
+import { can, cmd } from "../api";
+import { useMe } from "../app-context";
+import type { LiveBeam } from "../../../src/plugins/light/venue/venue";
+import { GoboSpot } from "./GoboSpot";
 import { useT } from "../i18n-context";
 import { stream } from "../ws";
 import { useDomainEvents } from "../hooks/useTopic";
@@ -194,9 +197,12 @@ export function StagePlan({
   comparisonZones?: readonly PlanZone[];
 }): ReactElement {
   const t = useT();
+  const [projectGobos, setProjectGobos] = useStored("stageProjectGobos", false);
+  const role = useMe();
+  const canProject = !shownColors && role && can(role, "dashboards:view");
   const [liveColors, setColors] = useState<Record<string, string[]>>({});
   const [liveStrobe, setStrobe] = useState<Record<string, number | null>>({});
-  const [liveBeams, setBeams] = useState<Record<string, Vec & { angle?: number; to: Vec }>>({});
+  const [liveBeams, setBeams] = useState<Record<string, LiveBeam>>({});
   // a preview shows its own colours, without the live output's strobe and beams
   const colors = shownColors ?? liveColors;
   const strobe = shownColors ? {} : liveStrobe;
@@ -306,7 +312,7 @@ export function StagePlan({
   useEffect(
     () =>
       stream.subscribe("light:preview", (d) => {
-        const update = d as { fixtures: Record<string, string[]>; strobe?: Record<string, number | null>; beams?: Record<string, Vec & { angle?: number; to: Vec }> };
+        const update = d as { fixtures: Record<string, string[]>; strobe?: Record<string, number | null>; beams?: Record<string, LiveBeam> };
         setColors(update.fixtures);
         setStrobe(update.strobe ?? {});
         setBeams(update.beams ?? {});
@@ -564,23 +570,25 @@ export function StagePlan({
   };
 
   /** The beam's cone on the view: from the fixture to where it lands (worked out by the server), opening with the distance. */
-  const cone = (f: PlanFixture, color: string) => {
+  const cone = (f: PlanFixture, color: string, halo: ReactElement) => {
     const d = beams[f.id];
-    if (!d || !f.position || (dragged && drag!.ids.includes(f.id))) return null;
+    if (!d || !f.position || (dragged && drag!.ids.includes(f.id))) return halo;
     const end = d.to;
     const project = (v: Vec) => [sx(v.x), sy(front ? v.z : v.y)] as const;
     const [ox, oy] = project(f.position);
     const [ex, ey] = project(end);
     const len = Math.hypot(ex - ox, ey - oy);
-    if (len < 6) return null; // straight at the viewer: the halo says it
+    const asset = canProject && projectGobos && !collapsed && !in3d && d.goboOnFloor ? d.gobo : undefined;
+    if (len < 6 && !asset) return halo; // straight at the viewer: the halo says it
     // the opening from the definition's lens, kept readable: a 2° pin spot still shows as a line
     const halfAngle = (Math.min(Math.max(d.angle ?? DEFAULT_BEAM_ANGLE, 4), 120) * Math.PI) / 360;
     const half = Math.hypot(end.x - f.position.x, end.y - f.position.y, end.z - f.position.z) * Math.tan(halfAngle) * scale;
-    const [nx, ny] = [-(ey - oy) / len, (ex - ox) / len];
+    const [nx, ny] = len >= 6 ? [-(ey - oy) / len, (ex - ox) / len] : [0, 0];
+    const spot = len >= 6 && !front && d.z < -0.05 && <circle cx={ex} cy={ey} r={half} opacity={0.3} />;
     return (
       <g key={`beam-${f.id}`} className="light-cone" data-beam={f.id} fill={color}>
-        <polygon points={`${ox},${oy} ${ex + nx * half},${ey + ny * half} ${ex - nx * half},${ey - ny * half}`} opacity={0.18} />
-        {!front && d.z < -0.05 && <circle cx={ex} cy={ey} r={half} opacity={0.3} />}
+        {len >= 6 ? <polygon points={`${ox},${oy} ${ex + nx * half},${ey + ny * half} ${ex - nx * half},${ey - ny * half}`} opacity={0.18} /> : halo}
+        {asset ? <GoboSpot asset={asset} x={ex} y={ey} radius={half} front={front} fallback={spot} /> : spot}
       </g>
     );
   };
@@ -770,6 +778,10 @@ export function StagePlan({
 
   const viewSwitch = (
     <span className="row view-switch">
+      {canProject && !in3d && !collapsed && (
+        <button className={projectGobos && beamsShown ? "ghost on" : "ghost"} aria-pressed={projectGobos && beamsShown} disabled={!beamsShown}
+          title={t.stageGobosHelp} onClick={() => setProjectGobos(!projectGobos)}>{t.stageGobos}</button>
+      )}
       <button className={view === "top" ? "ghost on" : "ghost"} aria-pressed={view === "top"} onClick={() => setView("top")}>
         {t.viewTop}
       </button>
@@ -1150,11 +1162,10 @@ export function StagePlan({
           const p = placeOf(f.id);
           const lit = (colors[f.id] ?? []).filter((c) => c !== "#000000");
           if (!lit.length) return null;
-          const lightCone = cone(f, lit[Math.floor(lit.length / 2)]!);
-          if (lightCone) return lightCone;
+          const color = lit[Math.floor(lit.length / 2)]!;
           const w = Math.min(1.2, Math.max(0.3, (colors[f.id]?.length ?? 1) * 0.2)) * scale;
           const h = Math.max(8, Math.min(28, 0.2 * scale));
-          return <ellipse key={`halo-${f.id}`} cx={sx(p.x)} cy={sy(p.y)} rx={w * 0.75} ry={h * 1.5} fill={lit[Math.floor(lit.length / 2)]} opacity={0.22} />;
+          return cone(f, color, <ellipse key={`halo-${f.id}`} cx={sx(p.x)} cy={sy(p.y)} rx={w * 0.75} ry={h * 1.5} fill={color} opacity={0.22} />);
         })}
         {fixtures.map((f) => {
           const p = placeOf(f.id);

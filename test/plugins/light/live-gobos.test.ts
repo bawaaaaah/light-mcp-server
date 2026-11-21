@@ -51,6 +51,18 @@ describe("live gobo projection", () => {
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+  it("marks an illustrated beam only when its endpoint is a real floor intersection", () => {
+    const bytes = new Uint8Array(512);
+    const beam = () => plugin.venue.beams([bytes, bytes]).spot!;
+    expect(beam()).to.include({ goboOnFloor: true });
+    plugin.venue.fixtures.put({ ...patch, orientation: { yaw: 0, pitch: 0 } });
+    expect(beam().gobo).to.deep.equal(dots);
+    expect(beam()).not.to.have.property("goboOnFloor");
+    plugin.venue.fixtures.put(patch);
+    bytes[patch.address - 1 + 4] = 1;
+    expect(beam()).not.to.have.property("goboOnFloor");
+  });
+
   it("encodes changes of illustrated wheel slot from the output frame alongside its colour", () => {
     const buffers = [new Uint8Array(512).fill(255), new Uint8Array(512)];
     const base = patch.address - 1;

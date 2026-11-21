@@ -162,6 +162,8 @@ export interface LiveBeam extends Point3 {
   to: Point3;
   angle?: number;
   gobo?: GoboImageKey;
+  /** The endpoint of this illustrated beam is on the stage floor or a riser. */
+  goboOnFloor?: true;
 }
 
 export interface ResolvedFixture {
@@ -1039,9 +1041,9 @@ export class Venue {
       const d = r.pan || r.tilt ? this.pointingOf(r, buf) : patch.orientation ? beamDirection(patch.orientation) : undefined;
       if (!d) continue;
       // where the light lands: the floor of the zone under it, 2 m out otherwise
-      const { floor: _, ...to } = landing(patch.position, d, zones);
+      const { floor, ...to } = landing(patch.position, d, zones);
       const gobo = r.goboWheels && projectedGobo(r.goboWheels, buf, patch.address - 1);
-      out[patch.id] = { ...round(d), to: round(to), ...(gobo && { gobo }), ...(r.beamAngle ? { angle: this.openingOf(r, buf) } : {}) };
+      out[patch.id] = { ...round(d), to: round(to), ...(gobo && { gobo, ...(floor && { goboOnFloor: true }) }), ...(r.beamAngle ? { angle: this.openingOf(r, buf) } : {}) };
     }
     return out;
   }
