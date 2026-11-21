@@ -8,7 +8,7 @@ import { displayHex } from "../engine/display.js";
 import { CommandError, type CommandContext } from "./registry.js";
 import { flashProfile, MAX_FLASHES_PER_SECOND } from "../show/flashes.js";
 import type { Canvas } from "../venue/venue.js";
-import { LookSchema, PaletteSchema, type Look } from "../show/model.js";
+import { checkRawSteps, LookSchema, PaletteSchema, type Look } from "../show/model.js";
 import { subLookExclusiveWriteIssue, subLookIssueMessage, subLookWriteIssue } from "../show/sub-looks.js";
 import { swatchOf } from "../show/swatch.js";
 import { folderOf, isReservedFolder, withFolder } from "../show/folders.js";
@@ -96,8 +96,7 @@ export function registerLookCommands(common: ShowCommandScope): LookCommands {
     }
     if (look.channels) {
       checkChannels(look.channels.targets);
-      const bad = look.channels.steps.findIndex((row) => row.length !== look.channels!.targets.length);
-      if (bad >= 0) throw new Error(say(`canaux bruts : le pas ${bad + 1} a ${look.channels.steps[bad]!.length} valeur(s) pour ${look.channels.targets.length} canal(aux)`, `raw channels: step ${bad + 1} has ${look.channels.steps[bad]!.length} value(s) for ${look.channels.targets.length} channel(s)`));
+      checkRawSteps(look.channels);
     }
     const stored = show.looks.get(look.id);
     if (look.subLooks?.length || stored?.subLooks?.length || !stored) {

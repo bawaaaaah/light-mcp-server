@@ -1,3 +1,4 @@
+import { recoverDefinitionMigrationOnStartup } from "./plugins/light/data/definition-migration-journal.js";
 import { InstallationMachine } from "./plugins/light/data/install-machine.js";
 /**
  * Bootstrap (same shape as wing-mcp-server): machine config → EventBus → plugins → HTTP gateway
@@ -52,6 +53,7 @@ export async function bootstrap(opts: BootstrapOptions = {}): Promise<Running> {
   })();
   try {
     if (activeListenerUrl(root)) throw new Error("Un serveur utilise déjà ces données.");
+    recoverDefinitionMigrationOnStartup(root);
     return await startRuntime(opts, root, marker, cleanup, stop);
   } catch (error) {
     try { await stop(); } catch (closingError) { throw new AggregateError([error, closingError], "Échec du démarrage et de l’arrêt du serveur"); }

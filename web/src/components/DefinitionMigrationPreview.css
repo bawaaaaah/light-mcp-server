@@ -1,0 +1,89 @@
+.qxf-migration {
+  display: grid;
+  gap: 0.75rem;
+}
+.qxf-migration + .qxf-save-blockers {
+  margin-block-start: 0.75rem;
+}
+.qxf-migration :is(h4, h5) {
+  margin: 0;
+  color: var(--text);
+  font-size: 0.95rem;
+}
+.qxf-migration fieldset.qxf-migration-options {
+  display: grid;
+  gap: 0.55rem;
+  margin: 0;
+}
+.qxf-migration-options .field {
+  max-width: 27rem;
+}
+.qxf-migration-fixtures {
+  display: grid;
+  gap: 0.55rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.qxf-migration-fixtures > li {
+  min-width: 0;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+}
+.qxf-migration-fixtures > li > strong {
+  display: block;
+  margin-bottom: 0.15rem;
+}
+.qxf-migration-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.2rem;
+  margin: 0.55rem 0 0;
+}
+.qxf-migration-metrics dt {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.qxf-migration-metrics dd {
+  margin: 0.15rem 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.qxf-migration-impacts {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+}
+.qxf-migration :is(ul:not(.qxf-migration-fixtures), p) {
+  margin: 0;
+}
+.qxf-migration ul:not(.qxf-migration-fixtures) {
+  padding-inline-start: 1.2rem;
+}
+.qxf-migration-detail > summary {
+  font-weight: 550;
+  color: var(--text);
+}
+.qxf-migration-detail > ul + ul {
+  margin-top: 0.35rem;
+}
+.qxf-migration-position {
+  white-space: nowrap;
+}
+.qxf-migration-confirm {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 0.55rem;
+  padding: 0.35rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+}
+.qxf-migration-confirm input {
+  flex: none;
+  margin: 0;
+}

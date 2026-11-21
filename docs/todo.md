@@ -403,7 +403,7 @@ Ajouts à « Vérifier le show » et à `venue.patch.check` :
 - **Enregistrer** : `.qxf` re-validé par `parseQxf`, rien de ce que l'éditeur ne connaît n'est perdu à l'aller-retour ; refus d'une définition invalide avec le message ; versions et annulation comme les autres objets ; export `.qxf` pour QLC+ (voir T20, « Exporter une définition au format `.qxf` »).
 - **Effet sur le patch** : les appareils qui utilisent la définition suivent ; un mode utilisé qui disparaît ou change de canaux passe par le plan de changement de mode de T6 (report par nom de canal, pertes nommées).
 - **Fait quand** : on peut créer un projecteur de zéro (par exemple une lyre 16 bits avec roue et gobos), le patcher, l'essayer canal par canal et l'exporter vers QLC+ sans perte, entièrement depuis l'interface (clavier compris, utilisable sur tablette).
-- **Premier lot** : création, copie privée, import, édition du QXF, aperçu de l’enregistrement et restauration des versions. Les modifications structurelles d’un mode utilisé restent visibles dans l’aperçu et bloquent l’écriture. **Suite** : report transactionnel T6 dans le patch et les shows, corrections du lieu dans l’éditeur, essai DMX, images T19.
+- **Lots disponibles** : création, copie privée, import, édition du QXF, aperçu et restauration des versions. Les reports DMX réversibles d’un modèle utilisé suivent le plan de T6 et sont appliqués ensemble au patch et aux shows liés. **Suite** : annulation des changements qui perdent des références, corrections du lieu dans l’éditeur et essai DMX.
 
 ## 🟠 Mouvements des lyres (demandes du 2026-11-08)
 

@@ -31,6 +31,12 @@ export const LookChannelsSchema = z.object({
 });
 export type LookChannels = z.infer<typeof LookChannelsSchema>;
 
+/** Each step carries exactly one value per target, both on look.put and before migrating stored offsets. */
+export function checkRawSteps(channels: LookChannels): void {
+  const bad = channels.steps.findIndex((row) => row.length !== channels.targets.length);
+  if (bad >= 0) throw new Error(say(`canaux bruts : le pas ${bad + 1} a ${channels.steps[bad]!.length} valeur(s) pour ${channels.targets.length} canal(aux)`, `raw channels: step ${bad + 1} has ${channels.steps[bad]!.length} value(s) for ${channels.targets.length} channel(s)`));
+}
+
 const SubLookFadeSchema = z.discriminatedUnion("mode", [
   z.strictObject({ mode: z.literal("parent") }),
   z.strictObject({ mode: z.literal("fixed"), seconds: FadeSecondsSchema }),

@@ -225,7 +225,7 @@ export class Venue {
   private definitionStamp = "";
   private definitionErrors: string[] = [];
   /** The names the library gave each Latin-1 definition when it read every file as UTF-8 (accents lost as U+FFFD). */
-  private readonly legacyNames = new Map<FixtureDefinition, { manufacturer: string; model: string }>();
+  private legacyNames = new Map<FixtureDefinition, { manufacturer: string; model: string }>();
 
   constructor(
     readonly store: FolderStore,
@@ -299,6 +299,13 @@ export class Venue {
    * library listing, without a restart. Cheap when nothing changed (one stat per file).
    */
   refreshDefinitions(force = false): void {
+    this.prepareDefinitionRefresh(force)?.();
+  }
+
+  /** Read all candidate definitions without changing the effective library. A transaction can
+   * require its edited file to parse and adopt the prepared library only after its disk commit. */
+  prepareDefinitionRefresh(force: boolean, required?: string): (() => void) | undefined {
+    this.store.assertAvailable();
     const files = this.definitionDirs.flatMap(listQxfFiles);
     const stamp = files
       .map((f) => {
@@ -307,32 +314,44 @@ export class Venue {
       })
       .join("\n");
     if (!force && stamp === this.definitionStamp) return;
-    this.definitionStamp = stamp;
-    this.definitions.length = 0;
-    this.definitionSources = [];
-    this.definitionPaths = [];
-    this.legacyNames.clear();
+    const defs: FixtureDefinition[] = [];
+    const sources: string[] = [];
+    const paths: string[] = [];
+    const legacyNames = new Map<FixtureDefinition, { manufacturer: string; model: string }>();
+    const errors: string[] = [];
     const names = new Map<string, number>();
     for (const f of files) names.set(path.basename(f), (names.get(path.basename(f)) ?? 0) + 1);
-    this.store.loadErrors.splice(0, this.store.loadErrors.length, ...this.store.loadErrors.filter((e) => !this.definitionErrors.includes(e)));
-    this.definitionErrors = [];
     for (const f of files) {
       try {
         const read = readDefinitionText(f);
         const def = parseQxf(read.text); // a Latin-1 file keeps its accents
-        this.definitions.push(def);
+        defs.push(def);
         // its names as the library read them before (UTF-8, accents lost as U+FFFD): fixtures patched then still find it
         const legacy = legacyNamesOf(def, read.encoding);
-        if (legacy) this.legacyNames.set(def, legacy);
+        if (legacy) legacyNames.set(def, legacy);
         // two library folders may hold the same file name: then the message says the folder
-        this.definitionSources.push(names.get(path.basename(f))! > 1 ? `${path.basename(path.dirname(f))}/${path.basename(f)}` : path.basename(f));
-        this.definitionPaths.push(f);
+        sources.push(names.get(path.basename(f))! > 1 ? `${path.basename(path.dirname(f))}/${path.basename(f)}` : path.basename(f));
+        paths.push(f);
       } catch (err) {
-        this.definitionErrors.push(`définition ${path.basename(f)} : ${(err as Error).message}`);
+        if (required && path.resolve(required) === path.resolve(f)) throw err;
+        errors.push(`définition ${path.basename(f)} : ${(err as Error).message}`);
       }
     }
-    this.store.loadErrors.push(...this.definitionErrors);
-    this.resolved.clear();
+    if (required && !paths.some(file => path.resolve(file) === path.resolve(required))) throw new Error("Definition missing: " + required);
+    const retainedErrors = this.store.loadErrors.filter(error => !this.definitionErrors.includes(error));
+    return () => {
+      this.definitionStamp = stamp;
+      this.definitions.length = 0;
+      for (const def of defs) this.definitions.push(def);
+      this.definitionSources = sources;
+      this.definitionPaths = paths;
+      this.legacyNames = legacyNames;
+      this.store.loadErrors.length = 0;
+      for (const error of retainedErrors) this.store.loadErrors.push(error);
+      for (const error of errors) this.store.loadErrors.push(error);
+      this.definitionErrors = errors;
+      this.resolved.clear();
+    };
   }
 
   /** The library folders, in reading order: the venue's own first, then the shared one (decision Q1 of T20b). */

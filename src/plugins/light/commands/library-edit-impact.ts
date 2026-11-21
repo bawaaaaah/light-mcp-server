@@ -5,9 +5,11 @@ import { stableStringify } from "../data/store.js";
 import type { ShowRuntime } from "../show/runtime.js";
 import { answersTo, legacyNamesOf, type DefinitionEncoding } from "../venue/definition-files.js";
 import { headsOf } from "../venue/heads.js";
-import { remapByName, planReferences, type Carried, type ModeLayout } from "../venue/mode-change.js";
-import { patchOverlaps, patchBeyondUniverse, overlapMessage, beyondMessage } from "../venue/patch-check.js";
+import { remapByName, type Remap, type ModeLayout, type ChannelFate } from "../venue/mode-change.js";
+import { patchOverlaps, patchBeyondUniverse, overlapMessage, beyondMessage, type PatchOverlap, type PatchBeyond } from "../venue/patch-check.js";
 import { findMode, type FixtureDefinition, type FixtureMode } from "../venue/qxf-import.js";
+import type { PatchedFixture } from "../venue/venue.js";
+import type { Replacement } from "./library-edit-migration.js";
 import type { HeadOverrides } from "../venue/overrides.js";
 
 function layout(def: FixtureDefinition | undefined, mode: FixtureMode | undefined, overrides?: HeadOverrides): ModeLayout {
@@ -26,48 +28,137 @@ function engineValues(def: FixtureDefinition | undefined, mode: FixtureMode | un
   });
 }
 
-interface EditImpact {
-  usedBy: { id: string; name: string }[];
-  references: { fixture: string; carried: Carried[] }[];
-  blockers: string[];
+interface ModeImpact {
+  id: string;
+  name: string;
+  from: string;
+  to?: string;
+  channels: { before: number; after?: number };
+  address: { universe: number; from: number; lastBefore: number; lastAfter?: number };
+  offsets: ChannelFate[];
 }
 
-export function fixtureEditImpact(show: ShowRuntime, target: string, definition: FixtureDefinition, encoding: DefinitionEncoding): EditImpact {
+export interface FixtureEditImpact {
+  usedBy: { id: string; name: string }[];
+  fixtures: ModeImpact[];
+  writes: Replacement<PatchedFixture>[];
+  remaps: Map<string, Remap>;
+  inverse: Map<string, Remap>;
+  blockers: string[];
+  irreversiblePatches: { fixture: string; from: string; to: string; reason: "retained" | "spelling" | "convergence" }[];
+  aliasModes: { id: string; manufacturer: string; model: string; mode: string; target: string }[];
+  mappingRequired: string[];
+  modes: string[];
+  overlaps: (PatchOverlap & { message: string })[];
+  beyond: (PatchBeyond & { message: string })[];
+}
+
+export function fixtureEditImpact(
+  show: ShowRuntime, target: string, old: FixtureDefinition | undefined, definition: FixtureDefinition, encoding: DefinitionEncoding,
+  modeMap: Readonly<Record<string, string>>,
+): FixtureEditImpact {
   const venue = show.venue;
-  const usedBy: EditImpact["usedBy"] = [];
-  const references: EditImpact["references"] = [];
+  const usedBy: { id: string; name: string }[] = [];
+  const fixtures: ModeImpact[] = [];
   const blockers: string[] = [];
-  const counts = new Map<string, number>();
+  const writes: Replacement<PatchedFixture>[] = [];
+  const remaps = new Map<string, Remap>();
+  const inverse = new Map<string, Remap>();
+  const counts = new Map<string, { channels: number; kind: string }>();
+  const mappingRequired = new Set<string>();
   const legacy = legacyNamesOf(definition, encoding);
-  for (const fixture of venue.fixtures.list()) {
+  const mappings = new Map(Object.entries(modeMap));
+  const exact = (def: FixtureDefinition | undefined, name: string) => def?.modes.filter((m) => m.name === name) ?? [];
+  for (const [from, to] of mappings) {
+    if (exact(old, from).length !== 1 || exact(definition, to).length !== 1) blockers.push(say(
+      `Correspondance de modes inconnue ou ambiguë « ${from} » → « ${to} ».`,
+      `Unknown or ambiguous mode mapping “${from}” → “${to}”.`,
+    ));
+    else if (from !== to && exact(definition, from).length) blockers.push(say(
+      `Le mode « ${from} » est conservé. Une correspondance est réservée aux modes renommés ou supprimés.`,
+      `Mode “${from}” is retained. Mappings are reserved for renamed or deleted modes.`,
+    ));
+  }
+  const aliasModes: FixtureEditImpact["aliasModes"] = [];
+  for (const alias of venue.aliases.list().sort((a, b) => a.id.localeCompare(b.id))) {
+    if (!old || venue.definitionFileFor(alias.from.manufacturer, alias.from.model)?.path !== target) continue;
+    for (const [mode, destination] of Object.entries(alias.modes).sort(([a], [b]) => a.localeCompare(b))) {
+      const original = findMode(old, destination);
+      if (!original || findMode(definition, destination)?.name === original.name) continue;
+      aliasModes.push({ id: alias.id, ...alias.from, mode, target: original.name });
+      blockers.push(say(
+        `L’alias ${alias.from.manufacturer} ${alias.from.model}, mode « ${mode} », utilise encore le mode « ${original.name} ».`,
+        `Alias ${alias.from.manufacturer} ${alias.from.model}, mode “${mode}”, still uses mode “${original.name}”.`,
+      ));
+    }
+  }
+  const irreversiblePatches: FixtureEditImpact["irreversiblePatches"] = [];
+  const sourcesByDestination = new Map<string, Set<string>>();
+  for (const fixture of venue.fixtures.list().sort((a, b) => a.id.localeCompare(b.id))) {
     const { to, mode: before, def } = venue.definitionModeFor(fixture);
     const usesFile = venue.definitionFileFor(fixture.manufacturer, fixture.model)?.path === target;
     const matches = answersTo(definition, to, legacy);
-    // A newly written definition can activate a previously unresolved fixture, or supersede a legacy match.
     if (!usesFile && (!matches || (def && answersTo(def, to) === "direct"))) continue;
     usedBy.push({ id: fixture.id, name: fixture.name });
-    const after = matches ? findMode(definition, to.mode ?? fixture.mode) : undefined;
-    if (usesFile && matches && engineValues(def, before) === engineValues(definition, after)) continue;
-    const mode = before?.name ?? fixture.mode;
-    blockers.push(say(
-      `${fixture.name} — le mode « ${mode} » doit passer par le changement de mode DMX. Enregistrez sous un nouveau modèle pour garder le patch actuel.`,
-      `${fixture.name} — mode “${mode}” requires a DMX mode change. Save as a new model to keep the current patch.`,
-    ));
-    counts.set(fixture.id, after?.channels.length ?? 1);
+    if (!usesFile || !old || old.manufacturer !== definition.manufacturer || old.model !== definition.model || !matches) {
+      blockers.push(say(`${fixture.name} — le patch utilise l’identité de ce modèle. Conservez son fabricant et son modèle.`,
+        `${fixture.name} — the patch uses this model identity. Keep its manufacturer and model.`));
+      continue;
+    }
+    const naturallyResolved = findMode(definition, to.mode ?? fixture.mode);
+    if (!before) {
+      if (naturallyResolved) blockers.push(say(`${fixture.name} — le mode initial « ${fixture.mode} » est inconnu.`, `${fixture.name} — original mode “${fixture.mode}” is unknown.`));
+      continue;
+    }
+    const destination = exact(definition, before.name).length ? before.name : mappings.get(before.name) ?? before.name;
+    const candidates = exact(definition, destination);
+    const after = candidates.length === 1 ? candidates[0] : undefined;
+    if (!mappings.has(before.name) && naturallyResolved?.name === before.name &&
+        engineValues(def, before) === engineValues(definition, naturallyResolved)) continue;
+    const updated = after && (before.name !== after.name || naturallyResolved?.name !== after.name)
+      ? { ...fixture, manufacturer: definition.manufacturer, model: definition.model, mode: after.name } : fixture;
+    if (after && updated === fixture && engineValues(def, before) === engineValues(definition, after)) continue;
     const overrides = venue.overridesOf(fixture).heads;
-    const remap = remapByName(layout(def, before, overrides), layout(definition, after, overrides));
-    const { carried } = planReferences(fixture.id, remap, { looks: show.looks.list(), faders: show.faders.list(), canvases: venue.canvases.list() });
-    references.push({ fixture: fixture.id, carried: carried.filter((item) => item.fate !== "same") });
-  }
-  if (counts.size) {
-    const ranges = venue.patchRanges(true).map((r) => ({ ...r, channels: counts.get(r.id) ?? r.channels }));
-    const name = (id: string) => venue.fixtures.get(id)?.name ?? id;
-    for (const overlap of patchOverlaps(ranges)) {
-      if (counts.has(overlap.a) || counts.has(overlap.b)) blockers.push(overlapMessage(overlap, name));
+    const oldLayout = layout(def, before, overrides);
+    const newLayout = layout(definition, after, overrides);
+    const remap = remapByName(oldLayout, newLayout);
+    const offsets = after ? before.channels.map((_, i) => remap.channel(i)).filter((c) => c.kind !== "same") : [];
+    fixtures.push({ id: fixture.id, name: fixture.name, from: before.name, to: after?.name,
+      channels: { before: before.channels.length, after: after?.channels.length }, offsets,
+      address: { universe: fixture.universe, from: fixture.address, lastBefore: fixture.address + before.channels.length - 1, lastAfter: after && fixture.address + after.channels.length - 1 } });
+    if (!after) {
+      mappingRequired.add(before.name);
+      blockers.push(say(`${fixture.name} — choisissez le mode qui remplace « ${before.name} ».`, `${fixture.name} — choose a replacement for mode “${before.name}”.`));
+      continue;
     }
-    for (const beyond of patchBeyondUniverse(ranges)) {
-      if (counts.has(beyond.id)) blockers.push(beyondMessage(beyond, name));
+    if (updated !== fixture) {
+      writes.push({ before: fixture, after: updated });
+      const sources = sourcesByDestination.get(after.name) ?? new Set<string>();
+      sources.add(before.name);
+      sourcesByDestination.set(after.name, sources);
+      // A QXF restore retains modes present in both files, and a mode change writes canonical patch names.
+      const reason = exact(old, after.name).length && after.name !== before.name ? "retained"
+        : fixture.manufacturer !== definition.manufacturer || fixture.model !== definition.model || fixture.mode !== before.name ? "spelling" : undefined;
+      if (reason) irreversiblePatches.push({ fixture: fixture.id, from: before.name, to: after.name, reason });
+    }
+    remaps.set(fixture.id, remap);
+    inverse.set(fixture.id, remapByName(newLayout, oldLayout));
+    counts.set(fixture.id, { channels: after.channels.length, kind: `${updated.manufacturer}|${updated.model}|${updated.mode}` });
+  }
+  for (const fixture of fixtures) {
+    if (fixture.to && (sourcesByDestination.get(fixture.to)?.size ?? 0) > 1) {
+      irreversiblePatches.push({ fixture: fixture.id, from: fixture.from, to: fixture.to, reason: "convergence" });
     }
   }
-  return { usedBy, references, blockers };
+  const current = counts.size ? venue.patchRanges(true).sort((a, b) => a.id.localeCompare(b.id)) : [];
+  const ranges = current.map((r) => ({ ...r, ...counts.get(r.id) }));
+  const pair = (o: { a: string; b: string }) => JSON.stringify([o.a, o.b]);
+  const existingOverlaps = new Map(patchOverlaps(current).map((o) => [pair(o), o]));
+  const existingBeyond = new Map(patchBeyondUniverse(current).map((b) => [b.id, b.last]));
+  const fixtureName = (id: string) => venue.fixtures.get(id)?.name ?? id;
+  const overlaps = patchOverlaps(ranges).filter((o) => (counts.has(o.a) || counts.has(o.b)) && (existingOverlaps.get(pair(o))?.to ?? 0) < o.to)
+    .map((o) => ({ ...o, message: overlapMessage(o, fixtureName) }));
+  const beyond = patchBeyondUniverse(ranges).filter((b) => counts.has(b.id) && (existingBeyond.get(b.id) ?? 0) < b.last)
+    .map((b) => ({ ...b, message: beyondMessage(b, fixtureName) }));
+  return { usedBy, fixtures, writes, remaps, inverse, blockers, irreversiblePatches, aliasModes, mappingRequired: [...mappingRequired], modes: definition.modes.map((m) => m.name), overlaps, beyond };
 }

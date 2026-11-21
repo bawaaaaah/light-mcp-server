@@ -1,3 +1,4 @@
+import { assertDefinitionMigrationSettled } from "./data/definition-migration-journal.js";
 import { isDeepStrictEqual } from "node:util";
 import type { InstallMachine } from "./data/install-machine.js";
 /**
@@ -149,6 +150,8 @@ export class LightPlugin implements McpPlugin {
   resumed: { looks: string[]; blackout: boolean; song?: string; section?: string } | undefined;
 
   constructor(private readonly opts: LightPluginOptions) {
+    const dataRoot = opts.dataRoot ?? defaultDataRoot();
+    assertDefinitionMigrationSettled(dataRoot);
     const parsed = LightConfigSchema.parse(opts.config?.get() ?? {});
     this.configCell = new ConfigCell(opts.standby === undefined ? parsed : { ...parsed, output: { ...parsed.output, standby: opts.standby } }, () => this.opts.config);
     const config = this.configCell;
@@ -182,7 +185,6 @@ export class LightPlugin implements McpPlugin {
     );
 
     // show and venue
-    const dataRoot = opts.dataRoot ?? defaultDataRoot();
     this.dataRoot = dataRoot;
     this.show = new FolderStore(path.join(dataRoot, "shows", this.config.show), path.join(dataRoot, "backups", "shows", this.config.show));
     this.liveFile = new LiveSnapshotFile(path.join(dataRoot, "machine", "live.json"));
@@ -300,6 +302,14 @@ export class LightPlugin implements McpPlugin {
     wireActivity(this.commands, this.activity, (args) => intentionLineLabel(this.intentions, args));
     // the personal intentions a show uses go into its backups (T15): a change there is a change of the backup
     this.backups = new AutoBackup(this.files);
+    this.runtime.assertExclusiveDefinitionPublication = () => this.commands.assertExclusiveCommand();
+    this.runtime.onDefinitionRecoveryRequired = reason => {
+      this.commands.suspend(reason);
+      personal.quarantine(reason);
+      this.engine.stop();
+      this.backups.stop();
+      if (this.tempoTimer) clearInterval(this.tempoTimer);
+    };
     this.backups.watch([this.show, personal, this.venue.store]);
 
     // OSC, then the DJ (OS2L), AbleSet and Link
@@ -350,6 +360,7 @@ export class LightPlugin implements McpPlugin {
 
   /** Opens another show and its venue, in place: everything live stops, every screen follows. */
   async openShow(id: string): Promise<void> {
+    this.show.assertAvailable();
     const showRoot = path.join(this.dataRoot, "shows", id);
     const settingsFile = path.join(showRoot, "show.json");
     const venue = ShowSettingsSchema.parse(existsSync(settingsFile) ? JSON.parse(readFileSync(settingsFile, "utf8")) : {}).venue;
@@ -381,6 +392,7 @@ export class LightPlugin implements McpPlugin {
   }
 
   restoreTargets(): RestoreTargets {
+    this.show.assertAvailable();
     return {
       dataRoot: this.dataRoot,
       showDir: this.show.root,
@@ -394,6 +406,7 @@ export class LightPlugin implements McpPlugin {
 
   /** Read one committed view of the show, including its buffered live levels. */
   exportArchive(withVenue: boolean): Uint8Array {
+    this.show.assertAvailable();
     return withArchivePacker(this.definitionDirs(this.config.venue), pack => {
       this.show.flushLive();
       return pack({
@@ -415,6 +428,7 @@ export class LightPlugin implements McpPlugin {
    * `keepMachine`: intentions of the archive (ids) whose twin of this machine is kept instead (T15b).
    */
   private restoreArchive(bytes: Uint8Array, fixtures: FixturePolicy = "missing", keepMachine: readonly string[] = []): RestoreResult & { manifest: ReturnType<typeof readArchive>["manifest"] } {
+    this.show.assertAvailable();
     const content = readArchive(bytes);
     const restored = applyRestore(content, this.restoreTargets(), fixtures, restoreBackupDir(this.dataRoot), keepMachine, {
       beforeWrite: () => {
@@ -428,6 +442,7 @@ export class LightPlugin implements McpPlugin {
 
   /** Sends MIDI feedback for state changes (all of it with `full`); silent on standby, where QLC+ holds the controllers. */
   syncMidiFeedback(full = false): void {
+    if (this.show.quarantined) return;
     this.midi.syncFeedback(full);
   }
 
@@ -450,6 +465,7 @@ export class LightPlugin implements McpPlugin {
   }
 
   state(): { show: { id: string; name: string }; blackout: boolean; universes: number; discovery: string; standby: boolean; foreignSources: string[]; foreignLocal: string[]; program: string | null; parked: number; panicUndo: boolean; liveAi: boolean; grandMaster: number; grandMasterSmoothed: boolean; motionLock: MotionLockSummary; movingHeads: { total: number; frozen: number; hard: number } } {
+    this.show.assertAvailable();
     return {
       show: { id: this.config.show, name: this.runtime?.settings.name ?? this.config.show },
       program: this.runtime?.activeProgram ?? null,
@@ -487,6 +503,7 @@ export class LightPlugin implements McpPlugin {
 
   /** Saves what is playing, for a resume after a restart. */
   saveLive(): void {
+    if (this.show.quarantined) return;
     const s = this.songs?.state;
     try {
       this.liveFile.save({ show: this.config.show, ...this.runtime.captureRoots(), blackout: this.engine.isBlackout(), setlist: s?.setlist, song: s?.song, section: s?.section, program: this.runtime.activeProgram });
@@ -523,6 +540,7 @@ export class LightPlugin implements McpPlugin {
   }
 
   async start(): Promise<void> {
+    this.show.assertAvailable();
     this.migrateIntentionRefs(); // the show's words by name become ids, now and at each load (T15b)
     if (this.opts.standby !== undefined) await this.configCell.save();
     if (!this.resumeLive()) this.recallStartup(); // a recent crash resume wins over the startup snapshot
@@ -557,11 +575,13 @@ export class LightPlugin implements McpPlugin {
 
   /** Writes the day's automatic backup when due, and prunes old copies; never stops the show for it. */
   autoBackup(now = new Date()): string | undefined {
+    if (this.show.quarantined) return;
     return this.backups.run(now);
   }
 
   /** Writes the activity log when it changed (also called by the CLI, which runs commands in its own process). */
   saveActivity(): void {
+    if (this.show.quarantined) return;
     writeActivity(this.activity, activityFile(this.dataRoot));
   }
 
@@ -585,6 +605,7 @@ export class LightPlugin implements McpPlugin {
   }
 
   async getHealth(): Promise<PluginHealth> {
+    if (this.show.quarantined) return { status: "ERROR", errorMessage: this.show.quarantineReason };
     const s = this.router.stats;
     const status = !this.started ? "ERROR" : s.discovery === "unavailable" ? "DEGRADED" : "HEALTHY";
     const rtpError = this.hub.status().rtp.error;
@@ -680,6 +701,7 @@ export class LightPlugin implements McpPlugin {
   }
 
   applyInstallationConfig(config: LightConfig): void {
+    this.show.assertAvailable();
     const previous = this.config.output;
     this.configCell.stageInstallation(config);
     const output = this.config.output;
@@ -693,6 +715,11 @@ export class LightPlugin implements McpPlugin {
   }
 
   registerHttpRoutes(router: Router): void {
+    router.use((_req, _res, next) => {
+      const reason = this.show.quarantineReason;
+      if (reason) return next(new HttpError(503, reason));
+      next();
+    });
     const credential = (req: Request) => this.opts.auth?.bearerOf(req);
     registerInstallRoutes(router, (req) => !this.opts.auth || this.opts.auth.can(credential(req), "auth:admin"), (req, name, args, binary) => this.invoke(name, args, req.get("x-light-origin") === "cli" ? "cli" : "ui", credential(req), undefined, binary));
     router.get("/openapi.json", (_req: Request, res: Response) => res.json(openApiDocument(this.commands.list(), getPackageVersion())));

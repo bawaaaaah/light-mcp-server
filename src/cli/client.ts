@@ -3,6 +3,7 @@
  * running (master token), otherwise by opening the data folders in-process — never both, so there
  * is never a second writer on a show a server is using.
  */
+import { recoverDefinitionMigrationOnStartup } from "../plugins/light/data/definition-migration-journal.js";
 import { AuthService, newMasterToken, resolveAuthToken } from "../core/auth.js";
 import { PasskeyService } from "../core/passkeys.js";
 import { InstallationMachine } from "../plugins/light/data/install-machine.js";
@@ -74,6 +75,7 @@ export async function connect(opts: { configPath: string; dataRoot: string; url?
   try {
     // An older server has a listener record but no root lease. Recheck after claiming the root.
     if (activeListenerUrl(opts.dataRoot)) throw new CliError("Un serveur utilise ces données. Retirez --offline pour l’appeler.");
+    recoverDefinitionMigrationOnStartup(opts.dataRoot);
     await store.load();
     const installationToken = opts.installation === "export" ? await resolveAuthToken(store)
       : opts.installation === "import" ? (store.getServerAuthToken() || process.env.MCP_AUTH_TOKEN || newMasterToken())

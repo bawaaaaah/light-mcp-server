@@ -11,6 +11,8 @@
  * show/colour-layer.ts, each reading the runtime through a narrow host interface. The public methods of both stay on
  * ShowRuntime as one-line delegates.
  */
+import { UNIVERSE_SLOTS } from "../venue/patch-check.js";
+import { planFixtureReferences, type Remap } from "../venue/mode-change.js";
 import type { Collection, FolderStore } from "../data/store.js";
 import { Glide } from "../engine/glide.js";
 import { LookPlayer, ease } from "../engine/player.js";
@@ -400,6 +402,48 @@ export class ShowRuntime {
     });
   }
 
+  assertExclusiveDefinitionPublication?: () => void;
+  onDefinitionRecoveryRequired?: (reason: string) => void;
+
+  /** The journal is unresolved. Keep the last committed in-memory scene and prevent further
+   * disk/DMX activity until an exclusive startup has verified and recovered every member. */
+  requireDefinitionRecovery(): void {
+    const reason = say("Migration de définition interrompue. Le moteur est suspendu jusqu’à la récupération au redémarrage.",
+      "Definition recovery required. The engine is suspended until recovery on restart.");
+    this.store.quarantine(reason);
+    this.venue.store.quarantine(reason);
+    this.onDefinitionRecoveryRequired?.(reason);
+  }
+
+  /** Raw steps are read from the playing look each frame. Retarget those references inside
+   * held, fading and parked snapshots while keeping their clocks, owners and launch order. */
+  prepareDefinitionPlayback(remaps: ReadonlyMap<string, Remap>, inverse: ReadonlyMap<string, Remap>): () => void {
+    const playback = this.playback;
+    const entries = [...playback.active.values(), ...playback.releasing.values(), ...playback.parked.values(),
+      ...Array.from(playback.crossfades.values()).flatMap(fade => fade.outgoing)];
+    const updates = entries.flatMap(entry => {
+      const plan = planFixtureReferences(remaps, { looks: [entry.look], canvases: [], faders: [] });
+      for (const row of plan.carried) {
+        if (row.fate === "same") continue;
+        const fixture = this.venue.fixtures.get(row.fixture);
+        const back = row.to === undefined ? undefined : inverse.get(row.fixture)?.channel(row.to);
+        const origin = back?.kind === "moved" ? back.to : back?.kind === "same" ? back.offset : undefined;
+        if (!fixture || origin !== row.from || row.to === undefined ||
+            (fixture.address + row.from <= UNIVERSE_SLOTS && fixture.address + row.to > UNIVERSE_SLOTS)) {
+          throw new Error(say(
+            `Le look en lecture « ${entry.look.name} » perdrait le canal de ${row.fixture} à l’offset ${row.from}.`,
+            `Playback “${entry.look.name}” would lose the channel of ${row.fixture} at offset ${row.from}.`,
+          ));
+        }
+      }
+      return plan.looks.map(look => ({ entry, look }));
+    });
+    return () => {
+      for (const { entry, look } of updates) entry.look = look;
+      this.atRest.clear();
+    };
+  }
+
   reloadSettings(): void {
     this.settings = this.store.readManifest("show.json", ShowSettingsSchema, ShowSettingsSchema.parse({}));
     this.venue.absent = new Set(this.settings.absentFixtures);
@@ -445,6 +489,7 @@ export class ShowRuntime {
 
   /** Writes a pending change of `held` now (before the show changes, on stop); a failed write is said and retried a second later, never thrown. */
   flushHeld(): void {
+    if (this.store.quarantined) return;
     this.motion.frozen.flushHeld();
   }
 
@@ -1862,6 +1907,7 @@ export class ShowRuntime {
 
   /** Renders the playing looks into DMX buffers. */
   render(buffers: Uint8Array[]): void {
+    this.store.assertAvailable();
     this.motion.withHeads(() => {
       const tempo = this.tempo.state();
       const now = this.now();
@@ -2357,6 +2403,7 @@ export class ShowRuntime {
    * it may not point into (the lectern), whoever aimed it, while its beam crosses that zone.
    */
   guard(buffers: Uint8Array[]): void {
+    this.store.assertAvailable();
     this.guardOutput(buffers);
     // what the heads are really sent, after the console and the limits above: where the motion layer starts from on the next frame
     this.motion.noteSent(buffers);

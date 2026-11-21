@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
-import type { QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands";
+import type { DefinitionMigrationReport, QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands";
 import type { Carried } from "../../../src/plugins/light/venue/mode-change";
 import type { QxfDraft } from "../../../src/plugins/light/venue/qxf-draft";
 import type { GoboImageKey } from "../../../src/plugins/light/venue/gobo-image";
@@ -10,6 +10,7 @@ import { draftArtworkChanges, draftReadiness, sameDraftStructure, type EmptyDraf
 import { useT } from "../i18n-context";
 import { ChannelFields, DraftText, ModeFields, PhysicalFields } from "./DefinitionEditorFields";
 import { GoboArtworkPreview, type GoboImages, type UploadGobo } from "./GoboArtwork";
+import { DefinitionMigrationPreview, hasMigrationReport, sameMigrationOptions, type MigrationOptions } from "./DefinitionMigrationPreview";
 import { Modal } from "./Modal";
 import { fixtureTypes } from "../qxf-editor-options";
 import "./DefinitionEditor.css";
@@ -27,6 +28,8 @@ interface DefinitionPlan {
   manufacturer: string;
   model: string;
   token: string;
+  sourceVersion: string;
+  reviewVersion: string;
   usedBy: { id: string; name: string }[];
   blockers: string[];
   sharedShows: { id: string; name: string }[];
@@ -34,10 +37,11 @@ interface DefinitionPlan {
   unchanged: boolean;
   images?: GoboReference[];
   previous?: string;
+  migration?: DefinitionMigrationReport;
 }
 
-type Change = { kind: "save"; args: { source: QxfEditSource; version: string; draft: QxfDraft } } |
-  { kind: "restore"; args: { id: string; previous: string } };
+type Change = ({ kind: "save"; args: { source: QxfEditSource; version: string; draft: QxfDraft } } |
+  { kind: "restore"; args: { id: string; previous: string } }) & { migrationOptions?: MigrationOptions };
 
 type Review = { change: Change; plan: DefinitionPlan };
 const commandOf = (change: Change) => change.kind === "save" ? "library.edit" : "library.edit.restore";
@@ -61,6 +65,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
   const [activeChannel, setActiveChannel] = useState("");
   const [activeMode, setActiveMode] = useState("");
   const [review, setReview] = useState<Review>();
+  const [migrationOptions, setMigrationOptions] = useState<MigrationOptions>({});
   const [error, setError] = useState("");
   const [stale, setStale] = useState<"plan" | "source" | "unknown">();
   const [status, setStatus] = useState<{ message: string; label: string }>();
@@ -77,6 +82,8 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
   const available = privateFile ? sections : sections.slice(0, -1);
   const newId = (stem: string) => `new-${stem}-${++count.current}`;
   const ready = draft ? draftReadiness(draft) : undefined;
+  const migrationPending = review && !sameMigrationOptions(migrationOptions, review.change.migrationOptions);
+  const sourceUnverified = stale === "source" || stale === "unknown";
   const images = new Map(opened?.images.map((image) => [image.reference, image]));
   for (const image of uploadedImages) images.set(image.reference, image);
   const original = opened?.draft;
@@ -161,16 +168,37 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
     attach(reference);
   }, reportError);
   const preview = (change: Change) => void run(async () => {
-    const plan = await cmd<DefinitionPlan>(commandOf(change), { ...change.args, dryRun: true });
-    setReview({ change, plan });
+    const requestPlan = async (reviewOptions: MigrationOptions) => {
+      const next = await cmd<DefinitionPlan>(commandOf(change), { ...change.args, ...reviewOptions, dryRun: true });
+      if (review && next.sourceVersion !== review.plan.sourceVersion) {
+        setStale("source");
+        setError(t.staleSource);
+        window.requestAnimationFrame(() => errorBox.current?.focus());
+        return undefined;
+      }
+      return next;
+    };
+    let options = change.migrationOptions ?? {};
+    let plan = await requestPlan(options);
+    if (!plan) return;
+    // Confirmations belong to the report the operator saw. An intervening patch or show edit
+    // may alter the scope even during the dry run that carries a confirmation.
+    const changedScope = (options.force || options.confirmShared) && review && review.plan.reviewVersion !== plan.reviewVersion;
+    if (changedScope) {
+      options = { modeMap: options.modeMap };
+      plan = await requestPlan(options);
+      if (!plan) return;
+    }
+    setReview({ change: { ...change, migrationOptions: options }, plan });
+    setMigrationOptions(options);
     setStale(undefined);
     body.current?.scrollTo(0, 0);
     window.requestAnimationFrame(() => reviewTitle.current?.focus({ preventScroll: true }));
   });
   const commit = () => {
-    if (!review || stale || review.plan.blockers.length) return;
+    if (!review || stale || migrationPending || review.plan.blockers.length) return;
     void run(async () => {
-      const changed = await cmd<DefinitionPlan>(commandOf(review.change), { ...review.change.args, token: review.plan.token });
+      const changed = await cmd<DefinitionPlan>(commandOf(review.change), { ...review.change.args, ...review.change.migrationOptions, token: review.plan.token });
       setStatus({
         message: changed.unchanged ? t.unchanged : review.change.kind === "restore" ? t.restored : t.saved,
         label: `${changed.manufacturer} ${changed.model}`,
@@ -186,7 +214,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
     });
   };
   const restore = (previous: string) => {
-    if (!privateFile || (dirty && !window.confirm(t.discard))) return;
+    if (!privateFile || sourceUnverified || (dirty && !window.confirm(t.discard))) return;
     preview({ kind: "restore", args: { id: source.id, previous } });
   };
   const focusTab = (next: Section) => {
@@ -247,7 +275,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
         {review ? (
           <section className="qxf-review" aria-labelledby={`${id}-review`}>
             <h3 ref={reviewTitle} tabIndex={-1} id={`${id}-review`}>{review.change.kind === "save" ? t.previewTitle : t.restoreTitle}</h3>
-            {!stale && <ReviewContents review={review} opened={opened} images={images} />}
+            {!stale && <ReviewContents review={review} opened={opened} images={images} migrationOptions={migrationOptions} busy={busy} onMigrationOptions={setMigrationOptions} />}
           </section>
         ) : draft ? (
           <fieldset className="qxf-panel" disabled={busy} id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-tab-${tab}`}>
@@ -285,7 +313,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
                 <ul className="qxf-history">
                   {opened?.versions.map(({ stamp, at }) => (
                     <li key={stamp}><time dateTime={at}>{new Date(at).toLocaleString()}</time>
-                      <button type="button" className="ghost" onClick={() => restore(stamp)}>{t.restoreReview}</button></li>
+                      <button type="button" className="ghost" disabled={sourceUnverified} onClick={() => restore(stamp)}>{t.restoreReview}</button></li>
                   ))}
                 </ul>
               </>
@@ -322,8 +350,14 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
             <>
               <button type="button" className="ghost" disabled={busy} onClick={dismiss}>{t.back}</button>
               {stale === "plan" ? (
-                <button type="button" className="primary" disabled={busy} onClick={() => preview(review.change)}>
+                <button type="button" className="primary" disabled={busy} onClick={() => preview({
+                  ...review.change, migrationOptions: { modeMap: review.change.migrationOptions?.modeMap },
+                })}>
                   {busy ? texts.loading : t.refreshPreview}
+                </button>
+              ) : migrationPending && !stale ? (
+                <button type="button" className="primary" disabled={busy} onClick={() => preview({ ...review.change, migrationOptions })}>
+                  {busy ? texts.loading : texts.definitionMigration.review}
                 </button>
               ) : (
                 <button type="button" className="primary" disabled={busy || stale !== undefined || review.plan.blockers.length > 0} onClick={commit}>
@@ -338,9 +372,9 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
                   await downloadLibraryDefinition(source.id);
                 })}>{texts.qxfExport}</button>
               )}
-              {lastVersion && <button type="button" className="ghost" disabled={busy} onClick={() => restore(lastVersion)}>{t.undoSave}</button>}
+              {lastVersion && <button type="button" className="ghost" disabled={busy || sourceUnverified} onClick={() => restore(lastVersion)}>{t.undoSave}</button>}
               {draft && opened && (
-                <button ref={previewButton} className="primary" type="button" disabled={busy || stale === "source" || stale === "unknown" || !ready?.complete || Boolean(invalid)}
+                <button ref={previewButton} className="primary" type="button" disabled={busy || sourceUnverified || !ready?.complete || Boolean(invalid)}
                   onClick={() => preview({ kind: "save", args: { source, version: opened.version, draft } })}>
                   {busy ? texts.loading : stale === "plan" ? t.refreshPreview : t.previewSave}
                 </button>
@@ -353,13 +387,21 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
   );
 }
 
-function ReviewContents({ review, opened, images }: { review: Review; opened?: EditableDefinition; images: GoboImages }): ReactElement {
+function ReviewContents({ review, opened, images, migrationOptions, busy, onMigrationOptions }: {
+  review: Review;
+  opened?: EditableDefinition;
+  images: GoboImages;
+  migrationOptions: MigrationOptions;
+  busy: boolean;
+  onMigrationOptions: (options: MigrationOptions) => void;
+}): ReactElement {
   const texts = useT();
   const t = texts.definitionEditor;
   const { change, plan } = review;
   const previous = change.kind === "restore" ? change.args.previous : undefined;
   const restoreAt = opened?.versions.find(({ stamp }) => stamp === previous)?.at;
   const refs = plan.references.filter(({ carried }) => carried.length > 0);
+  const migration = hasMigrationReport(plan.migration) ? plan.migration : undefined;
   const artworkChanges = change.kind === "save" ? draftArtworkChanges(opened?.draft.channels ?? [], change.args.draft.channels) : [];
   const missingOnRestore = change.kind === "restore" ? plan.images?.filter(({ status }) => status === "missing") : undefined;
   return (
@@ -371,6 +413,8 @@ function ReviewContents({ review, opened, images }: { review: Review; opened?: E
           <><dt>{t.modes}</dt><dd>{change.args.draft.modes.map((mode) => `${mode.name} · ${mode.channels.length} DMX`).join("  /  ")}</dd></>
         )}
       </dl>
+      {migration && <DefinitionMigrationPreview report={migration} sharedShows={plan.sharedShows} options={migrationOptions}
+        appliedOptions={change.migrationOptions} disabled={busy} onChange={onMigrationOptions} />}
       {artworkChanges.length > 0 && (
         <section className="qxf-subsection">
           <h4>{t.goboChanges}</h4>
@@ -401,19 +445,19 @@ function ReviewContents({ review, opened, images }: { review: Review; opened?: E
           <ul>{plan.blockers.map((message, index) => <li key={index}>{message}</li>)}</ul>
         </div>
       )}
-      {plan.usedBy.length > 0 ? (
+      {!migration && (plan.usedBy.length > 0 ? (
         <section className="qxf-subsection">
           <h4>{t.usedBy}</h4>
           <ul>{plan.usedBy.map(({ id, name }) => <li key={id}>{name}</li>)}</ul>
         </section>
-      ) : <p>{t.noFixtures}</p>}
-      {plan.sharedShows.length > 0 && (
+      ) : <p>{t.noFixtures}</p>)}
+      {!migration && plan.sharedShows.length > 0 && (
         <section className="qxf-subsection">
           <h4>{t.shows}</h4>
           <ul>{plan.sharedShows.map(({ id, name }) => <li key={id}>{name}</li>)}</ul>
         </section>
       )}
-      {refs.length > 0 && (
+      {!migration && refs.length > 0 && (
         <section className="qxf-subsection">
           <h4>{t.references}</h4>
           {refs.map(({ fixture, carried }) => (

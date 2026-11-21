@@ -12,6 +12,8 @@ import { packArchive, readArchive, applyRestore } from "../../../src/plugins/lig
 import { EventBus } from "../../../src/core/event-bus.js";
 import { systemContext, type CommandError } from "../../../src/plugins/light/commands/registry.js";
 import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
+import { modelKey } from "../../../src/plugins/light/venue/overrides.js";
+import type { FixtureCarried } from "../../../src/plugins/light/venue/mode-change.js";
 import type { QxfDraft } from "../../../src/plugins/light/venue/qxf-edit.js";
 import type { QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands.js";
 
@@ -20,7 +22,14 @@ const rgb = readFixture("par-rgb.qxf");
 const imported = (bytes: Buffer): QxfEditSource => ({ kind: "import", base64: bytes.toString("base64") });
 const privateFile = (id: string): QxfEditSource => ({ kind: "library", id, action: "edit" });
 type Opened = { draft: QxfDraft; version: string; versions: { stamp: string }[] };
-type Review = { id: string; file: string; token: string; unchanged: boolean; previous?: string; usedBy: { id: string }[]; blockers: string[]; references: { fixture: string; carried: { kind: string; from: number; to: number }[] }[]; sharedShows: { id: string }[] };
+type Review = { id: string; file: string; token: string; unchanged: boolean; previous?: string; usedBy: { id: string }[]; blockers: string[]; references: { fixture: string; carried: { kind: string; from: number; to: number }[] }[]; sharedShows: { id: string }[];
+  migration: { fixtures: { id: string; from: string; to?: string; address: { from: number; lastAfter: number } }[]; mappingRequired: string[]; modes: string[];
+    irreversiblePatches: {fixture: string; from: string; to: string; reason: string}[];
+    aliasModes: { id: string; mode: string; target: string }[];
+    beyondReferences: { show: string; fixture: string; id: string; universe: number; addressBefore: number; addressAfter: number }[];
+    irreversibleMoves: FixtureCarried[]; hasLosses: boolean; requiresForce: boolean; requiresShared: boolean; unreadable: { id: string; reason: string }[];
+    shows: { id: string; carried: FixtureCarried[]; emptied: { id: string; name: string }[] }[]; };
+};
 
 describe("private definition editor commands", () => {
   let root: string;
@@ -331,6 +340,267 @@ describe("private definition editor commands", () => {
     await run("library.edit", edit);
     expect(readFileSync(file)).to.deep.equal(rgb);
     expect((await failure(run("library.edit", edit))).code).to.equal("failed");
+  });
+
+  it("maps resolved mode names for both patched fixtures and reviews the two shows independently", async () => {
+    const source = imported(rgb);
+    const created = await save(source, await open(source));
+    const edit = privateFile(created.id);
+    const draft = await open(edit);
+    const mode = draft.draft.modes[0]!;
+    mode.name = "Custom";
+    mode.channels = [mode.channels[2]!, mode.channels[0]!]; // Blue and Red retained, Green lost.
+    plugin.venue.aliases.put({ id: modelKey("Test", "Alias"), from: { manufacturer: "Test", model: "Alias" }, to: { manufacturer: "Test", model: "Par RGB" }, modes: { Old: "3 Channel" } });
+    for (const [id, model, oldMode, address] of [["left", "Par RGB", "3ch", 20], ["right", "Alias", "Old", 30]] as const) {
+      plugin.venue.fixtures.put({ id, name: id, manufacturer: "Test", model, mode: oldMode, universe: 1, address });
+    }
+    const targets = [{ fixture: "right", offset: 0 }, { fixture: "left", offset: 1 }, { fixture: "left", offset: 2 }];
+    const look = plugin.runtime.looks.put({ id: "common", name: "Common", canvas: "both", technique: { kind: "aucune" }, channels: { targets, steps: [[12, 42, 62]] } });
+    const shared = path.join(root, "shows", "second");
+    mkdirSync(path.join(shared, "looks"), { recursive: true });
+    mkdirSync(path.join(shared, "faders"), { recursive: true });
+    writeFileSync(path.join(shared, "show.json"), JSON.stringify({ name: "Second", venue: "default" }));
+    const sharedLook = path.join(shared, "looks", "common.json");
+    writeFileSync(sharedLook, JSON.stringify({ ...look, channels: { targets: [targets[2]], steps: [[91]] } }));
+    const sharedFader = path.join(shared, "faders", "green.json");
+    writeFileSync(sharedFader, JSON.stringify({ id: "green", name: "Green", channels: [targets[1]] }));
+    const plan = (choices: object = {}) => run<Review>("library.edit", { ...draft, source: edit, dryRun: true, ...choices });
+    expect((await plan()).migration.mappingRequired).to.deep.equal(["3 Channel"]);
+    expect((await plan({ modeMap: { Old: "Custom" } })).blockers.join(" ")).to.include("Old");
+    expect((await plan({ modeMap: { "3 Channel": "custom" } })).blockers.join(" ")).to.include("custom");
+    const options = { modeMap: { "3 Channel": "Custom" } };
+    const first = await plan(options);
+    expect(first.migration).to.include({ hasLosses: true, requiresForce: false, requiresShared: true });
+    expect(first.blockers.join(" ")).not.to.match(/Confirmez|Confirm the/);
+    expect(first.migration.mappingRequired).to.deep.equal([]);
+    expect(first.migration.irreversiblePatches).to.deep.include({ fixture: "right", from: "3 Channel", to: "Custom", reason: "spelling" });
+    expect(first.migration.fixtures.map((f) => [f.id, f.from, f.to, f.address.from, f.address.lastAfter]))
+      .to.deep.equal([["left", "3 Channel", "Custom", 20, 21], ["right", "3 Channel", "Custom", 30, 31]]);
+    expect(first.migration.shows.map((s) => s.carried.map((c) => [c.fixture, c.id, c.from, c.to])))
+      .to.deep.equal([[["right", "common", 0, 1], ["left", "common", 1, undefined], ["left", "common", 2, 0]],
+        [["left", "common", 2, 0], ["left", "green", 1, undefined]]]);
+    expect(first.migration.shows[1]!.emptied).to.deep.equal([{ id: "green", name: "Green" }]);
+    const forced = await plan({ ...options, force: true });
+    const sharedOnly = await plan({ ...options, confirmShared: true });
+    const agreed = await plan({ ...options, confirmShared: true, force: true });
+    expect(agreed.blockers.join(" ")).to.include("historique");
+    expect(forced.token).to.equal(first.token);
+    expect(agreed.token).to.equal(sharedOnly.token);
+    expect(agreed.token).not.to.equal(first.token);
+    expect(agreed.token).to.equal((await plan({ force: true, confirmShared: true, ...options })).token);
+    // Only the stored values of this other show's steps change; the same offsets and losses are reported.
+    writeFileSync(sharedLook, JSON.stringify({ ...look, channels: { targets: [targets[2]], steps: [[92]] } }));
+    expect((await plan({ ...options, confirmShared: true, force: true })).token).not.to.equal(agreed.token);
+    const original = readFileSync(path.join(own, created.file));
+    writeFileSync(sharedFader, "{");
+    const unreadable = await plan({ ...options, confirmShared: true, force: true });
+    expect(unreadable.migration.unreadable.map((s) => s.id)).to.deep.equal(["second"]);
+    expect(unreadable.blockers.join(" ")).to.include("green.json");
+    expect((await failure(run("library.edit", { source: edit, ...draft, ...options, force: true, confirmShared: true, token: unreadable.token }))).code).to.equal("failed");
+    expect(readFileSync(path.join(own, created.file))).to.deep.equal(original);
+    expect(plugin.venue.fixtures.get("right")?.mode).to.equal("Old");
+    expect(plugin.runtime.looks.get("common")).to.deep.equal(look);
+    writeFileSync(sharedFader, JSON.stringify({ id: "green", name: "Green", channels: [targets[1]] }));
+    writeFileSync(sharedLook, JSON.stringify({ ...look, channels: { targets, steps: [[92, 11]] } }));
+    expect((await plan({ ...options, force: true, confirmShared: true })).migration.unreadable[0]?.reason).to.include("common.json");
+  });
+
+  it("applies a confirmed reversible edit and its history restore to the active and shared shows", async () => {
+    const source = imported(rgb);
+    const created = await save(source, await open(source));
+    const edit = privateFile(created.id);
+    const draft = await open(edit);
+    draft.draft.modes[0].channels.reverse();
+    plugin.venue.fixtures.put({ id: "lamp", name: "Lamp", manufacturer: "Test", model: "Par RGB", mode: "3 Channel", universe: 1, address: 510 });
+    const fader = plugin.runtime.faders.put({ id: "red", name: "Red", channels: [{ fixture: "lamp", offset: 0 }], level: 0.35 });
+    const shared = path.join(root, "shows", "second");
+    mkdirSync(path.join(shared, "faders"), { recursive: true });
+    writeFileSync(path.join(shared, "show.json"), JSON.stringify({ name: "Second", venue: "default" }));
+    const other = path.join(shared, "faders", "red.json");
+    writeFileSync(other, JSON.stringify({ ...fader, level: 0.70 }));
+    const options = { source: edit, ...draft, confirmShared: true };
+    const unconfirmed = await preview(edit, draft);
+    expect(unconfirmed.migration).to.include({ requiresShared: true, hasLosses: false, requiresForce: false });
+    const reviewed = await run<Review>("library.edit", { ...options, dryRun: true });
+    expect(reviewed.blockers).to.deep.equal([]);
+    expect((await failure(run("library.edit", { ...options, token: unconfirmed.token }))).detail).to.deep.equal({ stale: true });
+    const saved = await run<Review>("library.edit", { ...options, token: reviewed.token });
+    expect(saved.previous).to.be.a("string");
+    expect(plugin.runtime.faders.get("red")).to.deep.equal({ ...fader, channels: [{ fixture: "lamp", offset: 2 }] });
+    expect(JSON.parse(readFileSync(other, "utf8"))).to.deep.equal({ ...fader, level: 0.70, channels: [{ fixture: "lamp", offset: 2 }] });
+    const restore = { id: created.id, previous: saved.previous, confirmShared: true };
+    const undo = await run<Review>("library.edit.restore", { ...restore, dryRun: true });
+    expect(undo.blockers).to.deep.equal([]);
+    await run("library.edit.restore", { ...restore, token: undo.token });
+    expect(readFileSync(path.join(own, created.file))).to.deep.equal(rgb);
+    expect(plugin.runtime.faders.get("red")).to.deep.equal(fader);
+    expect(JSON.parse(readFileSync(other, "utf8"))).to.deep.equal({ ...fader, level: 0.70 });
+  });
+
+  it("retains history and the recovery journal when an ambiguous migration rollback suspends the command", async () => {
+    const source = imported(rgb);
+    const created = await save(source, await open(source));
+    const edit = privateFile(created.id);
+    const draft = await open(edit);
+    draft.draft.modes[0].channels.reverse();
+    plugin.venue.fixtures.put({ id: "lamp", name: "Lamp", manufacturer: "Test", model: "Par RGB", mode: "3 Channel", universe: 1, address: 1 });
+    plugin.runtime.faders.put({ id: "red", name: "Red", channels: [{ fixture: "lamp", offset: 0 }] });
+    const { token } = await preview(edit, draft);
+    const conflict = path.join(plugin.runtime.store.root, "faders", "red.json");
+    const prepare = plugin.venue.prepareDefinitionRefresh.bind(plugin.venue);
+    plugin.venue.prepareDefinitionRefresh = (force, required) => {
+      if (required) {
+        writeFileSync(conflict, "externally changed");
+        throw new Error("reload failed");
+      }
+      return prepare(force, required);
+    };
+    const failureOnCommit = await failure(run("library.edit", { ...draft, source: edit, token }));
+    expect(failureOnCommit.message).to.include("needs recovery");
+    expect(readFileSync(conflict, "utf8")).to.equal("externally changed");
+    expect(plugin.venue.store.quarantined).to.equal(true);
+    const history = plugin.venue.store.history(path.join("fixture-definitions", created.file));
+    expect(history).to.have.lengthOf(1);
+    expect(plugin.venue.store.readHistoryBytes(history[0]!.stamp, path.join("fixture-definitions", created.file))).to.deep.equal(rgb);
+    expect(existsSync(path.join(root, ".definition-migration.pending.json"))).to.equal(true);
+  });
+
+  it("checks the open show's persisted references and keeps a pending live fader level intact during preview", async () => {
+    const source = imported(rgb);
+    const created = await save(source, await open(source));
+    const edit = privateFile(created.id);
+    plugin.venue.fixtures.put({ id: "one", name: "One", manufacturer: "Test", model: "Par RGB", mode: "3 Channel", universe: 1, address: 5 });
+    const opened = await open(edit);
+    const neutral = await preview(edit, opened);
+    expect((await run<Review>("library.edit", { ...opened, source: edit, dryRun: true, force: true, confirmShared: true })).token).to.equal(neutral.token);
+    const mode = opened.draft.modes[0]!;
+    const clone = { ...mode, id: "new-mode", copyOf: mode.id, name: "Another" };
+    opened.draft.modes.push(clone);
+    const mapping = await run<Review>("library.edit", { ...opened, source: edit, dryRun: true, modeMap: { "3 Channel": "Another" } });
+    expect(mapping.blockers.join(" ")).to.include("conservé");
+    opened.draft.modes.pop();
+    mode.channels.reverse();
+    const fader = plugin.runtime.faders.put({ id: "live", name: "Live", channels: [{ fixture: "one", offset: 0 }] });
+    const faderFile = path.join(plugin.runtime.store.root, "faders", "live.json");
+    const original = readFileSync(faderFile);
+    plugin.runtime.faders.putLive({ ...fader, level: 0.5 });
+    const pending = await preview(edit, opened);
+    expect(pending.migration.unreadable).to.deep.equal([]);
+    expect(plugin.runtime.faders.get("live")?.level).to.equal(0.5);
+    expect(readFileSync(faderFile)).to.deep.equal(original);
+    plugin.runtime.faders.flushLive();
+    writeFileSync(faderFile, JSON.stringify({ ...fader, level: 0.75 }));
+    expect((await preview(edit, opened)).migration.unreadable[0]?.reason).to.include("faders");
+    writeFileSync(faderFile, JSON.stringify({ ...fader, id: "another" }));
+    expect((await preview(edit, opened)).migration.unreadable[0]?.reason).to.include("live.json");
+  });
+
+  it("keeps a head becoming a whole-fixture target behind the exact-undo guard", async () => {
+    const source = imported(Buffer.from(rgb.toString().replace("</Mode>", "<Head><Channel>0</Channel><Channel>1</Channel><Channel>2</Channel></Head></Mode>")));
+    const created = await save(source, await open(source));
+    const edit = privateFile(created.id);
+    plugin.venue.fixtures.put({ id: "par", name: "Par", manufacturer: "Test", model: "Par RGB", mode: "3 Channel", universe: 1, address: 3 });
+    plugin.venue.canvases.put({ id: "single", name: "Single", cells: 1, render: [{ from: 0, to: 0, targets: [{ fixture: "par", head: 0 }] }] });
+    const opened = await open(edit);
+    opened.draft.modes[0]!.heads = [];
+    const plan = await run<Review>("library.edit", { source: edit, ...opened, dryRun: true, force: true });
+    expect(plan.migration.hasLosses).to.equal(true);
+    expect(plan.migration.irreversibleMoves[0]).to.include({ fixture: "par", id: "single", from: 0, to: -1, fate: "moved" });
+    expect(plan.blockers.join(" ")).to.include("historique");
+  });
+
+  it("keeps a migration onto a retained mode behind the history guard in edit and restore", async () => {
+    const source = imported(rgb);
+    const created = await save(source, await open(source));
+    const edit = privateFile(created.id);
+    const expanded = await open(edit);
+    const retained = expanded.draft.modes[0]!;
+    expanded.draft.modes.push({ ...retained, id: "old-mode", copyOf: retained.id, name: "Former" });
+    const version = await save(edit, expanded);
+    plugin.venue.fixtures.put({ id: "par", name: "Par", manufacturer: "Test", model: "Par RGB", mode: "Former", universe: 1, address: 1 });
+    const shrink = await open(edit);
+    shrink.draft.modes = shrink.draft.modes.filter((m) => m.name !== "Former");
+    const opts = { modeMap: { Former: "3 Channel" }, force: true };
+    for (const [command, args] of [
+      ["library.edit", { source: edit, ...shrink }],
+      ["library.edit.restore", { id: created.id, previous: version.previous }],
+    ] as const) {
+      const review = await run<Review>(command, { ...args, ...opts, dryRun: true });
+      expect(review.migration.hasLosses).to.equal(true);
+      expect(review.migration.irreversiblePatches).to.deep.equal([{ fixture: "par", from: "Former", to: "3 Channel", reason: "retained" }]);
+      expect(review.blockers.join(" ")).to.include("Former");
+      expect((await failure(run(command, { ...args, ...opts, token: review.token }))).code).to.equal("failed");
+    }
+    // A fresh destination name can be mapped back, but the canonical patch would discard this patch's original spelling.
+    plugin.venue.fixtures.put({ ...plugin.venue.fixtures.get("par"), mode: "3ch" });
+    const renamed = await open(edit);
+    renamed.draft.modes[0]!.name = "Custom";
+    const opt = { modeMap: { "3 Channel": "Custom" } };
+    const plan = await run<Review>("library.edit", { source: edit, ...renamed, ...opt, dryRun: true });
+    expect(plan.migration.irreversiblePatches).to.deep.equal([{ fixture: "par", from: "3 Channel", to: "Custom", reason: "spelling" }]);
+    expect(plan.migration.hasLosses).to.equal(true);
+    plugin.venue.fixtures.put({ ...plugin.venue.fixtures.get("par"), mode: "3 Channel" });
+    expect((await run<Review>("library.edit", { source: edit, ...renamed, ...opt, dryRun: true })).migration.hasLosses).to.equal(false);
+    plugin.venue.fixtures.put({ ...plugin.venue.fixtures.get("par"), id: "other", mode: "Former", address: 10 });
+    renamed.draft.modes = renamed.draft.modes.filter((m) => m.name === "Custom");
+    const merge = await run<Review>("library.edit", { source: edit, ...renamed, modeMap: { Former: "Custom", "3 Channel": "Custom" }, dryRun: true });
+    expect(merge.migration.irreversiblePatches.map((row) => [row.fixture, row.reason])).to.deep.equal([["other", "convergence"], ["par", "convergence"]]);
+  });
+
+  it("rechecks the active show's persisted venue even when only its legacy manifest changed", async () => {
+    const source = imported(rgb);
+    const created = await save(source, await open(source));
+    const edit = privateFile(created.id);
+    const draft = await open(edit);
+    draft.draft.notes = "Retouch";
+    const manifest = path.join(plugin.runtime.store.root, "show.json");
+    writeFileSync(manifest, JSON.stringify({ name: "Old show" }));
+    const first = await preview(edit, draft);
+    expect(first.blockers).to.deep.equal([]); // A legacy manifest without venue uses the default venue.
+    writeFileSync(manifest, JSON.stringify({ name: "Old show", venue: "another" }));
+    const changed = await preview(edit, draft);
+    expect(changed.token).not.to.equal(first.token);
+    expect(changed.blockers.join(" ")).to.include("another");
+    expect((await failure(run("library.edit", { source: edit, ...draft, token: first.token }))).code).to.equal("failed");
+    expect((await open(edit)).draft.notes).not.to.equal("Retouch");
+  });
+
+  it("names the show reference newly crossing 512 within an already overhanging footprint", async () => {
+    const source = imported(rgb);
+    const created = await save(source, await open(source));
+    const edit = privateFile(created.id);
+    const draft = await open(edit);
+    draft.draft.modes[0]!.channels.reverse();
+    plugin.venue.fixtures.put({ id: "par", name: "Par", manufacturer: "Test", model: "Par RGB", mode: "3 Channel", universe: 1, address: 511 });
+    const shared = path.join(root, "shows", "second");
+    mkdirSync(path.join(shared, "faders"), { recursive: true });
+    writeFileSync(path.join(shared, "show.json"), JSON.stringify({ venue: "default" }));
+    const fader = (offset: number) => writeFileSync(path.join(shared, "faders", "colour.json"), JSON.stringify({ id: "colour", name: "Colour", channels: [{ fixture: "par", offset }] }));
+    fader(0); // Red moves from U1.511 to U1.513.
+    const plan = await preview(edit, draft);
+    expect(plan.migration.beyondReferences).to.have.length(1);
+    expect(plan.migration.beyondReferences[0]).to.include({ show: "second", fixture: "par", id: "colour", universe: 1, addressBefore: 511, addressAfter: 513 });
+    expect(plan.blockers.join(" ")).to.include("U1.513").and.to.include("Red");
+    fader(2); // Blue moves back into range; the existing footprint alone creates no warning.
+    expect((await preview(edit, draft)).migration.beyondReferences).to.deep.equal([]);
+    fader(1); // Green remains at 512.
+    expect((await preview(edit, draft)).blockers.join(" ")).not.to.include("513");
+  });
+
+  it("protects mode names resolved by an unpatched model alias", async () => {
+    const source = imported(rgb);
+    const created = await save(source, await open(source));
+    const edit = privateFile(created.id);
+    const draft = await open(edit);
+    draft.draft.modes[0]!.name = "New RGB";
+    plugin.venue.aliases.put({ id: modelKey("Test", "Former"), from: { manufacturer: "Test", model: "Former" }, to: { manufacturer: "Test", model: "Par RGB" }, modes: { Old: "3ch" } });
+    const opts = { source: edit, ...draft, modeMap: { "3 Channel": "New RGB" }, force: true };
+    const plan = await run<Review>("library.edit", { ...opts, dryRun: true });
+    expect(plan.usedBy).to.deep.equal([]);
+    expect(plan.migration.aliasModes[0]).to.include({ id: modelKey("Test", "Former"), mode: "Old", target: "3 Channel" });
+    expect(plan.blockers.join(" ")).to.include("Former").and.to.include("Old");
+    expect((await failure(run("library.edit", { ...opts, token: plan.token }))).code).to.equal("failed");
+    expect(plugin.venue.definitionModeFor({ manufacturer: "Test", model: "Former", mode: "Old" }).mode?.name).to.equal("3 Channel");
   });
 
   it("previews the T6 references, shared shows and changed footprint, and refuses unsafe writes and restores", async () => {

@@ -8,6 +8,7 @@
  *
  * MCP tools and HTTP routes are generated from this registry: no business logic lives in adapters.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { z, type ZodTypeAny } from "zod";
 import { say } from "../../../core/lang.js";
 import type { Domain } from "./domains.js";
@@ -99,6 +100,22 @@ export interface CommandEvent {
 }
 
 export class CommandRegistry {
+  private suspended?: string;
+  private readonly executing = new AsyncLocalStorage<symbol>();
+  private readonly inFlight = new Set<symbol>();
+
+  /** A failed migration may fence the runtime. No older async command may still resume and
+   * publish files after that fence. Direct, idle integrations can also publish. */
+  assertExclusiveCommand(): void {
+    const current = this.executing.getStore();
+    if (this.inFlight.size && (this.inFlight.size !== 1 || !current || !this.inFlight.has(current))) {
+      throw new CommandError("failed", say("Une commande est encore en cours. Réessayez la modification de définition.",
+        "Another command is still running. Retry the definition edit."));
+    }
+  }
+
+  suspend(reason: string): void { this.suspended = reason; }
+
   private readonly commands = new Map<string, CommandDef>();
   private readonly listeners = new Set<(e: CommandEvent) => void>();
 
@@ -124,6 +141,7 @@ export class CommandRegistry {
   }
 
   async invoke(name: string, rawArgs: unknown, ctx: CommandContext): Promise<unknown> {
+    if (this.suspended) throw new CommandError("failed", this.suspended);
     const def = this.commands.get(name);
     if (!def) throw new CommandError("unknown", say(`commande inconnue : ${name}`, `unknown command: ${name}`));
     if (!ctx.can(def.right) || !allowsOrigin(def, ctx.origin)) throw new CommandError("forbidden", say(`droit requis : ${def.right}`, `right required: ${def.right}`));
@@ -138,9 +156,11 @@ export class CommandRegistry {
     }
     const quiet = Boolean(def.readOnly) || def.dry?.(parsed.data) === true;
     const event: CommandEvent = { name, origin: ctx.origin, args: def.eventArgs ? def.eventArgs(parsed.data) : parsed.data, ok: true, at: Date.now(), ...(ctx.who ? { who: ctx.who } : {}), ...(def.changes ? { changes: def.changes } : {}) };
+    const execution = Symbol(name);
+    this.inFlight.add(execution);
     try {
-      const result = await def.run(parsed.data, ctx);
-      if (!quiet) this.onStateChange();
+      const result = await this.executing.run(execution, () => def.run(parsed.data, ctx));
+      if (!quiet && !this.suspended) this.onStateChange();
       return result;
     } catch (err) {
       event.ok = false;
@@ -148,7 +168,8 @@ export class CommandRegistry {
       if (err instanceof CommandError) throw err;
       throw new CommandError("failed", event.error);
     } finally {
-      if (!quiet) for (const l of this.listeners) l(event);
+      this.inFlight.delete(execution);
+      if (!quiet && !this.suspended) for (const l of this.listeners) l(event);
     }
   }
 }

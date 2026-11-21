@@ -259,10 +259,12 @@ test("creates a 16-bit fixture, inspects its DMX modes, previews, saves and rest
   await editor.getByRole("tab", { name: "Modes" }).click();
   await editor.getByRole("button", { name: "Descendre Pan", exact: true }).click();
   await prepare.click();
-  await expect(review).toContainText("Lyre test éditeur");
-  await expect(review).toContainText("Enregistrement bloqué");
-  await expect(editor.getByRole("button", { name: "Enregistrer la définition" })).toBeDisabled();
-  await snap(editor, "phone-blocked-patch");
+  const migration = review.getByRole("region", { name: "Report DMX", exact: true });
+  await expect(migration).toContainText("Lyre test éditeur");
+  await migration.getByText("Positions des canaux (2)", { exact: true }).click();
+  await expect(migration.getByText("Pan · 1 → 2", { exact: true })).toBeVisible();
+  await expect(save).toBeEnabled();
+  await snap(editor, "phone-patch-migration");
   expect(errors).toEqual([]);
 });
 

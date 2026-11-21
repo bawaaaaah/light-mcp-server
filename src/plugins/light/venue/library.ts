@@ -83,11 +83,11 @@ export function copyDefinition(source: string, target: string): FixtureDefinitio
 }
 
 /** Bytes written through a temporary file renamed over the target: the library never reads half a file. */
-export function writeWhole(target: string, bytes: Uint8Array, exclusive = false, beforePublish?: () => void): void {
+export function writeWhole(target: string, bytes: Uint8Array, exclusive = false, beforePublish?: () => void, mode?: number): void {
   mkdirSync(path.dirname(target), { recursive: true });
   const tmp = `${target}.tmp-${randomBytes(6).toString("hex")}`;
   try {
-    writeFileSync(tmp, bytes);
+    writeFileSync(tmp, bytes, { mode });
     beforePublish?.();
     if (exclusive) linkSync(tmp, target); // publish a new file atomically without clobbering a concurrent creation
     else renameSync(tmp, target);

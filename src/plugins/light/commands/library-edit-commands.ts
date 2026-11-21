@@ -7,12 +7,14 @@ import { z } from "zod";
 import { say } from "../../../core/lang.js";
 import { MAX_DEFINITION_BYTES } from "../data/archive-fixtures.js";
 import { FolderStore, stableStringify } from "../data/store.js";
-import { showsOnVenue } from "../data/show-folders.js";
+import { settingsOn, showsOnVenue, unreadableWhy } from "../data/show-folders.js";
 import { PatchedFixtureSchema } from "../venue/venue.js";
 import { AliasSchema, aliasOf } from "../venue/aliases.js";
 import { decodeDefinition, encodeDefinition, readDefinitionText } from "../venue/definition-files.js";
 import { freeFileName, libraryId, parseLibraryId, writeWhole } from "../venue/library.js";
+import type { FixtureCarried } from "../venue/mode-change.js";
 import { fixtureNameKey, isGenericDimmer } from "../venue/names.js";
+import { dmxSpan, UNIVERSE_SLOTS } from "../venue/patch-check.js";
 import { modelKeyOrUndefined } from "../venue/overrides.js";
 import { emptyQxfDraft, prepareQxfDraft, qxfDraftSchema, readQxfDraft, type QxfDraft } from "../venue/qxf-edit.js";
 import { qxfFileName } from "../venue/qxf-export.js";
@@ -22,7 +24,10 @@ import { managedGoboKey, type GoboReference } from "../venue/gobo-reference.js";
 import { draftValues } from "../venue/qxf-roundtrip.js";
 import type { LibraryServices } from "./library-commands.js";
 import { withDefinitionLocks } from "../venue/definition-lock.js";
-import { fixtureEditImpact } from "./library-edit-impact.js";
+import { checkMigrationVenue, readMigrationShow } from "./library-edit-inventory.js";
+import { definitionReferenceChanges, type DefinitionReferenceChanges, type DefinitionShow } from "./library-edit-migration.js";
+import { publishDefinitionMigration } from "./library-edit-publication.js";
+import { fixtureEditImpact, type FixtureEditImpact } from "./library-edit-impact.js";
 import { ANSWERING_ORIGINS, CommandError, type CommandContext, type CommandRegistry } from "./registry.js";
 
 const sizeMessage = () => say("La définition dépasse la limite de 4 Mio des archives .lightshow.", "The definition exceeds the .lightshow archive limit of 4 MiB.");
@@ -40,7 +45,23 @@ type DefinitionText = ReturnType<typeof readDefinitionText>;
 type SourceFile = { path: string; file: string; folder: "venue" | "shared" };
 const digest = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 const stale = () => new CommandError("failed", say("La source ou le plan a changé. Rouvrez la définition et vérifiez le plan.", "The source or plan changed. Reopen the definition and review the plan."), { stale: true });
-const confirmation = { dryRun: z.boolean().default(false), token: z.string().optional() };
+const confirmation = {
+  dryRun: z.boolean().default(false), token: z.string().optional(),
+  modeMap: z.record(z.string(), z.string().min(1)).default({}).describe("Exact old resolved mode name to new mode name for a renamed or removed mode."),
+  force: z.boolean().default(false).describe("Confirm new DMX overlaps in a migration that preserves references."),
+  confirmShared: z.boolean().default(false).describe("Confirm the migration for every show sharing the venue."),
+};
+type ReviewOptions = { modeMap: Record<string, string>; force: boolean; confirmShared: boolean };
+export type DefinitionMigrationReport = Pick<FixtureEditImpact, "fixtures" | "mappingRequired" | "modes" | "overlaps" | "beyond" | "irreversiblePatches" | "aliasModes">
+  & Omit<DefinitionReferenceChanges, "writes"> & {
+    beyondReferences: (FixtureCarried & {
+      show: string; universe: number; addressBefore: number; addressAfter: number; message: string;
+    })[];
+    hasLosses: boolean; canConfirm: boolean; requiresForce: boolean; requiresShared: boolean;
+    unreadable: { id: string; reason: string }[];
+  };
+const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
+
 const historyFile = (name: string) => path.join("fixture-definitions", name);
 
 export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServices, libraryFile: (id: string) => SourceFile, artwork: GoboImageStore): void {
@@ -110,7 +131,16 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     }
   }
 
-  function savePlan(file: SourceFile | undefined, current: DefinitionText | undefined, bytes: Buffer) {
+  function checkShowVenue(show: string): void {
+    const { venue: persisted } = settingsOn(s.dataRoot, show);
+    const opened = s.venue();
+    if (persisted !== opened) throw new Error(say(
+      `Le show sur disque utilise le lieu « ${persisted} ». Le lieu ouvert est « ${opened} ».`,
+      `The show on disk uses venue “${persisted}”. The open venue is “${opened}”.`,
+    ));
+  }
+
+  function savePlan(file: SourceFile | undefined, current: DefinitionText | undefined, bytes: Buffer, options: ReviewOptions) {
     const read = decodeDefinition(bytes);
     const def = parseQxf(read.text);
     const dir = venue.libraryDirs[0];
@@ -126,7 +156,8 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     const unchanged = Boolean(existing?.bytes.equals(bytes));
     const old = existing ? parseQxf(existing.text) : undefined;
     const changedName = !old || fixtureNameKey(old) !== fixtureNameKey(def);
-    const { usedBy, references, blockers } = fixtureEditImpact(s.runtime, target, def, read.encoding);
+    const impact = fixtureEditImpact(s.runtime, target, old, def, read.encoding, options.modeMap);
+    const { usedBy, blockers } = impact;
     if (changedName) {
       if (isGenericDimmer(def.manufacturer, def.model) || aliasOf(venue.aliases, def.manufacturer, def.model) || venue.definitionFileFor(def.manufacturer, def.model)) {
         blockers.push(say("Ce modèle existe dans la bibliothèque. Choisissez un autre fabricant ou modèle pour la copie.", "This model already exists in the library. Choose another manufacturer or model for the copy."));
@@ -138,22 +169,92 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
         }
       }
     }
-    const sharedShows = usedBy.length ? showsOnVenue(s.dataRoot, s.venue(), path.basename(s.runtime.store.root), (id) => {
-      blockers.push(say(`Impossible de vérifier le lieu du show « ${id} ».`, `Cannot check the venue of show “${id}”.`));
-    }).map(({ id, settings }) => ({ id, name: settings.name || id })) : [];
-    return { target, review: { id: libraryId("venue", name), file: name, manufacturer: def.manufacturer, model: def.model, usedBy, references, blockers, sharedShows, unchanged } };
+    const openShow = path.basename(s.runtime.store.root);
+    const unreadable: { id: string; reason: string }[] = [];
+    const failedShow = (id: string, reason: string) => {
+      unreadable.push({ id, reason });
+      blockers.push(say(`Impossible de vérifier le show « ${id} » (${reason}).`, `Cannot check show “${id}” (${reason}).`));
+    };
+    try {
+      checkShowVenue(openShow);
+    } catch (error) {
+      failedShow(openShow, unreadableWhy(error));
+    }
+    const sharedShows = usedBy.length ? showsOnVenue(s.dataRoot, s.venue(), openShow, failedShow)
+      .map(({ id, settings }) => ({ id, name: settings.name || id })).sort(byId) : [];
+    const shows: DefinitionShow[] = [];
+    if (impact.remaps.size) {
+      for (const show of [{ id: openShow, name: s.runtime.settings.name || openShow }, ...sharedShows]) {
+        try {
+          const live = show.id === openShow ? s.runtime : undefined;
+          if (live) checkMigrationVenue(live);
+          shows.push(readMigrationShow(path.join(s.dataRoot, "shows", show.id), show, live));
+        } catch (error) {
+          failedShow(show.id, unreadableWhy(error));
+        }
+      }
+    }
+    const { writes, ...records } = definitionReferenceChanges(impact.remaps, impact.inverse, impact.writes, venue.canvases.list().sort(byId), shows);
+    const here = records.shows.find((show) => show.id === openShow);
+    const local = [...(here?.carried ?? []), ...records.canvases];
+    const references = impact.fixtures.map(({ id }) => ({ fixture: id, carried: local.filter((row) => row.fixture === id) }));
+    const addresses = new Map(impact.fixtures.map((f) => [f.id, f.address]));
+    const beyondReferences = records.shows.flatMap((show) => show.carried.flatMap((row) => {
+      const address = addresses.get(row.fixture);
+      if (!address || row.to === undefined) return [];
+      const from = address.from + row.from;
+      const to = address.from + row.to;
+      if (from > UNIVERSE_SLOTS || to <= UNIVERSE_SLOTS) return [];
+      const fixtureName = venue.fixtures.get(row.fixture)?.name ?? row.fixture;
+      const where = dmxSpan(address.universe, to, to);
+      const message = say(
+        `${show.name} — ${row.name}, ${fixtureName} : le canal « ${row.channel} » passerait de ${from} à ${where}, au-delà de 512.`,
+        `${show.name} — ${row.name}, ${fixtureName}: channel “${row.channel}” would move from ${from} to ${where}, beyond 512.`,
+      );
+      return [{ show: show.id, ...row, universe: address.universe, addressBefore: from, addressAfter: to, message }];
+    }));
+    const hasLosses = impact.irreversiblePatches.length > 0 || impact.aliasModes.length > 0 || records.irreversibleMoves.length > 0 || records.canvases.some((c) => c.fate === "lost") ||
+      records.shows.some((show) => show.carried.some((c) => c.fate === "lost"));
+    const requiresForce = !hasLosses && impact.overlaps.length > 0;
+    const requiresShared = impact.fixtures.length > 0 && sharedShows.length > 0;
+    for (const beyond of [...impact.beyond, ...beyondReferences]) blockers.push(beyond.message);
+    for (const row of impact.irreversiblePatches) blockers.push(say(
+      `${venue.fixtures.get(row.fixture)?.name ?? row.fixture} — un retour au QXF ne peut pas rétablir le patch original du mode « ${row.from} » après son passage à « ${row.to} ».`,
+      `${venue.fixtures.get(row.fixture)?.name ?? row.fixture} — restoring the QXF cannot recover the original patch for mode “${row.from}” after changing to “${row.to}”.`,
+    ));
+    if (hasLosses) blockers.push(say("La perte de références nécessite un historique permettant de récupérer leurs valeurs.", "Losing references requires a history that restores their original values."));
+    if (impact.remaps.size && !hasLosses) {
+      try {
+        s.runtime.prepareDefinitionPlayback(impact.remaps, impact.inverse);
+      } catch (error) {
+        blockers.push(unreadableWhy(error));
+      }
+    }
+    const canConfirm = blockers.length === 0;
+    if (canConfirm) {
+      if (requiresForce && !options.force) blockers.push(say("Confirmez le chevauchement DMX.", "Confirm the DMX overlap."));
+      if (requiresShared && !options.confirmShared) blockers.push(say("Confirmez la modification du lieu pour les shows qui le partagent.", "Confirm the venue edit for the shows sharing it."));
+    }
+    const migration: DefinitionMigrationReport = {
+      fixtures: impact.fixtures, mappingRequired: impact.mappingRequired, modes: impact.modes, ...records,
+      overlaps: impact.overlaps, beyond: impact.beyond, beyondReferences, irreversiblePatches: impact.irreversiblePatches, aliasModes: impact.aliasModes, hasLosses, canConfirm, requiresForce, requiresShared, unreadable,
+    };
+    return { target, writes, remaps: impact.remaps, inverse: impact.inverse, review: { id: libraryId("venue", name), file: name, manufacturer: def.manufacturer, model: def.model, usedBy, references, blockers, sharedShows, unchanged, migration } };
   }
 
-  function finish(file: SourceFile | undefined, read: DefinitionText | undefined, bytes: Buffer, revision: string, check: { dryRun: boolean; token?: string }, ctx: CommandContext, key: string | undefined, assertSource: () => void, images?: GoboReference[]) {
+  function finish(file: SourceFile | undefined, read: DefinitionText | undefined, bytes: Buffer, revision: string, check: ReviewOptions & { dryRun: boolean; token?: string }, ctx: CommandContext, key: string | undefined, assertSource: () => void, images?: GoboReference[]) {
     checkSize(bytes.length);
     venue.refreshDefinitions();
-    const { target, review: fixture } = savePlan(file, read, bytes);
+    const { target, review: fixture, writes, remaps, inverse } = savePlan(file, read, bytes, check);
     const review = images?.length ? { ...fixture, images } : fixture;
-    const payload = stableStringify(["library.edit/v1", place(), ctx.origin, ctx.role, ctx.who, revision, digest(bytes), review]);
+    const sourceVersion = digest(stableStringify([place(), target, read && digest(read.bytes)]));
+    const reviewVersion = digest(stableStringify([sourceVersion, revision, digest(bytes), writes, review.migration, review.sharedShows, images]));
+    const options = { modeMap: check.modeMap, force: review.migration.requiresForce && check.force, confirmShared: review.migration.requiresShared && check.confirmShared };
+    const payload = stableStringify(["library.edit/v2", ctx.origin, ctx.role, ctx.who, reviewVersion, options, review]);
     // The server and offline CLI sign with the installation credential. An embedded runtime without
     // authentication uses a content revision, like shared calibration; rights are checked on every invocation.
     const token = key ? createHmac("sha256", key).update(payload).digest("hex") : digest(payload);
-    const plan = { ...review, token };
+    const plan = { ...review, sourceVersion, reviewVersion, token };
     if (check.dryRun) return plan;
     checkPatchOnDisk();
     if (review.blockers.length) throw new CommandError("failed", review.blockers.join("\n"), plan);
@@ -165,13 +266,24 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       previous = venue.store.backup(historyFile(file.file), target, new Date(s.now?.() ?? Date.now()), read.bytes);
       if (!previous) throw new Error(say("Historique du lieu indisponible.", "The venue history is unavailable."));
     }
+    const verify = () => {
+      assertSource();
+      checkShowVenue(path.basename(s.runtime.store.root));
+      if (file && read && !readDefinitionText(target).bytes.equals(read.bytes)) throw stale();
+    };
     try {
-      writeWhole(target, bytes, !file, () => {
-        assertSource();
-        if (file && read && !readDefinitionText(target).bytes.equals(read.bytes)) throw stale();
-      });
+      if (remaps.size) {
+        if (review.migration.hasLosses || !file || !read) throw new Error(say("La migration exige un fichier privé et un report réversible.", "Migration requires a private file and a reversible mapping."));
+        publishDefinitionMigration({ dataRoot: s.dataRoot, runtime: s.runtime, writes, remaps, inverse,
+          qxf: { target, before: read.bytes, after: bytes }, assertSource: () => {
+            verify();
+            for (const other of review.sharedShows) checkShowVenue(other.id);
+          } });
+        return { ...plan, previous };
+      }
+      writeWhole(target, bytes, !file, verify);
     } catch (error) {
-      if (file && previous) venue.store.discardBackup(previous, historyFile(file.file));
+      if (file && previous && !venue.store.quarantined) venue.store.discardBackup(previous, historyFile(file.file));
       throw error;
     }
     try {
@@ -200,8 +312,8 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
   });
   reg.register({
     name: "library.edit", title: "Enregistrer une définition privée", titleEn: "Save a private fixture definition",
-    description: "Check the edited draft against its original bytes and patch. Set a capability image to an uploaded reference, or null to remove it. An omitted field keeps its source image. Use dryRun first, then submit the same draft, source, version and returned token. Used modes requiring remapping are blocked. A changed private file keeps its previous version for library.edit.restore.",
-    right: "show:write", hints: "D", changes: ["definitions"], profiles: ["setup"],
+    description: "Preview the edited draft against its original bytes and patch. Set a capability image to an uploaded reference, omit it to keep the original, or use null to remove it. Submit the reviewed draft, source, modeMap, confirmations and token to migrate reversible mode and channel references in all affected shows. A changed private file keeps its previous version for library.edit.restore.",
+    right: "show:write", hints: "D", changes: ["definitions", "patch", "looks", "faders", "canvases", "motion"], profiles: ["setup"],
     schema: z.object({ source: qxfSourceSchema, version: z.string(), draft: qxfDraftSchema, ...confirmation }),
     dry: (a) => a.dryRun, eventArgs: ({ draft }) => ({ manufacturer: draft.manufacturer, model: draft.model }),
     run: async (a, ctx) => {
@@ -227,7 +339,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
   reg.register({
     name: "library.edit.restore", title: "Revenir à une version de la définition", titleEn: "Restore a fixture definition version",
     description: "Restore exact bytes from the private file’s own version history. Preview with dryRun and submit the returned token. The patch checks and the backup of the version being replaced are the same as for library.edit.",
-    right: "show:write", hints: "D", changes: ["definitions"], profiles: ["setup"],
+    right: "show:write", hints: "D", changes: ["definitions", "patch", "looks", "faders", "canvases", "motion"], profiles: ["setup"],
     schema: z.object({ id: z.string().min(1), previous: z.string().min(1), ...confirmation }), dry: (a) => a.dryRun,
     eventArgs: ({ id, previous }) => ({ id, previous }),
     run: async (a, ctx) => {
