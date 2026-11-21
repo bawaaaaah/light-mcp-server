@@ -360,7 +360,7 @@ Constats, relevés dans le code ([venue.ts](../src/plugins/light/venue/venue.ts)
 - Aujourd'hui les gobos ne sont que des noms (« Gobo 1… ») ; QLC+ sait y associer une image, on ne la lit pas.
 - **Proposition** : lire l'image d'une capacité quand la définition en a une ; sinon une **bibliothèque d'images** par type de projecteur (`data/gobos/`, privée) associée par fichier annexe (`<définition>.gobos.json` : case → image ou nom), plus un petit jeu de formes génériques libres de droit livré dans le dépôt (point, étoile, rayons, cercles…).
 - **Où** : sélecteur de gobo (miniatures dans la liste de plages du fader, T6), éditeur de look, aperçu de la scène (le faisceau prend la forme du gobo, en option), export `.lightshow` (images embarquées comme les définitions, d2f7844).
-- **Validé (2026-11-21)** : téléversement PNG ou SVG. Si une image référencée dans le `.qxf` manque, conserver la référence et proposer son remplacement. Reste à fixer la taille maximale et le parcours de téléversement dans l’éditeur.
+- **Premier lot (2026-11-21)** : l’éditeur de la Bibliothèque accepte le PNG ou le SVG statique jusqu’à 1 Mio et 2 048 pixels par côté. La référence d’une image manquante reste affichée et remplaçable. L’aperçu présente ajouts, remplacements et retraits. Les images utilisées voyagent avec les définitions d’une archive `.lightshow`. Reste : vignettes dans les sélecteurs de plages et les looks, rendu sur le plan et archives `.lightinstall`.
 
 ### T20 — Bibliothèque des projecteurs : gestion complète
 - **Découpée** : **T20a — fait (2026-11-11)** (phase 2) = détection des doublons et avertissement dans « Vérifier le show » ; **T20b** (phase 4) = tout le reste (page, fusion, duplication, éditeur, suppression).

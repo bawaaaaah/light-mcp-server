@@ -24,6 +24,7 @@ export interface XmlElement {
   /** Written `<X/>`: no end tag, no content. */
   selfClosing: boolean;
   children: XmlElement[];
+  instructions?: { target: string; start: number; end: number }[];
 }
 
 /**
@@ -54,7 +55,11 @@ export function scan(xml: string, instruction?: (start: number, end: number) => 
     else if (xml.startsWith("<![CDATA[", i)) next = skipTo("]]>", i + 9);
     else if (xml.startsWith("<?", i)) {
       next = skipTo("?>", i + 2);
-      if (!stack.length) instruction?.(i, next);
+      const parent = stack.at(-1);
+      if (parent) {
+        const target = /^<\?([^?\s]+)/.exec(xml.slice(i, next))?.[1];
+        if (target) (parent.instructions ??= []).push({ target, start: i, end: next });
+      } else instruction?.(i, next);
     }
     else if (xml.startsWith("<!", i)) {
       // a DOCTYPE with an internal subset (`[ <!ENTITY …> ]`) ends at the `>` after its `]`

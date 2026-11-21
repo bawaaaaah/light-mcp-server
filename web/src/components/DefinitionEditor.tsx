@@ -2,16 +2,21 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactEleme
 import type { QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands";
 import type { Carried } from "../../../src/plugins/light/venue/mode-change";
 import type { QxfDraft } from "../../../src/plugins/light/venue/qxf-draft";
+import type { GoboImageKey } from "../../../src/plugins/light/venue/gobo-image";
+import type { GoboReference } from "../../../src/plugins/light/venue/gobo-reference";
 import { ApiError, cmd, downloadLibraryDefinition } from "../api";
-import { draftReadiness, sameDraftStructure, type EmptyDraftHead } from "../fixture-draft";
+import { fileBase64 } from "../file-base64";
+import { draftArtworkChanges, draftReadiness, sameDraftStructure, type EmptyDraftHead } from "../fixture-draft";
 import { useT } from "../i18n-context";
 import { ChannelFields, DraftText, ModeFields, PhysicalFields } from "./DefinitionEditorFields";
+import { GoboArtworkPreview, type GoboImages, type UploadGobo } from "./GoboArtwork";
 import { Modal } from "./Modal";
 import { fixtureTypes } from "../qxf-editor-options";
 import "./DefinitionEditor.css";
 
 interface EditableDefinition {
   draft: QxfDraft;
+  images: GoboReference[];
   version: string;
   versions: { stamp: string; at: string }[];
 }
@@ -27,6 +32,7 @@ interface DefinitionPlan {
   sharedShows: { id: string; name: string }[];
   references: { fixture: string; carried: Carried[] }[];
   unchanged: boolean;
+  images?: GoboReference[];
   previous?: string;
 }
 
@@ -49,6 +55,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
   const [source, setSource] = useState(initialSource);
   const [opened, setOpened] = useState<EditableDefinition>();
   const [draft, setDraft] = useState<QxfDraft>();
+  const [uploadedImages, setUploadedImages] = useState<GoboReference[]>([]);
   const [tab, setTab] = useState<Section>("identity");
   const [attempt, setAttempt] = useState(0);
   const [activeChannel, setActiveChannel] = useState("");
@@ -69,9 +76,14 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
   const template = source.kind === "library" && source.action === "copy";
   const available = privateFile ? sections : sections.slice(0, -1);
   const newId = (stem: string) => `new-${stem}-${++count.current}`;
-  const dirty = Boolean(draft && opened && draft !== opened.draft);
   const ready = draft ? draftReadiness(draft) : undefined;
-  const structureChanged = Boolean(draft && opened && (source.kind === "empty" || !sameDraftStructure(opened.draft, draft)));
+  const images = new Map(opened?.images.map((image) => [image.reference, image]));
+  for (const image of uploadedImages) images.set(image.reference, image);
+  const original = opened?.draft;
+  const changedLayout = Boolean(draft && original && !sameDraftStructure(original, draft));
+  const dirty = Boolean(draft && original && (changedLayout ||
+    draft.manufacturer !== original.manufacturer || draft.model !== original.model || draft.type !== original.type || draft.notes !== original.notes));
+  const structureChanged = Boolean(draft && (source.kind === "empty" || changedLayout));
   const invalid = structureChanged && ready && (ready.duplicateChannels || ready.duplicateModes || ready.invalidRanges.length > 0 ||
     ready.invalidColours.length > 0 || ready.missingGroups.length > 0 || ready.invalidBeam || ready.invalidPhysical || ready.emptyHeads.length > 0);
 
@@ -95,6 +107,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
     setStale(undefined);
     setOpened(undefined);
     setDraft(undefined);
+    setUploadedImages([]);
     setReview(undefined);
     setAttempt((n) => n + 1);
   };
@@ -118,24 +131,35 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
       setError(t.staleSource);
     }
   };
-  const run = async (task: () => Promise<void>) => {
+  const run = async (task: () => Promise<void>, reportError?: (message: string) => void) => {
     if (working.current) return;
     working.current = true;
     setBusy(true);
-    setError("");
+    if (!reportError) setError("");
     try {
       await task();
     } catch (cause) {
-      const detail = cause instanceof ApiError ? cause.detail : undefined;
-      const changedPlan = review && typeof detail?.token === "string" && detail.token !== review.plan.token;
-      if (detail?.stale === true || changedPlan) await verifyVersion();
-      else setError((cause as Error).message);
-      window.requestAnimationFrame(() => errorBox.current?.focus());
+      if (reportError) {
+        reportError((cause as Error).message);
+      } else {
+        const detail = cause instanceof ApiError ? cause.detail : undefined;
+        const changedPlan = review && typeof detail?.token === "string" && detail.token !== review.plan.token;
+        if (detail?.stale === true || changedPlan) await verifyVersion();
+        else setError((cause as Error).message);
+        window.requestAnimationFrame(() => errorBox.current?.focus());
+      }
     } finally {
       working.current = false;
       setBusy(false);
     }
   };
+  const uploadGobo: UploadGobo = (file, attach, reportError) => run(async () => {
+    const { reference, id: assetId, format } = await cmd<GoboImageKey & { reference: string }>("library.gobo.put", { base64: await fileBase64(file) });
+    setUploadedImages((previous) => previous.filter((image) => image.reference !== reference).concat({
+      reference, status: "available", asset: { id: assetId, format },
+    }));
+    attach(reference);
+  }, reportError);
   const preview = (change: Change) => void run(async () => {
     const plan = await cmd<DefinitionPlan>(commandOf(change), { ...change.args, dryRun: true });
     setReview({ change, plan });
@@ -155,6 +179,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
       setReview(undefined);
       setOpened(undefined);
       setDraft(undefined);
+      setUploadedImages([]);
       setSource({ kind: "library", id: changed.id, action: "edit" });
       onSaved();
       window.requestAnimationFrame(() => body.current?.scrollTo(0, 0));
@@ -213,7 +238,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
         <div className="qxf-tabs" role="tablist" aria-label={t.editGroup}>
           {available.map((section, index) => (
             <button id={`${id}-tab-${section}`} key={section} type="button" role="tab" aria-selected={tab === section}
-              aria-controls={`${id}-panel`} tabIndex={tab === section ? 0 : -1} onClick={() => focusTab(section)}
+              aria-controls={`${id}-panel`} tabIndex={tab === section ? 0 : -1} disabled={busy} onClick={() => focusTab(section)}
               onKeyDown={(event) => tabKeys(event, index)}>{t[section]}</button>
           ))}
         </div>
@@ -222,7 +247,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
         {review ? (
           <section className="qxf-review" aria-labelledby={`${id}-review`}>
             <h3 ref={reviewTitle} tabIndex={-1} id={`${id}-review`}>{review.change.kind === "save" ? t.previewTitle : t.restoreTitle}</h3>
-            {!stale && <ReviewContents review={review} versions={opened?.versions ?? []} />}
+            {!stale && <ReviewContents review={review} opened={opened} images={images} />}
           </section>
         ) : draft ? (
           <fieldset className="qxf-panel" disabled={busy} id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-tab-${tab}`}>
@@ -242,8 +267,10 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
                 </label>
               </>
             )}
-            {tab === "channels" && <ChannelFields draft={draft} active={activeChannel} setActive={setActiveChannel} onChange={changeDraft} newId={newId} />}
-            {tab === "modes" && <ModeFields draft={draft} sourceModes={opened?.draft.modes ?? []} active={activeMode} setActive={setActiveMode} onChange={changeDraft} newId={newId} />}
+            {tab === "channels" && <ChannelFields draft={draft} original={opened?.draft.channels ?? []} images={images} uploadGobo={uploadGobo}
+              active={activeChannel} setActive={setActiveChannel} onChange={changeDraft} newId={newId} />}
+            {tab === "modes" && <ModeFields draft={draft} sourceModes={opened?.draft.modes ?? []} images={images}
+              active={activeMode} setActive={setActiveMode} onChange={changeDraft} newId={newId} />}
             {tab === "physical" && (
               <>
                 <h3>{t.physical}</h3>
@@ -326,13 +353,15 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
   );
 }
 
-function ReviewContents({ review, versions }: { review: Review; versions: EditableDefinition["versions"] }): ReactElement {
+function ReviewContents({ review, opened, images }: { review: Review; opened?: EditableDefinition; images: GoboImages }): ReactElement {
   const texts = useT();
   const t = texts.definitionEditor;
   const { change, plan } = review;
   const previous = change.kind === "restore" ? change.args.previous : undefined;
-  const restoreAt = versions.find(({ stamp }) => stamp === previous)?.at;
+  const restoreAt = opened?.versions.find(({ stamp }) => stamp === previous)?.at;
   const refs = plan.references.filter(({ carried }) => carried.length > 0);
+  const artworkChanges = change.kind === "save" ? draftArtworkChanges(opened?.draft.channels ?? [], change.args.draft.channels) : [];
+  const missingOnRestore = change.kind === "restore" ? plan.images?.filter(({ status }) => status === "missing") : undefined;
   return (
     <>
       <dl className="qxf-save-file">
@@ -342,6 +371,29 @@ function ReviewContents({ review, versions }: { review: Review; versions: Editab
           <><dt>{t.modes}</dt><dd>{change.args.draft.modes.map((mode) => `${mode.name} · ${mode.channels.length} DMX`).join("  /  ")}</dd></>
         )}
       </dl>
+      {artworkChanges.length > 0 && (
+        <section className="qxf-subsection">
+          <h4>{t.goboChanges}</h4>
+          <ul className="qxf-review-artworks">
+            {artworkChanges.map(({ key, channel, name, reference }) => (
+              <li key={key}>
+                <strong>{channel}{name && ` · ${name}`}</strong>
+                {reference
+                  ? <GoboArtworkPreview reference={reference} resource={images.get(reference)} name={name || channel} />
+                  : <span className="hint">{t.goboRemoved}</span>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {!!missingOnRestore?.length && (
+        <section className="qxf-subsection">
+          <h4>{t.goboRestoreMissing}</h4>
+          <ul className="qxf-review-artworks">
+            {missingOnRestore.map(({ reference }) => <li key={reference} className="qxf-gobo-missing"><code>{reference}</code></li>)}
+          </ul>
+        </section>
+      )}
       {plan.unchanged && <p className="hint">{t.unchanged}</p>}
       {plan.blockers.length > 0 && (
         <div className="qxf-save-blockers" role="alert">

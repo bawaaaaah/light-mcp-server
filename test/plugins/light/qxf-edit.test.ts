@@ -44,6 +44,79 @@ describe("QXF editor codec", () => {
     expect(parseQxf(source).channels.get("Trim")?.fine).to.equal(true);
   });
 
+  it("retains exact vendor labels for older clients, replaces the effective native resource, and refuses to reveal a masked one", () => {
+    const source = fixture.replace('Res1="vendor/shape.svg"', 'Res1="masked.svg" Res="  ven&#100;or/shape.svg  "');
+    const draft = readQxfDraft(source);
+    const cap = draft.channels[2].capabilities[0];
+    expect(cap.image).to.equal("  vendor/shape.svg  ");
+    delete cap.image;
+    expect(writeQxfDraft(source, draft)).to.equal(source);
+    const marker = "light-gobos/" + "a".repeat(64) + ".svg";
+    cap.image = marker;
+    expect(writeQxfDraft(source, draft)).to.equal(source.replace("  ven&#100;or/shape.svg  ", marker));
+    cap.image = null;
+    expect(() => writeQxfDraft(source, draft)).to.throw(/ressource|resource/i);
+    const single = source.replace('Res1="masked.svg" ', "");
+    expect(readQxfDraft(writeQxfDraft(single, draft)).channels[2].capabilities[0].image).to.equal(undefined);
+  });
+
+  it("puts artwork beside typed QLC+ resources, preserving them and all other instructions", () => {
+    for (const attributes of ['Preset="ColorMacro" Res="#F00000" Res1="#0000FF"', 'Preset="StrobeFreqRange" Res1="01.5" Res2="12"']) {
+      const source = fixture.replace('Preset="GoboMacro" Res1="vendor/shape.svg"', attributes)
+        .replace("Shape<!-- keep -->", "Shape<?vendor info?><!-- keep -->");
+      const marker = "light-gobos/" + "b".repeat(64) + ".png";
+      const draft = readQxfDraft(source);
+      draft.channels[2].capabilities[0].image = marker;
+      const linked = writeQxfDraft(source, draft);
+      expect(linked).to.equal(source.replace('<v:Lens ID="7"/>', `<v:Lens ID="7"/><?light-gobo-image ref="${marker}"?>`));
+      expect(parseQxf(linked)).to.deep.equal(parseQxf(source));
+      const loaded = readQxfDraft(linked);
+      expect(loaded.channels[2].capabilities[0].image).to.equal(marker);
+      expect(writeQxfDraft(linked, loaded)).to.equal(linked);
+      loaded.channels[2].capabilities[0].image = null;
+      expect(writeQxfDraft(linked, loaded)).to.equal(source);
+    }
+  });
+
+  it("keeps QLC+ numeric preset parameters through artwork attachment and removal", () => {
+    for (const preset of ["StrobeFrequency", "PulseFrequency", "RampUpFrequency", "RampDownFrequency", "PrismEffectOn",
+      "StrobeFreqRange", "PulseFreqRange", "RampUpFreqRange", "RampDownFreqRange"]) {
+      const attrs = `Preset="${preset}" Res1="01.50" Res2="13"`;
+      const source = fixture.replace('Preset="GoboMacro" Res1="vendor/shape.svg"', attrs);
+      const draft = readQxfDraft(source);
+      const cap = draft.channels[2].capabilities[0];
+      expect(cap.image, preset).to.equal(undefined);
+      cap.image = "light-gobos/" + "1".repeat(64) + ".svg";
+      const updated = writeQxfDraft(source, draft);
+      expect(updated).to.include(attrs);
+      const loaded = readQxfDraft(updated);
+      expect(loaded.channels[2].capabilities[0].image).to.equal(cap.image);
+      loaded.channels[2].capabilities[0].image = null;
+      expect(writeQxfDraft(updated, loaded)).to.equal(source);
+    }
+  });
+
+  it("writes the final native picture preset once, preserving every secondary resource", () => {
+    for (const preset of ["GoboMacro", "GenericPicture", "GoboShakeMacro"]) {
+      for (const resources of ['Res1="#ff0000" Res2="secondary"', 'Res="#ff0000" Res1="#0000ff"']) {
+        const source = fixture.replace('Preset="GoboMacro" Res1="vendor/shape.svg"', `Preset="ColorMacro" ${resources}`);
+        const draft = readQxfDraft(source);
+        const cap = draft.channels[2].capabilities[0];
+        cap.preset = preset;
+        delete cap.color;
+        cap.image = "light-gobos/" + "e".repeat(64) + ".png";
+        const updated = writeQxfDraft(source, draft);
+        expect(updated).to.equal(source.replace('Preset="ColorMacro"', `Preset="${preset}"`).replace("#ff0000", cap.image));
+        expect(readQxfDraft(updated).channels[2].capabilities[0]).to.include({ image: cap.image, color: undefined });
+        expect(parseQxf(updated).channels.get("Gobo")?.capabilities[0].color).to.equal(undefined);
+      }
+    }
+    const plain = fixture.replace('Preset="GoboMacro" Res1="vendor/shape.svg"', 'Preset="GenericPicture"');
+    const fresh = readQxfDraft(plain);
+    fresh.channels[2].capabilities[0].image = "light-gobos/" + "c".repeat(64) + ".svg";
+    expect(writeQxfDraft(plain, fresh)).to.include('Preset="GenericPicture" Res1="light-gobos/');
+  });
+
   it("moves and renames definitions and slots with their metadata and reindexes heads by identity", () => {
     const draft = readQxfDraft(fixture);
     const wheel = draft.channels[2];

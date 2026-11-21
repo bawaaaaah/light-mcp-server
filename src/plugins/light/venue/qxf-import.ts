@@ -4,6 +4,8 @@
  * Pure: takes the XML text.
  */
 import { XMLParser, type EntityDecoderOptions } from "fast-xml-parser";
+import { capabilityHz, effectiveCapabilityResource, isHexColor, isPicturePreset, readImageInstruction, IMAGE_INSTRUCTION, type CapabilityResource } from "./qxf-resource.js";
+import { scan, childrenNamed } from "./qxf-xml.js";
 import { decodeXmlReferences } from "./definition-files.js";
 import { GENERIC_DIMMER_NAMES, sameName } from "./names.js";
 import { capabilityKind, capabilityTags, type CapabilityTag } from "./qxf-capabilities.js";
@@ -170,16 +172,6 @@ const MACHINE_PART = /\b(fan|pump|blower|heater|valve|fluid|mist|output|jet|shot
 const isLevel = (caps: { name: string; preset?: string }[]) =>
   caps.length <= 1 || caps.every((c) => /^Intensity/.test(c.preset ?? "") || /intensit|dimm|level|bright|fade|0\s*[-–]\s*100|%|^(off|blackout|closed?|no function|transparent|0)$/i.test(c.name.trim()));
 
-const isHexColor = (value: unknown): value is string => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
-
-function capabilityHz(preset: unknown, first: unknown, last: unknown): [number, number] | undefined {
-  if (preset !== "StrobeFrequency" && preset !== "StrobeFreqRange") return undefined;
-  const frequency = (value: unknown) => value === undefined || value === "" ? Number.NaN : Number(value);
-  const min = frequency(first);
-  const max = preset === "StrobeFrequency" ? min : frequency(last);
-  return Number.isFinite(min) && Number.isFinite(max) ? [min, max] : undefined;
-}
-
 function channelFrom(node: Record<string, unknown>): FixtureChannel {
   const name = String(node["@_Name"]);
   const preset = node["@_Preset"] as string | undefined;
@@ -188,7 +180,7 @@ function channelFrom(node: Record<string, unknown>): FixtureChannel {
   const capabilities: FixtureCapability[] = ((node.Capability as Record<string, unknown>[] | undefined) ?? []).map((c) => {
     const capName = text(c);
     const capPreset = c["@_Preset"] as string | undefined;
-    const hex = [c["@_Res1"], c["@_Res"], c["@_Color"]].find(isHexColor);
+    const hex = isPicturePreset(capPreset) ? undefined : [c["@_Res1"], c["@_Res"], c["@_Color"]].find(isHexColor);
     // a split slot's second colour: Res2 in QLC+ 4.12+, Color2 before (Res2 also carries a strobe's top frequency: a number)
     const hex2 = hex ? [c["@_Res2"], c["@_Color2"]].find(isHexColor) : undefined;
     const hz = capabilityHz(capPreset, c["@_Res1"], c["@_Res2"]);
@@ -262,46 +254,55 @@ function qxfRoot(xml: string, reader: XMLParser): Record<string, unknown> {
   return root;
 }
 
-type CapabilityResource =
-  | { kind: "color"; value: string }
-  | { kind: "frequency"; value: [number, number] }
-  | { kind: "reference"; value: string };
-
-export type QxfCapabilityResource = CapabilityResource & {
+export type QxfCapabilityResource = (CapabilityResource | { kind: "artwork"; value: string }) & {
   channel: string;
   /** Occurrence of this channel name: some legacy definitions repeat names. */
   occurrence: number;
   index: number;
 };
 
-function effectiveCapabilityResource(cap: Record<string, unknown>): CapabilityResource | undefined {
-  const primary = cap["@_Res"] ?? cap["@_Res1"];
-  // Older wheels write the colour in Color alone, equivalent to a hex primary resource.
-  const legacyColor = cap["@_Color"];
-  const value = primary ?? (typeof legacyColor === "string" && isHexColor(legacyColor.trim()) ? legacyColor : undefined);
-  if (typeof value !== "string" || value === "") return undefined;
-  if (isHexColor(value.trim())) return { kind: "color", value: value.trim().toLowerCase() };
-  const preset = cap["@_Preset"];
-  const hz = capabilityHz(typeof preset === "string" ? preset.trim() : preset, value, cap["@_Res2"]);
-  if (hz) return { kind: "frequency", value: hz };
-  return { kind: "reference", value };
-}
-
 /** QLC+ gives legacy Res precedence over Res1. Compare the effective typed value even when the
  * engine imports a different field, and retain the exact spelling of opaque resources. */
 export function* qxfCapabilityResources(xml: string): Generator<QxfCapabilityResource> {
   const root = qxfRoot(xml, resourceParser);
+  const positions = xml.includes(`<?${IMAGE_INSTRUCTION}`) ? scan(xml).find((node) => node.name === "FixtureDefinition") : undefined;
+  const rows = positions && childrenNamed(positions, "Channel");
   const occurrences = new Map<string, number>();
-  for (const channel of (root.Channel as Record<string, unknown>[] | undefined) ?? []) {
+  const channels = (root.Channel as Record<string, unknown>[] | undefined) ?? [];
+  for (const [channelIndex, channel] of channels.entries()) {
     const name = String(channel["@_Name"]).trim();
     const occurrence = occurrences.get(name) ?? 0;
     occurrences.set(name, occurrence + 1);
     const caps = (channel.Capability as Record<string, unknown>[] | undefined) ?? [];
+    const row = rows?.[channelIndex];
+    const slots = row && childrenNamed(row, "Capability");
     for (const [index, cap] of caps.entries()) {
-      const resource = effectiveCapabilityResource(cap);
+      const resource = effectiveCapabilityResource((key) => cap[`@_${key}`]);
       if (resource) yield { channel: name, occurrence, index, ...resource };
+      const instructions = slots?.[index]?.instructions;
+      if (instructions) {
+        const artwork = readImageInstruction(instructions.filter((i) => i.target === IMAGE_INSTRUCTION).map((i) => xml.slice(i.start, i.end)));
+        if (artwork) yield { channel: name, occurrence, index, kind: "artwork", value: artwork };
+      }
     }
   }
+}
+
+/** Per-slot artwork bindings, including a native QLC+ picture under an application override. */
+export function qxfArtworkBindings(xml: string | undefined): Map<string, string> {
+  const bindings = new Map<string, string>();
+  if (xml && (xml.includes("Res") || xml.includes(IMAGE_INSTRUCTION))) {
+    for (const slot of qxfCapabilityResources(xml)) {
+      if (slot.kind === "reference" || slot.kind === "artwork") {
+        bindings.set(JSON.stringify([slot.channel, slot.occurrence, slot.index, slot.kind]), slot.value);
+      }
+    }
+  }
+  return bindings;
+}
+
+export function artworkBindingsChanged(before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>): boolean {
+  return before.size !== after.size || [...after].some(([slot, ref]) => before.get(slot) !== ref);
 }
 
 export function parseQxf(xml: string, entitiesRead?: (value: Record<string, string>) => void): FixtureDefinition {

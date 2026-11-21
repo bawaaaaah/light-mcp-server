@@ -23,13 +23,13 @@ export class QxfFragment {
     return this.node ? childrenNamed(this.node, tag).map((node) => new QxfFragment(tag, this.xml, node, this.entities)) : [];
   }
 
-  attr(name: string): string | undefined {
+  attr(name: string, trim = true): string | undefined {
     const found = this.node?.attrs.find((attribute) => attribute.name === name);
-    return found && decodeXmlReferences(found.raw.trim(), this.entities);
+    return found && decodeXmlReferences(trim ? found.raw.trim() : found.raw, this.entities);
   }
 
-  setAttr(name: string, value: string | undefined): void {
-    if (this.attr(name) === value) return;
+  setAttr(name: string, value: string | undefined, trim = true): void {
+    if (this.attr(name, trim) === value) return;
     if (!this.node) {
       if (value !== undefined) this.edits.push({ at: 0, end: 0, text: ` ${name}="${escapeAttr(value)}"` });
       return;
@@ -39,6 +39,16 @@ export class QxfFragment {
       const old = this.node.attrs.find((attribute) => attribute.name === name);
       if (old) this.edits.push({ at: old.start, end: old.valueEnd + 1, text: "" });
     }
+  }
+
+  instructions(target: string): string[] {
+    return (this.node?.instructions ?? []).filter((i) => i.target === target).map((i) => this.xml.slice(i.start, i.end));
+  }
+
+  setInstruction(target: string, content: string): void {
+    const found = this.node?.instructions?.find((i) => i.target === target);
+    if (found) this.edits.push({ at: found.start, end: found.end, text: content });
+    else this.append(content);
   }
 
   /** Direct text only. Comments, processing instructions and nested vendor elements retain their own slots. */

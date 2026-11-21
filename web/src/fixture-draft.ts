@@ -67,15 +67,49 @@ function invalidBeamAngles(physical: QxfPhysicalDraft, defaults?: QxfPhysicalDra
 /** Compare the same fields as the codec's structural check, with stable object keys and ordered rows. */
 export function sameDraftStructure(left: QxfDraft, right: QxfDraft): boolean {
   if (left.channels === right.channels && left.modes === right.modes && left.physical === right.physical) return true;
+  const sourceById = new Map(left.channels.map((channel) => [channel.id, channel]));
+  const normalizedChannels = right.channels.map((channel) => {
+    const original = sourceById.get(channel.id);
+    if (channel === original) return channel;
+    const capsById = new Map(original?.capabilities.map((cap) => [cap.id, cap]));
+    return { ...channel, capabilities: channel.capabilities.map((cap) => ({
+      ...cap, image: effectiveArtwork(capsById.get(cap.id)?.image, cap.image),
+    })) };
+  });
   const structure = ({ channels, modes, physical }: QxfDraft) => JSON.stringify(
     { channels, modes, physical },
-    (_key, value: unknown) => {
+    (key, value: unknown) => {
+      if (key === "image" && value === null) return undefined;
       if (!value || typeof value !== "object" || Array.isArray(value)) return value;
       const fields = value as Record<string, unknown>;
-      return Object.fromEntries(Object.keys(fields).sort().map((key) => [key, fields[key]]));
+      return Object.fromEntries(Object.keys(fields).sort().map((field) => [field, fields[field]]));
     },
   );
-  return structure(left) === structure(right);
+  return structure(left) === structure({ ...right, channels: normalizedChannels });
+}
+
+// Omission keeps the source reference. A null image explicitly detaches it.
+function effectiveArtwork(original: string | null | undefined, edited: string | null | undefined): string | undefined {
+  return (edited === undefined ? original : edited) ?? undefined;
+}
+
+export function draftArtworkChanges(
+  original: readonly QxfChannelDraft[],
+  edited: readonly QxfChannelDraft[],
+): { key: string; channel: string; name: string; reference: string | undefined }[] {
+  const artworkRows = (channels: readonly QxfChannelDraft[]) => new Map(channels.flatMap((channel) =>
+    channel.capabilities.map((cap) => [JSON.stringify([channel.id, cap.id]), { channel: channel.name, name: cap.name, reference: cap.image }] as const),
+  ));
+  const before = artworkRows(original);
+  const after = artworkRows(edited);
+  return [...new Set([...before.keys(), ...after.keys()])].flatMap((key) => {
+    const prior = before.get(key);
+    const next = after.get(key);
+    const reference = next && effectiveArtwork(prior?.reference, next.reference);
+    const label = reference ? next : prior;
+    if ((prior?.reference ?? undefined) === reference || !label) return [];
+    return [{ ...label, key, reference }];
+  });
 }
 
 export interface EmptyDraftHead { modeId: string; modeName: string; headId: string; number: number }

@@ -12,6 +12,7 @@ const physical = z.object({
 });
 const capability = z.object({
   id, name: text, min: z.number().int().min(0).max(255), max: z.number().int().min(0).max(255),
+  image: text.nullable().optional(),
   preset: text.optional(), color: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
 });
 const channel = z.object({

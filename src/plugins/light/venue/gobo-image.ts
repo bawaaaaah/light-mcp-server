@@ -5,8 +5,8 @@ import { say } from "../../../core/lang.js";
 import { PNG_SIGNATURE, readGoboPng } from "./gobo-png.js";
 import { readGoboSvg } from "./gobo-svg.js";
 
-export const MAX_GOBO_IMAGE_BYTES = 1024 * 1024;
-export const MAX_GOBO_IMAGE_DIMENSION = 2048;
+import { MAX_GOBO_IMAGE_BYTES, MAX_GOBO_IMAGE_DIMENSION } from "./gobo-limits.js";
+export { MAX_GOBO_IMAGE_BYTES, MAX_GOBO_IMAGE_DIMENSION } from "./gobo-limits.js";
 type ImageType = { format: "png"; mime: "image/png" } | { format: "svg"; mime: "image/svg+xml" };
 export type GoboImageInfo = ImageType & { id: string; width: number; height: number };
 export type GoboImageKey = Pick<GoboImageInfo, "id" | "format">;

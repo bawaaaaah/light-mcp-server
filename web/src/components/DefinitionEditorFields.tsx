@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
+import { GoboArtworkFields, GoboArtworkPreview, type GoboImages, type UploadGobo } from "./GoboArtwork";
 import type { QxfCapabilityDraft, QxfChannelDraft, QxfDraft, QxfModeDraft, QxfPhysicalDraft } from "../../../src/plugins/light/venue/qxf-draft";
 import { invalidPhysicalValue, isPhysicalInteger, isSlotColour, moveDraftRow, physicalIntegerMax, rangeIssues, removeModeSlots, replaceDraftRow } from "../fixture-draft";
 import { useT } from "../i18n-context";
@@ -89,10 +90,13 @@ function RowActions({ label, index, count, onMove, onRemove }: {
   );
 }
 
-function CapabilityFields({ cap, name, channelName, onChange, onRemove }: {
+function CapabilityFields({ cap, name, channelName, originalImage, images, uploadGobo, onChange, onRemove }: {
   cap: QxfCapabilityDraft;
   name: string;
   channelName: string;
+  originalImage?: string | null;
+  images: GoboImages;
+  uploadGobo: UploadGobo;
   onChange: (next: QxfCapabilityDraft) => void;
   onRemove: () => void;
 }): ReactElement {
@@ -125,12 +129,17 @@ function CapabilityFields({ cap, name, channelName, onChange, onRemove }: {
         <RowActions label={label} onRemove={onRemove} />
       </div>
       {tags.length > 0 && <p className="warn qxf-range-tags">{tags.map((tag) => texts.ruleTags[tag]).join(" · ")}</p>}
+      <GoboArtworkFields name={label} reference={cap.image} original={originalImage} images={images} upload={uploadGobo}
+        onChange={(image) => patch({ image })} />
     </fieldset>
   );
 }
 
-export function ChannelFields({ draft, active, setActive, newId, onChange }: {
+export function ChannelFields({ draft, original, images, uploadGobo, active, setActive, newId, onChange }: {
   draft: QxfDraft;
+  original: readonly QxfChannelDraft[];
+  images: GoboImages;
+  uploadGobo: UploadGobo;
   active: string;
   setActive: (id: string) => void;
   newId: NewId;
@@ -140,6 +149,7 @@ export function ChannelFields({ draft, active, setActive, newId, onChange }: {
   const t = texts.definitionEditor;
   const rows = draft.channels;
   const channel = rows.find(({ id }) => id === active) ?? rows[0];
+  const originalCapabilities = original.find(({ id }) => id === channel?.id)?.capabilities;
   const index = channel ? rows.indexOf(channel) : -1;
   const mountedName = useRef<HTMLDivElement>(null);
   const focusNew = useRef(false);
@@ -223,6 +233,7 @@ export function ChannelFields({ draft, active, setActive, newId, onChange }: {
             <div className="qxf-ranges">
               {channel.capabilities.map((cap, position) => (
                 <CapabilityFields key={cap.id} cap={cap} name={`#${position + 1}`} channelName={channel.name} onChange={updateCap}
+                  originalImage={originalCapabilities?.find(({ id }) => id === cap.id)?.image} images={images} uploadGobo={uploadGobo}
                   onRemove={() => update({ ...channel, capabilities: channel.capabilities.filter(({ id }) => id !== cap.id) })} />
               ))}
             </div>
@@ -234,9 +245,10 @@ export function ChannelFields({ draft, active, setActive, newId, onChange }: {
   );
 }
 
-export function ModeFields({ draft, sourceModes, active, setActive, newId, onChange }: {
+export function ModeFields({ draft, sourceModes, images, active, setActive, newId, onChange }: {
   draft: QxfDraft;
   sourceModes: readonly QxfModeDraft[];
+  images: GoboImages;
   active: string;
   setActive: (id: string) => void;
   newId: NewId;
@@ -292,7 +304,7 @@ export function ModeFields({ draft, sourceModes, active, setActive, newId, onCha
           <div ref={nameFields} className="qxf-mode-name">
             <DraftText label={t.modeName} value={mode.name} onChange={(value) => onChange({ ...draft, modes: replaceDraftRow(all, { ...mode, name: value }) })} />
           </div>
-          <ModeLayoutFields key={mode.id} mode={mode} channels={draft.channels} physical={draft.physical} newId={newId}
+          <ModeLayoutFields key={mode.id} mode={mode} channels={draft.channels} physical={draft.physical} newId={newId} images={images}
             onChange={(item) => onChange({ ...draft, modes: replaceDraftRow(all, item) })} />
         </div>
       ) : <p className="hint qxf-empty">{t.noModes}</p>}
@@ -300,10 +312,11 @@ export function ModeFields({ draft, sourceModes, active, setActive, newId, onCha
   );
 }
 
-function ModeLayoutFields({ mode, channels, physical, newId, onChange }: {
+function ModeLayoutFields({ mode, channels, physical, images, newId, onChange }: {
   mode: QxfModeDraft;
   channels: QxfChannelDraft[];
   physical: QxfPhysicalDraft;
+  images: GoboImages;
   newId: NewId;
   onChange: (next: QxfModeDraft) => void;
 }): ReactElement {
@@ -311,6 +324,7 @@ function ModeLayoutFields({ mode, channels, physical, newId, onChange }: {
   const t = texts.definitionEditor;
   const [wanted, setWanted] = useState("");
   const [binding, setBinding] = useState("");
+  const [previewOpen, setPreviewOpen] = useState(false);
   const headsId = useId();
   const slots = mode.channels;
   const channelById = new Map(channels.map((item) => [item.id, item]));
@@ -424,7 +438,7 @@ function ModeLayoutFields({ mode, channels, physical, newId, onChange }: {
         <PhysicalFields fields={mode.physical} inherited={physical} onChange={(fields) => onChange({ ...mode, physical: fields })} />
       </details>
       {slots.length > 0 && (
-        <details className="qxf-subsection qxf-disclosure">
+        <details className="qxf-subsection qxf-disclosure" onToggle={(event) => setPreviewOpen(event.currentTarget.open)}>
           <summary>{t.previewMode}</summary>
           <dl className="qxf-mode-preview">
             {slots.map((slot, index) => {
@@ -443,6 +457,9 @@ function ModeLayoutFields({ mode, channels, physical, newId, onChange }: {
                             <span className="qxf-slot-number">{cap.min === cap.max ? cap.min : `${cap.min}–${cap.max}`}</span>
                             {cap.name && ` ${cap.name}`}
                             {cap.preset && <small className="hint"> · {cap.preset}</small>}
+                            {previewOpen && cap.image && <div className="qxf-mode-artwork">
+                              <GoboArtworkPreview reference={cap.image} resource={images.get(cap.image)} name={cap.name || nameOfChannel(slot.channel)} />
+                            </div>}
                           </li>
                         ))}
                       </ul>

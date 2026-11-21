@@ -221,8 +221,9 @@ export function addDefinition(
 export function registerLibraryCommands(reg: CommandRegistry, s: LibraryServices): void {
   const venue = s.runtime.venue;
   const now = () => s.now?.() ?? Date.now();
-  registerGoboCommands(reg, new GoboImageStore(s.dataRoot));
-  registerLibraryEditCommands(reg, s, (id) => fileById(venue, id));
+  const artwork = new GoboImageStore(s.dataRoot);
+  registerGoboCommands(reg, artwork);
+  registerLibraryEditCommands(reg, s, (id) => fileById(venue, id), artwork);
   const IdSchema = z.string().min(1).describe("a definition: venue/<file> (this venue's own folder) or shared/<file> (data/fixtures), as library.list gives it");
 
   /** One row of the list. */

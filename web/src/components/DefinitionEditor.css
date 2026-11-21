@@ -258,6 +258,86 @@
   border-radius: 50%;
   border: 1px solid var(--muted);
 }
+.qxf-gobo {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.45rem 0.7rem;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  margin-top: 0.6rem;
+  padding-top: 0.6rem;
+}
+.qxf-gobo-controls {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.qxf-gobo-controls-compact {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.6rem;
+}
+.qxf-gobo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.qxf-gobo-thumbnail {
+  display: block;
+  padding: 4px;
+  width: 3.5rem;
+  height: 3.5rem;
+  flex: none;
+  object-fit: contain;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: repeating-conic-gradient(#b8b8b8 0 25%, #8f8f8f 0 50%) 0 0 / 12px 12px;
+}
+.qxf-gobo-missing,
+.qxf-gobo-fetch-error {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+  grid-column: 1 / -1;
+}
+.qxf-gobo-fetch-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+.qxf-gobo > .qxf-gobo-thumbnail + .qxf-gobo-controls {
+  grid-column: 2;
+}
+.qxf-gobo-missing code {
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.qxf-mode-artwork {
+  margin: 0.2rem 0 0.45rem;
+}
+.qxf-mode-artwork .qxf-gobo-thumbnail,
+.qxf-review-artworks .qxf-gobo-thumbnail {
+  width: 2.5rem;
+  height: 2.5rem;
+}
+.qxf-review-artworks {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0.4rem 0 0.65rem;
+  padding: 0;
+  list-style: none;
+}
+.qxf-review-artworks > li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.qxf-review-artworks code {
+  word-break: break-all;
+}
 .qxf-editor-footer {
   grid-row: 4;
   background: var(--panel);

@@ -13,7 +13,7 @@ const invalid = () => new Error(say("Image de gobo incohérente dans l’archive
 
 function* usages(bytes: Uint8Array): Generator<QxfCapabilityResource> {
   const xml = decodeDefinition(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)).text;
-  if (xml.includes("Res") || xml.includes("Color")) yield* qxfCapabilityResources(xml);
+  if (xml.includes("Res") || xml.includes("Color") || xml.includes("<?light-gobo-image")) yield* qxfCapabilityResources(xml);
 }
 
 /** Compare effective slot resources, including legacy values the engine imports from another field. */
@@ -25,7 +25,7 @@ function references(defs: Iterable<Uint8Array>, skipInvalid = false): Set<string
   const result = new Set<string>();
   for (const bytes of defs) {
     try {
-      for (const use of usages(bytes)) if (use.kind === "reference" && managedGoboKey(use.value)) result.add(use.value);
+      for (const use of usages(bytes)) if ((use.kind === "reference" || use.kind === "artwork") && managedGoboKey(use.value)) result.add(use.value);
     } catch (error) {
       // An unreadable archived QXF is reported in the fixture plan and cannot justify adding a blob.
       if (!skipInvalid) throw error;

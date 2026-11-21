@@ -14,14 +14,16 @@ import { decodeDefinition, encodeDefinition, readDefinitionText } from "../venue
 import { freeFileName, libraryId, parseLibraryId, writeWhole } from "../venue/library.js";
 import { fixtureNameKey, isGenericDimmer } from "../venue/names.js";
 import { modelKeyOrUndefined } from "../venue/overrides.js";
-import { emptyQxfDraft, qxfDraftSchema, readQxfDraft, writeQxfDraft } from "../venue/qxf-edit.js";
+import { emptyQxfDraft, prepareQxfDraft, qxfDraftSchema, readQxfDraft, type QxfDraft } from "../venue/qxf-edit.js";
 import { qxfFileName } from "../venue/qxf-export.js";
-import { parseQxf } from "../venue/qxf-import.js";
+import { artworkBindingsChanged, parseQxf, qxfArtworkBindings } from "../venue/qxf-import.js";
+import type { GoboImageStore } from "../venue/gobo-image-store.js";
+import { managedGoboKey, type GoboReference } from "../venue/gobo-reference.js";
 import { draftValues } from "../venue/qxf-roundtrip.js";
 import type { LibraryServices } from "./library-commands.js";
 import { withDefinitionLocks } from "../venue/definition-lock.js";
 import { fixtureEditImpact } from "./library-edit-impact.js";
-import { CommandError, type CommandContext, type CommandRegistry } from "./registry.js";
+import { ANSWERING_ORIGINS, CommandError, type CommandContext, type CommandRegistry } from "./registry.js";
 
 const sizeMessage = () => say("La définition dépasse la limite de 4 Mio des archives .lightshow.", "The definition exceeds the .lightshow archive limit of 4 MiB.");
 function checkSize(bytes: number): void {
@@ -41,9 +43,43 @@ const stale = () => new CommandError("failed", say("La source ou le plan a chang
 const confirmation = { dryRun: z.boolean().default(false), token: z.string().optional() };
 const historyFile = (name: string) => path.join("fixture-definitions", name);
 
-export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServices, libraryFile: (id: string) => SourceFile): void {
+export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServices, libraryFile: (id: string) => SourceFile, artwork: GoboImageStore): void {
   const venue = s.runtime.venue;
   const place = () => [realpathSync(s.dataRoot), s.venue(), path.basename(s.runtime.store.root)];
+
+  function requireArtworkAccess(ctx: CommandContext): void {
+    if (!ANSWERING_ORIGINS.includes(ctx.origin)) throw new CommandError("forbidden", say(
+      "Les images privées sont accessibles depuis l’interface, MCP ou la CLI.", "Private artwork is accessible through the UI, MCP or CLI.",
+    ));
+  }
+
+  function imagesInDraft(draft: QxfDraft, ctx: CommandContext): GoboReference[] {
+    const refs = new Set<string>();
+    for (const channel of draft.channels) for (const cap of channel.capabilities) if (cap.image) refs.add(cap.image);
+    return Array.from(refs, (reference) => imageStatus(reference, ctx, true));
+  }
+
+  function imageStatus(reference: string, ctx: CommandContext, allowDamaged = false): GoboReference {
+    const asset = managedGoboKey(reference);
+    if (!asset) return { reference, status: "missing" };
+    requireArtworkAccess(ctx);
+    try {
+      if (artwork.get(asset)) return { reference, status: "available", asset };
+    } catch (error) {
+      if (!allowDamaged) throw error; // The open editor still permits a damaged image to be replaced.
+    }
+    return { reference, status: "missing", asset };
+  }
+
+  function checkLinkedImages(refs: ReadonlySet<string>): void {
+    for (const reference of refs) {
+      const asset = managedGoboKey(reference);
+      if (!asset) throw new CommandError("invalid", say("Sélectionnez une image téléversée.", "Select an uploaded image."));
+      if (!artwork.get(asset)) throw new CommandError("invalid", say(
+        `Image de gobo absente : ${reference}.`, `Missing gobo artwork: ${reference}.`,
+      ));
+    }
+  }
 
   function open(source: QxfEditSource) {
     let file: SourceFile | undefined;
@@ -108,10 +144,11 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     return { target, review: { id: libraryId("venue", name), file: name, manufacturer: def.manufacturer, model: def.model, usedBy, references, blockers, sharedShows, unchanged } };
   }
 
-  function finish(file: SourceFile | undefined, read: DefinitionText | undefined, bytes: Buffer, revision: string, check: { dryRun: boolean; token?: string }, ctx: CommandContext, key: string | undefined, assertSource: () => void) {
+  function finish(file: SourceFile | undefined, read: DefinitionText | undefined, bytes: Buffer, revision: string, check: { dryRun: boolean; token?: string }, ctx: CommandContext, key: string | undefined, assertSource: () => void, images?: GoboReference[]) {
     checkSize(bytes.length);
     venue.refreshDefinitions();
-    const { target, review } = savePlan(file, read, bytes);
+    const { target, review: fixture } = savePlan(file, read, bytes);
+    const review = images?.length ? { ...fixture, images } : fixture;
     const payload = stableStringify(["library.edit/v1", place(), ctx.origin, ctx.role, ctx.who, revision, digest(bytes), review]);
     // The server and offline CLI sign with the installation credential. An embedded runtime without
     // authentication uses a content revision, like shared calibration; rights are checked on every invocation.
@@ -153,16 +190,17 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
 
   reg.register({
     name: "library.edit.open", title: "Ouvrir une définition dans l’éditeur", titleEn: "Open a fixture definition for editing",
-    description: "Open an empty draft, the exact base64 bytes of a QXF, or a library file. Edit private files in place or copy any file. Returns the draft, its source version and the private file’s earlier versions.",
+    description: "Open an empty draft, the exact base64 bytes of a QXF, or a library file. Edit private files in place or copy any file. Returns the draft, the availability of its artwork references, its source version and the private file’s earlier versions.",
     right: "show:write", readOnly: true, profiles: ["setup"], schema: z.object({ source: qxfSourceSchema }),
-    run: ({ source }) => {
+    run: ({ source }, ctx) => {
       const { file, read, version } = open(source);
-      return { draft: read ? readQxfDraft(read.text) : emptyQxfDraft(), version, versions: file ? venue.store.history(historyFile(file.file)) : [] };
+      const draft = read ? readQxfDraft(read.text) : emptyQxfDraft();
+      return { draft, images: imagesInDraft(draft, ctx), version, versions: file ? venue.store.history(historyFile(file.file)) : [] };
     },
   });
   reg.register({
     name: "library.edit", title: "Enregistrer une définition privée", titleEn: "Save a private fixture definition",
-    description: "Check the edited draft against its original bytes and patch. Use dryRun first, then submit the same draft, source, version and returned token. Used modes requiring remapping are blocked. A changed private file keeps its previous version for library.edit.restore.",
+    description: "Check the edited draft against its original bytes and patch. Set a capability image to an uploaded reference, or null to remove it. An omitted field keeps its source image. Use dryRun first, then submit the same draft, source, version and returned token. Used modes requiring remapping are blocked. A changed private file keeps its previous version for library.edit.restore.",
     right: "show:write", hints: "D", changes: ["definitions"], profiles: ["setup"],
     schema: z.object({ source: qxfSourceSchema, version: z.string(), draft: qxfDraftSchema, ...confirmation }),
     dry: (a) => a.dryRun, eventArgs: ({ draft }) => ({ manufacturer: draft.manufacturer, model: draft.model }),
@@ -171,7 +209,9 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       return withDefinitionLocks(venue.libraryDirs, a.dryRun, () => {
         const { file, read, version } = open(a.source);
         if (a.version !== version) throw stale();
-        const xml = writeQxfDraft(read?.text, a.draft);
+        const { xml, linkedImages, associationsChanged } = prepareQxfDraft(read?.text, a.draft);
+        if (associationsChanged || linkedImages.size || (!file && qxfArtworkBindings(xml).size)) requireArtworkAccess(ctx);
+        checkLinkedImages(linkedImages);
         const bytes = encodeDefinition(xml, read?.encoding ?? "utf8");
         checkSize(bytes.length);
         if (draftValues(readQxfDraft(decodeDefinition(bytes).text)) !== draftValues(readQxfDraft(xml))) {
@@ -179,6 +219,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
         }
         return finish(file, read, bytes, version, a, ctx, key, () => {
           if (open(a.source).version !== version) throw stale();
+          checkLinkedImages(linkedImages);
         });
       });
     },
@@ -197,10 +238,18 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
         const read = readDefinitionText(file.path);
         const bytes = venue.store.readHistoryBytes(a.previous, historyFile(file.file));
         if (!bytes) throw new CommandError("invalid", say("Version inconnue pour cette définition.", "Unknown version of this definition."));
+        const current = qxfArtworkBindings(read.text);
+        const restored = qxfArtworkBindings(decodeDefinition(bytes).text);
+        if (artworkBindingsChanged(current, restored)) requireArtworkAccess(ctx);
+        const prior = new Set(current.values());
+        const added = [...new Set(restored.values())].filter((ref) => !prior.has(ref) && managedGoboKey(ref)).sort();
+        const imageStates = () => added.map((ref) => imageStatus(ref, ctx));
+        const images = imageStates();
         const revision = stableStringify([a.id, a.previous, digest(read.bytes)]);
         return finish(file, read, bytes, revision, a, ctx, key, () => {
-          if (!venue.store.readHistoryBytes(a.previous, historyFile(file.file))?.equals(bytes)) throw stale();
-        });
+          if (!venue.store.readHistoryBytes(a.previous, historyFile(file.file))?.equals(bytes) ||
+              stableStringify(imageStates()) !== stableStringify(images)) throw stale();
+        }, images);
       });
     },
   });
