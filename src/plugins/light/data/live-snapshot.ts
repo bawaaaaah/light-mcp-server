@@ -7,11 +7,15 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { LookGuardsSchema, PlaybackHoldsSchema, SubLookHoldsSchema } from "../show/model.js";
 
 export const LiveSnapshotSchema = z.object({
   at: z.number(),
   show: z.string(),
   looks: z.array(z.string()).default([]),
+  playbackHolds: PlaybackHoldsSchema.optional(),
+  subLookHolds: SubLookHoldsSchema.optional(),
+  lookGuards: LookGuardsSchema.optional(),
   blackout: z.boolean().default(false),
   setlist: z.string().optional(),
   song: z.string().optional(),

@@ -122,7 +122,7 @@ export interface MotionHost {
   /** When a look's player was (re)launched. */
   launchOrderOf(player: LookPlayer): number | undefined;
   /** The looks that claim heads at `now`, in this order: those fading out on exit, those leaving under a crossfade, those playing. */
-  claimingLooks(now: number): readonly { look: Look; player: LookPlayer }[];
+  claimingLooks(now: number): readonly { look: Look; player: LookPlayer; priority?: number }[];
   /** The ids of the looks playing. */
   activeLooks(): string[];
   rulesInForce(): Rule[];
@@ -175,7 +175,7 @@ export class MotionController {
   /** MotionRun.holds of the last frame really rendered. */
   private aimHolds: ReadonlyMap<string, TargetHold> = new Map();
   /** Targets whose point has a glide in `targetGlide`: those a real frame does not read are forgotten at its end (a look restarted later glides from where the point is). */
-  private readonly glidingTargets = new Set<string>();
+  private glidingTargets = new Set<string>();
   /** The targets whose point a real frame read (render): undefined outside one. */
   private targetsRead: Set<string> | undefined;
   private lastMotion: ReadonlyMap<string, HeadStatus> = new Map();
@@ -196,7 +196,7 @@ export class MotionController {
    * `late`: the heads that entered the coverage under that launch, which glide in over `moveFade` whatever the look's
    * own fade (decision P1: never a jump), until the look is launched again.
    */
-  private readonly lookCoverage = new Map<string, LookCoverage>();
+  private lookCoverage = new Map<string, LookCoverage>();
   /** The moving heads while a frame is composed: listed once for the frame (compose, the claims, the read-back). */
   private frameHeads: string[] | undefined;
   /** While a frame is composed: the stage volume and each target's heads (by target object), computed once for the frame. */
@@ -360,6 +360,23 @@ export class MotionController {
       .sort(([, a], [, b]) => (a.engagedAt ?? 0) - (b.engagedAt ?? 0));
     for (const [id] of engaged) this.engageTarget(id, true);
     return skipped;
+  }
+
+  /** A speculative group of frames owns the target glides and the named-position coverage it discovers. */
+  preview<T>(sample: () => T): T {
+    const coverage = this.lookCoverage;
+    const glides = this.targetGlide;
+    const targets = this.glidingTargets;
+    this.lookCoverage = new Map(coverage);
+    this.targetGlide = glides.fork();
+    this.glidingTargets = new Set(targets);
+    try {
+      return this.withHeads(sample);
+    } finally {
+      this.lookCoverage = coverage;
+      this.targetGlide = glides;
+      this.glidingTargets = targets;
+    }
   }
 
   /** Runs `fn` with the moving heads listed once. */
@@ -720,8 +737,8 @@ export class MotionController {
       }
       return resolved.get(id);
     };
-    const ofLook = (look: Look, player: LookPlayer): void => {
-      const own = { owner: `look:${look.id}`, layer: "look" as const, order: this.host.launchOrderOf(player) ?? 0, ...(look.move?.fade ? { fade: look.move.fade } : {}) };
+    const ofLook = (look: Look, player: LookPlayer, priority?: number): void => {
+      const own = { owner: `look:${look.id}`, layer: "look" as const, order: this.host.launchOrderOf(player) ?? 0, ...(priority === undefined ? {} : { priority }), ...(look.move?.fade ? { fade: look.move.fade } : {}) };
       if (look.move?.enabled === false) {
         // « Ne pas bouger les lyres » (T26, decision V3): the look keeps its move settings and holds the heads it would
         // move (its move's, and those its raw pan/tilt write) where they are while it is the top look — they do not
@@ -793,7 +810,7 @@ export class MotionController {
         if (at.pan !== undefined || at.tilt !== undefined) claims.push({ ...own, heads: [f], base: { kind: "fixed", ...at }, ...(stepping.has(f) ? { animated: true as const } : {}) });
       }
     };
-    for (const { look, player } of this.host.claimingLooks(now)) ofLook(look, player);
+    for (const { look, player, priority } of this.host.claimingLooks(now)) ofLook(look, player, priority);
     // the targets engaged by hand (T24): one claim each at the target layer, ordered by when they were engaged
     for (const t of this.targets.list()) {
       if (!t.engaged) continue;

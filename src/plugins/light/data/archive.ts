@@ -11,6 +11,7 @@ import { say } from "../../../core/lang.js";
 import { stableStringify } from "./store.js";
 import { intentionTwins, keepMachineTwins, sameIntention, type IntentionTwin, type MachineIntention } from "./archive-intentions.js";
 import { applyFixtures, patchModels, planFixtures, summarizeFixtures, usedDefinitions, isPlainQxfName, MAX_DEFINITION_BYTES, type FixturePolicy, type FixtureSummary } from "./archive-fixtures.js";
+import { archiveSubLookErrors } from "./archive-sub-looks.js";
 
 export interface ArchiveManifest {
   format: "lightshow";
@@ -149,6 +150,8 @@ export function readArchive(bytes: Uint8Array): ArchiveContent {
     else if (name.startsWith("venue/")) venue[name.slice(6)] = strFromU8(data);
   }
   for (const text of [...Object.values(show), ...Object.values(venue)]) JSON.parse(text); // every file must be valid JSON
+  const subLookErrors = archiveSubLookErrors(Object.entries(show));
+  if (subLookErrors.length) throw new Error(subLookErrors.join("\n"));
   return { manifest, show, venue, fixtures, rejectedFixtures, invalidFixtures };
 }
 

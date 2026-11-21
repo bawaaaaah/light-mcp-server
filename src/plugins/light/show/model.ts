@@ -3,10 +3,11 @@
  */
 import { z } from "zod";
 import { TechniqueSchema } from "../engine/techniques.js";
-import { TimingSchema } from "../engine/player.js";
+import { FadeSecondsSchema, TimingSchema } from "../engine/player.js";
 import { MoveFadeSchema, MoveSchema, DEFAULT_MOVE_FADE, RestPositionSchema } from "../engine/move.js";
 import { normalizeFolder } from "./folders.js";
 import { MotionLockSchema, MotionLockStateSchema } from "./motion-lock.js";
+import { MAX_SUB_LOOKS } from "./sub-look-graph.js";
 import { say } from "../../../core/lang.js";
 
 export const PaletteSchema = z.object({
@@ -30,6 +31,25 @@ export const LookChannelsSchema = z.object({
 });
 export type LookChannels = z.infer<typeof LookChannelsSchema>;
 
+const SubLookFadeSchema = z.discriminatedUnion("mode", [
+  z.strictObject({ mode: z.literal("parent") }),
+  z.strictObject({ mode: z.literal("fixed"), seconds: FadeSecondsSchema }),
+]);
+
+export const SubLookSchema = z.object({
+  look: z.string().min(1),
+  restart: z.enum(["continue", "restart"]).default("continue"),
+  /** Absent: the sub-look's own duration. Each fade can be overridden independently. */
+  entryFade: SubLookFadeSchema.optional(),
+  exitFade: SubLookFadeSchema.optional(),
+  /** Absent: the sub-look uses the show's clock. Relative tempo follows its parent's effective tempo. */
+  tempo: z.discriminatedUnion("mode", [
+    z.strictObject({ mode: z.literal("relative"), multiplier: z.number().min(1 / 16).max(16) }),
+    z.strictObject({ mode: z.literal("fixed"), bpm: z.number().min(20).max(400) }),
+  ]).optional(),
+});
+export type SubLook = z.infer<typeof SubLookSchema>;
+
 export const LookSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -44,6 +64,8 @@ export const LookSchema = z.object({
   move: MoveSchema.optional(),
   /** Raw channels (machines, lamps) stepped with the look. */
   channels: LookChannelsSchema.optional(),
+  /** Looks started and stopped with this one. The settings apply to this link only. */
+  subLooks: z.array(SubLookSchema).max(MAX_SUB_LOOKS).optional(),
   /** Mirrored composition (paint the left half, fold it); default: the canvas topology. */
   mirror: z.boolean().optional(),
   /** Section safety flags (docs/specs/rules-limits.md). */
@@ -197,6 +219,21 @@ export type PositionPreset = z.infer<typeof PositionPresetSchema>;
 /** What a snapshot keeps of a target (T24, decision Q4 of 2026-11-11): its point and whether it is engaged. */
 export const SnapshotTargetSchema = z.object({ point: StagePointSchema, engaged: z.boolean(), engagedAt: z.number().int().optional() });
 
+/** Parent launch order and the exact links sustained at capture. A saved empty list replays no implicit links. */
+export const SubLookHoldsSchema = z.array(z.object({ parent: z.string(), children: z.array(z.string()), blocked: z.array(z.string()).optional() }));
+
+/** Which playback faders sustain an independent launch, and whether it was also triggered directly. */
+export const PlaybackHoldsSchema = z.record(z.string(), z.object({ groups: z.array(z.string()), direct: z.boolean() }));
+
+/** An automatic launch stays restricted after a crash or a recall by hand. Caller-scoped rules remain in force. */
+const SavedLookGuardSchema = z.object({
+  auto: z.literal(true).optional(),
+  safeOnly: z.literal(true).optional(),
+  scopes: z.array(z.object({ origin: z.string().optional(), role: z.string().optional() })).optional(),
+});
+export type SavedLookGuard = z.infer<typeof SavedLookGuardSchema>;
+export const LookGuardsSchema = z.record(z.string(), z.object({ direct: SavedLookGuardSchema.optional(), playbacks: z.record(z.string(), SavedLookGuardSchema).optional() }));
+
 /**
  * Snapshot (« instantané »): the whole live state saved ahead, recalled at once — by hand or by
  * « Panic neutre » as the safe state. Objects deleted since are skipped on recall.
@@ -204,8 +241,11 @@ export const SnapshotTargetSchema = z.object({ point: StagePointSchema, engaged:
 export const SnapshotSchema = z.object({
   id: z.string(),
   name: z.string(),
-  /** Looks playing (latched buttons, playbacks, sections). */
+  /** Independent launches (latched buttons, playbacks, sections), in order. */
   looks: z.array(z.string()).default([]),
+  playbackHolds: PlaybackHoldsSchema.optional(),
+  subLookHolds: SubLookHoldsSchema.optional(),
+  lookGuards: LookGuardsSchema.optional(),
   /** DCA levels and mutes, by group id. */
   groups: z.record(z.string(), z.object({ level: z.number().min(0).max(1), mute: z.boolean().default(false) })).prefault({}),
   /** Channel fader levels, by fader id. */

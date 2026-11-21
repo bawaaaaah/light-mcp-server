@@ -16,6 +16,8 @@ export type Origin = "ui" | "midi" | "osc" | "os2l" | "ableset" | "mcp" | "timel
 
 export interface CommandContext {
   origin: Origin;
+  /** A live.adjust launch restricts every descendant, including when forwarded to another command. */
+  safeLooksOnly?: true;
   /** Right check for the current caller; system/cli callers pass everything. */
   can(right: string): boolean;
   /** Who is calling, as people read it (user name, « jeton maître »…), for the activity log. */

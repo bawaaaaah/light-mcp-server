@@ -22,8 +22,9 @@ import { IntentionsManager } from "../components/IntentionsManager";
 import { PositionsPanel } from "../components/PositionsPanel";
 import { ColourPresetsPanel } from "../components/ColourPresetsPanel";
 import { themeLabel, themesOf, type KnowledgeMoods } from "../themes";
+import { SubLookMarks, SubLookWarnings, type LookLinkStatus } from "../components/SubLookStatus";
 
-interface Look {
+interface Look extends LookLinkStatus {
   id: string;
   name: string;
   canvas: string;
@@ -86,6 +87,7 @@ interface Snapshot {
 export function ShowPage(): ReactElement {
   const t = useT();
   const [looks, setLooks] = useState<Look[]>([]);
+  const lookNames = useMemo(() => new Map(looks.map((look) => [look.id, look.name])), [looks]);
   /** The default glide's refusal, on its own line under the settings row: in the flow, never over the next buttons. */
   const [fadeErrorSlot, setFadeErrorSlot] = useState<HTMLDivElement | null>(null);
   const [groups, setGroups] = useState<Group[]>([]);
@@ -409,6 +411,7 @@ export function ShowPage(): ReactElement {
         >
           {l.swatch && <span className="swatch-dot" style={{ background: l.swatch }} aria-hidden />}
           {l.name}
+          <SubLookMarks look={l} nameOf={(id) => lookNames.get(id) ?? id} />
         </button>
       </td>
       <td>
@@ -507,6 +510,7 @@ export function ShowPage(): ReactElement {
   return (
     <div className="show">
       <Proposals onChanged={refresh} />
+      <SubLookWarnings looks={looks} />
       <section className="bar">
         <label title={t.safeStateHelp}>
           {t.safeState}{" "}
@@ -770,7 +774,7 @@ export function ShowPage(): ReactElement {
         {lookMenu &&
           (() => {
             const l = looks.find((x) => x.id === lookMenu.id);
-            return l ? <LookMenu key={l.id} look={l} folder={folderOf(l.tags)} folders={folders} at={lookMenu} onEdit={setEditing} onChanged={refresh} onClose={() => setLookMenu(null)} /> : null;
+            return l ? <LookMenu key={l.id} look={l} parents={looks.filter((parent) => parent.subLooks?.includes(l.id)).map((parent) => parent.name)} folder={folderOf(l.tags)} folders={folders} at={lookMenu} onEdit={setEditing} onChanged={refresh} onClose={() => setLookMenu(null)} /> : null;
           })()}
         {carried && (
           <div ref={ghostEl} className="drag-ghost" aria-hidden>

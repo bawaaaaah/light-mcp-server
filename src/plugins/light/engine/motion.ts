@@ -78,6 +78,8 @@ export interface MotionClaim {
   layer: MotionLayer;
   /** Inside a layer, later wins: the launch order (a look launch, a manual command — one counter). */
   order: number;
+  /** A shared sub-look claims above its parents without changing the identity of its running motion. */
+  priority?: number;
   /** Heads claimed, in row order: index and count feed the shape (spread, fan, wings). */
   heads: readonly string[];
   /** Absent: the shape's own centre. A claim with neither base nor shape claims nothing. */
@@ -317,7 +319,7 @@ function contenders(claims: readonly MotionClaim[], head: string, released: Read
   const indexed = claims
     .map((c, i) => ({ c, i }))
     .filter(({ c }) => c.heads.includes(head) && !released.has(claimKey(c)));
-  indexed.sort((a, b) => CLAIM_RANK[a.c.layer] - CLAIM_RANK[b.c.layer] || b.c.order - a.c.order || b.i - a.i);
+  indexed.sort((a, b) => CLAIM_RANK[a.c.layer] - CLAIM_RANK[b.c.layer] || (b.c.priority ?? b.c.order) - (a.c.priority ?? a.c.order) || b.i - a.i);
   return indexed.map(({ c }) => c);
 }
 
@@ -411,7 +413,7 @@ function startSpeed(v: number, gap: number, toOldTarget: number, duration: numbe
 function stepAxis(o: Owner, f: AxisFrame): AxisState {
   const { prev, current, now, rank } = f;
   const changed = !prev || prev.owner !== o.owner || prev.refreeze === true;
-  const order = o.claim?.order ?? 0;
+  const order = o.claim?.priority ?? o.claim?.order ?? 0;
   // only a running transition carries a speed: after a cut, a hold, a pad drag or a shape, the head starts at rest
   const v = prev && prev.dur > 0 && now > prev.t ? prev.v : 0;
   const rev = o.claim?.rev;

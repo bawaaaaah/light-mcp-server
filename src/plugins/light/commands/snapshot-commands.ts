@@ -7,7 +7,7 @@ import type { CommandContext } from "./registry.js";
 import type { DmxEngine } from "../engine/dmx-engine.js";
 import type { Snapshot } from "../show/model.js";
 import { slugify } from "../data/store.js";
-import type { ShowRuntime, SnapshotLockMode } from "../show/runtime.js";
+import type { LaunchCaller, ShowRuntime, SnapshotLockMode } from "../show/runtime.js";
 import { say } from "../../../core/lang.js";
 import { UNFREEZE_ORIGINS } from "./move-commands.js";
 import type { ShowCommandScope } from "./show-command-scope.js";
@@ -23,9 +23,9 @@ const lockModeFor = (origin: CommandContext["origin"]): SnapshotLockMode => (UNF
  * motion lock exactly (snapshot.recall), or only what hardens the lock now (the Panic's safe snapshot, the startup
  * snapshot: decisions D1, D2 of T26).
  */
-export function recallSnapshot(engine: DmxEngine, show: ShowRuntime, snap: Snapshot, lock: SnapshotLockMode = "exact"): { looks: string[]; skipped: string[] } {
+export function recallSnapshot(engine: DmxEngine, show: ShowRuntime, snap: Snapshot, lock: SnapshotLockMode = "exact", caller: LaunchCaller = {}): { looks: string[]; skipped: string[] } {
   try {
-    return show.applySnapshot(snap, lock);
+    return show.applySnapshot(snap, lock, caller);
   } finally {
     engine.setBlackout(snap.blackout);
   }
@@ -76,7 +76,7 @@ export function registerSnapshotCommands(common: ShowCommandScope): void {
       const snap = show.snapshots.get(i);
       if (!snap) throw new Error(say(`instantané inconnu : ${i}`, `unknown snapshot: ${i}`));
       // decision U3: an automatic origin (OSC, OS2L, AbleSet, a song) may freeze, never unfreeze — the lock only hardens
-      return { id: i, ...recallSnapshot(engine, show, snap, lockModeFor(ctx.origin)) };
+      return { id: i, ...recallSnapshot(engine, show, snap, lockModeFor(ctx.origin), { origin: ctx.origin, role: ctx.role }) };
     },
   });
   reg.register({
@@ -97,7 +97,7 @@ export function registerSnapshotCommands(common: ShowCommandScope): void {
   });
 
   /** Panic's second half: everything stopped, then the show's safe state. */
-  const safeState = () => {
+  const safeState = (caller: LaunchCaller) => {
     // no head moves by itself (T25, question 4): they hold where they are until the safe state claims them, gliding
     show.holdPositions();
     // and no target keeps them (T24, decision Q2): every target disengaged, the heads stay where they are
@@ -109,16 +109,21 @@ export function registerSnapshotCommands(common: ShowCommandScope): void {
     const snap = show.settings.safeSnapshot ? show.snapshots.get(show.settings.safeSnapshot) : undefined;
     if (snap) {
       // the safe snapshot can freeze or harden the lock, never lift it (decision D1)
-      const done = recallSnapshot(engine, show, snap, "harden");
+      const done = recallSnapshot(engine, show, snap, "harden", caller);
       return { action: "safe-snapshot", snapshot: snap.id, ...done };
     }
     const safe = show.settings.safeLook;
-    if (safe && show.looks.get(safe)) {
-      engine.setBlackout(false);
-      show.go(safe);
-      return { action: "safe-look", look: safe };
-    }
     engine.setBlackout(true);
+    if (safe && show.looks.get(safe)) {
+      try {
+        show.go(safe, { ...caller, checkRules: true });
+        engine.setBlackout(false);
+        return { action: "safe-look", look: safe };
+      } catch (error) {
+        const cause = error instanceof Error ? error.message : String(error);
+        return { action: "blackout", reason: say(`look de secours non lancé : ${cause}`, `fallback look did not start: ${cause}`) };
+      }
+    }
     return { action: "blackout", reason: say("aucun look de secours défini", "no fallback look set") };
   };
   reg.register({
@@ -132,10 +137,10 @@ export function registerSnapshotCommands(common: ShowCommandScope): void {
     right: "commands:panic",
     profiles: ["setup", "design", "live"],
     schema: z.object({}),
-    run: () => {
+    run: (_args, ctx) => {
       show.rememberBeforePanic(engine.isBlackout()); // a Panic pressed by mistake is undone for a minute (panic.undo)
       show.cancelResets(); // a voluntary reset under way stops: the Reset channels go back to rest
-      const result = safeState();
+      const result = safeState({ origin: ctx.origin, role: ctx.role });
       show.notePanicDone(engine.isBlackout());
       return result;
     },
@@ -155,7 +160,7 @@ export function registerSnapshotCommands(common: ShowCommandScope): void {
       if (!before) throw new Error(say("rien à annuler : pas de Panic dans la dernière minute", "nothing to undo: no Panic in the last minute"));
       // decision U3: from an automatic origin the lock before the Panic comes back only where it is stricter than now
       const { colours, ...snap } = before;
-      const done = show.applySnapshot(snap, lockModeFor(ctx.origin));
+      const done = show.applySnapshot(snap, lockModeFor(ctx.origin), { origin: ctx.origin, role: ctx.role });
       engine.setBlackout(before.blackout);
       // the colours held by hand come back once their looks play again (T41, decision C3)
       const recoloured = show.restoreColours(colours);

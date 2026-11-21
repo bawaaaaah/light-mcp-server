@@ -26,8 +26,8 @@ export interface ShowParts {
   mappings: { id: string; label?: string; on: { command: string; args: Record<string, unknown> }; off?: { command: string; args: Record<string, unknown> } }[];
   dashboards: { id: string; name: string; widgets: { kind: string; target?: string }[] }[];
   snapshots: { id: string; name: string; looks: string[]; groups: Record<string, unknown>; faders: Record<string, unknown>; targets?: Record<string, unknown> }[];
-  /** The looks play on a canvas (`look.canvas`); a move may follow a target (`move.at.target`, T24). */
-  looks: { id: string; name: string; canvas: string; move?: { group?: string; at?: { target?: string; position?: string; zone?: string; path?: { stops: { zone?: string; position?: string; target?: string }[] } } }; channels?: { targets: { fixture: string }[] }; tags?: string[] }[];
+  /** The looks play on a canvas, can start sub-looks, and can follow targets, positions, zones or paths. */
+  looks: { id: string; name: string; canvas: string; subLooks?: readonly { look: string }[]; move?: { group?: string; at?: { target?: string; position?: string; zone?: string; path?: { stops: { zone?: string; position?: string; target?: string }[] } } }; channels?: { targets: { fixture: string }[] }; tags?: string[] }[];
   /** Targets (T24): the heads they move, as a list and a group. */
   targets?: { id: string; name: string; fixtures: string[]; group?: string }[];
   /** Named positions (T32): the heads a pan/tilt position covers. */
@@ -54,6 +54,7 @@ export function usesOf(kind: ReferenceKind, id: string, show: ShowParts, intenti
     if (kind === "look" && (g.members.looks.includes(id) || g.presets?.included.includes(id) || g.presets?.excluded.includes(id))) uses.push(say(`groupe « ${g.name} »`, `group “${g.name}”`));
     if (kind === "group" && g.id !== id && g.members.groups.includes(id)) uses.push(say(`groupe « ${g.name} » (sous-groupe)`, `group “${g.name}” (sub-group)`));
   }
+  if (kind === "look") for (const l of show.looks) if (l.id !== id && l.subLooks?.some((link) => link.look === id)) uses.push(say(`look « ${l.name} » (sous-look)`, `look “${l.name}” (sub-look)`));
   if (kind === "fixture") {
     for (const g of show.groups) if (g.members.fixtures?.includes(id)) uses.push(say(`groupe « ${g.name} »`, `group “${g.name}”`));
     for (const f of show.faders) if (f.channels?.some((c) => c.fixture === id)) uses.push(say(`fader de canaux « ${f.name} »`, `channel fader “${f.name}”`));

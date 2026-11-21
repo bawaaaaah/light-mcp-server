@@ -24,7 +24,7 @@ Le travail continue avec un autre modèle. Branche de travail : `fix/t2-look-res
 - Les tests UI « tour tablet · admin » et « · regisseur » échouent lancés seuls (840 px au lieu de 820), passent dans la suite complète.
 - `p.error` du menu des widgets hérite de `cursor: pointer` sans être cliquable.
 
-**Ensuite** : T29, T30, puis la livraison 2 de T20b (avec T39). T50 (export complet) et T42 (blanc automatique par look) ont été développés en parallèle le 2026-11-21. T42 reste à essayer sur les projecteurs. Essais à faire par l'utilisateur sur les vraies lyres : T25, T26, T24, T32, T8, T27, T41, T28, et la page Bibliothèque (T20b).
+**Ensuite** : T30, puis la livraison 2 de T20b (avec T39). Les essais sur projecteurs restent à faire pour T8, T23, T24, T25, T26, T27, T28, T29, T32, T41 et T42. La page Bibliothèque (T20b) reste à essayer en régie.
 
 **Méthode suivie jusqu'ici** (voir aussi `plan-agent.md`) :
 - par tâche : implémentation sur une branche et un worktree à part ; revue de code et d'interface, puis test en opérateur ; corrections ; nouvelle revue jusqu'à ce qu'il ne reste rien de réel (l'utilisateur a demandé « zéro remarque », mineurs compris, mais rien de spéculatif) ; chaque correctif tenu par un test qui échoue sans lui (mutation) ;
@@ -471,6 +471,8 @@ Note : la **priorité entre couches de mouvement** (T25) et le **sous-look parta
 - **Cas à trancher à l'attaque** : **deux looks différents ayant le même sous-look**. Ma proposition de départ : **une seule instance** du sous-look, comptée par référence (lancée par le premier parent, arrêtée quand le dernier parent s'arrête), avec la priorité de la couche Mouvement (T25) ; alternative : une instance par parent. À décider avec l'utilisateur, comme la priorité des couches.
 - **Points d'attention** : boucles interdites (A lance B lance A), profondeur limitée, `show.references` doit connaître le lien (suppression refusée tant qu'un parent s'en sert), archives `.lightshow`, exclusivité des groupes (le sous-look n'est pas un bouton de plus), « Vérifier le show » (sous-look manquant).
 - **Dépend de** : T25. **Rang** : très dur (modèle, moteur, éditeur, migration). **Phase 3**, avec T25.
+
+- **Fait côté logiciel (2026-11-21)** : les sous-looks partagés ont leur propre horloge et peuvent hériter des fondus du parent ou avoir des durées réglées par lien. Tempo multiplié ou fixe. Le dernier parent lancé impose ses réglages et une collision est visible dans Live et Show. Les rappels conservent les liens réellement actifs. Voir [moteur](specs/engine-effects-timing.md#sous-looks-t29).
 
 ### T30 — Placer et régler les lyres avec des angles seulement (sans mesurer les distances)
 - **Besoin** : en prestation, on ne peut pas toujours mesurer des distances. Placer et configurer les lyres **à partir d'angles** seulement.

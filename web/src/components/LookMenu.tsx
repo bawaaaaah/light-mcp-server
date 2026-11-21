@@ -12,7 +12,7 @@ import type { LookDraft } from "./LookEditor";
  * another folder or create one from here, duplicate or delete it, and its preview, as from its
  * button on the Live.
  */
-export function LookMenu({ look, folder, folders, at, onEdit, onChanged, onClose }: { look: { id: string; name: string; active: boolean }; folder?: string; folders: string[]; at: { x: number; y: number }; onEdit: (draft: LookDraft) => void; onChanged: () => void; onClose: () => void }): ReactElement {
+export function LookMenu({ look, parents, folder, folders, at, onEdit, onChanged, onClose }: { look: { id: string; name: string; active: boolean }; parents: string[]; folder?: string; folders: string[]; at: { x: number; y: number }; onEdit: (draft: LookDraft) => void; onChanged: () => void; onClose: () => void }): ReactElement {
   const t = useT();
   const { box, style } = useFloatingMenu(at, onClose);
   const [wide, setWide] = useState(false);
@@ -34,6 +34,7 @@ export function LookMenu({ look, folder, folders, at, onEdit, onChanged, onClose
   return (
     <div ref={box} className={wide ? "widget-menu wide" : "widget-menu"} role="dialog" aria-label={t.lookMenu} style={style} onContextMenu={(e) => e.preventDefault()}>
       <h3>{look.name}</h3>
+      {parents.length > 0 && <p className="hint">{t.subLooks.parentOf.replace("{names}", () => parents.join(", "))}</p>}
       <div className="row">
         <button className="primary" onClick={() => open(false)}>
           ✎ {t.edit}

@@ -3,23 +3,35 @@
  * Part of the show commands (show-commands.ts registers them all, with the scope they share: show-command-scope.ts).
  */
 import { z } from "zod";
-import { CommandError } from "./registry.js";
+import { CommandError, type CommandContext } from "./registry.js";
 import { GroupSchema } from "../show/model.js";
 import { slugify } from "../data/store.js";
 import { exclusiveMoves, nextExclusiveName } from "../show/exclusive.js";
 import { usesOf } from "../show/references.js";
+import { subLookExclusiveGroupIssue, subLookIssueMessage, type ExclusiveLookGroup } from "../show/sub-looks.js";
 import { say } from "../../../core/lang.js";
 import type { ShowCommandScope } from "./show-command-scope.js";
 
 export function registerGroupCommands(common: ShowCommandScope): void {
   const { reg, show, intentionReferences, parts, removable, deletable } = common;
+  const checkExclusiveGroups = (groups: readonly ExclusiveLookGroup[]) => {
+    if (!groups.some((group) => group.exclusive && group.members.looks.length > 1)) return;
+    const graph = new Map(show.looks.list().map((look) => [look.id, look]));
+    for (const group of groups) {
+      const issue = subLookExclusiveGroupIssue(graph, group, show.groups.get(group.id));
+      if (issue) throw new CommandError("invalid", subLookIssueMessage(issue), issue);
+    }
+  };
   // ---- groups
   reg.register({ name: "group.list", title: "Groupes", titleEn: "Groups", description: "Groups (members, sub-groups, selector, master, exclusive, limits) with their effective level and fixtureCount, the fixtures they gather now (a live selector and sub-groups included).", right: "dashboards:view", readOnly: true, profiles: ["setup", "design", "live"], schema: z.object({}), run: () => {
       const index = show.dcaIndex(); // one snapshot for every group's level
       return show.groups.list().map((g) => ({ ...g, effectiveLevel: show.effectiveLevel(g.id, index), fixtureCount: show.fixturesOf(g.id).size }));
     },
   });
-  reg.register({ name: "group.put", title: "Groupe", titleEn: "Group", hints: "I", changes: ["groups"], description: "Creates or updates a unified group: members (fixtures, looks, sub-groups), selector, optional master, exclusive, limits, included/excluded presets.", right: "show:write", profiles: ["setup", "design"], schema: z.object({ group: GroupSchema }), run: ({ group }) => show.groups.put(group) });
+  reg.register({ name: "group.put", title: "Groupe", titleEn: "Group", hints: "I", changes: ["groups"], description: "Creates or updates a unified group: members (fixtures, looks, sub-groups), selector, optional master, exclusive, limits, included/excluded presets.", right: "show:write", profiles: ["setup", "design"], schema: z.object({ group: GroupSchema }), run: ({ group }) => {
+    checkExclusiveGroups([group]);
+    return show.groups.put(group);
+  } });
   reg.register({
     name: "group.delete",
     title: "Supprimer un groupe",
@@ -46,17 +58,19 @@ export function registerGroupCommands(common: ShowCommandScope): void {
     run: ({ looks, group, create }) => {
       for (const l of looks) if (!show.looks.get(l)) throw new CommandError("invalid", say(`look inconnu : ${l}`, `unknown look: ${l}`));
       let target = group;
+      const groups = show.groups.list();
       if (create) {
-        const name = create.name?.trim() || nextExclusiveName(show.groups.list(), say("Exclusif", "Exclusive"));
+        const name = create.name?.trim() || nextExclusiveName(groups, say("Exclusif", "Exclusive"));
         const base = slugify(name);
         let id = base;
         for (let k = 2; show.groups.get(id); k++) id = `${base}-${k}`;
-        show.groups.put(GroupSchema.parse({ id, name, exclusive: true }));
+        groups.push(GroupSchema.parse({ id, name, exclusive: true }));
         target = id;
       } else if (target !== undefined && !show.groups.get(target)?.exclusive) {
         throw new CommandError("invalid", say(`pas un groupe exclusif : ${target}`, `not an exclusive group: ${target}`));
       }
-      const changed = exclusiveMoves(show.groups.list(), looks, target);
+      const changed = exclusiveMoves(groups, looks, target);
+      checkExclusiveGroups(changed);
       for (const g of changed) show.groups.put(g);
       return { group: target ?? null, changed: changed.map((g) => g.id) };
     },
@@ -73,15 +87,15 @@ export function registerGroupCommands(common: ShowCommandScope): void {
     // an intention of the personal library also serves the other shows of this machine: the plugin says which (T15)
     run: ({ kind, id: i }) => ({ uses: kind === "intention" && intentionReferences ? intentionReferences(i) : usesOf(kind, i, parts()) }),
   });
-  const withMaster = (groupId: string, patch: { level?: number; mute?: boolean }) => {
+  const withMaster = (groupId: string, patch: { level?: number; mute?: boolean }, caller: CommandContext) => {
     const g = show.groups.get(groupId);
     if (!g) throw new Error(say(`groupe inconnu : ${groupId}`, `unknown group: ${groupId}`));
     const master = { ...g.master, level: g.master?.level ?? 1, mute: g.master?.mute ?? false, ...patch };
     show.groups.putLive({ ...g, master }); // a fader moves many times a second: no backup per move
-    if (g.playback) show.syncPlayback(groupId);
+    if (g.playback) show.syncPlayback(groupId, { origin: caller.origin, role: caller.role, safeOnly: caller.safeLooksOnly });
     return { id: groupId, level: master.level, mute: master.mute, effectiveLevel: show.effectiveLevel(groupId) };
   };
-  reg.register({ name: "group.level", title: "Niveau de groupe", titleEn: "Group level", hints: "I", changes: ["groups"], description: "Sets a group master level (0..1); adds a master to the group if it has none.", right: "commands:level", profiles: ["live", "design"], schema: z.object({ id: z.string(), level: z.number().min(0).max(1) }), run: ({ id: i, level }) => withMaster(i, { level }) });
+  reg.register({ name: "group.level", title: "Niveau de groupe", titleEn: "Group level", hints: "I", changes: ["groups"], description: "Sets a group master level (0..1); adds a master to the group if it has none.", right: "commands:level", profiles: ["live", "design"], schema: z.object({ id: z.string(), level: z.number().min(0).max(1) }), run: ({ id: i, level }, ctx) => withMaster(i, { level }, ctx) });
   reg.register({
     name: "grandmaster.set",
     title: "Grand master",
@@ -123,11 +137,11 @@ export function registerGroupCommands(common: ShowCommandScope): void {
         const level = Math.min(1, Math.max(0, dca.level ?? now + (dca.delta ?? 0)));
         if (Math.abs(level - now) > LIVE_STEP + 1e-9) throw new Error(say(`pas plus de ${LIVE_STEP * 100} % d'un coup en direct (${g.name} est à ${Math.round(now * 100)} %)`, `no more than ${LIVE_STEP * 100} % at once live (${g.name} is at ${Math.round(now * 100)} %)`));
         if (level !== now) {
-          await reg.invoke("group.level", { id: dca.id, level }, ctx);
+          await reg.invoke("group.level", { id: dca.id, level }, { ...ctx, safeLooksOnly: true });
           done.push(`${g.name} ${Math.round(now * 100)} → ${Math.round(level * 100)} %`);
         }
         if (dca.mute !== undefined && dca.mute !== g.master.mute) {
-          await reg.invoke("group.mute", { id: dca.id, mute: dca.mute }, ctx);
+          await reg.invoke("group.mute", { id: dca.id, mute: dca.mute }, { ...ctx, safeLooksOnly: true });
           done.push(`${g.name} ${dca.mute ? "mute" : say("rétabli", "unmuted")}`);
         }
       }
@@ -138,12 +152,12 @@ export function registerGroupCommands(common: ShowCommandScope): void {
       if (go) {
         const look = show.looks.get(go);
         if (look?.manualOnly || look?.danger) throw new Error(say(`« ${look.name} » est réservé à la main (${look.danger ? "danger" : "manuel seulement"})`, `“${look.name}” is for a human hand (${look.danger ? "danger" : "manual only"})`));
-        await reg.invoke("look.go", { id: go }, ctx);
+        await reg.invoke("look.go", { id: go }, { ...ctx, safeLooksOnly: true });
         done.push(say(`lancement de ${go}`, `${go} started`));
       }
       return { done, playing: show.activeLooks(), dca: dca ? { id: dca.id, ...show.groups.get(dca.id)!.master, effectiveLevel: show.effectiveLevel(dca.id) } : undefined };
     },
   });
-  reg.register({ name: "group.mute", title: "Mute de groupe", titleEn: "Group mute", hints: "I", changes: ["groups"], description: "Mutes or unmutes a group master (the level is kept).", right: "commands:level", profiles: ["live"], schema: z.object({ id: z.string(), mute: z.boolean() }), run: ({ id: i, mute }) => withMaster(i, { mute }) });
+  reg.register({ name: "group.mute", title: "Mute de groupe", titleEn: "Group mute", hints: "I", changes: ["groups"], description: "Mutes or unmutes a group master (the level is kept).", right: "commands:level", profiles: ["live"], schema: z.object({ id: z.string(), mute: z.boolean() }), run: ({ id: i, mute }, ctx) => withMaster(i, { mute }, ctx) });
   reg.register({ name: "group.flash", title: "Flash de groupe", titleEn: "Group flash", hints: "I", changes: ["groups"], description: "Holds a group at 100 % while on.", right: "commands:trigger", profiles: ["live"], schema: z.object({ id: z.string(), on: z.boolean() }), run: ({ id: i, on }) => (show.setFlash(i, on), { id: i, flash: on }) });
 }

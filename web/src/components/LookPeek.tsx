@@ -6,6 +6,7 @@ import { useFrozenPreview } from "../hooks/useFrozenPreview";
 import { canvasBlocks, fixtureColors, stageOrder, stripColumns, type Block, type CanvasRender } from "../canvas-blocks";
 import { LookPreview, usePreviewFrame, type Preview } from "./LookPreview";
 import { LiveStage } from "./StagePlan";
+import type { SubLook } from "../../../src/plugins/light/show/model";
 
 interface Timing {
   every: { beats?: number; seconds?: number };
@@ -14,7 +15,7 @@ interface Timing {
 }
 
 interface Shown {
-  look: { timing: Timing };
+  look: { timing: Timing; subLooks?: SubLook[] };
   preview: Preview;
   render: CanvasRender[];
   order: number[];
@@ -34,7 +35,7 @@ function fetchPeek(id: string): Promise<Shown> {
   const known = peeks.get(id);
   if (known) return known;
   const p = Promise.all([
-    cmd<{ canvas: string; timing: Timing }>("look.get", { id }),
+    cmd<{ canvas: string; timing: Timing; subLooks?: SubLook[] }>("look.get", { id }),
     cmd<{ id: string; cells: number; render?: CanvasRender[] }[]>("venue.canvas.list"),
     cmd<{ id: string; name: string; color?: string; position?: { x: number } }[]>("venue.fixture.list"),
   ]).then(async ([look, canvases, fixtures]) => {
@@ -96,6 +97,7 @@ export function LookPeek({ id, onStage, compact }: { id: string; onStage?: (on: 
         </div>
       )}
       <LookPreview preview={shown.preview} frame={frame} label={t.preview} order={shown.order} starts={starts} plain columns={columns?.template} />
+      {shown.look.subLooks?.length ? <p className="hint">{t.subLooks.preview.replace("{n}", String(shown.look.subLooks.length))}</p> : null}
       {frozen && (
         <p className="peek-frozen" role="status">
           {t.previewFrozen}

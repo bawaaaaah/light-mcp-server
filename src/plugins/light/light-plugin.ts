@@ -472,7 +472,7 @@ export class LightPlugin implements McpPlugin {
   saveLive(): void {
     const s = this.songs?.state;
     try {
-      this.liveFile.save({ show: this.config.show, looks: this.runtime.activeLooks(), blackout: this.engine.isBlackout(), setlist: s?.setlist, song: s?.song, section: s?.section, program: this.runtime.activeProgram });
+      this.liveFile.save({ show: this.config.show, ...this.runtime.captureRoots(), blackout: this.engine.isBlackout(), setlist: s?.setlist, song: s?.song, section: s?.section, program: this.runtime.activeProgram });
     } catch (err) {
       console.warn("sauvegarde de l'état en direct :", (err as Error).message);
     }
@@ -484,15 +484,10 @@ export class LightPlugin implements McpPlugin {
     if (!snap) return false;
     // A clean stop with nothing playing saves an empty state: it must not win over the startup snapshot.
     if (!snap.looks.length && !snap.blackout && !snap.song && !snap.section) return false;
-    const looks = snap.looks.filter((id) => {
-      try {
-        return this.runtime.looks.get(id) !== undefined && (this.runtime.go(id), true);
-      } catch {
-        return false;
-      }
-    });
-    this.engine.setBlackout(snap.blackout);
     if (snap.program && this.runtime.programs.get(snap.program)) this.runtime.selectProgram(snap.program);
+    this.runtime.restoreRoots(snap, { origin: "system" });
+    const looks = this.runtime.activeLooks();
+    this.engine.setBlackout(snap.blackout);
     if (this.songs) Object.assign(this.songs.state, { setlist: snap.setlist, song: snap.song, section: snap.section });
     this.resumed = { looks, blackout: snap.blackout, song: snap.song, section: snap.section };
     console.warn(`Reprise après redémarrage : ${looks.length} look(s)${snap.blackout ? ", Blackout actif" : ""}${snap.song ? `, chant ${snap.song}` : ""}.`);

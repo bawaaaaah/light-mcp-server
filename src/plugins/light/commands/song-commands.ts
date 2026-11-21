@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import type { CommandRegistry } from "./registry.js";
+import type { CommandContext, CommandRegistry } from "./registry.js";
 import type { Collection } from "../data/store.js";
 import { slugify } from "../data/store.js";
 import type { ShowRuntime } from "../show/runtime.js";
@@ -67,10 +67,6 @@ function applySectionProgram(s: SongServices, section: Section): void {
   }
 }
 
-/** Commands asked by the timeline or the AI are « automatic »: « manuel seulement » looks refuse them. */
-/** Started by no hand (a song's timeline, AbleSet following the set, an AI): never a manual-only look. */
-const isAuto = (origin: string) => origin === "timeline" || origin === "mcp" || origin === "ableset";
-
 export function registerSongCommands(reg: CommandRegistry, s: SongServices): void {
   const id = z.object({ id: z.string() });
   const song = (songId?: string) => {
@@ -79,11 +75,11 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
     if (!found) throw new Error(sid ? say(`chant inconnu : ${sid}`, `unknown song: ${sid}`) : say("aucun chant sélectionné", "no song selected"));
     return found;
   };
-  /** `auto`: asked by the timeline or the AI — a « manuel seulement » look then refuses. */
-  const goSection = (sg: Song, sectionId: string, auto = false) => {
+  /** Keep the caller when a section launches a look and its children. */
+  const goSection = (sg: Song, sectionId: string, caller: CommandContext) => {
     const sec = sg.sections.find((x) => x.id === sectionId);
     if (!sec) throw new Error(say(`section inconnue : ${sectionId}`, `unknown section: ${sectionId}`));
-    if (sec.look) s.runtime.go(sec.look, auto);
+    if (sec.look) s.runtime.go(sec.look, { origin: caller.origin, role: caller.role });
     applySectionProgram(s, sec);
     s.state.song = sg.id;
     s.state.section = sec.id;
@@ -156,7 +152,7 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
       s.state.section = undefined;
       s.state.transport = undefined;
       if (s.tempo.state().source !== "midi") s.tempo.setBpm(sg.bpm);
-      if (start && sg.sections[0]) return goSection(sg, sg.sections[0].id, isAuto(ctx.origin));
+      if (start && sg.sections[0]) return goSection(sg, sg.sections[0].id, ctx);
       s.publish({ ...s.state });
       return { song: sg.id };
     },
@@ -265,13 +261,13 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
         return { name: look.name, steps, cadence };
       }),
   });
-  reg.register({ name: "song.section.go", title: "Lancer une section", titleEn: "Launch a section", hints: "I", changes: ["playback", "rules"], description: "Starts a section of a song (its look; exclusive groups release the previous one).", right: "commands:trigger", profiles: ["live"], schema: z.object({ song: z.string().optional(), section: z.string() }), run: ({ song: sid, section }, ctx) => goSection(song(sid), section, isAuto(ctx.origin)) });
-  const step = (dir: 1 | -1) => (_args: unknown, ctx: { origin: string }) => {
+  reg.register({ name: "song.section.go", title: "Lancer une section", titleEn: "Launch a section", hints: "I", changes: ["playback", "rules"], description: "Starts a section of a song (its look; exclusive groups release the previous one).", right: "commands:trigger", profiles: ["live"], schema: z.object({ song: z.string().optional(), section: z.string() }), run: ({ song: sid, section }, ctx) => goSection(song(sid), section, ctx) });
+  const step = (dir: 1 | -1) => (_args: unknown, ctx: CommandContext) => {
     const sg = song();
     const i = sg.sections.findIndex((x) => x.id === s.state.section);
     const next = sg.sections[Math.max(0, Math.min(sg.sections.length - 1, i + dir))];
     if (!next) throw new Error(say("chant sans section", "song without sections"));
-    return goSection(sg, next.id, isAuto(ctx.origin));
+    return goSection(sg, next.id, ctx);
   };
   reg.register({ name: "song.next", title: "Section suivante", titleEn: "Next section", hints: "", changes: ["playback", "rules"], description: "Next section of the current song.", right: "commands:trigger", profiles: ["live"], schema: z.object({}), run: step(1) });
   reg.register({ name: "song.prev", title: "Section précédente", titleEn: "Previous section", hints: "", changes: ["playback", "rules"], description: "Previous section of the current song.", right: "commands:trigger", profiles: ["live"], schema: z.object({}), run: step(-1) });
@@ -430,7 +426,7 @@ export function followPosition(s: SongServices): void {
       s.state.section = sec.id;
       if (sec.look) {
         try {
-          s.runtime.go(sec.look, true); // automatic: a « manuel seulement » look is left to the operator
+          s.runtime.go(sec.look, { origin: "timeline" }); // automatic: a « manuel seulement » look is left to the operator
         } catch {
           /* manual only or unknown look: the section is followed, the look is not started */
         }

@@ -34,6 +34,13 @@ export class ColourLayer {
 
   constructor(private readonly host: ColourHost) {}
 
+  /** A launch checked in memory can give the child's fixtures back to it, without releasing a real override. */
+  fork(): ColourLayer {
+    const next = new ColourLayer(this.host);
+    for (const [id, held] of this.manualColours) next.manualColours.set(id, { fade: held.fade, visualByHead: new Map(held.visualByHead) });
+    return next;
+  }
+
   /**
    * Applies a colour by hand to fixtures (the manual colour layer): it replaces the colour the looks paint there, at
    * the brightness they paint it, fading from what showed (`fadeMs`) — until `release`, the Panic or a new look on

@@ -5,10 +5,11 @@
 import { z } from "zod";
 import { TechniqueSchema } from "../engine/techniques.js";
 import { displayHex } from "../engine/display.js";
-import { ANSWERING_ORIGINS, CommandError } from "./registry.js";
+import { CommandError, type CommandContext } from "./registry.js";
 import { flashProfile, MAX_FLASHES_PER_SECOND } from "../show/flashes.js";
 import type { Canvas } from "../venue/venue.js";
 import { LookSchema, PaletteSchema, type Look } from "../show/model.js";
+import { subLookExclusiveWriteIssue, subLookIssueMessage, subLookWriteIssue } from "../show/sub-looks.js";
 import { swatchOf } from "../show/swatch.js";
 import { folderOf, isReservedFolder, withFolder } from "../show/folders.js";
 import { INTENTION_REFS_HELP } from "../knowledge/intentions.js";
@@ -23,6 +24,14 @@ export interface LookCommands {
   sameTags: (a: string[], b: string[]) => boolean;
 }
 
+const restoredSubLookLinks = Symbol("restoredSubLookLinks");
+type LookRestoreContext = CommandContext & { [restoredSubLookLinks]?: ReadonlySet<string> };
+
+/** Only a server-side take-back may restore dangling links recorded before it changed the look. */
+export function lookRestoreContext(ctx: CommandContext, missing: ReadonlySet<string>): LookRestoreContext {
+  return { ...ctx, [restoredSubLookLinks]: missing };
+}
+
 export function registerLookCommands(common: ShowCommandScope): LookCommands {
   const { reg, show, migrateTags, ambiguousTags, venue, idSchema, removable, deletable, checkChannels } = common;
   // ---- palettes & looks
@@ -35,29 +44,34 @@ export function registerLookCommands(common: ShowCommandScope): LookCommands {
       return undefined; // a palette gone: no colour to show
     }
   };
+  const live = (look: Look) => {
+    const heldBy = show.heldBy(look.id);
+    const warning = heldBy.length > 1 ? show.collision(look.id) : undefined;
+    return { active: show.isActive(look.id), swatch: swatch(look), ...(heldBy.length ? { heldBy } : {}), ...(warning ? { warnings: [warning] } : {}) };
+  };
   reg.register({
     name: "look.list",
     title: "Looks",
     titleEn: "Looks",
-    description: "Looks of the show (technique, canvas, palette, timing, flags), whether they play, and the colour that sums each up (swatch, for its button). Brief by default: what only editing needs (technique parameters and steps, raw channels, move details, notes) is left out, since an imported show's exact steps weigh about a megabyte; look.get gives one look whole, brief: false every look whole.",
+    description: "Looks of the show (technique, canvas, palette, timing, flags, sub-looks), whether they play, their active parents (heldBy, latest last) and collision warnings, and the colour that sums each up (swatch, for its button). Brief by default: what only editing needs (technique parameters and steps, raw channels, move details, sub-look settings, notes) is left out, since an imported show's exact steps weigh about a megabyte; look.get gives one look whole, brief: false every look whole.",
     right: "dashboards:view",
     readOnly: true,
     profiles: ["design", "live"],
     schema: z.object({ brief: z.boolean().default(true) }),
     run: ({ brief }) =>
       show.looks.list().map((l) => {
-        const extra = { active: show.isActive(l.id), swatch: swatch(l) };
+        const extra = live(l);
         if (!brief) return { ...l, ...extra };
-        const { technique, channels: _c, move, notes: _n, ...rest } = l;
+        const { technique, channels: _c, move, subLooks, notes: _n, ...rest } = l;
         // partial: look.put refuses it, so a list → edit → put round trip cannot drop the steps or raw channels
-        return { ...rest, technique: { kind: technique.kind }, ...(move ? { move: { shape: move.shape, ...(move.enabled === false ? { enabled: false } : {}) } } : {}), ...extra, partial: true };
+        return { ...rest, technique: { kind: technique.kind }, ...(move ? { move: { shape: move.shape, ...(move.enabled === false ? { enabled: false } : {}) } } : {}), ...(subLooks ? { subLooks: subLooks.map((link) => link.look) } : {}), ...extra, partial: true };
       }),
   });
   reg.register({
     name: "look.get",
     title: "Look",
     titleEn: "Look",
-    description: "One look whole (technique with its parameters and steps, raw channels, move, notes), whether it plays, and its swatch.",
+    description: "One look whole (technique with its parameters and steps, raw channels, move, notes), whether it plays, its active parents (heldBy, latest last), collision warnings, and its swatch.",
     right: "dashboards:view",
     readOnly: true,
     profiles: ["design"],
@@ -65,7 +79,7 @@ export function registerLookCommands(common: ShowCommandScope): LookCommands {
     run: ({ id: i }) => {
       const l = show.looks.get(i);
       if (!l) throw new Error(say(`look inconnu : ${i}`, `unknown look: ${i}`));
-      return { ...l, active: show.isActive(l.id), swatch: swatch(l) };
+      return { ...l, ...live(l) };
     },
   });
   const sameTags = (a: string[], b: string[]) => a.length === b.length && a.every((t, i) => t === b[i]);
@@ -74,7 +88,7 @@ export function registerLookCommands(common: ShowCommandScope): LookCommands {
    * (all checked before the first write). Its folder tag comes back normalised (segments trimmed, no
    * empty one), so a folder typed « Foo » with a trailing space is the folder « Foo ».
    */
-  const checkLook = (look: Look, canvas: Canvas | undefined = venue.canvases.get(look.canvas)): Look => {
+  const checkLook = (look: Look, canvas: Canvas | undefined = venue.canvases.get(look.canvas), restoreMissing?: ReadonlySet<string>): Look => {
     if (!canvas) throw new Error(say(`canevas inconnu : ${look.canvas}`, `unknown canvas: ${look.canvas}`));
     // « jamais coupé » (noCut): only techniques that never switch a cell off
     if (look.noCut && show.stepsOf(look, canvas).some((step) => step.some((c) => c !== null && Object.values(c).every((v) => !v)))) {
@@ -86,6 +100,11 @@ export function registerLookCommands(common: ShowCommandScope): LookCommands {
       if (bad >= 0) throw new Error(say(`canaux bruts : le pas ${bad + 1} a ${look.channels.steps[bad]!.length} valeur(s) pour ${look.channels.targets.length} canal(aux)`, `raw channels: step ${bad + 1} has ${look.channels.steps[bad]!.length} value(s) for ${look.channels.targets.length} channel(s)`));
     }
     const stored = show.looks.get(look.id);
+    if (look.subLooks?.length || stored?.subLooks?.length || !stored) {
+      const graph = new Map(show.looks.list().map((item) => [item.id, item]));
+      const issue = subLookWriteIssue(graph, look, restoreMissing) ?? subLookExclusiveWriteIssue(graph, show.groups.list(), look);
+      if (issue) throw new CommandError("invalid", subLookIssueMessage(issue), issue);
+    }
     // a move following a target (T24) names one that exists; a look already following a target deleted since (with
     // force) stays editable, « Vérifier le show » says it
     const at = look.move?.at?.target;
@@ -140,8 +159,8 @@ export function registerLookCommands(common: ShowCommandScope): LookCommands {
         LookSchema,
       ),
     }),
-    run: ({ look }) => {
-      const saved = show.looks.put(checkLook(migrateTags ? { ...look, tags: migrateTags(look.tags) } : look));
+    run: ({ look }, ctx: LookRestoreContext) => {
+      const saved = show.looks.put(checkLook(migrateTags ? { ...look, tags: migrateTags(look.tags) } : look, undefined, ctx[restoredSubLookLinks]));
       // an ambiance: tag several intentions answer to stays a name (T15b): said, with which one it goes to
       const ambiguous = ambiguousTags?.(saved.tags) ?? [];
       // a path or a zone (T28) said ahead: stops out of reach, trips too fast for a speed rule, a no-aim zone aimed at or
@@ -217,27 +236,11 @@ export function registerLookCommands(common: ShowCommandScope): LookCommands {
     hints: "I",
     changes: ["playback", "colours"],
     description:
-      "Starts a look (idempotent: starting a playing look does nothing); releases the other looks of its exclusive groups. A rule set to reject refuses it when it would bound it; one set to confirm asks first: tell the user which rule and why, and send confirm: true only on their yes.",
+      "Starts a look and its sub-looks, releases its exclusive peers and pins an already playing sub-look as a direct launch. subLooks lists the descendants started or skipped (id and reason); warnings name conflicting parents and the one controlling tempo and fades. A rule set to reject refuses it when it would bound it; one set to confirm asks first: tell the user which rule and why, and send confirm: true only on their yes.",
     right: "commands:trigger",
     profiles: ["design", "live"],
     schema: z.object({ id: z.string(), confirm: z.boolean().default(false).describe("the user agreed to launch it although a confirm rule bounds it") }),
-    run: ({ id: i, confirm }, ctx) => {
-      // rules that refuse or ask rather than clamp (rules-limits.md, onViolation)
-      const bounds = show.strictBounds(i, { origin: ctx.origin, ...(ctx.role ? { role: ctx.role } : {}) });
-      const named = (list: typeof bounds) => list.map((b) => `${b.rule.name || b.rule.id} (${[...new Set(b.clamps.map((c) => c.fixture))].join(", ")})`).join(" ; ");
-      const rejected = bounds.filter((b) => b.rule.onViolation === "reject");
-      if (rejected.length) throw new CommandError("failed", say(`look refusé : la règle ${named(rejected)} le bornerait`, `look refused: rule ${named(rejected)} would bound it`), { rules: rejected.map((b) => b.rule.id) });
-      const asking = bounds.filter((b) => b.rule.onViolation === "confirm");
-      if (asking.length && !confirm) {
-        const canAnswer = ANSWERING_ORIGINS.includes(ctx.origin);
-        throw new CommandError(
-          "failed",
-          canAnswer ? say(`la règle ${named(asking)} bornerait ce look : le lancer quand même ?`, `rule ${named(asking)} would bound this look: launch it anyway?`) : say(`look non lancé : la règle ${named(asking)} demande une confirmation`, `look not launched: rule ${named(asking)} asks for a confirmation`),
-          { confirm: canAnswer, rules: asking.map((b) => b.rule.id) },
-        );
-      }
-      return show.go(i, ctx.origin === "timeline" || ctx.origin === "mcp" || ctx.origin === "ableset");
-    },
+    run: ({ id: i, confirm }, ctx) => show.go(i, { origin: ctx.origin, role: ctx.role, safeOnly: ctx.safeLooksOnly, checkRules: true, confirm }),
   });
   reg.register({ name: "look.stop", title: "Arrêter un look", titleEn: "Stop a look", hints: "I", changes: ["playback"], description: "Stops a look.", right: "commands:trigger", profiles: ["design", "live"], schema: idSchema, run: ({ id: i }) => ({ stopped: show.stop(i) }) });
   reg.register({ name: "look.stopall", title: "Tout arrêter", titleEn: "Stop everything", hints: "I", changes: ["playback"], description: "Stops every playing look.", right: "commands:trigger", profiles: ["live"], schema: z.object({}), run: () => ({ stopped: show.stopAll() }) });

@@ -13,6 +13,7 @@ import type { Look } from "../show/model.js";
 import { deltaE, LOW_CONTRAST } from "../knowledge/knowledge.js";
 import { AMBIANCE, duplicateLabels, embeddedIntentions, originWord, refKey, resolveIntention, strictHint, type IntentionEntry, type ResolvedIntention } from "../knowledge/intentions.js";
 import { intentionUsesByKey } from "../show/references.js";
+import { subLookDescendants, subLookExclusiveIssues, subLookGraphIssues, subLookIssueMessage } from "../show/sub-looks.js";
 import { flashesPerSecond, MAX_FLASHES_PER_SECOND } from "../show/flashes.js";
 import { applyRules, ruleApplies } from "../rules/rules.js";
 import { zoneOf } from "../venue/stage.js";
@@ -55,7 +56,26 @@ export function registerShowLint(reg: CommandRegistry, { runtime, songs, mapping
       const warn = (where: string, message: string) => issues.push({ level: "attention", where, message });
       // worth knowing, nothing wrong: a gap kept on purpose, a proposal
       const note = (where: string, message: string) => issues.push({ level: "info", where, message });
-      for (const l of runtime.looks.list()) {
+      const looks = runtime.looks.list();
+      const looksById = new Map(looks.map((look) => [look.id, look]));
+      for (const issue of subLookGraphIssues(looksById)) err(`look ${issue.parent}`, subLookIssueMessage(issue));
+      for (const issue of subLookExclusiveIssues(looksById, runtime.groups.list())) err(`look ${issue.parent}`, subLookIssueMessage(issue));
+      for (const loadError of runtime.store.loadErrors.filter((message) => message.startsWith("looks/"))) {
+        err("looks", say(`fichier de look ignoré, illisible : ${loadError}`, `look file left out, unreadable: ${loadError}`));
+      }
+      for (const l of looks) {
+        if (!l.danger) {
+          for (const child of subLookDescendants(looksById, l)) {
+            if (child.danger) warn(`look ${l.id}`, say(`démarre le sous-look « ${child.name} » marqué dangereux`, `starts sub-look “${child.name}” marked dangerous`));
+          }
+        }
+        for (const link of l.subLooks ?? []) {
+          const child = looksById.get(link.look);
+          if (!child) continue;
+          if (child.technique.kind === "aucune" && !child.move && !child.channels && !child.subLooks?.length) {
+            warn(`look ${l.id}`, say(`le sous-look « ${child.name} » n'a aucun effet`, `sub-look “${child.name}” has no effect`));
+          }
+        }
         if (!runtime.venue.canvases.get(l.canvas)) err(`look ${l.id}`, say(`canevas inconnu ${l.canvas}`, `unknown canvas ${l.canvas}`));
         if (l.palette && !runtime.palettes.get(l.palette)) err(`look ${l.id}`, say(`palette inconnue ${l.palette}`, `unknown palette ${l.palette}`));
         const t = l.technique;
@@ -64,7 +84,7 @@ export function registerShowLint(reg: CommandRegistry, { runtime, songs, mapping
           if (d < LOW_CONTRAST && t.colors[0] !== t.colors[1]) warn(`look ${l.id}`, say(`contraste faible entre ${t.colors[0]} et ${t.colors[1]} (ΔE ${d.toFixed(0)})`, `low contrast between ${t.colors[0]} and ${t.colors[1]} (ΔE ${d.toFixed(0)})`));
         }
       }
-      issues.push(...canvasIssues(runtime.venue.canvases.list(), runtime.looks.list(), { headsOf: (f) => runtime.venue.canvasHeads(f) }));
+      issues.push(...canvasIssues(runtime.venue.canvases.list(), looks, { headsOf: (f) => runtime.venue.canvasHeads(f) }));
       const seen = new Map<string, string>();
       for (const m of mappings()) {
         const key = mappingInputKey(m);

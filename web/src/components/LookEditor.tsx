@@ -28,6 +28,10 @@ import { positionsStore, usePositions, type PositionRow } from "../hooks/usePosi
 import type { MoveFade } from "../../../src/plugins/light/engine/move";
 import { allWeightsZero, HEIGHT_MAX, lastName, NEW_PATH, PathEditor, PathWarnings, rememberZones, ZoneButtons, type PathDraft, type PathZone } from "./PathEditor";
 import { SegmentedRadio } from "./SegmentedRadio";
+import { SubLookEditor } from "./SubLookEditor";
+import { Modal } from "./Modal";
+import { launchMessages, type LookLaunch } from "./SubLookStatus";
+import type { SubLook } from "../../../src/plugins/light/show/model";
 
 export type { MoveFade };
 type Every = MoveFade;
@@ -61,6 +65,7 @@ export interface LookDraft {
   timing: { every: Every; attack: number; order: string; weights?: number[]; entryFade: number; exitFade: number };
   move?: Move;
   channels?: LookChannelsDraft;
+  subLooks?: SubLook[];
   mirror?: boolean;
   manualOnly: boolean;
   noCut: boolean;
@@ -365,9 +370,11 @@ function PositionCoverage({ position, moved, unreachable = [], heads }: { positi
   );
 }
 
-export function LookEditor({ initial, existing, folders, onClose }: { initial: LookDraft; existing: string[]; folders?: string[]; onClose: (saved?: string) => void }): ReactElement {
+export function LookEditor({ initial, existing, folders, onClose, movementShortcut = false }: { initial: LookDraft; existing: string[]; folders?: string[]; onClose: (saved?: string) => void; movementShortcut?: boolean }): ReactElement {
   const t = useT();
   const [look, setLook] = useState<LookDraft>(initial);
+  const subLookSection = useRef<HTMLDetailsElement>(null);
+  const [movementChild, setMovementChild] = useState<LookDraft | null>(null);
   const isNew = !look.id;
   const [kinds, setKinds] = useState<{ kind: string; schema: JsonSchema }[]>([]);
   const [canvases, setCanvases] = useState<Named[]>([]);
@@ -381,8 +388,8 @@ export function LookEditor({ initial, existing, folders, onClose }: { initial: L
   /** The error line, brought into view when it appears: the editor is long, and a refused save must not look silent. */
   const errorEl = useRef<HTMLSpanElement | null>(null);
   useEffect(() => {
-    if (error || previewError) errorEl.current?.scrollIntoView({ block: "nearest" });
-  }, [error, previewError]);
+    if ((error && error !== t.subLooks.invalid) || previewError) errorEl.current?.scrollIntoView({ block: "nearest" });
+  }, [error, previewError, t.subLooks.invalid]);
   /** The folder as typed: the tags get it at once, but it is read back normalised only by the server (typing « Mon dossier » or « A/B » must keep its space or slash). */
   const [folderText, setFolderText] = useState(() => folderOf(initial.tags) ?? "");
   /** The installed moving heads, by name: whether a move makes sense, and the coverage of a named position said by name. */
@@ -549,6 +556,14 @@ export function LookEditor({ initial, existing, folders, onClose }: { initial: L
 
   const save = async (andPlay = false) => {
     if (!look.name.trim()) return setError(t.nameRequired);
+    const invalidSubLook = subLookSection.current?.querySelector<HTMLInputElement>("input:invalid");
+    if (invalidSubLook && subLookSection.current) {
+      subLookSection.current.open = true;
+      setError(t.subLooks.invalid);
+      invalidSubLook.focus();
+      invalidSubLook.reportValidity();
+      return;
+    }
     const fadeField = invalidFade.current;
     if (fadeField?.isConnected) {
       // A glide being corrected is never saved as another value: say it and take the operator back to it.
@@ -586,10 +601,10 @@ export function LookEditor({ initial, existing, folders, onClose }: { initial: L
     try {
       const saved = await cmd<{ warnings?: string[] }>("look.put", { look: draft });
       setSavedId(draft.id);
-      if (andPlay) await cmd("look.go", { id: draft.id });
+      const played = andPlay ? launchMessages(await cmd<LookLaunch>("look.go", { id: draft.id }), t.subLooks) : [];
       // a path said ahead (T28): stops out of reach, a speed rule, a no-aim zone crossed — read before the editor closes
-      if (saved?.warnings?.length) {
-        setSavedWarnings(saved.warnings);
+      if (saved?.warnings?.length || played.length) {
+        setSavedWarnings((saved?.warnings ?? []).concat(played));
         return;
       }
       onClose(draft.id);
@@ -613,6 +628,7 @@ export function LookEditor({ initial, existing, folders, onClose }: { initial: L
           </div>
           {preview.topology !== "grid" && <BlockNames blocks={shown.blocks} />}
           <LookPreview preview={preview} frame={frame} label={t.preview} order={shown.order} starts={starts} />
+          {look.subLooks?.length ? <p className="hint">{t.subLooks.preview.replace("{n}", String(look.subLooks.length))}</p> : null}
           {frozen && <p className="peek-frozen" role="status">{t.previewFrozen}</p>}
           {onStage && <LiveStage onError={setError} shownColors={stageColors} views />}
         </div>
@@ -756,6 +772,7 @@ export function LookEditor({ initial, existing, folders, onClose }: { initial: L
           <input type="number" min={0} max={30} step={0.1} value={look.timing.exitFade} onChange={(e) => setTiming({ exitFade: Number(e.target.value) })} />
         </label>
       </div>
+      {!movementShortcut && <SubLookEditor id={draft.id} links={look.subLooks ?? []} bpm={tempo?.bpm ?? 120} section={subLookSection} onChange={(links) => set({ subLooks: links.length ? links : undefined })} onNewMovement={() => setMovementChild({ ...newLook(look.canvas), technique: { kind: "aucune" }, move: MOVE })} />}
 
       {(hasHeads || look.move) && (
         <>
@@ -1025,6 +1042,15 @@ export function LookEditor({ initial, existing, folders, onClose }: { initial: L
             {t.paths.close}
           </button>
         </div>
+      )}
+      {movementChild && (
+        <Modal label={t.subLooks.newMovement}>
+          <LookEditor initial={movementChild} existing={existing.concat(draft.id, (look.subLooks ?? []).map((link) => link.look))} folders={folders} movementShortcut onClose={(childId) => {
+            setMovementChild(null);
+            if (childId) set({ subLooks: (look.subLooks ?? []).concat({ look: childId, restart: "continue" }) });
+            subLookSection.current?.querySelector<HTMLElement>("summary")?.focus();
+          }} />
+        </Modal>
       )}
     </section>
   );

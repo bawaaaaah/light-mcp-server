@@ -6,7 +6,9 @@ import { z } from "zod";
 import { CommandError } from "./registry.js";
 import { CanvasOpSchema, type Impact } from "../venue/canvas-edit.js";
 import { clampPoint } from "../venue/target-aim.js";
-import { StagePointSchema, TargetSchema } from "../show/model.js";
+import { StagePointSchema, TargetSchema, type Group, type Look } from "../show/model.js";
+import { missingSubLookLinks, subLookExclusiveGroupIssue, subLookExclusiveWriteIssue, subLookIssueMessage, subLookWriteIssue } from "../show/sub-looks.js";
+import { lookRestoreContext } from "./look-commands.js";
 import { stableStringify } from "../data/store.js";
 import { fillBasis } from "../show/position-presets.js";
 import { newIntentionId } from "../knowledge/intentions.js";
@@ -148,12 +150,21 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
     const p = putOf(command);
     return { collection: p.collection(args), ...(p.plan ? p.plan(args) : { object: args[p.key] }) };
   };
+  const lookGraph = () => ({
+    looks: new Map(show.looks.list().map((look) => [look.id, look])),
+    groups: new Map(show.groups.list().map((group) => [group.id, group])),
+  });
+  type LookGraph = ReturnType<typeof lookGraph>;
   /** What putting `object` in `collection` would change, or why it is invalid. */
-  const diffOf = (collection: Diffable, object: unknown) => {
+  const diffOf = (collection: Diffable, object: unknown, staged?: LookGraph) => {
     const coll = DIFFABLE[collection] as Store;
     let parsed: { id: string };
+    let look: Look | undefined;
+    let group: Group | undefined;
     try {
-      parsed = coll.validate(object);
+      look = collection === "looks" ? show.looks.validate(object) : undefined;
+      group = collection === "groups" ? show.groups.validate(object) : undefined;
+      parsed = look ?? group ?? coll.validate(object);
     } catch (err) {
       const issues = err instanceof z.ZodError ? err.issues.map((i) => `${i.path.join(".") || "(objet)"}${say(" : ", ": ")}${i.message}`) : [String(err)];
       return { valid: false as const, collection, issues };
@@ -161,7 +172,21 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
     // a zone's outline as stage.zone.put checks it, the collection named or the command (whose plan says it first)
     const wrong = collection === "zones" ? zonePutError(parsed as z.infer<typeof ZoneSchema>) : undefined;
     if (wrong) throw new CommandError("invalid", wrong);
-    const current = coll.get(parsed.id);
+    let current = coll.get(parsed.id);
+    if (look) {
+      const graph = staged ?? lookGraph();
+      const issue = subLookWriteIssue(graph.looks, look) ?? subLookExclusiveWriteIssue(graph.looks, Array.from(graph.groups.values()), look);
+      if (issue) return { valid: false as const, collection, issues: [subLookIssueMessage(issue)] };
+      current = graph.looks.get(look.id);
+      staged?.looks.set(look.id, look);
+    } else if (group) {
+      const graph = staged ?? lookGraph();
+      const previous = graph.groups.get(group.id);
+      const issue = subLookExclusiveGroupIssue(graph.looks, group, previous);
+      if (issue) return { valid: false as const, collection, issues: [subLookIssueMessage(issue)] };
+      current = previous;
+      staged?.groups.set(group.id, group);
+    }
     return { valid: true as const, collection, id: parsed.id, new: current === undefined, changes: current === undefined ? [] : diff(current, parsed) };
   };
   reg.register({
@@ -193,6 +218,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
   type Change = { command: string; args: Record<string, unknown> };
   /** `wrote`: a fingerprint of what the apply left (live levels aside), to tell a later edit before taking it back. */
   type Applied = Change & { collection: Diffable; id: string; before?: unknown; wrote?: string };
+  type AppliedLookGraph = { showDir: string; missing: ReturnType<typeof missingSubLookLinks> };
   /** An object as an undo compares it: a fader's level, a group's master and a target's point and engagement move live, they are no edit. */
   const fingerprint = (collection: string, obj: unknown): string => {
     if (obj === undefined) return "";
@@ -211,6 +237,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
     status: "pending" | "applied" | "reverted" | "discarded";
     changes: Change[];
     applied?: Applied[];
+    appliedLookGraph?: AppliedLookGraph;
     appliedAt?: number;
     appliedBy?: string;
     /** Order of the applies (two can share a millisecond): which of two proposals came last. */
@@ -227,7 +254,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
     if (!p) throw new CommandError("failed", say(`proposition inconnue : ${id}`, `unknown proposal: ${id}`), { gone: true });
     return p;
   };
-  const previewOf = (c: Change) => {
+  const previewOf = (c: Change, staged: LookGraph) => {
     let target: { collection: Diffable; object: unknown; impact?: Impact };
     try {
       target = targetOf(c.command, c.args);
@@ -235,7 +262,28 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
       // an edit whose operations cannot apply: invalid, as a put the schema refuses
       return { command: c.command, valid: false as const, collection: putOf(c.command).collection(c.args), issues: [err instanceof z.ZodError ? err.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") : (err as Error).message] };
     }
-    return { command: c.command, ...diffOf(target.collection, target.object), ...(target.impact?.looksAffected.length ? { impact: target.impact } : {}) };
+    return { command: c.command, ...diffOf(target.collection, target.object, staged), ...(target.impact?.looksAffected.length ? { impact: target.impact } : {}) };
+  };
+  const previewChanges = (changes: readonly Change[]) => {
+    const staged = lookGraph();
+    return changes.map((change) => previewOf(change, staged));
+  };
+  const checkSubLookRemovals = (steps: readonly Applied[], appliedLookGraph?: AppliedLookGraph, removingId?: string) => {
+    const removed = new Set(steps.filter((a) => a.collection === "looks" && a.before === undefined && (removingId === undefined || a.id === removingId) && show.looks.has(a.id)).map((a) => a.id));
+    if (!removed.size) return;
+    const graph = new Map(show.looks.list().map((look) => [look.id, look]));
+    for (const a of steps) {
+      if (a.collection !== "looks") continue;
+      if (a.before === undefined) graph.delete(a.id);
+      else graph.set(a.id, show.looks.parse(a.before));
+    }
+    for (const [parent, children] of missingSubLookLinks(graph)) {
+      for (const child of children) {
+        if (!removed.has(child) || appliedLookGraph?.missing.get(parent)?.has(child)) continue;
+        const issue = { kind: "missing", parent, child } as const;
+        throw new CommandError("invalid", `look ${parent} — ${subLookIssueMessage(issue)}`, issue);
+      }
+    }
   };
   /**
    * Puts the objects back as they were before (newest first): the ones created go. A canvas is put back
@@ -247,26 +295,39 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
    * proposal that changed a canvas and the steps of its looks together is refused though it would line up
    * again; `force` takes it back.
    */
-  const takeBack = async (done: Applied[], ctx: Parameters<Parameters<typeof reg.register>[0]["run"]>[1], pass: Passes = { force: false, shared: false }) => {
+  const takeBack = async (done: Applied[], ctx: Parameters<Parameters<typeof reg.register>[0]["run"]>[1], pass: Passes, appliedLookGraph?: AppliedLookGraph) => {
+    const checkSameShow = () => {
+      if (appliedLookGraph && show.store.root !== appliedLookGraph.showDir) {
+        throw new CommandError("invalid", say("ouvrir le show où la proposition a été appliquée", "open the show where the proposal was applied"));
+      }
+    };
+    checkSameShow();
     for (const a of done) if (a.collection === "canvases" && a.before !== undefined) checkCanvasPut(venue.canvases.parse(a.before), new Map(), pass, "restore");
     // newest first, the fixtures before anything else: looks, faders and canvases are checked against a fixture's
     // mode (checkChannels, its heads), so a mode change (venue.fixture.mode) must be undone before what it carried
-    const newestFirst = [...done].reverse();
+    const newestFirst = done.slice().reverse();
+    const steps = newestFirst.filter((a) => a.collection === "fixtures").concat(newestFirst.filter((a) => a.collection !== "fixtures"));
+    checkSubLookRemovals(steps, appliedLookGraph);
     // what each object was just before it went back: a put refused midway (a look whose channels the restored mode
     // no longer has) puts these back as they were, written directly, so the take-back is all or nothing too
     const touched: { a: Applied; was: unknown }[] = [];
     try {
-      for (const a of [...newestFirst.filter((x) => x.collection === "fixtures"), ...newestFirst.filter((x) => x.collection !== "fixtures")]) {
+      for (const [index, a] of steps.entries()) {
+        checkSameShow();
+        // Earlier put commands can yield to another writer. Recheck the remaining plan immediately before deleting.
+        if (a.collection === "looks" && a.before === undefined) checkSubLookRemovals(steps.slice(index), appliedLookGraph, a.id);
         const coll = DIFFABLE[a.collection] as Store;
         touched.push({ a, was: coll.get(a.id) });
         if (a.before === undefined) coll.delete(a.id);
         else if (a.collection === "canvases") await putCanvas(a.before, { ...pass, how: "restore" });
         else {
           const p = putOf(a.command);
-          await reg.invoke(p.restore ?? a.command, { ...Object.fromEntries((p.keep ?? []).map((k) => [k, a.args[k]])), [p.key]: keepLive(a.collection, a.before, coll.get(a.id)) }, ctx);
+          const missing = a.collection === "looks" ? appliedLookGraph?.missing.get(a.id) : undefined;
+          await reg.invoke(p.restore ?? a.command, { ...Object.fromEntries((p.keep ?? []).map((k) => [k, a.args[k]])), [p.key]: keepLive(a.collection, a.before, coll.get(a.id)) }, missing ? lookRestoreContext(ctx, missing) : ctx);
         }
       }
     } catch (err) {
+      checkSameShow();
       for (const { a, was } of touched.reverse()) {
         const coll = DIFFABLE[a.collection] as Store;
         if (was === undefined) coll.delete(a.id);
@@ -294,7 +355,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
         // an empty label stays without id: refused below as the command refuses it
         return i && typeof i === "object" && i.id === undefined && normalizeMood(typeof i.label === "string" ? i.label : "") ? { ...c, args: { ...c.args, intention: { ...i, id: freshIntentionId() } } } : c;
       });
-      const preview: ReturnType<typeof previewOf>[] = changes.map(previewOf);
+      const preview = previewChanges(changes);
       // one change per canvas: a second one would be read on a canvas the first has already changed (cell indices, the revision pinned below)
       const canvasesSeen = new Set<string>();
       changes.forEach((c, k) => {
@@ -339,7 +400,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
           status: p.status,
           appliedAt: p.appliedAt,
           appliedBy: p.appliedBy,
-          preview: p.status === "applied" ? p.applied!.map((a) => ({ command: a.command, valid: true, collection: a.collection, id: a.id, new: a.before === undefined, changes: [] })) : p.changes.map(previewOf),
+          preview: p.status === "applied" ? p.applied!.map((a) => ({ command: a.command, valid: true, collection: a.collection, id: a.id, new: a.before === undefined, changes: [] })) : previewChanges(p.changes),
         })),
   });
   reg.register({
@@ -359,6 +420,10 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
       if (p.status === "reverted" && p.hooks) throw new CommandError("invalid", say(`« ${p.title ?? id} » ne se refait pas : le relancer (son plan est relu sur ce qui est là maintenant)`, `“${p.title ?? id}” cannot be redone: run it again (its plan is read again on what is there now)`));
       p.hooks?.beforeApply?.();
       const done: Applied[] = [];
+      const appliedLookGraph = p.changes.some((c) => c.command === "look.put") ? {
+        showDir: show.store.root,
+        missing: missingSubLookLinks(new Map(show.looks.list().map((look) => [look.id, look]))),
+      } : undefined;
       try {
         for (const c of p.changes) {
           const { collection, object } = targetOf(c.command, c.args);
@@ -379,7 +444,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
         }
       } catch (err) {
         try {
-          await takeBack(done, ctx, { force: true, shared: true });
+          await takeBack(done, ctx, { force: true, shared: true }, appliedLookGraph);
         } catch (back) {
           // the take-back itself failed: what it could not put back is said, never a bare error (the state is partial)
           const left = done.map((a) => `${a.collection}/${a.id}`).join(", ");
@@ -394,7 +459,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
         }
         throw new CommandError("failed", say(`proposition non appliquée, rien n'a changé : ${(err as Error).message}`, `proposal not applied, nothing changed: ${(err as Error).message}`), { proposal: id });
       }
-      Object.assign(p, { status: "applied", applied: done, appliedAt: Date.now(), appliedSeq: ++applySeq, ...(ctx.who ? { appliedBy: ctx.who } : {}) });
+      Object.assign(p, { status: "applied", applied: done, appliedLookGraph, appliedAt: Date.now(), appliedSeq: ++applySeq, ...(ctx.who ? { appliedBy: ctx.who } : {}) });
       return { id, applied: done.length };
     },
   });
@@ -436,7 +501,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
           throw new CommandError("invalid", say(`changé depuis : ${said}. Le défaire remettrait leur état d'avant et perdrait ces modifications : overwrite: true`, `changed since: ${said}. Taking it back would put their earlier state back and lose these edits: overwrite: true`), { changed: list, overwrite: true });
         }
       }
-      await takeBack(p.applied!, ctx, { force, shared });
+      await takeBack(p.applied!, ctx, { force, shared }, p.appliedLookGraph);
       const warnings = (await p.hooks?.revert()) ?? [];
       p.status = "reverted";
       return { id, reverted: p.applied!.length, ...(warnings.length ? { warnings } : {}) };

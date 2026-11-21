@@ -33,6 +33,7 @@ import type { ChannelFader, Glide, Group, LightState, Look, Tempo, SongState, Wi
 import { WidgetView } from "../widgets/registry";
 import { ManyEditor, WidgetEditor } from "../widgets/WidgetEditor";
 import { DRAG_TYPE, Palette } from "../widgets/Palette";
+import { SubLookWarnings } from "../components/SubLookStatus";
 
 /** How long the failed reads of one refresh wait for each other before they are said (ms). */
 const FAILURES_TOGETHER_MS = 150;
@@ -686,6 +687,7 @@ export function DashboardsPage({ role }: { role: Role }): ReactElement {
 
       {stageShown && !edit && <LiveStagePanel pinned={stagePinned} beams={stageBeams} onBeams={setStageBeams} onError={setError} />}
       </div>
+      <SubLookWarnings looks={looks} />
       {dash && (
         <div className={`dgrid-scroll${edit ? " editing" : ""}`}>
         <div

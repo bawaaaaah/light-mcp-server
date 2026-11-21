@@ -4,6 +4,7 @@ import { z } from "zod";
 import { say } from "../../../core/lang.js";
 import { foldedInstallPath, InstallKindSchema, type InstallContent, type InstallItem } from "./install-archive.js";
 import { ShowSettingsSchema } from "../show/model.js";
+import { archiveSubLookErrors } from "./archive-sub-looks.js";
 import { ID_RE } from "./store.js";
 
 export const InstallOptionsSchema = z.object({
@@ -101,6 +102,11 @@ export function planInstall(content: InstallContent, current: readonly InstallIt
     const item = incoming.get(row.key)!;
     for (const dep of item.dependencies) if (!available.has(copiedVenues.get(dep) ?? dep)) warnings.push(say(`${item.label} dépend de ${dep}`, `${item.label} depends on ${dep}`));
     if (item.kind === "show") {
+      const files = item.paths.flatMap((name) => {
+        const bytes = content.files.get(name);
+        return bytes ? [[name.slice(item.key.length + 1), bytes] as const] : [];
+      });
+      for (const error of archiveSubLookErrors(files)) errors.push(`${item.label} — ${error}`);
       const manifest = content.files.get(item.key + "/show.json");
       const settings = ShowSettingsSchema.parse(manifest ? JSON.parse(Buffer.from(manifest).toString("utf8")) : {});
       const venue = "venues/" + settings.venue;

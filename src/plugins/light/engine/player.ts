@@ -15,6 +15,9 @@ import type { ColorComponent } from "../venue/qxf-import.js";
 export const EverySchema = z.union([z.object({ beats: z.number().positive() }), z.object({ seconds: z.number().positive() })]);
 export type Every = z.infer<typeof EverySchema>;
 
+/** Look entry and exit fades use the same range, including 0 seconds for a cut. */
+export const FadeSecondsSchema = z.number().min(0).max(30);
+
 export const TimingSchema = z.object({
   /** Step length: beats (musical) or seconds (fixed). */
   every: EverySchema.prefault({ beats: 1 }),
@@ -26,15 +29,22 @@ export const TimingSchema = z.object({
    * Entry fade (seconds): from black on the cells the look paints. A look that replaces another of its
    * exclusive group comes in over it instead, as a crossfade (docs/specs/engine-effects-timing.md).
    */
-  entryFade: z.number().min(0).max(30).default(0),
+  entryFade: FadeSecondsSchema.default(0),
   /**
    * Exit fade (seconds): on stop, keep playing while scaling colours to black. When another look of its
    * exclusive group replaces it, it leaves under the incoming one over this time, or over the incoming
    * look's entry fade when it has none.
    */
-  exitFade: z.number().min(0).max(30).default(0),
+  exitFade: FadeSecondsSchema.default(0),
 });
 export type Timing = z.infer<typeof TimingSchema>;
+
+/** A musical clock follows either the show's beat counter or an independent fixed tempo. */
+export type PlaybackTempo = { mode: "relative"; multiplier: number } | { mode: "fixed"; bpm: number };
+export const SHOW_TEMPO: PlaybackTempo = { mode: "relative", multiplier: 1 };
+
+export const sameTempo = (a: PlaybackTempo, b: PlaybackTempo): boolean =>
+  a.mode === "fixed" ? b.mode === "fixed" && a.bpm === b.bpm : b.mode === "relative" && a.multiplier === b.multiplier;
 
 export function mixColor(a: Color, b: Color, t: number): Color {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<ColorComponent>;
@@ -108,24 +118,78 @@ export function stepSequence({ order, n, weights: given, seed }: SequenceSpec): 
 export class LookPlayer {
   private startBeats = 0;
   private startMs = 0;
+  private beatAnchorMs = 0;
+  private elapsedBeats = 0;
+  private tempo: PlaybackTempo = SHOW_TEMPO;
+  private entryTime = 0;
+  private entrySeconds: number;
   private readonly sequence: (i: number) => number;
   private readonly rgbwSteps: Step[] | undefined;
 
   constructor(
     readonly steps: Step[],
     readonly timing: Timing,
-    seed: number,
+    private readonly seed: number,
     private readonly entry: Step | null = null,
     autoWhite = false,
   ) {
+    this.entrySeconds = timing.entryFade;
     // Extract per authored sample so that attacks also interpolate smoothly to and from an explicit W.
     if (autoWhite) this.rgbwSteps = steps.map((step) => step.map((color) => color && { ...extractWhite(color), [AUTO_WHITE]: true }));
     this.sequence = stepSequence({ order: timing.order, n: steps.length, weights: timing.weights, seed });
   }
 
   start(nowMs: number, beats: number): void {
+    this.entryTime = nowMs;
+    this.restartClock(nowMs, beats);
+  }
+
+  /** Restart only the animation. A shared look that is already visible keeps its gain. */
+  restartClock(nowMs: number, beats: number): void {
     this.startMs = nowMs;
+    this.beatAnchorMs = nowMs;
     this.startBeats = beats;
+    this.elapsedBeats = 0;
+  }
+
+  /** A parked animation kept time off stage. Its next entry has a fresh fade and the same phase. */
+  resumeClock(other: LookPlayer, nowMs: number, beats: number): void {
+    this.startMs = other.startMs;
+    this.elapsedBeats = other.beatsAt(nowMs, beats);
+    this.beatAnchorMs = nowMs;
+    this.startBeats = beats;
+  }
+
+  private beatsAt(nowMs: number, beats: number): number {
+    return this.elapsedBeats + (this.tempo.mode === "fixed" ? (nowMs - this.beatAnchorMs) * this.tempo.bpm / 60_000 : (beats - this.startBeats) * this.tempo.multiplier);
+  }
+
+  /** Change speed at this instant, preserving elapsed musical beats and the fraction of the entry already seen. */
+  retime(nowMs: number, beats: number, tempo: PlaybackTempo, entrySeconds: number): void {
+    if (!sameTempo(this.tempo, tempo)) {
+      this.elapsedBeats = this.beatsAt(nowMs, beats);
+      this.beatAnchorMs = nowMs;
+      this.startBeats = beats;
+      this.tempo = tempo;
+    }
+    if (entrySeconds !== this.entrySeconds) {
+      const risen = this.entrySeconds > 0 ? Math.min(1, Math.max(0, (nowMs - this.entryTime) / (1000 * this.entrySeconds))) : 1;
+      this.entryTime = nowMs - risen * entrySeconds * 1000;
+      this.entrySeconds = entrySeconds;
+    }
+  }
+
+  /** Independent clock and gain for a speculative launch under reject/confirm rules. */
+  fork(): LookPlayer {
+    const copy = new LookPlayer(this.steps, this.timing, this.seed, this.entry, this.rgbwSteps !== undefined);
+    copy.startMs = this.startMs;
+    copy.startBeats = this.startBeats;
+    copy.beatAnchorMs = this.beatAnchorMs;
+    copy.elapsedBeats = this.elapsedBeats;
+    copy.tempo = this.tempo;
+    copy.entryTime = this.entryTime;
+    copy.entrySeconds = this.entrySeconds;
+    return copy;
   }
 
   /** Step number played at sequence index i. */
@@ -135,7 +199,7 @@ export class LookPlayer {
 
   /** Progress in units of `every` since start (fractional): steps for the timing, cycles for a move. */
   position(nowMs: number, beats: number, every: Every = this.timing.every): number {
-    return "beats" in every ? (beats - this.startBeats) / every.beats : (nowMs - this.startMs) / 1000 / every.seconds;
+    return "beats" in every ? this.beatsAt(nowMs, beats) / every.beats : (nowMs - this.startMs) / 1000 / every.seconds;
   }
 
   /**
@@ -153,9 +217,8 @@ export class LookPlayer {
    * symmetrically, like its colours. 1 once the entry is over, and without one.
    */
   entryWeight(nowMs: number): number {
-    const elapsedS = (nowMs - this.startMs) / 1000;
-    if (!this.entry || this.timing.entryFade <= 0 || elapsedS >= this.timing.entryFade) return 1;
-    return ease(Math.min(1, Math.max(0, elapsedS / this.timing.entryFade)));
+    if (!this.entry || this.entrySeconds <= 0) return 1;
+    return ease(Math.min(1, Math.max(0, (nowMs - this.entryTime) / 1000 / this.entrySeconds)));
   }
 
   /** The look's colours at this time without its entry fade: what it shows once risen (a colour wheel pre-positions on it). */
@@ -171,9 +234,9 @@ export class LookPlayer {
   }
 
   render(nowMs: number, beats: number, rgbw = false): Step {
-    const elapsedS = (nowMs - this.startMs) / 1000;
     const state = this.state(nowMs, beats, rgbw);
-    if (this.entry && this.timing.entryFade > 0 && elapsedS < this.timing.entryFade) return mixStep(this.entry, state, ease(elapsedS / this.timing.entryFade));
+    const weight = this.entryWeight(nowMs);
+    if (this.entry && weight < 1) return mixStep(this.entry, state, weight);
     return state;
   }
 }

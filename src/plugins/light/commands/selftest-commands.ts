@@ -153,7 +153,7 @@ export function registerSelftestCommands(reg: CommandRegistry, engine: DmxEngine
     profiles: ["setup"],
     schema: z.object({ cadence: z.boolean().default(false), looks: z.array(z.string()).optional() }),
     run: async ({ cadence, looks }): Promise<SelftestResult> => {
-      const activeBefore = runtime.activeLooks();
+      const rootsBefore = runtime.captureRoots();
       const levelsBefore = new Map(runtime.groups.list().map((g) => [g.id, g.master]));
       const blackoutBefore = engine.isBlackout();
       engine.setBlackout(false);
@@ -237,11 +237,11 @@ export function registerSelftestCommands(reg: CommandRegistry, engine: DmxEngine
         };
       } finally {
         runtime.stopAll();
-        for (const id of activeBefore) runtime.go(id);
         for (const g of runtime.groups.list()) {
           const before = levelsBefore.get(g.id);
           if (JSON.stringify(before) !== JSON.stringify(g.master)) runtime.groups.put({ ...g, master: before });
         }
+        runtime.restoreRoots(rootsBefore);
         engine.setBlackout(blackoutBefore);
       }
     },

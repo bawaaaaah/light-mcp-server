@@ -11,8 +11,9 @@ import type { FixtureFunctions } from "../fader-functions";
 import type { KnowledgeIntentions } from "../intentions";
 import type { Widget } from "../dashboard-layout";
 import type { Smoothing } from "../components/SmoothingField";
+import type { LookLinkStatus } from "../components/SubLookStatus";
 
-export interface Look {
+export interface Look extends LookLinkStatus {
   id: string;
   name: string;
   /** The colour that sums the look up (look.list), for « auto » buttons. */

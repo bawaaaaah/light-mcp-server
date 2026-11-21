@@ -5,6 +5,7 @@ import { asksBeforeLaunch } from "../preview-first";
 import { tagsShown } from "../intentions";
 import { ArmedMark, pressHandlers } from "./press";
 import type { WidgetProps } from "./env";
+import { SubLookMarks } from "../components/SubLookStatus";
 
 /**
  * A look's button, played by its press mode (latch by default): its colours on hover, its preview first when asked
@@ -36,12 +37,15 @@ export function LookButtonWidget({ w, env }: WidgetProps): ReactElement {
         asksFirst ? undefined : w.confirm ? w.id : undefined,
       )}
     >
-      {l.manualOnly ? "✋ " : ""}
-      {w.label ?? l.name}
-      {/* toggle plays as a latch on the Live: no mark either */}
-      {w.mode && w.mode !== "latch" && w.mode !== "toggle" && <small className="mode-mark">{w.mode === "momentary" ? " ⇣" : " ▸"}</small>}
+      <span className="look-widget-name">
+        {l.manualOnly ? "✋ " : ""}
+        {w.label ?? l.name}
+        {/* toggle plays as a latch on the Live: no mark either */}
+        {w.mode && w.mode !== "latch" && w.mode !== "toggle" && <small className="mode-mark">{w.mode === "momentary" ? " ⇣" : " ▸"}</small>}
+      </span>
       {/* while arranging: which set it is exclusive with */}
       {edit && set && <small className="set-mark">◉ {set.name}</small>}
+      {!edit && armed !== w.id && <SubLookMarks look={l} nameOf={(id) => env.lookById.get(id)?.name ?? id} compact />}
       <ArmedMark id={w.id} armed={armed} />
     </button>
   );

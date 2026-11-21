@@ -33,13 +33,16 @@ import { beamCrosses, ZoneSchema, zoneOf, type Zone } from "../venue/stage.js";
 import type { PathStop, StopPosition } from "../engine/path.js";
 import { dcaLevel, DcaIndex } from "./dca.js";
 import { carriesLight, Doses, isLight, type LightOffsets } from "./doses.js";
-import { ChannelFaderSchema, GroupSchema, LookSchema, PaletteSchema, PositionPresetSchema, ShowSettingsSchema, SnapshotSchema, TargetSchema, type ChannelFader, type Group, type Look, type Palette, type PositionPreset, type ShowSettings, type Snapshot, type Target } from "./model.js";
+import { ChannelFaderSchema, GroupSchema, LookSchema, PaletteSchema, PositionPresetSchema, ShowSettingsSchema, SnapshotSchema, TargetSchema, type ChannelFader, type Group, type Look, type Palette, type PositionPreset, type ShowSettings, type Snapshot, type SubLook, type Target } from "./model.js";
+import { MAX_SUB_LOOK_DEPTH, subLookIssueMessage } from "./sub-looks.js";
+import { PlaybackOwners, automaticLaunch, playbackSettings, recallCaller, samePlayback, type LaunchCaller, type PlaybackSettings } from "./playback-owners.js";
 import type { HeadNow } from "./position-presets.js";
 import type { Bounds, Point3, TargetHold } from "../venue/target-aim.js";
 import { hardenLock, lockOf, lockState, type HeadFlips, type MotionLockState } from "./motion-lock.js";
 import { MotionController, type GoneKind, type MotionExplanation, type MotionRun } from "./motion-controller.js";
 import { exitProgress, played, seedOf, type TempoSource } from "./runtime-pure.js";
 import { say } from "../../../core/lang.js";
+import { ANSWERING_ORIGINS, CommandError } from "../commands/registry.js";
 
 /** How a snapshot puts its motion lock back (T26): `exact` (snapshot.recall, decision Q3), or `harden` only (the Panic's safe snapshot and the startup snapshot, decisions D1 and D2). */
 export type SnapshotLockMode = "exact" | "harden";
@@ -55,6 +58,35 @@ const STRICT_ARRIVAL_MS = 600_000;
 interface ActiveLook {
   look: Look;
   player: LookPlayer;
+  settings: PlaybackSettings;
+  order: number;
+  priority: number;
+  wasHeld: boolean;
+  caller: LaunchCaller;
+  blockedLinks: Set<string>;
+}
+
+export type { LaunchCaller } from "./playback-owners.js";
+
+export interface LookLaunch {
+  started: boolean;
+  released: string[];
+  subLooks?: { started: string[]; skipped: { id: string; reason: string }[] };
+  warnings?: string[];
+}
+
+type LaunchCheck = { ancestors: string[]; link: SubLook } | { rebuild: true };
+
+interface LaunchWalk {
+  now: number;
+  beats: number;
+  caller: LaunchCaller;
+  recheckLinks?: boolean;
+  root?: { id: string; playbackGroup?: string };
+  released: Set<string>;
+  started: Set<string>;
+  skipped: { id: string; reason: string }[];
+  touched: Set<string>;
 }
 
 /**
@@ -62,6 +94,7 @@ interface ActiveLook {
  * paints the old palette, so starting it again must rebuild it instead of resuming that copy.
  */
 interface ReleasingLook {
+  priority: number;
   look: Look;
   player: LookPlayer;
   stopTime: number;
@@ -73,6 +106,7 @@ interface ReleasingLook {
 
 /** A look leaving through a crossfade: its weight goes from `start` to 0 over `dur` seconds from `t`. */
 interface Leaving {
+  priority: number;
   look: Look;
   player: LookPlayer;
   start: number;
@@ -102,6 +136,36 @@ interface Crossfade {
   rank?: number;
   /** That part keeps a sheet of its own (it released other looks as it came back: they cross with what rises of it, not with what it still had). */
   apart?: boolean;
+}
+
+/** Everything a speculative launch can change. The copies share immutable look definitions only. */
+class Playback {
+  readonly active = new Map<string, ActiveLook>();
+  readonly releasing = new Map<string, ReleasingLook>();
+  readonly crossfades = new Map<string, Crossfade>();
+  readonly sharedSheet = new Map<string, string>();
+  readonly parked = new Map<string, { look: Look; player: LookPlayer; rev: number }>();
+  constructor(readonly owners = new PlaybackOwners()) {}
+
+  fork(noteRank: (source: LookPlayer, copy: LookPlayer) => void): Playback {
+    const next = new Playback(this.owners.fork());
+    const players = new Map<LookPlayer, LookPlayer>();
+    const fork = (source: LookPlayer): LookPlayer => {
+      let copy = players.get(source);
+      if (!copy) {
+        copy = source.fork();
+        players.set(source, copy);
+        noteRank(source, copy);
+      }
+      return copy;
+    };
+    for (const [id, a] of this.active) next.active.set(id, { ...a, player: fork(a.player), blockedLinks: new Set(a.blockedLinks) });
+    for (const [id, a] of this.releasing) next.releasing.set(id, { ...a, player: fork(a.player) });
+    for (const [id, a] of this.parked) next.parked.set(id, { ...a, player: fork(a.player) });
+    for (const [id, c] of this.crossfades) next.crossfades.set(id, { ...c, outgoing: c.outgoing.map((o) => ({ ...o, player: fork(o.player) })) });
+    for (const [id, key] of this.sharedSheet) next.sharedSheet.set(id, key);
+    return next;
+  }
 }
 
 /**
@@ -219,8 +283,12 @@ export class ShowRuntime {
   /** Values moved by the rules on the last frame (for the UI and the AI). */
   lastClamps: Clamp[] = [];
   /** Smoothed faders (docs/specs/groups-masters.md, « Lissage »): the levels sent, gliding to the levels asked. */
-  readonly glide = new Glide();
-  private readonly active = new Map<string, ActiveLook>();
+  private faderGlide = new Glide();
+  get glide(): Glide { return this.faderGlide; }
+  private playback = new Playback();
+  /** During a synchronous recall only: the edges that really played, and the relative order of their parents. */
+  private recalling: Map<string, { order: number; children: Set<string>; blocked: Set<string> }> | undefined;
+  private get active(): Map<string, ActiveLook> { return this.playback.active; }
   /**
    * When each player was (re)launched, in order: the layers of a fixture with tracks (T5) stack by it, so that a look
    * leaving keeps its place among the others while it fades instead of dropping under the ones still playing.
@@ -233,11 +301,11 @@ export class ShowRuntime {
    * midway) keeps sharing their sheet while they last, or the weights that made one mean would part into two sheets
    * in one frame. The other fixtures keep the sheets they always had.
    */
-  private readonly sharedSheet = new Map<string, string>();
+  private get sharedSheet(): Map<string, string> { return this.playback.sharedSheet; }
   /** Looks stopped with an exit fade, still fading to black (not active). */
-  private readonly releasing = new Map<string, ReleasingLook>();
+  private get releasing(): Map<string, ReleasingLook> { return this.playback.releasing; }
   /** Looks coming in over the ones they replaced (by incoming look id); the leaving ones are not active. */
-  private readonly crossfades = new Map<string, Crossfade>();
+  private get crossfades(): Map<string, Crossfade> { return this.playback.crossfades; }
   /** palette id → number of edits: a queued look whose palette was edited has a stale player. */
   private readonly paletteRevs = new Map<string, number>();
   private orphans = 0;
@@ -246,7 +314,7 @@ export class ShowRuntime {
   /** The motion layer (T25, show/motion-controller.ts): claims, manual positions, targets, named positions, locks. */
   private readonly motion: MotionController;
   /** Colours applied by hand (T41, show/colour-layer.ts): above the looks, one per fixture, until released. */
-  private readonly colours: ColourLayer;
+  private colours: ColourLayer;
   /**
    * « Figer les lyres » (T26): the effective lock level of each head, from the show's `motionLock` (the stricter of the
    * global lock and the head's own). A hook: everything that reads the lock goes through it.
@@ -316,6 +384,10 @@ export class ShowRuntime {
       // A look or palette edited while playing restarts with the new definition (effects stay editable live);
       // renamed, filed in a folder or annotated, it plays on untouched.
       if (e.collection === "looks") {
+        if (e.kind === "delete") {
+          this.drop(e.id);
+          return;
+        }
         const playing = this.active.get(e.id);
         const fresh = playing && this.looks.get(e.id);
         if (playing && fresh && played(fresh) === played(playing.look)) playing.look = fresh;
@@ -410,29 +482,31 @@ export class ShowRuntime {
   }
 
   /** `withEntry` false: the look comes in through a crossfade, which dims it itself. */
-  private build(look: Look, withEntry = true): LookPlayer {
+  private build(look: Look, withEntry = true, entryFade = look.timing.entryFade): LookPlayer {
     const steps = this.stepsOf(look);
     // entry fade (« pas 0 d'entrée », a QLC+ scene's fade in): from black on the cells the look paints
-    const entry = withEntry && look.timing.entryFade > 0 ? steps[0]!.map((c) => (c ? OFF : null)) : null;
-    return new LookPlayer(steps, look.timing, seedOf(look.id), entry, look.autoWhite);
+    const entry = withEntry && entryFade > 0 ? steps[0]!.map((c) => (c ? OFF : null)) : null;
+    return new LookPlayer(steps, entryFade === look.timing.entryFade ? look.timing : { ...look.timing, entryFade }, seedOf(look.id), entry, look.autoWhite);
   }
 
   /**
    * Playback fader: its DCA above 0 (and not muted) starts the looks it doses, at 0 stops them —
    * only those it started, a look launched by a button stays (like a QLC+ « Playback » slider).
    */
-  syncPlayback(groupId: string): void {
+  syncPlayback(groupId: string, caller: LaunchCaller = {}): void {
     const g = this.groups.get(groupId);
     if (!g?.playback) return;
     const up = (g.master?.level ?? 0) > 0 && !g.master?.mute;
-    for (const lookId of g.presets.included) {
-      if (up && !this.isActive(lookId) && this.looks.get(lookId)) {
-        this.go(lookId);
-        this.playbackStarted.add(lookId);
-      } else if (!up && this.playbackStarted.delete(lookId) && this.isActive(lookId)) this.stop(lookId);
+    for (const id of g.presets.included) {
+      if (up && !this.playback.owners.direct.has(id) && this.looks.has(id)) {
+        if (this.playback.owners.needsPlayback(id, groupId, caller)) this.launchRoot(id, caller, groupId);
+      } else if (!up && this.playback.owners.releasePlayback(id, groupId)) {
+        const a = this.active.get(id);
+        if (!this.playback.owners.isRoot(id) && !this.heldBy(id).length) this.stop(id);
+        else if (a) this.refreshHeld(a, this.walk(caller), [id]);
+      }
     }
   }
-  private readonly playbackStarted = new Set<string>();
 
   /** The state just before the last Panic, kept a minute: a Panic pressed by mistake is undone. */
   private beforePanic: { snap: Omit<Snapshot, "id" | "name" | "notes">; until: number; after?: string; colours: Record<string, string> } | undefined;
@@ -485,7 +559,7 @@ export class ShowRuntime {
   /** The live state a snapshot saves: looks playing, DCA, channel faders, grand master, program, the motion lock levels (T26). */
   captureSnapshot(blackout: boolean): Omit<Snapshot, "id" | "name" | "notes"> {
     return {
-      looks: this.activeLooks(),
+      ...this.captureRoots(),
       groups: Object.fromEntries(this.groups.list().flatMap((g) => (g.master ? [[g.id, { level: g.master.level, mute: g.master.mute }]] : []))),
       faders: Object.fromEntries(this.faders.list().map((f) => [f.id, f.level])),
       grandMaster: this.settings.grandMaster,
@@ -502,13 +576,12 @@ export class ShowRuntime {
    * Puts a snapshot back: its levels first (playback DCAs start their looks), then only its looks
    * play. Objects deleted since are skipped and listed. The Blackout is the caller's (engine).
    */
-  applySnapshot(s: Snapshot, lock: SnapshotLockMode = "exact"): { looks: string[]; skipped: string[] } {
+  applySnapshot(s: Snapshot, lock: SnapshotLockMode = "exact", caller: LaunchCaller = {}): { looks: string[]; skipped: string[] } {
     // the lock first (T26), its looks then start under it: exactly as saved, unlocking included (decision Q3), or only
     // what hardens it (the Panic's safe snapshot and the startup snapshot never unfreeze: decisions D1, D2); an older
     // snapshot leaves it. A head it locks is frozen where it is now, not where the snapshot was saved
     if (s.motionLock) this.setMotionLock(lock === "exact" ? s.motionLock : hardenLock(this.motionLockState(), s.motionLock));
     this.stopAll();
-    this.playbackStarted.clear();
     const skipped: string[] = [];
     if (s.targets) skipped.push(...this.motion.applyTargets(s.targets));
     for (const [id, m] of Object.entries(s.groups)) {
@@ -523,16 +596,7 @@ export class ShowRuntime {
     }
     if (s.grandMaster !== undefined && s.grandMaster !== this.settings.grandMaster) this.saveSettings({ grandMaster: s.grandMaster });
     this.selectProgram(s.program && this.programs.get(s.program) ? s.program : undefined);
-    for (const g of this.groups.list()) if (g.playback) this.syncPlayback(g.id);
-    for (const id of s.looks) {
-      // A look whose canvas was force-deleted throws: it is skipped, the others still play.
-      try {
-        if (this.looks.get(id)) this.go(id);
-        else skipped.push(id);
-      } catch (e) {
-        skipped.push(`${id} (${e instanceof Error ? e.message : String(e)})`);
-      }
-    }
+    skipped.push(...this.restoreRoots(s, caller, true));
     return { looks: this.activeLooks(), skipped };
   }
 
@@ -544,80 +608,353 @@ export class ShowRuntime {
     return [...this.active.keys()];
   }
 
-  /**
-   * Starts a look; releases the other looks of its exclusive groups. Idempotent (« Déclencher »).
-   * `auto`: started by the timeline, the AI or the section follower — a « manuel seulement » look
-   * refuses (docs/specs/rules-limits.md, drapeaux de section): checked here so no path skips it.
-   */
-  go(lookId: string, auto = false): { started: boolean; released: string[] } {
-    const look = this.looks.get(lookId);
-    if (!look) throw new Error(say(`look inconnu : ${lookId}`, `unknown look: ${lookId}`));
-    if (auto && look.manualOnly) throw new Error(say(`« ${look.name} » est en manuel seulement`, `“${look.name}” is manual only`));
-    const released: string[] = [];
-    const leaving: ActiveLook[] = [];
-    const now = this.now();
-    // A look that starts again while it still leaves resumes from the level it is at; read what it has on
-    // stage before letting go of it below (docs/specs/engine-effects-timing.md, « Fondu enchaîné »).
-    const resume = this.queueOf(lookId, now);
-    // The crossfades it was leaving in, by key. A crossfade still running is kept under the id of its incoming look:
-    // one of these keys that is a look released below is a look it was crossing with (released, it goes on sharing its sheet).
-    const leftIn = new Set([...this.crossfades].filter(([, c]) => c.outgoing.some((o) => o.look.id === lookId)).map(([key]) => key));
-    // the tail of a stopped crossfade it leaves beside others, if any (tracks: it keeps sharing their sheet)
-    const beside = [...this.crossfades].find(([key, c]) => key !== lookId && !this.active.has(key) && c.outgoing.length > 1 && c.outgoing.some((o) => o.look.id === lookId))?.[0] ?? this.releasing.get(lookId)?.shared;
-    this.releasing.delete(lookId);
-    this.leaveCrossfades(lookId);
-    for (const g of this.groups.list()) {
-      if (!g.exclusive || !g.members.looks.includes(lookId)) continue;
-      for (const other of g.members.looks) {
-        if (other === lookId) continue;
-        const otherActive = this.active.get(other);
-        if (otherActive && this.active.delete(other)) {
-          released.push(other);
-          leaving.push(otherActive);
-        }
-      }
+  /** The independent roots only, in their original launch order. Replay their ownership along with them. */
+  captureRoots(): Pick<Snapshot, "looks" | "playbackHolds" | "subLookHolds" | "lookGuards"> {
+    const looks = Array.from(this.active.keys()).filter((id) => this.playback.owners.isRoot(id));
+    const subLookHolds = Array.from(this.active.values()).filter((a) => a.look.subLooks?.length).sort((a, b) => a.order - b.order).map((a) => ({
+      parent: a.look.id,
+      children: (a.look.subLooks ?? []).filter((link) => this.heldBy(link.look).includes(a.look.id)).map((link) => link.look),
+      ...(a.blockedLinks.size ? { blocked: Array.from(a.blockedLinks) } : {}),
+    }));
+    const playbackHolds = this.playback.owners.playbackHolds();
+    const guards = looks.flatMap((id) => {
+      const guard = this.active.get(id)?.look.subLooks?.length ? this.playback.owners.savedGuards(id) : undefined;
+      return guard ? [[id, guard] as const] : [];
+    });
+    return { looks, subLookHolds, ...(guards.length ? { lookGuards: Object.fromEntries(guards) } : {}), ...(this.groups.list().some((g) => g.playback) ? { playbackHolds } : {}) };
+  }
+
+  /** Remember suppressed links as well as roots. An older snapshot has no edge list and follows the definitions. */
+  restoreRoots(roots: Pick<Snapshot, "looks" | "playbackHolds" | "subLookHolds" | "lookGuards">, caller: LaunchCaller = {}, legacyMasters = false): string[] {
+    const before = this.recalling;
+    try {
+      this.recalling = roots.subLookHolds && new Map(roots.subLookHolds.map(({ parent, children, blocked }) => [parent, { children: new Set(children), blocked: new Set(blocked), order: ++this.launches }]));
+      return this.replayRoots(roots, caller, legacyMasters && !roots.subLookHolds && !roots.playbackHolds);
+    } finally {
+      this.recalling = before;
     }
-    const fadeOut = () => leaving.forEach((l) => this.leaveActive(l, now));
-    if (this.active.has(lookId)) {
-      fadeOut();
-      // launched again on fixtures holding a colour by hand: they go back to it (decision C2)
-      this.colours.releaseUnder(look);
-      return { started: false, released };
+  }
+
+  private replayRoots(roots: Pick<Snapshot, "looks" | "playbackHolds" | "lookGuards">, caller: LaunchCaller, legacyMasters: boolean): string[] {
+    const skipped: string[] = [];
+    if (legacyMasters) {
+      for (const group of this.groups.list()) if (group.playback) this.syncPlayback(group.id, caller);
     }
-    // Resuming keeps the player of the queue, so the animation keeps its place — unless the look was edited
-    // since it left (another definition: it starts fresh, as it always did) or its palette changed while it
-    // queued (its player paints the old one).
-    const again = resume !== undefined && this.resumable(resume, look) ? resume : undefined;
-    const from = again?.weight ?? 0;
-    // a look that fades in takes over from the ones it replaces (they leave under it), or from the weight
-    // it still has when it starts again over nothing released: a crossfade can carry no outgoing look
-    const crossfade = (leaving.length > 0 || from > 0) && look.timing.entryFade > 0;
-    let player: LookPlayer;
-    if (again) {
-      player = again.player; // resumed: no rebuild, no start() — it never went back to the first step
-    } else {
+    for (const id of roots.looks) {
       try {
-        player = this.build(look, !crossfade);
-      } catch (err) {
-        fadeOut();
-        throw err;
+        if (!this.looks.has(id)) { skipped.push(id); continue; }
+        const hold = roots.playbackHolds && Object.hasOwn(roots.playbackHolds, id) ? roots.playbackHolds[id] : undefined;
+        const guard = roots.lookGuards && Object.hasOwn(roots.lookGuards, id) ? roots.lookGuards[id] : undefined;
+        const record = (r: LookLaunch) => {
+          for (const child of r.subLooks?.skipped ?? []) skipped.push(`${child.id} (${child.reason})`);
+        };
+        if (hold) {
+          for (const group of hold.groups) {
+            const g = this.groups.get(group);
+            if (g?.playback && g.presets.included.includes(id) && !g.master?.mute && (g.master?.level ?? 0) > 0) record(this.launchRoot(id, recallCaller(caller, guard?.playbacks?.[group]), group));
+          }
+        }
+        if (hold ? hold.direct : !(legacyMasters && this.playback.owners.isRoot(id))) record(this.go(id, recallCaller(caller, guard?.direct)));
+      } catch (e) {
+        skipped.push(`${id} (${e instanceof Error ? e.message : String(e)})`);
       }
-      player.start(this.now(), this.tempo.state().beats);
     }
-    // where it lay while it was leaving: the part of it still leaving stays there on a fixture with tracks
-    const rank = from > 0 && resume ? this.launchOrder.get(resume.player) : undefined;
-    this.launchOrder.set(player, ++this.launches);
-    this.active.set(lookId, { look, player });
-    if (crossfade) {
-      // it releases looks it was not crossing with: what it still had keeps a sheet of its own
-      const apart = leaving.length > 0 && !leaving.some((l) => leftIn.has(l.look.id));
-      this.beginCrossfade(look, leaving, now, from, rank === undefined ? undefined : { rank, apart });
-      // alone to come back (nothing released): it goes on sharing the sheet of the tail it left
-      if (beside !== undefined && !leaving.length && this.crossfades.has(beside)) this.sharedSheet.set(lookId, beside);
-    } else fadeOut();
-    // a new look on fixtures holding a colour by hand takes them back (T41): their colour fades back to the looks
-    this.colours.releaseUnder(look);
-    return { started: true, released };
+    return skipped;
+  }
+
+  heldBy(id: string): string[] {
+    return this.playback.owners.heldBy(id).map((hold) => hold.parent);
+  }
+
+  collision(id: string): string | undefined {
+    const parents = this.playback.owners.heldBy(id);
+    const winner = parents.at(-1);
+    if (!winner) return undefined;
+    const others = parents.filter((hold) => !samePlayback(hold.settings, winner.settings));
+    if (!others.length) return undefined;
+    const name = (key: string) => this.looks.get(key)?.name || key;
+    const names = others.map((hold) => name(hold.parent)).join(", ");
+    return say(
+      `Sous-look « ${name(id)} » : « ${name(winner.parent)} » pilote le tempo et les fondus. Réglages différents : ${names}.`,
+      `Sub-look “${name(id)}”: “${name(winner.parent)}” controls its tempo and fades. Different settings: ${names}.`,
+    );
+  }
+
+  private walk(caller: LaunchCaller, now = this.now(), beats = this.tempo.state().beats): LaunchWalk {
+    return { now, beats, caller, released: new Set(), started: new Set(), skipped: [], touched: new Set() };
+  }
+
+  private blocked(look: Look, caller: LaunchCaller): string | undefined {
+    if ((automaticLaunch(caller) || caller.safeOnly) && look.manualOnly) return say(`« ${look.name} » est en manuel seulement`, `“${look.name}” is manual only`);
+    if (caller.safeOnly && look.danger) return say(`« ${look.name} » est réservé à la main (danger)`, `“${look.name}” is for a human hand (danger)`);
+    return undefined;
+  }
+
+  private launchable(id: string, caller: LaunchCaller): Look {
+    const look = this.looks.get(id);
+    if (!look) throw new Error(say(`look inconnu : ${id}`, `unknown look: ${id}`));
+    const reason = this.blocked(look, caller);
+    if (reason) throw new Error(reason);
+    return look;
+  }
+
+  /** Authority follows actual roots through active edges. A winning tempo does not cancel a still-held
+   * manual permission, and a departing hand cannot leave a manual-only grandchild running for an automation. */
+  private authorities(a: ActiveLook, seen = new Set<string>()): Set<LaunchCaller> {
+    const callers = new Set(this.playback.owners.rootCallers(a.look.id));
+    if (seen.has(a.look.id)) return callers;
+    seen.add(a.look.id);
+    for (const hold of this.playback.owners.heldBy(a.look.id)) {
+      const parent = this.active.get(hold.parent);
+      if (parent) for (const caller of this.authorities(parent, seen)) callers.add(caller);
+    }
+    seen.delete(a.look.id);
+    for (const caller of callers) if (this.blocked(a.look, caller)) callers.delete(caller);
+    return callers;
+  }
+
+  /** Starts one root. A direct trigger also pins a look that already plays under a parent. */
+  go(lookId: string, caller: boolean | LaunchCaller = false): LookLaunch {
+    return this.launchRoot(lookId, typeof caller === "boolean" ? { auto: caller } : caller);
+  }
+
+  private launchRoot(id: string, caller: LaunchCaller, playbackGroup?: string): LookLaunch {
+    const look = this.launchable(id, caller);
+    if (caller.checkRules || look.subLooks?.length) this.checkLaunchRules(id, caller);
+    const walk = this.walk(caller);
+    walk.root = { id, playbackGroup };
+    const started = this.launch(look, walk, []);
+    this.retryBlocked(walk, [id]);
+    const result: LookLaunch = { started, released: Array.from(walk.released) };
+    if (look.subLooks?.length) {
+      result.subLooks = { started: Array.from(walk.started), skipped: walk.skipped };
+      for (const link of look.subLooks) walk.touched.add(link.look);
+    }
+    const warnings = Array.from(walk.touched, (child) => this.collision(child)).filter((warning) => warning !== undefined);
+    if (warnings.length) result.warnings = warnings;
+    return result;
+  }
+
+  private checkLaunchRules(id: string, caller: LaunchCaller, check?: LaunchCheck): void {
+    const bounds = this.launchBounds(id, caller, check);
+    const named = (list: typeof bounds) => list.map((b) => `${b.rule.name || b.rule.id} (${Array.from(new Set(b.clamps.map((c) => c.fixture))).join(", ")})`).join(" ; ");
+    const rejected = bounds.filter((b) => b.rule.onViolation === "reject");
+    if (rejected.length) throw new CommandError("failed", say(`look refusé : la règle ${named(rejected)} le bornerait`, `look refused: rule ${named(rejected)} would bound it`), { rules: rejected.map((b) => b.rule.id) });
+    const asking = bounds.filter((b) => b.rule.onViolation === "confirm");
+    if (asking.length && !caller.confirm) {
+      const canAnswer = caller.origin !== undefined && ANSWERING_ORIGINS.includes(caller.origin);
+      throw new CommandError("failed", canAnswer
+        ? say(`la règle ${named(asking)} bornerait ce look : le lancer quand même ?`, `rule ${named(asking)} would bound this look: launch it anyway?`)
+        : say(`look non lancé : la règle ${named(asking)} demande une confirmation`, `look not launched: rule ${named(asking)} asks for a confirmation`),
+      { confirm: canAnswer, rules: asking.map((b) => b.rule.id) });
+    }
+  }
+
+  /** Install the incoming player and adopt its children before releasing the outgoing parents' holds. */
+  private launch(look: Look, walk: LaunchWalk, ancestors: string[], link?: SubLook): boolean {
+    const id = look.id;
+    const parentId = ancestors.at(-1);
+    const parent = parentId === undefined ? undefined : this.active.get(parentId);
+    const settings = playbackSettings(look, parent?.settings, link);
+    const path = ancestors.concat(id);
+    const groups = this.groups.list().filter((g) => g.exclusive && g.members.looks.includes(id));
+    if (groups.some((g) => ancestors.some((p) => g.members.looks.includes(p)))) {
+      throw new Error(say(`groupe exclusif commun à un parent et son sous-look : ${path.join(" → ")}`, `parent and sub-look in the same exclusive group: ${path.join(" → ")}`));
+    }
+    const { now, beats } = walk;
+    const existing = this.active.get(id);
+    const leaving = new Map<string, ActiveLook>();
+    for (const g of groups) for (const other of g.members.looks) {
+      const active = this.active.get(other);
+      if (active && other !== id) leaving.set(other, active);
+    }
+    const outgoing = Array.from(leaving.values());
+    const releasePeers = (cross: boolean) => {
+      for (const [other, out] of leaving) {
+        this.active.delete(other);
+        walk.released.add(other);
+        if (!cross) this.leaveActive(out, now);
+      }
+    };
+    const resume = existing ? undefined : this.queueOf(id, now);
+    const again = resume && this.resumable(resume, look) ? resume : undefined;
+    const from = again?.weight ?? 0;
+    const crossfade = (leaving.size > 0 || from > 0 || Boolean(link)) && settings.entryFade > 0;
+    const leftIn = new Set<string>();
+    for (const [key, c] of this.crossfades) if (c.outgoing.some((o) => o.look.id === id)) leftIn.add(key);
+    const beside = Array.from(this.crossfades).find(([key, c]) => key !== id && !this.active.has(key) && c.outgoing.length > 1 && c.outgoing.some((o) => o.look.id === id))?.[0] ?? this.releasing.get(id)?.shared;
+
+    // A broken child must never evict a sibling or acquire a hold. Build before changing any live state.
+    let a = existing;
+    if (!a) {
+      const parked = this.playback.parked.get(id);
+      const reuse = again && link?.restart !== "restart";
+      let player: LookPlayer;
+      try {
+        player = reuse ? again.player : this.build(look, !crossfade, settings.entryFade);
+      } catch (error) {
+        // An ordinary direct trigger releases its radio peers even if it cannot build (T2). A
+        // failed adoption, in contrast, leaves every live sibling and its own queues untouched.
+        if (!link) {
+          this.releasing.delete(id);
+          this.leaveCrossfades(id);
+          releasePeers(false);
+          for (const out of outgoing) this.forgetPlaying(out, walk);
+        }
+        throw error;
+      }
+      if (!reuse) {
+        player.start(now, beats);
+        if (link?.restart === "continue" && parked && this.resumable(parked, look)) player.resumeClock(parked.player, now, beats);
+      }
+      player.retime(now, beats, settings.tempo, settings.entryFade);
+      const rank = from > 0 && again ? this.launchOrder.get(again.player) : undefined;
+      const order = ++this.launches;
+      a = { look, player, settings, order: this.recalling?.get(id)?.order ?? order, priority: order, wasHeld: Boolean(link), caller: walk.caller, blockedLinks: new Set() };
+      this.launchOrder.set(player, order);
+      this.active.set(id, a);
+      this.playback.parked.delete(id);
+      this.releasing.delete(id);
+      this.leaveCrossfades(id);
+      if (crossfade) {
+        const apart = outgoing.length > 0 && !outgoing.some((out) => leftIn.has(out.look.id));
+        this.beginCrossfade(a, outgoing, now, from, rank === undefined ? undefined : { rank, apart });
+        if (beside !== undefined && !outgoing.length && this.crossfades.has(beside)) this.sharedSheet.set(id, beside);
+      }
+      if (link) walk.started.add(id);
+    }
+    releasePeers(!existing && crossfade);
+    if (!link && walk.root?.id === id) {
+      if (walk.root.playbackGroup === undefined) this.playback.owners.holdDirect(id, walk.caller);
+      else this.playback.owners.holdPlayback(id, walk.root.playbackGroup, walk.caller);
+      if (existing) this.refreshHeld(a, walk, path);
+    }
+
+    if (link && parent) {
+      const first = !this.heldBy(id).length;
+      this.playback.owners.hold(id, { parent: parent.look.id, caller: walk.caller, order: parent.order, priority: parent.priority, settings });
+      a.wasHeld = true;
+      if (existing && first && link.restart === "restart") a.player.restartClock(now, beats);
+      this.refreshHeld(a, walk, path);
+      walk.touched.add(id);
+    }
+    if (!existing) this.adoptLinks(a, walk, path);
+    for (const out of outgoing) this.forgetPlaying(out, walk);
+    if (!existing || (!link && walk.root?.playbackGroup === undefined)) this.colours.releaseUnder(look);
+    return !existing;
+  }
+
+  /** Re-evaluate inherited settings down existing holds only. Editing or switching a winner never relaunches a child. */
+  private refreshHeld(a: ActiveLook, walk: LaunchWalk, path: string[]): void {
+    const parents = this.playback.owners.heldBy(a.look.id);
+    const winner = parents.at(-1);
+    const settings = winner?.settings ?? playbackSettings(a.look);
+    const caller = winner?.caller ?? this.playback.owners.rootCallers(a.look.id).at(-1) ?? a.caller;
+    const priority = Math.max(this.launchOrder.get(a.player) ?? a.order, ...parents.map((hold) => hold.priority + 0.125));
+    a.caller = caller;
+    a.player.retime(walk.now, walk.beats, settings.tempo, settings.entryFade);
+    const cross = this.crossfades.get(a.look.id);
+    if (cross && cross.tIn !== settings.entryFade) {
+      const progress = cross.tIn > 0 ? Math.min(1, Math.max(0, (walk.now - cross.t0) / (cross.tIn * 1000))) : 1;
+      cross.t0 = walk.now - progress * settings.entryFade * 1000;
+      cross.tIn = settings.entryFade;
+    }
+    a.settings = settings;
+    a.priority = priority;
+    const authorities = this.authorities(a);
+    for (const link of a.look.subLooks ?? []) {
+      const child = this.active.get(link.look);
+      if (!child || path.includes(link.look) || !this.heldBy(link.look).includes(a.look.id)) continue;
+      const allowed = Array.from(authorities).filter((authority) => !this.blocked(child.look, authority));
+      if (!allowed.length) {
+        a.blockedLinks.add(link.look);
+        this.unhold(a.look.id, link.look, walk);
+        continue;
+      }
+      const source = allowed.includes(caller) ? caller : allowed.at(-1)!;
+      this.playback.owners.hold(link.look, { parent: a.look.id, caller: source, order: a.order, priority, settings: playbackSettings(child.look, settings, link) });
+      walk.touched.add(link.look);
+      this.refreshHeld(child, walk, path.concat(link.look));
+    }
+  }
+
+  /** Breadth-first through actual holds accessible to this caller. A diamond visits a parent by its
+   * shortest path, leaving the full nesting budget for its blocked edges. Manual stops have no pending edge. */
+  private *retryableParents(caller: LaunchCaller, rootPath: string[]): Generator<{ parent: ActiveLook; path: string[] }> {
+    if (this.recalling) return; // even a hand recalling a snapshot first gets exactly the captured edges
+    const paths = [rootPath];
+    const seen = new Set(rootPath);
+    for (const path of paths) {
+      if (path.length > MAX_SUB_LOOK_DEPTH) continue;
+      const parent = this.active.get(path[path.length - 1]!);
+      if (!parent) continue;
+      if (Array.from(parent.blockedLinks).some((id) => {
+        const target = this.looks.get(id);
+        return target && !this.blocked(target, caller);
+      })) yield { parent, path };
+      for (const link of parent.look.subLooks ?? []) {
+        const child = this.active.get(link.look);
+        if (!child || seen.has(link.look) || !this.heldBy(link.look).includes(parent.look.id) || this.blocked(child.look, caller)) continue;
+        seen.add(link.look);
+        paths.push(path.concat(link.look));
+      }
+    }
+  }
+
+  private retryBlocked(walk: LaunchWalk, path: string[]): void {
+    for (const node of this.retryableParents(walk.caller, path)) this.adoptLinks(node.parent, walk, node.path, true);
+  }
+
+  private adoptLinks(parent: ActiveLook, walk: LaunchWalk, path: string[], blockedOnly = false): Set<string> {
+    const adopted = new Set<string>();
+    for (const link of parent.look.subLooks ?? []) {
+      const id = link.look;
+      if (blockedOnly && !parent.blockedLinks.has(id)) continue;
+      if (this.recalling && !this.recalling.get(parent.look.id)?.children.has(id)) {
+        if (this.recalling.get(parent.look.id)?.blocked.has(id)) parent.blockedLinks.add(id);
+        continue;
+      }
+      if (blockedOnly) {
+        const target = this.looks.get(id);
+        if (!target || this.blocked(target, walk.caller)) continue;
+      }
+      try {
+        if (path.length > MAX_SUB_LOOK_DEPTH || path.includes(id)) {
+          throw new Error(subLookIssueMessage({ kind: path.includes(id) ? "cycle" : "depth", parent: parent.look.id, path: path.concat(id) }));
+        }
+        const target = this.looks.get(id);
+        if (target && this.blocked(target, walk.caller)) parent.blockedLinks.add(id);
+        const child = this.launchable(id, walk.caller);
+        if (walk.recheckLinks) this.checkLaunchRules(id, { ...walk.caller, confirm: false }, { ancestors: path, link });
+        this.launch(child, walk, path, link);
+        adopted.add(id);
+        parent.blockedLinks.delete(id);
+      } catch (e) {
+        walk.skipped.push({ id, reason: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    return adopted;
+  }
+
+  private unhold(parent: string, child: string, walk: LaunchWalk): void {
+    if (!this.playback.owners.release(child, parent)) return;
+    const a = this.active.get(child);
+    if (!a) return;
+    if (this.playback.owners.isRoot(child) || this.heldBy(child).length) {
+      this.refreshHeld(a, walk, [child]);
+      return;
+    }
+    // No winner remains: the last parent's exit time and clock stay with the fading player.
+    this.active.delete(child);
+    this.leaveActive(a, walk.now);
+    this.forgetPlaying(a, walk);
+  }
+
+  private forgetPlaying(a: ActiveLook, walk: LaunchWalk): void {
+    if (this.active.has(a.look.id)) return;
+    this.playback.owners.forget(a.look.id);
+    if (a.wasHeld) this.playback.parked.set(a.look.id, { look: a.look, player: a.player, rev: this.lookRev(a.look) });
+    for (const link of a.look.subLooks ?? []) this.unhold(a.look.id, link.look, walk);
   }
 
   /**
@@ -682,7 +1019,9 @@ export class ShowRuntime {
     const a = this.active.get(lookId);
     if (!a) return false;
     this.active.delete(lookId);
-    this.leaveActive(a, this.now());
+    const walk = this.walk(a.caller);
+    this.leaveActive(a, walk.now);
+    this.forgetPlaying(a, walk);
     return true;
   }
 
@@ -696,15 +1035,15 @@ export class ShowRuntime {
     if (!crossfade) {
       const shared = this.sharedSheet.get(a.look.id);
       this.sharedSheet.delete(a.look.id);
-      this.startFadeOut(a.look, a.player, now, shared);
+      this.startFadeOut(a, now, shared);
       return;
     }
     this.crossfades.delete(a.look.id);
     const outgoing = [...crossfade.outgoing];
-    if (a.look.timing.exitFade > 0) {
+    if (a.settings.exitFade > 0) {
       const start = this.inWeight(crossfade, now);
       const left = this.leftOf(crossfade, start, a.look.id);
-      outgoing.push({ look: a.look, player: a.player, start, t: now, dur: a.look.timing.exitFade, rev: this.lookRev(a.look), ...(left ? { left } : {}) });
+      outgoing.push({ look: a.look, player: a.player, priority: a.priority, start, t: now, dur: a.settings.exitFade, rev: this.lookRev(a.look), ...(left ? { left } : {}) });
     }
     const key = this.orphanKey();
     this.moveSheet(a.look.id, key);
@@ -754,7 +1093,8 @@ export class ShowRuntime {
    * under it keeps going, from the weight it has now. `back`: it starts again while it was leaving — the rank it had
    * and whether what it still had keeps a sheet of its own (Crossfade.rank, Crossfade.apart; fixtures with tracks).
    */
-  private beginCrossfade(look: Look, leaving: ActiveLook[], now: number, from: number, back?: { rank: number; apart: boolean }): void {
+  private beginCrossfade(incoming: ActiveLook, leaving: ActiveLook[], now: number, from: number, back?: { rank: number; apart: boolean }): void {
+    const { look, settings } = incoming;
     const outgoing: Leaving[] = [];
     this.sharedSheet.delete(look.id);
     for (const l of leaving) {
@@ -764,12 +1104,12 @@ export class ShowRuntime {
         this.moveSheet(l.look.id, look.id);
         for (const o of was.outgoing) outgoing.push({ ...o, start: this.outWeight(o, now), t: now, dur: Math.max(0.05, o.dur - (now - o.t) / 1000) });
       }
-      const exit = l.look.timing.exitFade;
+      const exit = l.settings.exitFade;
       const start = was ? this.inWeight(was, now) : 1;
       const left = was ? this.leftOf(was, start, l.look.id) : undefined;
-      outgoing.push({ look: l.look, player: l.player, start, t: now, dur: exit > 0 ? exit : look.timing.entryFade, rev: this.lookRev(l.look), ...(left ? { left } : {}) });
+      outgoing.push({ look: l.look, player: l.player, priority: l.priority, start, t: now, dur: exit > 0 ? exit : settings.entryFade, rev: this.lookRev(l.look), ...(left ? { left } : {}) });
     }
-    this.crossfades.set(look.id, { t0: now, tIn: look.timing.entryFade, from: Math.min(1, Math.max(0, from)), outgoing, ...back });
+    this.crossfades.set(look.id, { t0: now, tIn: settings.entryFade, from: Math.min(1, Math.max(0, from)), outgoing, ...back });
   }
 
   /** A crossfade goes on under another key: the sheet it shared on the fixtures with tracks follows it. */
@@ -800,17 +1140,20 @@ export class ShowRuntime {
   }
 
   /** Moves a stopped look into the `releasing` fade-out, when its exitFade > 0. */
-  private startFadeOut(look: Look, player: LookPlayer, stopTime = this.now(), shared?: string): void {
-    const exitFade = look.timing?.exitFade ?? 0;
+  private startFadeOut({ look, player, settings, priority }: ActiveLook, stopTime: number, shared?: string): void {
+    const exitFade = settings.exitFade;
     if (exitFade <= 0) return;
     // Drop any earlier fading copy of the same look.
     this.releasing.delete(look.id);
-    this.releasing.set(look.id, { look, player, stopTime, exitFade, rev: this.lookRev(look), ...(shared === undefined ? {} : { shared }) });
+    this.releasing.set(look.id, { look, player, priority, stopTime, exitFade, rev: this.lookRev(look), ...(shared === undefined ? {} : { shared }) });
   }
 
   /** Forgets a look at once, fading copy included (it is being deleted). */
   drop(lookId: string): void {
+    const active = this.active.get(lookId);
     this.active.delete(lookId);
+    if (active) this.forgetPlaying(active, this.walk(active.caller));
+    this.playback.parked.delete(lookId);
     this.releasing.delete(lookId);
     this.orphan(lookId);
     this.leaveCrossfades(lookId);
@@ -818,20 +1161,13 @@ export class ShowRuntime {
 
   stopAll(): string[] {
     const ids = [...this.active.keys()];
-    this.active.clear();
-    this.releasing.clear();
-    this.crossfades.clear();
-    this.sharedSheet.clear();
+    this.playback = new Playback();
     return ids;
   }
 
   /** Forgets everything live (looks, flashes, manual positions, program): another show opens. */
   resetLive(): void {
-    this.active.clear();
-    this.releasing.clear();
-    this.crossfades.clear();
-    this.sharedSheet.clear();
-    this.playbackStarted.clear();
+    this.playback = new Playback();
     this.flashes.clear();
     this.colours.reset();
     // the layer starts afresh; what was sent is kept, so that the heads glide from where they are
@@ -841,21 +1177,59 @@ export class ShowRuntime {
     this.atRest.clear();
   }
 
+  /** Rebuild a playing definition as another launch, keeping the holders and resynchronising its own children. */
+  private rebuild(look: Look, previous: ActiveLook, walk: LaunchWalk): ActiveLook {
+    const id = look.id;
+    const owners = this.playback.owners.heldBy(id);
+    for (const hold of owners) {
+      const parent = this.active.get(hold.parent);
+      const link = parent?.look.subLooks?.find((l) => l.look === id);
+      if (parent && link) this.playback.owners.hold(id, { ...hold, settings: playbackSettings(look, parent.settings, link) });
+    }
+    const settings = this.playback.owners.heldBy(id).at(-1)?.settings ?? playbackSettings(look);
+    const player = this.build(look, !this.crossfades.has(id), settings.entryFade);
+    player.start(walk.now, walk.beats);
+    player.retime(walk.now, walk.beats, settings.tempo, settings.entryFade);
+    const rank = ++this.launches;
+    this.launchOrder.set(player, rank);
+    const next = { ...previous, look, player, settings, order: rank, priority: Math.max(rank, ...owners.map((h) => h.priority + 0.125)) };
+    this.active.delete(id);
+    this.active.set(id, next);
+    return next;
+  }
+
   private restart(lookId: string): void {
+    const previous = this.active.get(lookId);
+    if (!previous) return;
     const look = this.looks.get(lookId);
-    this.active.delete(lookId);
     if (look) {
       try {
-        const player = this.build(look, !this.crossfades.has(lookId));
-        player.start(this.now(), this.tempo.state().beats);
-        this.launchOrder.set(player, ++this.launches);
-        this.active.set(lookId, { look, player });
+        // A child edited while playing still obeys the caller that sustains it. Recheck newly added
+        // links separately: a broken or restricted child cannot displace its good siblings.
+        const walk = this.walk(previous.caller);
+        walk.recheckLinks = true;
+        if (previous.wasHeld) {
+          for (const owner of this.playback.owners.heldBy(lookId)) {
+            if (this.blocked(look, owner.caller)) this.playback.owners.release(lookId, owner.parent);
+          }
+          const remaining = this.playback.owners.heldBy(lookId).at(-1);
+          if (!remaining && !this.playback.owners.isRoot(lookId)) { this.drop(lookId); return; }
+          walk.caller = remaining?.caller ?? this.playback.owners.rootCallers(lookId).at(-1) ?? previous.caller;
+          this.launchable(lookId, walk.caller);
+          this.checkLaunchRules(lookId, { ...walk.caller, confirm: false }, { rebuild: true });
+        }
+        const a = this.rebuild(look, previous, walk);
+        a.caller = walk.caller;
+        const adopted = this.adoptLinks(a, walk, [lookId]);
+        this.retryBlocked(walk, [lookId]);
+        for (const link of previous.look.subLooks ?? []) if (!adopted.has(link.look)) this.unhold(lookId, link.look, walk);
+        if (walk.skipped.length) this.lastErrors = walk.skipped.map((skip) => skip.reason);
         return;
       } catch (err) {
         this.lastErrors = [(err as Error).message];
       }
     }
-    this.orphan(lookId); // gone, or it no longer builds: what was leaving under it goes on leaving
+    this.drop(lookId);
   }
 
   setFlash(groupId: string, on: boolean): void {
@@ -1473,8 +1847,8 @@ export class ShowRuntime {
    * The looks that claim heads at `now` (MotionHost.claimingLooks), in the order the motion layer reads them: those
    * fading out on exit (to the end of their fade, as their colours), those leaving under a crossfade, those playing.
    */
-  private claimingLooks(now: number): { look: Look; player: LookPlayer }[] {
-    const out: { look: Look; player: LookPlayer }[] = [];
+  private claimingLooks(now: number): { look: Look; player: LookPlayer; priority: number }[] {
+    const out: { look: Look; player: LookPlayer; priority: number }[] = [];
     for (const r of this.releasing.values()) if (exitProgress(r, now) < 1) out.push(r);
     for (const x of this.crossfades.values()) for (const o of x.outgoing) if (this.outWeight(o, now) > 0) out.push(o);
     for (const a of this.active.values()) out.push(a);
@@ -1505,12 +1879,19 @@ export class ShowRuntime {
    * (`onViolation`): its first four seconds are played in memory, with what plays now, and compared
    * with the same seconds without it. Nothing reaches the output and no state changes.
    */
-  strictBounds(lookId: string, caller: { origin?: string; role?: string } = {}): { rule: Rule; clamps: Clamp[] }[] {
+  strictBounds(lookId: string, caller: LaunchCaller = {}): { rule: Rule; clamps: Clamp[] }[] {
+    return this.launchBounds(lookId, caller);
+  }
+
+  private launchBounds(lookId: string, caller: LaunchCaller, check?: LaunchCheck): { rule: Rule; clamps: Clamp[] }[] {
     // a rule for some callers only bounds nothing on the output: on their launches, a clamp refuses
-    const forCaller = this.callerRules(caller).map((r) => (r.onViolation === "clamp" ? { ...r, onViolation: "reject" as const } : r));
+    const callerRules = new Map(this.callerRules(caller).map((rule) => [rule.id, rule]));
+    for (const scope of caller.scopes ?? []) for (const rule of this.callerRules(scope)) callerRules.set(rule.id, rule);
+    const forCaller = Array.from(callerRules.values(), (r) => r.onViolation === "clamp" ? { ...r, onViolation: "reject" as const } : r);
     const strict = [...this.rulesInForce().filter((r) => r.onViolation === "reject" || r.onViolation === "confirm"), ...forCaller];
     const look = this.looks.get(lookId);
-    if (!strict.length || !look || this.active.has(lookId)) return [];
+    if (!strict.length || !look) return [];
+    if (!check && this.active.has(lookId) && this.retryableParents(caller, [lookId]).next().done) return [];
     const universes = Math.max(1, ...this.venue.fixtures.list().map((f) => f.universe));
     const zoneById = this.zoneLookup();
     const t0 = this.now();
@@ -1553,32 +1934,59 @@ export class ShowRuntime {
       eachFixture(landed, (r, buf) => applyRules(strict, r, buf, zoneById));
       return seen;
     };
-    // go() drops the look's own fading copy: it belongs to neither sample (put back after)
-    const fadingCopy = this.releasing.get(lookId);
-    this.releasing.delete(lookId);
-    // and so do the crossfades that name it, as the incoming look or one of the leaving ones
-    const crossfadesAside = [...this.crossfades].filter(([key, c]) => key === lookId || c.outgoing.some((o) => o.look.id === lookId));
-    for (const [key] of crossfadesAside) this.crossfades.delete(key);
+    // Only a speculative copy may prune a tail, retime a shared sub-look, promote a motion claim or
+    // acquire a hold. A queued player shared with the parked table stays one player in that copy.
+    const real = this.playback;
+    const colours = this.colours;
+    const glides = this.faderGlide;
+    const launches = this.launches;
+    const orphans = this.orphans;
+    const fork = () => real.fork((player, copy) => {
+      const order = this.launchOrder.get(player);
+      if (order !== undefined) this.launchOrder.set(copy, order);
+    });
     let without: Set<string>;
     let withIt: Set<string>;
-    // the samples drop the shared sheets of the crossfades set aside (compose): they come back with them
-    const sheets = [...this.sharedSheet];
-    // the launch played in memory takes no launch order: the real one gets the same
-    const launches = this.launches;
     try {
-      without = this.motion.withHeads(sample);
-      const player = this.build(look);
-      player.start(t0, b0);
-      this.launchOrder.set(player, ++this.launches);
-      this.active.set(lookId, { look, player });
-      withIt = this.motion.withHeads(sample);
+      this.playback = fork();
+      this.colours = colours.fork();
+      this.faderGlide = glides.fork();
+      // A look coming back is compared without its old fade. Otherwise the fading copy could
+      // already trip the rule, hiding what a fresh launch would do to that same channel.
+      const omit = (node: Look, path: string[]): void => {
+        if (!this.active.has(node.id)) {
+          this.releasing.delete(node.id);
+          for (const [key, cross] of this.crossfades) if (key === node.id || cross.outgoing.some((o) => o.look.id === node.id)) this.crossfades.delete(key);
+        }
+        if (path.length > MAX_SUB_LOOK_DEPTH) return;
+        for (const edge of node.subLooks ?? []) {
+          if (this.recalling && !this.recalling.get(node.id)?.children.has(edge.look)) continue;
+          const child = this.looks.get(edge.look);
+          if (child && !path.includes(child.id) && !(automaticLaunch(caller) && child.manualOnly) && !(caller.safeOnly && (child.manualOnly || child.danger))) omit(child, path.concat(child.id));
+        }
+      };
+      omit(look, [look.id]);
+      without = this.motion.preview(sample);
+      this.playback = fork();
+      this.colours = colours.fork();
+      this.faderGlide = glides.fork();
+      const walk = this.walk(caller, t0, b0);
+      if (!check) walk.root = { id: lookId };
+      if (check && "rebuild" in check) {
+        const playing = this.active.get(lookId);
+        if (playing) this.rebuild(look, playing, walk);
+      } else {
+        const ancestors = check?.ancestors ?? [];
+        this.launch(look, walk, ancestors, check?.link);
+        this.retryBlocked(walk, ancestors.concat(lookId));
+      }
+      withIt = this.motion.preview(sample);
     } finally {
-      this.active.delete(lookId);
+      this.playback = real;
+      this.colours = colours;
+      this.faderGlide = glides;
       this.launches = launches;
-      if (fadingCopy) this.releasing.set(lookId, fadingCopy);
-      for (const [key, c] of crossfadesAside) this.crossfades.set(key, c);
-      this.sharedSheet.clear();
-      for (const [id, key] of sheets) this.sharedSheet.set(id, key);
+      this.orphans = orphans;
     }
     const byRule = new Map<string, Clamp[]>();
     for (const key of withIt) {

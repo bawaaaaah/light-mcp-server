@@ -61,6 +61,14 @@ export class Glide {
   private readonly moves = new Map<string, Move>();
   private readonly current = new Map<string, number>();
 
+  /** Speculative output may advance or complete its glides independently of the live output. */
+  fork(): Glide {
+    const copy = new Glide();
+    for (const [id, move] of this.moves) copy.moves.set(id, move);
+    for (const [id, value] of this.current) copy.current.set(id, value);
+    return copy;
+  }
+
   /** The level to send now for `key`, asked to reach `target`; without smoothing, the target at once. */
   value(key: string, target: number, smoothing: FaderSmoothing | undefined, now: number): number {
     if (!smoothing) {
