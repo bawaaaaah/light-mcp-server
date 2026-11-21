@@ -5,12 +5,17 @@ import type { ZodType } from "zod";
 import { say } from "../../../core/lang.js";
 import { ID_RE, stableStringify } from "../data/store.js";
 import { unreadableWhy } from "../data/show-folders.js";
-import { ChannelFaderSchema, checkRawSteps, LookSchema } from "../show/model.js";
+import { ChannelFaderSchema, checkRawSteps, LookSchema, SnapshotSchema } from "../show/model.js";
 import type { ShowRuntime } from "../show/runtime.js";
 import { AliasSchema } from "../venue/aliases.js";
 import { ModelOverridesSchema } from "../venue/overrides.js";
 import { CanvasSchema, PatchedFixtureSchema, type Venue } from "../venue/venue.js";
 import type { DefinitionShow } from "./library-edit-migration.js";
+
+import { DashboardSchema } from "../dashboards/dashboards.js";
+import { MappingSchema } from "../midi/mapping.js";
+import { SongSchema } from "../songs/songs.js";
+import { usesOf } from "../show/references.js";
 
 const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
 
@@ -65,4 +70,19 @@ export function readMigrationShow(root: string, show: { id: string; name: string
   });
   checkLiveMatches("faders", persisted, liveFaders);
   return { ...show, looks, faders: liveFaders };
+}
+
+
+/** Only collections that can refer to a fader are read, once per affected show. */
+export function usersOfRemovedFaders(root: string, live?: ShowRuntime): (id: string) => string[] {
+  const list = <T extends { id: string }>(name: string, schema: ZodType<T>) => {
+    const rows = inventory(root, name, schema);
+    if (live) checkLiveMatches(name, rows, live.store.collection(name, schema).list().sort(byId));
+    return rows;
+  };
+  const parts = {
+    groups: [], faders: [], looks: [], mappings: list("mappings", MappingSchema), dashboards: list("dashboards", DashboardSchema),
+    snapshots: list("snapshots", SnapshotSchema), songs: list("songs", SongSchema),
+  };
+  return id => usesOf("fader", id, parts);
 }

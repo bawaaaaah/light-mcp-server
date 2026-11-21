@@ -19,7 +19,7 @@ function layout(def: FixtureDefinition | undefined, mode: FixtureMode | undefine
   return { channels: mode.channels, heads };
 }
 
-function engineValues(def: FixtureDefinition | undefined, mode: FixtureMode | undefined): string {
+export function engineValues(def: FixtureDefinition | undefined, mode: FixtureMode | undefined): string {
   if (!def || !mode) return "";
   return stableStringify({
     manufacturer: def.manufacturer, model: def.model, type: def.type,

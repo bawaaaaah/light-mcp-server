@@ -59,6 +59,7 @@ const fr = {
     unavailableShows: "Shows à vérifier",
     sharedShows: "Shows qui partagent le lieu",
     acceptShared: "Appliquer le report à ces shows",
+    acceptLosses: "Confirmer la suppression des références DMX affichées",
     acceptOverlap: "Confirmer les chevauchements DMX affichés",
   },
   definitionEditor: {
@@ -2667,6 +2668,7 @@ const en: typeof fr = {
     unavailableShows: "Shows to check",
     sharedShows: "Shows sharing this venue",
     acceptShared: "Apply the migration to these shows",
+    acceptLosses: "Confirm removal of the listed DMX references",
     acceptOverlap: "Confirm the listed DMX overlaps",
   },
   definitionEditor: {

@@ -419,11 +419,15 @@ export class ShowRuntime {
 
   /** Raw steps are read from the playing look each frame. Retarget those references inside
    * held, fading and parked snapshots while keeping their clocks, owners and launch order. */
-  prepareDefinitionPlayback(remaps: ReadonlyMap<string, Remap>, inverse: ReadonlyMap<string, Remap>): () => void {
+  prepareDefinitionPlayback(remaps: ReadonlyMap<string, Remap>, inverse: ReadonlyMap<string, Remap>, exactLooks?: ReadonlySet<string>, exactCanvases?: ReadonlySet<string>): () => void {
     const playback = this.playback;
     const entries = [...playback.active.values(), ...playback.releasing.values(), ...playback.parked.values(),
       ...Array.from(playback.crossfades.values()).flatMap(fade => fade.outgoing)];
     const updates = entries.flatMap(entry => {
+      if (exactLooks?.has(entry.look.id) || exactCanvases?.has(entry.look.canvas)) throw new Error(say(
+        `Le look en lecture « ${entry.look.name} » utilise des références à restaurer ou à supprimer. Arrêtez-le et attendez la fin de son fondu.`,
+        `Playing look “${entry.look.name}” uses references being restored or removed. Stop it and wait for its fade to finish.`,
+      ));
       const plan = planFixtureReferences(remaps, { looks: [entry.look], canvases: [], faders: [] });
       for (const row of plan.carried) {
         if (row.fate === "same") continue;
@@ -1336,6 +1340,12 @@ export class ShowRuntime {
   /** The level a DCA's master sends now: its level, or on its way there when smoothed. */
   masterLevel(g: Group): number {
     return this.glide.value(`group:${g.id}`, g.master?.level ?? 1, g.master?.smoothing, this.now());
+  }
+
+  /** A loss receipt can only restore a level already settled and persisted. */
+  faderHasUnstoredLevel(fader: ChannelFader): boolean {
+    return this.faders.hasPendingLive(fader.id) ||
+      (!!fader.smoothing && !this.glide.settled("fader:" + fader.id, fader.level, this.now()));
   }
 
   /** The level a channel fader sends now. */

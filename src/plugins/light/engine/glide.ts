@@ -115,6 +115,14 @@ export class Glide {
     return out;
   }
 
+  /** Check without sampling: a braking segment can finish before the requested target is reached. */
+  settled(key: string, target: number, now: number): boolean {
+    const move = this.moves.get(key);
+    if (move) return move.goal === target && move.to === target && now >= move.start + move.duration;
+    const last = this.current.get(key);
+    return last === undefined || last === target;
+  }
+
   /** Forgets a key (its fader was deleted). */
   forget(key: string): void {
     this.moves.delete(key);

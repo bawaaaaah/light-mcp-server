@@ -29,6 +29,8 @@ export type HeadFate = { kind: "same" | "moved"; head: number; to: number } | { 
 export interface Remap {
   channel(offset: number): ChannelFate;
   head(head: number): HeadFate;
+  /** A saved canvas target has an identifiable original head and no matching destination. */
+  canDropHead?(head: number): boolean;
 }
 
 const counts = (names: readonly string[]) => {
@@ -57,6 +59,12 @@ export function remapByName(from: ModeLayout, to: ModeLayout): Remap {
       const to2 = to.channels.indexOf(name);
       if (to2 < 0) return { kind: "lost", offset, name, why: "absent" };
       return to2 === offset ? { kind: "same", offset, name } : { kind: "moved", offset, to: to2, name };
+    },
+    canDropHead(head) {
+      const offsets = from.heads.get(head);
+      if (head < 0 || !offsets?.length || offsets.some(offset => inFrom.get(from.channels[offset]!) !== 1 || (inTo.get(from.channels[offset]!) ?? 0) > 1)) return false;
+      const key = headKey(from, offsets);
+      return !toHeads.has(key) && realHeads(from).filter(h => headKey(from, from.heads.get(h)!) === key).length === 1;
     },
     head(head) {
       if (head < 0) return { kind: "same", head, to: head };

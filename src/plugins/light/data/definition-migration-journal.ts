@@ -21,18 +21,43 @@ const legacyJournalSchema = z.object({ version: z.literal(1), kind: z.literal("f
 }).strict()).min(1).max(MAX_MIGRATION_MEMBERS) }).strict();
 
 const stampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[a-f0-9-]{36}-migration$/;
-const receiptSchema = z.object({
+const v2 = z.object({
   version: z.literal(2), stamp: z.string().regex(stampPattern),
   members: z.array(z.object({ file: z.string(), before: z.base64(), after: z.base64(), beforeHash: sha256, afterHash: sha256 }).strict()).min(1).max(MAX_MIGRATION_MEMBERS),
 }).strict();
-const journalSchema = z.discriminatedUnion("version", [legacyJournalSchema, receiptSchema]);
+const bindingSchema = z.object({ fixture: z.string().regex(ID_RE), before: sha256, after: sha256 }).strict();
+export type MigrationBinding = z.infer<typeof bindingSchema>;
+const bindingList = z.array(bindingSchema).min(1);
+const v3 = v2.extend({ version: z.literal(3), members: z.array(z.object({
+  file: z.string(), before: z.base64().nullable(), after: z.base64().nullable(),
+  beforeHash: sha256.nullable(), afterHash: sha256.nullable(), mode: z.number().int().min(0).max(0o777).optional(), exact: z.literal(true).optional(),
+  bindings: bindingList.optional(),
+}).strict()).min(1).max(MAX_MIGRATION_MEMBERS) });
+const receiptSchema = z.discriminatedUnion("version", [v2, v3]);
+const journalSchema = z.discriminatedUnion("version", [legacyJournalSchema, v2, v3]);
 // Both images can occupy 64 MiB before base64 encoding. Bound paths and the JSON envelope too.
 const maxEnvelopeBytes = Math.ceil(MAX_MIGRATION_BYTES * 4 / 3) + MAX_MIGRATION_MEMBERS * 1024;
 type Receipt = z.infer<typeof receiptSchema>;
 
 export const migrationHistoryFile = (definitionName: string): string => "definition-migrations/" + hash(Buffer.from(definitionName)) + ".json";
 
-export interface MigrationFile { file: string; before: Buffer; after: Buffer }
+export interface MigrationFile<Image extends Buffer | null = Buffer | null> { file: string; before: Image; after: Image; mode?: number; exact?: true; bindings?: MigrationBinding[] }
+const imageHash = (image: Buffer | null) => image === null ? null : hash(image);
+const imageSize = (image: Buffer | null) => image?.length ?? 0;
+
+/** Only a fader may be created/deleted. Its ordinary permission bits travel with the bytes. */
+function checkImages(member: MigrationFile): void {
+  const collection = checkedParts(member.file)[2];
+  if (member.exact && !["faders", "looks", "canvases"].includes(collection)) throw new Error("Invalid exact reference member: " + member.file);
+  if (member.exact && !member.bindings?.length ||
+      member.bindings && (!member.exact || new Set(member.bindings.map(binding => binding.fixture)).size !== member.bindings.length)) {
+    throw new Error("Invalid migration fixture bindings: " + member.file);
+  }
+  const absent = member.before === null || member.after === null;
+  if (absent && (member.before === member.after || !member.exact || member.mode === undefined ||
+      !Number.isInteger(member.mode) || member.mode < 0 || member.mode > 0o777 || collection !== "faders") ||
+      !absent && member.mode !== undefined) throw new Error("Invalid absent migration image: " + member.file);
+}
 
 /** Only existing regular entity/definition files directly under their expected collections. */
 function checkedParts(file: string): [string, string, string, string] {
@@ -46,12 +71,16 @@ function checkedParts(file: string): [string, string, string, string] {
   return [scope, id, collection, leaf];
 }
 
-export function migrationFilePath(root: string, file: string): string {
+export function migrationFilePath(root: string, file: string, allowAbsent = false): string {
   const parts = checkedParts(file);
   let full = root;
   for (const [i, part] of parts.entries()) {
     full = path.join(full, part);
-    const stat = lstatSync(full);
+    const stat = lstatSync(full, { throwIfNoEntry: false });
+    if (!stat) {
+      if (allowAbsent && i === parts.length - 1) continue;
+      throw new Error("Missing definition migration member: " + file);
+    }
     if (i === parts.length - 1 ? !stat.isFile() : !stat.isDirectory()) throw new Error("Unexpected definition migration member: " + file);
   }
   return full;
@@ -61,6 +90,30 @@ export function readMigrationFile(root: string, file: string): Buffer {
   const full = migrationFilePath(root, file);
   if (lstatSync(full).size > MAX_MIGRATION_BYTES) throw new Error("Definition migration member exceeds recovery limit: " + file);
   return readFileSync(full);
+}
+
+export function readMigrationImage(root: string, file: string): Buffer | null {
+  const target = migrationFilePath(root, file, true);
+  return lstatSync(target, { throwIfNoEntry: false }) ? readMigrationFile(root, file) : null;
+}
+
+function matchesImage(root: string, file: string, digest: string | null, mode?: number): boolean {
+  const bytes = readMigrationImage(root, file);
+  return imageHash(bytes) === digest && (bytes === null || mode === undefined || (lstatSync(path.join(root, file)).mode & 0o777) === mode);
+}
+
+function writeImage(root: string, file: string, next: Buffer | null, expected: string | null, mode: number | undefined,
+  check: () => void, write: typeof writeWhole): void {
+  const target = migrationFilePath(root, file, expected === null);
+  const permissions = mode ?? (lstatSync(target).mode & 0o777);
+  const verify = () => {
+    check();
+    if (!matchesImage(root, file, expected, permissions)) throw new Error("Definition migration member changed: " + file);
+  };
+  if (next === null) {
+    verify();
+    rmSync(target);
+  } else write(target, next, expected === null, verify, permissions);
 }
 
 function checkMemberSet(members: readonly { file: string }[], kind: JournalKind): void {
@@ -113,13 +166,16 @@ function decodeReceipt(receipt: Receipt): Map<string, MigrationFile> {
   const files = new Map<string, MigrationFile>();
   for (const member of receipt.members) {
     checkedParts(member.file);
-    const before = Buffer.from(member.before, "base64");
-    const after = Buffer.from(member.after, "base64");
-    size += before.length + after.length;
-    if (size > MAX_MIGRATION_BYTES || hash(before) !== member.beforeHash || hash(after) !== member.afterHash) {
+    const before = member.before === null ? null : Buffer.from(member.before, "base64");
+    const after = member.after === null ? null : Buffer.from(member.after, "base64");
+    size += imageSize(before) + imageSize(after);
+    if (size > MAX_MIGRATION_BYTES || imageHash(before) !== member.beforeHash || imageHash(after) !== member.afterHash) {
       throw new Error("Damaged definition migration record: " + member.file);
     }
-    files.set(member.file, { file: member.file, before, after });
+    const decoded = { file: member.file, before, after, ...("mode" in member && { mode: member.mode }), ...("exact" in member && { exact: member.exact }),
+      ...("bindings" in member && { bindings: member.bindings }) };
+    checkImages(decoded);
+    files.set(member.file, decoded);
   }
   return files;
 }
@@ -189,15 +245,21 @@ function startMigrationJournal(root: string, files: readonly MigrationFile[], ki
   checkMemberSet(files, kind);
   const venue = checkMigrationShows(root, files, kind);
   if (preparedAnchor(root)) throw new Error("A prepared definition migration needs recovery");
-  if (files.reduce((size, f) => size + f.before.length + f.after.length, 0) > MAX_MIGRATION_BYTES) throw new Error("Definition migration exceeds recovery limit");
+  if (files.reduce((size, f) => size + imageSize(f.before) + imageSize(f.after), 0) > MAX_MIGRATION_BYTES) throw new Error("Definition migration exceeds recovery limit");
   const stamp = kind === "definition" ? at.toISOString().replace(/[:.]/g, "-") + "-" + randomUUID() + "-migration" : undefined;
   const receipt = stamp && receiptPath(root, stamp, definitionMember(files));
   if (receipt && lstatSync(receipt, { throwIfNoEntry: false })) throw new Error("Definition migration history already exists");
-  const members = files.map(({ file, before, after }) => {
-    if (!readMigrationFile(root, file).equals(before)) throw new Error("Definition migration member changed: " + file);
-    return { file, before: before.toString("base64"), beforeHash: hash(before), afterHash: hash(after), ...(stamp && { after: after.toString("base64") }) };
+  const extended = files.some(f => f.exact || f.before === null || f.after === null);
+  if (extended && !stamp) throw new Error("Unsupported track migration images");
+  const members = files.map(member => {
+    checkImages(member);
+    const { file, before, after, exact, mode, bindings } = member;
+    if (bindings) bindingList.parse(bindings);
+    if (!matchesImage(root, file, imageHash(before), mode)) throw new Error("Definition migration member changed: " + file);
+    return { file, before: before?.toString("base64") ?? null, beforeHash: imageHash(before), afterHash: imageHash(after),
+      ...(stamp && { after: after?.toString("base64") ?? null }), ...(exact && { exact }), ...(bindings && { bindings }), ...(mode !== undefined && { mode }) };
   });
-  const bytes = Buffer.from(JSON.stringify(stamp ? { version: 2, stamp, members } : { version: 1, kind, members }));
+  const bytes = Buffer.from(JSON.stringify(stamp ? { version: extended ? 3 : 2, stamp, members } : { version: 1, kind, members }));
   if (bytes.length > (stamp ? maxEnvelopeBytes : MAX_MIGRATION_BYTES)) throw new Error("Definition migration journal exceeds recovery limit");
   const pending = path.join(root, journalName);
   const anchor = path.join(root, anchorName(bytes));
@@ -251,16 +313,11 @@ export function publishMigrationFiles(root: string, files: readonly MigrationFil
   const journal = startMigrationJournal(root, files, kind, options.at);
   try {
     for (const member of files) {
-      const target = path.join(root, member.file);
-      const mode = lstatSync(target).mode & 0o777;
-      write(target, member.after, false, () => {
-        journal.checkMember(member.file);
-        if ((lstatSync(target).mode & 0o777) !== mode || !readMigrationFile(root, member.file).equals(member.before)) throw new Error("Definition migration member changed: " + member.file);
-      }, mode);
+      writeImage(root, member.file, member.after, imageHash(member.before), member.mode, () => journal.checkMember(member.file), write);
     }
     options.checkPublished?.();
     for (const member of files) {
-      if (!readMigrationFile(root, member.file).equals(member.after)) throw new Error("Definition migration publication changed: " + member.file);
+      if (!matchesImage(root, member.file, imageHash(member.after), member.mode)) throw new Error("Definition migration publication changed: " + member.file);
     }
     return journal.commit();
   } catch (error) {
@@ -315,16 +372,16 @@ function recoverJournal(root: string, expected?: Buffer): string | undefined {
   };
   const record = journalSchema.parse(JSON.parse(bytes.toString("utf8")));
   const { members } = record;
-  const kind = record.version === 2 ? "definition" : record.kind ?? "definition";
+  const kind = record.version !== 1 ? "definition" : record.kind ?? "definition";
   checkMemberSet(members, kind);
   const venue = checkMigrationShows(root, members, kind);
-  if (record.version === 2) {
+  if (record.version !== 1) {
     decodeReceipt(record);
     const receipt = readEnvelope(receiptPath(root, record.stamp, definitionMember(members)));
     if (receipt) {
       if (!receipt.equals(bytes)) throw new Error("Conflicting definition migration history: " + record.stamp);
       for (const member of members) {
-        if (hash(readMigrationFile(root, member.file)) !== member.afterHash) throw new Error("Committed definition migration changed: " + member.file);
+        if (!matchesImage(root, member.file, member.afterHash, "mode" in member ? member.mode : undefined)) throw new Error("Committed definition migration changed: " + member.file);
       }
       finishRecovery();
       return record.stamp;
@@ -332,29 +389,27 @@ function recoverJournal(root: string, expected?: Buffer): string | undefined {
   } else {
     if (bytes.length > MAX_MIGRATION_BYTES) throw new Error("Invalid definition migration recovery journal");
   }
-  const restore = members.flatMap(({ file, before, beforeHash, afterHash }) => {
-    const original = Buffer.from(before, "base64");
-    if (hash(original) !== beforeHash) throw new Error("Damaged definition migration journal: " + file);
-    const current = hash(readMigrationFile(root, file));
-    if (current === beforeHash) return [];
-    if (current !== afterHash) throw new Error(say(
+  const restore = members.flatMap(member => {
+    const { file, before, beforeHash, afterHash } = member;
+    const mode = "mode" in member ? member.mode : undefined;
+    const original = before === null ? null : Buffer.from(before, "base64");
+    if (imageHash(original) !== beforeHash) throw new Error("Damaged definition migration journal: " + file);
+    if (matchesImage(root, file, beforeHash, mode)) return [];
+    if (!matchesImage(root, file, afterHash, mode)) throw new Error(say(
       `Récupération de définition suspendue : ${file} a changé. Le journal ${journalName} est conservé.`,
       `Definition recovery stopped: ${file} changed. The journal ${journalName} has been kept.`,
     ));
-    return [{ file, original, afterHash }];
+    return [{ file, original, afterHash, mode }];
   });
-  for (const { file, original, afterHash } of restore.reverse()) {
-    const full = migrationFilePath(root, file);
-    const mode = lstatSync(full).mode & 0o777;
-    writeWhole(full, original, false, () => {
+  for (const { file, original, afterHash, mode } of restore.reverse()) {
+    writeImage(root, file, original, afterHash, mode, () => {
       const [scope, id] = checkedParts(file);
       if (venue && scope === "shows") checkShowMembership(root, venue, id);
-      if ((lstatSync(full).mode & 0o777) !== mode || hash(readMigrationFile(root, file)) !== afterHash) throw new Error("Concurrent definition migration recovery change: " + file);
-    }, mode);
+    }, writeWhole);
   }
   checkMigrationShows(root, members, kind);
-  for (const { file, beforeHash } of members) {
-    if (hash(readMigrationFile(root, file)) !== beforeHash) throw new Error("Definition migration recovery changed: " + file);
+  for (const member of members) {
+    if (!matchesImage(root, member.file, member.beforeHash, "mode" in member ? member.mode : undefined)) throw new Error("Definition migration recovery changed: " + member.file);
   }
   finishRecovery();
 }

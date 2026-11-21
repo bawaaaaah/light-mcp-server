@@ -53,16 +53,17 @@ const stale = () => new CommandError("failed", say("La source ou le plan a chang
 const confirmation = {
   dryRun: z.boolean().default(false), token: z.string().optional(),
   modeMap: z.record(z.string(), z.string().min(1)).default({}).describe("Exact old resolved mode name to new mode name for a renamed or removed mode."),
-  force: z.boolean().default(false).describe("Confirm new DMX overlaps in a migration that preserves references."),
+  force: z.boolean().default(false).describe("Confirm the listed new DMX overlaps."),
+  confirmLosses: z.boolean().default(false).describe("Confirm the listed losses of stored DMX references."),
   confirmShared: z.boolean().default(false).describe("Confirm the migration for every show sharing the venue."),
 };
-type ReviewOptions = { modeMap: Record<string, string>; force: boolean; confirmShared: boolean };
+type ReviewOptions = { modeMap: Record<string, string>; force: boolean; confirmLosses: boolean; confirmShared: boolean };
 export type DefinitionMigrationReport = Pick<FixtureEditImpact, "fixtures" | "mappingRequired" | "modes" | "overlaps" | "beyond" | "irreversiblePatches" | "aliasModes">
   & Omit<DefinitionReferenceChanges, "writes"> & {
     beyondReferences: (FixtureCarried & {
       show: string; universe: number; addressBefore: number; addressAfter: number; message: string;
     })[];
-    hasLosses: boolean; canConfirm: boolean; requiresForce: boolean; requiresShared: boolean;
+    hasLosses: boolean; canConfirm: boolean; requiresForce: boolean; requiresShared: boolean; requiresLossConfirmation: boolean;
     unreadable: { id: string; reason: string }[];
   };
 const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
@@ -236,17 +237,21 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       );
       return [{ show: show.id, ...row, universe: address.universe, addressBefore: from, addressAfter: to, message }];
     }));
-    const hasLosses = impact.irreversiblePatches.length > 0 || impact.aliasModes.length > 0 || records.irreversibleMoves.length > 0 || records.canvases.some((c) => c.fate === "lost") ||
-      records.shows.some((show) => show.carried.some((c) => c.fate === "lost"));
-    const requiresForce = !hasLosses && impact.overlaps.length > 0;
+    const lostChannels = records.shows.flatMap(show => show.carried.filter(row => row.fate === "lost"));
+    const lostHeads = records.canvases.filter(row => row.fate === "lost");
+    const unsupported = impact.irreversiblePatches.length > 0 || impact.aliasModes.length > 0 || records.irreversibleMoves.length > 0 ||
+      lostHeads.some(row => !impact.remaps.get(row.fixture)?.canDropHead?.(row.from)) || lostChannels.some(row => row.why !== "absent");
+    const hasLosses = unsupported || lostChannels.length > 0 || lostHeads.length > 0;
+    const requiresLossConfirmation = !unsupported && hasLosses;
+    const requiresForce = !unsupported && impact.overlaps.length > 0;
     const requiresShared = impact.fixtures.length > 0 && sharedShows.length > 0;
     for (const beyond of [...impact.beyond, ...beyondReferences]) blockers.push(beyond.message);
     for (const row of impact.irreversiblePatches) blockers.push(say(
       `${venue.fixtures.get(row.fixture)?.name ?? row.fixture} — un retour au QXF ne peut pas rétablir le patch original du mode « ${row.from} » après son passage à « ${row.to} ».`,
       `${venue.fixtures.get(row.fixture)?.name ?? row.fixture} — restoring the QXF cannot recover the original patch for mode “${row.from}” after changing to “${row.to}”.`,
     ));
-    if (hasLosses) blockers.push(say("La perte de références nécessite un historique permettant de récupérer leurs valeurs.", "Losing references requires a history that restores their original values."));
-    if (impact.remaps.size && !hasLosses) {
+    if (unsupported) blockers.push(say("L’historique ne peut pas garantir le retour de ce report ambigu ou de cette référence initiale inconnue.", "History cannot safely restore this ambiguous mapping or unknown original reference."));
+    if (impact.remaps.size && !unsupported) {
       try {
         s.runtime.prepareDefinitionPlayback(impact.remaps, impact.inverse);
       } catch (error) {
@@ -254,13 +259,9 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       }
     }
     const canConfirm = blockers.length === 0;
-    if (canConfirm) {
-      if (requiresForce && !options.force) blockers.push(say("Confirmez le chevauchement DMX.", "Confirm the DMX overlap."));
-      if (requiresShared && !options.confirmShared) blockers.push(say("Confirmez la modification du lieu pour les shows qui le partagent.", "Confirm the venue edit for the shows sharing it."));
-    }
     const migration: DefinitionMigrationReport = {
       fixtures: impact.fixtures, mappingRequired: impact.mappingRequired, modes: impact.modes, ...records,
-      overlaps: impact.overlaps, beyond: impact.beyond, beyondReferences, irreversiblePatches: impact.irreversiblePatches, aliasModes: impact.aliasModes, hasLosses, canConfirm, requiresForce, requiresShared, unreadable,
+      overlaps: impact.overlaps, beyond: impact.beyond, beyondReferences, irreversiblePatches: impact.irreversiblePatches, aliasModes: impact.aliasModes, hasLosses, canConfirm, requiresForce, requiresShared, requiresLossConfirmation, unreadable,
     };
     return { target, writes, remaps: impact.remaps, inverse: impact.inverse, review: { id: libraryId("venue", name), file: name, manufacturer: def.manufacturer, model: def.model, usedBy, references, blockers, sharedShows, unchanged, migration } };
   }
@@ -275,20 +276,33 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       if (file && read && !readDefinitionText(target).bytes.equals(read.bytes)) throw stale();
     };
     const prepare = () => {
-      if (fixture.migration.hasLosses || !file || !read) throw new Error(say("La migration exige un fichier privé et un report réversible.", "Migration requires a private file and a reversible mapping."));
-      return prepareDefinitionMigration({ dataRoot: s.dataRoot, runtime: s.runtime, writes, remaps, inverse,
+      if (!file || !read) throw new Error(say("La migration exige une définition privée enregistrée.", "Migration requires a saved private definition."));
+      return prepareDefinitionMigration({ dataRoot: s.dataRoot, runtime: s.runtime, writes, remaps, inverse, allowLosses: fixture.migration.requiresLossConfirmation,
         at: new Date(s.now?.() ?? Date.now()), restore: receipt?.files,
         qxf: { target, before: read.bytes, after: bytes }, assertSource: () => {
           verify();
           for (const other of fixture.sharedShows) checkShowVenue(other.id);
         } });
     };
-    const prepared = receipt && remaps.size && fixture.migration.canConfirm ? prepare() : undefined;
+    let prepared: ReturnType<typeof prepare> | undefined;
+    const exactHistory = receipt && [...receipt.files.values()].some(member => member.exact);
+    if ((exactHistory || (receipt && remaps.size) || fixture.migration.requiresLossConfirmation) && fixture.migration.canConfirm) {
+      try { prepared = prepare(); }
+      catch (error) {
+        fixture.blockers.push(unreadableWhy(error));
+        fixture.migration.canConfirm = false;
+      }
+    }
+    if (fixture.migration.canConfirm) {
+      if (fixture.migration.requiresLossConfirmation && !check.confirmLosses) fixture.blockers.push(say("Confirmez les pertes de références DMX affichées.", "Confirm the listed DMX reference losses."));
+      if (fixture.migration.requiresForce && !check.force) fixture.blockers.push(say("Confirmez le chevauchement DMX.", "Confirm the DMX overlap."));
+      if (fixture.migration.requiresShared && !check.confirmShared) fixture.blockers.push(say("Confirmez la modification du lieu pour les shows qui le partagent.", "Confirm the venue edit for the shows sharing it."));
+    }
     const receiptReview = prepared?.receiptReview ?? (receipt && { members: receipt.files.size, restored: [], remapped: [] });
     const review = { ...fixture, ...(images?.length && { images }), ...(receiptReview && { receipt: receiptReview }) };
     const sourceVersion = digest(stableStringify([place(), target, read && digest(read.bytes)]));
     const reviewVersion = digest(stableStringify([sourceVersion, revision, digest(bytes), writes, review.migration, review.sharedShows, images, prepared?.sourceRevision]));
-    const options = { modeMap: check.modeMap, force: review.migration.requiresForce && check.force, confirmShared: review.migration.requiresShared && check.confirmShared };
+    const options = { modeMap: check.modeMap, force: review.migration.requiresForce && check.force, confirmLosses: review.migration.requiresLossConfirmation && check.confirmLosses, confirmShared: review.migration.requiresShared && check.confirmShared };
     const payload = stableStringify(["library.edit/v2", ctx.origin, ctx.role, ctx.who, reviewVersion, options, review]);
     // The server and offline CLI sign with the installation credential. An embedded runtime without
     // authentication uses a content revision, like shared calibration; rights are checked on every invocation.
@@ -375,7 +389,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
   });
   reg.register({
     name: "library.edit", title: "Enregistrer une définition privée", titleEn: "Save a private fixture definition",
-    description: "Preview the edited draft against its original bytes and patch. Set a capability image to an uploaded reference, omit it to keep the original, or use null to remove it. Submit the reviewed draft, source, modeMap, confirmations and token to migrate reversible mode and channel references in all affected shows. A changed private file keeps its previous version for library.edit.restore.",
+    description: "Preview the edited draft against its original bytes and patch. Set a capability image to an uploaded reference, omit it to keep the original, or use null to remove it. Submit the reviewed draft, source, modeMap, confirmations and token to migrate mode and channel references, including reviewed stored losses, in all affected shows. A changed private file keeps its previous version for library.edit.restore.",
     right: "show:write", hints: "D", changes: ["definitions", "patch", "looks", "faders", "canvases", "motion"], profiles: ["setup"],
     schema: z.object({ source: qxfSourceSchema, version: z.string(), draft: qxfDraftSchema, ...confirmation }),
     dry: (a) => a.dryRun, eventArgs: ({ draft }) => ({ manufacturer: draft.manufacturer, model: draft.model }),

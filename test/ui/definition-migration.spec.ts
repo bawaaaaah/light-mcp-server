@@ -239,7 +239,7 @@ test("hides shared confirmation while an outgoing fade would lose a channel", as
   expect((await shows(request)).find(({ active }) => active)?.id).toBe(current.id);
 });
 
-test("reports a lost reference without offering to force the migration", async ({ page, request }) => {
+test("confirms stored losses independently of sharing and restores a lost raw look column", async ({ page, request }) => {
   await seed(request);
   const current = (await shows(request)).find(({ active }) => active)!;
   await command(request, "show.create", { name: peerName, from: current.id, open: false });
@@ -248,18 +248,36 @@ test("reports a lost reference without offering to force the migration", async (
   await editor.getByRole("button", { name: "Vérifier avant d’enregistrer" }).click();
   const report = editor.getByRole("region", { name: "Report DMX" });
   const refusal = editor.getByRole("alert").filter({ hasText: "Enregistrement bloqué" });
-  await expect(refusal).toContainText("historique");
-  await expect(refusal).not.toContainText("Confirmez");
+  await expect(refusal).toContainText("Confirmez les pertes");
   const peerReport = report.locator("details").filter({ hasText: `${peerName} (1)` });
   await peerReport.locator("summary").click();
   await expect(peerReport.getByRole("listitem").filter({ hasText: "Bleu témoin" }).getByText("3 → Retiré", { exact: true })).toBeVisible();
   await expect(report.getByRole("heading", { name: "Shows qui partagent le lieu" })).toBeVisible();
   await expect(editor.getByRole("checkbox", { name: "Confirmer les chevauchements DMX affichés" })).toHaveCount(0);
-  await expect(editor.getByRole("checkbox", { name: "Appliquer le report à ces shows" })).toHaveCount(0);
+  const losses = report.getByRole("checkbox", { name: "Confirmer la suppression des références DMX affichées" });
+  const shared = report.getByRole("checkbox", { name: "Appliquer le report à ces shows" });
+  await expect(losses).not.toBeChecked();
+  await expect(shared).not.toBeChecked();
   await expect(editor.getByRole("button", { name: "Enregistrer la définition" })).toBeDisabled();
   const exceeded = await editor.locator(".qxf-editor-body").evaluate((element) => element.scrollWidth > element.clientWidth);
   expect(exceeded).toBe(false);
   await refusal.scrollIntoViewIfNeeded();
   await snap(editor, "phone-lost-reference");
-  expect((await look(request)).channels.targets[0]?.offset).toEqual(2);
+  const recalculate = editor.getByRole("button", { name: "Recalculer l’aperçu DMX" });
+  const save = editor.getByRole("button", { name: "Enregistrer la définition", exact: true });
+  await losses.check();
+  await recalculate.click();
+  await expect(save).toBeDisabled();
+  await shared.check();
+  await recalculate.click();
+  await save.click();
+  await expect(editor.getByRole("status").filter({ hasText: "Définition enregistrée." })).toBeVisible();
+  expect((await look(request)).channels).toBeUndefined();
+  await editor.getByRole("button", { name: "Annuler l’enregistrement…" }).click();
+  await expect(losses).toHaveCount(0);
+  await shared.check();
+  await recalculate.click();
+  await editor.getByRole("button", { name: "Restaurer cette version", exact: true }).click();
+  await expect(editor.getByRole("status").filter({ hasText: "Version restaurée." })).toBeVisible();
+  expect((await look(request)).channels).toEqual({ targets: [{ fixture: fixtureId, offset: 2 }], steps: [[73]] });
 });

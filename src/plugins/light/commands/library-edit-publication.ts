@@ -1,9 +1,12 @@
-/** Publish one already-confirmed, lossless definition remap under the library's writer lock. */
+/** Publish one already-confirmed definition remap under the library's writer lock. */
 import { createHash } from "node:crypto";
+import { lstatSync } from "node:fs";
 import path from "node:path";
 import type { ZodType } from "zod";
-import { MAX_MIGRATION_BYTES, MAX_MIGRATION_MEMBERS, publishMigrationFiles, readMigrationFile, type MigrationFile } from "../data/definition-migration-journal.js";
+import { MAX_MIGRATION_BYTES, MAX_MIGRATION_MEMBERS, publishMigrationFiles, readMigrationFile, readMigrationImage, type MigrationFile } from "../data/definition-migration-journal.js";
 import { readExactJson, isRawJson } from "../data/exact-json.js";
+import { say } from "../../../core/lang.js";
+import { usersOfRemovedFaders } from "./library-edit-inventory.js";
 import { ID_RE, stableStringify, type Collection } from "../data/store.js";
 import { ChannelFaderSchema, LookSchema } from "../show/model.js";
 import type { ShowRuntime } from "../show/runtime.js";
@@ -12,6 +15,8 @@ import { writeWhole } from "../venue/library.js";
 import { parseQxf } from "../venue/qxf-import.js";
 import { planFixtureReferences, type Remap } from "../venue/mode-change.js";
 import { CanvasSchema, PatchedFixtureSchema } from "../venue/venue.js";
+import { referenceBindings } from "./library-edit-bindings.js";
+import { faderImages, lookImages, canvasImages, type ReferenceImages, type RetainedRows } from "./library-edit-reference-images.js";
 import type { DefinitionMigrationWrites, Replacement } from "./library-edit-migration.js";
 
 interface Publication {
@@ -21,6 +26,7 @@ interface Publication {
   remaps: ReadonlyMap<string, Remap>;
   inverse: ReadonlyMap<string, Remap>;
   qxf: { target: string; before: Buffer; after: Buffer };
+  allowLosses?: boolean;
   restore?: ReadonlyMap<string, MigrationFile>;
   at?: Date;
   assertSource(): void;
@@ -28,14 +34,18 @@ interface Publication {
 
 /** Change only the known fields that moved. Schema defaults and unrecognised legacy metadata
  * stay as written, including fields of individual targets. Lossless remaps keep array order. */
-function patchPersisted(raw: unknown, before: unknown, after: unknown): unknown {
+function patchPersisted(raw: unknown, before: unknown, after: unknown, align?: RetainedRows): unknown {
   if (stableStringify(before) === stableStringify(after)) return raw;
   if (raw === undefined) return after;
   if (Array.isArray(before)) {
-    if (!Array.isArray(after) || !Array.isArray(raw) || raw.length !== before.length || after.length !== before.length) {
+    const rows = align?.get(before);
+    if (!Array.isArray(after) || !Array.isArray(raw) || raw.length !== before.length || after.length !== (rows?.length ?? before.length)) {
       throw new Error("Cannot preserve legacy data across an array shape change");
     }
-    return raw.map((entry, i) => patchPersisted(entry, before[i], after[i]));
+    return after.map((next, i) => {
+      const source = rows?.[i] ?? i;
+      return patchPersisted(raw[source], before[source], next, align);
+    });
   }
   if (before !== null && typeof before === "object") {
     if (!raw || typeof raw !== "object" || Array.isArray(raw) || !after || typeof after !== "object" || Array.isArray(after)) {
@@ -43,8 +53,9 @@ function patchPersisted(raw: unknown, before: unknown, after: unknown): unknown 
     }
     const fields = new Map(Object.entries(raw));
     const old = new Map(Object.entries(before));
+    for (const key of old.keys()) if (!Object.hasOwn(after, key)) fields.delete(key);
     for (const [key, next] of Object.entries(after)) {
-      if (stableStringify(old.get(key)) !== stableStringify(next)) fields.set(key, patchPersisted(fields.get(key), old.get(key), next));
+      if (stableStringify(old.get(key)) !== stableStringify(next)) fields.set(key, patchPersisted(fields.get(key), old.get(key), next, align));
     }
     return Object.fromEntries(fields);
   }
@@ -62,6 +73,10 @@ interface PreparedPublication {
   receiptReview?: MigrationRestoreReview;
   sourceRevision?: string;
   publish(write?: typeof writeWhole): string | undefined;
+}
+
+function conflict(file: string): never {
+  throw new Error(say(`Conflit de migration : vérifiez l’état actuel de ${file}.`, `Migration conflict: review the current state of ${file}.`));
 }
 
 export function prepareDefinitionMigration(input: Publication): PreparedPublication {
@@ -82,29 +97,53 @@ export function prepareDefinitionMigration(input: Publication): PreparedPublicat
       throw new Error("Invalid fixture mode migration: " + before.id);
     }
   }
-  const count = 1 + writes.fixtures.length + writes.canvases.length + writes.shows.reduce((n, show) => n + show.looks.length + show.faders.length, 0);
+  const count = 1 + writes.fixtures.length + writes.canvases.length + writes.shows.reduce((n, show) => n + show.looks.length + show.faders.length + show.emptied.length, 0);
   if (count > MAX_MIGRATION_MEMBERS) throw new Error("Definition migration exceeds recovery limit");
   let size = qxf.before.length + qxf.after.length;
   const files: MigrationFile[] = [{ file: venueRoot + "/fixture-definitions/" + path.basename(qxf.target), before: qxf.before, after: qxf.after }];
-  const restored: string[] = [];
+  const addFile = (member: MigrationFile) => {
+    size += (member.before?.length ?? 0) + (member.after?.length ?? 0);
+    if (size > MAX_MIGRATION_BYTES || files.length >= MAX_MIGRATION_MEMBERS) throw new Error("Definition migration exceeds recovery limit");
+    files.push(member);
+  };
+  const bindings = referenceBindings(venue, writes.fixtures, qxf, definition);
+  const restored = new Set<string>();
   const remapped: string[] = [];
   const adopt: (() => void)[] = [];
+  const historical = [...input.restore?.values() ?? []].filter(member => member.exact);
+  const byCollection = new Map<string, MigrationFile[]>();
+  for (const member of historical) {
+    const collection = path.posix.dirname(member.file);
+    const entries = byCollection.get(collection);
+    if (entries) entries.push(member);
+    else byCollection.set(collection, [member]);
+  }
+
+  if (historical.length) {
+    const source = input.restore?.get(files[0]!.file);
+    if (!source?.after?.equals(qxf.before) || !source.before?.equals(qxf.after)) conflict(files[0]!.file);
+  }
+  const exactLooks = new Set<string>();
+  const exactCanvases = new Set<string>();
   const changedShow = writes.shows.find(show => show.id === activeShow);
   const accept = <T extends { id: string }>(dir: string, changes: readonly Replacement<T>[], schema: ZodType<T>, live?: Collection<T>,
-    persisted?: (disk: T, current: T) => T) => {
+    persisted?: (disk: T, current: T) => T, losses?: ReadonlySet<string>, project?: ReferenceImages<T>) => {
     for (const change of changes) {
       const before = schema.parse(change.before);
       const after = schema.parse(change.after);
       if (!ID_RE.test(before.id) || after.id !== before.id) throw new Error("Invalid definition migration entity id");
       const file = dir + "/" + before.id + ".json";
+      if (input.restore?.get(file)?.exact) continue; // restored verbatim after checking the current patch
       const bytes = readMigrationFile(dataRoot, file);
+      const exact = losses?.has(before.id);
+      if (exact && (!input.allowLosses || live?.hasPendingLive(before.id))) conflict(file);
       const text = bytes.toString("utf8");
       const disk = schema.parse(JSON.parse(text));
       const comparable = persisted && live?.hasPendingLive(before.id) ? persisted(disk, before) : disk;
       if (stableStringify(comparable) !== stableStringify(before) || (live && stableStringify(live.get(before.id)) !== stableStringify(before))) {
         throw new Error("Definition migration entity changed: " + file);
       }
-      const patched = patchPersisted(readExactJson(text), disk, after);
+      const patched = patchPersisted(readExactJson(text), disk, after, exact ? project?.rows(disk, remaps) : undefined);
       const encoded = JSON.stringify(patched, null, 2) + "\n";
       if (stableStringify(schema.parse(JSON.parse(encoded))) !== stableStringify(after)) throw new Error("Cannot safely migrate legacy entity: " + file);
       let next: Buffer = Buffer.from(encoded);
@@ -112,45 +151,129 @@ export function prepareDefinitionMigration(input: Publication): PreparedPublicat
         const prior = input.restore.get(file);
         // A current fader level can differ from the one that was on disk before the
         // migration. Only restore original bytes when they implement today's reviewed plan.
-        if (prior?.after.equals(bytes) && stableStringify(schema.parse(JSON.parse(prior.before.toString("utf8")))) === stableStringify(after)) {
+        if (prior?.after?.equals(bytes) && prior.before && stableStringify(schema.parse(JSON.parse(prior.before.toString("utf8")))) === stableStringify(after)) {
           next = prior.before;
-          restored.push(file);
+          restored.add(file);
         } else {
           remapped.push(file);
         }
       }
-      size += bytes.length + next.length;
-      if (size > MAX_MIGRATION_BYTES) throw new Error("Definition migration exceeds recovery limit");
-      files.push({ file, before: bytes, after: next });
+      if (exact && !project) throw new Error("Missing reference codec: " + file);
+      addFile({ file, before: bytes, after: next, ...(exact && project && {
+        exact: true, bindings: bindings(file, [...project.fixtures(before), ...project.fixtures(after)]),
+      }) });
       if (live) adopt.push(() => live.adoptPersisted(after));
+    }
+  };
+  const acceptHistorical = <T extends { id: string }>(dir: string, codec: ReferenceImages<T>, live?: Collection<T>) => {
+    for (const prior of byCollection.get(dir) ?? []) {
+      const { file, before, after } = prior;
+      if (before === null || after === null) continue; // handled with the empty faders
+      if (!readMigrationImage(dataRoot, file)?.equals(after)) conflict(file);
+      const desired = codec.schema.parse(JSON.parse(before.toString("utf8")));
+      const current = codec.schema.parse(JSON.parse(after.toString("utf8")));
+      if (file !== dir + "/" + desired.id + ".json" || current.id !== desired.id || live?.hasPendingLive(desired.id) ||
+          (live && stableStringify(live.get(desired.id)) !== stableStringify(current))) conflict(file);
+      const pinned = bindings(file, [...codec.fixtures(desired), ...codec.fixtures(current)], prior);
+      // Undo or redo must also reproduce the exact same retained targets and values.
+      if (stableStringify(codec.project(desired, input.inverse)) !== stableStringify(current) &&
+          stableStringify(codec.project(current, remaps)) !== stableStringify(desired)) conflict(file);
+      addFile({ file, before: after, after: before, exact: true, bindings: pinned });
+      restored.add(file);
+      if (live) adopt.push(() => live.adoptPersisted(desired));
     }
   };
   if (new Set(writes.shows.map(show => show.id)).size !== writes.shows.length) throw new Error("Duplicate definition migration show");
   for (const show of writes.shows) {
-    if (!ID_RE.test(show.id) || show.emptied.length) throw new Error("Unsupported deleted or invalid migration member");
+    if (!ID_RE.test(show.id)) throw new Error("Invalid migration show id");
     const live = show === changedShow ? runtime : undefined;
     const dir = "shows/" + show.id;
     const planned = planFixtureReferences(remaps, {
-      looks: show.looks.map(item => item.before), faders: show.faders.map(item => item.before), canvases: [],
+      looks: show.looks.map(item => item.before), faders: [...show.faders.map(item => item.before), ...show.emptied], canvases: [],
     });
-    if (planned.carried.some(row => row.fate === "lost")) throw new Error("Lossy definition migration is unavailable");
+    const lost = planned.carried.filter(row => row.fate === "lost");
+    if (lost.some(row => !input.allowLosses || row.why !== "absent")) throw new Error("Lossy definition migration is unavailable");
+    if (stableStringify(planned.emptied) !== stableStringify(show.emptied)) throw new Error("Inconsistent emptied faders");
     if (stableStringify(planned.looks) !== stableStringify(show.looks.map(row => row.after)) ||
         stableStringify(planned.faders) !== stableStringify(show.faders.map(row => row.after))) throw new Error("Inconsistent show definition migration");
-    accept(dir + "/looks", show.looks, LookSchema, live?.looks);
-    accept(dir + "/faders", show.faders, ChannelFaderSchema, live?.faders, (disk, current) => ({ ...disk, level: current.level }));
+    if (live) {
+      const affected = new Set(lost.filter(row => row.kind === "fader").map(row => row.id));
+      for (const member of byCollection.get(dir + "/faders") ?? []) affected.add(path.basename(member.file, ".json"));
+      for (const id of affected) {
+        const fader = live.faders.get(id);
+        if (fader && live.faderHasUnstoredLevel(fader)) throw new Error(say(
+          `Fader « ${fader.name} » (${dir}/faders/${id}.json) : attendez la fin du lissage et de l’enregistrement du niveau.`,
+          `Fader “${fader.name}” (${dir}/faders/${id}.json): wait for its level to settle and be saved.`,
+        ));
+      }
+    }
+    const lostLooks = new Set(lost.filter(row => row.kind === "look").map(row => row.id));
+    if (live) for (const id of lostLooks) exactLooks.add(id);
+    accept(dir + "/looks", show.looks, LookSchema, live?.looks, undefined, lostLooks, lookImages);
+    acceptHistorical(dir + "/looks", lookImages, live?.looks);
+    accept(dir + "/faders", show.faders, ChannelFaderSchema, live?.faders, (disk, current) => ({ ...disk, level: current.level }),
+      new Set(lost.filter(row => row.kind === "fader").map(row => row.id)), faderImages);
+    acceptHistorical(dir + "/faders", faderImages, live?.faders);
+    const users = show.emptied.length ? usersOfRemovedFaders(path.join(dataRoot, dir), live) : () => [];
+    for (const fader of show.emptied) {
+      const file = dir + "/faders/" + fader.id + ".json";
+      const uses = users(fader.id);
+      if (uses.length) throw new Error(say(`Le fader ${file} est utilisé par ${uses.join(", ")}.`, `Fader ${file} is still used by ${uses.join(", ")}.`));
+      if (!input.allowLosses) throw new Error(say(
+        `Le fader ${file} exige une suppression confirmée et un niveau stable.`, `Removing fader ${file} requires confirmation and a settled level.`));
+      const before = readMigrationFile(dataRoot, file);
+      if (stableStringify(ChannelFaderSchema.parse(JSON.parse(before.toString("utf8")))) !== stableStringify(fader) ||
+          (live && stableStringify(live.faders.get(fader.id)) !== stableStringify(fader))) conflict(file);
+      const mode = lstatSync(path.join(dataRoot, file)).mode & 0o777;
+      const prior = input.restore?.get(file);
+      if (prior?.exact) {
+        if (prior.before !== null || !prior.after?.equals(before) || mode !== prior.mode) conflict(file);
+        restored.add(file);
+      }
+      addFile({ file, before, after: null, mode, exact: true, bindings: bindings(file, faderImages.fixtures(fader), prior?.exact ? prior : undefined) });
+      if (live) adopt.push(() => {
+        live.faders.adoptRemoval(fader.id);
+        live.glide.forget("fader:" + fader.id);
+      });
+    }
+    for (const prior of byCollection.get(dir + "/faders") ?? []) {
+      if (prior.after !== null) continue;
+      const { file } = prior;
+      if (readMigrationImage(dataRoot, file) !== null || !prior.before) conflict(file);
+      const before = ChannelFaderSchema.parse(JSON.parse(prior.before.toString("utf8")));
+      const pinned = bindings(file, faderImages.fixtures(before), prior);
+      const back = planFixtureReferences(input.inverse, { faders: [before], looks: [], canvases: [] });
+      if (file !== dir + "/faders/" + before.id + ".json" || live?.faders.get(before.id) || !back.emptied.length ||
+          back.carried.some(row => row.fate !== "lost" || row.why !== "absent")) conflict(file);
+      addFile({ file, before: null, after: prior.before, mode: prior.mode, exact: true, bindings: pinned });
+      restored.add(file);
+      if (live) adopt.push(() => {
+        live.glide.forget("fader:" + before.id);
+        live.faders.adoptPersisted(before);
+      });
+    }
   }
   const canvases = planFixtureReferences(remaps, { looks: [], faders: [], canvases: writes.canvases.map(item => item.before) });
-  if (canvases.carried.some(row => row.fate === "lost") || stableStringify(canvases.canvases) !== stableStringify(writes.canvases.map(row => row.after))) {
+  const lostHeads = canvases.carried.filter(row => row.fate === "lost");
+  if (lostHeads.some(row => !input.allowLosses || !remaps.get(row.fixture)?.canDropHead?.(row.from)) || stableStringify(canvases.canvases) !== stableStringify(writes.canvases.map(row => row.after))) {
     throw new Error("Lossy canvas migration is unavailable");
   }
   accept(venueRoot + "/fixtures", writes.fixtures, PatchedFixtureSchema, venue.fixtures);
-  accept(venueRoot + "/canvases", writes.canvases, CanvasSchema, venue.canvases);
+  for (const row of lostHeads) exactCanvases.add(row.id);
+  accept(venueRoot + "/canvases", writes.canvases, CanvasSchema, venue.canvases, undefined, exactCanvases, canvasImages);
+  acceptHistorical(venueRoot + "/canvases", canvasImages, venue.canvases);
+  for (const member of historical) {
+    const [scope, owner, collection, leaf] = member.file.split("/");
+    if (scope === "shows" && owner === activeShow && collection === "looks") exactLooks.add(leaf!.slice(0, -5));
+    if (scope === "venues" && collection === "canvases") exactCanvases.add(leaf!.slice(0, -5));
+  }
 
-  const adoptPlayback = runtime.prepareDefinitionPlayback(remaps, input.inverse);
-  const sourceRevision = input.restore && createHash("sha256").update(JSON.stringify(files.map(file =>
-    [file.file, createHash("sha256").update(file.before).digest("hex")]))).digest("hex");
+  for (const member of historical) if (!restored.has(member.file)) conflict(member.file);
+  const adoptPlayback = runtime.prepareDefinitionPlayback(remaps, input.inverse, exactLooks, exactCanvases);
+  const sourceRevision = (input.restore || files.some(member => member.exact)) ? createHash("sha256").update(JSON.stringify(files.map(file =>
+    [file.file, file.before === null ? null : createHash("sha256").update(file.before).digest("hex"), file.mode, file.bindings]))).digest("hex") : undefined;
   return {
-    receiptReview: input.restore && { members: input.restore.size, restored, remapped }, sourceRevision,
+    receiptReview: input.restore && { members: input.restore.size, restored: [...restored], remapped }, sourceRevision,
     publish(write = writeWhole) {
       runtime.assertExclusiveDefinitionPublication?.();
       input.assertSource();
@@ -164,7 +287,7 @@ export function prepareDefinitionMigration(input: Publication): PreparedPublicat
       for (const apply of adopt) apply();
       adoptPlayback();
       venue.store.notifyCommittedBatch();
-      if (changedShow && (changedShow.looks.length || changedShow.faders.length)) runtime.store.notifyCommittedBatch();
+      if (changedShow && files.some(member => member.file.startsWith("shows/" + activeShow + "/"))) runtime.store.notifyCommittedBatch();
       return stamp;
     },
   };

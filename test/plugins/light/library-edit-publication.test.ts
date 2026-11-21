@@ -267,12 +267,46 @@ describe("definition migration publication", () => {
     expect(t.runtime.isActive("child")).to.equal(false);
   });
 
-  const crashes = [
+  it("refuses to prepare an exact fader receipt without a fixture binding", () => {
+    const relative = (file: string) => path.relative(root, file).split(path.sep).join("/");
+    expect(() => prepareMigrationJournal(root, [
+      { file: relative(t.paths[0]), before: t.original[0], after: swap },
+      { file: relative(t.paths[2]), before: t.original[2], after: null, exact: true, mode: 0o600 },
+    ])).to.throw(/bindings.+faders\/raw\.json/);
+    expect(existsSync(path.join(root, ".definition-migration.pending.json"))).to.equal(false);
+  });
+
+  it("suspends V3 rollback before touching any file if a deleted fader has been recreated", () => {
+    t.runtime.faders.cancelPendingLive();
+    const qxf = t.paths[0];
+    const fader = t.paths[2];
+    const relative = (file: string) => path.relative(root, file).split(path.sep).join("/");
+    const mode = statSync(fader).mode & 0o777;
+    prepareMigrationJournal(root, [
+      { file: relative(qxf), before: t.original[0], after: swap },
+      { file: relative(fader), before: t.original[2], after: null, exact: true, mode, bindings: [{ fixture: "lamp", before: "a".repeat(64), after: "b".repeat(64) }] },
+    ]);
+    writeFileSync(qxf, swap);
+    rmSync(fader);
+    const replacement = Buffer.from('{"id":"raw","label":"recreated"}');
+    writeFileSync(fader, replacement);
+    expect(() => recoverDefinitionMigration(root)).to.throw(/faders\/raw\.json/);
+    expect(readFileSync(qxf)).to.deep.equal(swap);
+    expect(readFileSync(fader)).to.deep.equal(replacement);
+    rmSync(fader);
+    recoverDefinitionMigration(root);
+    expect(readFileSync(qxf)).to.deep.equal(t.original[0]);
+    expect(readFileSync(fader)).to.deep.equal(t.original[2]);
+  });
+
+  const crashes: { kind: "definition" | "fixture-tracks"; phase: string; transition?: "create" | "delete" }[] = [
     { kind: "definition", phase: "partial write" }, { kind: "definition", phase: "before commit" },
     { kind: "definition", phase: "missing pending" }, { kind: "definition", phase: "damaged pending" }, { kind: "definition", phase: "after commit" },
     { kind: "fixture-tracks", phase: "before commit" }, { kind: "fixture-tracks", phase: "after commit" },
-  ] as const;
-  for (const { kind, phase } of crashes) it(`recovers a ${kind} SIGKILL (${phase}) when the offline CLI reopens`, async () => {
+    { kind: "definition", transition: "create", phase: "before commit" }, { kind: "definition", transition: "create", phase: "after commit" },
+    { kind: "definition", transition: "delete", phase: "before commit" }, { kind: "definition", transition: "delete", phase: "after commit" },
+  ];
+  for (const { kind, phase, transition } of crashes) it(`recovers a ${kind} SIGKILL (${transition ? transition + ", " : ""}${phase}) when the offline CLI reopens`, async () => {
     const journalModule = new URL("../../../src/plugins/light/data/definition-migration-journal.ts", import.meta.url);
     const clientModule = new URL("../../../src/cli/client.ts", import.meta.url);
     const options = { dataRoot: root, configPath: path.join(root, "machine", "config.json"), offline: true };
@@ -287,9 +321,17 @@ describe("definition migration publication", () => {
       const phase = process.argv[2];
       const kind = process.argv[3];
       await connect({ ...options, token: async () => "" });
-      const files = process.argv.slice(4).map(file => {
+      const transition = process.argv[4];
+      const files = process.argv.slice(5).map(file => {
         const before = fs.readFileSync(file);
-        return { file: path.relative(options.dataRoot, file).split(path.sep).join("/"), before, after: Buffer.concat([before, Buffer.from(" ")]) };
+        const relative = path.relative(options.dataRoot, file).split(path.sep).join("/");
+        if (transition && relative.includes("/faders/")) {
+          if (transition === "create") fs.rmSync(file);
+          else fs.chmodSync(file, 0o660);
+          return { file: relative, before: transition === "create" ? null : before, after: transition === "delete" ? null : before,
+            mode: 0o660, exact: true, bindings: [{ fixture: "lamp", before: "a".repeat(64), after: "b".repeat(64) }] };
+        }
+        return { file: relative, before, after: Buffer.concat([before, Buffer.from(" ")]) };
       });
       const pause = () => { fs.writeSync(1, "ready"); fs.readSync(0, Buffer.alloc(1)); };
       const original = fs.rmSync;
@@ -317,8 +359,9 @@ describe("definition migration publication", () => {
         }, requireRecovery: () => {},
       });
     `;
-    const indices = kind === "definition" ? [0, 3] : [4];
-    const child = spawn(process.execPath, ["--import=tsx", "--input-type=module", "-e", program, JSON.stringify(options), phase, kind, ...indices.map(i => t.paths[i])], { stdio: ["pipe", "pipe", "pipe"] });
+    const indices = kind === "definition" ? [0, transition ? 2 : 3] : [4];
+    if (transition) t.runtime.faders.cancelPendingLive();
+    const child = spawn(process.execPath, ["--import=tsx", "--input-type=module", "-e", program, JSON.stringify(options), phase, kind, transition ?? "", ...indices.map(i => t.paths[i])], { stdio: ["pipe", "pipe", "pipe"] });
     const ended = once(child, "exit");
     const pending = path.join(root, ".definition-migration.pending.json");
     try {
@@ -342,11 +385,14 @@ describe("definition migration publication", () => {
     try {
       const historical = stamp ? readMigrationHistory(root, stamp, "venues/venue/fixture-definitions/" + path.basename(t.paths[0])) : undefined;
       for (const i of indices) {
-        const after = Buffer.concat([t.original[i], Buffer.from(" ")]);
-        expect(readFileSync(t.paths[i])).to.deep.equal(phase === "after commit" ? after : t.original[i]);
+        const before = transition === "create" && i === 2 ? null : t.original[i];
+        const after = transition && i === 2 ? transition === "create" ? t.original[i] : null : Buffer.concat([t.original[i], Buffer.from(" ")]);
+        const expected = phase === "after commit" ? after : before;
+        expect(existsSync(t.paths[i]) ? readFileSync(t.paths[i]) : null).to.deep.equal(expected);
+        if (transition && i === 2 && expected && process.platform !== "win32") expect(statSync(t.paths[i]).mode & 0o777).to.equal(0o660);
         if (kind === "definition" && phase === "after commit") {
           const member = historical?.files.get(path.relative(root, t.paths[i]).split(path.sep).join("/"));
-          expect(member?.before).to.deep.equal(t.original[i]);
+          expect(member?.before).to.deep.equal(before);
           expect(member?.after).to.deep.equal(after);
         } else expect(historical).to.equal(undefined);
       }

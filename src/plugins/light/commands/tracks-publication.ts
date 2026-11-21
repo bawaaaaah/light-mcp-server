@@ -36,7 +36,7 @@ export function publishTrackSwitches(dataRoot: string, runtime: ShowRuntime, fix
   const changes = fixtures.filter(f => (f.overrides?.tracks?.enabled === true) !== enabled);
   if (!changes.length) return;
   if (changes.length > MAX_MIGRATION_MEMBERS) throw new Error("Track correction exceeds recovery limit");
-  const files: MigrationFile[] = [];
+  const files: MigrationFile<Buffer>[] = [];
   const adopt: PatchedFixture[] = [];
   let total = 0;
   for (const fixture of changes) {

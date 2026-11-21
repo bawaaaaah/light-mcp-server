@@ -7,13 +7,14 @@ import "./DefinitionMigrationPreview.css";
 export interface MigrationOptions {
   modeMap?: Record<string, string>;
   force?: boolean;
+  confirmLosses?: boolean;
   confirmShared?: boolean;
 }
 
 export function sameMigrationOptions(a: MigrationOptions, b?: MigrationOptions): boolean {
   const first = new Map(Object.entries(a.modeMap ?? {}));
   const second = new Map(Object.entries(b?.modeMap ?? {}));
-  return !!a.force === !!b?.force && !!a.confirmShared === !!b?.confirmShared && first.size === second.size &&
+  return !!a.confirmLosses === !!b?.confirmLosses && !!a.force === !!b?.force && !!a.confirmShared === !!b?.confirmShared && first.size === second.size &&
     [...first].every(([from, to]) => second.get(from) === to);
 }
 
@@ -132,6 +133,12 @@ export function DefinitionMigrationPreview({ report, sharedShows, options, appli
           <summary>{t.irreversibleMoves}</summary>
           <MigrationReferences rows={report.irreversibleMoves} fixtures={fixtures} />
         </details>
+      )}
+      {canConfirm && report.requiresLossConfirmation && (
+        <label className="qxf-migration-confirm">
+          <input type="checkbox" checked={options.confirmLosses ?? false} disabled={disabled} onChange={(event) => onChange({ ...options, confirmLosses: event.currentTarget.checked })} />
+          <span>{t.acceptLosses}</span>
+        </label>
       )}
       {canConfirm && report.requiresForce && (
         <label className="qxf-migration-confirm">

@@ -750,6 +750,219 @@ describe("private definition editor commands", () => {
     expect((await plan({ ...options, force: true, confirmShared: true })).migration.unreadable[0]?.reason).to.include("common.json");
   });
 
+  it("explicitly deletes an empty fader, refuses a recreated one and restores its exact private bytes from a new session", async () => {
+    const importedSource = imported(rgb);
+    const created = await save(importedSource, await open(importedSource));
+    const source = privateFile(created.id);
+    plugin.venue.fixtures.put({ id: "par", name: "Par", manufacturer: "Test", model: "Par RGB", mode: "3 Channel", universe: 1, address: 1 });
+    const fader = plugin.runtime.faders.put({ id: "green", name: "Green", channels: [{ fixture: "par", offset: 1 }] });
+    const file = path.join(root, "shows/default/faders/green.json");
+    const original = Buffer.from('{"legacy":9007199254740993,"id":"green","name":"Green","channels":[{"fixture":"par","offset":1}]}\n');
+    writeFileSync(file, original);
+    const draft = await open(source);
+    draft.draft.modes[0]!.channels.splice(1, 1);
+    const args = { ...draft, source };
+    const unconfirmed = await run<Review>("library.edit", { ...args, dryRun: true });
+    expect(unconfirmed.blockers.join(" ")).to.match(/pertes|loss/i);
+    plugin.runtime.snapshots.put({ id: "cue", name: "Saved cue", faders: { green: 0.5 } });
+    const used = await run<Review>("library.edit", { ...args, dryRun: true, confirmLosses: true });
+    expect(used.blockers.join(" ")).to.include("Saved cue").and.include("faders/green.json");
+    plugin.runtime.snapshots.delete("cue");
+    plugin.runtime.faders.putLive({ ...fader, level: 0.3 });
+    const live = await run<Review>("library.edit", { ...args, dryRun: true, confirmLosses: true });
+    expect(live.blockers.join(" ")).to.include("faders/green.json");
+    expect(readFileSync(file)).to.deep.equal(original);
+    plugin.runtime.faders.cancelPendingLive();
+    plugin = newSession();
+    const confirmed = await run<Review>("library.edit", { ...args, dryRun: true, confirmLosses: true });
+    expect(confirmed.blockers).to.deep.equal([]);
+    expect((await failure(run("library.edit", { ...args, confirmLosses: true, token: unconfirmed.token }))).detail).to.deep.equal({ stale: true });
+    writeFileSync(file, Buffer.concat([original, Buffer.from(" ")]));
+    expect((await failure(run("library.edit", { ...args, confirmLosses: true, token: confirmed.token }))).detail).to.deep.equal({ stale: true });
+    writeFileSync(file, original);
+    const edited = await run<Review>("library.edit", { ...args, confirmLosses: true, token: confirmed.token });
+    expect(existsSync(file)).to.equal(false);
+    expect(plugin.runtime.faders.get("green")).to.equal(undefined);
+    plugin = newSession();
+    const undo = { id: created.id, previous: edited.previous, version: (await open(source)).version };
+    plugin.runtime.faders.put({ ...fader, name: "Different" });
+    const conflict = await run<Review>("library.edit.restore", { ...undo, dryRun: true });
+    expect(conflict.blockers.join(" ")).to.include("shows/default/faders/green.json");
+    expect((await failure(run("library.edit.restore", { ...undo, token: conflict.token }))).code).to.equal("failed");
+    expect(plugin.runtime.faders.get("green")?.name).to.equal("Different");
+    plugin.runtime.faders.delete("green");
+    const ready = await run<Review>("library.edit.restore", { ...undo, dryRun: true });
+    expect(ready.blockers).to.deep.equal([]);
+    expect(ready.receipt?.restored).to.include("shows/default/faders/green.json");
+    const restored = await run<Review>("library.edit.restore", { ...undo, token: ready.token });
+    expect(readFileSync(file)).to.deep.equal(original);
+    expect(plugin.runtime.faders.get("green")).to.deep.equal(fader);
+    const redo = { id: created.id, previous: restored.previous, confirmLosses: true };
+    const again = await run<Review>("library.edit.restore", { ...redo, dryRun: true });
+    expect(again.blockers).to.deep.equal([]);
+    await run("library.edit.restore", { ...redo, token: again.token });
+    expect(existsSync(file)).to.equal(false);
+  });
+
+  for (const kind of ["empty fader", "retained fader", "raw look", "canvas"] as const) {
+    it(`refuses exact ${kind} restoration onto another effective mode even when the offsets still project`, async () => {
+      const heads = (count: number) => Array.from({ length: count }, (_, i) => `<Head><Channel>${i}</Channel></Head>`).join("");
+      const other = '<Mode Name="Other"><Channel Number="0">Red</Channel><Channel Number="1">Blue</Channel>' + heads(2) + "</Mode>";
+      const importedSource = imported(Buffer.from(rgb.toString().replace("</Mode>", heads(3) + "</Mode>" + other)));
+      const created = await save(importedSource, await open(importedSource));
+      const source = privateFile(created.id);
+      const second = Buffer.from(rgb.toString().replace("Par RGB", "Side RGB").replace("</Mode>", "</Mode>" + other));
+      const related = imported(second);
+      const secondFile = kind === "raw look" ? (await save(related, await open(related))).file : undefined;
+      const alias = plugin.venue.aliases.put({ id: modelKey("Test", "Former"), from: { manufacturer: "Test", model: "Former" },
+        to: { manufacturer: "Test", model: secondFile ? "Side RGB" : "Par RGB" }, modes: { Standard: "3 Channel" } });
+      const par = plugin.venue.fixtures.put({ id: "par", name: "Front", manufacturer: "Test", model: "Par RGB", mode: "3 Channel", universe: 1, address: 1 });
+      const peer = plugin.venue.fixtures.put({ ...par, id: "peer", name: "Side", address: 8, model: "Former", mode: "Standard" });
+      const targets = [{ fixture: par.id, offset: 1 }, { fixture: peer.id, offset: 0 }];
+      let file: string;
+      if (kind === "raw look") {
+        plugin.runtime.looks.put({ id: "raw", name: "Raw", canvas: "grid", technique: { kind: "aucune" }, channels: { targets, steps: [[71, 12]] } });
+        file = "shows/default/looks/raw.json";
+      } else if (kind === "canvas") {
+        plugin.venue.canvases.put({ id: "grid", name: "Grid", cells: 1, render: [{ from: 0, to: 0,
+          targets: targets.map(row => ({ fixture: row.fixture, head: row.offset })) }] });
+        file = "venues/default/canvases/grid.json";
+      } else {
+        plugin.runtime.faders.put({ id: "green", name: "Green", channels: kind === "empty fader" ? targets.slice(0, 1) : targets });
+        file = "shows/default/faders/green.json";
+      }
+      const original = readFileSync(path.join(root, file));
+      const draft = await open(source);
+      for (const mode of draft.draft.modes) {
+        mode.channels.splice(1, 1);
+        mode.heads.splice(1, 1);
+      }
+      const args = { ...draft, source, confirmLosses: true };
+      const ready = await run<Review>("library.edit", { ...args, dryRun: true });
+      expect(ready.blockers).to.deep.equal([]);
+      if (secondFile) {
+        plugin.venue.fixtures.put({ ...peer, address: 20 });
+        expect((await failure(run("library.edit", { ...args, token: ready.token }))).detail).to.deep.equal({ stale: true });
+        plugin.venue.fixtures.put(peer);
+      }
+      const saved = await run<Review>("library.edit", { ...args, token: ready.token });
+      const undo = { id: created.id, previous: saved.previous };
+      const clean = await run<Review>("library.edit.restore", { ...undo, dryRun: true });
+      expect(clean.blockers).to.deep.equal([]);
+      const direct = kind === "empty fader" || kind === "canvas";
+      if (direct) plugin.venue.fixtures.put({ ...par, mode: "Other" });
+      else plugin.venue.aliases.put({ ...alias, modes: { Standard: "Other" } }); // no fixture file changes
+      plugin = newSession();
+      const blocked = await run<Review>("library.edit.restore", { ...undo, dryRun: true });
+      expect(blocked.blockers.join(" ")).to.include(file).and.include(direct ? par.name : peer.name);
+      const post = readFileSync(path.join(own, created.file));
+      expect((await failure(run("library.edit.restore", { ...undo, token: clean.token }))).code).to.equal("failed");
+      expect(readFileSync(path.join(own, created.file))).to.deep.equal(post);
+      if (kind === "empty fader") expect(existsSync(path.join(root, file))).to.equal(false);
+      if (direct) plugin.venue.fixtures.put(par);
+      else plugin.venue.aliases.put(alias);
+      if (secondFile) {
+        // A surviving target on a different model still uses the same address, offset and mode name.
+        const otherPath = path.join(own, secondFile);
+        writeFileSync(otherPath, second.toString().replace('Preset="IntensityRed"', 'Preset="IntensityWhite"'));
+        plugin = newSession();
+        const changed = await run<Review>("library.edit.restore", { ...undo, dryRun: true });
+        expect(changed.blockers.join(" ")).to.include(file).and.include(peer.name);
+        writeFileSync(otherPath, second);
+        plugin = newSession();
+      }
+      const restored = await run<Review>("library.edit.restore", { ...undo, dryRun: true });
+      expect(restored.blockers).to.deep.equal([]);
+      await run("library.edit.restore", { ...undo, token: restored.token });
+      expect(readFileSync(path.join(root, file))).to.deep.equal(original);
+    });
+  }
+
+  it("reverses a confirmed loss and its fixture mode rename together from a new session", async () => {
+    const initial = imported(rgb);
+    const created = await save(initial, await open(initial));
+    const source = privateFile(created.id);
+    const par = plugin.venue.fixtures.put({ id: "par", name: "Front", manufacturer: "Test", model: "Par RGB", mode: "3 Channel", universe: 1, address: 1 });
+    const fader = plugin.runtime.faders.put({ id: "green", name: "Green", channels: [{ fixture: par.id, offset: 1 }] });
+    const peer = path.join(root, "shows", "second");
+    const manifest = path.join(peer, "show.json");
+    const sharedFader = path.join(peer, "faders", fader.id + ".json");
+    mkdirSync(path.dirname(sharedFader), { recursive: true });
+    writeFileSync(manifest, JSON.stringify({ venue: "default" }));
+    writeFileSync(sharedFader, JSON.stringify(fader));
+    const draft = await open(source);
+    const mode = draft.draft.modes[0]!;
+    mode.name = "Short";
+    mode.channels.splice(1, 1);
+    const args = { ...draft, source, confirmLosses: true, confirmShared: true, modeMap: { "3 Channel": "Short" } };
+    const plan = await run<Review>("library.edit", { ...args, dryRun: true });
+    expect(plan.blockers).to.deep.equal([]);
+    const saved = await run<Review>("library.edit", { ...args, token: plan.token });
+    expect(plugin.venue.fixtures.get(par.id)?.mode).to.equal("Short");
+    plugin = newSession();
+    const undo = { id: created.id, previous: saved.previous, confirmShared: true, modeMap: { Short: "3 Channel" } };
+    writeFileSync(manifest, JSON.stringify({ venue: "another" }));
+    const detached = await run<Review>("library.edit.restore", { ...undo, dryRun: true });
+    expect(detached.blockers.join(" ")).to.include("shows/second/faders/green.json");
+    expect(existsSync(sharedFader)).to.equal(false);
+    writeFileSync(manifest, JSON.stringify({ venue: "default" }));
+    const ready = await run<Review>("library.edit.restore", { ...undo, dryRun: true });
+    expect(ready.blockers).to.deep.equal([]);
+    await run("library.edit.restore", { ...undo, token: ready.token });
+    expect(plugin.venue.fixtures.get(par.id)).to.deep.equal(par);
+    expect(plugin.runtime.faders.get(fader.id)).to.deep.equal(fader);
+    expect(readFileSync(sharedFader, "utf8")).to.equal(JSON.stringify(fader));
+  });
+
+  it("keeps metadata and raw step columns with surviving targets and restores all lost members byte for byte", async () => {
+    const heads = [0, 1, 2].map(n => `<Head><Channel>${n}</Channel></Head>`).join("");
+    const importedSource = imported(Buffer.from(rgb.toString().replace("</Mode>", heads + "</Mode>")));
+    const created = await save(importedSource, await open(importedSource));
+    const source = privateFile(created.id);
+    plugin.venue.fixtures.put({ id: "par", name: "Par", manufacturer: "Test", model: "Par RGB", mode: "3 Channel", universe: 1, address: 1 });
+    const targets = [1, 2, 0].map(offset => ({ fixture: "par", offset }));
+    plugin.runtime.looks.put({ id: "raw", name: "Raw", canvas: "grid", technique: { kind: "aucune" },
+      channels: { targets, steps: [[11, 12, 13], [21, 22, 23]] } });
+    plugin.runtime.faders.put({ id: "mix", name: "Mix", channels: targets });
+    plugin.venue.canvases.put({ id: "grid", name: "Grid", cells: 2, render: [
+      { from: 0, to: 0, targets: [{ fixture: "par", head: 1 }] },
+      { from: 1, to: 1, targets: [{ fixture: "par", head: 1 }, { fixture: "par", head: 2 }] },
+    ] });
+    const files = ["shows/default/looks/raw.json", "shows/default/faders/mix.json", "venues/default/canvases/grid.json"];
+    const original = files.map(name => {
+      const file = path.join(root, name);
+      const bytes = Buffer.from(readFileSync(file, "utf8").replace(/"(offset|head)": 2/g, '"$1": 2, "vendor": 9007199254740993'));
+      writeFileSync(file, bytes);
+      return bytes;
+    });
+    const draft = await open(source);
+    draft.draft.modes[0]!.channels.splice(1, 1);
+    draft.draft.modes[0]!.heads.splice(1, 1);
+    const args = { ...draft, source, confirmLosses: true };
+    const ready = await run<Review>("library.edit", { ...args, dryRun: true });
+    expect(ready.blockers).to.deep.equal([]);
+    const saved = await run<Review>("library.edit", { ...args, token: ready.token });
+    expect(plugin.runtime.looks.get("raw")?.channels).to.deep.equal({ targets: [1, 0].map(offset => ({ fixture: "par", offset })), steps: [[12, 13], [22, 23]] });
+    expect(plugin.runtime.faders.get("mix")?.channels).to.deep.equal([1, 0].map(offset => ({ fixture: "par", offset })));
+    expect(plugin.venue.canvases.get("grid")?.render).to.deep.equal([{ from: 1, to: 1, targets: [{ fixture: "par", head: 1 }] }]);
+    const after = files.map(name => readFileSync(path.join(root, name)));
+    for (const bytes of after) expect(bytes.toString()).to.include("9007199254740993");
+    plugin = newSession();
+    const undo = { id: created.id, previous: saved.previous };
+    const clean = await run<Review>("library.edit.restore", { ...undo, dryRun: true });
+    expect(clean.receipt?.restored).to.have.members(files);
+    plugin.runtime.looks.put({ ...plugin.runtime.looks.get("raw"), notes: "Changed" });
+    const conflict = await run<Review>("library.edit.restore", { ...undo, dryRun: true });
+    expect(conflict.blockers.join(" ")).to.include(files[0]);
+    expect((await failure(run("library.edit.restore", { ...undo, token: clean.token }))).code).to.equal("failed");
+    expect(plugin.runtime.looks.get("raw")?.notes).to.equal("Changed");
+    writeFileSync(path.join(root, files[0]!), after[0]!);
+    plugin = newSession();
+    const fresh = await run<Review>("library.edit.restore", { ...undo, dryRun: true });
+    await run("library.edit.restore", { ...undo, token: fresh.token });
+    files.forEach((file, i) => expect(readFileSync(path.join(root, file))).to.deep.equal(original[i]));
+  });
+
   it("applies a confirmed reversible edit and its history restore to the active and shared shows", async () => {
     const source = imported(rgb);
     const created = await save(source, await open(source));

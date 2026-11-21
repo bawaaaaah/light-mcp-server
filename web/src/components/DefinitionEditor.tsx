@@ -187,7 +187,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
     if (!plan) return;
     // Confirmations belong to the report the operator saw. An intervening patch or show edit
     // may alter the scope even during the dry run that carries a confirmation.
-    const changedScope = (options.force || options.confirmShared) && review && review.plan.reviewVersion !== plan.reviewVersion;
+    const changedScope = (options.force || options.confirmLosses || options.confirmShared) && review && review.plan.reviewVersion !== plan.reviewVersion;
     if (changedScope) {
       options = { modeMap: options.modeMap };
       plan = await requestPlan(options);

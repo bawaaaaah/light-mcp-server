@@ -181,6 +181,14 @@ export class Collection<T extends { id: string }> {
     this.items.set(item.id, item);
   }
 
+  /** A committed batch removed the file; observers see one notification after publication. */
+  adoptRemoval(id: string): void {
+    this.store.assertAvailable();
+    clearTimeout(this.pendingLive.get(id));
+    this.pendingLive.delete(id);
+    this.items.delete(id);
+  }
+
   /** Writes the pending live values now (shutdown, archive, tests). */
   flushLive(id?: string): void {
     if (this.store.quarantined) return;
