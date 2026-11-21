@@ -76,6 +76,17 @@ describe("named positions: schema and staleness (T32)", () => {
     expect(basisOf(with_({ orientation: undefined }))).to.equal(base);
   });
 
+  it("keeps current and legacy presets fresh when only placement uncertainty changes", () => {
+    const placed = head.patch.position!;
+    const revised = with_({ position: { ...placed, uncertainty: { xy: 0.8, z: 0.4, angleDeg: 15 } } });
+    for (const fingerprint of [basisOf, legacyBasisOf]) {
+      const preset = { values: { a: { pan: 0.3, tilt: 0.4 } }, basis: { a: fingerprint(head) } };
+      const now = (fixture: BasisSource) => () => ({ basis: basisOf(fixture), legacy: legacyBasisOf(fixture), beyondStops: () => false });
+      expect(positionStale(preset, now(revised))).to.deep.equal([]);
+      expect(positionStale(preset, now(with_({ position: { ...placed, z: placed.z + 1 } })))).to.deep.equal(["a"]);
+    }
+  });
+
   it("the basis reads the mount as the aiming does (hung or not), the heading modulo 360, never the DMX mode (P2)", () => {
     const base = basisOf(head);
     // a truss and a hook both hang the head; a pitch towards the floor says hung as well

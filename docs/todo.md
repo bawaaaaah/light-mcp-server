@@ -24,7 +24,7 @@ Le travail continue avec un autre modèle. Branche de travail : `fix/t2-look-res
 - **Corrigé (2026-11-21)** : la barre d’outils du plan de scène revient à la ligne sur tablette. Les deux parcours isolés « tour tablet · admin » et « · regisseur » tiennent dans les 820 px.
 - **Corrigé (2026-11-21)** : le message d’erreur du menu des widgets affiche le curseur standard.
 
-**Ensuite** : T30, puis la livraison 2 de T20b (avec T39). Les essais sur projecteurs restent à faire pour T8, T23, T24, T25, T26, T27, T28, T29, T32, T41 et T42. La page Bibliothèque (T20b) reste à essayer en régie.
+**Ensuite** : la livraison 2 de T20b (avec T39), puis les images de gobo et de roue (T19). Les essais sur projecteurs restent à faire pour T8, T23, T24, T25, T26, T27, T28, T29, T30, T32, T41 et T42. La page Bibliothèque (T20b) reste à essayer en régie.
 
 **Méthode suivie jusqu'ici** (voir aussi `plan-agent.md`) :
 - par tâche : implémentation sur une branche et un worktree à part ; revue de code et d'interface, puis test en opérateur ; corrections ; nouvelle revue jusqu'à ce qu'il ne reste rien de réel (l'utilisateur a demandé « zéro remarque », mineurs compris, mais rien de spéculatif) ; chaque correctif tenu par un test qui échoue sans lui (mutation) ;
@@ -479,6 +479,8 @@ Note : la **priorité entre couches de mouvement** (T25) et le **sous-look parta
 - **Idée** : combiner l'existant et T23 : la lyre est posée **à la main sur le plan** (position approximative, à l'œil), puis on **vise des repères visibles** (zones dessinées en T27, scène, rampes) au pad XY ; le logiciel déduit yaw, montage et décalage de tilt (calibration guidée actuelle, sans aucune distance), puis **affine les positions relatives par triangulation** (T23). L'échelle absolue se fixe avec **une seule estimation** (hauteur d'accroche, ou largeur de scène) ou reste en unités relatives, avec l'incertitude affichée.
 - **À signaler** : « position approximative » (± en mètres), conséquences sur la précision de la visée par zone.
 - **Dépend de** : T23, T27. **Rang** : dur ; **phase 4**, après T23.
+
+- **Disponible côté logiciel (2026-11-21)** : positions à l’œil, largeur de scène, marges ajustables par lyre, précadrage avec écart estimé, aperçu et annulation du redimensionnement. Essai sur projecteurs à faire.
 
 ### T31 — Contrôler une lyre depuis sa sélection (demandé le 2026-11-09)
 - **Besoin** : quand on **sélectionne une lyre** sur le plan, pouvoir la **contrôler en complet** — la déplacer (pan/tilt) et gérer sa lumière — depuis la sélection, comme une console qui ouvre la fiche de l'appareil choisi.

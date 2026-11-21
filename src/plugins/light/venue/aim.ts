@@ -7,14 +7,16 @@
  * `yaw` = heading of the fixture's front (where pan 0 + positive tilt points), in degrees from the
  * audience (−Y): 90 = cour (+X), −90 = jardin (orientation.ts). Calibration offsets correct the rest.
  */
+import type { PositionUncertainty } from "./placement-uncertainty.js";
 import type { Position } from "../engine/move.js";
 import { say } from "../../../core/lang.js";
 import { pointing, type HeadFrame } from "./beam-direction.js";
 
+export { expectedMiss } from "./placement-uncertainty.js";
 export { directionOf, pointing } from "./beam-direction.js";
 
 export interface AimSetup extends HeadFrame {
-  position: { x: number; y: number; z: number };
+  position: { x: number; y: number; z: number; uncertainty?: PositionUncertainty };
   /** Useful stops (T8), in logical degrees: absent = the whole travel (`AimLimits`). */
   limits?: AimLimits;
 }

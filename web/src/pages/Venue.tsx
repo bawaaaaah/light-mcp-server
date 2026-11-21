@@ -6,7 +6,7 @@ import { useDomainEvents } from "../hooks/useTopic";
 import { useMotionLock } from "../hooks/useMotionLock";
 import { stricter } from "../motionLock";
 import { jumpTo, labelOf, slug, uniqueId } from "../util";
-import { AIM_COLOR, StagePlan, type DrawnZone, type PlanZone } from "../components/StagePlan";
+import { AIM_COLOR, StagePlan, type DrawnZone, type PlanFixture, type PlanZone } from "../components/StagePlan";
 import { Calibration } from "../components/Calibration";
 import { SharedSights } from "../components/SharedSights";
 import { RulesPanel } from "../components/RulesPanel";
@@ -21,6 +21,8 @@ import { useTargets } from "../hooks/useTargets";
 import { RecentlyDeleted } from "../components/Versions";
 import { rectPolygon } from "../zone-shape";
 import { useContextMenu } from "../components/menu";
+import { APPROXIMATE_POSITION_METRES } from "../../../src/plugins/light/venue/placement-uncertainty";
+import { metresText } from "../target-status";
 
 interface Def {
   manufacturer: string;
@@ -41,7 +43,7 @@ interface Fixture {
   role?: string;
   target?: string;
   mount?: string;
-  position?: { x: number; y: number; z: number };
+  position?: PlanFixture["position"];
   /** Pan or tilt channels in its definition: the invert switches live on these only. */
   movable?: boolean;
   /** A moving head's orientation (venue.fixture.list); the inversions show as badges in the patch. */
@@ -299,6 +301,11 @@ export function VenuePage(): ReactElement {
                         </span>
                       );
                     })()}
+                    {f.position?.uncertainty && Math.max(f.position.uncertainty.xy, f.position.uncertainty.z) > APPROXIMATE_POSITION_METRES && (
+                      <span className="badge approximate" data-testid="patch-approximate">
+                        {t.sharedSights.quickApprox.replace("{value}", metresText(Math.hypot(f.position.uncertainty.xy, f.position.uncertainty.z), t.decimalMark))}
+                      </span>
+                    )}
                     {f.overrides?.tracks?.enabled && (
                       <span className="badge tracks" role="img" title={t.tracksBadge} aria-label={t.tracksBadge}>
                         ∿

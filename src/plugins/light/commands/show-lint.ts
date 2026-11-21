@@ -231,6 +231,7 @@ export function registerShowLint(reg: CommandRegistry, { runtime, songs, mapping
       const notes = runtime.venue.patchNotes();
       for (const g of notes.gaps) note(say(`univers ${g.universe}`, `universe ${g.universe}`), g.message);
       for (const s of notes.sameNames) note(say(`projecteur ${s.ids.join(", ")}`, `fixture ${s.ids.join(", ")}`), s.message);
+      for (const p of notes.approximate ?? []) warn(say(`projecteur ${p.id}`, `fixture ${p.id}`), p.message);
       for (const p of notes.noPosition) note(say(`projecteur ${p.id}`, `fixture ${p.id}`), p.message);
       // a channel with nothing but Reset and Lamp off ranges: the built-in protection has nowhere to hold it
       for (const f of runtime.venue.installed()) {

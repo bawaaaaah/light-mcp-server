@@ -287,3 +287,10 @@ export function isUprightRect(poly: readonly Pt[]): boolean {
   return poly.length === 4 && new Set(poly.map((p) => p[0])).size === 2 && new Set(poly.map((p) => p[1])).size === 2 && isSimplePolygon(poly);
 }
 
+
+/** Whether an editable ellipse still represents the stored centimetre-rounded polygon. */
+export function matchesEllipse(polygon: readonly Pt[], e: { cx: number; cy: number; rx: number; ry: number; rotation?: number }): boolean {
+  return polygon.length === ELLIPSE_POINTS && ellipsePolygon(e.cx, e.cy, e.rx, e.ry, e.rotation).every(
+    (p, i) => Math.hypot(p[0] - polygon[i][0], p[1] - polygon[i][1]) <= 0.011,
+  );
+}

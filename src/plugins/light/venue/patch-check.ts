@@ -7,6 +7,16 @@
  * Pure: the venue passes each fixture with its channel count (1 when its definition is missing).
  */
 import { say } from "../../../core/lang.js";
+import { APPROXIMATE_POSITION_METRES, DRAWN_MARK_SIGMA, expectedMissAtDistance, type PositionUncertainty } from "./placement-uncertainty.js";
+
+export function approximatePlacement(id: string, name: string, uncertainty?: PositionUncertainty): { id: string; uncertainty: PositionUncertainty; message: string }[] {
+  if (!uncertainty || Math.max(uncertainty.xy, uncertainty.z) <= APPROXIMATE_POSITION_METRES) return [];
+  const sigma = Math.hypot(uncertainty.xy, uncertainty.z).toFixed(1);
+  const miss = expectedMissAtDistance(5, uncertainty, DRAWN_MARK_SIGMA).toFixed(1);
+  return [{ id, uncertainty, message: say(`« ${name} » a une position approximative (± ${sigma.replace(".", ",")} m). À 5 m, l’écart de visée de zone est estimé à ${miss.replace(".", ",")} m.`,
+    `“${name}” has an approximate position (± ${sigma} m). At 5 m, a zone aim has an estimated miss of ${miss} m.`) }];
+}
+
 export interface PatchedRange {
   id: string;
   name: string;

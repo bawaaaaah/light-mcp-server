@@ -126,13 +126,13 @@ export function surveyControls(s: Survey): Controls | undefined {
   }
   s.points.forEach((p, i) => lock(count + i, p.knownPosition ?? { z: p.floorZ }));
   const reference = s.fixtures[ref].position;
-  if (!first && reference) lock(ref, { x: reference.x, y: reference.y });
+  if (!first && !s.softFrame && reference) lock(ref, { x: reference.x, y: reference.y });
   const scale = s.scale;
   if (scale.kind === "height") {
     const i = s.fixtures.findIndex(h => h.id === scale.fixture);
     if (i < 0) return undefined;
     lock(i, { z: scale.metres });
-  } else if (!first && floor === undefined && reference) lock(ref, { z: reference.z });
+  } else if (!first && !s.softFrame && floor === undefined && reference) lock(ref, { z: reference.z });
   const distinct = new Map<string, Tape>();
   for (const t of tapes) {
     const a = nodes[t.a]; const b = nodes[t.b];
@@ -160,7 +160,7 @@ export function surveyControls(s: Survey): Controls | undefined {
   // hard XYZ ties can already express this case, but a radial observation there has no horizontal derivative.
   const independent = [...distinct.values()];
   const rootDof = nodes.map((n, i) => n.root === i ? axes.filter(axis => fixed[i][axis] === undefined).length : 0);
-  const angular = s.fixtures.map((h, i) => ({ yaw: i !== ref || withXY, tilt: h.solveTilt }));
+  const angular = s.fixtures.map((h, i) => ({ yaw: i !== ref || withXY || !!s.softFrame, tilt: h.solveTilt }));
   const parameters = rootDof.reduce((a, b) => a + b, 0) + angular.reduce((n, h) => n + Number(h.yaw) + Number(h.tilt), 0);
   const priorRoots = new Set(nodes.filter((_, i) => i < count ? s.fixtures[i].positionPrior : s.points[i - count].positionPrior).map(n => n.root));
   const priors = [...priorRoots].reduce((n, i) => n + rootDof[i], 0) + angular.reduce((n, h, i) => n + Number(!!s.fixtures[i].yawPrior && h.yaw) + Number(!!s.fixtures[i].tiltPrior && h.tilt), 0);

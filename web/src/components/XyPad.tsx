@@ -12,6 +12,7 @@ import { useThrottledSend } from "../hooks/useThrottledSend";
 import { holdText } from "../hold-text";
 import { arrowStep, logicalToPad, offsetDeg, onPad, padCenter, padToLogical, type PadSpan } from "../correctionPad";
 import { leftOut } from "../leftOut";
+import { aimMisses, estimatedMiss, type AimReply } from "../aim-feedback";
 import { placeLabels, textWidth } from "../plan-tools";
 import { useZoneProjection } from "../hooks/useZoneProjection";
 import { fromView, toView, WHOLE_PAD, zoneStateTexts, zoneUnder, zonesView, type PadView, type ProjectedZone } from "../pad-zones";
@@ -66,7 +67,6 @@ const TAP_SLOP_PX = 8;
 
 /** An aiming zone as a chip: its name and its colour (absent: the aiming zones' colour). */
 export type ZoneChip = { id: string; name: string; color?: string | undefined };
-type AimReply = { results?: { fixture: string; error?: string; unplaced?: true }[]; refused?: string[] };
 
 type Axis = "pan" | "tilt";
 type PositionWrite = { target: MotionTarget; point: Position };
@@ -516,7 +516,7 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
     try {
       const reply = await cmd<AimReply>("position.aim", { ...aimTarget, zone: zone.id });
       const unreachable = (reply?.results ?? []).flatMap((r) => (r.error ? [{ fixture: r.fixture, error: r.error, ...(r.unplaced ? { unplaced: true as const } : {}) }] : []));
-      const said = leftOut(t, zone.name, { refused: reply?.refused ?? [], unreachable }, nameOfHead);
+      const said = leftOut(t, zone.name, { refused: reply.refused ?? [], unreachable }, nameOfHead).concat(aimMisses(t, reply.results, nameOfHead));
       if (said.length) showLockToast(said.join(" · "));
       // a head that went there: the pad follows it (and the Show page keeps it adjusted); none moved, nothing to follow
       if ((reply?.results ?? []).some((r) => !r.error)) {
@@ -914,6 +914,8 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
           <div className="xy-zone-chips xy-zone-legend" role="group" aria-label={t.zoneAim.padLegend} data-testid="xy-zone-legend">
             {projected.map((z) => {
               const states = zoneStates(z);
+              const miss = z.missBy === undefined ? undefined : estimatedMiss(t, z.missBy);
+              const title = z.aim ? t.zoneAim.padChipHelp : t.zoneAim.padChipFails;
               return (
                 <button
                   key={z.id}
@@ -922,13 +924,14 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
                   data-zone={z.id}
                   data-reach={z.reach}
                   disabled={disabled || !scopedHeads.length}
-                  title={z.aim ? t.zoneAim.padChipHelp.replace("{name}", () => z.name) : t.zoneAim.padChipFails.replace("{name}", () => z.name)}
+                  title={[title.replace("{name}", () => z.name), miss].filter(Boolean).join(" · ")}
                   style={{ "--zone-color": z.color ?? "var(--aim-color)" } as React.CSSProperties}
                   onClick={() => void aimAtZone(z)}
                 >
                   <i className={`zone-chip-mark${z.reach === "full" ? "" : " dashed"}`} aria-hidden="true" />
                   {z.name}
                   {states.length > 0 && <small className="zone-chip-state">{states.join(", ")}</small>}
+                  {miss && <small className="zone-chip-state zone-chip-miss">{miss}</small>}
                 </button>
               );
             })}

@@ -295,7 +295,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
    * proposal that changed a canvas and the steps of its looks together is refused though it would line up
    * again; `force` takes it back.
    */
-  const takeBack = async (done: Applied[], ctx: Parameters<Parameters<typeof reg.register>[0]["run"]>[1], pass: Passes, appliedLookGraph?: AppliedLookGraph) => {
+  const takeBack = async (done: Applied[], ctx: Parameters<Parameters<typeof reg.register>[0]["run"]>[1], pass: Passes, appliedLookGraph?: AppliedLookGraph, finish?: () => Promise<void>) => {
     const checkSameShow = () => {
       if (appliedLookGraph && show.store.root !== appliedLookGraph.showDir) {
         throw new CommandError("invalid", say("ouvrir le show où la proposition a été appliquée", "open the show where the proposal was applied"));
@@ -326,6 +326,8 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
           await reg.invoke(p.restore ?? a.command, { ...Object.fromEntries((p.keep ?? []).map((k) => [k, a.args[k]])), [p.key]: keepLive(a.collection, a.before, coll.get(a.id)) }, missing ? lookRestoreContext(ctx, missing) : ctx);
         }
       }
+      checkSameShow();
+      await finish?.();
     } catch (err) {
       checkSameShow();
       for (const { a, was } of touched.reverse()) {
@@ -501,8 +503,8 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
           throw new CommandError("invalid", say(`changé depuis : ${said}. Le défaire remettrait leur état d'avant et perdrait ces modifications : overwrite: true`, `changed since: ${said}. Taking it back would put their earlier state back and lose these edits: overwrite: true`), { changed: list, overwrite: true });
         }
       }
-      await takeBack(p.applied!, ctx, { force, shared }, p.appliedLookGraph);
-      const warnings = (await p.hooks?.revert()) ?? [];
+      let warnings: string[] = [];
+      await takeBack(p.applied!, ctx, { force, shared }, p.appliedLookGraph, async () => { warnings = (await p.hooks?.revert()) ?? []; });
       p.status = "reverted";
       return { id, reverted: p.applied!.length, ...(warnings.length ? { warnings } : {}) };
     },

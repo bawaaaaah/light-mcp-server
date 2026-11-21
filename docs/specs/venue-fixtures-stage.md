@@ -181,6 +181,15 @@ But : générer des **effets spatiaux** et permettre à **l'IA de comprendre la 
 - La position d’une lyre peut être renseignée depuis une autre lyre ou un point fixe connu. Un décalage X/Y/Z donne la direction et la distance. Une distance seule laisse la direction à déterminer par les visées.
 - L’aperçu indique l’échelle et les visées manquantes. La restitution de la position dans le patch conserve les réglages d’orientation qui ne sont pas mesurés, dont le décalage de pan utilisé pendant le calcul.
 
+### Installation rapide sans mètre (T30)
+
+- Le mode rapide de l’assistant peut partir des positions et des caps estimés sur le plan. L’opérateur peut ajuster la marge de chaque lyre.
+- L’échelle est proposée d’abord par une largeur de scène saisie en mètres. Si elle vient du dessin, l’assistant tient compte de sa précision. La hauteur d’accroche et les autres échelles de T23 restent disponibles. Si la largeur saisie diffère du dessin, l’aperçu propose de redimensionner le plan et ses zones dans la même application, après confirmation. Il est aussi possible de conserver le plan et de reprendre la largeur dessinée.
+- Le démarrage rapide enregistre les placements et la session ensemble après contrôle de la révision. Un lieu partagé demande confirmation avant d’écrire les placements. Lors du redimensionnement, la transformation horizontale autour du centre de scène couvre les zones, les lyres et les coordonnées des shows liés. L’aperçu indique les objets concernés et les situations qui empêchent un redimensionnement cohérent, par exemple une commande programmée avec des coordonnées absolues ou une cible hors des bornes de la scène redimensionnée.
+- Le patch conserve l’incertitude d’une position calculée jusqu’au prochain placement manuel de la lyre. Tourner ou renommer la lyre laisse cette incertitude en place.
+- Dans `position.uncertainty`, `xy` est la marge en plan et `z` celle en hauteur, en mètres. Le champ facultatif `angleDeg` porte la marge angulaire en degrés, de 0 à 180°. Il vaut la marge de cap au placement à l’œil, puis la combinaison quadratique des écarts-types du cap et du décalage de tilt calculés. À la visée, `missBy` combine en quadrature la position, la marge de la cible et la marge angulaire à la distance de visée. La répétabilité du pointage (0,5°) s’ajoute en quadrature à `angleDeg`, qui vaut zéro lorsqu’un ancien patch omet ce champ.
+- La visée affiche l’écart estimé en mètres et reste disponible. Cette estimation et les protections de sortie ont chacune leur rôle.
+
 ## Canevas et rendu (concept central, v1)
 - Un **canevas** est la surface abstraite sur laquelle on écrit les techniques et les effets. Il a N cellules et une topologie (voisinage, symétrie). Types :
   - `line` ;

@@ -29,11 +29,14 @@ import { useDomainEvents } from "../hooks/useTopic";
 import { useContextMenu } from "./menu";
 import { aimSpot, cachedZoneCentre, ellipseFromDrag, ellipsePolygon, movedZone, rectFromDrag, reshapedZone, validZone, zoneAt, type Pt, type ZoneHandle, type ZoneOutline } from "../zone-shape";
 import { arrange, dragOffset, inFrame, placeLabels, textWidth, type Arrange, type P } from "../plan-tools";
-import { pointerToDrawing, stageFrame, stageLayout } from "../stage-frame";
+import { fittedBox, pointerToDrawing, stageFrame, stageLayout } from "../stage-frame";
 import { metresText } from "../target-status";
+import { aimMisses, type AimReply } from "../aim-feedback";
 import { textOn } from "../color";
 import { useStored } from "../hooks/useStored";
 import { FixturePanel } from "./FixturePanel";
+import { mountHeight } from "../../../src/plugins/light/venue/arrange";
+import type { PositionUncertainty } from "../../../src/plugins/light/venue/placement-uncertainty";
 
 /** The 3D view, loaded when first opened: three.js stays out of the rest of the interface. */
 const Stage3D = lazy(() => import("./Stage3D"));
@@ -41,9 +44,10 @@ const Stage3D = lazy(() => import("./Stage3D"));
 export interface PlanFixture {
   id: string;
   name: string;
+  hideName?: boolean;
   role?: string;
   mount?: string;
-  position?: { x: number; y: number; z: number };
+  position?: Vec & { uncertainty?: PositionUncertainty };
   /** Pan or tilt channels in its definition (venue.fixture.list): the invert switches live on these only. */
   movable?: boolean;
   /** yaw: 0 audience, 90 cour, 180 upstage, −90 jardin; pitch: −90 floor … 90 ceiling (venue/orientation.ts).
@@ -89,6 +93,7 @@ export interface PlanGhost {
   description: string;
   position: Vec;
   yaw?: number;
+  uncertainty?: PositionUncertainty;
 }
 export interface PlanZone {
   id: string;
@@ -118,9 +123,6 @@ export const AIM_COLOR = "var(--aim-color)";
 
 const ZONE_FILL: Record<string, string> = { stage: "#2a2f3b", riser: "#343b4a", floor: "#22262f", audience: "#1b2a22", wall: "#3a2f2a", pillar: "#3a2f2a", backdrop: "#30283a" };
 
-/** Default height of a fixture placed for the first time, from its mount (metres). */
-const defaultHeight = (mount?: string) => (mount === "hung" || mount === "truss" || mount === "ceiling" ? 5 : mount === "stand" ? 1.8 : mount === "wall" || mount === "pillar" ? 3 : 0.3);
-
 export function StagePlan({
   fixtures,
   zones,
@@ -132,6 +134,7 @@ export function StagePlan({
   views = false,
   shownColors,
   initialView = "top",
+  initialPlacing = false,
   onZoneMenu,
   onFixtureMenu,
   onZoneMove,
@@ -143,6 +146,7 @@ export function StagePlan({
   height,
   targets = [],
   ghosts = [],
+  comparisonZones = [],
 }: {
   fixtures: PlanFixture[];
   zones: PlanZone[];
@@ -159,6 +163,8 @@ export function StagePlan({
   shownColors?: Record<string, string[]>;
   /** The view it opens on. */
   initialView?: "top" | "front" | "3d";
+  /** Open a dedicated placement preview ready to drag fixtures. */
+  initialPlacing?: boolean;
   /** Right-click (or a long press) on a zone: its menu, at that point. */
   onZoneMenu?: (zone: PlanZone, at: { x: number; y: number; before?: number }) => void;
   /** Right-click (a long press, or Shift+F10 on a focused fixture) on a fixture: its menu, at that point (the patch's fixture menu). */
@@ -184,6 +190,8 @@ export function StagePlan({
   targets?: PlanTarget[];
   /** Calculated positions in the same units as the plan. Display only. */
   ghosts?: PlanGhost[];
+  /** Previous outlines in a same-frame plan comparison. */
+  comparisonZones?: readonly PlanZone[];
 }): ReactElement {
   const t = useT();
   const [liveColors, setColors] = useState<Record<string, string[]>>({});
@@ -194,7 +202,9 @@ export function StagePlan({
   const strobe = shownColors ? {} : liveStrobe;
   const beams = shownColors || !beamsShown ? {} : liveBeams;
   const [aiming, setAiming] = useState(false);
-  const [placing, setPlacing] = useState(false);
+  const [aimFeedback, setAimFeedback] = useState<string[]>([]);
+  const aimSequence = useRef(0);
+  const [placing, setPlacing] = useState(initialPlacing);
   /** « Placer »: the fixture held (`held`) and those moving with it, from where the pointer took it. */
   const [drag, setDrag] = useState<{ held: string; ids: string[]; from: P; at: P; moved: boolean } | null>(null);
   /** « Placer »: the fixtures chosen, to move, line up or spread together. */
@@ -315,7 +325,8 @@ export function StagePlan({
   // from the front, at their height. The fixtures with no position keep their row in front.
   const targetSpots = targets.map((tg) => (front ? { x: tg.point.x, y: tg.point.z } : { x: tg.point.x, y: tg.point.y }));
   const ghostSpots = ghosts.map((ghost) => ({ x: ghost.position.x, y: front ? ghost.position.z : ghost.position.y }));
-  const previewSpots = targetSpots.concat(ghostSpots);
+  const comparisonSpots = comparisonZones.flatMap((zone) => zone.polygon.map(([x, y]) => ({ x, y })));
+  const previewSpots = targetSpots.concat(ghostSpots, comparisonSpots);
   const targetKey = previewSpots.map((p) => `${p.x},${p.y}`).join(";");
   const layout = useMemo(() => {
     // For a relative preview with no metric plan, frame the reconstruction on its own scale.
@@ -345,8 +356,9 @@ export function StagePlan({
     watch.observe(el);
     return () => watch.disconnect();
   }, []);
-  const nameSize = Math.min(14, (NAME_PX * W) / drawnWidth);
-  const ghostNameSize = Math.min(48, NAME_PX / Math.min(drawnWidth / W, (height ?? Infinity) / H));
+  const drawScale = Math.min(drawnWidth / W, (height ?? Infinity) / H);
+  const nameSize = Math.min(height === undefined ? 14 : 48, NAME_PX / drawScale);
+  const ghostNameSize = Math.min(48, NAME_PX / drawScale);
 
   /** Each fixture's body as drawn: its heads, size, turn, and the room it takes around its centre. */
   const bodyOf = (f: PlanFixture) => {
@@ -375,7 +387,7 @@ export function StagePlan({
   // names under their fixture, else above, never over another; where they stand still (not dragged); the targets' after
   const names = placeLabels(
     [
-      ...fixtures.map((f) => {
+      ...fixtures.filter((f) => !f.hideName).map((f) => {
         const p = layout.pos.get(f.id)!;
         const { halfHeight } = bodyOf(f);
         return { id: f.id, x: sx(p.x), below: sy(p.y) + halfHeight + nameSize * 1.3, above: sy(p.y) - halfHeight - nameSize * 0.5, width: textWidth(f.name, nameSize) };
@@ -404,28 +416,39 @@ export function StagePlan({
   }
   const [VW, VH] = [W + pad.left + pad.right, H + pad.top + pad.bottom];
   /** Screen pixels per metre. */
-  const pxPerMetre = (scale * drawnWidth) / VW;
+  const pxPerMetre = scale * Math.min(drawnWidth / VW, (height ?? Infinity) / VH);
   // zone names: readable at any zoom (12 px on screen at least), inside the zone at its top, else at its bottom, never
   // one over another (stacked zones); the rest on hover (their title)
-  const zoneNameSize = Math.min(16, (12 * W) / drawnWidth);
+  const zoneNameSize = Math.min(height === undefined ? 16 : 48, 12 / drawScale);
+  const zoneTitle = (zone: PlanZone) => `${zone.name}${zone.protected ? ` (${t.protectedZone})` : ""}${zone.noAim ? ` (${t.noAimZone})` : ""}`;
   const zoneNames = placeLabels(
     shown.zones.map((z) => {
       const xs = z.polygon.map((p) => p[0]);
       const ys = z.polygon.map((p) => p[1]);
-      const label = `${z.name}${z.protected ? ` (${t.protectedZone})` : ""}${z.noAim ? ` (${t.noAimZone})` : ""}`;
+      const label = zoneTitle(z);
       return { id: z.id, x: sx((Math.min(...xs) + Math.max(...xs)) / 2), below: sy(Math.max(...ys)) + zoneNameSize * 1.4, above: sy(Math.min(...ys)) - zoneNameSize * 0.35, width: textWidth(label, zoneNameSize) };
     }),
     zoneNameSize,
   );
+  const zoneLabel = (zone: PlanZone) => {
+    const nameY = zoneNames.get(zone.id);
+    if (nameY === undefined) return null;
+    const xs = zone.polygon.map(([x]) => x);
+    return (
+      <text key={zone.id} x={sx((Math.min(...xs) + Math.max(...xs)) / 2)} y={nameY} textAnchor="middle"
+        className="zone-name" style={{ fontSize: `${zoneNameSize}px` }}>{zoneTitle(zone)}</text>
+    );
+  };
 
   const eventToStage = (e: { clientX: number; clientY: number }) => {
-    const { px, py } = pointerToDrawing(e, svg.current!.getBoundingClientRect(), VW, VH, pad);
+    const rect = svg.current!.getBoundingClientRect();
+    const { px, py } = pointerToDrawing(e, fittedBox(rect, VW, VH), VW, VH, pad);
     return toStage(px, py);
   };
   const snap = (v: number) => Math.round(v * 10) / 10;
   /** Where a point of the view puts a fixture: the front view's vertical is its height, its depth kept. */
   const positionOf = (f: PlanFixture, p: P): Vec =>
-    front ? { x: p.x, y: f.position?.y ?? 1, z: Math.max(0, p.y) } : { x: p.x, y: p.y, z: f.position?.z ?? defaultHeight(f.mount) };
+    front ? { x: p.x, y: f.position?.y ?? 1, z: Math.max(0, p.y) } : { x: p.x, y: p.y, z: f.position?.z ?? mountHeight(f.mount) };
   const cm = (v: number) => Math.round(v * 100) / 100;
   /** The chosen fixtures moved by dx, dy (metres on the view), or put at the points given. */
   const moveTo = (points: (P & { id: string })[]) => {
@@ -493,6 +516,7 @@ export function StagePlan({
     if (!placing || !chosen.length || !onMove) return;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
+      if (compact && !scroller.current?.contains(el)) return;
       if (e.defaultPrevented || el?.getAttribute("role") === "slider") return; // a pad or a fader already took the key
       if (el && (el.tagName === "INPUT" || el.tagName === "SELECT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
       if (e.key === "Escape") return setChosen([]);
@@ -732,12 +756,16 @@ export function StagePlan({
     // a selected moving head turns to the point alone; without a selection, all of them do
     const only = selected && heads.includes(selected) ? [selected] : undefined;
     const where = aimZone && !e.altKey && !exact ? { zone: aimZone.id } : { point: { x: p.x, y: p.y, z: (zone?.floorHeight ?? 0) + (zone?.aim?.height ?? 1.5) } };
-    void cmd<{ results: { fixture: string; error?: string }[] }>("position.aim", { ...where, ...(only ? { fixtures: only } : {}) })
+    const sequence = ++aimSequence.current;
+    setAimFeedback([]);
+    void cmd<AimReply>("position.aim", { ...where, ...(only ? { fixtures: only } : {}) })
       .then((res) => {
+        if (sequence !== aimSequence.current) return;
+        setAimFeedback(aimMisses(t, res.results, (id) => fixtures.find((fixture) => fixture.id === id)?.name ?? id));
         const errors = res.results.filter((x) => x.error).map((x) => `${x.fixture}${t.colon} ${x.error}`);
         if (errors.length) onError(errors.join(" · "));
       })
-      .catch((err: Error) => onError(err.message));
+      .catch((err: Error) => { if (sequence === aimSequence.current) onError(err.message); });
   };
 
   const viewSwitch = (
@@ -821,7 +849,7 @@ export function StagePlan({
         )}
         {heads.length > 0 && !placing && !orienting && !drawing && !front && !in3d && (
           <label className="row">
-            <input type="checkbox" checked={aiming} onChange={(e) => setAiming(e.target.checked)} /> {t.aimMode}
+            <input type="checkbox" checked={aiming} onChange={(e) => { setAimFeedback([]); aimSequence.current++; setAiming(e.target.checked); }} /> {t.aimMode}
           </label>
         )}
         {/* « Point exact » (decision Z3): Alt / Option + click, for a finger or anyone without the key */}
@@ -830,6 +858,13 @@ export function StagePlan({
             {t.zoneAim.exact}
           </button>
         )}
+        </div>
+      )}
+      {aiming && aimFeedback.length > 0 && (
+        <div role="status">
+          <ul className="hint stage-aim-miss">
+            {aimFeedback.map((message) => <li key={message}>{message}</li>)}
+          </ul>
         </div>
       )}
       {placing && !compact && !in3d && (
@@ -926,6 +961,8 @@ export function StagePlan({
           setShapeDrag(null);
           setHandleDrag(null);
           setZoneDrag(null);
+          setDrag(null);
+          setBand(null);
         }}
         onPointerDown={(e) => {
           if (drawing) return drawDown(e);
@@ -975,9 +1012,7 @@ export function StagePlan({
           // a dark colour of its own gets a light halo: it stays visible on the dark plan
           const halo = z.aim?.color !== undefined && textOn(z.aim.color) === "#ffffff";
           const points = z.polygon.map(([x, y]) => `${sx(x)},${sy(y)}`).join(" ");
-          const nameY = zoneNames.get(z.id);
-          const label = `${z.name}${z.protected ? ` (${t.protectedZone})` : ""}${z.noAim ? ` (${t.noAimZone})` : ""}`;
-          const xs = z.polygon.map((p) => p[0]);
+          const label = zoneTitle(z);
           return (
           <g
             key={z.id}
@@ -1020,11 +1055,7 @@ export function StagePlan({
               strokeDasharray={z.protected || z.noAim ? "6 4" : undefined}
             />
             {z.noAim && <polygon className="no-aim" points={points} fill="url(#no-aim)" />}
-            {nameY !== undefined && (
-              <text x={sx((Math.min(...xs) + Math.max(...xs)) / 2)} y={nameY} textAnchor="middle" className="zone-name" style={{ fontSize: `${zoneNameSize}px` }}>
-                {label}
-              </text>
-            )}
+            {!comparisonZones.length && zoneLabel(z)}
             {aimColor && !front && (() => {
               // its aiming point: a small reticle in its colour (T27)
               const at = aimSpot(z);
@@ -1106,6 +1137,11 @@ export function StagePlan({
             </g>
           );
         })()}
+        {!in3d && !front && comparisonZones.map((zone) => (
+          <polygon key={zone.id} className="plan-previous-zone" data-previous-zone={zone.id} aria-hidden="true" pointerEvents="none"
+            points={zone.polygon.map(([x, y]) => `${sx(x)},${sy(y)}`).join(" ")} />
+        ))}
+        {comparisonZones.length > 0 && shown.zones.map(zoneLabel)}
         {dragged?.guide.x !== undefined && <line className="plan-guide" x1={sx(dragged.guide.x)} x2={sx(dragged.guide.x)} y1={-pad.top} y2={H + pad.bottom} />}
         {dragged?.guide.y !== undefined && <line className="plan-guide" x1={-pad.left} x2={W + pad.right} y1={sy(dragged.guide.y)} y2={sy(dragged.guide.y)} />}
         {/* light first, under every fixture: a cone where the beam is known, a halo otherwise */}
@@ -1140,13 +1176,24 @@ export function StagePlan({
           const nameY = nameAt === undefined ? undefined : nameAt + sy(p.y) - sy(layout.pos.get(f.id)!.y);
           // its menu: right-click, a long press or Shift+F10 once focused, all three outside the place and orient modes (a drag must not open it)
           const menu = onFixtureMenu && !drawing ? fixtureMenu(f.id) : undefined;
+          const eyePlacement = initialPlacing && Boolean(onMove);
+          const hitRadius = 18 / drawScale;
           return (
             <g
               key={f.id}
-              className={[isSelected ? "fixture selected" : "fixture", f.absent ? "absent" : ""].filter(Boolean).join(" ")}
+              className={[isSelected ? "fixture selected" : "fixture", f.absent ? "absent" : "", initialPlacing && !f.position ? "plan-unplaced" : ""].filter(Boolean).join(" ")}
               data-fixture={f.id}
-              role={menu ? "button" : "img"}
+              role={menu || eyePlacement ? "button" : "img"}
               aria-label={f.name}
+              {...(eyePlacement && {
+                tabIndex: 0,
+                "aria-pressed": isSelected,
+                onKeyDown: (e: ReactKeyboardEvent<SVGGElement>) => {
+                  if (e.key !== "Enter" && e.key !== " ") return;
+                  e.preventDefault();
+                  setChosen(isSelected ? [] : [f.id]);
+                },
+              })}
               {...(menu
                 ? {
                     ...menu,
@@ -1183,7 +1230,7 @@ export function StagePlan({
                   }
                   return;
                 }
-                if (placing) {
+                if (placing && onMove) {
                   // Ctrl/⌘ or Shift: one more chosen, or one less
                   if (e.ctrlKey || e.metaKey || e.shiftKey) {
                     e.stopPropagation();
@@ -1202,7 +1249,11 @@ export function StagePlan({
                 select(f.id);
               }}
             >
-              <title>{f.name}</title>
+              <title>{f.name}{f.position?.uncertainty && ` · ${t.sharedSights.quickApprox.replace("{value}", metresText(Math.hypot(f.position.uncertainty.xy, f.position.uncertainty.z), t.decimalMark))}`}</title>
+              {!front && !f.absent && f.position?.uncertainty && (
+                <circle className="plan-position-uncertainty" data-position-uncertainty={f.id} cx={sx(p.x)} cy={sy(p.y)} r={scale * f.position.uncertainty.xy} aria-hidden="true" pointerEvents="none" />
+              )}
+              {eyePlacement && <circle cx={sx(p.x)} cy={sy(p.y)} r={hitRadius} fill="transparent" aria-hidden="true" />}
               <g transform={body}>
                 {cols.map((c, i) => (
                   <rect key={i} x={x0 + i * cw} y={y0} width={i < cols.length - 1 ? cw + 0.6 : cw} height={h} fill={c} />
@@ -1268,6 +1319,9 @@ export function StagePlan({
           const radius = targetRing * 0.7;
           return (
             <g key={ghost.id} className="plan-survey-ghost" data-survey-ghost={ghost.id} role="img" aria-label={ghost.description} pointerEvents="none">
+              {!front && ghost.uncertainty && (
+                <circle className="plan-position-uncertainty" data-survey-uncertainty={ghost.id} cx={x} cy={y} r={scale * ghost.uncertainty.xy} aria-hidden="true" />
+              )}
               <g transform={`translate(${x} ${y}) rotate(${front ? 0 : ghost.yaw === undefined ? 45 : -ghost.yaw})`}>
                 <rect x={-radius} y={-radius} width={radius * 2} height={radius * 2} rx={2} />
                 {!front && ghost.yaw !== undefined && <line x1={0} y1={radius} x2={0} y2={radius * 1.9} />}
@@ -1393,6 +1447,8 @@ export function LiveStage({
   shownColors?: Record<string, string[]>;
   views?: boolean;
   initialView?: "top" | "front" | "3d";
+  /** Open a dedicated placement preview ready to drag fixtures. */
+  initialPlacing?: boolean;
   beamsShown?: boolean;
   controls?: ReactNode;
   collapsed?: boolean;

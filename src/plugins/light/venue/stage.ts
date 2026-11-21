@@ -10,7 +10,7 @@ import { z } from "zod";
 import type { PatchedFixture } from "./venue.js";
 import { facingText } from "./orientation.js";
 import { say } from "../../../core/lang.js";
-import { cm, ellipsePolygon, ELLIPSE_POINTS, isSimplePolygon, isUprightRect, MIN_ZONE_AREA, pointInPolygon, polygonArea, zoneCentre, type Pt } from "./zone-geometry.js";
+import { cm, matchesEllipse, isSimplePolygon, isUprightRect, MIN_ZONE_AREA, pointInPolygon, polygonArea, zoneCentre, type Pt } from "./zone-geometry.js";
 
 export { centroid, ellipsePolygon, ELLIPSE_POINTS, isSimplePolygon, isUprightRect, MIN_ZONE_AREA, pointInPolygon, poleOfInaccessibility, polygonArea, zoneCentre } from "./zone-geometry.js";
 
@@ -111,9 +111,7 @@ export function zoneOutline(zone: Pick<Zone, "polygon" | "outline">): ZoneOutlin
   if (!o) return undefined;
   if (o.kind === "polygon") return o;
   if (o.kind === "rect") return isUprightRect(zone.polygon) ? o : undefined;
-  if (zone.polygon.length !== ELLIPSE_POINTS) return undefined;
-  const expected = ellipsePolygon(o.cx, o.cy, o.rx, o.ry, o.rotation ?? 0);
-  return expected.every((p, i) => Math.hypot(p[0] - zone.polygon[i]![0], p[1] - zone.polygon[i]![1]) <= 0.011) ? o : undefined;
+  return matchesEllipse(zone.polygon, o) ? o : undefined;
 }
 
 /**

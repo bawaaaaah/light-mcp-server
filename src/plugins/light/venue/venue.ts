@@ -23,6 +23,7 @@ import {
   beyondMessage,
   gapsByUniverse,
   gapsMessage,
+  approximatePlacement,
   missingPositions,
   noPositionMessage,
   overlapMessage,
@@ -60,7 +61,9 @@ export const PatchedFixtureSchema = z.object({
   address: z.number().int().min(1).max(512), // 1-based DMX start address
   role: z.string().optional(),
   tags: z.array(z.string()).default([]),
-  position: z.object({ x: z.number(), y: z.number(), z: z.number() }).optional(),
+  position: z.object({ x: z.number(), y: z.number(), z: z.number(), uncertainty: z.object({
+    xy: z.number().finite().nonnegative(), z: z.number().finite().nonnegative(), angleDeg: z.number().finite().min(0).max(180).optional(),
+  }).optional() }).optional(),
   mount: z.enum(["floor", "stand", "truss", "hung", "wall", "pillar", "ceiling"]).optional(),
   /** Zone the fixture aims at (stage model). */
   target: z.string().optional(),
@@ -508,6 +511,7 @@ export class Venue {
   patchNotes(): {
     gaps: { universe: number; gaps: PatchGap[]; message: string }[];
     sameNames: { model: string; name: string; ids: string[]; message: string }[];
+    approximate?: ReturnType<typeof approximatePlacement>;
     noPosition: { id: string; moving: boolean; message: string }[];
   } {
     const name = (id: string) => this.fixtures.get(id)?.name ?? id;
@@ -515,7 +519,9 @@ export class Venue {
       const r = this.resolve(f.id);
       return { id: f.id, name: f.name, model: `${f.manufacturer} ${f.model}`, moving: !("error" in r) && Boolean(r.pan || r.tilt), hasPosition: Boolean(f.position), placed: Boolean(f.mount || f.target) };
     });
+    const approximate = looks.flatMap(f => f.moving ? approximatePlacement(f.id, f.name, this.fixtures.get(f.id)?.position?.uncertainty) : []);
     return {
+      ...(approximate.length ? { approximate } : {}),
       gaps: gapsByUniverse(patchGaps(this.patchRanges(true))).map((gaps) => ({ universe: gaps[0]!.universe, gaps, message: gapsMessage(gaps, name) })),
       sameNames: sameModelSameName(looks).map((s) => ({ ...s, message: sameModelNameMessage(s) })),
       noPosition: missingPositions(looks).map((p) => ({ ...p, message: noPositionMessage(p, name) })),

@@ -530,6 +530,11 @@ export class ShowRuntime {
     if (this.beforePanic) this.beforePanic.after = this.stateKey(blackout);
   }
 
+  /** Target coordinates a fresh Panic undo could still restore, even if the current targets have moved. */
+  panicUndoHasTargets(now = Date.now()): boolean {
+    return this.panicUndoUntil(now) !== undefined && Object.keys(this.beforePanic?.snap.targets ?? {}).length > 0;
+  }
+
   /** Whether a Panic can still be undone (and until when). */
   panicUndoUntil(now = Date.now()): number | undefined {
     return this.beforePanic && now <= this.beforePanic.until ? this.beforePanic.until : undefined;

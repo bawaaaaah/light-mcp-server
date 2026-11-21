@@ -16,6 +16,7 @@
  * the anchor's (its tilt mirrored past the axis), so the outline splits in two arcs, joined by the two constant-pan
  * segments that cross the axis (`axisInside`).
  */
+import { DRAWN_MARK_SIGMA, expectedMiss } from "./placement-uncertainty.js";
 import { aimAt, angleCandidates, rawAngles, withinLimits, type AimSetup } from "./aim.js";
 import { pointInPolygon, zoneAimPoint, type Zone } from "./stage.js";
 
@@ -34,6 +35,8 @@ export interface ProjectedZone {
   closed: boolean;
   /** Where `position.aim {zone}` sends the head; absent when its aiming point is out of reach. */
   aim?: PadPoint;
+  /** Expected miss in metres for a reachable mark seen from an uncertain placement. */
+  missBy?: number;
   /** `full`: the whole outline drawn as one loop; `partial`: only runs of it (a part out of reach); `none`: nothing. */
   reach: "full" | "partial" | "none";
   /** The head's axis pierces the zone: the loop is the band round it (two arcs joined across the axis). */
@@ -89,6 +92,7 @@ export function projectZone(setup: AimSetup, zone: Pick<Zone, "id" | "name" | "p
     name: zone.name,
     ...(zone.aim?.color ? { color: zone.aim.color } : {}),
     ...("error" in aimed ? {} : { aim: [round4(aimed.pan), round4(aimed.tilt)] as PadPoint }),
+    ...(!("error" in aimed) && setup.position.uncertainty ? { missBy: expectedMiss(setup, setup.position.uncertainty, target, DRAWN_MARK_SIGMA) } : {}),
     polygon: zone.polygon.map(([x, y]) => [x, y] as [number, number]),
     plane: z,
   };

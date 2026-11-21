@@ -55,6 +55,58 @@ describe("shared-sighting triangulation", () => {
     expect(result.checkInversions).to.deep.equal([]);
   });
 
+  it("scales the drawing about its centre when neither stage edge was sighted", () => {
+    const s = survey();
+    const centre = { x: 1, y: -2 };
+    const drawn = (p: Point3) => xyz(centre.x + (p.x - centre.x) / 2, centre.y + (p.y - centre.y) / 2, p.z);
+    s.stageDrawing = { width: 4, centre };
+    s.softFrame = true;
+    s.scale = { kind: "stageWidth", metres: 8 };
+    s.fixtures = heads.map(h => ({ ...h, position: drawn(h.position), positionPrior: { value: drawn(h.position), sigma: 1, zSigma: 0.5 }, yawPrior: { value: h.yaw, sigma: 30 } }));
+    s.points = s.points.map((p, i) => ({ ...p, positionPrior: { value: drawn(marks[i]), sigma: 0.3 } }));
+    for (const [i, h] of solve(s).fixtures.entries()) expect(distance(h.position, heads[i].position)).to.be.lessThan(0.001);
+  });
+
+  it("calibrates the reported eye-placement uncertainties on 200 independently perturbed scenes", function () {
+    this.timeout(60_000);
+    let seed = 0x395784db;
+    const uniform = () => ((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) + 0.5) / 2 ** 32;
+    const gaussian = () => Math.sqrt(-2 * Math.log(uniform())) * Math.cos(2 * Math.PI * uniform());
+    const corners = [xyz(-4, -3, 0), xyz(4, -3, 0), xyz(4, 3, 0), xyz(-4, 3, 0)];
+    const errors: number[] = [];
+    let covered = 0;
+    for (let trial = 0; trial < 200; trial++) {
+      const rig = heads.map(h => ({ ...h, position: xyz(h.position.x + uniform() - 0.5, h.position.y + uniform() - 0.5, h.position.z + uniform() - 0.5) }));
+      const s = survey(0, corners, rig);
+      s.softFrame = true;
+      s.stageDrawing = { width: 8, centre: { x: 0, y: 0 }, edges: { left: "P0", right: "P1" } };
+      s.scale = { kind: "stageWidth", metres: 8 + gaussian() * 0.16 };
+      s.fixtures = rig.map(h => {
+        const position = xyz(h.position.x + gaussian(), h.position.y + gaussian(), h.position.z + 0.5 * gaussian());
+        const yaw = h.yaw + 25 * gaussian();
+        return { ...h, position, yaw, tiltOffset: 0, positionPrior: { value: position, sigma: 1, zSigma: 0.5 }, yawPrior: { value: yaw, sigma: 30 } };
+      });
+      s.points = s.points.map((p, j) => ({
+        ...p, positionPrior: { value: xyz(corners[j].x + 0.3 * gaussian(), corners[j].y + 0.3 * gaussian(), 0), sigma: 0.3 },
+        sights: p.sights.map((sight, i) => {
+          const h = rig[i];
+          return { ...sight, pan: sight.pan + 0.5 * gaussian() / (h.swapPanTilt ? h.tiltMax : h.panMax),
+            tilt: sight.tilt + 0.5 * gaussian() / (h.swapPanTilt ? h.panMax : h.tiltMax) };
+        }),
+      }));
+      const fit = solve(s);
+      // Rotate the inspected fixture to give each independent trial equal weight, including the reference.
+      const checkedHead = trial % rig.length;
+      const actual = rig[checkedHead].position;
+      const estimate = fit.fixtures[checkedHead];
+      errors.push(distance(estimate.position, actual));
+      const planar = Math.hypot(estimate.position.x - actual.x, estimate.position.y - actual.y);
+      if (planar <= 2 * estimate.uncertainty.xy && Math.abs(estimate.position.z - actual.z) <= 2 * estimate.uncertainty.z) covered++;
+    }
+    expect(covered).to.be.at.least(180);
+    expect(errors.sort((a, b) => a - b)[99]).to.be.lessThan(0.3);
+  });
+
   it("agrees with guided calibration on fixture-frame observations when the pan offset is zero", () => {
     const s = survey();
     const h = heads[1];

@@ -13,10 +13,9 @@ import { ApiError, cmd } from "../api";
 import { useT } from "../i18n-context";
 import { useMotionHeads } from "../hooks/useMotionHeads";
 import { leftOut } from "../leftOut";
+import { aimMisses, type AimReply } from "../aim-feedback";
 import { showLockToast } from "./MotionLockButton";
 import type { ZoneChip } from "./XyPad";
-
-type AimReply = { results?: { fixture: string; error?: string; unplaced?: true }[]; refused?: string[] };
 
 export function ZonesWidget({ group, label, zones, disabled, inert, groupDeleted = false }: { group: string | undefined; label?: string; zones: readonly ZoneChip[]; disabled: boolean; inert: boolean; groupDeleted?: boolean }): ReactElement {
   const t = useT();
@@ -37,7 +36,7 @@ export function ZonesWidget({ group, label, zones, disabled, inert, groupDeleted
     try {
       const reply = await cmd<AimReply>("position.aim", { ...scope, zone: zone.id });
       const unreachable = (reply?.results ?? []).flatMap((r) => (r.error ? [{ fixture: r.fixture, error: r.error, ...(r.unplaced ? { unplaced: true as const } : {}) }] : []));
-      const said = leftOut(t, zone.name, { refused: reply?.refused ?? [], unreachable }, nameOf);
+      const said = leftOut(t, zone.name, { refused: reply.refused ?? [], unreachable }, nameOf).concat(aimMisses(t, reply.results, nameOf));
       if (said.length) showLockToast(said.join(" · "));
     } catch (error) {
       const refused = error instanceof ApiError ? error.detail?.refused : undefined;

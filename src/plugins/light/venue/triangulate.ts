@@ -3,10 +3,12 @@ import type { Position } from "../engine/move.js";
 import { pointing, type HeadFrame } from "./beam-direction.js";
 import { wrapYaw } from "./orientation.js";
 import type { Point3 } from "./target-aim.js";
+import { SIGHT_SIGMA_DEG, widthSigma, type PositionUncertainty } from "./placement-uncertainty.js";
 import { surveyControls } from "./survey-controls.js";
 import { covariance, derivatives, leastSquares } from "./triangulation-fit.js";
 
 export interface SurveyPrior<T> { value: T; sigma: number }
+interface SpatialPrior extends SurveyPrior<Point3> { zSigma?: number }
 export interface SurveyHead extends HeadFrame {
   id: string;
   position?: Point3;
@@ -14,7 +16,7 @@ export interface SurveyHead extends HeadFrame {
   invertTilt?: boolean;
   swapPanTilt?: boolean;
   solveTilt: boolean;
-  positionPrior?: SurveyPrior<Point3>;
+  positionPrior?: SpatialPrior;
   yawPrior?: SurveyPrior<number>;
   tiltPrior?: SurveyPrior<number>;
 }
@@ -23,17 +25,22 @@ export interface SurveyPoint {
   floorZ?: number;
   /** Surveyed object in metres in the native stage frame (x right, y upstage, z up). */
   knownPosition?: Point3;
-  positionPrior?: SurveyPrior<Point3>;
+  positionPrior?: SpatialPrior;
   /** Output pan/tilt, after inversion and channel swap, as actually sent. One record per fixture. */
   sights: readonly (Position & { fixture: string })[];
 }
 export type SurveyScale =
   | { kind: "relative" }
   | { kind: "anchors" }
+  | { kind: "stageWidth"; zone?: string; metres?: number; sigma?: number }
   | { kind: "height"; fixture: string; metres: number }
   | { kind: "distance"; between: "fixtures" | "points"; a: string; b: string; metres: number };
 export type SurveyPlacement = { fixture: string; anchor: { kind: "fixture" | "point"; id: string } } & ({ offset: Point3 } | { metres: number });
 export interface Survey {
+  /** In an eye placement the reference pose also has finite uncertainty. */
+  softFrame?: boolean;
+  /** Drawing coordinates for converting a stage width estimate to a common horizontal scale. */
+  stageDrawing?: { width: number; centre: { x: number; y: number }; edges?: { left: string; right: string } };
   /** Exact native XYZ vector from anchor to fixture, or a tape distance (metres). */
   placements?: readonly SurveyPlacement[];
   fixtures: readonly SurveyHead[];
@@ -59,7 +66,7 @@ export type SurveyFailure = "invalid-input" | "inconsistent-controls" | "insuffi
 export interface SurveySolution {
   ok: true;
   units: "metres" | "relative";
-  fixtures: { id: string; position: Point3; yaw: number; tiltOffset: number; errorDeg: number; positionSigma: number }[];
+  fixtures: { id: string; position: Point3; yaw: number; tiltOffset: number; errorDeg: number; positionSigma: number; uncertainty: PositionUncertainty; yawSigma: number; tiltOffsetSigma: number }[];
   points: { id: string; position: Point3; errorDeg: number | null }[];
   sights: { fixture: string; point: string; errorDeg: number }[];
   checkInversions: string[];
@@ -97,20 +104,28 @@ function inputFailure(s: Survey): SurveyFailure | undefined {
   const frame = controlFrame(s);
   const reference = s.fixtures.find(h => h.id === s.reference);
   if (!reference || (!reference.position && !frame.first)) return "reference-position";
-  if (s.fixtures.length < 2 || ids.size !== s.fixtures.length || marks.size !== s.points.length || !positive(s.sightSigmaDeg ?? 0.5)) return "invalid-input";
+  if (s.fixtures.length < 2 || ids.size !== s.fixtures.length || marks.size !== s.points.length || !positive(s.sightSigmaDeg ?? SIGHT_SIGMA_DEG)) return "invalid-input";
   for (const h of s.fixtures) {
     if (!positive(h.panMax) || !positive(h.tiltMax) || ![h.yaw, h.panOffset, h.tiltOffset].every(Number.isFinite) || (h.position && !finitePoint(h.position)) ||
-      !goodPrior(h.positionPrior, finitePoint) || !goodPrior(h.yawPrior, Number.isFinite) || !goodPrior(h.tiltPrior, Number.isFinite)) return "invalid-input";
+      (h.positionPrior?.zSigma !== undefined && !positive(h.positionPrior.zSigma)) || !goodPrior(h.positionPrior, finitePoint) || !goodPrior(h.yawPrior, Number.isFinite) || !goodPrior(h.tiltPrior, Number.isFinite)) return "invalid-input";
   }
   for (const p of s.points) {
     if (p.knownPosition && (!finitePoint(p.knownPosition) || (p.floorZ !== undefined && Math.abs(p.floorZ - p.knownPosition.z) > 1e-7))) return "invalid-input";
-    if ((p.floorZ !== undefined && !Number.isFinite(p.floorZ)) || !goodPrior(p.positionPrior, finitePoint) || new Set(p.sights.map(v => v.fixture)).size !== p.sights.length) return "invalid-input";
+    if ((p.floorZ !== undefined && !Number.isFinite(p.floorZ)) || (p.positionPrior?.zSigma !== undefined && !positive(p.positionPrior.zSigma)) || !goodPrior(p.positionPrior, finitePoint) || new Set(p.sights.map(v => v.fixture)).size !== p.sights.length) return "invalid-input";
     if (p.sights.some(v => !ids.has(v.fixture) || ![v.pan, v.tilt].every(x => x >= 0 && x <= 1))) return "invalid-input";
   }
   const controls = s.placements?.length ? surveyControls(s) : undefined;
   if (s.placements?.length && (!controls || !controls.consistent)) return "inconsistent-controls";
   const floors = new Set(s.points.flatMap(p => p.floorZ === undefined ? [] : [p.floorZ]));
   const scale = s.scale;
+  if (scale.kind === "stageWidth") {
+    const drawing = s.stageDrawing;
+    if (!drawing || !positive(drawing.width) || ![drawing.centre.x, drawing.centre.y].every(Number.isFinite) ||
+      !positive(scale.metres ?? drawing.width) || (scale.sigma !== undefined && !positive(scale.sigma))) return "invalid-input";
+    if (drawing.edges && (drawing.edges.left === drawing.edges.right || !marks.has(drawing.edges.left) || !marks.has(drawing.edges.right))) return "invalid-input";
+    if (!s.fixtures.some(h => h.positionPrior) && !s.points.some(p => p.positionPrior)) return "insufficient-anchors";
+    return;
+  }
   if (scale.kind === "anchors") return frame.scale || controls?.withScale ? undefined : "insufficient-anchors";
   if (scale.kind === "relative") {
     if (frame.first || controls) return "invalid-input";
@@ -121,7 +136,7 @@ function inputFailure(s: Survey): SurveyFailure | undefined {
     if (!positive(scale.metres)) return "invalid-input";
     if (scale.kind === "height") {
       if (!ids.has(scale.fixture)) return "invalid-input";
-      if (!floors.size && !frame.first && !controls?.withScale) return "height-needs-floor";
+      if (!floors.size && !frame.first && !s.softFrame && !controls?.withScale) return "height-needs-floor";
     } else {
       const names = scale.between === "fixtures" ? ids : marks;
       if (scale.a === scale.b || !names.has(scale.a) || !names.has(scale.b)) return "invalid-input";
@@ -141,9 +156,9 @@ function inputFailure(s: Survey): SurveyFailure | undefined {
 function freedoms(s: Survey) {
   const { first, floor, heading, fixedDistance } = controlFrame(s);
   const heads = s.fixtures.map(h => ({
-    xy: h.id !== s.reference || !!first,
-    z: !(s.scale.kind === "height" && h.id === s.scale.fixture) && !(h.id === s.reference && !first && floor === undefined),
-    yaw: h.id !== s.reference || heading,
+    xy: h.id !== s.reference || !!first || !!s.softFrame,
+    z: !(s.scale.kind === "height" && h.id === s.scale.fixture) && !(h.id === s.reference && !first && !s.softFrame && floor === undefined),
+    yaw: h.id !== s.reference || heading || !!s.softFrame,
     tilt: h.solveTilt,
   }));
   const marks = s.points.map(p => ({ xy: !p.knownPosition, z: !p.knownPosition && p.floorZ === undefined }));
@@ -189,6 +204,7 @@ export function surveyCoverage(s: Survey): SurveyCoverage {
   });
   const observations = s.points.reduce((n, p) => n + p.sights.length, 0);
   const seen = new Set([s.reference]);
+  if (s.softFrame) for (const h of s.fixtures) if (h.positionPrior) seen.add(h.id);
   for (let n = 0; n < s.fixtures.length; n++) {
     for (const link of controls?.links ?? []) {
       const fixture = s.fixtures[link.a].id;
@@ -201,7 +217,7 @@ export function surveyCoverage(s: Survey): SurveyCoverage {
     if (reachesControls) for (const link of controls?.links ?? []) if (link.b >= s.fixtures.length) seen.add(s.fixtures[link.a].id);
     for (const p of s.points) if ((reachesControls && p.knownPosition) || p.sights.some(v => seen.has(v.fixture))) for (const v of p.sights) seen.add(v.fixture);
   }
-  const minimumViews = (p: SurveyPoint) => p.knownPosition ? (s.placements?.some(l => l.anchor.kind === "point" && l.anchor.id === p.id) ? 0 : 1) : 2;
+  const minimumViews = (p: SurveyPoint) => s.softFrame && p.positionPrior ? 0 : p.knownPosition ? (s.placements?.some(l => l.anchor.kind === "point" && l.anchor.id === p.id) ? 0 : 1) : 2;
   const underseen = s.points.filter(p => p.sights.length < minimumViews(p)).map(p => ({ point: p.id, fixtures: p.sights.map(v => v.fixture) }));
   const missingViews = s.points.reduce((n, p) => n + Math.max(0, minimumViews(p) - p.sights.length), 0);
   const unseenPairs = s.points.flatMap(p => s.fixtures.filter(h => !p.sights.some(v => v.fixture === h.id)).map(h => ({ point: p.id, fixture: h.id })));
@@ -433,7 +449,18 @@ function parameterize(s: Survey, seed: Scene, controls: ReturnType<typeof survey
 function bundle(s: Survey, yawStart: number) {
   const controls = s.placements?.length ? surveyControls(s) : undefined;
   const { initial, decode } = parameterize(s, initialScene(s, yawStart), controls);
-  const sigma = (s.sightSigmaDeg ?? 0.5) / degrees;
+  // A single uncertain conversion from drawing coordinates to metres is shared by every drawn
+  // position. Treating the width as independent noise on each mark would shrink it artificially.
+  const width = s.scale.kind === "stageWidth" && s.stageDrawing ? {
+    drawing: s.stageDrawing, metres: s.scale.metres ?? s.stageDrawing.width,
+    sigma: s.scale.sigma ?? widthSigma(s.scale.metres ?? s.stageDrawing.width, s.scale.metres !== undefined),
+  } : undefined;
+  const scaleIndex = initial.length;
+  const edges = width?.drawing.edges;
+  const left = edges ? s.points.findIndex(p => p.id === edges.left) : -1;
+  const right = edges ? s.points.findIndex(p => p.id === edges.right) : -1;
+  if (width && !edges) initial.push(Math.log(width.metres / width.drawing.width));
+  const sigma = (s.sightSigmaDeg ?? SIGHT_SIGMA_DEG) / degrees;
   const free = freedoms(s);
   const observations = s.points.flatMap((p, j) => p.sights.map(v => {
     const i = s.fixtures.findIndex(h => h.id === v.fixture);
@@ -459,9 +486,17 @@ function bundle(s: Survey, yawStart: number) {
         values.push(weight * x, weight * y);
       }
     }
-    function positionPrior(p: Point3, f: { xy: boolean; z: boolean }, prior?: SurveyPrior<Point3>): void {
+    // Sighted corners at both extremes directly observe their horizontal separation.
+    // Other mark sets estimate the common scale through their positions on the drawing.
+    const ratio = !width ? 1 : edges ? (scene.marks[right].x - scene.marks[left].x) / width.drawing.width : Math.exp(v[scaleIndex]);
+    if (width) values.push((ratio * width.drawing.width - width.metres) / width.sigma);
+    function positionPrior(p: Point3, f: { xy: boolean; z: boolean }, prior?: SpatialPrior): void {
       if (!prior) return;
-      for (const k of axes) if (k === "z" ? f.z : f.xy) values.push((p[k] - prior.value[k]) / prior.sigma);
+      if (f.xy) for (const axis of ["x", "y"] as const) {
+        const centre = width?.drawing.centre[axis] ?? 0;
+        values.push((p[axis] - (centre + ratio * (prior.value[axis] - centre))) / prior.sigma);
+      }
+      if (f.z) values.push((p.z - prior.value.z) / (prior.zSigma ?? prior.sigma));
     }
     for (const [i, h] of s.fixtures.entries()) {
       const pose = scene.heads[i];
@@ -549,19 +584,22 @@ export function triangulate(s: Survey): SurveyResult {
   const controls = s.placements?.length ? surveyControls(s) : undefined;
   // A tape measurement beyond three of its declared centimetre standard deviations needs rechecking.
   if (controls?.distances([...best.scene.heads.map(h => h.position), ...best.scene.marks]).some(e => Math.abs(e) > 3)) return fail("inconsistent-controls");
-  if (!controls && aligned(best.scene.marks)) return fail("aligned-points");
+  if (!controls && !s.softFrame && aligned(best.scene.marks)) return fail("aligned-points");
   if (!physical(s, best)) return fail("nonphysical");
   const variance = covariance(best.parameters, best.residual);
   if (!variance) return fail("degenerate");
   if (!best.converged) return fail("no-convergence");
   const scale = Math.max(1, best.cost / Math.max(1, best.values.length - best.parameters.length));
-  const gradients = derivatives(best.parameters, v => best.decode(v).heads.flatMap(h => axes.map(k => h.position[k])));
+  const gradients = derivatives(best.parameters, v => best.decode(v).heads.flatMap(h => [h.position.x, h.position.y, h.position.z, h.yaw, h.tiltOffset]));
   return { ok: true, units: s.scale.kind === "relative" ? "relative" : "metres", checkInversions, sights: best.sights,
     fixtures: s.fixtures.map((h, i) => {
       const pose = best.scene.heads[i];
-      const sum = axes.reduce((total, _, k) => total + variance(gradients.map(column => column[i * 3 + k])), 0);
+      const sigma = (k: number) => Math.sqrt(scale * variance(gradients.map(column => column[i * 5 + k])));
+      const yawSigma = sigma(3);
+      const tiltOffsetSigma = sigma(4);
+      const uncertainty = { xy: Math.hypot(sigma(0), sigma(1)), z: sigma(2), angleDeg: Math.min(180, Math.hypot(yawSigma, tiltOffsetSigma)) };
       return { id: h.id, ...pose, yaw: wrapYaw(pose.yaw), tiltOffset: h.solveTilt ? wrapYaw(pose.tiltOffset) : h.tiltOffset,
-        positionSigma: Math.sqrt(scale * sum), errorDeg: rms(best.sights.filter(v => v.fixture === h.id)) };
+        uncertainty, positionSigma: Math.hypot(uncertainty.xy, uncertainty.z), yawSigma, tiltOffsetSigma, errorDeg: rms(best.sights.filter(v => v.fixture === h.id)) };
     }),
     points: s.points.map((p, j) => ({ id: p.id, position: best.scene.marks[j], errorDeg: p.sights.length ? rms(best.sights.filter(v => v.point === p.id)) : null })),
   };

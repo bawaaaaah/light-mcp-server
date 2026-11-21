@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactElement } from "react";
 import { cmd } from "../api";
+import { estimatedMiss, type AimReply } from "../aim-feedback";
 import { useT } from "../i18n-context";
 import { useDomainEvents } from "../hooks/useTopic";
 import { useMotionHeads } from "../hooks/useMotionHeads";
 import { defaultSpan, type PadSpan } from "../correctionPad";
 import { metresText } from "../target-status";
 import type { SharedCalibrationSession } from "../../../src/plugins/light/commands/shared-calibration";
+import { scalePlanPoint, scalePlanZone } from "../../../src/plugins/light/venue/plan-scale";
 import type { Point3 } from "../../../src/plugins/light/venue/target-aim";
 import type { SurveyCoverage, SurveyFailure, SurveyResult, SurveyScale, SurveySolution } from "../../../src/plugins/light/venue/triangulate";
 import { StagePlan, type PlanFixture, type PlanGhost, type PlanZone } from "./StagePlan";
 import { XyPad } from "./XyPad";
+import { QuickPlacement, eyeSetup, type EyeDrafts, type EyePlacement, type PriorSigma } from "./QuickPlacement";
+import { ResizeMeasurements, ResizeReview, type ResizePreview } from "./SurveyResize";
 import {
   CoordinatesFields, MarkEditor, NamedOptions, PlacementEditor, ScaleFields, coordinatesDraft, parseCoordinates, scaleDraft, scaleOf,
   type Mark, type Named,
@@ -25,31 +29,37 @@ interface SurveyReport {
 }
 type MarkReply = SurveyReport & { point: string };
 type SightingReply = SurveyReport & { note?: string };
-type Preview = SurveySolution & { preview: string; applicable: boolean; sharedWith: string[]; frozen: string[]; proposal?: string };
+type Preview = SurveySolution & { preview: string; applicable: boolean; sharedWith: string[]; frozen: string[]; proposal?: string; resize?: ResizePreview };
 type SolveReply = Preview | (Extract<SurveyResult, { ok: false }> & { applicable: false; sharedWith: string[] });
-type ViewResult = { revision: string; reply: SolveReply; scale: SurveyScale | null };
+type ViewResult = { revision: string; reply: SolveReply; scale: SurveyScale | null; fixtures: PlanFixture[]; zones: PlanZone[] };
 type Mutation = "start" | "point" | "sight" | "unsight" | "forget" | "place" | "clear";
 type Editor = { kind: "mark"; id?: string } | { kind: "placement"; id: string };
-type Fixture = Pick<PlanFixture, "id" | "name" | "position">;
+type Fixture = Pick<PlanFixture, "id" | "name" | "position" | "mount">;
+type SetupArgs = { fixtures: string[]; reference: string; fixedTilt: string[]; origin: Point3; scale?: SurveyScale; priorSigma?: PriorSigma };
 const zero = { x: 0, y: 0, z: 0 };
 
-function Setup({ heads, busy, onStart }: {
-  heads: Fixture[];
+function Setup({ heads, zones, busy, onStart, onError }: {
+  heads: PlanFixture[];
+  zones: PlanZone[];
   busy: boolean;
-  onStart: (args: { fixtures: string[]; reference: string; fixedTilt: string[]; origin: Point3; scale?: SurveyScale }) => void;
+  onStart: (args: SetupArgs, placements: EyePlacement[]) => void;
+  onError: (message: string) => void;
 }): ReactElement {
   const texts = useT();
   const t = texts.sharedSights;
+  const [quick, setQuick] = useState(false);
+  const [eyeDrafts, setEyeDrafts] = useState<EyeDrafts>({});
   const [selectedIds, setSelected] = useState<string[]>([]);
   const [referenceId, setReference] = useState("");
   const [fixedTilt, setFixedTilt] = useState<string[]>([]);
   const [originDraft, setOrigin] = useState(coordinatesDraft(zero));
-  const [scale, setScale] = useState(scaleDraft);
+  const [scale, setScale] = useState(() => scaleDraft());
   const selected = heads.filter((head) => selectedIds.includes(head.id));
   const reference = selected.find((head) => head.id === referenceId) ?? selected.find((head) => head.position) ?? selected[0];
-  const origin = parseCoordinates(originDraft);
+  const origin = quick ? zero : parseCoordinates(originDraft);
   const measure = scaleOf(scale, selected, []);
-  const valid = selected.length >= 2 && reference && origin && measure !== undefined;
+  const eye = quick ? eyeSetup(selected, eyeDrafts) : undefined;
+  const valid = selected.length >= 2 && reference && origin && (quick ? eye !== undefined : measure !== undefined);
   const toggle = (items: string[], id: string) => items.includes(id) ? items.filter((value) => value !== id) : items.concat(id);
   const start = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -59,15 +69,21 @@ function Setup({ heads, busy, onStart }: {
         reference: reference.id,
         fixedTilt: fixedTilt.filter((id) => selected.some((head) => head.id === id)),
         origin: { x: origin.x, y: origin.z, z: origin.y },
-        ...(measure ? { scale: measure } : {}),
-      });
+        ...(!quick && measure ? { scale: measure } : {}),
+        ...(eye ? { priorSigma: eye.priorSigma } : {}),
+      }, eye?.placements ?? []);
     }
   };
   return (
     <form onSubmit={start}>
-      <h3>{t.setup}</h3>
       {heads.length < 2 ? <p className="hint">{t.needsHeads}</p> : (
         <fieldset disabled={busy} className="survey-edit">
+          <div className="survey-modes" role="group" aria-label={t.mode}>
+            <button type="button" aria-pressed={!quick} onClick={() => setQuick(false)}>{t.title}</button>
+            <button type="button" aria-pressed={quick} onClick={() => setQuick(true)}>{t.quickMode}</button>
+          </div>
+          {quick && <p className="hint">{t.quickHelp}</p>}
+          <h3>{t.setup}</h3>
           <p className="hint">{t.setupHelp}</p>
           <fieldset className="survey-choices">
             <legend className="sr-only">{texts.heads}</legend>
@@ -80,6 +96,8 @@ function Setup({ heads, busy, onStart }: {
             ))}
           </fieldset>
           {selected.length === 10 && <small className="hint">{t.maximumHeads}</small>}
+          {quick && selected.length > 0 && <QuickPlacement heads={selected} zones={zones} drafts={eyeDrafts} busy={busy} onError={onError}
+            onChange={(changes) => setEyeDrafts((current) => ({ ...current, ...changes }))} />}
           <label className="field survey-choice">
             <span>{t.reference}</span>
             <select value={reference?.id ?? ""} onChange={(e) => setReference(e.target.value)}>
@@ -87,7 +105,7 @@ function Setup({ heads, busy, onStart }: {
               <NamedOptions options={selected} />
             </select>
           </label>
-          {reference && !reference.position && <small className="hint">{t.referenceHelp}</small>}
+          {!quick && reference && !reference.position && <small className="hint">{t.referenceHelp}</small>}
           <details>
             <summary>{t.fixedTilt}</summary>
             <fieldset className="survey-choices">
@@ -100,12 +118,14 @@ function Setup({ heads, busy, onStart }: {
               ))}
             </fieldset>
           </details>
-          <fieldset className="survey-origin">
-            <legend>{t.origin}</legend>
-            <p className="hint">{t.originHelp}</p>
-            <CoordinatesFields draft={originDraft} onChange={setOrigin} showErrors />
-          </fieldset>
-          <ScaleFields draft={scale} fixtures={selected} points={[]} onChange={setScale} />
+          {!quick && <>
+            <fieldset className="survey-origin">
+              <legend>{t.origin}</legend>
+              <p className="hint">{t.originHelp}</p>
+              <CoordinatesFields draft={originDraft} onChange={setOrigin} showErrors />
+            </fieldset>
+            <ScaleFields draft={scale} fixtures={selected} points={[]} onChange={setScale} />
+          </>}
           <div className="row actions">
             <button className="primary" type="submit" disabled={!valid || busy}>{busy ? t.pending : t.start}</button>
           </div>
@@ -143,7 +163,7 @@ function SightingPad({ mark, head, busy, onPending, onSight, onUnsight, onAim, o
   const frozen = motion?.motion?.lock === "hard";
   const held = motion?.motion?.pan.layer === "manual" && motion.motion.tilt.layer === "manual";
   const moving = motion?.motion?.pan.moving || motion?.motion?.tilt.moving;
-  const canAim = Boolean(head.position && (mark.xyz || mark.sights.filter((sight) => sight.fixture !== head.id).length >= 2));
+  const canAim = Boolean(head.position && (mark.xyz || mark.known || mark.sights.filter((sight) => sight.fixture !== head.id).length >= 2));
   const disabled = busy || padPending || reading;
   const asyncSpan = async () => {
     const center = motion?.sent ?? motion?.manual;
@@ -244,7 +264,7 @@ function Coverage({ coverage, sights, headName, markName }: {
   );
 }
 
-function Result({ preview, fixtures, zones, origin, headName, markName, showName, applied, busy, onError, onApply, onRetake, onUndo }: {
+function Result({ preview, fixtures, zones, origin, headName, markName, showName, applied, quick, busy, error, onError, onApply, onKeepPlan, onRetake, onUndo }: {
   preview: Preview;
   fixtures: PlanFixture[];
   zones: PlanZone[];
@@ -253,38 +273,69 @@ function Result({ preview, fixtures, zones, origin, headName, markName, showName
   markName: (id: string) => string;
   showName: (id: string) => string;
   applied: boolean;
+  quick: boolean;
   busy: boolean;
+  error: string;
   onError: (message: string) => void;
-  onApply: () => void;
+  onApply: (rescalePlan: boolean) => Promise<boolean>;
+  onKeepPlan: () => void;
   onRetake: (point: string, fixture: string) => void;
   onUndo: () => void;
 }): ReactElement {
   const texts = useT();
   const t = texts.sharedSights;
+  const [reviewResize, setReviewResize] = useState(false);
+  const { resize } = preview;
   const metric = preview.units === "metres";
   const base = metric ? origin : zero;
   const amount = (value: number) => format(value, texts.decimalMark);
   const coordinate = (position: Point3) => [position.x - base.x, position.z - base.z, position.y - base.y].map(amount).join(" / ");
   const unit = metric ? "m" : t.relativeUnit;
+  const placed = metric ? fixtures.flatMap((fixture) => {
+    const { position } = fixture;
+    if (!position || fixture.absent) return [];
+    const reconstructed = preview.fixtures.some((head) => head.id === fixture.id);
+    if (!quick && !resize) return [fixture];
+    const point = { x: position.x, y: position.y, z: position.z };
+    return [{ ...fixture, hideName: reconstructed, position: resize && resize.fixtures.includes(fixture.id) ? scalePlanPoint(point, resize) : point }];
+  }) : [];
+  const reshaped = metric ? zones.map((zone) => resize?.zones.includes(zone.id) ? scalePlanZone(zone, resize) : zone) : [];
+  const comparison = resize ? zones.filter((zone) => resize.zones.includes(zone.id)) : [];
   const ghosts: PlanGhost[] = preview.fixtures.map((head) => ({
     id: `fixture:${head.id}`, name: headName(head.id), description: t.previewHead.replace("{name}", () => headName(head.id)),
-    position: head.position, yaw: head.yaw,
+    position: head.position, yaw: head.yaw, uncertainty: quick ? head.uncertainty : undefined,
   }));
   for (const point of preview.points) {
     ghosts.push({ id: `point:${point.id}`, name: markName(point.id), description: t.previewMark.replace("{name}", () => markName(point.id)), position: point.position });
   }
+  const margin = (value: number) => `± ${amount(value)} ${unit}`;
   return (
     <div className="survey-result">
       <h4>{t.preview}</h4>
       <p className={metric ? "hint" : "warn"}>{metric ? t.metric : t.relative}</p>
+      {quick && <p className="hint">{t.quickResultHelp}</p>}
+      {resize && !applied && (
+        <div className="survey-resize-banner">
+          <h4>{t.resizeTitle}</h4>
+          <p>{t.resizeReason}</p>
+          <ResizeMeasurements resize={resize} />
+          {resize.blocked.length > 0 && <ul className="warn">{resize.blocked.map((message) => <li key={message}>{message}</li>)}</ul>}
+        </div>
+      )}
       <figure className="survey-plan">
-        <figcaption className="hint">{texts.viewTop} · {texts.audience} ↓</figcaption>
-        <StagePlan fixtures={metric ? fixtures.filter((fixture) => fixture.position && !fixture.absent) : []} zones={metric ? zones : []}
-          onError={onError} compact ghosts={ghosts} beamsShown={false} height={350} />
+        <figcaption className="hint">
+          {texts.viewTop} · {texts.audience} ↓
+          {resize && <span className="survey-resize-legend">{t.resizeLegend}</span>}
+        </figcaption>
+        <StagePlan fixtures={placed} zones={reshaped} comparisonZones={comparison} onError={onError} compact shownColors={{}}
+          ghosts={ghosts} beamsShown={false} height={350} />
       </figure>
       <div className="survey-table-wrap">
         <table className="survey-table" role="table">
-          <thead><tr><th scope="col">{texts.heads}</th><th scope="col">X / Y / Z ({unit})</th><th scope="col">{t.yaw}</th><th scope="col">{t.tilt}</th><th scope="col">{t.uncertainty} ({unit})</th><th scope="col">{t.rms}</th></tr></thead>
+          <thead><tr><th scope="col">{texts.heads}</th><th scope="col">X / Y / Z ({unit})</th><th scope="col">{t.yaw}</th><th scope="col">{t.tilt}</th>{quick ? <>
+            <th scope="col">{t.quickHorizontal}</th><th scope="col">{t.quickVertical}</th>
+          </> : <th scope="col">{t.uncertainty} ({unit})</th>}
+           <th scope="col">{t.rms}</th></tr></thead>
           <tbody>
             {preview.fixtures.map((head) => (
               <tr key={head.id}>
@@ -292,7 +343,10 @@ function Result({ preview, fixtures, zones, origin, headName, markName, showName
                 <td className="survey-position"><span aria-hidden="true">X / Y / Z ({unit})</span>{coordinate(head.position)}</td>
                 <td><span aria-hidden="true">{t.yaw}</span>{amount(head.yaw)}°</td>
                 <td><span aria-hidden="true">{t.tilt}</span>{amount(head.tiltOffset)}°</td>
-                <td><span aria-hidden="true">{t.uncertainty} ({unit})</span>{amount(head.positionSigma)}</td>
+                {quick ? <>
+                  <td className="survey-band"><span aria-hidden="true">{t.quickHorizontal}</span>{margin(head.uncertainty.xy)}</td>
+                  <td className="survey-band"><span aria-hidden="true">{t.quickVertical}</span>{margin(head.uncertainty.z)}</td>
+                </> : <td><span aria-hidden="true">{t.uncertainty} ({unit})</span>{amount(head.positionSigma)}</td>}
                 <td className={head.errorDeg > 3 ? "warn" : undefined}><span aria-hidden="true">{t.rms}</span>{amount(head.errorDeg)}°</td>
               </tr>
             ))}
@@ -308,10 +362,19 @@ function Result({ preview, fixtures, zones, origin, headName, markName, showName
             <span role="status">{t.applied}</span>
             <button className="ghost" type="button" onClick={onUndo} disabled={busy}>{t.undoApply}</button>
           </> : <>
-            <button className="primary" type="button" onClick={onApply} disabled={busy || !preview.applicable}>{t.patchApply}</button>
+            {resize ? <>
+              <button className="primary" type="button" onClick={() => setReviewResize(true)}
+                disabled={busy || !preview.applicable || resize.blocked.length > 0}>{t.resizeReview}</button>
+              <button type="button" className="ghost" disabled={busy} onClick={onKeepPlan}>{t.resizeKeep}</button>
+            </> : <button className="primary" type="button" onClick={() => void onApply(false)} disabled={busy || !preview.applicable}>{t.patchApply}</button>}
             {!preview.applicable && <span className="hint">{t.unavailable}</span>}
           </>}
         </div>
+      )}
+      {resize && reviewResize && !applied && (
+        <ResizeReview resize={resize} headName={headName} zoneName={(id) => zones.find((zone) => zone.id === id)?.name ?? id}
+          sharedWith={preview.sharedWith.map(showName)} busy={busy} error={error} onClose={() => setReviewResize(false)}
+          onConfirm={() => void onApply(true).then((done) => { if (done) setReviewResize(false); })} />
       )}
       <details className="survey-errors">
         <summary>{t.errors}</summary>
@@ -350,6 +413,7 @@ export function SharedSights({ fixtures, zones, showName, onApplied }: {
   const [result, setResult] = useState<ViewResult>();
   const [undo, setUndo] = useState<{ id: string; preview: string }>();
   const newMark = useRef<HTMLButtonElement>(null);
+  const focusNewMark = useRef(false);
   const headSelect = useRef<HTMLSelectElement>(null);
   const solveHeading = useRef<HTMLHeadingElement>(null);
 
@@ -421,6 +485,11 @@ export function SharedSights({ fixtures, zones, showName, onApplied }: {
   );
   const candidates = fixtures.filter((head) => report?.eligibleFixtures.includes(head.id));
   const session = report?.session;
+  useEffect(() => {
+    if (busy || !session || !focusNewMark.current || !newMark.current || newMark.current.disabled) return;
+    focusNewMark.current = false;
+    newMark.current.focus();
+  }, [busy, session]);
   const headName = (id: string) => fixtures.find((fixture) => fixture.id === id)?.name ?? id;
   if (!session) {
     return (
@@ -430,8 +499,13 @@ export function SharedSights({ fixtures, zones, showName, onApplied }: {
         {notice && <p role="status">{notice}</p>}
         {undoAction}
         {report ? (
-          <Setup heads={candidates} busy={busy} onStart={(args) => void mutate("start", { ...args, revision: null }, () => {
-            window.requestAnimationFrame(() => newMark.current?.focus());
+          <Setup heads={candidates} zones={zones} busy={busy} onError={setError} onStart={(args, placements) => void run(async () => {
+            const shared = placements.length > 0 && report.sharedWith.length > 0;
+            if (shared && !window.confirm(t.shared.replace("{shows}", () => report.sharedWith.map(showName).join(", ")))) return;
+            const started = await cmd<SurveyReport>("calibration.shared.start", { ...args, revision: null, draftPlacements: placements, shared });
+            focusNewMark.current = true;
+            setCurrent(started);
+            if (placements.length) onApplied();
           })} />
         ) : (
           <div className="row">
@@ -444,14 +518,16 @@ export function SharedSights({ fixtures, zones, showName, onApplied }: {
   }
 
   const { revision } = session;
+  const quick = session.priorSigma !== undefined;
   const members: Fixture[] = session.fixtures.map((id) => candidates.find((fixture) => fixture.id === id) ?? { id, name: headName(id) });
   const point = session.points.find((mark) => mark.id === selection.point) ?? session.points[0];
   const member = members.find((head) => head.id === selection.head) ?? members.find((head) => head.id === session.reference);
   const activeHead = member && candidates.some((head) => head.id === member.id) ? member : undefined;
   const markName = (id: string) => session.points.find((mark) => mark.id === id)?.label ?? id;
   const marks: Named[] = session.points.map((mark) => ({ id: mark.id, name: mark.label }));
-  const draft = override?.session === session.id ? override.draft : scaleDraft(session.scale);
-  const scale = scaleOf(draft, members, marks);
+  const scaleZones = quick || session.scale?.kind === "stageWidth" ? zones : undefined;
+  const draft = override?.session === session.id ? override.draft : scaleDraft(session.scale, scaleZones);
+  const scale = scaleOf(draft, members, marks, scaleZones);
   const resultNow = result?.revision === revision ? result : undefined;
   const currentPreview = resultNow?.reply.ok ? resultNow.reply : undefined;
   const failure = resultNow?.reply.ok === false ? resultNow.reply : undefined;
@@ -464,13 +540,20 @@ export function SharedSights({ fixtures, zones, showName, onApplied }: {
   const pair = point && activeHead ? { point: point.id, fixture: activeHead.id, revision } : undefined;
   const customOrigin = Object.values(session.origin).some((value) => value !== 0);
   const origin = { x: session.origin.x, y: session.origin.z, z: session.origin.y };
-  const apply = (preview: Preview) => void run(async () => {
+  const calculate = (chosenScale: SurveyScale | null) => void run(async () => {
+    setResult(undefined);
+    const reply = await cmd<SolveReply>("calibration.shared.solve", { revision, scale: chosenScale });
+    setResult({ revision, reply, scale: chosenScale, fixtures, zones });
+    window.requestAnimationFrame(() => solveHeading.current?.focus());
+  });
+  const apply = (preview: Preview, rescalePlan: boolean) => run(async () => {
     if (!resultNow || !preview.applicable || preview.units !== "metres") return;
     const shared = preview.sharedWith.length > 0;
-    if (shared && !window.confirm(t.shared.replace("{shows}", () => preview.sharedWith.map(showName).join(", ")) + "\n" + t.sharedConfirm)) return;
-    const reply = await cmd<SolveReply>("calibration.shared.solve", { revision, scale: resultNow.scale, apply: true, preview: preview.preview, shared });
+    if (shared && !rescalePlan && !window.confirm(t.shared.replace("{shows}", () => preview.sharedWith.map(showName).join(", ")) + "\n" + t.sharedConfirm)) return;
+    const reply = await cmd<SolveReply>("calibration.shared.solve", { revision, scale: resultNow.scale, apply: true, preview: preview.preview, shared, ...(rescalePlan ? { rescalePlan } : {}) });
     if (reply.ok && reply.proposal) {
       setUndo({ id: reply.proposal, preview: preview.preview });
+      if (rescalePlan) read();
       onApplied();
     } else {
       setResult({ ...resultNow, reply });
@@ -485,6 +568,7 @@ export function SharedSights({ fixtures, zones, showName, onApplied }: {
 
   return (
     <div className="survey" aria-busy={busy}>
+      {quick && <h3>{t.quickMode}</h3>}
       <div className="row survey-session">
         <span className="hint">{t.reference}{texts.colon} {headName(session.reference)}</span>
         <span className="hint">{t.origin}{texts.colon} {customOrigin ? `${origin.x} / ${origin.y} / ${origin.z} m` : t.defaultOrigin}</span>
@@ -499,6 +583,7 @@ export function SharedSights({ fixtures, zones, showName, onApplied }: {
       {undo?.preview !== currentPreview?.preview && undoAction}
       <section className="survey-section" aria-labelledby="survey-capture">
         <h3 id="survey-capture">{t.capture}</h3>
+        {quick && <p className="hint">{t.quickCaptureHelp}</p>}
         <Coverage coverage={coverage} sights={sightCount} headName={headName} markName={markName} />
         <div className="survey-fields">
           {point && (
@@ -533,10 +618,10 @@ export function SharedSights({ fixtures, zones, showName, onApplied }: {
                 onSight={() => void mutate<SightingReply>("sight", pair, (reply) => { if (reply.note) setNotice(reply.note); })}
                 onUnsight={() => void mutate("unsight", pair)}
                 onAim={() => run(async () => {
-                  const reply = await cmd<{ results: { error?: string }[] }>("calibration.shared.aim", pair);
-                  const aimError = reply.results.find((item) => item.error)?.error;
-                  if (aimError) throw new Error(aimError);
-                  setNotice(t.aimed);
+                  const reply = await cmd<AimReply>("calibration.shared.aim", pair);
+                  const aim = reply.results.find((item) => item.fixture === pair.fixture);
+                  if (aim?.error) throw new Error(aim.error);
+                  setNotice(aim?.missBy === undefined ? t.aimed : `${t.aimed} · ${estimatedMiss(texts, aim.missBy)}`);
                 })}
               />
             )}
@@ -566,33 +651,37 @@ export function SharedSights({ fixtures, zones, showName, onApplied }: {
       <section className="survey-section" aria-labelledby="survey-calculate">
         <h3 ref={solveHeading} id="survey-calculate" tabIndex={-1}>{t.calculate}</h3>
         <fieldset disabled={actionDisabled} className="survey-edit">
-          <ScaleFields draft={draft} fixtures={members} points={marks} onChange={(next) => {
+          {quick && <p className="hint">{t.quickScaleHelp}</p>}
+          <ScaleFields draft={draft} fixtures={members} points={marks} zones={scaleZones} onChange={(next) => {
             setOverride({ session: session.id, draft: next });
             setResult(undefined);
           }} />
           <div className="row actions">
             <button className="primary" type="button" disabled={!sightCount || scale === undefined || Boolean(report.problem)} onClick={() => {
               if (scale === undefined) return;
-              void run(async () => {
-                setResult(undefined);
-                const reply = await cmd<SolveReply>("calibration.shared.solve", { revision, scale });
-                setResult({ revision, reply, scale });
-                window.requestAnimationFrame(() => solveHeading.current?.focus());
-              });
+              calculate(scale);
             }}>{busy ? t.pending : t.calculate}</button>
           </div>
         </fieldset>
         {failure && <Failure reason={failure.reason} />}
         {failure?.checkInversions?.length ? <p className="warn">{t.checks} · {failure.checkInversions.map(headName).join(", ")}</p> : null}
-        {currentPreview && (
-          <Result preview={currentPreview} fixtures={fixtures} zones={zones} origin={session.origin} headName={headName} markName={markName}
-            showName={showName} applied={undo?.preview === currentPreview.preview} busy={actionDisabled} onError={setError}
-            onApply={() => apply(currentPreview)} onRetake={retake} onUndo={revert} />
+        {currentPreview && resultNow && (
+          <Result key={currentPreview.preview} preview={currentPreview} fixtures={resultNow.fixtures} zones={resultNow.zones} origin={session.origin}
+            headName={headName} markName={markName} showName={showName} applied={undo?.preview === currentPreview.preview}
+            quick={quick} busy={actionDisabled} error={error} onError={setError} onApply={(rescale) => apply(currentPreview, rescale)}
+            onKeepPlan={() => {
+              const previous = resultNow.scale;
+              if (previous?.kind !== "stageWidth") return;
+              const drawnScale: SurveyScale = { kind: "stageWidth", zone: previous.zone };
+              setOverride({ session: session.id, draft: scaleDraft(drawnScale, scaleZones) });
+              calculate(drawnScale);
+            }}
+            onRetake={retake} onUndo={revert} />
         )}
       </section>
       {editorNow?.kind === "mark" && (
         <MarkEditor key={editorNow.id ?? "new"} mark={session.points.find((mark) => mark.id === editorNow.id)}
-          suggestedName={`P${session.points.length + 1}`} customOrigin={customOrigin} zones={zones} busy={busy} error={error} onClose={close}
+          suggestedName={`P${session.points.length + 1}`} customOrigin={customOrigin} zones={zones} quick={quick} busy={busy} error={error} onClose={close}
           onSave={(data) => void mutate<MarkReply>("point", { ...data, id: editorNow.id, revision: editorNow.revision }, (reply) => {
             setSelection((previous) => ({ ...previous, point: reply.point }));
             close();

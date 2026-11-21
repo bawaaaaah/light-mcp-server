@@ -20,6 +20,8 @@ export interface BasisSource {
 const hash = (v: unknown) => createHash("sha1").update(stableStringify(v)).digest("hex").slice(0, 12);
 const yawOf = (o: BasisSource["patch"]["orientation"]) => (((o?.yaw ?? 0) % 360) + 360) % 360;
 
+const geometryPosition = (p: BasisSource["patch"]["position"]) => p ? { x: p.x, y: p.y, z: p.z } : null;
+
 /**
  * A short fingerprint of what makes a stored pan/tilt point where it pointed, in three parts `geometry.aiming.stops`
  * (decision of the user, 2026-11-15: a correction of the calibration or of the travel only stales the heads aimed at a
@@ -38,7 +40,7 @@ export function basisOf(f: BasisSource): string {
   const o = f.patch.orientation;
   const geometry = {
     model: [f.patch.manufacturer, f.patch.model],
-    position: f.patch.position ?? null,
+    position: geometryPosition(f.patch.position),
     hung: isHung(f.patch),
     invertPan: o?.invertPan ?? false,
     invertTilt: o?.invertTilt ?? false,
@@ -57,7 +59,7 @@ export function legacyBasisOf(f: BasisSource): string {
   const o = f.patch.orientation;
   return hash({
     model: [f.patch.manufacturer, f.patch.model],
-    position: f.patch.position ?? null,
+    position: geometryPosition(f.patch.position),
     hung: isHung(f.patch),
     yaw: yawOf(o),
     invertPan: o?.invertPan ?? false,

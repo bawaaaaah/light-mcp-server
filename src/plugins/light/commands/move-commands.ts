@@ -8,6 +8,7 @@ import type { ShowRuntime } from "../show/runtime.js";
 import { boundPosition, calibrate, correctionOf, type CalibrationSample } from "../venue/aim.js";
 import type { Position } from "../engine/move.js";
 import { aimSetupOf } from "../venue/venue.js";
+import { expectedMiss, DRAWN_MARK_SIGMA } from "../venue/placement-uncertainty.js";
 import { isHung } from "../venue/orientation.js";
 import { zoneAimPoint } from "../venue/stage.js";
 import { say } from "../../../core/lang.js";
@@ -210,11 +211,11 @@ export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, ne
     titleEn: "Aim",
     hints: "I",
     changes: ["motion"],
-    description: "Points moving heads at a stage zone (its aiming point: the centre of its surface unless one was placed; at `height` metres above its floor, by default the zone's own aiming height, else 1.5 = a standing person's face) or at a point {x,y,z} in metres. Needs the fixtures' position, mount and orientation (yaw, calibration). Sets a manual position, direct like the XY pad (no glide: the heads go there at once, bounded by the speed rules only); out-of-reach fixtures are reported (with `unplaced: true` when the fixture has no stage position); the zone the heads then hold is reported as `aimed` by position.list (the Live's « Zones » widget, T28) until a gesture replaces it. To make a look go to a zone or along a path of zones, see look.put move.at.zone and move.at.path. Heads frozen hard (motion.freeze) are left out and listed in refused; refused when all are.",
+    description: "Points moving heads at a stage zone (its aiming point: the centre of its surface unless one was placed; at `height` metres above its floor, by default the zone's own aiming height, else 1.5 = a standing person's face) or at a point {x,y,z} in metres. Needs the fixtures' position, mount and orientation (yaw, calibration). Sets a manual position, direct like the XY pad (no glide: the heads go there at once, bounded by the speed rules only); out-of-reach fixtures are reported (with `unplaced: true` when the fixture has no stage position); the zone the heads then hold is reported as `aimed` by position.list (the Live's « Zones » widget, T28) until a gesture replaces it. To make a look go to a zone or along a path of zones, see look.put move.at.zone and move.at.path. For an uncertain placement each successful result includes missBy in metres; optional targetSigma overrides the mark uncertainty (drawn zone: 0.3 m). Heads frozen hard (motion.freeze) are left out and listed in refused; refused when all are.",
     right: "commands:position",
     profiles: ["live", "design", "setup"],
-    schema: Target.extend({ zone: z.string().optional(), point: z.object({ x: z.number(), y: z.number(), z: z.number() }).optional(), height: z.number().optional() }),
-    run: ({ zone, point, height, ...t }) => {
+    schema: Target.extend({ zone: z.string().optional(), point: z.object({ x: z.number(), y: z.number(), z: z.number() }).optional(), height: z.number().optional(), targetSigma: z.number().finite().nonnegative().optional() }),
+    run: ({ zone, point, height, targetSigma, ...t }) => {
       let target = point;
       if (zone) {
         const zn = show.zones.get(zone);
@@ -223,7 +224,12 @@ export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, ne
       }
       if (!target) throw new Error(say("zone ou point requis", "zone or point required"));
       const { ids, refused } = unlocked(targets(t));
-      const results = show.aim(ids, target);
+      const destination = target;
+      const results = show.aim(ids, destination).map(result => {
+        const position = show.venue.fixtures.get(result.fixture)?.position;
+        if (result.error || !position?.uncertainty) return result;
+        return { ...result, missBy: expectedMiss({ position }, position.uncertainty, destination, targetSigma ?? (zone ? DRAWN_MARK_SIGMA : 0)) };
+      });
       // the zone the heads hold, said by position.list (the Live's « Zones » widget, T28) until a gesture replaces it
       if (zone) show.markAimedZone(results.flatMap((r) => (r.error ? [] : [r.fixture])), zone);
       return { target, results, ...refusedOf(refused) };
@@ -460,7 +466,7 @@ export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, ne
     if (o?.swapPanTilt) [pan, tilt] = [tilt, pan];
     return { pan, tilt, beyondStops };
   };
-  if (sharedCalibration) registerSharedCalibration(reg, show, sharedCalibration, outputPositionOf, BEYOND_STOPS_NOTE);
+  if (sharedCalibration) registerSharedCalibration(reg, show, sharedCalibration, outputPositionOf, BEYOND_STOPS_NOTE, () => [...samples.keys()].filter(f => samples.get(f)?.length));
   reg.register({
     name: "calibration.record",
     title: "Enregistrer un repère",
