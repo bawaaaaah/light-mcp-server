@@ -43,7 +43,7 @@ import type { HeadNow } from "./position-presets.js";
 import type { Bounds, Point3, TargetHold } from "../venue/target-aim.js";
 import { hardenLock, lockOf, lockState, type HeadFlips, type MotionLockState } from "./motion-lock.js";
 import { MotionController, type GoneKind, type MotionExplanation, type MotionRun } from "./motion-controller.js";
-import { exitProgress, played, seedOf, type TempoSource } from "./runtime-pure.js";
+import { exitProgress, faderByte, faderTravel, played, seedOf, type TempoSource } from "./runtime-pure.js";
 import { say } from "../../../core/lang.js";
 import { ANSWERING_ORIGINS, CommandError } from "../commands/registry.js";
 
@@ -1456,8 +1456,7 @@ export class ShowRuntime {
 
   /** A channel fader's travel: its level within its range (a QLC+ slider limited to 0..200 never goes past 200), 0..1 of 255. */
   private faderTravel(fader: ChannelFader): number {
-    const { min, max } = fader.range ?? { min: 0, max: 255 };
-    return (min + this.faderLevel(fader) * (max - min)) / 255;
+    return faderTravel(fader.range, this.faderLevel(fader));
   }
 
   /**
@@ -2219,7 +2218,7 @@ export class ShowRuntime {
         for (const c of fader.channels) {
           if (frame.lit.has(c.fixture) || !pass.trackColours.get(c.fixture)?.has(c.offset)) continue;
           const own = doses.faderValue(fader, travel, c.fixture, c.offset);
-          if (!own.doses && Math.round(own.level * 255) > 0) frame.lit.add(c.fixture);
+          if (!own.doses && faderByte(own.level) > 0) frame.lit.add(c.fixture);
         }
       }
   }
@@ -2260,7 +2259,7 @@ export class ShowRuntime {
           if (k !== 1) buf[index] = Math.round(buf[index]! * k);
         }
         // rounded to a byte like any value sent; the highest is taken on bytes
-        const value = Math.round(own.level * 255);
+        const value = faderByte(own.level);
         const top = highest.get(buf) ?? new Map<number, number>();
         highest.set(buf, top.set(index, Math.max(top.get(index) ?? 0, value)));
       }

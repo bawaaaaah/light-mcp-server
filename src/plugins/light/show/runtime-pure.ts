@@ -1,7 +1,17 @@
 /**
  * Pure helpers of the show runtime (show/runtime.ts, show/motion-controller.ts): no state, no clock, no I/O.
  */
-import type { Look } from "./model.js";
+import type { ChannelFader, Look } from "./model.js";
+
+/** Map a channel fader's level to its configured DMX travel, normalized to 0..1. */
+export function faderTravel(range: ChannelFader["range"], level: number): number {
+  const { min, max } = range ?? { min: 0, max: 255 };
+  return (min + level * (max - min)) / 255;
+}
+
+export function faderByte(travel: number): number {
+  return Math.round(travel * 255);
+}
 
 /** The tempo the show plays at (the engine's clock). */
 export interface TempoSource {

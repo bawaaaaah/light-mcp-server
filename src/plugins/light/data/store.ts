@@ -174,6 +174,17 @@ export class Collection<T extends { id: string }> {
     return this.pendingLive.has(id);
   }
 
+  /** The last saved copy while a new live value is waiting to be written. */
+  getPersisted(id: string): T | undefined {
+    if (!this.hasPendingLive(id)) return this.get(id);
+    if (!ID_RE.test(id)) return undefined;
+    try {
+      return this.store.readManifest(`${this.name}/${id}.json`, this.schema.optional(), undefined);
+    } catch {
+      return undefined; // a missing or unreadable copy supplies no persisted value
+    }
+  }
+
   /** Adopt a fully validated transaction member already on disk. The caller publishes the
    * store notification once every member and playback snapshot are visible. */
   adoptPersisted(item: T): void {

@@ -10,7 +10,7 @@ import { managedGoboKey, type RangeArtwork } from "./gobo-reference.js";
 import { scan, childrenNamed } from "./qxf-xml.js";
 import { decodeXmlReferences } from "./definition-files.js";
 import { GENERIC_DIMMER_NAMES, sameName } from "./names.js";
-import { capabilityKind, capabilityTags, type CapabilityTag } from "./qxf-capabilities.js";
+import { capabilityAliasModes, capabilityKind, capabilityTags, type CapabilityTag } from "./qxf-capabilities.js";
 
 export type ColorComponent = "red" | "green" | "blue" | "white" | "amber" | "uv" | "cyan" | "magenta" | "yellow" | "lime" | "warmWhite" | "coldWhite";
 
@@ -47,6 +47,8 @@ export interface FixtureMode {
   channels: string[]; // channel names, by DMX offset
   /** Cells: each head lists the DMX offsets of its channels. */
   heads: number[][];
+  /** A capability alias in the source can change the function of a physical slot in this mode. */
+  capabilityAliases?: true;
   /** Pan/tilt travel in degrees (mode-specific physical section, else the fixture's). */
   panMax?: number;
   tiltMax?: number;
@@ -68,7 +70,7 @@ export interface FixtureDefinition {
   beamAngleMin?: number;
 }
 
-const ARRAYS = new Set(["Channel", "Capability", "Mode", "Head"]);
+const ARRAYS = new Set(["Alias", "Channel", "Capability", "Mode", "Head"]);
 /**
  * The parser's entity decoder: the five XML entities, the numeric character references (a Latin-1 file holds a letter
  * outside Latin-1 as `&#x175;`, library.duplicate writes one) and a DOCTYPE's own entities — never HTML's named ones
@@ -345,6 +347,13 @@ function parsedDefinition(xml: string, entitiesRead?: (value: Record<string, str
     const heads = ((m.Head as Record<string, unknown>[]) ?? []).map((h) => ((h.Channel as unknown[]) ?? []).map((x) => Number(text(x))));
     return { name: String(m["@_Name"]), channels: chans.map((c) => c.name), heads, ...physicalOf(m.Physical) };
   });
+  const aliases = nodes.flatMap((node) => ((node.Capability as Record<string, unknown>[]) ?? [])
+    .flatMap((capability) => ((capability.Alias as Record<string, unknown>[]) ?? [])
+      .map((alias) => typeof alias?.["@_Mode"] === "string" ? alias["@_Mode"] : undefined)));
+  if (aliases.length) {
+    const affected = capabilityAliasModes(modes.map((mode) => mode.name), aliases);
+    for (const mode of modes) if (affected.has(mode.name)) mode.capabilityAliases = true;
+  }
   const def = { manufacturer: text(root.Manufacturer), model: text(root.Model), type: text(root.Type), channels, modes, ...physicalOf(root.Physical) };
   return { def, ordered, nodes };
 }

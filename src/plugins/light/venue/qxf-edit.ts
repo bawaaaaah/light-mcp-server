@@ -9,6 +9,7 @@ import { QxfFragment, numberAttr } from "./qxf-fragment.js";
 import { effectiveCapabilityResource, isPicturePreset, IMAGE_INSTRUCTION, readImageInstruction } from "./qxf-resource.js";
 import { managedGoboKey } from "./gobo-reference.js";
 import { artworkBindingsChanged, parseQxf, qxfArtworkBindings } from "./qxf-import.js";
+import { capabilityAliasModes } from "./qxf-capabilities.js";
 import { decodeXmlReferences } from "./definition-files.js";
 import { escapeAttr, scan } from "./qxf-xml.js";
 import { qxfDraftSchema, type QxfDraft, type QxfChannelDraft, type QxfModeDraft, type QxfCapabilityDraft } from "./qxf-draft.js";
@@ -111,17 +112,9 @@ export interface QxfAuditionSource {
 export function readQxfAuditionSource(xml: string): QxfAuditionSource {
   const doc = document(xml);
   const draft = draftFrom(doc);
-  const modes = new Set(draft.modes.map(mode => mode.name));
-  const aliasModes = new Set<string>();
-  for (const channel of doc.root.children("Channel")) {
-    for (const cap of channel.children("Capability")) {
-      for (const alias of cap.children("Alias")) {
-        const mode = alias.attr("Mode");
-        if (!mode || !modes.has(mode)) return { draft, aliasModes: modes };
-        aliasModes.add(mode);
-      }
-    }
-  }
+  const aliases = doc.root.children("Channel").flatMap((channel) => channel.children("Capability")
+    .flatMap((cap) => cap.children("Alias").map((alias) => alias.attr("Mode"))));
+  const aliasModes = capabilityAliasModes(draft.modes.map((mode) => mode.name), aliases);
   return { draft, aliasModes };
 }
 

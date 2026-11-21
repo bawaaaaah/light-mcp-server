@@ -32,6 +32,17 @@ export function capabilityKind(c: { name: string; preset?: string; color?: strin
 const isNeutral = (name: string, preset: string) =>
   /^(NoFunction|ShutterOpen|ShutterClose|PrismEffectOff|RotationStop|LampOn|LampOff)$/.test(preset) || /^(no function|nothing|off|open|closed?|blackout|stop)$/i.test(name);
 
+/** Modes where a native QLC+ capability alias can change the meaning of a DMX slot. */
+export function capabilityAliasModes(modeNames: Iterable<string>, aliases: Iterable<string | undefined>): Set<string> {
+  const modes = new Set(modeNames);
+  const affected = new Set<string>();
+  for (const alias of aliases) {
+    if (!alias || !modes.has(alias)) return modes;
+    affected.add(alias);
+  }
+  return affected;
+}
+
 /**
  * A range that resets the fixture: « reset », « resets » or « resetting » as a whole word (never
  * « Preset 1 », « Colour presets », « No reset », nor a setting switched off: « Tilt reset off »,
