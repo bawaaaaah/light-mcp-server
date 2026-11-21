@@ -1,12 +1,13 @@
 /** Process-crash recovery for a multi-file definition edit. A definition commits by atomically publishing its
  * journal in the venue history. Track-only V1 batches still commit by unlinking the journal. Startup recovers under the data-root lease. */
 import { createHash, randomUUID } from "node:crypto";
-import { linkSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { say } from "../../../core/lang.js";
 import { withDefinitionLocks } from "../venue/definition-lock.js";
 import { parseLibraryId, writeWhole } from "../venue/library.js";
+import { settingsOn } from "./show-folders.js";
 import { ID_RE } from "./store.js";
 
 const journalName = ".definition-migration.pending.json";
@@ -144,9 +145,50 @@ export function readMigrationHistory(root: string, stamp: string, definition: st
   } };
 }
 
+// A second directory entry keeps the prepared journal recoverable if the public pending name
+// disappears. Its content hash also identifies in-place damage after a process restart.
+const anchorPattern = /^\.definition-migration-([0-9a-f]{64})\.prepared$/;
+const anchorName = (bytes: Buffer) => ".definition-migration-" + hash(bytes) + ".prepared";
+
+function preparedAnchor(root: string): string | undefined {
+  if (!lstatSync(root, { throwIfNoEntry: false })) return undefined;
+  const names = readdirSync(root).filter(name => anchorPattern.test(name));
+  if (names.length > 1) throw new Error("Conflicting prepared definition migrations");
+  return names[0];
+}
+
+function removeOwned(file: string, bytes: Buffer): void {
+  const current = readEnvelope(file);
+  if (!current) return;
+  if (!current.equals(bytes)) throw new Error("Definition migration journal changed: " + path.basename(file));
+  rmSync(file);
+}
+
+function checkShowMembership(root: string, venue: string, id: string): void {
+  const manifest = path.join(root, "shows", id, "show.json");
+  const stat = lstatSync(manifest, { throwIfNoEntry: false });
+  if ((stat && !stat.isFile()) || settingsOn(root, id).venue !== venue) {
+    throw new Error("Definition migration show changed venue: " + id);
+  }
+}
+
+function checkMigrationShows(root: string, members: readonly { file: string }[], kind: JournalKind): string | undefined {
+  if (kind === "fixture-tracks") return undefined;
+  const [, venue] = checkedParts(definitionMember(members));
+  const shows = new Set<string>();
+  for (const { file } of members) {
+    const [scope, id] = checkedParts(file);
+    if (scope === "shows") shows.add(id);
+  }
+  for (const id of shows) checkShowMembership(root, venue, id);
+  return venue;
+}
+
 /** Check every precondition first, including duplicate paths and the total recovery size. */
-export function prepareMigrationJournal(root: string, files: readonly MigrationFile[], kind: JournalKind = "definition", at = new Date()): () => string | undefined {
+function startMigrationJournal(root: string, files: readonly MigrationFile[], kind: JournalKind, at = new Date()) {
   checkMemberSet(files, kind);
+  const venue = checkMigrationShows(root, files, kind);
+  if (preparedAnchor(root)) throw new Error("A prepared definition migration needs recovery");
   if (files.reduce((size, f) => size + f.before.length + f.after.length, 0) > MAX_MIGRATION_BYTES) throw new Error("Definition migration exceeds recovery limit");
   const stamp = kind === "definition" ? at.toISOString().replace(/[:.]/g, "-") + "-" + randomUUID() + "-migration" : undefined;
   const receipt = stamp && receiptPath(root, stamp, definitionMember(files));
@@ -158,24 +200,47 @@ export function prepareMigrationJournal(root: string, files: readonly MigrationF
   const bytes = Buffer.from(JSON.stringify(stamp ? { version: 2, stamp, members } : { version: 1, kind, members }));
   if (bytes.length > (stamp ? maxEnvelopeBytes : MAX_MIGRATION_BYTES)) throw new Error("Definition migration journal exceeds recovery limit");
   const pending = path.join(root, journalName);
+  const anchor = path.join(root, anchorName(bytes));
   const temporary = pending + "." + randomUUID();
   try {
     writeFileSync(temporary, bytes, { flag: "wx", mode: 0o600, flush: true });
     linkSync(temporary, pending); // never replace an unresolved earlier migration
+    try { linkSync(temporary, anchor); }
+    catch (error) { removeOwned(pending, bytes); throw error; }
   } finally { rmSync(temporary, { force: true }); }
-  return () => {
-    if (receipt && stamp) {
-      receiptPath(root, stamp, definitionMember(files), true);
-      // This exclusive link is the commit point. A backup volume can be a different filesystem.
-      try { linkSync(pending, receipt); }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
-        writeWhole(receipt, bytes, true, undefined, 0o600);
+  return {
+    checkMember(file: string) {
+      const [scope, show] = checkedParts(file);
+      if (venue && scope === "shows") checkShowMembership(root, venue, show);
+    },
+    commit(this: void) {
+      checkMigrationShows(root, files, kind);
+      const assertPending = () => {
+        if (!readEnvelope(pending)?.equals(bytes)) throw new Error("Definition migration journal changed before commit");
+      };
+      assertPending();
+      if (receipt && stamp) {
+        receiptPath(root, stamp, definitionMember(files), true);
+        // Publish the captured bytes, independently of any externally mutable journal name.
+        writeWhole(receipt, bytes, true, assertPending, 0o600);
+        if (!readEnvelope(receipt)?.equals(bytes)) throw new Error("Definition migration receipt changed before commit");
+        removeOwned(pending, bytes);
+        if (!readEnvelope(receipt)?.equals(bytes)) throw new Error("Committed definition migration receipt changed");
+        removeOwned(anchor, bytes);
+      } else {
+        // The V1 decision is the final unlink of pending, including across a crash.
+        removeOwned(anchor, bytes);
+        assertPending();
+        rmSync(pending);
       }
-    }
-    rmSync(pending);
-    return stamp;
+      return stamp;
+    },
+    recover: () => recoverJournal(root, bytes),
   };
+}
+
+export function prepareMigrationJournal(root: string, files: readonly MigrationFile[], kind: JournalKind = "definition", at = new Date()): () => string | undefined {
+  return startMigrationJournal(root, files, kind, at).commit;
 }
 
 /** Publish all prepared files under the caller’s writer lock, or roll them back before returning. */
@@ -183,22 +248,24 @@ export function publishMigrationFiles(root: string, files: readonly MigrationFil
   at?: Date; write?: typeof writeWhole; checkPublished?: () => void; requireRecovery: () => void;
 }): string | undefined {
   const write = options.write ?? writeWhole;
-  const commit = prepareMigrationJournal(root, files, kind, options.at);
+  const journal = startMigrationJournal(root, files, kind, options.at);
   try {
     for (const member of files) {
       const target = path.join(root, member.file);
+      const mode = lstatSync(target).mode & 0o777;
       write(target, member.after, false, () => {
-        if (!readMigrationFile(root, member.file).equals(member.before)) throw new Error("Definition migration member changed: " + member.file);
-      }, lstatSync(target).mode & 0o777);
+        journal.checkMember(member.file);
+        if ((lstatSync(target).mode & 0o777) !== mode || !readMigrationFile(root, member.file).equals(member.before)) throw new Error("Definition migration member changed: " + member.file);
+      }, mode);
     }
     options.checkPublished?.();
     for (const member of files) {
       if (!readMigrationFile(root, member.file).equals(member.after)) throw new Error("Definition migration publication changed: " + member.file);
     }
-    return commit();
+    return journal.commit();
   } catch (error) {
     try {
-      const committed = recoverDefinitionMigration(root);
+      const committed = journal.recover();
       if (committed) return committed;
     } catch (recoveryError) {
       options.requireRecovery();
@@ -210,7 +277,7 @@ export function publishMigrationFiles(root: string, files: readonly MigrationFil
 
 /** An embedded runtime has no ownership of the data root and cannot recover it itself. */
 export function assertDefinitionMigrationSettled(root: string): void {
-  if (lstatSync(path.join(root, journalName), { throwIfNoEntry: false })) throw new Error(say(
+  if (lstatSync(path.join(root, journalName), { throwIfNoEntry: false }) || preparedAnchor(root)) throw new Error(say(
     "Une migration de définition est en attente. Ouvrez le dossier avec le serveur ou la CLI pour la récupérer.",
     "A definition migration is pending. Open the data with the server or offline CLI to recover it.",
   ));
@@ -218,17 +285,39 @@ export function assertDefinitionMigrationSettled(root: string): void {
 
 /** Called before a server or offline CLI opens any venue/show stores, under its data-root lease. */
 export function recoverDefinitionMigrationOnStartup(root: string): void {
-  if (lstatSync(path.join(root, journalName), { throwIfNoEntry: false })) {
+  if (lstatSync(path.join(root, journalName), { throwIfNoEntry: false }) || preparedAnchor(root)) {
     withDefinitionLocks([path.join(root, "fixtures")], false, () => recoverDefinitionMigration(root));
   }
 }
 
 export function recoverDefinitionMigration(root: string): string | undefined {
+  return recoverJournal(root);
+}
+
+function recoverJournal(root: string, expected?: Buffer): string | undefined {
   const pending = path.join(root, journalName);
-  const bytes = readEnvelope(pending);
+  const named = preparedAnchor(root);
+  const anchored = named ? readEnvelope(path.join(root, named)) : undefined;
+  const pendingBytes = readEnvelope(pending);
+  const bytes = expected ?? anchored ?? pendingBytes;
   if (!bytes) return;
+  const name = anchorName(bytes);
+  if ((named && (named !== name || !anchored || !anchored.equals(bytes))) || (pendingBytes && !pendingBytes.equals(bytes))) {
+    throw new Error("Conflicting definition migration journal; recovery suspended");
+  }
+  const anchor = path.join(root, name);
+  // If an external tool removed both names while this writer was alive, re-establish a
+  // durable undo record before the first rollback write. A later SIGKILL can then resume.
+  if (!named && !pendingBytes) writeWhole(anchor, bytes, true, undefined, 0o600);
+  const finishRecovery = () => {
+    removeOwned(pending, bytes);
+    removeOwned(anchor, bytes);
+  };
   const record = journalSchema.parse(JSON.parse(bytes.toString("utf8")));
   const { members } = record;
+  const kind = record.version === 2 ? "definition" : record.kind ?? "definition";
+  checkMemberSet(members, kind);
+  const venue = checkMigrationShows(root, members, kind);
   if (record.version === 2) {
     decodeReceipt(record);
     const receipt = readEnvelope(receiptPath(root, record.stamp, definitionMember(members)));
@@ -237,12 +326,11 @@ export function recoverDefinitionMigration(root: string): string | undefined {
       for (const member of members) {
         if (hash(readMigrationFile(root, member.file)) !== member.afterHash) throw new Error("Committed definition migration changed: " + member.file);
       }
-      rmSync(pending);
+      finishRecovery();
       return record.stamp;
     }
   } else {
     if (bytes.length > MAX_MIGRATION_BYTES) throw new Error("Invalid definition migration recovery journal");
-    checkMemberSet(members, record.kind ?? "definition");
   }
   const restore = members.flatMap(({ file, before, beforeHash, afterHash }) => {
     const original = Buffer.from(before, "base64");
@@ -257,12 +345,16 @@ export function recoverDefinitionMigration(root: string): string | undefined {
   });
   for (const { file, original, afterHash } of restore.reverse()) {
     const full = migrationFilePath(root, file);
+    const mode = lstatSync(full).mode & 0o777;
     writeWhole(full, original, false, () => {
-      if (hash(readMigrationFile(root, file)) !== afterHash) throw new Error("Concurrent definition migration recovery change: " + file);
-    }, lstatSync(full).mode & 0o777);
+      const [scope, id] = checkedParts(file);
+      if (venue && scope === "shows") checkShowMembership(root, venue, id);
+      if ((lstatSync(full).mode & 0o777) !== mode || hash(readMigrationFile(root, file)) !== afterHash) throw new Error("Concurrent definition migration recovery change: " + file);
+    }, mode);
   }
+  checkMigrationShows(root, members, kind);
   for (const { file, beforeHash } of members) {
     if (hash(readMigrationFile(root, file)) !== beforeHash) throw new Error("Definition migration recovery changed: " + file);
   }
-  rmSync(pending);
+  finishRecovery();
 }

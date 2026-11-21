@@ -7,7 +7,7 @@
  * `shared/<file>` (data/fixtures, every venue's). The trash keeps each removed file in a folder of its own under
  * data/backups/deleted-definitions, with where it came from; nothing is purged by itself (decision Q3).
  */
-import { copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, fchmodSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -86,8 +86,15 @@ export function copyDefinition(source: string, target: string): FixtureDefinitio
 export function writeWhole(target: string, bytes: Uint8Array, exclusive = false, beforePublish?: () => void, mode?: number): void {
   mkdirSync(path.dirname(target), { recursive: true });
   const tmp = `${target}.tmp-${randomBytes(6).toString("hex")}`;
+  const creationMode = mode !== undefined && process.platform !== "win32" ? 0o600 : mode;
+  const fd = openSync(tmp, "wx", creationMode);
   try {
-    writeFileSync(tmp, bytes, { mode });
+    try {
+      writeFileSync(fd, bytes);
+      // Explicit modes preserve an existing file. Apply ordinary permission bits to this
+      // descriptor after creation so umask cannot narrow them, without copying setuid bits.
+      if (mode !== undefined && process.platform !== "win32") fchmodSync(fd, mode & 0o777);
+    } finally { closeSync(fd); }
     beforePublish?.();
     if (exclusive) linkSync(tmp, target); // publish a new file atomically without clobbering a concurrent creation
     else renameSync(tmp, target);
