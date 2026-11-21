@@ -6,7 +6,7 @@ import type { MigrationBinding, MigrationFile } from "../data/definition-migrati
 import { stableStringify } from "../data/store.js";
 import { readDefinitionText } from "../venue/definition-files.js";
 import { headsOf } from "../venue/heads.js";
-import { findMode, type FixtureDefinition } from "../venue/qxf-import.js";
+import { findMode, GENERIC_DIMMER, type FixtureDefinition } from "../venue/qxf-import.js";
 import type { PatchedFixture, Venue } from "../venue/venue.js";
 import { engineValues } from "./library-edit-impact.js";
 import type { Replacement } from "./library-edit-migration.js";
@@ -18,28 +18,33 @@ export function referenceBindings(venue: Venue, changes: readonly Replacement<Pa
   const projected = new Map(changes.map(change => [change.before.id, change.after]));
   const cached = new Map<string, MigrationBinding>();
   const sources = new Map<string, { before: string; after: string }>();
+  const fileIdentity = (file: string, after: boolean): [number, string, string] => {
+    let hashes = sources.get(file);
+    if (!hashes) {
+      const target = file === qxf.target;
+      const before = digest(target ? qxf.before : readDefinitionText(file).bytes);
+      hashes = { before, after: target ? digest(qxf.after) : before };
+      sources.set(file, hashes);
+    }
+    return [venue.libraryDirs.indexOf(path.dirname(file)), path.basename(file), after ? hashes.after : hashes.before];
+  };
   const fingerprint = (patch: PatchedFixture, after: boolean): string | undefined => {
     const source = venue.definitionFileFor(patch.manufacturer, patch.model);
     const { to, def, mode: currentMode } = venue.definitionModeFor(patch);
-    if (!source || !def) return undefined;
-    const replacing = after && source.path === qxf.target;
+    if (!def || (!source && def !== GENERIC_DIMMER)) return undefined;
+    const replacing = after && source?.path === qxf.target;
     const effective = replacing ? replacement : def;
     const mode = replacing ? findMode(effective, to.mode ?? patch.mode) : currentMode;
     if (!mode) return undefined;
-    let hashes = sources.get(source.path);
-    if (!hashes) {
-      const target = source.path === qxf.target;
-      const before = digest(target ? qxf.before : readDefinitionText(source.path).bytes);
-      hashes = { before, after: target ? digest(qxf.after) : before };
-      sources.set(source.path, hashes);
-    }
+    // A QXF can shadow the built-in under identical names and channel semantics.
+    const identity = source ? fileIdentity(source.path, after) : ["builtin:qlc-generic-dimmer"];
     const overrides = venue.overridesOf(patch);
     const heads = headsOf(effective, mode, overrides.heads);
     // Pin both the library file and the interpretation of its effective mode. Head corrections
     // and derived heads may change what a saved index controls without any change to that QXF.
     return digest(stableStringify([path.basename(venue.store.root), patch.id, patch.universe, patch.address,
       patch.manufacturer, patch.model, patch.mode, engineValues(effective, mode), [...heads.heads],
-      venue.libraryDirs.indexOf(path.dirname(source.path)), path.basename(source.path), after ? hashes.after : hashes.before, overrides]));
+      ...identity, overrides]));
   };
   return (file: string, fixtures: string[], prior?: MigrationFile): MigrationBinding[] => {
     const ids = [...new Set(fixtures)].sort();

@@ -878,6 +878,51 @@ describe("private definition editor commands", () => {
     });
   }
 
+  it("keeps the built-in dimmer in a lossy look and fader and refuses a same-name QXF on restore", async () => {
+    const initial = imported(rgb);
+    const created = await save(initial, await open(initial));
+    const source = privateFile(created.id);
+    const par = plugin.venue.fixtures.put({ id: "par", name: "Par", manufacturer: "Test", model: "Par RGB", mode: "3 Channel", universe: 1, address: 1 });
+    const dimmer = plugin.venue.fixtures.put({ ...par, id: "pack", name: "Pack", manufacturer: "Generic", model: "Generic", mode: "1 Channel", address: 8 });
+    const targets = [{ fixture: par.id, offset: 1 }, { fixture: dimmer.id, offset: 0 }];
+    const fader = plugin.runtime.faders.put({ id: "mixed", name: "Mixed", channels: targets });
+    const look = plugin.runtime.looks.put({ id: "raw", name: "Raw", canvas: "grid", technique: { kind: "aucune" }, channels: { targets, steps: [[71, 12]] } });
+    const draft = await open(source);
+    draft.draft.modes[0]!.channels.splice(1, 1);
+    const args = { source, ...draft, confirmLosses: true };
+    plugin.venue.fixtures.put({ ...dimmer, model: "Missing" });
+    const missing = await run<Review>("library.edit", { ...args, dryRun: true });
+    expect(missing.blockers.join(" ")).to.include(dimmer.name).and.include("looks/raw.json");
+    plugin.venue.fixtures.put(dimmer);
+    const ready = await run<Review>("library.edit", { ...args, dryRun: true });
+    expect(ready.blockers).to.deep.equal([]);
+    const saved = await run<Review>("library.edit", { ...args, token: ready.token });
+    expect(plugin.runtime.looks.get(look.id)?.channels).to.deep.equal({ targets: [targets[1]], steps: [[12]] });
+    expect(plugin.runtime.faders.get(fader.id)?.channels).to.deep.equal([targets[1]]);
+    plugin = newSession();
+    const undo = { id: created.id, previous: saved.previous };
+    const clean = await run<Review>("library.edit.restore", { ...undo, dryRun: true });
+    expect(clean.blockers).to.deep.equal([]);
+    plugin.venue.fixtures.put({ ...dimmer, mode: "2 Channel" });
+    const changedMode = await run<Review>("library.edit.restore", { ...undo, dryRun: true });
+    expect(changedMode.blockers.join(" ")).to.include(dimmer.name).and.include("looks/raw.json");
+    plugin.venue.fixtures.put(dimmer);
+    const shadow = path.join(own, "generic.qxf");
+    writeFileSync(shadow, `<FixtureDefinition><Manufacturer>Generic</Manufacturer><Model>Generic</Model><Type>Dimmer</Type>
+      <Channel Name="Dimmer 1" Preset="IntensityDimmer"><Capability Min="0" Max="255">Intensity</Capability></Channel>
+      <Mode Name="1 Channel"><Channel Number="0">Dimmer 1</Channel></Mode></FixtureDefinition>`);
+    const substituted = await run<Review>("library.edit.restore", { ...undo, dryRun: true });
+    expect(substituted.blockers.join(" ")).to.include(dimmer.name).and.include("looks/raw.json");
+    expect((await failure(run("library.edit.restore", { ...undo, token: clean.token }))).code).to.equal("failed");
+    expect(plugin.runtime.faders.get(fader.id)?.channels).to.deep.equal([targets[1]]);
+    rmSync(shadow);
+    const restored = await run<Review>("library.edit.restore", { ...undo, dryRun: true });
+    expect(restored.blockers).to.deep.equal([]);
+    await run("library.edit.restore", { ...undo, token: restored.token });
+    expect(plugin.runtime.looks.get(look.id)).to.deep.equal(look);
+    expect(plugin.runtime.faders.get(fader.id)).to.deep.equal(fader);
+  });
+
   it("reverses a confirmed loss and its fixture mode rename together from a new session", async () => {
     const initial = imported(rgb);
     const created = await save(initial, await open(initial));
