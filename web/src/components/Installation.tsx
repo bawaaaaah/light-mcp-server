@@ -168,12 +168,15 @@ function InstallationImport({ onClose }: { onClose: () => void }): ReactElement 
   const [applied, setApplied] = useState<InstallPreview & { backup?: string }>();
   const [busy, setBusy] = useState(false);
   const [recovering, setRecovering] = useState(false);
-  const [error, setError] = useState<{ message: string; reverify?: boolean }>();
+  const [feedback, setFeedback] = useState<{ kind: "error"; message: string; reverify?: boolean } | { kind: "noChanges" }>();
   const verifyButton = useRef<HTMLButtonElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
   const currentPreview = verified?.recipe === recipe ? verified.preview : undefined;
   useLayoutEffect(() => {
-    if (!busy && error?.reverify) verifyButton.current?.focus();
-  }, [busy, error]);
+    if (busy) return;
+    if (feedback?.kind === "noChanges") cancelButton.current?.focus();
+    else if (feedback?.reverify) verifyButton.current?.focus();
+  }, [busy, feedback]);
   const close = () => { if (!busy) { if (applied) location.reload(); else onClose(); } };
   const pick = async (nextFile: File) => {
     setFile(nextFile);
@@ -181,7 +184,7 @@ function InstallationImport({ onClose }: { onClose: () => void }): ReactElement 
     setRecipe(emptyRecipe);
     setVerified(undefined);
     setRecovering(false);
-    setError(undefined);
+    setFeedback(undefined);
     setBusy(true);
     try {
       const { source: initial, preview } = await readImportSource(nextFile);
@@ -193,7 +196,7 @@ function InstallationImport({ onClose }: { onClose: () => void }): ReactElement 
       setRecipe(first);
       if (initialKeys.size === checked.size && [...checked].every((key) => initialKeys.has(key))) setVerified({ recipe: first, preview });
     } catch (e) {
-      setError({ message: e instanceof Error ? e.message : String(e) });
+      setFeedback({ kind: "error", message: e instanceof Error ? e.message : String(e) });
     } finally {
       setBusy(false);
     }
@@ -221,7 +224,7 @@ function InstallationImport({ onClose }: { onClose: () => void }): ReactElement 
   const transfer = async (apply: boolean) => {
     if (!file) return;
     setBusy(true);
-    setError(undefined);
+    setFeedback(undefined);
     try {
       let refreshed: ImportSource | undefined;
       let reviewedRecipe = recipe;
@@ -237,21 +240,25 @@ function InstallationImport({ onClose }: { onClose: () => void }): ReactElement 
         };
         setSource(fresh);
         setRecipe(reviewedRecipe);
+        if (reviewedRecipe.checked.size === 0) {
+          setFeedback({ kind: "noChanges" });
+          return;
+        }
         if (JSON.stringify(importSelection(fresh, reviewedRecipe).options) !== JSON.stringify(options)) {
-          setError({ message: t.verifyAdjusted, reverify: true });
+          setFeedback({ kind: "error", message: t.verifyAdjusted, reverify: true });
           return;
         }
       }
       const preview = await installationImport(file, options, apply);
       if (apply) setApplied(preview);
-      else if (refreshed && !sameConflictStatuses(refreshed, preview, copies)) setError({ message: t.verifyAdjusted, reverify: true });
+      else if (refreshed && !sameConflictStatuses(refreshed, preview, copies)) setFeedback({ kind: "error", message: t.verifyAdjusted, reverify: true });
       else setVerified({ recipe: reviewedRecipe, preview });
     } catch (e) {
       if (apply) {
         setVerified(undefined);
         setRecovering(true);
       }
-      setError({ message: e instanceof Error ? e.message : String(e), reverify: apply || recovering });
+      setFeedback({ kind: "error", message: e instanceof Error ? e.message : String(e), reverify: apply || recovering });
     } finally {
       setBusy(false);
     }
@@ -318,10 +325,11 @@ function InstallationImport({ onClose }: { onClose: () => void }): ReactElement 
               {currentPreview && <InstallMessages preview={currentPreview} />}
             </>
           )}
-          {error && <p role="alert" className="error">{error.message}</p>}
+          {feedback?.kind === "error" && <p role="alert" className="error">{feedback.message}</p>}
+          {feedback?.kind === "noChanges" && recipe.checked.size === 0 && <p role="status" className="hint">{t.noChanges}</p>}
           {busy && <p role="status">{text.loading}</p>}
           <div className="row installation-actions">
-            <button type="button" onClick={close} disabled={busy}>{text.cancel}</button>
+            <button ref={cancelButton} type="button" onClick={close} disabled={busy}>{text.cancel}</button>
             {source && (currentPreview ? (
               <button type="button" className="primary" disabled={busy || currentPreview.errors.length > 0 || !currentPreview.rows.some((row) => row.selected)} onClick={() => void transfer(true)}>{t.import}</button>
             ) : (

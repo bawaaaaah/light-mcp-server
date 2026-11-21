@@ -197,6 +197,57 @@ test("requires a fresh installation preview after an import fails", async ({ pag
   for (const index of [1, 2, 4, 5]) expect(requests[index]?.options).toMatchObject({ selected: [key], mode: "replace" });
 });
 
+test("focuses Cancel when the only selected installation item becomes identical", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const key = "settings/output.json";
+  const item: InstallPreview["items"][number] = { key, kind: "setting", label: "output", dependencies: [], paths: [key], digest: "a".repeat(64) };
+  const requests: string[] = [];
+  let identical = false;
+  await page.route("**/commands/install.inventory", route => route.fulfill({
+    json: { ok: true, result: { items: [identical ? item : { ...item, digest: "b".repeat(64) }] } },
+  }));
+  await page.route("**/install/preview", route => {
+    requests.push("preview");
+    const preview: InstallPreview = {
+      items: [item],
+      rows: [{ key, target: key, status: identical ? "identical" : "different", selected: !identical }],
+      errors: [], warnings: [], encrypted: false,
+    };
+    return route.fulfill({ json: { ok: true, result: preview } });
+  });
+  await page.route("**/install/apply", route => {
+    requests.push("apply");
+    identical = true;
+    return route.fulfill({ status: 400, json: { ok: false, error: "L’installation a changé depuis l’aperçu." } });
+  });
+
+  await files(page, true);
+  const open = page.getByRole("button", { name: "Importer une installation" });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Importer une installation" });
+  await dialog.getByLabel("Archive .lightinstall").setInputFiles({ name: "sortie-test.lightinstall", mimeType: "application/octet-stream", buffer: Buffer.from("test archive") });
+  await dialog.getByRole("treeitem", { name: "Réglages", exact: true }).press("ArrowRight");
+  const output = dialog.getByRole("treeitem", { name: "Sorties Art-Net, sACN et DMX USB" });
+  const verify = dialog.getByRole("button", { name: "Vérifier la sélection" });
+  const cancel = dialog.getByRole("button", { name: "Annuler" });
+  const apply = dialog.getByRole("button", { name: "Importer la sélection" });
+  await expect(output).toHaveAttribute("aria-checked", "true");
+  await apply.press("Enter");
+  await expect(verify).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("status").filter({ hasText: "Aucun changement pour cette sélection." })).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(output).toHaveAccessibleDescription(/Identique/);
+  await expect(output).toBeDisabled();
+  await expect(apply).toHaveCount(0);
+  await expect(verify).toBeDisabled();
+  await expect(cancel).toBeFocused();
+  expect(requests).toEqual(["preview", "apply", "preview"]);
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(open).toBeFocused();
+});
+
 test("offers a copy when a show appears in the destination after the first preview", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const key = "shows/qa";
