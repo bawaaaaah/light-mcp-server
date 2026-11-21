@@ -44,8 +44,6 @@ export function registerFixtureOverrideCommands(common: ShowCommandScope): void 
       },
     };
   };
-  /** Writes (or, with undefined, removes) the heads part of a fixture's or its model's overrides; the other parts stay. */
-  const putHeads = (fixtureId: string, scope: "model" | "fixture", heads: HeadOverrides | undefined) => venue.putOverridePart(fixtureId, scope, "heads", heads);
   reg.register({
     name: "venue.fixture.heads",
     title: "Têtes d'une fixture",
@@ -95,7 +93,7 @@ export function registerFixtureOverrideCommands(common: ShowCommandScope): void 
       const nextAccent = accent === null ? undefined : (accent ?? oldAccent);
       const nextFollow = follow === null ? undefined : (follow ?? oldFollow);
       const next: HeadOverrides = { ...rest, ...(nextAccent ? { accent: nextAccent } : {}), ...(nextFollow !== undefined ? { follow: nextFollow } : {}) };
-      putHeads(fixture, scope, Object.keys(next).length ? next : undefined);
+      venue.putOverridePart(fixture, scope, "heads", Object.keys(next).length ? next : undefined, Boolean(correctionTarget));
       return headsOfFixture(fixture).view;
     }),
   });
@@ -111,7 +109,7 @@ export function registerFixtureOverrideCommands(common: ShowCommandScope): void 
     schema: z.object({ correctionTarget: correctionTargetSchema.optional(), fixture: z.string(), scope: headsScope }),
     run: ({ fixture, scope, correctionTarget }) => withCorrectionTarget(show, correctionTarget, [fixture], "heads", false, () => {
       headsOfFixture(fixture); // an unknown fixture is an error
-      putHeads(fixture, scope, undefined);
+      venue.putOverridePart(fixture, scope, "heads", undefined, Boolean(correctionTarget));
       return headsOfFixture(fixture).view;
     }),
   });
@@ -253,7 +251,7 @@ export function registerFixtureOverrideCommands(common: ShowCommandScope): void 
         ...(settings.slots ? { slots: Object.fromEntries(Object.entries(settings.slots).map(([k, s]) => [k, { ...s, ...(s.color ? { color: lower(s.color) } : {}), ...(s.answers ? { answers: s.answers.map(lower) } : {}) }])) } : {}),
       };
       // a model named without a letter or digit is refused (modelKey): its fixtures are set one by one
-      venue.putOverridePart(f.id, scope, "wheel", clean);
+      venue.putOverridePart(f.id, scope, "wheel", clean, Boolean(correctionTarget));
       return { scope, wheel: clean };
     }),
   });
@@ -271,7 +269,7 @@ export function registerFixtureOverrideCommands(common: ShowCommandScope): void 
       const { f, key } = wheelOfFixture(fixtureId);
       const set = scope === "fixture" ? f.overrides?.wheel : key ? venue.models.get(key)?.overrides.wheel : undefined;
       if (!set) return { cleared: false };
-      venue.putOverridePart(f.id, scope, "wheel", undefined);
+      venue.putOverridePart(f.id, scope, "wheel", undefined, Boolean(correctionTarget));
       return { cleared: true };
     }),
   });

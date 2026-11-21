@@ -12,6 +12,7 @@ import { statSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { FolderStore, Collection } from "../data/store.js";
+import { saveGuardedOverride } from "./override-file.js";
 import { answersTo, legacyNamesOf, listQxfFiles, readDefinitionText } from "./definition-files.js";
 import type { Point3 } from "./target-aim.js";
 import type { GoboImageKey } from "./gobo-image.js";
@@ -508,7 +509,7 @@ export class Venue {
    * model is deleted. The model keeps the names it was stored under; a model named without a letter or digit is refused
    * (modelKey): its fixtures are set one by one.
    */
-  putOverridePart<K extends keyof FixtureOverrides>(fixtureId: string, scope: "model" | "fixture", part: K, value: FixtureOverrides[K] | undefined): void {
+  putOverridePart<K extends keyof FixtureOverrides>(fixtureId: string, scope: "model" | "fixture", part: K, value: FixtureOverrides[K] | undefined, guarded = false): void {
     const f = this.fixtures.get(fixtureId);
     if (!f) throw new Error(say(`fixture inconnue : ${fixtureId}`, `unknown fixture: ${fixtureId}`));
     const withPart = (current: FixtureOverrides | undefined): FixtureOverrides => {
@@ -519,7 +520,9 @@ export class Venue {
     if (scope === "fixture") {
       const own = withPart(f.overrides);
       const { overrides: _o, ...bare } = f;
-      this.fixtures.put(Object.keys(own).length ? { ...bare, overrides: own } : bare);
+      const fixture = Object.keys(own).length ? { ...bare, overrides: own } : bare;
+      if (guarded) saveGuardedOverride(this.store, this.fixtures, f, fixture, part);
+      else this.fixtures.put(fixture);
       return;
     }
     // an aliased model's corrections are its target's (T20b, decision Q5)
@@ -527,7 +530,9 @@ export class Venue {
     const id = modelKey(names.manufacturer, names.model);
     const m = this.models.get(id);
     const overrides = withPart(m?.overrides);
-    if (Object.keys(overrides).length) this.models.put({ id, manufacturer: m?.manufacturer ?? names.manufacturer, model: m?.model ?? names.model, overrides });
+    const next = Object.keys(overrides).length ? { id, manufacturer: m?.manufacturer ?? names.manufacturer, model: m?.model ?? names.model, overrides } : undefined;
+    if (guarded) saveGuardedOverride(this.store, this.models, m, next, part);
+    else if (next) this.models.put(next);
     else this.models.delete(id);
   }
 

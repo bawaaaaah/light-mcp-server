@@ -221,14 +221,23 @@ export class Collection<T extends { id: string }> {
     return this.store.readHistory(stamp, `${this.name}/${id}.json`);
   }
 
-  delete(id: string): boolean {
+  delete(id: string, verify?: () => void): boolean {
     this.store.assertAvailable();
-    if (!this.items.delete(id)) return false;
+    if (!this.items.has(id)) return false;
     const path = join(this.store.root, this.name, `${id}.json`);
-    if (existsSync(path)) {
-      this.store.backup(`${this.name}/${id}.json`, path);
-      rmSync(path);
+    if (verify || existsSync(path)) {
+      verify?.();
+      const relative = `${this.name}/${id}.json`;
+      const stamp = this.store.backup(relative, path);
+      try {
+        verify?.();
+        rmSync(path);
+      } catch (error) {
+        if (stamp) this.store.discardBackup(stamp, relative);
+        throw error;
+      }
     }
+    this.items.delete(id);
     this.store.emit({ collection: this.name, id, kind: "delete" });
     return true;
   }

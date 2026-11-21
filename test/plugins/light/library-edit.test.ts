@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { connect } from "../../../src/cli/client.js";
 import { MAX_DEFINITION_BYTES } from "../../../src/plugins/light/data/archive-fixtures.js";
+import type { ChangeEvent } from "../../../src/plugins/light/data/store.js";
 import { applyInstallChanges } from "../../../src/plugins/light/data/install-restore.js";
 import { inventoryInstallFiles } from "../../../src/plugins/light/data/install-inventory.js";
 import { packArchive, readArchive, applyRestore } from "../../../src/plugins/light/data/archive.js";
@@ -426,6 +427,127 @@ describe("private definition editor commands", () => {
     };
     return { select, targets, dir: path.join(plugin.venue.store.root, "fixtures") };
   }
+
+  it("leaves identical guarded fixture corrections byte-exact and preserves external fields on a real change", async () => {
+    const { select, dir } = await pairedTracks();
+    const selection = await select();
+    const { venue } = plugin;
+    const file = path.join(dir, "a.json");
+    const { tags: _tags, ...withoutDefaults } = venue.fixtures.get("a")!;
+    const original = Buffer.from(JSON.stringify(withoutDefaults).slice(0, -1) + ',"hardwareSerial":9007199254740993,"__proto__":{"power":1e4}}');
+    writeFileSync(file, original);
+    const history = () => venue.fixtures.versions("a");
+    const initial = history();
+    const notices: ChangeEvent[] = [];
+    venue.store.onChange(event => notices.push(event));
+    const put = (enabled: boolean, correctionTarget: typeof selection) => run("venue.tracks.put", { fixtures: ["a"], enabled, correctionTarget });
+    await put(false, selection);
+    await run("venue.tracks.clear", { fixture: "a", correctionTarget: selection });
+    expect(readFileSync(file)).to.deep.equal(original);
+    expect(history()).to.deep.equal(initial);
+    expect(notices).to.be.empty;
+
+    await put(true, selection);
+    const changed = readFileSync(file, "utf8");
+    expect(changed).to.include("9007199254740993").and.to.include("1e4").and.to.include('"__proto__"');
+    expect(JSON.parse(changed)).not.to.have.property("tags");
+    expect(venue.fixtures.get("a")?.overrides?.tracks).to.deep.equal({ enabled: true });
+    expect(venue.fixtures.get("a")?.tags).to.deep.equal([]);
+    expect(history()).to.have.length(initial.length + 1);
+    expect(venue.store.readHistoryBytes(history()[0]!.stamp, "fixtures/a.json")).to.deep.equal(original);
+    await put(true, await select());
+    expect(readFileSync(file, "utf8")).to.equal(changed);
+    expect(history()).to.have.length(initial.length + 1);
+    expect(notices).to.deep.equal([{ collection: "fixtures", id: "a", kind: "put" }]);
+    const withTrackMetadata = changed.replace('"enabled": true', '"enabled": true, "vendor": 1e3');
+    writeFileSync(file, withTrackMetadata);
+    await put(false, await select());
+    const disabled = readFileSync(file, "utf8");
+    expect(disabled).to.include("1e3");
+    expect(JSON.parse(disabled)).to.have.nested.property("overrides.tracks").that.deep.equals({ vendor: 1000 });
+    await put(false, await select());
+    expect(readFileSync(file, "utf8")).to.equal(disabled);
+    expect(history()).to.have.length(initial.length + 2);
+    expect(notices).to.have.length(2);
+  });
+
+  it("changes only the edited model correction and refuses to remove a wheel slot carrying external metadata", async () => {
+    const source = imported(readFixture("wheel-spot.qxf"));
+    const definition = privateFile((await save(source, await open(source))).id);
+    const { version } = await open(definition);
+    const key = modelKey("Test", "Wheel Spot");
+    const { venue } = plugin;
+    venue.fixtures.put({ id: "a", name: "A", manufacturer: "Test", model: "Wheel Spot", mode: "Standard", universe: 1, address: 1 });
+    const wheel = (color: string) => ({ slots: { "10": { color } } });
+    venue.models.put({ id: key, manufacturer: "Test", model: "Wheel Spot", overrides: { wheel: wheel("#ff0000") } });
+    const targets = await run<DefinitionCorrectionTargets>("library.edit.fixtures", { source: definition, version });
+    const selection = { fixture: "a", version: targets.version };
+    const select = async (heads = false) => {
+      const { settingsVersion } = heads
+        ? await run<GuardedCorrectionResult<unknown>>("venue.fixture.heads", { fixture: "a", correctionTarget: selection })
+        : await run<GuardedCorrectionResult<unknown>>("venue.wheel.get", { id: "a", correctionTarget: selection });
+      return { ...selection, settingsVersion };
+    };
+    const start = await select();
+    const file = path.join(venue.store.root, "models", key + ".json");
+    const original = Buffer.from(JSON.stringify({ ...venue.models.get(key), overrides: { wheel: { slots: { "10": { color: "#ff0000", optic: { serial: "test" } } } } }, hardwareSerial: "test" }));
+    writeFileSync(file, original);
+    const history = () => venue.models.versions(key);
+    const initial = history();
+    const notices: ChangeEvent[] = [];
+    venue.store.onChange(event => notices.push(event));
+    const put = (color: string, correctionTarget: typeof start) => run("venue.wheel.put", { id: "a", scope: "model", wheel: wheel(color), correctionTarget });
+    await put("#ff0000", start);
+    const clearHeads = async () => run("venue.fixture.heads.clear", { fixture: "a", scope: "model", correctionTarget: await select(true) });
+    await clearHeads();
+    expect(readFileSync(file)).to.deep.equal(original);
+    expect(history()).to.deep.equal(initial);
+    expect(notices).to.be.empty;
+
+    const setHeads = async () => run("venue.fixture.heads.set", { fixture: "a", scope: "model", follow: false, correctionTarget: await select(true) });
+    await setHeads();
+    await setHeads();
+    await clearHeads();
+    await clearHeads();
+    await put("#880000", await select());
+    await put("#880000", await select());
+    const saved = readFileSync(file);
+    const value: unknown = JSON.parse(saved.toString("utf8"));
+    expect(value).to.have.property("hardwareSerial", "test");
+    expect(value).to.have.property("overrides").that.deep.equals({ wheel: { slots: { "10": { color: "#880000", optic: { serial: "test" } } } } });
+    const beforeRemoval = await select();
+    for (const [command, args] of [["venue.wheel.put", { wheel: { changeMs: 400 } }], ["venue.wheel.clear", {}]] as const) {
+      const error = await failure(run(command, { ...args, id: "a", scope: "model", correctionTarget: beforeRemoval }));
+      expect(error.message).to.match(/champs inconnus|unknown fields/);
+    }
+    expect(readFileSync(file)).to.deep.equal(saved);
+    expect(venue.models.get(key)?.overrides).to.deep.equal({ wheel: wheel("#880000") });
+    expect(history()).to.have.length(initial.length + 3);
+    expect(history().some(({ stamp }) => venue.store.readHistoryBytes(stamp, "models/" + key + ".json")?.equals(original))).to.equal(true);
+    expect(notices).to.deep.equal(Array(3).fill({ collection: "models", id: key, kind: "put" }));
+  });
+
+  it("deletes the last guarded model correction once and retains the complete previous file", async () => {
+    const { select } = await pairedTracks();
+    const { venue } = plugin;
+    const key = modelKey("Test", "Par RGB");
+    const relative = "models/" + key + ".json";
+    const file = path.join(venue.store.root, relative);
+    const notices: ChangeEvent[] = [];
+    venue.store.onChange(event => notices.push(event));
+    const clear = async () => run("venue.tracks.clear", { fixture: "a", scope: "model", correctionTarget: await select() });
+    await clear();
+    await run("venue.tracks.put", { fixtures: ["a"], scope: "model", fade: [], correctionTarget: await select() });
+    const previous = readFileSync(file);
+    await clear();
+    await clear();
+    expect(existsSync(file)).to.equal(false);
+    expect(venue.models.get(key)).to.equal(undefined);
+    const versions = venue.models.versions(key);
+    expect(versions).to.have.length(1);
+    expect(venue.store.readHistoryBytes(versions[0]!.stamp, relative)).to.deep.equal(previous);
+    expect(notices).to.deep.equal([{ collection: "models", id: key, kind: "put" }, { collection: "models", id: key, kind: "delete" }]);
+  });
 
   it("refuses a guarded write on stale fixture, alias, model or show files before touching the venue", async () => {
     const { select, targets, dir } = await pairedTracks();

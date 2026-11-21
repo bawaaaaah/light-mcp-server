@@ -107,7 +107,7 @@ export function registerTracksCommands(reg: CommandRegistry, show: ShowRuntime, 
         const current = keyOf(first) ? venue.models.get(keyOf(first)!)?.overrides.tracks : undefined;
         const { fade: _old, ...rest } = current ?? {};
         const next: TrackOverrides = { ...rest, ...(fade ? { fade: [...new Set(fade)] } : {}) };
-        venue.putOverridePart(first.id, "model", "tracks", Object.keys(next).length ? next : undefined);
+        venue.putOverridePart(first.id, "model", "tracks", Object.keys(next).length ? next : undefined, Boolean(correctionTarget));
       } else {
         if (enabled === undefined && fade === undefined) throw new Error(say("rien à régler : donner `enabled` ou `fade`", "nothing to set: give `enabled` or `fade`"));
         for (const r of all) {
@@ -115,7 +115,7 @@ export function registerTracksCommands(reg: CommandRegistry, show: ShowRuntime, 
           const on = enabled ?? wasOn;
           const list = fade === null ? undefined : fade ? [...new Set(fade)] : hadFade;
           const next: TrackOverrides = { ...(on ? { enabled: true } : {}), ...(list ? { fade: list } : {}) };
-          venue.putOverridePart(r.patch.id, "fixture", "tracks", Object.keys(next).length ? next : undefined);
+          venue.putOverridePart(r.patch.id, "fixture", "tracks", Object.keys(next).length ? next : undefined, Boolean(correctionTarget));
         }
       }
       return { updated: fixtures, ...view(fixtures[0]!) };
@@ -134,8 +134,8 @@ export function registerTracksCommands(reg: CommandRegistry, show: ShowRuntime, 
     schema: z.object({ correctionTarget: correctionTargetSchema.optional(), fixture: z.string(), scope: Scope.default("fixture") }),
     run: ({ fixture, scope, correctionTarget }) => withCorrectionTarget(show, correctionTarget, [fixture], "tracks", false, () => {
       const r = resolved(fixture);
-      if (scope === "model") venue.putOverridePart(fixture, "model", "tracks", undefined);
-      else venue.putOverridePart(fixture, "fixture", "tracks", r.patch.overrides?.tracks?.enabled ? { enabled: true } : undefined);
+      if (scope === "model") venue.putOverridePart(fixture, "model", "tracks", undefined, Boolean(correctionTarget));
+      else venue.putOverridePart(fixture, "fixture", "tracks", r.patch.overrides?.tracks?.enabled ? { enabled: true } : undefined, Boolean(correctionTarget));
       return view(fixture);
     }),
   });
