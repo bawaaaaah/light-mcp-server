@@ -138,7 +138,9 @@ export async function applyInstallChanges(root: string, items: readonly InstallI
   if (!changes.machine && !changes.gobos?.size && !changes.writes.size && !changes.deletes.size && !changes.createFolders.size && !changes.removeFolders.size) return;
   // Every definition writer (private or shared) also reserves the shared library. Put the marker
   // outside any venue folder the restore may rename. Keep it through machine rollback and reload.
-  return withDefinitionLocks([path.join(root, "fixtures")], false, () => restoreUnderLock(root, items, snapshot, changes, reload));
+  const restore = () => restoreUnderLock(root, items, snapshot, changes, reload);
+  return withDefinitionLocks([path.join(root, "fixtures")], false, () => changes.machine?.withOutputReservation
+    ? changes.machine.withOutputReservation(restore) : restore());
 }
 
 async function restoreUnderLock(root: string, items: readonly InstallItem[], snapshot: MachineSnapshot | undefined, changes: InstallChanges, reload: () => Promise<void>): Promise<string | undefined> {

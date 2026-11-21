@@ -1,6 +1,6 @@
 import { assertDefinitionMigrationSettled } from "./data/definition-migration-journal.js";
 import { isDeepStrictEqual } from "node:util";
-import type { InstallMachine } from "./data/install-machine.js";
+import type { InstallationLightEffect, InstallMachine } from "./data/install-machine.js";
 /**
  * The light plugin: engine + output + command layer, exposed as MCP tools, HTTP routes and live
  * WebSocket topics — all generated from the command registry (docs/architecture.md, principle 2).
@@ -114,6 +114,7 @@ export class LightPlugin implements McpPlugin {
   private readonly guardedOutput?: ReturnType<OutputRouter["auditionOutput"]>;
   private readonly auditionReaders = new WeakMap<CommandContext, (required: readonly string[]) => AuditionAuthorization | undefined>();
   private installationMachine?: InstallMachine;
+  private installationOutputReserved = false;
   readonly id = PLUGIN_ID;
   readonly name = "Lumière";
   readonly commands = new CommandRegistry();
@@ -726,21 +727,28 @@ export class LightPlugin implements McpPlugin {
     return structuredClone(this.configCell.persisted());
   }
 
-  private async changeOutput(change: () => undefined, intent?: "resume"): Promise<void> {
+  reserveInstallationOutput(): () => void {
+    if (this.installationOutputReserved) throw new HttpError(409, say("Une modification des sorties de l’installation est en cours.", "An installation output change is in progress."));
+    this.installationOutputReserved = true;
+    return () => { this.installationOutputReserved = false; };
+  }
+
+  private async changeOutput(change: () => undefined, intent?: "resume" | "installation-resume"): Promise<void> {
+    const check = (): void => {
+      if (intent === "resume" && this.installationOutputReserved && this.router.isStandby()) throw new HttpError(409,
+        say("Attendez la fin de la modification des sorties avant de reprendre.", "Wait for the installation output change before resuming."));
+    };
+    check();
     if (!this.guardedOutput) { change(); return; }
-    if (await this.guardedOutput.reconfigure(change, intent) !== "restored") {
+    if (await this.guardedOutput.reconfigure(() => { check(); change(); }, intent ? "resume" : undefined) !== "restored") {
       throw new HttpError(409, say("La restitution DMX a échoué. La configuration de sortie est conservée.", "DMX restoration failed. Output configuration was retained."));
     }
   }
 
-  private async commitOutputConfig(output: LightConfig["output"], commit: () => void): Promise<void> {
+  private async commitOutputConfig(output: LightConfig["output"], commit: () => void, intent: "resume" | "installation-resume" = "resume"): Promise<InstallationLightEffect> {
     const entering = output.standby && !this.config.output.standby;
     if (output.standby) this.router.setStandby(true);
     if (entering) this.configCell.put({ ...this.config, output: { ...this.config.output, standby: true } });
-    if (isDeepStrictEqual(this.config.output, output)) {
-      commit();
-      return;
-    }
     // Standby already released the old destinations. Keep it across restart even if the
     // requested route can no longer receive a guarded return or this whole-config edit goes stale.
     const revision = this.configCell.revision;
@@ -748,15 +756,18 @@ export class LightPlugin implements McpPlugin {
       if (revision !== this.configCell.revision) throw new HttpError(409,
         say("La configuration a changé pendant la restitution DMX. Relisez les réglages.", "The configuration changed during DMX restoration. Read the settings again."));
     };
-    if (entering && this.guardedOutput) {
+    const retainedStandby = entering && (this.started || this.guardedOutput !== undefined);
+    if (retainedStandby) {
       await this.configCell.save();
       assertCurrent();
     }
-    await this.changeOutput(() => {
+    if (isDeepStrictEqual(this.config.output, output)) commit();
+    else await this.changeOutput(() => {
       assertCurrent();
       this.applyOutput(output);
       commit();
-    }, output.standby ? undefined : "resume");
+    }, output.standby ? undefined : intent);
+    return { retainedStandby, outputMuted: this.router.isStandby() };
   }
 
   private applyOutput(output: LightConfig["output"]): void {
@@ -766,9 +777,9 @@ export class LightPlugin implements McpPlugin {
     this.engine.requestFrame();
   }
 
-  async applyInstallationConfig(config: LightConfig): Promise<void> {
+  async applyInstallationConfig(config: LightConfig): Promise<InstallationLightEffect> {
     this.show.assertAvailable();
-    await this.commitOutputConfig(this.configCell.installationOutput(config), () => this.configCell.stageInstallation(config));
+    return this.commitOutputConfig(this.configCell.installationOutput(config), () => this.configCell.stageInstallation(config), "installation-resume");
   }
 
   registerHttpRoutes(router: Router): void {

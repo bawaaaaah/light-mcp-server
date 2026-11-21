@@ -77,6 +77,7 @@ async function startRuntime(opts: BootstrapOptions, root: string, marker: string
     definitionReviewKey: () => auth.installationToken(),
     installMachine: (runtime) => new InstallationMachine({
       config: configStore, auth, passkeys, pluginId: PLUGIN_ID,
+      reserveOutput: () => runtime.reserveInstallationOutput(),
       lightConfig: () => runtime.getInstallationConfig(),
       applyLightConfig: (config) => runtime.applyInstallationConfig(config),
     }),

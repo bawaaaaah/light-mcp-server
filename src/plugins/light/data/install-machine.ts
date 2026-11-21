@@ -12,6 +12,8 @@ export interface InstallMachine {
   snapshot(): { items: InstallItem[]; files: ReadonlyMap<string, Uint8Array> };
   prepare(files: ReadonlyMap<string, Uint8Array>, removed: readonly string[]): {
     warnings: string[];
+    /** Holds an output reservation across file reload and any compensating rollback. */
+    withOutputReservation?<T>(work: () => Promise<T>): Promise<T>;
     apply(): Promise<void>;
     rollback(): Promise<void>;
   };
@@ -51,13 +53,23 @@ interface MachineState {
   masterToken: string;
 }
 
+/** Standby committed independently of the surrounding installation transaction. */
+export interface InstallationLightEffect { retainedStandby: boolean; outputMuted: boolean }
+
+/** The operator can always mute a route while an installation owns its destinations. */
+function enteredStandbyOn(current: LightConfig["output"], published: LightConfig["output"]): boolean {
+  return current.standby && !published.standby && isDeepStrictEqual(current, { ...published, standby: true });
+}
+
 interface MachineServices {
   config: ConfigStore;
   auth: AuthService;
   passkeys: PasskeyService;
   pluginId: string;
   lightConfig(): LightConfig;
-  applyLightConfig(config: LightConfig): void | Promise<void>;
+  /** The live plugin fences explicit resumes until a selected output edit commits or compensates. */
+  reserveOutput?: () => () => void;
+  applyLightConfig(config: LightConfig): void | Promise<InstallationLightEffect | void>;
 }
 
 export class InstallationMachine implements InstallMachine {
@@ -249,14 +261,23 @@ export class InstallationMachine implements InstallMachine {
       token: previous.masterToken !== next.masterToken,
     };
     let initialSessions: InstallationSession[] | undefined;
+    const reserve = (changes.light.includes("output") || changes.light.includes("universes")) ? this.services.reserveOutput : undefined;
+    let reserved = false;
+    const withOutputReservation = async <T>(work: () => Promise<T>): Promise<T> => {
+      if (reserved || !reserve) return work();
+      const release = reserve();
+      reserved = true;
+      try { return await work(); } finally { reserved = false; release(); }
+    };
     return {
-      warnings,
-      apply: async () => { initialSessions = await this.write(previous, next, changes); },
-      rollback: async () => {
-        if (!initialSessions) return;
-        await this.write(next, previous, changes, initialSessions);
+      warnings, withOutputReservation,
+      apply: () => withOutputReservation(async () => { initialSessions = await this.write(previous, next, changes); }),
+      rollback: () => withOutputReservation(async () => {
+        const sessions = initialSessions;
+        if (!sessions) return;
+        await this.retryAfterStandby(next.light.output, changes.light, () => this.write(next, previous, changes, sessions));
         initialSessions = undefined;
-      },
+      }),
     };
   }
 
@@ -264,13 +285,59 @@ export class InstallationMachine implements InstallMachine {
     return new Error(say(`Réglage de l’installation invalide : ${key}`, `Invalid installation setting: ${key}`));
   }
 
-  private async write(expected: MachineState, desired: MachineState, changes: MachineChanges, restoreSessions: readonly InstallationSession[] = []): Promise<InstallationSession[]> {
+  /** A stop can invalidate the output barrier itself. Retry that return once on the same destinations. */
+  private async retryAfterStandby<T>(published: LightConfig["output"], fields: MachineChanges["light"], work: () => Promise<T>): Promise<T> {
+    const running = fields.includes("output") && !published.standby && isDeepStrictEqual(this.services.lightConfig().output, published);
+    try { return await work(); }
+    catch (error) {
+      if (!running || !enteredStandbyOn(this.services.lightConfig().output, published)) throw error;
+      return work();
+    }
+  }
+
+  private async compensateLight(expected: MachineState, desired: MachineState, fields: MachineChanges["light"], returnedMuted: boolean | undefined): Promise<void> {
+    const { config, pluginId } = this.services;
+    const latest = structuredClone(this.services.lightConfig());
+    const operatorMuted = fields.includes("output") && enteredStandbyOn(latest.output, desired.light.output);
+    const owned = fields.filter(key => (key === "output" && operatorMuted) || isDeepStrictEqual(latest[key], desired.light[key]));
+    // A rollback that already reached the former route in standby must keep that safe
+    // destination even when persisting the other machine settings failed.
+    const keepOutput = returnedMuted !== undefined && (returnedMuted || operatorMuted) && owned.includes("output");
+    const revert = owned.filter(key => key !== "output" || !keepOutput);
+    for (const key of revert) {
+      if (key === "output" && operatorMuted) latest.output = { ...expected.light.output, standby: true };
+      else Object.assign(latest, { [key]: expected.light[key] });
+    }
+    const restored = revert.length ? await this.services.applyLightConfig(latest) : undefined;
+    const live = this.services.lightConfig();
+    if (keepOutput && isDeepStrictEqual(live.output, latest.output)) {
+      // This plan owns its before/after snapshots. Keep a failed rollback retryable from
+      // the returned destination, even when the independent safety write also fails.
+      expected.light.output = structuredClone(live.output);
+      if (operatorMuted) desired.light.output.standby = true;
+      await config.setPluginConfig(pluginId, live);
+    } else if (restored?.retainedStandby || (operatorMuted && isDeepStrictEqual(live.output, latest.output))) {
+      await config.setPluginConfig(pluginId, live);
+    }
+  }
+
+  private async write(expected: MachineState, desired: MachineState, changes: MachineChanges, restoreSessions?: readonly InstallationSession[]): Promise<InstallationSession[]> {
     const { config, auth, passkeys, pluginId } = this.services;
     const releaseAuth = changes.auth || changes.token ? auth.lockInstallation() : undefined;
     let releasePasskeys: (() => void) | undefined;
     try {
       if (changes.credentials) releasePasskeys = passkeys.lockInstallation();
       const current = this.state();
+      if (restoreSessions && changes.light.includes("output") && enteredStandbyOn(current.light.output, expected.light.output)) {
+        // Only a rollback can adopt a stop arriving after the reviewed route was published.
+        // Both private checkpoints retain it, including on a retry after a failed write.
+        expected.light.output.standby = true;
+        desired.light.output.standby = true;
+      }
+      if (restoreSessions && changes.light.includes("output") && !isDeepStrictEqual(current.light.output, expected.light.output)) {
+        throw new Error(say("La sortie a été modifiée depuis l’import. Son routage actuel a été conservé.",
+          "The output changed since the import. Its current routing was retained."));
+      }
       if ((changes.auth && !isDeepStrictEqual(current.auth, expected.auth)) ||
           (changes.credentials && !isDeepStrictEqual(current.credentials, expected.credentials)) ||
           (changes.token && current.masterToken !== expected.masterToken) ||
@@ -286,7 +353,7 @@ export class InstallationMachine implements InstallMachine {
       if (changes.auth) {
         server.auth = desired.auth;
         const retained = new Map(auth.installationSessions(desired.auth).map((session) => [session.hash, session]));
-        for (const session of restoreSessions) {
+        for (const session of restoreSessions ?? []) {
           if (!retained.has(session.hash)) retained.set(session.hash, session);
         }
         server.sessions = Array.from(retained.values());
@@ -300,21 +367,31 @@ export class InstallationMachine implements InstallMachine {
         }
       }
       let lightApplied = false;
+      // Undefined for a forward write, otherwise whether rollback staged a muted output.
+      let returnedMuted: boolean | undefined;
       try {
         if (light) {
           const applied = this.services.applyLightConfig(light);
-          if (applied) await applied;
+          const effect = applied && await applied;
+          if (effect?.retainedStandby) {
+            // An installation rollback restores the old destinations. Only an explicit resume
+            // may release the standby that has already been saved on those destinations.
+            expected.light.output.standby = true;
+          }
+          if (restoreSessions) returnedMuted = effect?.outputMuted === true && light.output.standby;
           lightApplied = true;
         }
         if (light || Object.keys(server).length) {
           await config.saveInstallation(server, pluginId, light ? () => this.services.lightConfig() : undefined);
         }
       } catch (error) {
-        if (lightApplied) {
-          const latest = structuredClone(this.services.lightConfig());
-          const owned = changes.light.filter(key => isDeepStrictEqual(latest[key], desired.light[key]));
-          for (const key of owned) Object.assign(latest, { [key]: expected.light[key] });
-          if (owned.length) await this.services.applyLightConfig(latest);
+        try {
+          if (lightApplied) {
+            await this.retryAfterStandby(desired.light.output, changes.light, () =>
+              this.compensateLight(expected, desired, changes.light, returnedMuted));
+          }
+        } catch (recovery) {
+          throw new AggregateError([error, recovery], say("Échec de l’écriture et de la restauration des réglages.", "Writing and restoring the settings both failed."));
         }
         throw error;
       }

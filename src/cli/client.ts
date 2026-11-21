@@ -88,6 +88,7 @@ export async function connect(opts: { configPath: string; dataRoot: string; url?
       installMachine: auth ? (light) => new InstallationMachine({
         config: store, auth, pluginId: PLUGIN_ID,
         passkeys: new PasskeyService(store, publicUrl ? URL.parse(publicUrl) ?? undefined : undefined),
+        reserveOutput: () => light.reserveInstallationOutput(),
         lightConfig: () => light.getInstallationConfig(),
         applyLightConfig: (config) => light.applyInstallationConfig(config),
       }) : undefined,

@@ -8,6 +8,7 @@ import { setImmediate as settle } from "node:timers/promises";
 import { AuthService } from "../../../src/core/auth.js";
 import { ConfigStore } from "../../../src/core/config-store.js";
 import { PasskeyService } from "../../../src/core/passkeys.js";
+import { applyInstallChanges } from "../../../src/plugins/light/data/install-restore.js";
 import { InstallationMachine } from "../../../src/plugins/light/data/install-machine.js";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { replayThroughServer } from "../../../src/core/ws-rest.js";
@@ -29,6 +30,27 @@ const staleConfig = (p: Promise<unknown>) => p.then(() => expect.fail("expected 
 });
 const rejected = (p: Promise<unknown>) => p.then(() => expect.fail("expected rejection"), error => expect(error).to.be.instanceOf(Error));
 
+class FaultableConfigStore extends ConfigStore {
+  failNextInstallation = false;
+  failNextScopedWrite = false;
+  override async setPluginConfig(id: string, config: unknown): Promise<void> {
+    if (this.failNextScopedWrite) {
+      this.failNextScopedWrite = false;
+      throw new Error("scoped write failed");
+    }
+    await super.setPluginConfig(id, config);
+  }
+  beforeFailure?: () => Promise<void>;
+  override async saveInstallation(...args: Parameters<ConfigStore["saveInstallation"]>): Promise<void> {
+    if (this.failNextInstallation) {
+      this.failNextInstallation = false;
+      await this.beforeFailure?.();
+      throw new Error("installation write failed");
+    }
+    await super.saveInstallation(...args);
+  }
+}
+
 class CountingAuth extends AuthService {
   normalChecks = 0;
   override can(credential: string | undefined, right: string): boolean {
@@ -47,7 +69,7 @@ describe("fixture audition through the installed plugin and memory Art-Net socke
   let selection: PhysicalAuditionSelection;
   let events: string[];
   let linked: boolean;
-  let store: ConfigStore;
+  let store: FaultableConfigStore;
   let lastSave: Promise<void> | undefined;
   const host = "127.0.0.2";
   const nextHost = "127.0.0.3";
@@ -75,7 +97,7 @@ describe("fixture audition through the installed plugin and memory Art-Net socke
     const bus = new EventBus();
     events = [];
     bus.subscribe(event => { if (event.type === "command") events.push(JSON.stringify(event)); });
-    store = new ConfigStore({ filePath: path.join(root, "config.json") });
+    store = new FaultableConfigStore({ filePath: path.join(root, "config.json") });
     await store.load();
     const scoped = store.scoped("light");
     await scoped.set(cfg);
@@ -192,9 +214,236 @@ describe("fixture audition through the installed plugin and memory Art-Net socke
     expect(LightConfigSchema.parse(store.getPluginConfig("light")).show).to.equal("other");
   });
 
+  function installation(onStage?: () => void) {
+    return new InstallationMachine({ config: store, auth, passkeys: new PasskeyService(store, undefined), pluginId: "light",
+      reserveOutput: () => plugin.reserveInstallationOutput(), lightConfig: () => plugin.getInstallationConfig(),
+      applyLightConfig: cfg => {
+        const applied = plugin.applyInstallationConfig(cfg);
+        onStage?.();
+        return applied;
+      } });
+  }
+
+  const installRoute = (standby: boolean, machine = installation()) => {
+    const output = { ...plugin.getInstallationConfig().output, standby, routes: routes(nextHost) };
+    return machine.prepare(new Map([["settings/output.json", Buffer.from(JSON.stringify(output))]]), []);
+  };
+  const diskOutput = async () => {
+    const disk = new ConfigStore({ filePath: path.join(root, "config.json") });
+    await disk.load();
+    return LightConfigSchema.parse(disk.getPluginConfig("light")).output;
+  };
+
+  for (const scenario of [
+    { name: "an emergency standby", previous: false, standby: true },
+    { name: "an existing standby", previous: true, standby: true },
+    { name: "a failed resume", previous: true, standby: false },
+    { name: "an ordinary live reroute", previous: false, standby: false },
+  ]) {
+    it("compensates a failed installation write on the original destinations for " + scenario.name, async () => {
+      plugin.engine.park(1, fixture.address, 19);
+      clock.advance(50);
+      expect(values().at(-1)).to.equal(19);
+      if (scenario.previous) await invoke("output.standby", { on: true });
+      const initial = memory.writes.length;
+      const cfg = plugin.getInstallationConfig();
+      const plan = installRoute(scenario.standby);
+      store.failNextInstallation = true;
+      await rejected(plan.apply());
+      await plan.rollback();
+      clock.advance(500);
+      const muted = scenario.previous || scenario.standby;
+      const expected = { ...cfg.output, standby: muted };
+      expect(plugin.router.isStandby()).to.equal(muted);
+      expect(plugin.router.getConfig().routes).to.deep.equal(routes(host));
+      expect(plugin.getInstallationConfig().output).to.deep.equal(expected);
+      expect(await diskOutput()).to.deep.equal(expected);
+      if (muted) {
+        expect(values().slice(initial)).not.to.include(19);
+        await invoke("output.standby", { on: false });
+        clock.advance(50);
+      }
+      expect(values().at(-1)).to.equal(19);
+      expect(memory.writes.at(-1)!.host).to.equal(host);
+    });
+  }
+
+  for (const failure of ["write", "reload"] as const) {
+    for (const externalRoute of [false, true]) {
+      it("preserves a concurrent standby at " + failure + (externalRoute ? " with an independent reroute" : " while restoring the old route"), async () => {
+        plugin.engine.park(1, fixture.address, 19);
+        clock.advance(50);
+        expect(values().at(-1)).to.equal(19);
+        const plan = installRoute(false);
+        const operatorHost = "127.0.0.4";
+        let mutedAt: number | undefined;
+        const stop = async () => {
+          expect(plugin.router.getConfig().routes).to.deep.equal(routes(nextHost));
+          await invoke("output.standby", { on: true });
+          mutedAt = memory.writes.length;
+          if (externalRoute) await invoke("output.route", routes(operatorHost)[0]);
+        };
+        if (failure === "write") {
+          store.failNextInstallation = true;
+          store.beforeFailure = stop;
+          await rejected(plan.apply());
+        } else {
+          await rejected(applyInstallChanges(root, [], undefined, { writes: new Map(), deletes: new Set(), createFolders: new Set(), removeFolders: new Set(), machine: plan },
+            async () => {
+              if (mutedAt === undefined) { await stop(); throw new Error("reload failed"); }
+            }));
+        }
+        expect(mutedAt).to.be.a("number");
+        clock.advance(1000);
+        expect(values().slice(mutedAt)).not.to.include(19);
+        const expected = routes(externalRoute ? operatorHost : host);
+        expect(plugin.router.isStandby()).to.equal(true);
+        expect(plugin.router.getConfig().routes).to.deep.equal(expected);
+        expect(plugin.getInstallationConfig().output.routes).to.deep.equal(expected);
+        expect((await diskOutput()).routes).to.deep.equal(expected);
+        expect((await diskOutput()).standby).to.equal(true);
+      });
+    }
+  }
+
+  for (const failure of ["rollback", "compensation"] as const) {
+    it("rechecks the published route if standby interrupts the " + failure + " barrier", async () => {
+      let stages = 0;
+      let stopping: Promise<unknown> | undefined;
+      const plan = installRoute(false, installation(() => {
+        if (++stages === 2) stopping = invoke("output.standby", { on: true });
+      }));
+      if (failure === "compensation") {
+        store.failNextInstallation = true;
+        await rejected(plan.apply());
+      } else {
+        await plan.apply();
+        await plan.rollback();
+      }
+      await stopping;
+      expect(stages).to.equal(3);
+      expect(plugin.router.getConfig().routes).to.deep.equal(routes(host));
+      expect((await diskOutput()).routes).to.deep.equal(routes(host));
+      expect(plugin.router.isStandby()).to.equal(true);
+    });
+  }
+
+  it("retains an operator stop during the final rollback write and its retry", async () => {
+    plugin.engine.park(1, fixture.address, 19);
+    clock.advance(50);
+    const plan = installRoute(false);
+    await plan.apply();
+    store.failNextInstallation = true;
+    store.beforeFailure = async () => { await invoke("output.standby", { on: true }); };
+    await rejected(plan.rollback());
+    const mutedAt = memory.writes.length;
+    await plan.rollback();
+    clock.advance(1000);
+    expect(values().slice(mutedAt)).not.to.include(19);
+    expect(plugin.router.isStandby()).to.equal(true);
+    expect((await diskOutput()).routes).to.deep.equal(routes(host));
+    expect((await diskOutput()).standby).to.equal(true);
+  });
+
+  it("retains standby when a reload fails after the import has committed", async () => {
+    plugin.engine.park(1, fixture.address, 19);
+    clock.advance(50);
+    const initial = memory.writes.length;
+    const cfg = plugin.getInstallationConfig();
+    const plan = installRoute(true);
+    let reloads = 0;
+    await rejected(applyInstallChanges(root, [], undefined, { writes: new Map(), deletes: new Set(), createFolders: new Set(), removeFolders: new Set(), machine: plan },
+      async () => {
+        await rejected(invoke("output.standby", { on: false }));
+        clock.advance(100);
+        if (++reloads === 1) throw new Error("reload failed");
+      }));
+    expect(reloads).to.equal(2);
+    expect(plugin.getInstallationConfig().output).to.deep.equal({ ...cfg.output, standby: true });
+    expect(await diskOutput()).to.deep.equal(plugin.getInstallationConfig().output);
+    clock.advance(1000);
+    expect(values().slice(initial)).not.to.include(19);
+  });
+
+  it("keeps a failed rollback muted and retries its original destinations without resuming", async () => {
+    plugin.engine.park(1, fixture.address, 19);
+    clock.advance(50);
+    const initial = memory.writes.length;
+    const cfg = plugin.getInstallationConfig();
+    const plan = installRoute(true);
+    await plan.apply();
+    store.failNextInstallation = true;
+    await rejected(plan.rollback());
+    clock.advance(500);
+    const returned = { ...cfg.output, standby: true };
+    expect(plugin.getInstallationConfig().output).to.deep.equal(returned);
+    expect(await diskOutput()).to.deep.equal(returned);
+    await plan.rollback();
+    clock.advance(500);
+    expect(plugin.getInstallationConfig().output).to.deep.equal({ ...cfg.output, standby: true });
+    expect(await diskOutput()).to.deep.equal(plugin.getInstallationConfig().output);
+    expect(values().slice(initial)).not.to.include(19);
+  });
+
+  it("reports both failures if the returned route cannot be saved, keeps it muted, and can retry", async () => {
+    plugin.engine.park(1, fixture.address, 19);
+    clock.advance(50);
+    const initial = memory.writes.length;
+    const cfg = plugin.getInstallationConfig();
+    const plan = installRoute(true);
+    await plan.apply();
+    store.failNextInstallation = true;
+    store.failNextScopedWrite = true;
+    const error: unknown = await plan.rollback().then(() => undefined, (reason: unknown) => reason);
+    expect(error).to.be.instanceOf(AggregateError);
+    expect((error as AggregateError).errors).to.have.length(2);
+    expect((await diskOutput()).standby).to.equal(true);
+    expect(plugin.getInstallationConfig().output).to.deep.equal({ ...cfg.output, standby: true });
+    clock.advance(500);
+    await plan.rollback();
+    expect(await diskOutput()).to.deep.equal(plugin.getInstallationConfig().output);
+    expect(values().slice(initial)).not.to.include(19);
+  });
+
+  it("refuses an explicit resume while a failed installation still owns the provisional route", async () => {
+    plugin.engine.park(1, fixture.address, 19);
+    clock.advance(50);
+    const initial = memory.writes.length;
+    const cfg = plugin.getInstallationConfig();
+    const plan = installRoute(true);
+    store.failNextInstallation = true;
+    let checked = false;
+    store.beforeFailure = async () => {
+      expect(plugin.router.getConfig().routes).to.deep.equal(routes(nextHost));
+      await rejected(invoke("output.standby", { on: false }));
+      await rejected(plugin.setConfig({ ...cfg, output: { ...cfg.output, standby: false, routes: routes(nextHost) } }));
+      clock.advance(100);
+      checked = true;
+    };
+    await rejected(plan.apply());
+    expect(checked).to.equal(true);
+    expect(values().slice(initial)).not.to.include(19);
+    expect(await diskOutput()).to.deep.equal({ ...cfg.output, standby: true });
+    await invoke("output.standby", { on: false });
+    clock.advance(100);
+    expect(values().at(-1)).to.equal(19);
+    expect(memory.writes.at(-1)!.host).to.equal(host);
+  });
+
+  it("reverts a restart-only standby normally when the router never entered standby", async () => {
+    const cfg = plugin.getInstallationConfig();
+    const next = { ...cfg.output, standby: true, routes: routes(nextHost) };
+    const plan = installation().prepare(new Map([["settings/output.json", Buffer.from(JSON.stringify(next))],
+      ["settings/universes.json", Buffer.from(JSON.stringify(cfg.universes + 1))]]), []);
+    await plan.apply();
+    expect(plugin.router.isStandby()).to.equal(false);
+    await plan.rollback();
+    expect(plugin.getInstallationConfig().output).to.deep.equal(cfg.output);
+    expect(await diskOutput()).to.deep.equal(cfg.output);
+  });
+
   it("keeps independent config writes and pending restart settings when an installation route goes stale", async () => {
-    const machine = new InstallationMachine({ config: store, auth, passkeys: new PasskeyService(store, undefined), pluginId: "light",
-      lightConfig: () => plugin.getInstallationConfig(), applyLightConfig: cfg => plugin.applyInstallationConfig(cfg) });
+    const machine = installation();
     for (const change of ["discovery", "universes"] as const) {
       await pulse();
       memory.submitted = undefined;
