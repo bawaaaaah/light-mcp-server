@@ -112,8 +112,13 @@ test("a shared 3D gobo texture colours the floor hit and clears with the beam or
     };
     // eslint-disable-next-line @typescript-eslint/unbound-method -- The wrapper forwards the original WebGL context as its receiver.
     const releaseTexture = WebGL2RenderingContext.prototype.deleteTexture;
+    const released = new WeakSet<WebGLTexture>();
     WebGL2RenderingContext.prototype.deleteTexture = function (texture) {
-      performance.mark("test-texture-release");
+      if (texture) {
+        if (released.has(texture)) performance.mark("test-duplicate-release");
+        released.add(texture);
+        performance.mark("test-texture-release");
+      }
       releaseTexture.call(this, texture);
     };
   });
@@ -194,5 +199,17 @@ test("a shared 3D gobo texture colours the floor hit and clears with the beam or
   await expect.poll(async () => (await light()).count).toBe(baseline);
   await expect.poll(() => marks("test-texture-release")).toBeGreaterThan(releases);
   expect(await marks("test-gobo-decode")).toBe(2);
+
+  // Leaving 3D while the projector is on must release its texture before the renderer loses its resource table.
+  await toggle.click();
+  await expect.poll(async () => (await light()).count).toBe(first.count);
+  const beforeExit = await marks("test-texture-release");
+  await plan.getByRole("button", { name: "Dessus", exact: true }).click();
+  await expect(canvas).toHaveCount(0);
+  await expect.poll(() => marks("test-texture-release")).toBeGreaterThan(beforeExit);
+  await plan.getByRole("button", { name: "3D", exact: true }).click();
+  await expect(canvas).toBeVisible();
+  await expect.poll(async () => (await light()).count).toBe(first.count);
+  expect(await marks("test-duplicate-release")).toBe(0);
   expect(reads).toEqual([asset.id, closed.id, missing.id]);
 });

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, type ReactNode } from "react";
 import * as THREE from "three";
 import type { LiveBeam } from "../../../src/plugins/light/venue/venue";
 import type { GoboImageKey } from "../../../src/plugins/light/venue/gobo-image";
@@ -126,7 +126,7 @@ function GoboProjection({ group, geometry, masks, asset, color, radius, impact }
       lease.release();
     };
   }, [group, mesh, masks, key, src, decodeError]);
-  useEffect(() => () => mesh.material.dispose(), [mesh]);
+  useLayoutEffect(() => () => mesh.material.dispose(), [mesh]);
   return null;
 }
 
@@ -136,8 +136,9 @@ export function StageGobos3D({ group, fixtures, colors, beams }: {
   const owner = useMe();
   const masks = useMemo(() => owner && new StageMasks(), [owner]);
   const geometry = useMemo(() => new THREE.CircleGeometry(1, 48), []);
-  useEffect(() => () => masks?.dispose(), [masks]);
-  useEffect(() => () => geometry.dispose(), [geometry]);
+  // Stage3D disposes its renderer in a passive effect; release GPU resources while that renderer still owns them.
+  useLayoutEffect(() => () => masks?.dispose(), [masks]);
+  useLayoutEffect(() => () => geometry.dispose(), [geometry]);
   if (!masks) return null;
   return fixtures.map(fixture => {
     const p = fixture.position;
