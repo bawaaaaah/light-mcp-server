@@ -111,7 +111,13 @@ export function FloatingSearchPicker({ anchor, title, items, onPick, onClose }: 
   const t = useT();
   const [rect, setRect] = useState(() => anchor.getBoundingClientRect());
   useLayoutEffect(() => {
-    const measure = () => setRect(anchor.getBoundingClientRect());
+    const measure = () => {
+      const next = anchor.getBoundingClientRect();
+      setRect((previous) => previous.left === next.left && previous.top === next.top && previous.bottom === next.bottom ? previous : next);
+    };
+    // A preview arriving above the trigger can resize an ancestor without scrolling it.
+    const observer = new ResizeObserver(measure);
+    for (let parent: Element | null = anchor; parent; parent = parent.parentElement) observer.observe(parent);
     const onScroll = (event: Event) => {
       if (event.target instanceof Node && event.target.contains(anchor)) measure();
     };
@@ -119,6 +125,7 @@ export function FloatingSearchPicker({ anchor, title, items, onPick, onClose }: 
     window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", measure);
     return () => {
+      observer.disconnect();
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", measure);
     };

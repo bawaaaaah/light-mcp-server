@@ -5405,12 +5405,22 @@ test("illustrated raw ranges keep keyboard focus and follow the button while the
     return Math.abs(modal.scrollTop - before);
   });
   expect(moved).toBeGreaterThan(20);
-  await expect.poll(() => trigger.evaluate((el) => {
+  const expectAnchored = () => expect.poll(() => trigger.evaluate((el) => {
     const menu = el.parentElement!.querySelector(".mode-menu")!.getBoundingClientRect();
     const button = el.getBoundingClientRect();
     const expectedTop = button.bottom + 4 + menu.height + 8 > innerHeight ? Math.max(8, button.top - 4 - menu.height) : button.bottom + 4;
     return Math.abs(menu.top - expectedTop);
   })).toBeLessThan(2);
+  await expectAnchored();
+  // A preview arriving before the controls moves the trigger without scrolling the modal.
+  const shifted = await trigger.evaluate((el) => {
+    const before = el.getBoundingClientRect().top;
+    el.closest<HTMLElement>(".modal-backdrop")!.style.overflowAnchor = "none";
+    el.closest<HTMLElement>(".look-editor")!.style.paddingTop = "105px";
+    return el.getBoundingClientRect().top - before;
+  });
+  expect(shifted).toBeGreaterThan(90);
+  await expectAnchored();
   await last.press("Escape");
   await expect(picker).toHaveCount(0);
   await expect(trigger).toBeFocused();
