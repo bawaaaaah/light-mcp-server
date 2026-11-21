@@ -7259,8 +7259,7 @@ test("Web MIDI: the MIDI page left while the server drops everything: no request
   await relay.check();
   await expect(page.locator(".midi .bar span[role=status]").first()).toHaveText("Pad");
   await play([0xe0, 0, 127]);
-  await page.waitForTimeout(300);
-  expect(at.length).toBeGreaterThan(5); // sent again, one window at a time, while the server drops
+  await expect.poll(() => at.length).toBeGreaterThan(5); // sent again, one window at a time, while the server drops
   await page.locator("nav.pages button", { hasText: "Live" }).click(); // the MIDI page left
   await page.waitForTimeout(1500);
   expect(closedAt).toBeGreaterThan(0);
