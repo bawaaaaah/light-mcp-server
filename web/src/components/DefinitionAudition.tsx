@@ -5,7 +5,8 @@ import type { QxfCapabilityDraft, QxfDraft } from "../../../src/plugins/light/ve
 import { ApiError, can, cmd } from "../api";
 import { useMe } from "../app-context";
 import { useT } from "../i18n-context";
-import { ArtNetAudition, type PhysicalSelection } from "./ArtNetAudition";
+import { ArtNetAudition } from "./ArtNetAudition";
+import type { PhysicalAuditionSelection } from "../../../src/plugins/light/commands/library-audition-commands";
 import "./DefinitionAudition.css";
 
 export function DefinitionAudition({ source, version, draft, saved, initialMode, sourceUnverified, onSourceChanged }: {
@@ -95,7 +96,7 @@ export function DefinitionAudition({ source, version, draft, saved, initialMode,
   const mayTransmit = mayRead && me && can(me, "show:write") && can(me, "commands:dmx");
   const savedChannel = saved.channels.find(ch => ch.id === channel?.id);
   const channelSaved = !matched || channel === savedChannel || JSON.stringify(channel) === JSON.stringify(savedChannel);
-  const physical: PhysicalSelection | undefined = matched && mayTransmit && !sourceUnverified && channelSaved &&
+  const physical: PhysicalAuditionSelection | undefined = matched && mayTransmit && !sourceUnverified && channelSaved &&
     source.kind === "library" && source.action === "edit" && mode && slot && preview
     ? { source: { kind: "library", action: "edit", id: source.id }, version, fixture, mode: mode.id, slot: slot.id,
       ...(range && { range: range.id }), value: preview.value } : undefined;

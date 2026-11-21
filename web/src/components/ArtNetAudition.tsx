@@ -1,20 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
+import type { PhysicalAuditionReview, PhysicalAuditionSelection, PhysicalAuditionStop } from "../../../src/plugins/light/commands/library-audition-commands";
+import type { DmxAudition } from "../../../src/plugins/light/engine/dmx-audition";
 import { ApiError, cmd } from "../api";
 import { useT } from "../i18n-context";
 
-export interface PhysicalSelection {
-  source: { kind: "library"; action: "edit"; id: string };
-  version: string; mode: string; slot: string; fixture: string; value: number; range?: string;
-}
-interface Plan {
-  token: string; validForMs: number; durationMs: number; fixture: string; name: string; mode: string;
-  channel: string; offset: number; universe: number; address: number; requested: number; value: number;
-}
-interface Started { id: string; durationMs: number }
-interface Stopped { stopped: boolean; restoration: "restored" | "restoration-failed" | "not-active" }
-
 const prefix = "library.edit.audition.";
-const stopTrial = (id: string) => cmd<Stopped>(prefix + "stop", { id });
+const stopTrial = (id: string) => cmd<PhysicalAuditionStop>(prefix + "stop", { id });
 
 function refusal(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
@@ -24,12 +15,12 @@ function refusal(error: unknown): string {
 }
 
 type Trial =
-  | { phase: "starting"; plan: Plan }
-  | { phase: "running"; plan: Plan; id: string; until: number; elapsed: boolean; stopping: boolean }
+  | { phase: "starting"; plan: PhysicalAuditionReview }
+  | { phase: "running"; plan: PhysicalAuditionReview; id: string; until: number; elapsed: boolean; stopping: boolean }
   | { phase: "finished"; message: "startRefused" | "startUnknown" | "restoreSent" | "restoreFailed" | "noActive" };
 
 export function ArtNetAudition({ selection, onSourceChanged }: {
-  selection?: PhysicalSelection; onSourceChanged: () => void;
+  selection?: PhysicalAuditionSelection; onSourceChanged: () => void;
 }): ReactElement | null {
   const t = useT().audition;
   const [trial, setTrial] = useState<Trial>();
@@ -54,14 +45,14 @@ export function ArtNetAudition({ selection, onSourceChanged }: {
     return () => window.clearTimeout(timer);
   }, [until]);
 
-  const start = async (args: PhysicalSelection, plan: Plan) => {
+  const start = async (args: PhysicalAuditionSelection, plan: PhysicalAuditionReview) => {
     if (busy.current || liveId.current) return;
     busy.current = true;
     setError("");
     heading.current?.focus({ preventScroll: true });
     setTrial({ phase: "starting", plan });
     try {
-      const result = await cmd<Started>(prefix + "start", { ...args, token: plan.token, confirm: true });
+      const result = await cmd<ReturnType<DmxAudition["start"]>>(prefix + "start", { ...args, token: plan.token, confirm: true });
       if (!mounted.current) {
         await stopTrial(result.id);
         return;
@@ -111,11 +102,11 @@ export function ArtNetAudition({ selection, onSourceChanged }: {
 }
 
 function PrepareTrial({ selection, onStart, onPrepare, onSourceChanged }: {
-  selection: PhysicalSelection; onStart: (args: PhysicalSelection, plan: Plan) => Promise<void>;
+  selection: PhysicalAuditionSelection; onStart: (args: PhysicalAuditionSelection, plan: PhysicalAuditionReview) => Promise<void>;
   onPrepare: () => void; onSourceChanged: () => void;
 }): ReactElement {
   const t = useT().audition;
-  const [ticket, setTicket] = useState<{ plan: Plan; until: number }>();
+  const [ticket, setTicket] = useState<{ plan: PhysicalAuditionReview; until: number }>();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<"ready" | "expired">();
   const [error, setError] = useState("");
@@ -143,7 +134,7 @@ function PrepareTrial({ selection, onStart, onPrepare, onSourceChanged }: {
     setMessage(undefined);
     const sent = performance.now();
     try {
-      const plan = await cmd<Plan>(prefix + "prepare", selection);
+      const plan = await cmd<PhysicalAuditionReview>(prefix + "prepare", selection);
       if (!mounted.current) return;
       const until = sent + plan.validForMs;
       if (until <= performance.now()) expire();
