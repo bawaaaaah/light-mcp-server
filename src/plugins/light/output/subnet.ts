@@ -36,6 +36,13 @@ export function broadcastOf(s: Subnet): string | undefined {
   return toIp(((ip & mask) | (~mask >>> 0)) >>> 0);
 }
 
+/** A subnet's network number is not a host (except on /31 point-to-point links and /32 host routes). */
+export function isNetworkNumber(ip: string, subnet: Subnet): boolean {
+  const address = toInt(subnet.address);
+  const mask = toInt(subnet.netmask);
+  return address !== undefined && mask !== undefined && prefixOf(subnet.netmask) < 31 && toInt(ip) === ((address & mask) >>> 0);
+}
+
 /** On one of these subnets: reachable without a router (an Art-Net node normally is). Not an IPv4 address: false. */
 export function onSubnet(ip: string, subnets: readonly Subnet[]): boolean {
   const n = toInt(ip);

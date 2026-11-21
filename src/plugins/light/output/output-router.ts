@@ -11,8 +11,10 @@
  * - DMX USB: an interface plugged into this computer (dmx-usb.ts), at its own pace.
  */
 import { createSocket, type Socket } from "node:dgram";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { networkInterfaces } from "node:os";
+import type { DmxEngine, GuardedDelivery } from "../engine/dmx-engine.js";
+import { reviewedUnicastRoutes, type ArtNetAuditionOutput, type ArtNetDatagramSocket, type UnicastRoute } from "./artnet-audition.js";
 import { ARTNET_PORT, decodeDmx, decodePollReply, encodeDmx, encodePoll, encodeSync } from "./artnet.js";
 import { SendHealth, HEALTH_WINDOW_MS, type HostHealth } from "./send-health.js";
 import { NodeRegistry, artnetDestinations, coverage, type ArtnetRoute, type Coverage, type KnownNode } from "./artnet-discovery.js";
@@ -38,6 +40,12 @@ export interface OutputConfig {
   sourceName?: string;
   /** Art-Net UDP port, 6454. Another one only for tests, which must never reach a real console or node. */
   artnetPort?: number;
+}
+
+interface ReviewedRoute extends UnicastRoute {
+  socket: ArtNetDatagramSocket;
+  port: number;
+  key: string;
 }
 
 export interface OutputStats {
@@ -102,6 +110,17 @@ export class OutputRouter {
   readonly stats: OutputStats = { framesSent: 0, packetsSent: 0, errors: 0, discovery: "off" };
   private artnet: Socket | undefined;
   private sacn: Socket | undefined;
+  private guardedChanges = false;
+  private changingRoutes = false;
+  private enteringStandby = false;
+  private outputStopped = false;
+  private routeRevision = 0;
+  private routeSnapshot?: {
+    socket: ArtNetDatagramSocket;
+    network: string;
+    revision: number;
+    routes: Map<number, ReviewedRoute>;
+  };
   private pollTimer: NodeJS.Timeout | undefined;
   private readonly sequences = new Map<string, number>();
   private readonly lastSent = new Map<number, { at: number; data: Uint8Array }>();
@@ -128,6 +147,8 @@ export class OutputRouter {
     private readonly clock: () => number = () => performance.now(),
     /** This machine's IPv4 subnets (os.networkInterfaces() by default): a test gives its own. */
     private readonly interfaces: () => readonly Subnet[] = () => subnetsOf(networkInterfaces()),
+    /** The already bound output socket. Tests supply a memory datagram sink without starting discovery. */
+    private readonly artnetOutput: () => ArtNetDatagramSocket | undefined = () => this.artnet,
   ) {}
 
   /**
@@ -156,8 +177,9 @@ export class OutputRouter {
   }
 
   setConfig(config: OutputConfig): void {
+    this.beforeRouteChange();
     this.noteArtnetChanges(config.routes);
-    this.config = config;
+    this.config = this.guardedChanges ? structuredClone(config) : config;
     if (this.artnet) this.usb.use(this.usbRoutes());
   }
 
@@ -172,17 +194,25 @@ export class OutputRouter {
 
   /** New routes, sent at the next frame (not after the keep-alive): the light moves at once. */
   setRoutes(routes: UniverseRoute[]): void {
+    this.beforeRouteChange();
     this.noteArtnetChanges(routes);
-    this.config = { ...this.config, routes };
+    this.config = { ...this.config, routes: this.guardedChanges ? structuredClone(routes) : routes };
     this.lastSent.clear();
     if (this.artnet) this.usb.use(this.usbRoutes());
   }
 
   getConfig(): OutputConfig {
-    return this.config;
+    return this.guardedChanges ? structuredClone(this.config) : this.config;
+  }
+
+  private beforeRouteChange(): void {
+    if (this.guardedChanges && !this.changingRoutes) throw new Error("Art-Net changes require the restoration barrier");
+    this.routeRevision++;
   }
 
   async start(options: { discovery?: boolean } = {}): Promise<void> {
+    if (this.guardedChanges && this.artnet) throw new Error("Stop the current Art-Net output before rebinding");
+    this.outputStopped = true;
     this.artnet = createSocket({ type: "udp4", reuseAddr: true });
     this.artnet.on("error", (err) => {
       this.stats.errors += 1;
@@ -228,9 +258,12 @@ export class OutputRouter {
     this.sacn.setMulticastTTL(8);
     this.usb.setActive(!this.config.standby);
     this.usb.use(this.usbRoutes());
+    this.outputStopped = false;
   }
 
   stop(): void {
+    this.outputStopped = true;
+    this.routeRevision++;
     void this.usb.stop();
     if (this.pollTimer) clearInterval(this.pollTimer);
     this.discoverySince = undefined;
@@ -252,11 +285,16 @@ export class OutputRouter {
     return seq;
   }
 
-  private send(sock: Socket | undefined, buf: Buffer, port: number, host: string): void {
+  private send(sock: ArtNetDatagramSocket | undefined, buf: Buffer, port: number, host: string, accepted?: (ok: boolean) => void): void {
     if (!sock) return;
-    sock.send(buf, port, host, (err) => {
-      if (err) this.stats.errors += 1;
-      this.health.record(host, !err, this.clock());
+    let answered = false;
+    sock.send(buf, port, host, (err, bytes) => {
+      if (answered) return;
+      answered = true;
+      const ok = !err && (!accepted || bytes === buf.length);
+      if (!ok) this.stats.errors += 1;
+      this.health.record(host, ok, this.clock());
+      accepted?.(ok);
     });
     this.stats.packetsSent += 1;
   }
@@ -296,9 +334,20 @@ export class OutputRouter {
    * for ~10 s, and zeros are neutral in HTP (in LTP the other console's next frame wins at once).
    */
   setStandby(on: boolean, nowMs = this.clock()): void {
+    if (this.enteringStandby) return;
+    if (!on && this.config.standby) this.beforeRouteChange();
     if (on && !this.config.standby) {
+      this.routeRevision++;
+      this.enteringStandby = true;
+      this.config = { ...this.config, standby: true };
       const zeros = Array.from({ length: Math.max(0, ...this.config.routes.map((r) => r.universe)) }, () => new Uint8Array(512));
-      for (let i = 0; i < 3; i++) this.sendFrame(zeros, nowMs, true);
+      try {
+        for (let i = 0; i < 3; i++) this.sendRoutedFrame(zeros, nowMs, true);
+      } finally {
+        this.enteringStandby = false;
+        if (this.artnet) this.usb.setActive(false);
+      }
+      return;
     }
     this.config = { ...this.config, standby: on };
     if (!on) this.lastSent.clear();
@@ -365,9 +414,127 @@ export class OutputRouter {
     return this.config.routes.map((r) => ({ universe: r.universe, ...(r.artnet ? { artnet: this.artnetHosts(r.artnet) } : {}), ...(r.sacn ? { sacn: sacnHosts(r.sacn) } : {}) }));
   }
 
+  private artnetPacket(universe: number, portAddress: number, data: Uint8Array, now: number): Buffer {
+    const packet = encodeDmx({ sequence: this.nextSequence(`a${universe}`), physical: 0, portAddress, data });
+    this.rememberSent(packet, now);
+    return packet;
+  }
+
+  private reviewedRoute(universe: number): ReviewedRoute | undefined {
+    const socket = this.artnetOutput();
+    if (!socket || this.outputStopped || this.enteringStandby || this.config.standby) {
+      this.routeSnapshot = undefined;
+      return;
+    }
+    // A changed configuration does not by itself rebind a running socket.
+    let bound;
+    let all;
+    try {
+      bound = socket.address();
+      all = this.interfaces();
+    } catch {
+      this.routeSnapshot = undefined;
+      return;
+    }
+    const port = this.artnetPort;
+    if (bound.family !== "IPv4" || !Number.isInteger(bound.port) || bound.port < 1 || bound.port > 65535
+      || bound.address !== (this.config.bindAddress ?? "0.0.0.0") || !Number.isInteger(port) || port < 1 || port > 65535) {
+      this.routeSnapshot = undefined;
+      return;
+    }
+    const subnets = bound.address === "0.0.0.0" ? all : all.filter(s => s.address === bound.address);
+    const network = JSON.stringify([bound.address, bound.port, subnets.map(s => s.address + "/" + s.netmask).sort()]);
+    const cached = this.routeSnapshot;
+    if (cached && cached.socket === socket && cached.network === network && cached.revision === this.routeRevision) return cached.routes.get(universe);
+    const routes = new Map<number, ReviewedRoute>();
+    for (const [u, route] of reviewedUnicastRoutes(this.config, subnets) ?? []) {
+      routes.set(u, { ...route, socket, port, key: randomUUID() });
+    }
+    this.routeSnapshot = { socket, network, revision: this.routeRevision, routes };
+    return routes.get(universe);
+  }
+
+  /** Opt-in only. A running show keeps its ordinary sink until an owner explicitly installs this one. */
+  auditionOutput(engine: Pick<DmxEngine, "cancelAndRestore">): ArtNetAuditionOutput {
+    if (this.guardedChanges) throw new Error("Art-Net audition output already installed");
+    this.config = structuredClone(this.config);
+    this.guardedChanges = true;
+    return {
+      routeFor: universe => this.reviewedRoute(universe)?.key,
+      send: (buffers, now) => this.sendFrame(buffers, now),
+      sendUniverse: (universe, bytes, now) => {
+        if (!this.config.routes.some(r => r.universe === universe)) return;
+        const route = this.reviewedRoute(universe);
+        if (!route) throw new Error("Art-Net unicast route unavailable");
+        if (!this.networkFrameDue(universe, bytes, now)) return;
+        const packet = this.artnetPacket(universe, route.portAddress, bytes, now);
+        for (const host of route.hosts) {
+          if (this.reviewedRoute(universe)?.key !== route.key) throw new Error("Art-Net unicast route changed");
+          this.send(route.socket, packet, route.port, host);
+        }
+        this.lastSent.set(universe, { at: now, data: bytes.slice() });
+        this.stats.framesSent++;
+      },
+      sendGuarded: (bytes, now, expected) => this.sendReviewed(bytes, now, expected),
+      reconfigure: change => {
+        const revision = this.routeRevision;
+        return engine.cancelAndRestore(() => {
+          if (revision !== this.routeRevision) throw new Error("Art-Net configuration changed during restoration");
+          this.changingRoutes = true;
+          try { change(); } finally { this.changingRoutes = false; }
+        });
+      },
+    };
+  }
+
+  private async sendReviewed(bytes: Uint8Array, now: number, expected: Readonly<GuardedDelivery>): Promise<Readonly<GuardedDelivery> | undefined> {
+    const route = this.reviewedRoute(expected.universe);
+    if (bytes.length !== 512 || !route || route.key !== expected.route) return;
+    const current = (): boolean => {
+      try { return expected.current() && this.reviewedRoute(expected.universe)?.key === route.key; }
+      catch { return false; }
+    };
+    if (!current()) return;
+    const data = bytes.slice();
+    const packet = this.artnetPacket(route.universe, route.portAddress, data, now);
+    return new Promise(resolve => {
+      let remaining = route.hosts.length;
+      let finished = false;
+      const fail = () => { finished = true; resolve(undefined); };
+      for (const host of route.hosts) {
+        if (finished || !current()) { fail(); return; }
+        try {
+          this.send(route.socket, packet, route.port, host, ok => {
+            if (finished) return;
+            if (!ok || !current()) { fail(); return; }
+            if (--remaining === 0) {
+              finished = true;
+              this.lastSent.set(route.universe, { at: now, data });
+              resolve(expected);
+            }
+          });
+        } catch {
+          this.stats.errors++;
+          this.health.record(host, false, this.clock());
+          fail();
+          return;
+        }
+      }
+      this.stats.framesSent++;
+    });
+  }
+
+  private networkFrameDue(universe: number, bytes: Uint8Array, now: number): boolean {
+    const last = this.lastSent.get(universe);
+    return !last || now - last.at >= KEEPALIVE_MS || !equalBytes(last.data, bytes);
+  }
+
   /** Sends every routed universe that changed, or that has not been sent for KEEPALIVE_MS. */
   sendFrame(buffers: readonly Uint8Array[], nowMs = this.clock(), force = false): void {
-    if (this.config.standby) return;
+    if (!this.config.standby) this.sendRoutedFrame(buffers, nowMs, force);
+  }
+
+  private sendRoutedFrame(buffers: readonly Uint8Array[], nowMs: number, force: boolean): void {
     let sentAny = false;
     const usbPorts = new Set<string>();
     for (const route of this.config.routes) {
@@ -378,15 +545,12 @@ export class OutputRouter {
         usbPorts.add(portPath(route.usb.path));
         this.usb.send(route.usb.path, data);
       }
-      const last = this.lastSent.get(route.universe);
-      const changed = !last || !equalBytes(last.data, data);
-      if (!force && !changed && last && nowMs - last.at < KEEPALIVE_MS) continue;
+      if (!force && !this.networkFrameDue(route.universe, data, nowMs)) continue;
       this.lastSent.set(route.universe, { at: nowMs, data: data.slice() });
       sentAny = true;
       if (route.artnet) {
-        const packet = encodeDmx({ sequence: this.nextSequence(`a${route.universe}`), physical: 0, portAddress: route.artnet.portAddress, data });
-        this.rememberSent(packet, nowMs);
-        for (const host of this.artnetHosts(route.artnet)) this.send(this.artnet, packet, this.artnetPort, host);
+        const packet = this.artnetPacket(route.universe, route.artnet.portAddress, data, nowMs);
+        for (const host of this.artnetHosts(route.artnet)) this.send(this.artnetOutput(), packet, this.artnetPort, host);
       }
       if (route.sacn) {
         const packet = encodeSacnData({

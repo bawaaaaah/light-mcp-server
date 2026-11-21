@@ -16,7 +16,7 @@ export interface GuardedDelivery extends Pick<AuditionPlan, "universe" | "route"
 
 type Receipt = Readonly<GuardedDelivery> | undefined;
 
-interface OutputSink {
+export interface OutputSink {
   send(buffers: readonly Uint8Array[], nowMs: number): void;
   /** Hand off this sibling universe synchronously or throw. Never queue a deferred write. */
   sendUniverse?(universe: number, bytes: Uint8Array, nowMs: number): undefined;
