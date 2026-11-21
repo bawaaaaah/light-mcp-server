@@ -29,7 +29,7 @@ L'utilisateur vient de brancher de **vraies lyres** pour la première fois et a 
 
 ### Sécurité du matériel et du réseau
 - **Ne jamais envoyer de lumière sans vérifier la sortie.** Avant `look.go`, `selftest` ou tout test qui joue, interroger `output.status` : la sortie doit être en **veille** (standby) si le réseau réel est branché. Ne pas se fier à `data/prod.log`.
-- **Les tests ne doivent jamais atteindre le réseau de scène.** Les serveurs de test lient la sortie à `127.0.0.1` avec `artnetPort` 16454. Un test mal réglé a déjà émis en broadcast vers le vrai node. Si tu crées un serveur de test, copie ce réglage.
+- **Les tests ne doivent jamais atteindre le réseau de scène.** Pour un serveur de test, lie la sortie à `127.0.0.1`, désactive la découverte Art-Net et cible la boucle locale. Dans `test/e2e/server.test.ts`, le faux node garde un port UDP éphémère et le serveur l'utilise comme `artnetPort`. Un test mal réglé a déjà émis en broadcast vers le vrai node.
 - **Canaux de sécurité des projecteurs** : `Reset` (maintenance), canaux de mode, sorties de machine (fumée, brume) ne sont **jamais** poussés à fond comme des gradateurs et ne doivent jamais être activés par un fader, un look ou une règle sans intention explicite. Aucune tâche ne doit affaiblir cette protection.
 - Strobe : ne pas toucher aux limites de sécurité (clignotements > 3 par seconde signalés, règles verrouillées).
 

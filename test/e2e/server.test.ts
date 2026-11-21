@@ -11,14 +11,82 @@ import { bootstrap, type Running } from "../../src/index.js";
 import { LightClient, LightError } from "../../src/sdk/index.js";
 import { decodeDmx } from "../../src/plugins/light/output/artnet.js";
 import { decodeOsc, encodeOsc } from "../../src/plugins/light/osc/codec.js";
+import type { MidiHub } from "../../src/plugins/light/midi/hub.js";
 import { RtpMidiSession } from "../../src/plugins/light/midi/rtp/session.js";
 
-/**
- * Fake Art-Net node on the tests' Art-Net port (16454): the stage server never hears it. It takes its own loopback
- * address (127.0.0.2) where there is one; macOS only answers for 127.0.0.1 unless aliased, so it shares it there.
- */
-async function fakeNode(): Promise<{ sock: Socket; address: string; next: (pred: (d: Uint8Array) => boolean, ms?: number) => Promise<Uint8Array> }> {
-  const sock = createSocket({ type: "udp4", reuseAddr: true });
+const LOOPBACK = "127.0.0.1";
+const PORT_ATTEMPTS = 10;
+const MAX_RTP_CONTROL_PORT = 65534; // Leave the next UDP port for data.
+const MAX_SERVER_RTP_CONTROL_PORT = MAX_RTP_CONTROL_PORT - 8; // The hub tries five pairs, stepping by two.
+
+function isPortCollision(error: unknown): boolean {
+  if (!(error instanceof Error) || !("code" in error)) {
+    return false;
+  }
+  const { code } = error;
+  return code === "EADDRINUSE" || (process.platform === "win32" && code === "EACCES");
+}
+
+function bindUdp(socket: Socket, port: number, host: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    socket.once("error", reject);
+    socket.bind(port, host, () => {
+      socket.off("error", reject);
+      resolve(socket.address().port);
+    });
+  });
+}
+
+/** RTP-MIDI needs two consecutive UDP ports. Keep the control port bound while checking its neighbour. */
+async function freeRtpPort(host: string, maxControlPort = MAX_RTP_CONTROL_PORT): Promise<number> {
+  let lastCollision: unknown;
+  for (let attempt = 0; attempt < PORT_ATTEMPTS; attempt++) {
+    const control = createSocket("udp4");
+    const data = createSocket("udp4");
+    try {
+      const port = await bindUdp(control, 0, host);
+      if (port > maxControlPort) {
+        continue;
+      }
+      await bindUdp(data, port + 1, host);
+      return port;
+    } catch (error) {
+      if (!isPortCollision(error)) {
+        throw error;
+      }
+      lastCollision = error;
+    } finally {
+      await Promise.all([control, data].map((socket) => new Promise<void>((resolve) => socket.close(resolve))));
+    }
+  }
+  throw new Error(`no free RTP-MIDI port pair on ${host}`, { cause: lastCollision });
+}
+
+/** The probed pair can be claimed before the DAW binds, so retry the actual bind on a collision. */
+async function startDaw(): Promise<RtpMidiSession> {
+  let lastCollision: unknown;
+  for (let attempt = 0; attempt < PORT_ATTEMPTS; attempt++) {
+    const daw = new RtpMidiSession({ name: "DAW", port: await freeRtpPort(LOOPBACK), host: LOOPBACK });
+    try {
+      await daw.start();
+      return daw;
+    } catch (error) {
+      if (!isPortCollision(error)) {
+        throw error;
+      }
+      lastCollision = error;
+    }
+  }
+  throw new Error("could not bind a free RTP-MIDI port pair for the DAW", { cause: lastCollision });
+}
+
+/** The fake Art-Net node owns a loopback port for the lifetime of the suite. */
+async function fakeNode(): Promise<{ sock: Socket; port: number; next: (pred: (d: Uint8Array) => boolean, ms?: number) => Promise<Uint8Array> }> {
+  const sock = createSocket("udp4");
+  const port = await bindUdp(sock, 0, LOOPBACK).catch((error: unknown) => {
+    sock.close();
+    throw error;
+  });
   const waiters: { pred: (d: Uint8Array) => boolean; resolve: (d: Uint8Array) => void }[] = [];
   sock.on("message", (msg) => {
     const dmx = decodeDmx(msg);
@@ -28,21 +96,9 @@ async function fakeNode(): Promise<{ sock: Socket; address: string; next: (pred:
       w.resolve(dmx.data);
     }
   });
-  // a bind error is an event, not a callback result: without listening to it the promise never settles
-  const address = await new Promise<string>((resolve, reject) => {
-    const tryBind = (candidates: string[]) => {
-      const [host, ...rest] = candidates;
-      sock.once("error", (err: NodeJS.ErrnoException) => (err.code === "EADDRNOTAVAIL" && rest.length ? tryBind(rest) : reject(err)));
-      sock.bind(16454, host, () => {
-        sock.removeAllListeners("error");
-        resolve(host!);
-      });
-    };
-    tryBind(["127.0.0.2", "127.0.0.1"]);
-  });
   return {
     sock,
-    address,
+    port,
     next: (pred, ms = 1000) =>
       new Promise((resolve, reject) => {
         const t = setTimeout(() => reject(new Error("no matching ArtDmx")), ms);
@@ -61,25 +117,40 @@ describe("server end to end", function () {
     node = await fakeNode();
     const dir = mkdtempSync(join(tmpdir(), "light-e2e-"));
     const configPath = join(dir, "config.json");
-    writeFileSync(
-      configPath,
-      JSON.stringify({ version: 1, server: {}, plugins: { light: { universes: 2, discovery: false, output: { bindAddress: "127.0.0.1", artnetPort: 16454, routes: [{ universe: 1, artnet: { portAddress: 0, targets: [node.address] } }] }, osc: { port: 0 }, os2l: { port: 0, advertise: false }, midi: { active: "rtp", profiles: { rtp: { inputs: [], rtp: { enabled: true, port: 15304, name: "e2e", advertise: false } } } } } } }),
-    );
     mkdirSync(join(dir, "data", "fixtures"), { recursive: true });
     copyFileSync(new URL("../fixtures/bar4.qxf", import.meta.url), join(dir, "data", "fixtures", "bar4.qxf"));
     mkdirSync(join(dir, "data", "imports"), { recursive: true });
     copyFileSync(new URL("../fixtures/synthetic.qxw", import.meta.url), join(dir, "data", "imports", "workspace.qxw"));
     mkdirSync(join(dir, "data", "private"), { recursive: true });
     writeFileSync(join(dir, "data", "private", "shell.adg"), gzipSync(readFileSync(new URL("../fixtures/shell-rack.xml", import.meta.url))));
-    running = await bootstrap({ configPath, port: 0, host: "127.0.0.1", log: () => undefined, light: { dataRoot: join(dir, "data"), midiNative: null } });
-    base = `http://127.0.0.1:${running.gateway!.address!.port}`;
+    // Match the server's bind address and leave room for the hub's fallback pairs.
+    const rtpPort = await freeRtpPort("0.0.0.0", MAX_SERVER_RTP_CONTROL_PORT);
+    writeFileSync(configPath, JSON.stringify({
+      version: 1,
+      server: {},
+      plugins: {
+        light: {
+          universes: 2,
+          discovery: false,
+          output: { bindAddress: LOOPBACK, artnetPort: node.port, routes: [{ universe: 1, artnet: { portAddress: 0, targets: [LOOPBACK] } }] },
+          osc: { port: 0 },
+          os2l: { port: 0, advertise: false },
+          midi: { active: "rtp", profiles: { rtp: { inputs: [], rtp: { enabled: true, port: rtpPort, name: "e2e", advertise: false } } } },
+        },
+      },
+    }));
+    running = await bootstrap({ configPath, port: 0, host: LOOPBACK, log: () => undefined, light: { dataRoot: join(dir, "data"), midiNative: null } });
+    base = `http://${LOOPBACK}:${running.gateway!.address!.port}`;
     await running.auth.setPin("regisseur", "1234");
     await running.auth.setPin("benevole", "5678");
   });
 
   after(async () => {
-    await running?.stop();
-    node?.sock.close();
+    try {
+      await running?.stop();
+    } finally {
+      node?.sock.close();
+    }
   });
 
   const login = async (pin: string) => {
@@ -325,16 +396,19 @@ describe("server end to end", function () {
   it("runs commands from OSC, and answers /light/help", async () => {
     const port = running.light.osc.port!;
     const sock = createSocket("udp4");
-    await new Promise<void>((r) => sock.bind(0, "127.0.0.1", r));
-    const help: string[] = [];
-    sock.on("message", (b) => help.push(String(decodeOsc(b)[0]!.args[0] as string)));
-    sock.send(encodeOsc({ address: "/light/help", args: [] }), port, "127.0.0.1");
-    await new Promise((r) => setTimeout(r, 100));
-    expect(help).to.include.members(["/light/panic", "/light/blackout", "/light/tempo/tap", "/light/dmx/set"]);
-    const set = node.next((d) => d[4] === 77);
-    sock.send(encodeOsc({ address: "/light/dmx/set", args: [1, 5, 77] }), port, "127.0.0.1");
-    await set;
-    sock.close();
+    try {
+      await bindUdp(sock, 0, LOOPBACK);
+      const help: string[] = [];
+      sock.on("message", (b) => help.push(String(decodeOsc(b)[0]!.args[0] as string)));
+      sock.send(encodeOsc({ address: "/light/help", args: [] }), port, LOOPBACK);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(help).to.include.members(["/light/panic", "/light/blackout", "/light/tempo/tap", "/light/dmx/set"]);
+      const set = node.next((d) => d[4] === 77);
+      sock.send(encodeOsc({ address: "/light/dmx/set", args: [1, 5, 77] }), port, LOOPBACK);
+      await set;
+    } finally {
+      sock.close();
+    }
   });
 
   it("turns MIDI received over RTP-MIDI into commands through a mapping", async () => {
@@ -343,10 +417,16 @@ describe("server end to end", function () {
       mapping: { id: "blackout-note", input: { type: "note", channel: 1, number: 60 }, mode: "latch", on: { command: "blackout", args: { on: true } }, off: { command: "blackout", args: { on: false } } },
     });
     expect(put.status).to.equal(200);
-    const daw = new RtpMidiSession({ name: "DAW", port: 15306, host: "127.0.0.1" });
-    await daw.start();
+    const status = async () => {
+      const response = await command(token, "midi.status", {});
+      expect(response.status).to.equal(200);
+      return ((await response.json()) as { result: ReturnType<MidiHub["status"]> }).result;
+    };
+    const { rtp } = await status();
+    expect(rtp.error, "server RTP-MIDI session").to.equal(undefined);
+    const daw = await startDaw();
     try {
-      await daw.invite("127.0.0.1", 15304);
+      await daw.invite(LOOPBACK, rtp.port); // The server may have moved to the next free pair.
       const dark = node.next((d) => d[4] === 0 && d[0] === 0);
       daw.send([[0x90, 60, 100]]);
       await dark;
@@ -354,8 +434,7 @@ describe("server end to end", function () {
       daw.send([[0x90, 60, 100]]); // latch: second press releases
       await new Promise((r) => setTimeout(r, 50));
       expect(running.light.engine.isBlackout()).to.equal(false);
-      const status = (await (await command(token, "midi.status", {})).json()) as { result: { inputs: { name: string; lastMessageAt?: number }[] } };
-      expect(status.result.inputs.find((i) => i.name === "RTP · DAW")!.lastMessageAt).to.be.a("number");
+      expect((await status()).inputs.find((input) => input.name === "RTP · DAW")?.lastMessageAt).to.be.a("number");
     } finally {
       daw.stop();
     }

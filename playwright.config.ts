@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { defineConfig } from "@playwright/test";
 
 // UI_PORT: run on another port when 8799 is taken (the specs read the same variable);
-// UI_ARTNET_PORT: the Art-Net port of the UI server (16455 by default, apart from the other tests' 16454);
+// UI_ARTNET_PORT: the UI server's Art-Net port (16455 by default); the end-to-end suite binds its own ephemeral port.
 // UI_SKIP_BUILD=1: serve web/dist as it is, without building it again first. For a second suite run at the same time
 // (on other ports): a build empties web/dist, and the pages the first suite loads meanwhile would come back missing.
 const port = Number(process.env.UI_PORT ?? 8799);

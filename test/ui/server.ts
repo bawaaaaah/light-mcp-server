@@ -2,10 +2,9 @@
  * Server for the browser tests: temporary data (Test Bar 4 fixtures, a synthetic wash with zones, synthetic QLC+ workspace
  * imported, one moving head on universe 2), PINs set (régisseur 1234, admin 9999, bénévole 5678, lecture 1357), auth token
  * "ui-test-token", built UI served on PORT. The output is bound to loopback (a broadcast or a multicast
- * never leaves the machine) on an Art-Net port of its own, UI_ARTNET_PORT (16455 by default: neither the
- * stage server nor the unit and end-to-end tests, on 16454, hear it), and DMX
- * USB goes to a fake serial port: the tests also run on the stage Mac, whose light must never receive
- * their frames.
+ * never leaves the machine) on its own Art-Net port, UI_ARTNET_PORT (16455 by default). The end-to-end
+ * tests bind their own ephemeral Art-Net port. DMX USB goes to a fake serial port so the browser tests
+ * can run on the stage Mac without sending frames to its lights.
  */
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
