@@ -62,12 +62,12 @@ function header(xml: string): Model | undefined {
  * The library file that defines each model, in resolution order (an unreadable or unparsable file
  * is skipped, like the library does). One pass over the library: each file is read at most once.
  */
-export function resolveModels(dirs: string[], models: Model[]): (LibraryFile | undefined)[] {
+export function resolveModels(dirs: string[], models: Model[], files = dirs.flatMap(listQxfFiles)): (LibraryFile | undefined)[] {
   const out: (LibraryFile | undefined)[] = models.map(() => undefined);
   // a single-byte file patched under the names it had when read as UTF-8 (answersTo): used only when no file answers directly
   const legacyOut: (LibraryFile | undefined)[] = models.map(() => undefined);
   let left = models.length;
-  for (const full of dirs.flatMap(listQxfFiles)) {
+  for (const full of files) {
     if (!left) break;
     let read: ReturnType<typeof readDefinitionText>;
     try {

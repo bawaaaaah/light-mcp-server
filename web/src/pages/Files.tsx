@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactElement } from "react";
 import { can, cmd, downloadBackup, type Role } from "../api";
 import { useT } from "../i18n-context";
 import { ArchiveButtons } from "../components/ArchiveButtons";
+import { Installation } from "../components/Installation";
 import { IntentionsManager } from "../components/IntentionsManager";
 import { quoted } from "../typography";
 
@@ -184,6 +185,8 @@ export function FilesPage({ role }: { role: Role }): ReactElement {
           </tbody>
         </table>
       </section>
+
+      {can(role, "auth:admin") && <Installation />}
 
       {admin && (
         <section className="danger-zone">

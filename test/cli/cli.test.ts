@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,6 +44,36 @@ describe("CLI light (offline)", function () {
     expect(second).to.have.length.above(20).and.not.equal(first);
     expect(r.out + r.err).to.not.include(first).and.not.include(second);
     expect(light("token").out.trim()).to.equal(second);
+  });
+
+  it("exports an installation offline and previews or applies a selected setting", () => {
+    const archive = join(dir, "machine.lightinstall");
+    const exported = light("install", "export", archive, "--offline", "--select", "settings/universes.json");
+    expect(exported.code, exported.err).to.equal(0);
+    if (process.platform !== "win32") {
+      expect(statSync(archive).mode & 0o777).to.equal(0o600);
+    }
+    const configFile = join(dir, "config.json");
+    const target = JSON.parse(readFileSync(configFile, "utf8")) as { plugins: { light: { universes?: number } } };
+    target.plugins.light.universes = 8;
+    writeFileSync(configFile, JSON.stringify(target));
+
+    // An explicit destination must never silently select this local installation when unreachable.
+    for (const flags of [[], ["--url", "http://localhost:9"]]) {
+      const unavailable = light("install", "import", archive, "--apply", ...flags);
+      expect(unavailable.code).not.to.equal(0);
+      expect(unavailable.err).to.include("injoignable");
+      expect((JSON.parse(readFileSync(configFile, "utf8")) as typeof target).plugins.light.universes).to.equal(8);
+    }
+    const preview = light("install", "import", archive, "--offline");
+    expect(preview.code, preview.err).to.equal(0);
+    expect((JSON.parse(preview.out) as { rows: unknown }).rows).to.deep.include({
+      key: "settings/universes.json", target: "settings/universes.json", status: "different", selected: true,
+    });
+    expect((JSON.parse(readFileSync(configFile, "utf8")) as typeof target).plugins.light.universes).to.equal(8);
+    const applied = light("install", "import", archive, "--offline", "--apply");
+    expect(applied.code, applied.err).to.equal(0);
+    expect((JSON.parse(readFileSync(configFile, "utf8")) as typeof target).plugins.light.universes).to.equal(4);
   });
 
   it("lists the recent activity, the CLI's own commands included", () => {

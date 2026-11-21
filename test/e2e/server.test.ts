@@ -8,6 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import WebSocket from "ws";
 import { bootstrap, type Running } from "../../src/index.js";
+import { LightClient, LightError } from "../../src/sdk/index.js";
 import { decodeDmx } from "../../src/plugins/light/output/artnet.js";
 import { decodeOsc, encodeOsc } from "../../src/plugins/light/osc/codec.js";
 import { RtpMidiSession } from "../../src/plugins/light/midi/rtp/session.js";
@@ -92,6 +93,25 @@ describe("server end to end", function () {
   it("reports health", async () => {
     const h = (await (await fetch(`${base}/health`)).json()) as { status: string };
     expect(h.status).to.equal("HEALTHY");
+  });
+
+  it("guards installation archives and previews an SDK export over the binary routes", async () => {
+    const admin = new LightClient(base, running.masterToken);
+    const operator = new LightClient(base, await login("1234"));
+    try {
+      await operator.installationInventory();
+      expect.fail("installation inventory must require auth:admin");
+    } catch (error) {
+      expect(error).to.be.instanceOf(LightError).and.have.property("status", 403);
+    }
+    const inventory = await admin.installationInventory();
+    expect(inventory.map(({ key }) => key)).to.include.members(["settings/universes.json", "secrets/master.json"]);
+    const archive = await admin.exportInstallation(["settings/universes.json"]);
+    const preview = await admin.importInstallation(archive);
+    expect(preview.errors).to.deep.equal([]);
+    expect(preview.rows).to.deep.equal([{
+      key: "settings/universes.json", status: "identical", selected: false, target: "settings/universes.json",
+    }]);
   });
 
   it("logs who did what and from where: the CLI says so, the rest is the interface", async () => {

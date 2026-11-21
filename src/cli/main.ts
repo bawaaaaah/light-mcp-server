@@ -11,6 +11,7 @@ import { bootstrap } from "../index.js";
 import { configPath as resolveConfigPath, dataRoot } from "../core/paths.js";
 import { getEnvBool } from "../core/env.js";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { runInstallation } from "./install.js";
 import { connect, CliError, localServerUrl, reachable, type Caller } from "./client.js";
 import { applyRestore, packArchive, readArchive, restoreBackupDir, type FolderDiff, type RestorePreview } from "../plugins/light/data/archive.js";
 import { definitionDirsFor, FixturePolicySchema, type FixturePolicy, type FixtureSummary } from "../plugins/light/data/archive-fixtures.js";
@@ -53,6 +54,9 @@ const USAGE = `light <commande>
   venue positions <lieu> [--apply]  reprend les positions d'un autre lieu (aperçu sans --apply)
   backup list|create [libellé]|restore <fichier> [--check] [--fixtures missing|replace|none] [--keep-machine <ids>]
                                   sauvegardes .lightshow gardées dans data/backups
+  install export <fichier.lightinstall> [--select <clé>...] [--secrets] [--password-file <fichier>]
+  install import <fichier.lightinstall> [--apply] [--replace --category <type>...] [--select <clé>...]
+                                  export et restauration de l’installation complète ; import en aperçu par défaut
   pack [fichier] [--no-venue]     sauvegarde .lightshow
   unpack <fichier> [--check] [--fixtures missing|replace|none] [--keep-machine <ids>]
                                   restaure une sauvegarde (avec copie de l'existant) ; --check : différences seulement ;
@@ -190,9 +194,14 @@ async function runCommand(name: string, argv: string[]): Promise<number> {
       fixture: { type: "string" },
       corrections: { type: "boolean", default: false },
       out: { type: "string" },
+      select: { type: "string", multiple: true },
+      category: { type: "string", multiple: true },
+      copy: { type: "string", multiple: true },
+      secrets: { type: "boolean", default: false },
+      "password-file": { type: "string" },
     },
   });
-  const caller = await connect({ configPath, dataRoot: DATA_ROOT, url: values.url, offline: values.offline, token: async () => (await machine()).token });
+  const caller = await connect({ configPath, dataRoot: DATA_ROOT, url: values.url, offline: values.offline, installation: name === "install" ? positionals[0] : undefined, token: async () => (await machine()).token });
   if (caller.mode === "offline") console.error("(serveur injoignable : données ouvertes directement)");
   const json = (v: unknown) => console.log(JSON.stringify(v, null, 2));
   try {
@@ -296,6 +305,8 @@ async function runCommand(name: string, argv: string[]): Promise<number> {
         else throw new CliError("usage : light backup list|create [libellé]|restore <fichier>");
         return 0;
       }
+      case "install":
+        return await runInstallation(caller, positionals, values);
       case "pack":
         return await pack(caller, positionals[0], !values["no-venue"]);
       case "unpack":

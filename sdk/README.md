@@ -29,3 +29,16 @@ print(light.call("selftest.run", cadence=True))
 
 ## Erreurs
 `LightError` porte le statut HTTP : 400 arguments invalides, 401 jeton ou PIN refusé, 403 droit manquant, 404 commande inconnue, 422 la commande a échoué.
+
+## Transfert d’une installation
+
+Avec le droit `auth:admin`, `installationInventory()` en TypeScript (`installation_inventory()` en Python)
+liste les éléments exportables et leurs dépendances. Passe les clés choisies à
+`exportInstallation(selected)` ou `export_installation(selected)` pour récupérer les octets de
+l’archive `.lightinstall`. L’export peut chiffrer les secrets sélectionnés avec un mot de passe.
+
+`importInstallation(archive, options)` ou `import_installation(archive, options=...)` donne
+par défaut un aperçu des ajouts, conflits et retraits. Pour appliquer, passe `dryRun: false` en
+TypeScript ou `dry_run=False` en Python. La fusion est le mode par défaut. L’option
+`importSecrets` autorise les secrets sélectionnés. Si ces secrets sont chiffrés, fournis aussi le
+mot de passe.

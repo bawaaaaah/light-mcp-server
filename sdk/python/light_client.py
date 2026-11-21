@@ -61,6 +61,41 @@ class LightClient:
         except urllib.error.HTTPError as err:
             raise LightError(err.code, err.reason) from None
 
+    def installation_inventory(self) -> list[dict]:
+        return self.call("install.inventory")["items"]
+
+    def export_installation(self, selected: list[str], password: str | None = None) -> bytes:
+        body: dict[str, Any] = {"selected": selected}
+        if password is not None:
+            body["password"] = password
+        return self._install_request("export", json.dumps(body).encode(), {"content-type": "application/json"})
+
+    def import_installation(
+        self, archive: bytes, *, options: dict | None = None, password: str | None = None, dry_run: bool = True,
+    ) -> dict:
+        fields = dict(options or {})
+        if password is not None:
+            fields["password"] = password
+        metadata = json.dumps(fields).encode("utf-8")
+        payload = len(metadata).to_bytes(4, "big") + metadata + archive
+        headers = {"content-type": "application/vnd.light.install-import"}
+        return json.loads(self._install_request("preview" if dry_run else "apply", payload, headers))["result"]
+
+    def _install_request(self, action: str, data: bytes, headers: dict[str, str]) -> bytes:
+        req = urllib.request.Request(
+            f"{self.url}/api/plugins/light/install/{action}", data=data,
+            headers={**headers, "authorization": f"Bearer {self.token}"}, method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as res:
+                return res.read()
+        except urllib.error.HTTPError as err:
+            try:
+                info = json.loads(err.read() or b"{}")
+            except ValueError:
+                info = {}
+            raise LightError(err.code, str(info.get("error", err.reason)), info.get("detail")) from None
+
 
 def _request(url: str, data: Any = None, token: str | None = None, timeout: float = 30.0, what: str = "") -> Any:
     headers = {"content-type": "application/json"}

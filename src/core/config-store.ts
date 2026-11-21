@@ -295,6 +295,37 @@ export class ConfigStore {
     await this.persist();
   }
 
+  installationServerConfig(): PersistedConfigFile["server"] {
+    return structuredClone(this.data.server);
+  }
+
+  /** Persist the selected server blocks and the installed plugin settings in one file write. */
+  async saveInstallation(server: Partial<PersistedConfigFile["server"]>, pluginId: string, plugin?: () => unknown): Promise<void> {
+    const result = this.writeQueue.then(async () => {
+      const previousServer = this.data.server;
+      const previousPlugin = this.data.plugins[pluginId];
+      const installedPlugin = plugin?.();
+      this.data.server = { ...previousServer, ...server };
+      if (plugin) this.data.plugins[pluginId] = installedPlugin;
+      try {
+        await this.writeNow();
+      } catch (error) {
+        // Ordinary setters may have updated the rest of the file during the write.
+        for (const key of Object.keys(server) as (keyof PersistedConfigFile["server"])[]) {
+          if (this.data.server[key] === server[key]) {
+            Object.assign(this.data.server, { [key]: previousServer[key] });
+          }
+        }
+        if (plugin && this.data.plugins[pluginId] === installedPlugin) {
+          this.data.plugins[pluginId] = previousPlugin;
+        }
+        throw error;
+      }
+    });
+    this.writeQueue = result.catch(() => undefined);
+    await result;
+  }
+
   scoped(id: string): ScopedConfigStore {
     return {
       get: () => this.getPluginConfig(id),

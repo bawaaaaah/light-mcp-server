@@ -27,6 +27,8 @@ export interface CommandContext {
    * browser's Web MIDI relay. Absent for plain HTTP, MCP and the CLI, whatever their arguments say.
    */
   connection?: string;
+  /** Binary HTTP transport, set only by the server adapter. */
+  binary?: { upload?: Uint8Array };
 }
 
 export interface CommandDef<S extends ZodTypeAny = ZodTypeAny, R = unknown> {
@@ -55,6 +57,9 @@ export interface CommandDef<S extends ZodTypeAny = ZodTypeAny, R = unknown> {
   dry?(args: z.infer<S>): boolean;
   /** MCP tool profile(s) this command belongs to. */
   profiles?: ("setup" | "design" | "live")[];
+  /** Remove private payloads before publishing a command event. */
+  origins?: readonly Origin[];
+  eventArgs?(args: z.infer<S>): unknown;
   run(args: z.infer<S>, ctx: CommandContext): R | Promise<R>;
 }
 
@@ -66,6 +71,8 @@ export const argsShape = (def: Pick<CommandDef, "schema">): z.ZodRawShape => (de
 
 /** The command's title in the language of the request being answered (French by default). */
 export const commandTitle = (def: Pick<CommandDef, "title" | "titleEn">): string => say(def.title, def.titleEn);
+
+export const allowsOrigin = (def: Pick<CommandDef, "origins">, origin: Origin): boolean => !def.origins || def.origins.includes(origin);
 
 export class CommandError extends Error {
   constructor(
@@ -117,7 +124,7 @@ export class CommandRegistry {
   async invoke(name: string, rawArgs: unknown, ctx: CommandContext): Promise<unknown> {
     const def = this.commands.get(name);
     if (!def) throw new CommandError("unknown", say(`commande inconnue : ${name}`, `unknown command: ${name}`));
-    if (!ctx.can(def.right)) throw new CommandError("forbidden", say(`droit requis : ${def.right}`, `right required: ${def.right}`));
+    if (!ctx.can(def.right) || !allowsOrigin(def, ctx.origin)) throw new CommandError("forbidden", say(`droit requis : ${def.right}`, `right required: ${def.right}`));
     const parsed = def.schema.safeParse(rawArgs ?? {});
     if (!parsed.success) {
       // the first problem, where it is: a person or an AI client can act on it without the details
@@ -128,7 +135,7 @@ export class CommandRegistry {
       throw new CommandError("invalid", say(`arguments invalides pour ${name}${first ? ` (${where}${first.message})` : ""}`, `invalid arguments for ${name}${first ? ` (${where}${first.message})` : ""}`), parsed.error.flatten());
     }
     const quiet = Boolean(def.readOnly) || def.dry?.(parsed.data) === true;
-    const event: CommandEvent = { name, origin: ctx.origin, args: parsed.data, ok: true, at: Date.now(), ...(ctx.who ? { who: ctx.who } : {}), ...(def.changes ? { changes: def.changes } : {}) };
+    const event: CommandEvent = { name, origin: ctx.origin, args: def.eventArgs ? def.eventArgs(parsed.data) : parsed.data, ok: true, at: Date.now(), ...(ctx.who ? { who: ctx.who } : {}), ...(def.changes ? { changes: def.changes } : {}) };
     try {
       const result = await def.run(parsed.data, ctx);
       if (!quiet) this.onStateChange();

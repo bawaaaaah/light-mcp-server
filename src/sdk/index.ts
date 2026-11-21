@@ -12,6 +12,28 @@ export type { Look, Palette, Group, ShowSettings } from "../plugins/light/show/m
 export type { Song, Section, Setlist } from "../plugins/light/songs/songs.js";
 export type { Mapping } from "../plugins/light/midi/mapping.js";
 export type { PatchedFixture, Canvas } from "../plugins/light/venue/venue.js";
+import { encodeInstallUpload, INSTALL_UPLOAD_TYPE } from "../plugins/light/data/install-wire.js";
+import type { InstallItem, InstallKind } from "../plugins/light/data/install-archive.js";
+export type { InstallItem, InstallKind };
+
+export interface InstallationImportOptions {
+  selected?: string[];
+  mode?: "merge" | "replace";
+  replaceKinds?: InstallKind[];
+  copies?: string[];
+  importSecrets?: boolean;
+  password?: string;
+  dryRun?: boolean;
+}
+
+export interface InstallationPreview {
+  items: InstallItem[];
+  rows: { key: string; status: "new" | "identical" | "different" | "removed"; target: string; selected: boolean }[];
+  warnings: string[];
+  errors: string[];
+  encrypted: boolean;
+}
+
 
 export class LightError extends Error {
   constructor(
@@ -94,6 +116,32 @@ export class LightClient {
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     if (!res.ok) throw new LightError(res.status, body.error ?? res.statusText);
     return body;
+  }
+
+  async installationInventory(): Promise<InstallItem[]> {
+    return (await this.call<{ items: InstallItem[] }>("install.inventory")).items;
+  }
+
+  async exportInstallation(selected: string[], password?: string): Promise<Uint8Array> {
+    const res = await this.request("/api/plugins/light/install/export", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ selected, password }),
+    });
+    if (!res.ok) await this.installationResponse(res);
+    return new Uint8Array(await res.arrayBuffer());
+  }
+
+  async importInstallation(bytes: Uint8Array, { dryRun = true, password, ...options }: InstallationImportOptions = {}): Promise<InstallationPreview> {
+    const res = await this.request(`/api/plugins/light/install/${dryRun ? "preview" : "apply"}`, {
+      method: "POST", body: encodeInstallUpload(bytes, { ...options, password }),
+      headers: { "content-type": INSTALL_UPLOAD_TYPE },
+    });
+    return this.installationResponse(res);
+  }
+
+  private async installationResponse(res: Response): Promise<InstallationPreview> {
+    if (res.ok) return ((await res.json()) as { result: InstallationPreview }).result;
+    const body = await res.json().catch(() => ({})) as { error?: string; detail?: unknown };
+    throw new LightError(res.status, body.error ?? res.statusText, body.detail);
   }
 
   /**

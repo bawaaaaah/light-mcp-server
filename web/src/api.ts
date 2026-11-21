@@ -1,5 +1,8 @@
 /** HTTP client: login and the command layer (POST /api/plugins/light/commands/:name). */
 import { browserSupportsWebAuthn, startAuthentication, startRegistration } from "@simplewebauthn/browser";
+import type { InstallItem } from "../../src/plugins/light/data/install-archive.js";
+import type { InstallOptions, InstallPreview } from "../../src/plugins/light/data/install-plan.js";
+import { encodeInstallUploadHeader, INSTALL_UPLOAD_TYPE } from "../../src/plugins/light/data/install-wire.js";
 import { initialLang, type Lang } from "./i18n";
 import { grants } from "./rights";
 
@@ -285,6 +288,10 @@ export async function lightState(): Promise<{
 /** Saves an authenticated download under the name the server gives (or `fallback`). */
 async function saveDownload(route: string, fallback: string): Promise<void> {
   const res = await fetch(route, { headers: { authorization: `Bearer ${token}` } });
+  await saveResponseDownload(res, fallback);
+}
+
+async function saveResponseDownload(res: Response, fallback: string): Promise<void> {
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     throw new ApiError(res.status, body.error ?? res.statusText);
@@ -333,6 +340,26 @@ export async function downloadDefinition(args: { fixture: string } | { manufactu
 
 export function downloadArchive(withVenue: boolean): Promise<void> {
   return saveDownload(`/api/plugins/light/archive?venue=${withVenue ? 1 : 0}`, "show.lightshow");
+}
+
+export function installationInventory(): Promise<{ items: InstallItem[] }> {
+  return cmd("install.inventory");
+}
+
+export async function downloadInstallation(selected: ReadonlySet<string>, password?: string): Promise<void> {
+  const res = await fetch("/api/plugins/light/install/export", {
+    method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ selected: [...selected], password }),
+  });
+  await saveResponseDownload(res, "installation.lightinstall");
+}
+
+export async function installationImport(file: File, options: Partial<InstallOptions>, apply = false): Promise<InstallPreview & { backup?: string }> {
+  const { result } = await json<{ result: InstallPreview & { backup?: string } }>(await fetch(`/api/plugins/light/install/${apply ? "apply" : "preview"}`, {
+    method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": INSTALL_UPLOAD_TYPE },
+    body: new Blob([encodeInstallUploadHeader(options), file]),
+  }));
+  return result;
 }
 
 /** A backup kept on the server (data/backups). */

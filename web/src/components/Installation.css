@@ -1,0 +1,69 @@
+.modal.installation-dialog {
+  max-width: 50rem;
+}
+
+.installation-dialog h2 {
+  margin-block: 0.75rem;
+}
+
+.installation-file,
+.installation-password,
+.installation-mode,
+.installation-secrets,
+.installation-conflicts,
+.installation-preview {
+  margin-block: 0.75rem;
+}
+
+.installation-file input,
+.installation-password input,
+.installation-conflict select {
+  max-width: 100%;
+  min-height: 44px;
+}
+
+.installation-password {
+  max-width: 24rem;
+}
+
+.installation-mode,
+.installation-conflicts {
+  min-inline-size: 0;
+}
+
+.installation-mode button,
+.installation-actions button {
+  min-height: 44px;
+}
+
+.installation-mode p {
+  margin-block-end: 0;
+}
+
+.installation-conflict {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-block: 0.5rem;
+}
+
+.installation-dialog .check-tree {
+  margin-block: 0.75rem;
+}
+
+.installation-actions {
+  justify-content: flex-end;
+  margin-block-start: 0.75rem;
+}
+
+.installation-warning {
+  color: var(--warn);
+}
+
+.installation-dialog .error,
+.installation-preview,
+.installation-conflict {
+  overflow-wrap: anywhere;
+}

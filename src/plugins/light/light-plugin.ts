@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import type { InstallMachine } from "./data/install-machine.js";
 /**
  * The light plugin: engine + output + command layer, exposed as MCP tools, HTTP routes and live
  * WebSocket topics — all generated from the command registry (docs/architecture.md, principle 2).
@@ -25,6 +27,9 @@ import { recallStartupSnapshot, registerShowCommands } from "./commands/show-com
 import { registerTracksCommands } from "./commands/tracks-commands.js";
 import { registerMoveCommands } from "./commands/move-commands.js";
 import { registerTargetCommands } from "./commands/target-commands.js";
+import { registerInstallCommands } from "./commands/install-commands.js";
+import { registerInstallRoutes } from "./commands/install-routes.js";
+import { settingsOn } from "./data/show-folders.js";
 import { backupPath, registerFileCommands, sharedWith, showsOnVenueOrThrow, type FileServices } from "./commands/file-commands.js";
 import { registerFixtureModeCommands, showFolder } from "./commands/fixture-mode-commands.js";
 import { ActivityLog, commandNotice } from "./activity.js";
@@ -82,6 +87,7 @@ export interface LightPluginOptions {
   eventBus: EventBus;
   config?: ScopedConfigStore;
   auth?: AuthMiddleware;
+  installMachine?: (light: LightPlugin) => InstallMachine;
   /** Root of the data folders (machine/venues/shows). Default: <repo>/data. */
   dataRoot?: string;
   /** Start on standby (true) or sending (false), overriding and saving the config (`light serve --standby | --live`). */
@@ -96,6 +102,7 @@ export interface LightPluginOptions {
 }
 
 export class LightPlugin implements McpPlugin {
+  private installationMachine?: InstallMachine;
   readonly id = PLUGIN_ID;
   readonly name = "Lumière";
   readonly commands = new CommandRegistry();
@@ -228,7 +235,7 @@ export class LightPlugin implements McpPlugin {
 
     // the knowledge: intentions (T15), then the colour presets (T41), the imports and the fixture library (T20b)
     const knowledge = { dataRoot, show: this.show, currentShow: () => this.config.show, ...(opts.now ? { now: opts.now } : {}) };
-    const { personal, intentions } = openIntentions(knowledge);
+    const { personal, intentions, reload: reloadLibrary } = openIntentions(knowledge);
     this.intentions = intentions;
     attachSongIntentions(songs, intentions);
     registerDesignCommands(this.commands, this.runtime, songs.songs, () => mappings.list(), this.intentions, (id) => this.colours.show.has(id) || this.colours.personal.has(id));
@@ -259,6 +266,29 @@ export class LightPlugin implements McpPlugin {
       showExtra: () => this.showExtra(),
     };
     registerFileCommands(this.commands, this.files);
+    registerInstallCommands(this.commands, {
+      dataRoot, current: () => this.files.current(), flush: () => this.files.flush(), machine: () => this.getInstallMachine(),
+      reload: async (affected) => {
+        if (affected.some((key) => key.startsWith("private/"))) reloadLibrary();
+        const { show, venue } = this.config;
+        const changedShow = affected.includes("shows/" + show);
+        if (changedShow) {
+          const nextVenue = settingsOn(dataRoot, show).venue;
+          if (!ID_RE.test(nextVenue)) throw new Error(say("Lieu invalide", "Invalid venue"));
+          const nextRoot = path.join(dataRoot, "venues", nextVenue);
+          // A failed retarget can already have moved the store while the saved venue still names the old folder.
+          if (this.venue.store.root !== nextRoot || nextVenue !== venue) {
+            this.venue.retarget(nextRoot, path.join(dataRoot, "backups", "venues", nextVenue), this.definitionDirs(nextVenue));
+          }
+          if (nextVenue !== venue) {
+            this.configCell.put({ ...this.config, venue: nextVenue });
+            await this.configCell.save();
+          }
+        }
+        if (changedShow || affected.includes("venues/" + venue)) this.files.reload();
+        else if (affected.some((key) => key.startsWith("fixtures/") || key.startsWith("venues/" + venue + "/fixture-definitions/"))) this.venue.reload();
+      },
+    });
 
     // the activity log, read back from the last run, then recording every command
     restoreActivity(this.activity, activityFile(dataRoot));
@@ -429,10 +459,10 @@ export class LightPlugin implements McpPlugin {
   }
 
   /** Invokes a command for a caller identified by its credential (HTTP, WS, OSC…). */
-  invoke(name: string, args: unknown, origin: Origin, credential?: string, connection?: string): Promise<unknown> {
+  invoke(name: string, args: unknown, origin: Origin, credential?: string, connection?: string, binary?: CommandContext["binary"]): Promise<unknown> {
     const who = this.opts.auth?.nameOf(credential);
     const role = this.opts.auth?.roleOf(credential)?.id;
-    const ctx: CommandContext = { origin, can: (right) => (this.opts.auth ? this.opts.auth.can(credential, right) : true), ...(who ? { who } : {}), ...(role ? { role } : {}), ...(connection ? { connection } : {}) };
+    const ctx: CommandContext = { origin, binary, can: (right) => (this.opts.auth ? this.opts.auth.can(credential, right) : true), ...(who ? { who } : {}), ...(role ? { role } : {}), ...(connection ? { connection } : {}) };
     return this.commands.invoke(name, args, ctx);
   }
 
@@ -626,8 +656,31 @@ export class LightPlugin implements McpPlugin {
     await this.configCell.save();
   }
 
+  getInstallMachine(): InstallMachine | undefined {
+    this.installationMachine ??= this.opts.installMachine?.(this);
+    return this.installationMachine;
+  }
+
+  getInstallationConfig(): LightConfig {
+    return this.configCell.persisted();
+  }
+
+  applyInstallationConfig(config: LightConfig): void {
+    const previous = this.config.output;
+    this.configCell.stageInstallation(config);
+    const output = this.config.output;
+    if (isDeepStrictEqual(output, previous)) return;
+    // Release the old routes before switching to standby. When resuming, set up the new routes first.
+    if (output.standby && !previous.standby) this.router.setStandby(true);
+    this.router.setConfig({ ...output, standby: this.router.isStandby(), routes: previous.routes });
+    this.router.setRoutes(output.routes);
+    if (!output.standby && previous.standby) this.router.setStandby(false);
+    this.engine.requestFrame();
+  }
+
   registerHttpRoutes(router: Router): void {
     const credential = (req: Request) => this.opts.auth?.bearerOf(req);
+    registerInstallRoutes(router, (req) => !this.opts.auth || this.opts.auth.can(credential(req), "auth:admin"), (req, name, args, binary) => this.invoke(name, args, req.get("x-light-origin") === "cli" ? "cli" : "ui", credential(req), undefined, binary));
     router.get("/openapi.json", (_req: Request, res: Response) => res.json(openApiDocument(this.commands.list(), getPackageVersion())));
     router.get("/commands", (_req: Request, res: Response) => {
       res.json(this.commands.list().map((d) => ({ name: d.name, title: commandTitle(d), description: d.description, right: d.right, readOnly: Boolean(d.readOnly), schema: z.toJSONSchema(d.schema, { io: "input", reused: "inline", unrepresentable: "any" }) })));

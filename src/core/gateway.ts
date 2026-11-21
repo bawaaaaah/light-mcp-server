@@ -95,9 +95,9 @@ export class Gateway {
     this.app.use(errorHandler());
   }
 
-  get address(): { port: number } | undefined {
+  get address(): { port: number; host: string } | undefined {
     const a = this.server?.address();
-    return a && typeof a === "object" ? { port: a.port } : undefined;
+    return a && typeof a === "object" ? { port: a.port, host: a.address } : undefined;
   }
 
   async start(): Promise<void> {

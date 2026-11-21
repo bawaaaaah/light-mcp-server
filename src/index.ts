@@ -1,3 +1,4 @@
+import { InstallationMachine } from "./plugins/light/data/install-machine.js";
 /**
  * Bootstrap (same shape as wing-mcp-server): machine config → EventBus → plugins → HTTP gateway
  * and/or stdio MCP endpoint.
@@ -5,6 +6,7 @@
 import { configPath, dataRoot, webRoot } from "./core/paths.js";
 import { AuthService, resolveAuthToken } from "./core/auth.js";
 import { ConfigStore } from "./core/config-store.js";
+import { publishListener } from "./core/server-listener.js";
 import { resolveListen } from "./core/env.js";
 import { PasskeyService } from "./core/passkeys.js";
 import { createOAuthIntegration, type OAuthIntegration } from "./core/oauth.js";
@@ -43,18 +45,27 @@ export async function bootstrap(opts: BootstrapOptions = {}): Promise<Running> {
   await configStore.load();
   const masterToken = await resolveAuthToken(configStore);
   const auth = new AuthService(masterToken, configStore);
+  const publicUrl = configStore.getServerPublicUrl();
+  const publicURL = parsePublicUrl(publicUrl);
+  const passkeys = new PasskeyService(configStore, publicURL);
   const eventBus = new EventBus();
-  const light = new LightPlugin({ eventBus, config: configStore.scoped(PLUGIN_ID), auth, dataRoot: dataRoot(), ...opts.light });
+  const light = new LightPlugin({
+    eventBus, config: configStore.scoped(PLUGIN_ID), auth, dataRoot: dataRoot(),
+    installMachine: (runtime) => new InstallationMachine({
+      config: configStore, auth, passkeys, pluginId: PLUGIN_ID,
+      lightConfig: () => runtime.getInstallationConfig(),
+      applyLightConfig: (config) => runtime.applyInstallationConfig(config),
+    }),
+    ...opts.light,
+  });
   const plugins = [light];
   const toolVisibility = new ToolVisibilityController(plugins, configStore);
   await light.start();
 
   let gateway: Gateway | undefined;
+  let forgetListener: (() => void) | undefined;
   if (opts.http !== false) {
     const listen = resolveListen({ port: configStore.getServerPort(), host: configStore.getServerHost() }, { port: opts.port, host: opts.host });
-    const publicUrl = configStore.getServerPublicUrl();
-    const publicURL = parsePublicUrl(publicUrl);
-    const passkeys = new PasskeyService(configStore, publicURL);
     let oauth: OAuthIntegration | undefined;
     if (publicURL) {
       try {
@@ -65,6 +76,15 @@ export async function bootstrap(opts: BootstrapOptions = {}): Promise<Running> {
     }
     gateway = new Gateway({ plugins, eventBus, auth, toolVisibility, ...listen, publicUrl, passkeys, oauth, trustProxy: configStore.getServerTrustProxy(), webRoot: webRoot(), log });
     await gateway.start();
+    try {
+      const bound = gateway.address;
+      if (!bound) throw new Error("Adresse HTTP indisponible après le démarrage");
+      forgetListener = publishListener(opts.light?.dataRoot ?? dataRoot(), bound);
+    } catch (error) {
+      await gateway.stop();
+      await light.stop();
+      throw error;
+    }
   }
   let stdio: StdioEndpoint | undefined;
   if (opts.stdio) {
@@ -83,6 +103,7 @@ export async function bootstrap(opts: BootstrapOptions = {}): Promise<Running> {
       await stdio?.stop();
       await gateway?.stop();
       await light.stop();
+      forgetListener?.();
     },
   };
   return running;

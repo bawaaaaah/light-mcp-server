@@ -1,4 +1,5 @@
 /** The light plugin's machine config (core/config-store.ts, scope « light ») and the one way to change it. */
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { ScopedConfigStore } from "../../core/config-store.js";
 import { MidiProfileSchema, PortLossSchema } from "./commands/midi-commands.js";
@@ -64,6 +65,31 @@ export interface ConfigSection<K extends keyof LightConfig> {
 
 /** The plugin's config in memory: every change goes through put(), then save() keeps it in the machine config. */
 export class ConfigCell {
+  private pending: Partial<LightConfig> = {};
+
+  /** Config to persist, including install settings that only become active at restart. */
+  persisted(): LightConfig {
+    return { ...this.value, ...this.pending };
+  }
+
+  stageInstallation(config: LightConfig): void {
+    const { show: _show, venue: _venue, ...settings } = config;
+    this.pending = structuredClone(settings);
+    const current = this.value;
+    if (config.universes === current.universes) {
+      const { bindAddress, artnetPort } = current.output;
+      const output = { ...config.output };
+      if (bindAddress === undefined) delete output.bindAddress;
+      else output.bindAddress = bindAddress;
+      if (artnetPort === undefined) delete output.artnetPort;
+      else output.artnetPort = artnetPort;
+      this.value = { ...current, output };
+      if (bindAddress === config.output.bindAddress && artnetPort === config.output.artnetPort) {
+        delete this.pending.output;
+      }
+    }
+  }
+
   constructor(
     private value: LightConfig,
     /** The machine config store, read at the time of the save (none: in memory only). */
@@ -75,11 +101,27 @@ export class ConfigCell {
   }
 
   put(next: LightConfig): void {
+    for (const key of Object.keys(this.pending) as (keyof LightConfig)[]) {
+      if (isDeepStrictEqual(this.value[key], next[key])) {
+        continue;
+      }
+      if (key === "output" && this.pending.output) {
+        // A standby or route edit while waiting for restart must retain the imported socket binding.
+        const keys = new Set([...Object.keys(this.value.output), ...Object.keys(next.output)] as (keyof LightConfig["output"])[]);
+        for (const field of keys) {
+          if (!isDeepStrictEqual(this.value.output[field], next.output[field])) {
+            Object.assign(this.pending.output, { [field]: next.output[field] });
+          }
+        }
+      } else {
+        delete this.pending[key];
+      }
+    }
     this.value = next;
   }
 
   save(): Promise<void> | undefined {
-    return this.store()?.set(this.value);
+    return this.store()?.set(this.persisted());
   }
 
   /** The access to one section only (midi for the MIDI wiring, os2l and ableset for the external sync). */
@@ -87,7 +129,7 @@ export class ConfigCell {
     return {
       get: () => this.value[key],
       // TypeScript does not check a computed key against its value: `next: LightConfig[K]` is what keeps them in step
-      put: (next) => (this.value = { ...this.value, [key]: next }),
+      put: (next) => this.put({ ...this.value, [key]: next }),
       save: () => this.save(),
     };
   }

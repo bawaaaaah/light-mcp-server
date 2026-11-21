@@ -24,7 +24,7 @@ Le travail continue avec un autre modèle. Branche de travail : `fix/t2-look-res
 - Les tests UI « tour tablet · admin » et « · regisseur » échouent lancés seuls (840 px au lieu de 820), passent dans la suite complète.
 - `p.error` du menu des widgets hérite de `cursor: pointer` sans être cliquable.
 
-**Ensuite** : T50 (export complet, décisions prises le 2026-11-17, étude dans `docs/plans/T50-export-complet.md`, sept petits choix encore à poser à l'utilisateur, listés dans la fiche T50), puis T29, T23, T30, T42, la livraison 2 de T20b (avec T39). Essais à faire par l'utilisateur sur les vraies lyres : T25, T26, T24, T32, T8, T27, T41, T28, et la page Bibliothèque (T20b).
+**Ensuite** : T29, T23, T30, puis la livraison 2 de T20b (avec T39). T50 (export complet) et T42 (blanc automatique par look) ont été développés en parallèle le 2026-11-21. T42 reste à essayer sur les projecteurs. Essais à faire par l'utilisateur sur les vraies lyres : T25, T26, T24, T32, T8, T27, T41, T28, et la page Bibliothèque (T20b).
 
 **Méthode suivie jusqu'ici** (voir aussi `plan-agent.md`) :
 - par tâche : implémentation sur une branche et un worktree à part ; revue de code et d'interface, puis test en opérateur ; corrections ; nouvelle revue jusqu'à ce qu'il ne reste rien de réel (l'utilisateur a demandé « zéro remarque », mineurs compris, mais rien de spéculatif) ; chaque correctif tenu par un test qui échoue sans lui (mutation) ;
@@ -500,7 +500,9 @@ Note : la **priorité entre couches de mouvement** (T25) et le **sous-look parta
   - **Conflit en fusion** (show ou lieu de même id, mais différent) : un choix par ligne, « remplacer » par défaut (avec copie de l'existant) ou « importer comme copie » sous un nouvel id.
   - **Réglages du serveur** (port, adresse, URL publique, sécurité) : proposés, décochés par défaut.
 - **Étude du 2026-11-17** (lecture du code) : la sélection partielle est possible (un objet par fichier JSON), mais l'archive `.lightshow` ne sait ni choisir, ni fusionner, ni emporter la machine : il faut un nouveau format sur la même mécanique zip. L'arbre convient si un show et un lieu restent indivisibles (une case chacun), avec les dépendances cochées d'office (show → lieu, utilisateur → rôle, passkey → utilisateur) ou signalées (définitions, intentions, couleurs). Le skill `ui-styling` n'a pas d'arbre et suppose Tailwind et Radix, que le web n'utilise pas : arbre accessible fait maison (`role="tree"`, `aria-checked="mixed"`, clavier), en partant de `ChannelTree.tsx`. Les jetons OAuth et les sessions ne sont pas transférables. Détail et lots proposés : `docs/plans/T50-export-complet.md` (fichier local, pas suivi par git).
-- **Restent à trancher** (réponses recommandées par l'étude) : les PIN rangés dans les secrets ; fichiers Ableton cochés, workspaces QLC+ décochés ; historique et sauvegardes décochés ; show ouvert gardé sauf s'il est remplacé ; nombre d'univers changé → « redémarrage nécessaire » ; CLI `light install export|import`, aussi serveur arrêté ; nouvelle extension `.lightinstall`.
+- **Validé le 2026-11-21** : les PIN rangés dans les secrets ; fichiers Ableton cochés, workspaces QLC+ décochés ; historique et sauvegardes décochés ; show ouvert gardé sauf s'il est remplacé ; nombre d'univers changé → « redémarrage nécessaire » ; CLI `light install export|import`, aussi serveur arrêté ; nouvelle extension `.lightinstall`.
+
+- **Codé** : archive `.lightinstall`, inventaire sélectif dans la page Fichiers, fusion ou remplacement après aperçu, copie de sécurité et retour arrière, CLI en ligne et hors ligne, SDK TypeScript et Python. Voir la [spec données et CLI](specs/data-cli-sdk.md#shows-et-sauvegardes-v1-comme-une-console-lumière).
 
 ## Restes de la revue du 2026-11-11 (T18a, T21, T22, T38, T11)
 

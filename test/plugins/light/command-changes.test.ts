@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
+import { installDigest, packInstall } from "../../../src/plugins/light/data/install-archive.js";
 import { systemContext } from "../../../src/plugins/light/commands/registry.js";
 import type { Domain } from "../../../src/plugins/light/commands/domains.js";
 
@@ -295,6 +296,13 @@ describe("what a command changes, measured (T45)", () => {
     ["show.open", async () => ({ id: ((await run("show.list")) as { id: string; active: boolean }[]).find((s) => !s.active)!.id })],
     ["show.delete", async () => ({ id: ((await run("show.list")) as { id: string; active: boolean }[]).find((s) => !s.active)!.id })],
     ["show.reset", {}],
+    ["install.apply", async () => {
+      const key = "shows/installed";
+      const paths = [key + "/show.json"];
+      const readManifest = () => Buffer.from(JSON.stringify({ name: "Installed", venue: "default" }));
+      const bytes = await packInstall([{ key, kind: "show", label: "Installed", paths, dependencies: ["venues/default"], digest: installDigest(paths, readManifest) }], [key], readManifest);
+      return { archive: Buffer.from(bytes).toString("base64"), selected: [key] };
+    }],
   ];
 
   before(async () => {

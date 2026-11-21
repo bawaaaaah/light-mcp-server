@@ -3,7 +3,11 @@
  * running (master token), otherwise by opening the data folders in-process — never both, so there
  * is never a second writer on a show a server is using.
  */
+import { AuthService, newMasterToken, resolveAuthToken } from "../core/auth.js";
+import { PasskeyService } from "../core/passkeys.js";
+import { InstallationMachine } from "../plugins/light/data/install-machine.js";
 import { ConfigStore } from "../core/config-store.js";
+import { activeListenerUrl } from "../core/server-listener.js";
 import { localBaseUrl, resolveListen } from "../core/env.js";
 import { EventBus } from "../core/event-bus.js";
 import { LightPlugin, PLUGIN_ID } from "../plugins/light/light-plugin.js";
@@ -36,10 +40,14 @@ export async function reachable(base: string): Promise<boolean> {
   }
 }
 
-export async function connect(opts: { configPath: string; dataRoot: string; url?: string; token: () => Promise<string>; offline?: boolean }): Promise<Caller> {
+export async function connect(opts: { configPath: string; dataRoot: string; url?: string; token: () => Promise<string>; offline?: boolean; installation?: string }): Promise<Caller> {
   const store = new ConfigStore({ filePath: opts.configPath });
-  await store.load();
-  const base = opts.url ? opts.url.replace(/\/$/, "") : localServerUrl(store);
+  if (opts.installation && opts.offline && opts.url) throw new CliError("--offline et --url désignent deux destinations différentes");
+  const explicit = opts.url ?? process.env.LIGHT_URL;
+  const active = !explicit || opts.offline ? activeListenerUrl(opts.dataRoot) : undefined;
+  if (opts.installation && opts.offline && active) throw new CliError("Un serveur utilise ces données. Retirez --offline pour l’appeler.");
+  if (!explicit && !active) await store.load();
+  const base = explicit?.replace(/\/$/, "") ?? active ?? localServerUrl(store);
   if (!opts.offline && (await reachable(base))) {
     const token = await opts.token();
     // x-light-origin: the activity log says « CLI », not « interface »
@@ -56,7 +64,24 @@ export async function connect(opts: { configPath: string; dataRoot: string; url?
       close: async () => undefined,
     };
   }
-  const plugin = new LightPlugin({ eventBus: new EventBus(), config: store.scoped(PLUGIN_ID), dataRoot: opts.dataRoot, midiNative: null });
+  if (opts.installation && !opts.offline && (explicit || active)) {
+    throw new CliError(explicit ? "Serveur explicitement désigné injoignable. Vérifiez --url ou LIGHT_URL." : "Le serveur de cette installation est encore actif mais injoignable.");
+  }
+  if (explicit || active) await store.load();
+  const installationToken = opts.installation === "export" ? await resolveAuthToken(store)
+    : opts.installation === "import" ? (store.getServerAuthToken() || process.env.MCP_AUTH_TOKEN || newMasterToken())
+    : undefined;
+  const auth = installationToken ? new AuthService(installationToken, store) : undefined;
+  const publicUrl = store.getServerPublicUrl();
+  const plugin = new LightPlugin({
+    eventBus: new EventBus(), config: store.scoped(PLUGIN_ID), dataRoot: opts.dataRoot, midiNative: null,
+    installMachine: auth ? (light) => new InstallationMachine({
+      config: store, auth, pluginId: PLUGIN_ID,
+      passkeys: new PasskeyService(store, publicUrl ? URL.parse(publicUrl) ?? undefined : undefined),
+      lightConfig: () => light.getInstallationConfig(),
+      applyLightConfig: (config) => light.applyInstallationConfig(config),
+    }) : undefined,
+  });
   return {
     mode: "offline",
     plugin,

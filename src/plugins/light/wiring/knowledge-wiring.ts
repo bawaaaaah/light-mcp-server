@@ -33,7 +33,7 @@ export interface KnowledgeDeps {
  * The personal library (every show of this machine; its history pruned with the shows', backups/private/library)
  * and the intentions (T15): the files read once, the personal library's and the show's own read at every call.
  */
-export function openIntentions(deps: KnowledgeDeps): { personal: FolderStore; intentions: IntentionStores } {
+export function openIntentions(deps: KnowledgeDeps): { personal: FolderStore; intentions: IntentionStores; reload: () => void } {
   const { dataRoot, show } = deps;
   const knowledgePath = path.join(dataRoot, "private", "knowledge.json");
   let kb: KnowledgeLayers | undefined;
@@ -64,7 +64,7 @@ export function openIntentions(deps: KnowledgeDeps): { personal: FolderStore; in
     ],
     newId: () => newIntentionId(deps.now?.() ?? Date.now()),
   };
-  return { personal, intentions };
+  return { personal, intentions, reload() { kb = undefined; privateError = undefined; personal.reloadAll(); } };
 }
 
 /** The intentions a write may migrate against: none while the private file is unreadable (a name could go astray). */

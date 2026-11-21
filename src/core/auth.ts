@@ -14,6 +14,7 @@
 import crypto from "node:crypto";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { z } from "zod";
+import { BUILT_IN_ROLE_IDS, isBuiltInRoleId } from "./built-in-roles.js";
 import type { ConfigStore } from "./config-store.js";
 import { HttpError } from "./http-errors.js";
 import { say } from "./lang.js";
@@ -56,21 +57,21 @@ export function signedInView(role: Role, user?: UserSummary): { id: string; name
   return { id: role.id, name: user?.name ?? role.name, role: role.name, rights: role.rights, dashboards: role.dashboards, user: user ? { id: user.id, name: user.name } : undefined };
 }
 
-const AuthStateSchema = z.object({
+export const AuthStateSchema = z.object({
   roles: z.array(RoleSchema),
   users: z.array(UserSchema).default([]),
   /** One-shot migrations of the stored roles already applied (see ROLE_MIGRATIONS): a right removed afterwards stays removed. */
   migrations: z.array(z.string()).default([]),
 });
-type AuthState = z.infer<typeof AuthStateSchema>;
+export type AuthState = z.infer<typeof AuthStateSchema>;
 
 const PIN_RE = /^\d{4,8}$/;
 
 export const DEFAULT_ROLES: Role[] = [
-  { id: "admin", name: "Administrateur du lieu", rights: ["*"] },
-  { id: "regisseur", name: "Régisseur", rights: ["commands:*", "show:write", "dashboards:*", "midi:*", "mcp:use"] },
-  { id: "benevole", name: "Bénévole", rights: ["commands:trigger", "commands:panic", "commands:freeze", "commands:blackout", "dashboards:view"] },
-  { id: "lecture", name: "Lecture seule", rights: ["dashboards:view"] },
+  { id: BUILT_IN_ROLE_IDS.admin, name: "Administrateur du lieu", rights: ["*"] },
+  { id: BUILT_IN_ROLE_IDS.regisseur, name: "Régisseur", rights: ["commands:*", "show:write", "dashboards:*", "midi:*", "mcp:use"] },
+  { id: BUILT_IN_ROLE_IDS.benevole, name: "Bénévole", rights: ["commands:trigger", "commands:panic", "commands:freeze", "commands:blackout", "dashboards:view"] },
+  { id: BUILT_IN_ROLE_IDS.lecture, name: "Lecture seule", rights: ["dashboards:view"] },
 ];
 
 /**
@@ -146,6 +147,7 @@ const STREAM_TICKET_TTL_MS = 30_000;
 /** A session left unused this long ends; one in use is extended (see `sessionOf`). */
 const SESSION_TTL_MS = 12 * 3600_000;
 const SessionSchema = z.object({ hash: z.string(), userId: z.string(), expiresAt: z.number() });
+export type InstallationSession = z.infer<typeof SessionSchema>;
 
 /** Sessions are kept by hash: the stored copy (config file) holds no usable token. */
 const hashToken = (token: string) => crypto.createHash("sha256").update(token, "utf8").digest("hex");
@@ -160,6 +162,7 @@ export class AuthService implements AuthMiddleware {
   private readonly sessions = new Map<string, { userId: string; expiresAt: number }>();
   private resolveToken: ((token: string) => { userId?: string } | undefined) | undefined;
   private readonly tickets = new Map<string, { credential: string; expiresAt: number }>();
+  private installing = false;
   private readonly pinFailures = new Map<string, { count: number; resetAt: number }>();
 
   constructor(
@@ -197,6 +200,65 @@ export class AuthService implements AuthMiddleware {
     }
   }
 
+  lockInstallation(): () => void {
+    this.checkInstallationLock();
+    this.installing = true;
+    return () => { this.installing = false; };
+  }
+
+  private checkInstallationLock(): void {
+    if (this.installing) throw new HttpError(409, say("Import des comptes en cours", "Account import in progress"));
+  }
+
+  installationState(): AuthState {
+    return structuredClone(this.state);
+  }
+
+  installationToken(): string {
+    return this.masterToken;
+  }
+
+  private retainedInstallationUsers(state: AuthState): ReadonlySet<string> {
+    const previousUsers = new Map(this.state.users.map((user) => [user.id, user]));
+    return new Set(state.users.filter((user) => {
+      const previous = previousUsers.get(user.id);
+      return previous && !user.disabled && user.role === previous.role && user.name === previous.name && user.pinHash === previous.pinHash;
+    }).map((user) => user.id));
+  }
+
+  installationSessionSnapshot(): InstallationSession[] {
+    return Array.from(this.sessions, ([hash, session]) => ({ hash, ...session }));
+  }
+
+  /** Destination sessions to keep when replacing user records. This data never enters an archive. */
+  installationSessions(state: AuthState): InstallationSession[] {
+    const retained = this.retainedInstallationUsers(state);
+    const now = this.now();
+    const entries: InstallationSession[] = [];
+    for (const [hash, session] of this.sessions) {
+      if (retained.has(session.userId) && session.expiresAt > now) {
+        entries.push({ hash, ...session });
+      }
+    }
+    return entries;
+  }
+
+  /** Sync the live service after the combined installation settings have been saved. */
+  loadInstallationState(state: AuthState, masterToken: string, restoreSessions: readonly InstallationSession[] = []): void {
+    const retained = this.retainedInstallationUsers(state);
+    this.state = structuredClone(state);
+    this.masterToken = masterToken;
+    for (const [hash, session] of this.sessions) {
+      if (!retained.has(session.userId)) {
+        this.sessions.delete(hash);
+      }
+    }
+    for (const { hash, userId, expiresAt } of restoreSessions) {
+      if (expiresAt > this.now()) this.sessions.set(hash, { userId, expiresAt });
+    }
+    this.tickets.clear();
+  }
+
   roles(): Role[] {
     return this.state.roles.map(({ pinHash: _, ...r }) => r);
   }
@@ -209,6 +271,7 @@ export class AuthService implements AuthMiddleware {
   }
 
   async addRole(input: { name: string; rights: string[]; dashboards?: string[] }): Promise<Role> {
+    this.checkInstallationLock();
     if (!input.name.trim()) throw new HttpError(400, say("nom requis", "name required"));
     const base = input.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "role";
     let id = base;
@@ -221,6 +284,7 @@ export class AuthService implements AuthMiddleware {
 
   /** The administrator keeps every right: only its name changes. */
   async updateRole(id: string, patch: { name?: string; rights?: string[]; dashboards?: string[] | null }): Promise<Role> {
+    this.checkInstallationLock();
     const role = this.role(id);
     if (patch.name !== undefined && patch.name.trim()) role.name = patch.name.trim();
     if (patch.rights !== undefined && role.id !== "admin") role.rights = this.checkRights(patch.rights);
@@ -231,8 +295,9 @@ export class AuthService implements AuthMiddleware {
 
   /** Built-in roles stay; a role still given to a user cannot go. */
   async deleteRole(id: string): Promise<void> {
+    this.checkInstallationLock();
     this.role(id);
-    if (DEFAULT_ROLES.some((r) => r.id === id)) throw new HttpError(400, say("un rôle de base ne se supprime pas", "a built-in role cannot be deleted"));
+    if (isBuiltInRoleId(id)) throw new HttpError(400, say("un rôle de base ne se supprime pas", "a built-in role cannot be deleted"));
     const users = this.state.users.filter((u) => u.role === id).map((u) => u.name);
     if (users.length) throw new HttpError(409, say(`rôle encore donné à : ${users.join(", ")}`, `role still given to: ${users.join(", ")}`));
     this.state.roles = this.state.roles.filter((r) => r.id !== id);
@@ -283,6 +348,7 @@ export class AuthService implements AuthMiddleware {
   }
 
   async addUser(input: { name: string; role: string; pin?: string; id?: string }): Promise<UserSummary> {
+    this.checkInstallationLock();
     this.role(input.role);
     const base = (input.id ?? input.name).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "utilisateur";
     let id = base;
@@ -295,6 +361,7 @@ export class AuthService implements AuthMiddleware {
   }
 
   async updateUser(id: string, patch: { name?: string; role?: string; disabled?: boolean }): Promise<UserSummary> {
+    this.checkInstallationLock();
     const user = this.user(id);
     if (patch.role !== undefined) user.role = this.role(patch.role).id;
     if (patch.name !== undefined && patch.name.trim()) user.name = patch.name.trim();
@@ -305,6 +372,7 @@ export class AuthService implements AuthMiddleware {
   }
 
   async deleteUser(id: string): Promise<void> {
+    this.checkInstallationLock();
     this.user(id);
     this.state.users = this.state.users.filter((u) => u.id !== id);
     this.closeSessions(id);
@@ -313,6 +381,7 @@ export class AuthService implements AuthMiddleware {
 
   /** Sets (or with null removes) a user's PIN. For a role id without its user yet, creates that user (CLI `light pin`). */
   async setPin(userId: string, pin: string | null): Promise<void> {
+    this.checkInstallationLock();
     let user = this.state.users.find((u) => u.id === userId);
     if (!user) {
       const role = this.role(userId);
@@ -338,6 +407,7 @@ export class AuthService implements AuthMiddleware {
 
   /** A session for a user who proved who they are some other way (a hardware key). */
   openSession(userId: string): { token: string; user: UserSummary; role: Role } {
+    this.checkInstallationLock();
     const user = this.user(userId);
     if (user.disabled) throw new HttpError(403, say("utilisateur désactivé", "user disabled"));
     const token = crypto.randomBytes(24).toString("base64url");
@@ -383,7 +453,7 @@ export class AuthService implements AuthMiddleware {
   }
 
   /**
-   * Opens a session for the user whose PIN matches; with `userId`, only that user is tried.
+   * Opens a session for a unique PIN match. A supplied user id must match that account.
    * `client` (the caller's address) counts the wrong PINs: past MAX_PIN_FAILURES, 429 until the
    * window ends, even for the right PIN.
    */
@@ -394,8 +464,12 @@ export class AuthService implements AuthMiddleware {
     if (failures && failures.count >= MAX_PIN_FAILURES) {
       throw new HttpError(429, say(`trop d'essais : réessayer dans ${Math.ceil((failures.resetAt - now) / 1000)} s`, `too many attempts: try again in ${Math.ceil((failures.resetAt - now) / 1000)} s`));
     }
-    const user = this.state.users.find((u) => (!userId || u.id === userId) && !u.disabled && u.pinHash && verifyPin(pin, u.pinHash));
-    if (!user) {
+    const eligible = PIN_RE.test(pin) ? this.state.users.filter((candidate) => !candidate.disabled && candidate.pinHash) : [];
+    const chosen = userId ? eligible.find((candidate) => candidate.id === userId) : undefined;
+    const matches = (candidate: User) => Boolean(candidate.pinHash && verifyPin(pin, candidate.pinHash));
+    const user = userId ? chosen && matches(chosen) ? chosen : undefined : eligible.find(matches);
+    const ambiguous = user && eligible.some((other) => other.id !== user.id && matches(other));
+    if (!user || ambiguous) {
       const entry = this.pinFailures.get(client) ?? { count: 0, resetAt: now + PIN_FAILURE_WINDOW_MS };
       entry.count++;
       this.pinFailures.set(client, entry);
@@ -414,9 +488,14 @@ export class AuthService implements AuthMiddleware {
    * server itself when it runs, since it rewrites the whole config from memory on every save.
    */
   async renewMasterToken(): Promise<void> {
-    const token = newMasterToken();
-    await this.configStore?.setServerAuthToken(token);
-    this.masterToken = token;
+    const unlock = this.lockInstallation();
+    try {
+      const token = newMasterToken();
+      await this.configStore?.setServerAuthToken(token);
+      this.masterToken = token;
+    } finally {
+      unlock();
+    }
   }
 
   logout(token: string): void {

@@ -30,6 +30,8 @@ export function Modal({ label, className, onClose, children }: { label: string; 
     // a quick choice owns the keyboard wherever the focus is (a press on the backdrop sends it to the page): at the document, before
     // the page behind sees a key (the digits switch dashboards there)
     const keys = (e: KeyboardEvent) => {
+      // Keys from inside must reach controls such as trees and radio groups before their propagation stops.
+      if (e.key !== "Escape" && e.key !== "Tab" && e.target instanceof Node && box.current?.contains(e.target)) return;
       e.stopPropagation();
       if (e.key === "Escape") {
         close.current?.();
@@ -66,7 +68,7 @@ export function Modal({ label, className, onClose, children }: { label: string; 
         if (close.current && started && e.target === e.currentTarget && guardPassed(performance.now(), openedAt.current)) close.current();
       }}
     >
-      <div ref={box} className={className ? `modal ${className}` : "modal"} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>
+      <div ref={box} className={className ? `modal ${className}` : "modal"} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} onKeyDown={onClose ? (e) => e.stopPropagation() : undefined}>
         {children}
       </div>
     </div>,

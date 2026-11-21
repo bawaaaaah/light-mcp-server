@@ -7,7 +7,7 @@
  * `shared/<file>` (data/fixtures, every venue's). The trash keeps each removed file in a folder of its own under
  * data/backups/deleted-definitions, with where it came from; nothing is purged by itself (decision Q3).
  */
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -128,7 +128,7 @@ export function renameDefinition(xml: string, names: { manufacturer?: string; mo
 // ---- the trash
 
 export const TrashMetaSchema = z.object({
-  file: z.string(),
+  file: z.string().regex(/^[^/\\:]+\.qxf$/i).refine((name) => Array.from(name).every((character) => character.charCodeAt(0) >= 32)),
   folder: z.enum(["venue", "shared"]),
   /** The venue whose own folder it came from (folder « venue »). */
   venue: z.string().optional(),
@@ -168,8 +168,13 @@ export function listTrash(dataRoot: string): TrashEntry[] {
   return readdirSync(root)
     .flatMap((id) => {
       try {
-        const meta = TrashMetaSchema.parse(JSON.parse(readFileSync(path.join(root, id, META), "utf8")));
-        return existsSync(path.join(root, id, meta.file)) ? [{ ...meta, id }] : [];
+        const entry = path.join(root, id);
+        const note = path.join(entry, META);
+        if (!/^[\w-]+$/.test(id) || !lstatSync(entry).isDirectory() || !lstatSync(note).isFile()) return [];
+        const meta = TrashMetaSchema.parse(JSON.parse(readFileSync(note, "utf8")));
+        // An old entry without a valid venue is still recoverable in the shared library.
+        if (meta.venue !== undefined && !ID_RE.test(meta.venue)) delete meta.venue;
+        return lstatSync(path.join(entry, meta.file)).isFile() ? [{ ...meta, id }] : [];
       } catch {
         return [];
       }

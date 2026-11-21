@@ -1,3 +1,5 @@
+import { connect } from "../../src/cli/client.js";
+import { installDigest, packInstall } from "../../src/plugins/light/data/install-archive.js";
 import { expect } from "chai";
 import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -11,9 +13,10 @@ describe("SDK (TypeScript and Python) and OpenAPI", function () {
   this.timeout(30_000);
   let running: Running;
   let url: string;
+  let dir: string;
 
   before(async () => {
-    const dir = mkdtempSync(join(tmpdir(), "light-sdk-"));
+    dir = mkdtempSync(join(tmpdir(), "light-sdk-"));
     writeFileSync(join(dir, "config.json"), JSON.stringify({ version: 1, server: {}, plugins: { light: { universes: 1, discovery: false, output: { routes: [] }, osc: { enabled: false }, os2l: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } } } }));
     mkdirSync(join(dir, "data", "fixtures"), { recursive: true });
     copyFileSync(new URL("../fixtures/bar4.qxf", import.meta.url), join(dir, "data", "fixtures", "bar4.qxf"));
@@ -64,6 +67,29 @@ describe("SDK (TypeScript and Python) and OpenAPI", function () {
     expect(doc.openapi).to.equal("3.0.3");
     const commands = await light.commands();
     for (const c of commands) expect(doc.paths[`/api/plugins/light/commands/${c.name}`]?.post?.["x-right"], c.name).to.equal(c.right);
+    for (const operation of ["export", "preview", "apply"]) {
+      const route = doc.paths["/api/plugins/light/install/" + operation]?.post;
+      expect(route?.["x-right"]).to.equal("auth:admin");
+      const body = route?.requestBody as { content: Record<string, unknown> };
+      expect(body.content).to.have.property(operation === "export" ? "application/json" : "application/vnd.light.install-import");
+      expect(doc.paths["/api/plugins/light/commands/install." + operation]?.post).to.have.property("description").that.does.not.include("OSC");
+    }
+    const routes = await light.call<{ command: string }[]>("osc.table");
+    expect(routes.some((entry) => entry.command.startsWith("install."))).to.equal(false);
+    expect(routes.some((entry) => entry.command === "tempo.tap")).to.equal(true);
+  });
+
+  it("keeps the CLI on the active HTTP listener when an imported port awaits restart", async () => {
+    const master = new LightClient(url, running.masterToken);
+    const key = "settings/server.json";
+    const data = Buffer.from(JSON.stringify({ port: 9 }));
+    const bytes = await packInstall([{ key, label: "Server", kind: "setting", paths: [key], dependencies: [], digest: installDigest([key], () => data) }], [key], () => data);
+    await master.call("install.apply", { archive: Buffer.from(bytes).toString("base64"), selected: [key] });
+    const caller = await connect({ dataRoot: join(dir, "data"), configPath: join(dir, "config.json"), installation: "import", token: () => Promise.resolve(running.masterToken) });
+    try {
+      expect(caller.mode).to.equal("server");
+      expect(await caller.call("install.inventory")).to.have.property("items");
+    } finally { await caller.close(); }
   });
 
   it("drives the server from the Python client (self-test bench)", async function () {
