@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import { expect } from "chai";
+import { z } from "zod";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -17,7 +18,7 @@ import { modelKey } from "../../../src/plugins/light/venue/overrides.js";
 import type { FixtureCarried } from "../../../src/plugins/light/venue/mode-change.js";
 import type { QxfDraft } from "../../../src/plugins/light/venue/qxf-edit.js";
 import { publishTrackSwitches } from "../../../src/plugins/light/commands/tracks-publication.js";
-import { prepareMigrationJournal, recoverDefinitionMigrationOnStartup } from "../../../src/plugins/light/data/definition-migration-journal.js";
+import { migrationHistoryFile, readMigrationHistory, prepareMigrationJournal, recoverDefinitionMigrationOnStartup } from "../../../src/plugins/light/data/definition-migration-journal.js";
 import { writeWhole } from "../../../src/plugins/light/venue/library.js";
 import type { DefinitionCorrectionTargets, GuardedCorrectionResult } from "../../../src/plugins/light/commands/definition-corrections.js";
 import type { QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands.js";
@@ -26,8 +27,8 @@ const readFixture = (name: string) => readFileSync(new URL(`../../fixtures/${nam
 const rgb = readFixture("par-rgb.qxf");
 const imported = (bytes: Buffer): QxfEditSource => ({ kind: "import", base64: bytes.toString("base64") });
 const privateFile = (id: string): QxfEditSource => ({ kind: "library", id, action: "edit" });
-type Opened = { draft: QxfDraft; version: string; versions: { stamp: string }[] };
-type Review = { id: string; file: string; token: string; unchanged: boolean; previous?: string; usedBy: { id: string }[]; blockers: string[]; references: { fixture: string; carried: { kind: string; from: number; to: number }[] }[]; sharedShows: { id: string }[];
+type Opened = { draft: QxfDraft; version: string; versions: { stamp: string; migration?: boolean }[] };
+type Review = { receipt?: { members: number; restored: string[]; remapped: string[] }; id: string; file: string; token: string; unchanged: boolean; previous?: string; usedBy: { id: string }[]; blockers: string[]; references: { fixture: string; carried: { kind: string; from: number; to: number }[] }[]; sharedShows: { id: string }[];
   migration: { fixtures: { id: string; from: string; to?: string; address: { from: number; lastAfter: number } }[]; mappingRequired: string[]; modes: string[];
     irreversiblePatches: {fixture: string; from: string; to: string; reason: string}[];
     aliasModes: { id: string; mode: string; target: string }[];
@@ -49,12 +50,15 @@ describe("private definition editor commands", () => {
   }
   const failure = (work: Promise<unknown>) => work.then(() => expect.fail("command must fail"), (e: CommandError) => e);
 
+  function newSession() {
+    let config: unknown = { discovery: false, output: { routes: [] }, osc: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } };
+    return new LightPlugin({ eventBus: new EventBus(), dataRoot: root, midiNative: null,
+      config: { get: () => config, set: async (c) => { config = c; } }, now: () => Date.UTC(2026, 0, 1) });
+  }
   beforeEach(() => {
     root = mkdtempSync(path.join(tmpdir(), "light-private-definition-"));
     own = path.join(root, "venues", "default", "fixture-definitions");
-    let config: unknown = { discovery: false, output: { routes: [] }, osc: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } };
-    plugin = new LightPlugin({ eventBus: new EventBus(), dataRoot: root, midiNative: null,
-      config: { get: () => config, set: async (c) => { config = c; } }, now: () => Date.UTC(2026, 0, 1) });
+    plugin = newSession();
   });
   afterEach(() => rmSync(root, { force: true, recursive: true }));
 
@@ -758,7 +762,8 @@ describe("private definition editor commands", () => {
     mkdirSync(path.join(shared, "faders"), { recursive: true });
     writeFileSync(path.join(shared, "show.json"), JSON.stringify({ name: "Second", venue: "default" }));
     const other = path.join(shared, "faders", "red.json");
-    writeFileSync(other, JSON.stringify({ ...fader, level: 0.70 }));
+    const original = Buffer.from(JSON.stringify({ ...fader, level: 0.70, vendor: "exact" }).replace('"exact"', "9007199254740993") + "\r\n");
+    writeFileSync(other, original);
     const options = { source: edit, ...draft, confirmShared: true };
     const unconfirmed = await preview(edit, draft);
     expect(unconfirmed.migration).to.include({ requiresShared: true, hasLosses: false, requiresForce: false });
@@ -768,17 +773,37 @@ describe("private definition editor commands", () => {
     const saved = await run<Review>("library.edit", { ...options, token: reviewed.token });
     expect(saved.previous).to.be.a("string");
     expect(plugin.runtime.faders.get("red")).to.deep.equal({ ...fader, channels: [{ fixture: "lamp", offset: 2 }] });
-    expect(JSON.parse(readFileSync(other, "utf8"))).to.deep.equal({ ...fader, level: 0.70, channels: [{ fixture: "lamp", offset: 2 }] });
+    expect(JSON.parse(readFileSync(other, "utf8"))).to.have.property("channels").that.deep.equals([{ fixture: "lamp", offset: 2 }]);
+    plugin = newSession();
+    expect((await open(edit)).versions.find(entry => entry.stamp === saved.previous)?.migration).to.equal(true);
+    const member = "venues/default/fixture-definitions/" + created.file;
+    const prior = readMigrationHistory(root, saved.previous!, member)!;
+    expect([...prior.files.keys()].sort()).to.deep.equal([member, "shows/default/faders/red.json", "shows/second/faders/red.json"].sort());
+    expect(prior.files.get("shows/second/faders/red.json")?.before).to.deep.equal(original);
+    expect(prior.files.get("shows/second/faders/red.json")?.after).to.deep.equal(readFileSync(other));
+    expect(readMigrationHistory(root, saved.previous!, member.replace("/default/", "/another/"))).to.equal(undefined);
+    expect(readMigrationHistory(root, saved.previous!, member.replace(created.file, "other.qxf"))).to.equal(undefined);
     const restore = { id: created.id, previous: saved.previous, confirmShared: true };
     const undo = await run<Review>("library.edit.restore", { ...restore, dryRun: true });
     expect(undo.blockers).to.deep.equal([]);
-    await run("library.edit.restore", { ...restore, token: undo.token });
+    expect(undo.receipt?.restored.sort()).to.deep.equal(["shows/default/faders/red.json", "shows/second/faders/red.json"]);
+    // A metadata-only concurrent edit does not change the normalized fader. It must still
+    // invalidate the exact-restore preview, then survive the newly reviewed inverse remap.
+    const active = path.join(plugin.runtime.store.root, "faders/red.json");
+    writeFileSync(active, readFileSync(active, "utf8").replace("{", '{"newMetadata":true,'));
+    expect((await failure(run("library.edit.restore", { ...restore, token: undo.token }))).detail).to.deep.equal({ stale: true });
+    const updated = await run<Review>("library.edit.restore", { ...restore, dryRun: true });
+    expect(updated.receipt?.remapped).to.deep.equal(["shows/default/faders/red.json"]);
+    const undone = await run<Review>("library.edit.restore", { ...restore, token: updated.token });
+    expect(undone.previous).not.to.equal(saved.previous);
+    expect((await open(edit)).versions.filter(entry => entry.migration)).to.have.length(2);
+    expect(JSON.parse(readFileSync(active, "utf8"))).to.have.property("newMetadata", true);
     expect(readFileSync(path.join(own, created.file))).to.deep.equal(rgb);
     expect(plugin.runtime.faders.get("red")).to.deep.equal(fader);
-    expect(JSON.parse(readFileSync(other, "utf8"))).to.deep.equal({ ...fader, level: 0.70 });
+    expect(readFileSync(other)).to.deep.equal(original);
   });
 
-  it("retains history and the recovery journal when an ambiguous migration rollback suspends the command", async () => {
+  it("retains the exact journal without publishing history when an ambiguous rollback suspends the command", async () => {
     const source = imported(rgb);
     const created = await save(source, await open(source));
     const edit = privateFile(created.id);
@@ -801,8 +826,12 @@ describe("private definition editor commands", () => {
     expect(readFileSync(conflict, "utf8")).to.equal("externally changed");
     expect(plugin.venue.store.quarantined).to.equal(true);
     const history = plugin.venue.store.history(path.join("fixture-definitions", created.file));
-    expect(history).to.have.lengthOf(1);
-    expect(plugin.venue.store.readHistoryBytes(history[0]!.stamp, path.join("fixture-definitions", created.file))).to.deep.equal(rgb);
+    expect(history).to.be.empty;
+    expect(plugin.venue.store.history(migrationHistoryFile(created.file))).to.be.empty;
+    const pending = z.object({ version: z.number(), members: z.array(z.object({ before: z.base64() })) }).parse(
+      JSON.parse(readFileSync(path.join(root, ".definition-migration.pending.json"), "utf8")));
+    expect(pending.version).to.equal(2);
+    expect(Buffer.from(pending.members[0].before, "base64")).to.deep.equal(rgb);
     expect(existsSync(path.join(root, ".definition-migration.pending.json"))).to.equal(true);
   });
 

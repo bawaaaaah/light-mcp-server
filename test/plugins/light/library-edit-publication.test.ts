@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
@@ -10,15 +11,18 @@ import { z } from "zod";
 import { chmodSync, statSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { publishDefinitionMigration } from "../../../src/plugins/light/commands/library-edit-publication.js";
+import { prepareDefinitionMigration } from "../../../src/plugins/light/commands/library-edit-publication.js";
 import { definitionReferenceChanges } from "../../../src/plugins/light/commands/library-edit-migration.js";
-import { prepareMigrationJournal, recoverDefinitionMigration } from "../../../src/plugins/light/data/definition-migration-journal.js";
+import { migrationHistoryFile, prepareMigrationJournal, readMigrationHistory, recoverDefinitionMigration } from "../../../src/plugins/light/data/definition-migration-journal.js";
 import { FolderStore, LIVE_WRITE_DELAY_MS } from "../../../src/plugins/light/data/store.js";
 import { LookSchema } from "../../../src/plugins/light/show/model.js";
 import { ShowRuntime } from "../../../src/plugins/light/show/runtime.js";
 import { Venue } from "../../../src/plugins/light/venue/venue.js";
 import { writeWhole } from "../../../src/plugins/light/venue/library.js";
 import { remapByName } from "../../../src/plugins/light/venue/mode-change.js";
+
+const publishDefinitionMigration = (input: Parameters<typeof prepareDefinitionMigration>[0], write = writeWhole) =>
+  prepareDefinitionMigration(input).publish(write);
 
 const rgb = Buffer.from(readFileSync(new URL("../../fixtures/par-rgb.qxf", import.meta.url), "utf8")
   .replace("</Mode>", "<Head><Channel>0</Channel></Head><Head><Channel>2</Channel></Head></Mode>"));
@@ -104,7 +108,14 @@ describe("definition migration publication", () => {
     const seen: number[][] = [];
     t.runtime.store.onChange(() => seen.push(t.frame()));
     t.runtime.venue.store.onChange(() => seen.push(t.frame()));
-    publishDefinitionMigration(t.input);
+    const stamp = publishDefinitionMigration(t.input)!;
+    const receipt = readMigrationHistory(root, stamp, path.relative(root, t.paths[0]).split(path.sep).join("/"))!;
+    expect(receipt.files.size).to.equal(t.paths.length);
+    t.paths.forEach((file, index) => {
+      const member = receipt.files.get(path.relative(root, file).split(path.sep).join("/"));
+      expect(member?.before).to.deep.equal(t.original[index]);
+      expect(member?.after).to.deep.equal(readFileSync(file));
+    });
     expect(t.frame()).to.deep.equal([before[2], before[1], before[0]]);
     expect(seen).to.deep.equal([t.frame(), t.frame()]);
     expect(t.runtime.heldBy("child")).to.deep.equal(["parent"]);
@@ -127,37 +138,106 @@ describe("definition migration publication", () => {
     expect(t.runtime.isActive("child")).to.equal(false);
   });
 
-  it("recovers a killed writer before an offline CLI opens the stores", async () => {
+  for (const phase of ["partial write", "before commit", "after commit"] as const) it(`recovers a SIGKILL (${phase}) when the offline CLI reopens`, async () => {
     const journalModule = new URL("../../../src/plugins/light/data/definition-migration-journal.ts", import.meta.url);
     const clientModule = new URL("../../../src/cli/client.ts", import.meta.url);
     const options = { dataRoot: root, configPath: path.join(root, "machine", "config.json"), offline: true };
     const program = `
+      import fs from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
       import { connect } from ${JSON.stringify(clientModule.href)};
-      import { prepareMigrationJournal } from ${JSON.stringify(journalModule.href)};
-      import { readFileSync, writeFileSync, readSync, writeSync } from "node:fs";
+      import { publishMigrationFiles } from ${JSON.stringify(journalModule.href)};
+      import { writeWhole } from ${JSON.stringify(new URL("../../../src/plugins/light/venue/library.ts", import.meta.url).href)};
       import path from "node:path";
       const options = JSON.parse(process.argv[1]);
+      const phase = process.argv[2];
       await connect({ ...options, token: async () => "" });
-      const files = process.argv.slice(2).map(file => ({
-        file: path.relative(options.dataRoot, file).split(path.sep).join("/"), before: readFileSync(file), after: Buffer.from("uncommitted"),
-      }));
-      prepareMigrationJournal(options.dataRoot, files);
-      writeFileSync(process.argv[2], files[0].after);
-      writeSync(1, "written");
-      readSync(0, Buffer.alloc(1));
+      const files = process.argv.slice(3).map(file => {
+        const before = fs.readFileSync(file);
+        return { file: path.relative(options.dataRoot, file).split(path.sep).join("/"), before, after: Buffer.concat([before, Buffer.from(" ")]) };
+      });
+      const pause = () => { fs.writeSync(1, "ready"); fs.readSync(0, Buffer.alloc(1)); };
+      const original = fs.rmSync;
+      fs.rmSync = (file, ...args) => {
+        if (phase === "after commit" && file === path.join(options.dataRoot, ".definition-migration.pending.json")) pause();
+        return original(file, ...args);
+      };
+      syncBuiltinESMExports();
+      publishMigrationFiles(options.dataRoot, files, "definition", {
+        write: (...args) => { writeWhole(...args); if (phase === "partial write") pause(); },
+        checkPublished: () => { if (phase === "before commit") pause(); }, requireRecovery: () => {},
+      });
     `;
-    const child = spawn(process.execPath, ["--import=tsx", "--input-type=module", "-e", program, JSON.stringify(options), t.paths[0], t.paths[3]], { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, ["--import=tsx", "--input-type=module", "-e", program, JSON.stringify(options), phase, t.paths[0], t.paths[3]], { stdio: ["pipe", "pipe", "pipe"] });
     const ended = once(child, "exit");
+    const pending = path.join(root, ".definition-migration.pending.json");
     try {
-      await Promise.race([once(child.stdout, "data"), ended.then(() => { throw new Error("Writer exited before publishing"); })]);
-      expect(readFileSync(t.paths[0], "utf8")).to.equal("uncommitted");
+      await Promise.race([once(child.stdout, "data"), ended.then(() => { throw new Error("Writer exited before commit checkpoint"); })]);
+      expect(readFileSync(t.paths[0])).to.deep.equal(Buffer.concat([rgb, Buffer.from(" ")]));
     } finally { child.kill("SIGKILL"); await ended; }
+    const { stamp } = z.object({ stamp: z.string() }).parse(JSON.parse(readFileSync(pending, "utf8")));
     const next = await connect({ ...options, token: async () => "" });
     try {
-      expect(readFileSync(t.paths[0])).to.deep.equal(rgb);
-      expect(readFileSync(t.paths[3])).to.deep.equal(t.original[3]);
-      expect(existsSync(path.join(root, ".definition-migration.pending.json"))).to.equal(false);
+      const historical = readMigrationHistory(root, stamp, "venues/venue/fixture-definitions/" + path.basename(t.paths[0]));
+      for (const i of [0, 3]) {
+        const after = Buffer.concat([t.original[i], Buffer.from(" ")]);
+        expect(readFileSync(t.paths[i])).to.deep.equal(phase === "after commit" ? after : t.original[i]);
+        if (phase === "after commit") {
+          const member = historical?.files.get(path.relative(root, t.paths[i]).split(path.sep).join("/"));
+          expect(member?.before).to.deep.equal(t.original[i]);
+          expect(member?.after).to.deep.equal(after);
+        } else expect(historical).to.equal(undefined);
+      }
+      expect(existsSync(pending)).to.equal(false);
     } finally { await next.close(); }
+  });
+
+  it("rejects a damaged receipt and one copied under another venue or definition", () => {
+    const stamp = publishDefinitionMigration(t.input)!;
+    const name = path.basename(t.paths[0]);
+    const member = "venues/venue/fixture-definitions/" + name;
+    const saved = path.join(root, "backups/venues/venue", stamp, migrationHistoryFile(name));
+    const bytes = readFileSync(saved);
+    for (const [venue, file] of [["other", name], ["venue", "other.qxf"]]) {
+      const foreign = path.join(root, "backups/venues", venue, stamp, migrationHistoryFile(file));
+      mkdirSync(path.dirname(foreign), { recursive: true });
+      writeFileSync(foreign, bytes);
+      expect(() => readMigrationHistory(root, stamp, ["venues", venue, "fixture-definitions", file].join("/"))).to.throw(/mismatched/i);
+    }
+    const receipt = readMigrationHistory(root, stamp, member)!;
+    writeFileSync(saved, bytes.toString().replace(rgb.toString("base64"), swap.toString("base64")));
+    expect(receipt.isCurrent()).to.equal(false);
+    expect(() => readMigrationHistory(root, stamp, member)).to.throw(/damaged/i);
+  });
+
+  it("recovers a legacy V1 definition journal without creating a migration history entry", () => {
+    const file = path.relative(root, t.paths[0]).split(path.sep).join("/");
+    const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+    const journal = { version: 1, members: [{ file, before: rgb.toString("base64"), beforeHash: sha(rgb), afterHash: sha(swap) }] };
+    writeFileSync(path.join(root, ".definition-migration.pending.json"), JSON.stringify(journal));
+    writeFileSync(t.paths[0], swap);
+    recoverDefinitionMigration(root);
+    expect(readFileSync(t.paths[0])).to.deep.equal(rgb);
+    expect(existsSync(path.join(root, "backups/venues/venue"))).to.equal(false);
+  });
+
+  it("preserves a conflicting history file and suspends recovery until its identity is resolved", () => {
+    const file = path.relative(root, t.paths[0]).split(path.sep).join("/");
+    const commit = prepareMigrationJournal(root, [{ file, before: rgb, after: swap }]);
+    const pending = path.join(root, ".definition-migration.pending.json");
+    const { stamp } = z.object({ stamp: z.string() }).parse(JSON.parse(readFileSync(pending, "utf8")));
+    const receipt = path.join(root, "backups/venues/venue", stamp, migrationHistoryFile(path.basename(file)));
+    mkdirSync(path.dirname(receipt), { recursive: true });
+    writeFileSync(receipt, "foreign");
+    writeFileSync(t.paths[0], swap);
+    expect(commit).to.throw();
+    expect(() => recoverDefinitionMigration(root)).to.throw(/conflicting/i);
+    expect(readFileSync(receipt, "utf8")).to.equal("foreign");
+    expect(readFileSync(t.paths[0])).to.deep.equal(swap);
+    expect(existsSync(pending)).to.equal(true);
+    rmSync(receipt);
+    recoverDefinitionMigration(root);
+    expect(readFileSync(t.paths[0])).to.deep.equal(rgb);
   });
 
   it("refuses an exit-fade-only raw slot moving from 511 to 513, before touching files", () => {

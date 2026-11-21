@@ -386,6 +386,9 @@
   margin-top: 0.25rem;
   font-weight: 650;
 }
+.qxf-remap-files {
+  overflow-wrap: anywhere;
+}
 .qxf-save-file dd + dt {
   margin-top: 0.55rem;
 }

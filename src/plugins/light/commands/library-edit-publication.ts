@@ -1,4 +1,5 @@
 /** Publish one already-confirmed, lossless definition remap under the library's writer lock. */
+import { createHash } from "node:crypto";
 import path from "node:path";
 import type { ZodType } from "zod";
 import { MAX_MIGRATION_BYTES, MAX_MIGRATION_MEMBERS, publishMigrationFiles, readMigrationFile, type MigrationFile } from "../data/definition-migration-journal.js";
@@ -20,6 +21,8 @@ interface Publication {
   remaps: ReadonlyMap<string, Remap>;
   inverse: ReadonlyMap<string, Remap>;
   qxf: { target: string; before: Buffer; after: Buffer };
+  restore?: ReadonlyMap<string, MigrationFile>;
+  at?: Date;
   assertSource(): void;
 }
 
@@ -49,11 +52,22 @@ function patchPersisted(raw: unknown, before: unknown, after: unknown): unknown 
   return after;
 }
 
-export function publishDefinitionMigration(input: Publication, write = writeWhole): void {
+export interface MigrationRestoreReview {
+  members: number;
+  restored: string[];
+  remapped: string[];
+}
+
+interface PreparedPublication {
+  receiptReview?: MigrationRestoreReview;
+  sourceRevision?: string;
+  publish(write?: typeof writeWhole): string | undefined;
+}
+
+export function prepareDefinitionMigration(input: Publication): PreparedPublication {
   const { dataRoot, runtime, writes, remaps, qxf } = input;
   const { venue } = runtime;
   runtime.store.assertAvailable();
-  runtime.assertExclusiveDefinitionPublication?.();
   const activeShow = path.basename(runtime.store.root);
   const venueRoot = path.posix.join("venues", path.basename(venue.store.root));
   if (path.resolve(dataRoot, venueRoot) !== path.resolve(venue.store.root) ||
@@ -72,6 +86,8 @@ export function publishDefinitionMigration(input: Publication, write = writeWhol
   if (count > MAX_MIGRATION_MEMBERS) throw new Error("Definition migration exceeds recovery limit");
   let size = qxf.before.length + qxf.after.length;
   const files: MigrationFile[] = [{ file: venueRoot + "/fixture-definitions/" + path.basename(qxf.target), before: qxf.before, after: qxf.after }];
+  const restored: string[] = [];
+  const remapped: string[] = [];
   const adopt: (() => void)[] = [];
   const changedShow = writes.shows.find(show => show.id === activeShow);
   const accept = <T extends { id: string }>(dir: string, changes: readonly Replacement<T>[], schema: ZodType<T>, live?: Collection<T>,
@@ -91,7 +107,18 @@ export function publishDefinitionMigration(input: Publication, write = writeWhol
       const patched = patchPersisted(readExactJson(text), disk, after);
       const encoded = JSON.stringify(patched, null, 2) + "\n";
       if (stableStringify(schema.parse(JSON.parse(encoded))) !== stableStringify(after)) throw new Error("Cannot safely migrate legacy entity: " + file);
-      const next = Buffer.from(encoded);
+      let next: Buffer = Buffer.from(encoded);
+      if (input.restore) {
+        const prior = input.restore.get(file);
+        // A current fader level can differ from the one that was on disk before the
+        // migration. Only restore original bytes when they implement today's reviewed plan.
+        if (prior?.after.equals(bytes) && stableStringify(schema.parse(JSON.parse(prior.before.toString("utf8")))) === stableStringify(after)) {
+          next = prior.before;
+          restored.push(file);
+        } else {
+          remapped.push(file);
+        }
+      }
       size += bytes.length + next.length;
       if (size > MAX_MIGRATION_BYTES) throw new Error("Definition migration exceeds recovery limit");
       files.push({ file, before: bytes, after: next });
@@ -120,17 +147,25 @@ export function publishDefinitionMigration(input: Publication, write = writeWhol
   accept(venueRoot + "/canvases", writes.canvases, CanvasSchema, venue.canvases);
 
   const adoptPlayback = runtime.prepareDefinitionPlayback(remaps, input.inverse);
-  input.assertSource();
-  let adoptDefinitions: (() => void) | undefined;
-  publishMigrationFiles(dataRoot, files, "definition", {
-    write, checkPublished: () => { adoptDefinitions = venue.prepareDefinitionRefresh(true, qxf.target); },
-    requireRecovery: () => runtime.requireDefinitionRecovery(),
-  });
-  // No I/O, commands, rule evaluation or user callbacks between the disk commit and these
-  // in-memory assignments. A failed file operation never touches a live timer, player or hold.
-  adoptDefinitions?.();
-  for (const apply of adopt) apply();
-  adoptPlayback();
-  venue.store.notifyCommittedBatch();
-  if (changedShow && (changedShow.looks.length || changedShow.faders.length)) runtime.store.notifyCommittedBatch();
+  const sourceRevision = input.restore && createHash("sha256").update(JSON.stringify(files.map(file =>
+    [file.file, createHash("sha256").update(file.before).digest("hex")]))).digest("hex");
+  return {
+    receiptReview: input.restore && { members: input.restore.size, restored, remapped }, sourceRevision,
+    publish(write = writeWhole) {
+      runtime.assertExclusiveDefinitionPublication?.();
+      input.assertSource();
+      let adoptDefinitions: (() => void) | undefined;
+      const stamp = publishMigrationFiles(dataRoot, files, "definition", {
+        at: input.at, write, checkPublished: () => { adoptDefinitions = venue.prepareDefinitionRefresh(true, qxf.target); },
+        requireRecovery: () => runtime.requireDefinitionRecovery(),
+      });
+      // No I/O or callbacks between the disk commit and these in-memory assignments.
+      adoptDefinitions?.();
+      for (const apply of adopt) apply();
+      adoptPlayback();
+      venue.store.notifyCommittedBatch();
+      if (changedShow && (changedShow.looks.length || changedShow.faders.length)) runtime.store.notifyCommittedBatch();
+      return stamp;
+    },
+  };
 }

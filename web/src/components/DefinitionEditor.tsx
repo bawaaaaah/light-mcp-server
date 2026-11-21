@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import type { DefinitionMigrationReport, QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands";
+import type { MigrationRestoreReview } from "../../../src/plugins/light/commands/library-edit-publication";
 import type { Carried } from "../../../src/plugins/light/venue/mode-change";
 import type { QxfDraft } from "../../../src/plugins/light/venue/qxf-draft";
 import type { GoboImageKey } from "../../../src/plugins/light/venue/gobo-image";
@@ -21,7 +22,7 @@ interface EditableDefinition {
   draft: QxfDraft;
   images: GoboReference[];
   version: string;
-  versions: { stamp: string; at: string }[];
+  versions: { stamp: string; at: string; migration?: boolean }[];
 }
 
 interface DefinitionPlan {
@@ -39,6 +40,7 @@ interface DefinitionPlan {
   unchanged: boolean;
   images?: GoboReference[];
   previous?: string;
+  receipt?: MigrationRestoreReview;
   migration?: DefinitionMigrationReport;
 }
 
@@ -318,8 +320,9 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
                 <h3>{t.versionHistory}</h3>
                 {!opened?.versions.length && <p className="hint">{t.noHistory}</p>}
                 <ul className="qxf-history">
-                  {opened?.versions.map(({ stamp, at }) => (
-                    <li key={stamp}><time dateTime={at}>{new Date(at).toLocaleString()}</time>
+                  {opened?.versions.map(({ stamp, at, migration }) => (
+                    <li key={stamp}><span><time dateTime={at}>{new Date(at).toLocaleString()}</time>
+                      {migration && <> · {t.migrationVersion}</>}</span>
                       <button type="button" className="ghost" disabled={sourceUnverified} onClick={() => restore(stamp)}>{t.restoreReview}</button></li>
                   ))}
                 </ul>
@@ -420,6 +423,11 @@ function ReviewContents({ review, opened, images, migrationOptions, busy, onMigr
           <><dt>{t.modes}</dt><dd>{change.args.draft.modes.map((mode) => `${mode.name} · ${mode.channels.length} DMX`).join("  /  ")}</dd></>
         )}
       </dl>
+      {plan.receipt && <dl className="qxf-save-file">
+        <dt>{t.migrationFiles}</dt><dd>{plan.receipt.members}</dd>
+        {plan.receipt.restored.length > 0 && <><dt>{t.exactRestore}</dt><dd>{plan.receipt.restored.length}</dd></>}
+        {plan.receipt.remapped.length > 0 && <><dt>{t.currentRemap}</dt><dd><ul className="qxf-remap-files">{plan.receipt.remapped.map(file => <li key={file}>{file}</li>)}</ul></dd></>}
+      </dl>}
       {migration && <DefinitionMigrationPreview report={migration} sharedShows={plan.sharedShows} options={migrationOptions}
         appliedOptions={change.migrationOptions} disabled={busy} onChange={onMigrationOptions} />}
       {artworkChanges.length > 0 && (

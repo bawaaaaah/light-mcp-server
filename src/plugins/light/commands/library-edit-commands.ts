@@ -6,6 +6,7 @@ import path from "node:path";
 import { z } from "zod";
 import { say } from "../../../core/lang.js";
 import { MAX_DEFINITION_BYTES, normalisedDefinition } from "../data/archive-fixtures.js";
+import { type MigrationHistory, isMigrationStamp, migrationHistoryFile, readMigrationHistory } from "../data/definition-migration-journal.js";
 import { FolderStore, stableStringify } from "../data/store.js";
 import { settingsOn, showsOnVenue, unreadableWhy } from "../data/show-folders.js";
 import { PatchedFixtureSchema } from "../venue/venue.js";
@@ -27,7 +28,7 @@ import type { LibraryServices } from "./library-commands.js";
 import { withDefinitionLocks } from "../venue/definition-lock.js";
 import { checkMigrationVenue, readMigrationShow } from "./library-edit-inventory.js";
 import { definitionReferenceChanges, type DefinitionReferenceChanges, type DefinitionShow } from "./library-edit-migration.js";
-import { publishDefinitionMigration } from "./library-edit-publication.js";
+import { prepareDefinitionMigration } from "./library-edit-publication.js";
 import { checkCorrectionVenue, definitionCorrectionTargets } from "./definition-corrections.js";
 import { fixtureEditImpact, type FixtureEditImpact } from "./library-edit-impact.js";
 import { ANSWERING_ORIGINS, CommandError, type CommandContext, type CommandRegistry } from "./registry.js";
@@ -251,13 +252,29 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     return { target, writes, remaps: impact.remaps, inverse: impact.inverse, review: { id: libraryId("venue", name), file: name, manufacturer: def.manufacturer, model: def.model, usedBy, references, blockers, sharedShows, unchanged, migration } };
   }
 
-  function finish(file: SourceFile | undefined, read: DefinitionText | undefined, bytes: Buffer, revision: string, check: ReviewOptions & { dryRun: boolean; token?: string }, ctx: CommandContext, key: string | undefined, assertSource: () => void, images?: GoboReference[]) {
+  function finish(file: SourceFile | undefined, read: DefinitionText | undefined, bytes: Buffer, revision: string, check: ReviewOptions & { dryRun: boolean; token?: string }, ctx: CommandContext, key: string | undefined, assertSource: () => void, images?: GoboReference[], receipt?: MigrationHistory) {
     checkSize(bytes.length);
     venue.refreshDefinitions();
     const { target, review: fixture, writes, remaps, inverse } = savePlan(file, read, bytes, check);
-    const review = images?.length ? { ...fixture, images } : fixture;
+    const verify = () => {
+      assertSource();
+      checkShowVenue(path.basename(s.runtime.store.root));
+      if (file && read && !readDefinitionText(target).bytes.equals(read.bytes)) throw stale();
+    };
+    const prepare = () => {
+      if (fixture.migration.hasLosses || !file || !read) throw new Error(say("La migration exige un fichier privé et un report réversible.", "Migration requires a private file and a reversible mapping."));
+      return prepareDefinitionMigration({ dataRoot: s.dataRoot, runtime: s.runtime, writes, remaps, inverse,
+        at: new Date(s.now?.() ?? Date.now()), restore: receipt?.files,
+        qxf: { target, before: read.bytes, after: bytes }, assertSource: () => {
+          verify();
+          for (const other of fixture.sharedShows) checkShowVenue(other.id);
+        } });
+    };
+    const prepared = receipt && remaps.size && fixture.migration.canConfirm ? prepare() : undefined;
+    const receiptReview = prepared?.receiptReview ?? (receipt && { members: receipt.files.size, restored: [], remapped: [] });
+    const review = { ...fixture, ...(images?.length && { images }), ...(receiptReview && { receipt: receiptReview }) };
     const sourceVersion = digest(stableStringify([place(), target, read && digest(read.bytes)]));
-    const reviewVersion = digest(stableStringify([sourceVersion, revision, digest(bytes), writes, review.migration, review.sharedShows, images]));
+    const reviewVersion = digest(stableStringify([sourceVersion, revision, digest(bytes), writes, review.migration, review.sharedShows, images, prepared?.sourceRevision]));
     const options = { modeMap: check.modeMap, force: review.migration.requiresForce && check.force, confirmShared: review.migration.requiresShared && check.confirmShared };
     const payload = stableStringify(["library.edit/v2", ctx.origin, ctx.role, ctx.who, reviewVersion, options, review]);
     // The server and offline CLI sign with the installation credential. An embedded runtime without
@@ -270,24 +287,14 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     if (check.token !== token) throw stale();
     if (review.unchanged) return plan;
     let previous: string | undefined;
-    if (file && read) {
+    if (file && read && !remaps.size) {
       if (!readDefinitionText(target).bytes.equals(read.bytes)) throw stale();
       previous = venue.store.backup(historyFile(file.file), target, new Date(s.now?.() ?? Date.now()), read.bytes);
       if (!previous) throw new Error(say("Historique du lieu indisponible.", "The venue history is unavailable."));
     }
-    const verify = () => {
-      assertSource();
-      checkShowVenue(path.basename(s.runtime.store.root));
-      if (file && read && !readDefinitionText(target).bytes.equals(read.bytes)) throw stale();
-    };
     try {
       if (remaps.size) {
-        if (review.migration.hasLosses || !file || !read) throw new Error(say("La migration exige un fichier privé et un report réversible.", "Migration requires a private file and a reversible mapping."));
-        publishDefinitionMigration({ dataRoot: s.dataRoot, runtime: s.runtime, writes, remaps, inverse,
-          qxf: { target, before: read.bytes, after: bytes }, assertSource: () => {
-            verify();
-            for (const other of review.sharedShows) checkShowVenue(other.id);
-          } });
+        previous = (prepared ?? prepare()).publish();
         return { ...plan, previous };
       }
       writeWhole(target, bytes, !file, verify);
@@ -316,7 +323,10 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     run: ({ source }, ctx) => {
       const { file, read, version } = open(source);
       const draft = read ? readQxfDraft(read.text) : emptyQxfDraft();
-      return { draft, images: imagesInDraft(draft, ctx), version, versions: file ? venue.store.history(historyFile(file.file)) : [] };
+      return { draft, images: imagesInDraft(draft, ctx), version, versions: file ? [
+        ...venue.store.history(historyFile(file.file)),
+        ...venue.store.history(migrationHistoryFile(file.file)).map(entry => ({ ...entry, migration: true })),
+      ].sort((a, b) => b.at.localeCompare(a.at) || b.stamp.localeCompare(a.stamp)) : [] };
     },
   });
   reg.register({
@@ -387,7 +397,9 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
         const file = libraryFile(a.id);
         const read = readDefinitionText(file.path);
         if (a.version !== undefined && a.version !== openedVersion({ kind: "library", action: "edit", id: a.id }, read)) throw stale();
-        const bytes = venue.store.readHistoryBytes(a.previous, historyFile(file.file));
+        const definition = ["venues", s.venue(), "fixture-definitions", file.file].join("/");
+        const receipt = readMigrationHistory(s.dataRoot, a.previous, definition);
+        const bytes = isMigrationStamp(a.previous) ? receipt?.files.get(definition)?.before : venue.store.readHistoryBytes(a.previous, historyFile(file.file));
         if (!bytes) throw new CommandError("invalid", say("Version inconnue pour cette définition.", "Unknown version of this definition."));
         const current = qxfArtworkBindings(read.text);
         const restored = qxfArtworkBindings(decodeDefinition(bytes).text);
@@ -396,11 +408,11 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
         const added = [...new Set(restored.values())].filter((ref) => !prior.has(ref) && managedGoboKey(ref)).sort();
         const imageStates = () => added.map((ref) => imageStatus(ref, ctx));
         const images = imageStates();
-        const revision = stableStringify([a.id, a.previous, digest(read.bytes)]);
+        const revision = stableStringify([a.id, a.previous, digest(read.bytes), receipt?.revision]);
         return finish(file, read, bytes, revision, a, ctx, key, () => {
-          if (!venue.store.readHistoryBytes(a.previous, historyFile(file.file))?.equals(bytes) ||
+          if ((receipt ? !receipt.isCurrent() : !venue.store.readHistoryBytes(a.previous, historyFile(file.file))?.equals(bytes)) ||
               stableStringify(imageStates()) !== stableStringify(images)) throw stale();
-        }, images);
+        }, images, receipt);
       });
     },
   });

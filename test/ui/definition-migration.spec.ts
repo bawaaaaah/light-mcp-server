@@ -143,6 +143,7 @@ test("reviews separate DMX overlap and shared show confirmations, saves and rest
   await editor.getByRole("button", { name: "Annuler l’enregistrement…" }).click();
   const restore = editor.getByRole("button", { name: "Restaurer cette version", exact: true });
   await expect(restore).toBeDisabled();
+  await expect(editor.getByText("Fichiers dans cette version", { exact: true })).toBeVisible();
   await expect(force).toHaveCount(0);
   await shared.check();
   await editor.getByRole("button", { name: "Recalculer l’aperçu DMX" }).click();
