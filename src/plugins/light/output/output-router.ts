@@ -14,6 +14,7 @@ import { createSocket, type Socket } from "node:dgram";
 import { randomBytes, randomUUID } from "node:crypto";
 import { networkInterfaces } from "node:os";
 import type { DmxEngine, GuardedDelivery } from "../engine/dmx-engine.js";
+import { ArtNetSocketOutput } from "./artnet-socket.js";
 import { reviewedUnicastRoutes, type ArtNetAuditionOutput, type ArtNetDatagramSocket, type UnicastRoute } from "./artnet-audition.js";
 import { ARTNET_PORT, decodeDmx, decodePollReply, encodeDmx, encodePoll, encodeSync } from "./artnet.js";
 import { SendHealth, HEALTH_WINDOW_MS, type HostHealth } from "./send-health.js";
@@ -109,6 +110,7 @@ export class OutputRouter {
   private readonly health = new SendHealth();
   readonly stats: OutputStats = { framesSent: 0, packetsSent: 0, errors: 0, discovery: "off" };
   private artnet: Socket | undefined;
+  private artnetWriter?: ArtNetSocketOutput;
   private sacn: Socket | undefined;
   private guardedChanges = false;
   private changingRoutes = false;
@@ -148,7 +150,7 @@ export class OutputRouter {
     /** This machine's IPv4 subnets (os.networkInterfaces() by default): a test gives its own. */
     private readonly interfaces: () => readonly Subnet[] = () => subnetsOf(networkInterfaces()),
     /** The already bound output socket. Tests supply a memory datagram sink without starting discovery. */
-    private readonly artnetOutput: () => ArtNetDatagramSocket | undefined = () => this.artnet,
+    private readonly artnetOutput: () => ArtNetDatagramSocket | undefined = () => this.artnetWriter,
   ) {}
 
   /**
@@ -210,10 +212,15 @@ export class OutputRouter {
     this.routeRevision++;
   }
 
+  private createArtnetSocket(reuseAddr: boolean): Socket {
+    this.artnetWriter = new ArtNetSocketOutput(lookup => createSocket({ type: "udp4", reuseAddr, lookup }));
+    return this.artnetWriter.socket;
+  }
+
   async start(options: { discovery?: boolean } = {}): Promise<void> {
     if (this.guardedChanges && this.artnet) throw new Error("Stop the current Art-Net output before rebinding");
     this.outputStopped = true;
-    this.artnet = createSocket({ type: "udp4", reuseAddr: true });
+    this.artnet = this.createArtnetSocket(true);
     this.artnet.on("error", (err) => {
       this.stats.errors += 1;
       console.warn("Art-Net socket error:", err.message);
@@ -244,7 +251,7 @@ export class OutputRouter {
         this.stats.discovery = "unavailable";
         this.stats.discoveryError = (err as Error).message;
         this.artnet.close();
-        this.artnet = createSocket({ type: "udp4" });
+        this.artnet = this.createArtnetSocket(false);
         await new Promise<void>((resolve) => this.artnet!.bind(0, bindAddress === "0.0.0.0" ? undefined : bindAddress, resolve));
         this.artnet.setBroadcast(true);
       }
@@ -270,6 +277,7 @@ export class OutputRouter {
     this.artnet?.close();
     this.sacn?.close();
     this.artnet = this.sacn = undefined;
+    this.artnetWriter = undefined;
   }
 
   poll(): void {
@@ -285,18 +293,22 @@ export class OutputRouter {
     return seq;
   }
 
-  private send(sock: ArtNetDatagramSocket | undefined, buf: Buffer, port: number, host: string, accepted?: (ok: boolean) => void): void {
-    if (!sock) return;
+  private send(sock: ArtNetDatagramSocket | undefined, buf: Buffer, port: number, host: string, accepted?: (ok: boolean) => void, current?: () => boolean): boolean {
+    if (!sock) return false;
     let answered = false;
-    sock.send(buf, port, host, (err, bytes) => {
+    const done = (err: Error | null, bytes: number) => {
       if (answered) return;
       answered = true;
       const ok = !err && (!accepted || bytes === buf.length);
       if (!ok) this.stats.errors += 1;
       this.health.record(host, ok, this.clock());
       accepted?.(ok);
-    });
+    };
+    if (current) {
+      if (!sock.sendCurrent?.(buf, port, host, current, done)) return false;
+    } else sock.send(buf, port, host, done);
     this.stats.packetsSent += 1;
+    return true;
   }
 
   /** Records an ArtDmx from another controller: any packet but the copies of our own. */
@@ -422,7 +434,7 @@ export class OutputRouter {
 
   private reviewedRoute(universe: number): ReviewedRoute | undefined {
     const socket = this.artnetOutput();
-    if (!socket || this.outputStopped || this.enteringStandby || this.config.standby) {
+    if (!socket?.sendCurrent || !socket.canSendCurrent || this.outputStopped || this.enteringStandby || this.config.standby) {
       this.routeSnapshot = undefined;
       return;
     }
@@ -442,16 +454,17 @@ export class OutputRouter {
       this.routeSnapshot = undefined;
       return;
     }
-    const subnets = bound.address === "0.0.0.0" ? all : all.filter(s => s.address === bound.address);
-    const network = JSON.stringify([bound.address, bound.port, subnets.map(s => s.address + "/" + s.netmask).sort()]);
+    const network = JSON.stringify([bound.address, bound.port, all.map(s => s.address + "/" + s.netmask).sort()]);
     const cached = this.routeSnapshot;
-    if (cached && cached.socket === socket && cached.network === network && cached.revision === this.routeRevision) return cached.routes.get(universe);
+    if (cached && cached.socket === socket && cached.network === network && cached.revision === this.routeRevision) {
+      return socket.canSendCurrent() ? cached.routes.get(universe) : undefined;
+    }
     const routes = new Map<number, ReviewedRoute>();
-    for (const [u, route] of reviewedUnicastRoutes(this.config, subnets) ?? []) {
+    for (const [u, route] of reviewedUnicastRoutes(this.config, all, bound.address) ?? []) {
       routes.set(u, { ...route, socket, port, key: randomUUID() });
     }
     this.routeSnapshot = { socket, network, revision: this.routeRevision, routes };
-    return routes.get(universe);
+    return socket.canSendCurrent() ? routes.get(universe) : undefined;
   }
 
   /** Opt-in only. A running show keeps its ordinary sink until an owner explicitly installs this one. */
@@ -462,15 +475,15 @@ export class OutputRouter {
     return {
       routeFor: universe => this.reviewedRoute(universe)?.key,
       send: (buffers, now) => this.sendFrame(buffers, now),
-      sendUniverse: (universe, bytes, now) => {
+      sendUniverse: (universe, bytes, now, current) => {
         if (!this.config.routes.some(r => r.universe === universe)) return;
         const route = this.reviewedRoute(universe);
         if (!route) throw new Error("Art-Net unicast route unavailable");
         if (!this.networkFrameDue(universe, bytes, now)) return;
         const packet = this.artnetPacket(universe, route.portAddress, bytes, now);
         for (const host of route.hosts) {
-          if (this.reviewedRoute(universe)?.key !== route.key) throw new Error("Art-Net unicast route changed");
-          this.send(route.socket, packet, route.port, host);
+          const valid = () => current() && this.reviewedRoute(universe)?.key === route.key;
+          if (!this.send(route.socket, packet, route.port, host, undefined, valid)) throw new Error("Art-Net unicast route changed");
         }
         this.lastSent.set(universe, { at: now, data: bytes.slice() });
         this.stats.framesSent++;
@@ -504,7 +517,7 @@ export class OutputRouter {
       for (const host of route.hosts) {
         if (finished || !current()) { fail(); return; }
         try {
-          this.send(route.socket, packet, route.port, host, ok => {
+          const submitted = this.send(route.socket, packet, route.port, host, ok => {
             if (finished) return;
             if (!ok || !current()) { fail(); return; }
             if (--remaining === 0) {
@@ -512,7 +525,8 @@ export class OutputRouter {
               this.lastSent.set(route.universe, { at: now, data });
               resolve(expected);
             }
-          });
+          }, current);
+          if (!submitted) { fail(); return; }
         } catch {
           this.stats.errors++;
           this.health.record(host, false, this.clock());

@@ -21,13 +21,19 @@ class MemorySocket implements ArtNetDatagramSocket {
     this.writes.push({ host, port, packet, finish: (err, n = packet.length) => done(err ?? null, n) });
     this.submitted?.();
   }
+  canSendCurrent(): boolean { return true; }
+  sendCurrent(packet: Buffer, port: number, host: string, current: () => boolean, done: (err: Error | null, bytes: number) => void): boolean {
+    if (!current()) return false;
+    this.send(packet, port, host, done);
+    return true;
+  }
   values(): number[] { return this.writes.map(w => decodeDmx(w.packet)!.data[0]!); }
 }
 
 function rig(config: OutputConfig = { routes: routes() }) {
   const clock = new FakeClock();
   const memory = new MemorySocket();
-  const binding: { socket?: MemorySocket; subnets: typeof local[] } = { socket: memory, subnets: [local] };
+  const binding: { socket?: ArtNetDatagramSocket; subnets: typeof local[] } = { socket: memory, subnets: [local] };
   const router = new OutputRouter({ bindAddress: local.address, ...config }, undefined, () => clock.now(), () => binding.subnets, () => binding.socket);
   const audition = new DmxAudition(clock, () => engine.requestFrame());
   const engine = new DmxEngine(2, { clock, rateHz: 20 }, audition);
@@ -123,6 +129,33 @@ describe("Art-Net unicast bounded audition (in-memory datagrams only)", () => {
     expect(wide.sink.routeFor(1)).to.be.a("string");
   });
 
+  it("invalidates a cached route on overlapping interfaces, including another interface’s broadcast and network number", () => {
+    const wider = { ...local, netmask: "255.255.0.0" };
+    const narrower = { address: "127.0.0.130", netmask: "255.255.255.128" };
+    for (const host of ["127.0.0.255", "127.0.0.128", "127.0.0.145"]) {
+      const { sink, binding } = rig({ routes: [{ universe: 1, artnet: { portAddress: 2, send: "nodes", targets: [host] } }] });
+      binding.subnets = [wider];
+      const firstKey = sink.routeFor(1);
+      expect(firstKey).to.be.a("string");
+      binding.subnets.push(narrower);
+      expect(sink.routeFor(1)).to.be.undefined;
+      binding.subnets.pop();
+      expect(sink.routeFor(1)).to.be.a("string").and.not.equal(firstKey);
+    }
+  });
+
+  it("keeps a plain socket available only for ordinary output", async () => {
+    const { sink, binding, memory, expected } = rig();
+    const consent = expected();
+    binding.socket = { address: () => memory.address(), send: (p, port, host, done) => memory.send(p, port, host, done) };
+    expect(sink.routeFor(1)).to.be.undefined;
+    expect(await sink.sendGuarded(bytes(77), 0, consent)).to.be.undefined;
+    expect(() => sink.sendUniverse(1, bytes(66), 0, () => true)).to.throw();
+    expect(memory.writes).to.be.empty;
+    sink.send([bytes(10)], 1);
+    expect(memory.values()).to.deep.equal([10, 10]);
+  });
+
   it("reports a failed host promptly even when another callback never comes", async () => {
     const { sink, memory, expected, router } = rig();
     const ack = sink.sendGuarded(bytes(77), 0, expected());
@@ -154,14 +187,14 @@ describe("Art-Net unicast bounded audition (in-memory datagrams only)", () => {
     const { sink, memory, expected } = rig({ routes: sameNode });
     const ordinary = [bytes(10), bytes(30)];
     sink.send(ordinary, 0);
-    sink.sendUniverse(2, ordinary[1]!, 4);
+    sink.sendUniverse(2, ordinary[1]!, 4, () => true);
     const candidate = expected();
     const received = sink.sendGuarded(bytes(77), 4, candidate);
     memory.writes.at(-1)!.finish();
     expect(await received).to.equal(candidate);
-    sink.sendUniverse(2, bytes(40), 50);
-    sink.sendUniverse(2, bytes(40), 1049);
-    sink.sendUniverse(2, bytes(40), 1050);
+    sink.sendUniverse(2, bytes(40), 50, () => true);
+    sink.sendUniverse(2, bytes(40), 1049, () => true);
+    sink.sendUniverse(2, bytes(40), 1050, () => true);
     const streams = memory.writes.map(w => decodeDmx(w.packet)!);
     expect(streams.filter(p => p.portAddress === 2).map(p => [p.sequence, p.data[0]])).to.deep.equal([[1, 10], [2, 77]]);
     expect(streams.filter(p => p.portAddress === 3).map(p => [p.sequence, p.data[0]])).to.deep.equal([[1, 30], [2, 40], [3, 40]]);

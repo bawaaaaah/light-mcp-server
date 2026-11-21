@@ -6,6 +6,8 @@ import { isBroadcast, isNetworkNumber, onSubnet, type Subnet } from "./subnet.js
 
 export interface ArtNetDatagramSocket {
   address(): AddressInfo;
+  canSendCurrent?(): boolean;
+  sendCurrent?(packet: Buffer, port: number, host: string, current: () => boolean, done: (err: Error | null, bytes: number) => void): boolean;
   send(packet: Buffer, port: number, host: string, done: (err: Error | null, bytes: number) => void): void;
 }
 
@@ -23,7 +25,7 @@ export interface UnicastRoute {
 
 /** A local subnet establishes the directed-broadcast boundary. A numeric off-link destination
  * could be another subnet's broadcast even when its last octet isn't 255. */
-export function reviewedUnicastRoutes(config: OutputConfig, subnets: readonly Subnet[]): Map<number, UnicastRoute> | undefined {
+export function reviewedUnicastRoutes(config: OutputConfig, subnets: readonly Subnet[], boundAddress: string): Map<number, UnicastRoute> | undefined {
   if (config.standby || config.artSync) return;
   const routes = new Map<number, UnicastRoute>();
   const destinations = new Set<string>();
@@ -38,7 +40,7 @@ export function reviewedUnicastRoutes(config: OutputConfig, subnets: readonly Su
       if (!isIPv4(host) || first === 0 || first >= 224 || isBroadcast(host, subnets) || destinations.has(destination)) return;
       const candidates = subnets.filter(subnet => onSubnet(host, [subnet]));
       const source = candidates[0];
-      if (candidates.length !== 1 || !source || isNetworkNumber(host, source)) return;
+      if (candidates.length !== 1 || !source || isNetworkNumber(host, source) || (boundAddress !== "0.0.0.0" && source.address !== boundAddress)) return;
       destinations.add(destination);
     }
     routes.set(route.universe, { universe: route.universe, portAddress: artnet.portAddress, hosts });

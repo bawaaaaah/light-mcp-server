@@ -19,7 +19,7 @@ type Receipt = Readonly<GuardedDelivery> | undefined;
 export interface OutputSink {
   send(buffers: readonly Uint8Array[], nowMs: number): void;
   /** Hand off this sibling universe synchronously or throw. Never queue a deferred write. */
-  sendUniverse?(universe: number, bytes: Uint8Array, nowMs: number): undefined;
+  sendUniverse?(universe: number, bytes: Uint8Array, nowMs: number, current: () => boolean): undefined;
   /** Preserve submission order at the reviewed local outputs. Drop an expired queued write before
    * submission, and return this exact receipt only after all reviewed destinations accepted it locally.
    * A delayed receipt for a superseded frame cannot settle restoration, even if its write took place. */
@@ -354,7 +354,7 @@ export class DmxEngine {
           if (!currentRevision() || !this.sink?.sendUniverse) return;
           const bytes = approved[i]!;
           try {
-            this.sink.sendUniverse(i + 1, bytes.slice(), now);
+            this.sink.sendUniverse(i + 1, bytes.slice(), now, currentRevision);
             this.output.buffers[i]!.set(bytes);
             siblingsAccepted++;
           } catch (error) {
