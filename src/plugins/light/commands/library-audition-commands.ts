@@ -72,7 +72,7 @@ const additive = ["red", "green", "blue", "white", "amber"];
 function continuousMode(fx: ResolvedFixture, saved: SavedSource, modeId: string): boolean {
   if (!/^(color changer|colour changer|dimmer|led bar)$/i.test(fx.def.type) || saved.aliasModes.has(fx.mode.name) ||
       [fx.patch.model, fx.def.model, fx.patch.mode, fx.mode.name].some(name => /laser|strob|flash/i.test(name)) ||
-      describesMachine(fx.def.model, fx.def.channels)) return false;
+      describesMachine(`${fx.patch.model} ${fx.def.model}`, fx.def.channels)) return false;
   // An RGB-only mode does not establish that a device explicitly declaring a strobe is an ordinary light.
   const strobePreset = (preset?: string) => !!preset && (/strob/i.test(preset) || capabilityKind({ name: "", preset }) === "strobe");
   if (saved.draft.channels.some(ch => strobePreset(ch.preset) || ch.capabilities.some(c => strobePreset(c.preset)))) return false;

@@ -10,6 +10,7 @@ import { DmxAudition } from "../../../src/plugins/light/engine/dmx-audition.js";
 import { DmxEngine, type GuardedDelivery } from "../../../src/plugins/light/engine/dmx-engine.js";
 import { FolderStore } from "../../../src/plugins/light/data/store.js";
 import { ShowRuntime } from "../../../src/plugins/light/show/runtime.js";
+import { modelKey } from "../../../src/plugins/light/venue/overrides.js";
 import { Venue } from "../../../src/plugins/light/venue/venue.js";
 import { FakeClock } from "./ticker-clock.js";
 
@@ -300,6 +301,16 @@ describe("explicit physical audition commands with an in-memory route", () => {
       await open();
       expect((await failure(prepare())).detail).to.deep.equal({ reason: "channel" });
     }
+    expect(deliveries).to.be.empty;
+  });
+
+  it("refuses a patched Fog LED even when its installed alias resolves to an ordinary Par RGB", async () => {
+    const from = { manufacturer: patch.manufacturer, model: "Fog LED" };
+    venue.aliases.put({ id: modelKey(from.manufacturer, from.model), from, to: { manufacturer: patch.manufacturer, model: patch.model }, modes: {} });
+    venue.fixtures.put({ ...patch, ...from });
+    const fixture = venue.resolve(patch.id);
+    expect("error" in fixture ? fixture.error : fixture.def.model).to.equal("Par RGB");
+    expect((await failure(prepare())).detail).to.deep.equal({ reason: "channel" });
     expect(deliveries).to.be.empty;
   });
 
