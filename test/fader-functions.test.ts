@@ -11,6 +11,25 @@ describe("fader ranges (T6): the range a channel fader is in, and its neighbours
     { min: 140, max: 255, name: "Color fade" },
   ];
 
+  it("keeps the shared DMX choices while omitting only conflicting thumbnails", () => {
+    const art = { reference: "light-gobos/" + "b".repeat(64) + ".svg", asset: { id: "b".repeat(64), format: "svg" as const } };
+    const slot = { min: 16, max: 31, name: "Star" };
+    const same = { min: 32, max: 47, name: "Ring", artwork: art };
+    const picked = ["one", "two", "three"].map((fixture) => ({ fixture, offset: 0 }));
+    for (const contrary of [{ reference: "vendor/other.svg" }, undefined]) {
+      const fixtures = picked.map(({ fixture }, i) => ({
+        id: fixture, name: fixture, model: "Twin", channels: [{ offset: 0, name: "Wheel", ranges: [
+          { ...slot, artwork: i === 1 ? contrary : art }, same,
+        ] }],
+      }));
+      expect(sharedRanges(fixtures, picked)).to.deep.equal([slot, same]);
+      const functions = faderFunctions(fixtures, picked);
+      expect(functions.map((f) => [f.min, f.max, f.artwork])).to.deep.equal([[16, 31, undefined], [32, 47, art]]);
+      expect(sharedRanges(fixtures, picked.slice(0, 1))?.[0]?.artwork).to.deep.equal(art);
+      expect(faderFunctions(fixtures, picked.slice(0, 1))[0]?.artwork).to.deep.equal(art);
+    }
+  });
+
   it("gives the range a value is in, two above (higher values, top first) and two below (nearest first)", () => {
     const n = rangeNeighbours(ranges, 55);
     expect(n.current!.name).to.equal("Auto 2");

@@ -5364,6 +5364,59 @@ test("look editor: create with a live preview, then paint steps", async ({ page 
   expect(errors).toEqual([]);
 });
 
+test("illustrated raw ranges keep keyboard focus and follow the button while the look scrolls", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const ranges = Array.from({ length: 16 }, (_, i) => ({
+    name: `Motif ${i + 1}`, min: i * 16, max: i * 16 + 15,
+    ...(i === 0 && { artwork: { reference: "Vendor/Pattern.png" } }),
+  }));
+  await page.route("**/commands/venue.fixture.channels", (route) => route.fulfill({ json: {
+    ok: true, result: [{ id: "wheel", name: "Roue", channels: [{ name: "Gobos", offset: 0, ranges }] }],
+  } }));
+  await login(page);
+  await page.locator("nav.pages button", { hasText: "Show" }).click();
+  await page.getByRole("button", { name: "+ Nouveau look" }).click();
+  const editor = page.locator(".look-editor");
+  await editor.getByLabel("Technique").selectOption("aucune");
+  await editor.getByLabel("Canaux bruts (machines, lampes)").check();
+  await editor.getByLabel("projecteur", { exact: true }).selectOption("wheel");
+  await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
+  const trigger = editor.getByRole("button", { name: /pas 1 · Roue · Gobos · fonction/ });
+  await trigger.scrollIntoViewIfNeeded();
+  await trigger.press("Enter");
+  const picker = editor.getByRole("dialog", { name: "pas 1 · Roue · Gobos · fonction" });
+  const search = picker.getByRole("searchbox");
+  const last = picker.getByRole("button", { name: /Motif 16/ });
+  await expect(search).toBeFocused();
+  expect(await search.evaluate((el) => el.clientWidth / el.parentElement!.clientWidth)).toBeGreaterThan(0.9);
+  await search.press("ArrowDown");
+  await page.keyboard.press("End");
+  await expect(last).toBeFocused();
+  expect(await picker.locator(".search-list").evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await last.press("Tab");
+  await expect(search).toBeFocused();
+  await search.press("Shift+Tab");
+  await expect(last).toBeFocused();
+
+  const moved = await trigger.evaluate((el) => {
+    const modal = el.closest(".modal-backdrop")!;
+    const before = modal.scrollTop;
+    modal.scrollTop += before > 95 ? -95 : 95;
+    return Math.abs(modal.scrollTop - before);
+  });
+  expect(moved).toBeGreaterThan(20);
+  await expect.poll(() => trigger.evaluate((el) => {
+    const menu = el.parentElement!.querySelector(".mode-menu")!.getBoundingClientRect();
+    const button = el.getBoundingClientRect();
+    const expectedTop = button.bottom + 4 + menu.height + 8 > innerHeight ? Math.max(8, button.top - 4 - menu.height) : button.bottom + 4;
+    return Math.abs(menu.top - expectedTop);
+  })).toBeLessThan(2);
+  await last.press("Escape");
+  await expect(picker).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(editor.getByLabel("pas 1 · Roue · Gobos", { exact: true })).toHaveValue("255");
+});
+
 test("machine button: a look with raw channels and no colour", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);

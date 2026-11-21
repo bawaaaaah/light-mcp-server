@@ -11,7 +11,7 @@ import { ChannelTree, type PickedChannel } from "./ChannelTree";
 import { confirmDelete } from "./confirmDelete";
 import { SmoothingField, type Smoothing } from "./SmoothingField";
 import { EditorActions } from "./EditorActions";
-import { faderFunctions, functionsOf, unfitted } from "../fader-functions";
+import { faderFunctions, functionsOf, unfitted, type NamedRange } from "../fader-functions";
 import { FunctionPicker } from "./FunctionPicker";
 
 export interface FaderDraft {
@@ -36,7 +36,7 @@ export interface FixtureChannels {
   /** Manufacturer and model (two models may cut a channel of the same name differently). */
   model?: string;
   /** ranges: the named functions of a channel cut into several (a mode, a colour preset, a macro). */
-  channels: { offset: number; name: string; attribute: string; color?: string; ranges?: { min: number; max: number; name: string }[] }[];
+  channels: { offset: number; name: string; attribute: string; color?: string; ranges?: NamedRange[] }[];
 }
 
 export const newFader = (): FaderDraft => ({ id: "", name: "", channels: [], level: 0 });

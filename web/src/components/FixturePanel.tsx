@@ -9,7 +9,6 @@
  * page's plan only, where the selection is.
  */
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactElement } from "react";
-import { useFloatingMenu } from "./menu";
 import { can, cmd, type Role } from "../api";
 import { useMe } from "../app-context";
 import { useT } from "../i18n-context";
@@ -18,7 +17,7 @@ import { rangeAt, type NamedRange } from "../fader-functions";
 import { quoted } from "../typography";
 import { stream } from "../ws";
 import { FaderTrack } from "./FaderTrack";
-import { SearchPicker } from "./SearchPicker";
+import { FloatingSearchPicker } from "./SearchPicker";
 import type { SearchItem } from "../search-picker";
 import { XyPad } from "./XyPad";
 import { FixturePositions } from "./FixturePositions";
@@ -53,20 +52,6 @@ interface ModeSet {
   grandMaster?: number;
 }
 
-/**
- * A channel's modes, opened right under its button (anchored, kept on screen: on a phone the list would
- * otherwise land after every fader, off screen): the focus goes in when it opens, Escape or a click
- * elsewhere closes it; the panel gives the focus back to the button.
- */
-function ChannelModeMenu({ anchor, title, items, onPick, onClose }: { anchor: DOMRect; title: string; items: SearchItem[]; onPick: (i: SearchItem) => void; onClose: () => void }): ReactElement {
-  const t = useT();
-  const { box, style } = useFloatingMenu({ x: anchor.left, y: anchor.bottom + 4 }, onClose, anchor.top - 4);
-  return (
-    <div ref={box} className="widget-menu mode-menu" role="dialog" aria-label={title} style={style}>
-      <SearchPicker title={title} heading={false} focusOnOpen searchLabel={t.fixtureMode.search} items={items} onPick={onPick} />
-    </div>
-  );
-}
 interface FaderRow {
   id: string;
   name: string;
@@ -99,7 +84,7 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
   /** The fixture's universe as it goes out (light:dmx): the mode in force is read there, a look that wins shows (T6). */
   const [out, setOut] = useState<Uint8Array | null>(null);
   /** The channel whose mode list is open, by offset. */
-  const [picking, setPicking] = useState<{ offset: number; anchor: DOMRect } | null>(null);
+  const [picking, setPicking] = useState<{ offset: number; anchor: HTMLButtonElement } | null>(null);
   /** Each channel's mode button, by offset: the focus goes back there when its list closes. */
   const modeButtons = useRef<Record<number, HTMLButtonElement | null>>({});
   const closePicker = () => {
@@ -249,11 +234,19 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
   const modeItems = (c: ChannelRow): SearchItem[] => {
     const now = modeOf(c, outOf(c));
     const range = (r: { min: number; max: number }) => `${r.min}–${r.max}`;
+    const rangeKey = (r: NamedRange) => `${r.min}:${r.max}:${r.name.trim()}`;
+    const images = new Map<string, NamedRange["artwork"]>();
+    for (const r of c.ranges ?? []) {
+      const key = rangeKey(r);
+      // A command cannot distinguish two identically named capabilities at the same bounds.
+      images.set(key, images.has(key) ? undefined : r.artwork);
+    }
+    const art = (v: NamedRange) => images.get(rangeKey(v));
     return (c.modes ?? []).flatMap((m) => {
       // a mode's own row sets its first variant: it shows that variant's values, the ones it sends
-      const row: SearchItem = { key: `m:${m.name}:${m.min}`, label: m.name, detail: range(m.variants[0]!), current: m.variants.length < 2 && now?.mode === m };
+      const row: SearchItem = { key: `m:${m.name}:${m.min}`, label: m.name, artwork: art(m.variants[0]!), detail: range(m.variants[0]!), current: m.variants.length < 2 && now?.mode === m };
       if (m.variants.length < 2) return [row];
-      return [row, ...m.variants.map((v) => ({ key: `v:${v.name}:${v.min}`, label: v.name, detail: range(v), parent: row.key, current: now?.variant === v }))];
+      return [row, ...m.variants.map((v) => ({ key: `v:${v.name}:${v.min}`, label: v.name, artwork: art(v), detail: range(v), parent: row.key, current: now?.variant === v }))];
     });
   };
   const onModePick = (c: ChannelRow, item: SearchItem) => {
@@ -284,7 +277,7 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
                   aria-expanded={picking?.offset === c.offset}
                   // the open list closes on a press elsewhere: this press toggles it instead of reopening it
                   onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => (picking?.offset === c.offset ? closePicker() : setPicking({ offset: c.offset, anchor: e.currentTarget.getBoundingClientRect() }))}
+                  onClick={(e) => (picking?.offset === c.offset ? closePicker() : setPicking({ offset: c.offset, anchor: e.currentTarget }))}
                 >
                   <span className="mode-text">{text}</span>
                   <span aria-hidden> ▾</span>
@@ -365,7 +358,7 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
               channels.length ? (
                 <>
                   <div className="panel-channels">{channels.map(faderRow)}</div>
-                  {open?.modes && picking && <ChannelModeMenu anchor={picking.anchor} title={`${open.name} — ${t.fixtureMode.pickHelp}`} items={modeItems(open)} onPick={(i) => onModePick(open, i)} onClose={closePicker} />}
+                  {open?.modes && picking && <FloatingSearchPicker anchor={picking.anchor} title={`${open.name} — ${t.fixtureMode.pickHelp}`} items={modeItems(open)} onPick={(i) => onModePick(open, i)} onClose={closePicker} />}
                   {held.map(({ c, say }) => (
                     <p key={c.offset} className="warn" role="status">
                       {c.name}

@@ -1,3 +1,4 @@
+import { RangeThumbnail } from "./GoboArtwork";
 import { useRef, type ReactNode, type ReactElement } from "react";
 import { dmxOf, rangeAt, rangeNeighbours, type NamedRange } from "../fader-functions";
 
@@ -16,6 +17,7 @@ export function RangeLadder({ ranges, value, label }: { ranges: readonly NamedRa
   const { above, current, below } = rangeNeighbours(ranges, value);
   const row = (r: NamedRange) => (
     <li key={`${r.min}-${r.name}`}>
+      <RangeThumbnail artwork={r.artwork} />
       <span className="range-name" title={r.name || undefined}>{r.name || `${r.min}–${r.max}`}</span>
       <small>{r.min}</small>
     </li>
@@ -24,6 +26,7 @@ export function RangeLadder({ ranges, value, label }: { ranges: readonly NamedRa
     <ol className="range-ladder" aria-label={label}>
       {above.map(row)}
       <li className="now" aria-current="true">
+        <RangeThumbnail artwork={current?.artwork} />
         <span className="range-name" title={current?.name || undefined}>{current ? current.name || `${current.min}–${current.max}` : "–"}</span>
         <small>{value}</small>
       </li>

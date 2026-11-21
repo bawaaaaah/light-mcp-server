@@ -5,7 +5,10 @@
  * cut into functions (a bar's mode, its colour presets) also offers them by name, setting the value
  * to the start of the range.
  */
-import { useEffect, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
+import type { NamedRange } from "../fader-functions";
+import { RangeThumbnail } from "./GoboArtwork";
+import { FloatingSearchPicker } from "./SearchPicker";
 import { cmd } from "../api";
 import { useT } from "../i18n-context";
 import type { FixtureChannels } from "./FaderEditor";
@@ -13,6 +16,29 @@ import type { FixtureChannels } from "./FaderEditor";
 export interface LookChannelsDraft {
   targets: { fixture: string; offset: number }[];
   steps: number[][];
+}
+
+function IllustratedRangePicker({ ranges, at, label, onPick }: {
+  ranges: NamedRange[]; at: number; label: string; onPick: (v: number) => void;
+}): ReactElement {
+  const button = useRef<HTMLButtonElement>(null);
+  const [anchor, setAnchor] = useState<HTMLButtonElement>();
+  const close = () => {
+    setAnchor(undefined);
+    button.current?.focus({ preventScroll: true });
+  };
+  const current = ranges[at];
+  const text = current ? `${current.name} (${current.min}–${current.max})` : "—";
+  return <>
+    <button type="button" ref={button} className="raw-range-trigger" aria-label={`${label} · ${text}`}
+      aria-expanded={Boolean(anchor)} aria-haspopup="dialog" onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => anchor ? close() : setAnchor(e.currentTarget)}>
+      <RangeThumbnail artwork={current?.artwork} />{text}<span aria-hidden> ▾</span>
+    </button>
+    {anchor && <FloatingSearchPicker anchor={anchor} title={label} onClose={close}
+      items={ranges.map((r, i) => ({ key: String(i), label: r.name, detail: `${r.min}–${r.max}`, current: i === at, artwork: r.artwork }))}
+      onPick={(item) => { onPick(ranges[Number(item.key)]!.min); close(); }} />}
+  </>;
 }
 
 export function RawChannelsEditor({ value, onChange }: { value?: LookChannelsDraft; onChange: (v: LookChannelsDraft | undefined) => void }): ReactElement {
@@ -107,11 +133,14 @@ export function RawChannelsEditor({ value, onChange }: { value?: LookChannelsDra
                 {row.map((v, k) => {
                   const ranges = rangesOf(value.targets[k]!);
                   const at = ranges?.findIndex((r) => v >= r.min && v <= r.max) ?? -1;
+                  const rangeLabel = `${t.step} ${s + 1} · ${label(value.targets[k]!)} · ${t.rangeName}`;
                   return (
                     <td key={k}>
                       <input aria-label={`${t.step} ${s + 1} · ${label(value.targets[k]!)}`} type="number" min={0} max={255} value={v} onChange={(e) => setCell(s, k, Number(e.target.value))} />
-                      {ranges && (
-                        <select className="range" aria-label={`${t.step} ${s + 1} · ${label(value.targets[k]!)} · ${t.rangeName}`} value={at} onChange={(e) => setCell(s, k, ranges[Number(e.target.value)]!.min)}>
+                      {ranges?.some((r) => r.artwork) ? (
+                        <IllustratedRangePicker ranges={ranges} at={at} label={rangeLabel} onPick={(dmx) => setCell(s, k, dmx)} />
+                      ) : ranges && (
+                        <select className="range" aria-label={rangeLabel} value={at} onChange={(e) => setCell(s, k, ranges[Number(e.target.value)]!.min)}>
                           {at < 0 && <option value={-1}>—</option>}
                           {ranges.map((r, i) => (
                             <option key={i} value={i}>

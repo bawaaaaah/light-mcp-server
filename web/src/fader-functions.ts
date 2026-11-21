@@ -5,12 +5,15 @@
  * whole travel stays inside that function — the value still moves there, often a speed. A fader has
  * one range for all its channels: the channels it does not fit are named (`unfitted`).
  */
+import type { NamedRange } from "../../src/plugins/light/venue/channel-list.js";
+import type { RangeArtwork } from "../../src/plugins/light/venue/gobo-reference.js";
+export type { NamedRange } from "../../src/plugins/light/venue/channel-list.js";
 import { searchBy } from "./search-text.js";
 
 export interface ChannelFunctions {
   offset: number;
   name: string;
-  ranges?: { min: number; max: number; name: string }[];
+  ranges?: NamedRange[];
 }
 
 export interface FixtureFunctions {
@@ -24,10 +27,14 @@ export interface FixtureFunctions {
 /** One function to offer: what the list shows, the range it sets, and a key that stays the same when the label gains a prefix (a second model or channel ticked). */
 export interface FaderFunction {
   label: string;
+  artwork?: RangeArtwork;
   min: number;
   max: number;
   key: string;
 }
+
+const sameArtwork = (a?: RangeArtwork, b?: RangeArtwork): boolean =>
+  a?.reference === b?.reference && a?.asset?.id === b?.asset?.id && a?.asset?.format === b?.asset?.format;
 
 const channelOf = (fixtures: readonly FixtureFunctions[], p: { fixture: string; offset: number }) => {
   const fixture = fixtures.find((f) => f.id === p.fixture);
@@ -46,20 +53,22 @@ export function faderFunctions(fixtures: readonly FixtureFunctions[], picked: re
   const withRanges = picked.map((p) => channelOf(fixtures, p)).filter((x): x is NonNullable<typeof x> => x !== undefined && (x.channel.ranges?.length ?? 0) > 0);
   const severalChannels = new Set(withRanges.map((x) => x.channel.name)).size > 1;
   const severalModels = new Set(withRanges.map((x) => x.fixture.model ?? x.fixture.id)).size > 1;
-  const seen = new Set<string>();
-  const out: FaderFunction[] = [];
+  const offered = new Map<string, FaderFunction>();
   for (const { fixture, channel } of withRanges) {
     for (const r of channel.ranges ?? []) {
       const values = `${r.min}–${r.max}`;
       const name = r.name.trim();
       const prefix = [severalModels ? (fixture.model ?? fixture.name) : "", severalChannels ? channel.name : ""].filter(Boolean).join(" · ");
       const label = `${prefix ? `${prefix} · ` : ""}${name ? `${name} (${values})` : values}`;
-      if (seen.has(label)) continue;
-      seen.add(label);
-      out.push({ label, min: r.min, max: r.max, key: [fixture.model ?? fixture.id, channel.name, name, r.min, r.max].join("|") });
+      const existing = offered.get(label);
+      if (existing) {
+        if (!sameArtwork(existing.artwork, r.artwork)) delete existing.artwork;
+        continue;
+      }
+      offered.set(label, { label, min: r.min, max: r.max, ...(r.artwork && { artwork: r.artwork }), key: [fixture.model ?? fixture.id, channel.name, name, r.min, r.max].join("|") });
     }
   }
-  return out;
+  return [...offered.values()];
 }
 
 /** The functions whose range the fader covers exactly (several when two functions share a range). */
@@ -81,13 +90,6 @@ export function unfitted(fixtures: readonly FixtureFunctions[], picked: readonly
     .map((p) => channelOf(fixtures, p))
     .filter((x): x is NonNullable<typeof x> => x !== undefined && !(x.channel.ranges ?? []).some((r) => r.min === range.min && r.max === range.max))
     .map(({ fixture, channel }) => `${fixture.name} · ${channel.name}`);
-}
-
-/** A named range of a channel cut into functions (venue.fixture.channels `ranges`). */
-export interface NamedRange {
-  min: number;
-  max: number;
-  name: string;
 }
 
 /** The DMX value a fader sends at a level, over its range (the whole travel by default), as the server composes it. */
@@ -119,7 +121,17 @@ export function rangeNeighbours(ranges: readonly NamedRange[], value: number, n 
 export function sharedRanges(fixtures: readonly FixtureFunctions[], picked: readonly { fixture: string; offset: number }[]): NamedRange[] | undefined {
   const lists = picked.map((p) => channelOf(fixtures, p)?.channel.ranges);
   if (!lists.length || lists.some((l) => !l?.length)) return undefined;
-  const key = (l: readonly NamedRange[]) => JSON.stringify(l.map(({ min, max, name }) => [min, max, name]));
-  const first = key(lists[0]!);
-  return lists.every((l) => key(l!) === first) ? lists[0]! : undefined;
+  const first = lists[0]!;
+  if (!lists.every((l) => l!.length === first.length && l!.every((r, i) => {
+    const other = first[i]!;
+    return r.min === other.min && r.max === other.max && r.name === other.name;
+  }))) return undefined;
+  let shared = first;
+  for (const [i, range] of first.entries()) {
+    if (!range.artwork || lists.every((l) => sameArtwork(l![i]!.artwork, range.artwork))) continue;
+    if (shared === first) shared = first.slice();
+    const { artwork: _artwork, ...plain } = range;
+    shared[i] = plain;
+  }
+  return shared;
 }

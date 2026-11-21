@@ -76,8 +76,8 @@ export function tabStops(box: HTMLElement): HTMLElement[] {
  * the page behind, and the focus goes back to where it was (the row, the plan's fixture or zone) when it closes.
  * Returns the menu's onKeyDown.
  */
-export function useMenuFocus(box: RefObject<HTMLElement | null>): (e: ReactKeyboardEvent) => void {
-  const opener = useRef<HTMLElement | SVGElement | null>(document.activeElement instanceof HTMLElement || document.activeElement instanceof SVGElement ? document.activeElement : null);
+export function useMenuFocus(box: RefObject<HTMLElement | null>, trigger?: HTMLElement): (e: ReactKeyboardEvent) => void {
+  const opener = useRef<HTMLElement | SVGElement | null>(trigger ?? (document.activeElement instanceof HTMLElement || document.activeElement instanceof SVGElement ? document.activeElement : null));
   useEffect(() => {
     const back = opener.current;
     return () => {

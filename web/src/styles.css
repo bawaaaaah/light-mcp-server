@@ -2122,7 +2122,7 @@ table.rules td {
   margin-top: 0.8em;
 }
 .raw-steps { width: auto; }
-.raw-steps input { width: 4.5em; }
+.raw-steps input[type="number"] { width: 4.5em; }
 .raw-steps th { font-weight: normal; font-size: 0.85em; }
 .raw-steps th, .raw-steps td { padding: 2px 8px; }
 .mode-mark { opacity: 0.6; }
@@ -4614,6 +4614,51 @@ fieldset.checklist .checklist-search {
   display: block;
   max-width: 100%;
   margin: 0.4em 0;
+}
+/* Range images are decorative beside the range label. Reserve the slot while the image loads. */
+.range-artwork {
+  display: inline-flex;
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  border-radius: 3px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  overflow: hidden;
+}
+.range-artwork img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: repeating-conic-gradient(#b8b8b8 0 25%, #8f8f8f 0 50%) 0 0 / 8px 8px;
+}
+.function-list .range-artwork,
+.mode-preview-channels .range-artwork,
+.raw-range-trigger .range-artwork {
+  margin-inline-end: .4em;
+}
+.search-picker .search-list .thumb:has(.range-artwork) {
+  width: 1.5rem;
+}
+.range-ladder .range-artwork {
+  width: 1rem;
+  height: 1rem;
+}
+.range-ladder li:has(.range-artwork) .range-name {
+  flex: 1;
+}
+.raw-range-trigger {
+  display: block;
+  max-width: 14em;
+  margin-top: .2em;
+  font-size: .85em;
+}
+@media (pointer: coarse) {
+  .raw-range-trigger, .function-picker .function-list button { min-height: 44px; }
 }
 .fixture-mode-preview {
   min-width: 0;

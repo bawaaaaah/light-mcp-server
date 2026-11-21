@@ -8,7 +8,9 @@
  * swatch and a short badge (« à revoir ») when given, the detail on the right. Each row keeps room on its left for a
  * thumbnail (T19). The filtering and the keys are pure (search-picker.ts).
  */
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
+import { RangeThumbnail } from "./GoboArtwork";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
+import { useFloatingMenu, useMenuFocus } from "./menu";
 import { useT } from "../i18n-context";
 import { pickerRows, rowAfterKey, SEARCH_FROM, type SearchItem } from "../search-picker";
 
@@ -80,6 +82,7 @@ export function SearchPicker<T extends SearchItem>({ title, items, onPick, disab
           <li key={i.key} className={i.parent !== undefined ? "variant" : undefined}>
             <button type="button" className={i.current ? "chosen" : undefined} aria-current={i.current ? "true" : undefined} disabled={disabled || i.disabled} onClick={() => onPick(i)} onKeyDown={(e) => move(e, k)}>
               <span className="thumb" aria-hidden>
+                <RangeThumbnail artwork={i.artwork} />
                 {i.color && <span className="swatch" style={{ background: i.color }} />}
               </span>
               <span className="name">
@@ -96,5 +99,35 @@ export function SearchPicker<T extends SearchItem>({ title, items, onPick, disab
       </ul>
       {shown.length === 0 && <p className="hint">{t.noMatch}</p>}
     </section>
+  );
+}
+
+/**
+ * A range or mode picker, opened right under its button (anchored, kept on screen: on a phone the list would
+ * otherwise land after every fader, off screen): the focus goes in when it opens, Escape or a click
+ * elsewhere closes it; the panel gives the focus back to the button.
+ */
+export function FloatingSearchPicker({ anchor, title, items, onPick, onClose }: { anchor: HTMLButtonElement; title: string; items: SearchItem[]; onPick: (i: SearchItem) => void; onClose: () => void }): ReactElement {
+  const t = useT();
+  const [rect, setRect] = useState(() => anchor.getBoundingClientRect());
+  useLayoutEffect(() => {
+    const measure = () => setRect(anchor.getBoundingClientRect());
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && event.target.contains(anchor)) measure();
+    };
+    measure();
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", measure);
+    return () => {
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", measure);
+    };
+  }, [anchor]);
+  const { box, style } = useFloatingMenu({ x: rect.left, y: rect.bottom + 4 }, onClose, rect.top - 4);
+  const trap = useMenuFocus(box, anchor);
+  return (
+    <div ref={box} className="widget-menu mode-menu" role="dialog" aria-label={title} style={style} onKeyDown={trap}>
+      <SearchPicker title={title} heading={false} focusOnOpen searchLabel={t.fixtureMode.search} items={items} onPick={onPick} />
+    </div>
   );
 }

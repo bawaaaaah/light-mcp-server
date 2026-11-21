@@ -1,3 +1,4 @@
+import { RangeThumbnail } from "./GoboArtwork";
 import { useEffect, useState, type ReactElement } from "react";
 import type { ModePreview } from "../../../src/plugins/light/venue/channel-list.js";
 import { cmd } from "../api";
@@ -102,8 +103,9 @@ function ModeChannels({ manufacturer, model, mode }: { manufacturer: string; mod
               <td>
                 {channel.ranges.length > 0 && (
                   <ul>
-                    {channel.ranges.map(({ min, max, name, kind }, i) => (
+                    {channel.ranges.map(({ min, max, name, kind, artwork }, i) => (
                       <li key={i}>
+                        <RangeThumbnail artwork={artwork} />
                         <span className="values">{min === max ? min : `${min}–${max}`}</span>{name ? ` ${name}` : ""}
                         {kind !== "other" && kind !== "neutral" && <small className="hint"> · {t.capabilityKinds[kind]}</small>}
                       </li>

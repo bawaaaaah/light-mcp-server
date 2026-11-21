@@ -2,6 +2,7 @@
  * The pure part of the shared list with a search (`components/SearchPicker.tsx`): which rows a search keeps, which
  * of them can be picked, and where the arrow keys go. Tested without a browser (test/web-search-picker.test.ts).
  */
+import type { RangeArtwork } from "../../src/plugins/light/venue/gobo-reference.js";
 import { searchBy } from "./search-text.js";
 
 export interface SearchItem {
@@ -14,6 +15,7 @@ export interface SearchItem {
   current?: boolean;
   /** A colour swatch on the left (a named position's, a target's): `#rrggbb`. */
   color?: string;
+  artwork?: RangeArtwork;
   /** A short warning after the label (« à revoir »): said, never the only sign (it is text). */
   badge?: string;
   /** More words the item is found by (its tags, a former name). */

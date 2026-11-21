@@ -5,6 +5,7 @@
  * fader's range; what is picked stays named even when another function shares its range, and the
  * channels the range does not fit are named (the fader has one range for all its channels).
  */
+import { RangeThumbnail } from "./GoboArtwork";
 import { useId, useState, type ReactElement } from "react";
 import { useT } from "../i18n-context";
 import { functionsOf, searchFunctions, type FaderFunction } from "../fader-functions";
@@ -68,7 +69,7 @@ export function FunctionPicker({ functions, range, unfitted, onPick }: { functio
               return (
                 <li key={f.key}>
                   <button type="button" className={on ? "chosen" : ""} aria-pressed={on} onClick={() => pick(f)}>
-                    {f.label}
+                    <RangeThumbnail artwork={f.artwork} />{f.label}
                   </button>
                 </li>
               );
