@@ -357,6 +357,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
       if (p.status !== "pending" && p.status !== "reverted") throw new Error(say(`proposition déjà ${p.status === "applied" ? "appliquée" : "écartée"}`, `proposal already ${p.status}`));
       // writes made beside the puts were planned on what was there then: they are not replayed later
       if (p.status === "reverted" && p.hooks) throw new CommandError("invalid", say(`« ${p.title ?? id} » ne se refait pas : le relancer (son plan est relu sur ce qui est là maintenant)`, `“${p.title ?? id}” cannot be redone: run it again (its plan is read again on what is there now)`));
+      p.hooks?.beforeApply?.();
       const done: Applied[] = [];
       try {
         for (const c of p.changes) {
@@ -416,7 +417,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
     run: async ({ id, force, overwrite, shared }, ctx) => {
       const p = proposalOf(id);
       if (p.status !== "applied") throw new CommandError("failed", say("proposition non appliquée : rien à défaire", "proposal not applied: nothing to take back"), { gone: true });
-      p.hooks?.guard?.(); // made on another show or venue than the one open now: refused before anything moves
+      p.hooks?.guard?.({ shared }); // made on another show or venue than the one open now: refused before anything moves
       if (p.hooks) {
         const storeOf = (a: Applied) => DIFFABLE[a.collection] as Store;
         const changed = p.applied!.filter((a) => a.wrote !== undefined && fingerprint(a.collection, storeOf(a).get(a.id)) !== a.wrote);

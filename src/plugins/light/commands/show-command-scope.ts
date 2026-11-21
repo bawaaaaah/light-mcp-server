@@ -38,12 +38,14 @@ export interface ShowCommandOptions {
 
 /** Writes a proposal carries beside its put commands (venue.fixture.mode: another show's looks, a fader emptied). */
 export interface ProposalHooks {
+  /** Recheck a preview tied to a survey, before the first fixture is written. */
+  beforeApply?(): void;
   /** Part of show.apply's all or nothing: on a throw, `revert` then the puts' take-back run. A proposal with hooks is never redone. */
   apply(): Promise<void>;
   /** Takes back what `apply` wrote (only what is still as it wrote it); returns what it left alone, said. */
   revert(): Promise<string[]>;
   /** Throws when the open show or venue is no longer the one the proposal was applied on (show.revert refuses then). */
-  guard?(): void;
+  guard?(options?: { shared?: boolean }): void;
 }
 
 /** What the show commands hand to the commands registered beside them (commands/fixture-mode-commands.ts). */

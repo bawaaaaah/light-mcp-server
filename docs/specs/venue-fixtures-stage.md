@@ -175,6 +175,12 @@ But : générer des **effets spatiaux** et permettre à **l'IA de comprendre la 
   - requêtes de l'IA (`light_stage_query`) ;
   - exclusion d'un rôle ou d'une zone dans un effet (Onyx).
 
+### Placer les lyres par visées communes (T23)
+
+- Une session peut mêler des marques dont la position est mesurée et des marques dont la position reste à calculer. La saisie se fait en mètres depuis une origine choisie pour la session, vu du public face à la scène : X augmente vers la droite, Y vers le haut et Z vers le fond. Le repère interne du lieu conserve X pour la largeur, Y pour la profondeur et Z pour la hauteur.
+- La position d’une lyre peut être renseignée depuis une autre lyre ou un point fixe connu. Un décalage X/Y/Z donne la direction et la distance. Une distance seule laisse la direction à déterminer par les visées.
+- L’aperçu indique l’échelle et les visées manquantes. La restitution de la position dans le patch conserve les réglages d’orientation qui ne sont pas mesurés, dont le décalage de pan utilisé pendant le calcul.
+
 ## Canevas et rendu (concept central, v1)
 - Un **canevas** est la surface abstraite sur laquelle on écrit les techniques et les effets. Il a N cellules et une topologie (voisinage, symétrie). Types :
   - `line` ;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
-import { cmd, lightState } from "../api";
-import { useNav } from "../app-context";
+import { can, cmd, lightState } from "../api";
+import { useMe, useNav } from "../app-context";
 import { useT } from "../i18n-context";
 import { useDomainEvents } from "../hooks/useTopic";
 import { useMotionLock } from "../hooks/useMotionLock";
@@ -8,6 +8,7 @@ import { stricter } from "../motionLock";
 import { jumpTo, labelOf, slug, uniqueId } from "../util";
 import { AIM_COLOR, StagePlan, type DrawnZone, type PlanZone } from "../components/StagePlan";
 import { Calibration } from "../components/Calibration";
+import { SharedSights } from "../components/SharedSights";
 import { RulesPanel } from "../components/RulesPanel";
 import { FixtureMenu } from "../components/FixtureMenu";
 import { FixtureModePreview } from "../components/FixtureModePreview";
@@ -79,6 +80,8 @@ interface ShowRow {
 export function VenuePage(): ReactElement {
   const t = useT();
   const nav = useNav();
+  const me = useMe();
+  const [surveyOpened, setSurveyOpened] = useState(false);
   const lockView = useMotionLock();
   const [library, setLibrary] = useState<Def[]>([]);
   const [fixtures, setFixtures] = useState<Fixture[]>([]);
@@ -615,6 +618,14 @@ export function VenuePage(): ReactElement {
           <summary>{t.calibrationTitle}</summary>
           <Calibration zones={zones} placed={new Set(fixtures.filter((f) => f.position).map((f) => f.id))} follow={heldId ?? undefined} onError={setError} onApplied={refresh} />
         </details>
+        {me && can(me, "show:write") && (
+          <details className="calibration-box survey-box" onToggle={(event) => {
+            if (event.currentTarget.open) setSurveyOpened(true);
+          }}>
+            <summary>{t.sharedSights.title}</summary>
+            {surveyOpened && <SharedSights fixtures={fixtures} zones={zones} showName={(id) => showRows.find((show) => show.id === id)?.name ?? id} onApplied={refresh} />}
+          </details>
+        )}
       </section>
       <section id="venue-targets">
         <h2>

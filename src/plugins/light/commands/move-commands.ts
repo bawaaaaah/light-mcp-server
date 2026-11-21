@@ -14,6 +14,7 @@ import { say } from "../../../core/lang.js";
 import { motionEntries } from "../show/motion-report.js";
 import { stricter, type HeadLock, type MotionLockState } from "../show/motion-lock.js";
 import type { LockLevel } from "../engine/motion.js";
+import { registerSharedCalibration, type SharedCalibrationOptions } from "./shared-calibration.js";
 import { HeadsSchema, registerPositionPresetCommands } from "./position-preset-commands.js";
 
 /**
@@ -37,7 +38,7 @@ const ARRIVED = 1.5 / 255;
  * not run), so a command that reads what was really sent sees the commands just before it: a mark recorded right after
  * a pad gesture.
  */
-export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, nextFrame: () => Promise<boolean> = () => Promise.resolve(true)): void {
+export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, nextFrame: () => Promise<boolean> = () => Promise.resolve(true), sharedCalibration?: SharedCalibrationOptions): void {
   const targets = (t: z.infer<typeof Target>): string[] => {
     const heads = new Set(show.movingHeads());
     if (t.group && !show.groups.get(t.group)) throw new Error(say(`groupe inconnu : ${t.group}`, `unknown group: ${t.group}`));
@@ -451,6 +452,15 @@ export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, ne
     "le pad demande au-delà de la butée : la lyre est restée à la butée, c'est cette position qui compte",
     "the pad asks beyond the stop: the head stayed at the stop, that position is the one that counts",
   );
+  const outputPositionOf = async (f: { id: string; name: string }) => {
+    const { sent, beyondStops } = await aimedByHand(f, { fr: "enregistrer", en: "record" });
+    const o = show.venue.fixtures.get(f.id)?.orientation;
+    let pan = o?.invertPan ? 1 - sent.pan : sent.pan;
+    let tilt = o?.invertTilt ? 1 - sent.tilt : sent.tilt;
+    if (o?.swapPanTilt) [pan, tilt] = [tilt, pan];
+    return { pan, tilt, beyondStops };
+  };
+  if (sharedCalibration) registerSharedCalibration(reg, show, sharedCalibration, outputPositionOf, BEYOND_STOPS_NOTE);
   reg.register({
     name: "calibration.record",
     title: "Enregistrer un repère",
@@ -463,13 +473,7 @@ export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, ne
     profiles: ["setup"],
     schema: z.object({ fixture: z.string(), zone: z.string().optional(), point: z.object({ x: z.number(), y: z.number(), z: z.number() }).optional(), height: z.number().default(0) }),
     run: async ({ fixture, zone, point, height }) => {
-      const { sent, beyondStops } = await aimedByHand(head(fixture).f, { fr: "enregistrer", en: "record" });
-      // read again after the frame waited for: the orientation may have changed meanwhile
-      const o = head(fixture).f.orientation;
-      // the output values, as the fixture really receives them (current inversion and swap)
-      let pan = o?.invertPan ? 1 - sent.pan : sent.pan;
-      let tilt = o?.invertTilt ? 1 - sent.tilt : sent.tilt;
-      if (o?.swapPanTilt) [pan, tilt] = [tilt, pan];
+      const { pan, tilt, beyondStops } = await outputPositionOf(head(fixture).f);
       const list = samples.get(fixture) ?? [];
       list.push({ target: pointOf(zone, point, height), pan, tilt });
       samples.set(fixture, list);

@@ -1,0 +1,233 @@
+.survey-box > summary {
+  min-height: 32px;
+  align-content: center;
+}
+.survey {
+  max-width: 64rem;
+  padding: 0.75rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.survey h3,
+.survey h4 {
+  margin: 0 0 0.5rem;
+}
+.survey :is(p, ul),
+.survey-modal p {
+  margin: 0.35rem 0;
+}
+.survey fieldset,
+.survey-modal fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.survey .survey-origin {
+  border-block-start: 1px solid var(--line);
+  padding-block-start: 0.4rem;
+}
+.survey-origin legend {
+  padding-inline-end: 0.5rem;
+}
+.survey-edit {
+  display: grid;
+  justify-items: start;
+  gap: 0.65rem;
+}
+.survey-session,
+.survey-fields,
+.survey-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem 0.75rem;
+}
+.survey-session {
+  align-items: center;
+}
+.survey-choices {
+  align-items: center;
+}
+.survey-fields > *,
+.survey-edit > .field,
+.survey-choice {
+  max-width: 100%;
+}
+.survey-fields :is(input, select),
+.survey-edit :is(input, select),
+.survey-choice select {
+  min-width: 0;
+  max-width: 100%;
+}
+.survey-choice {
+  width: fit-content;
+}
+.survey-check {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.2rem 0.5rem;
+  min-height: 32px;
+  cursor: pointer;
+}
+.survey-coordinates {
+  width: min(100%, 27rem);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.survey-coordinates .field input {
+  width: 100%;
+}
+.survey :is(input, select)[aria-invalid],
+.survey-modal input[aria-invalid] {
+  border-color: var(--danger);
+}
+.survey-section {
+  padding-block-start: 0.75rem;
+  margin-block-start: 0.75rem;
+  border-block-start: 1px solid var(--line);
+}
+.survey-coverage,
+.survey-result {
+  margin-block: 0.5rem;
+}
+.survey-sighting {
+  display: grid;
+  justify-items: start;
+  gap: 0.35rem;
+  margin-top: 0.4rem;
+}
+.survey-feedback {
+  overflow-wrap: anywhere;
+}
+.survey-table-wrap {
+  overflow: auto;
+}
+table.survey-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+}
+.survey-table :is(th, td) {
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+}
+.survey-table td {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.survey :is(.survey-placements, .survey-errors) ul {
+  padding: 0;
+  list-style: none;
+}
+.survey :is(.survey-placements, .survey-errors) li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  padding: 0.25rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.plan-survey-ghost :is(rect, line) {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-dasharray: 4 2;
+  vector-effect: non-scaling-stroke;
+}
+.plan-survey-ghost text {
+  fill: var(--text);
+  paint-order: stroke;
+  stroke: #12141a;
+  stroke-width: 3;
+  stroke-linejoin: round;
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .survey-box > summary,
+  .survey :is(button, select, summary, .survey-check, input:not([type="checkbox"])),
+  .survey-modal :is(button, select, .survey-check, input:not([type="checkbox"])) {
+    min-height: 44px;
+  }
+  .survey :is(.row, .survey-choices),
+  .survey-modal .row {
+    gap: 0.5rem;
+  }
+}
+.survey-plan {
+  margin: 0.5rem 0;
+}
+.survey-plan figcaption {
+  margin-bottom: 0.35rem;
+}
+.survey-table td > span {
+  display: none;
+}
+.survey-modal form > .actions {
+  margin-top: 0.75rem;
+}
+@media (max-width: 600px) {
+  table.survey-table,
+  .survey-table tbody {
+    display: block;
+  }
+  .survey-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .survey-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .survey-table :is(th, td) {
+    padding: 0.25rem 0.4rem;
+    border: 0;
+  }
+  .survey-table :is(th, .survey-position) {
+    grid-column: 1 / -1;
+  }
+  .survey-table td {
+    white-space: normal;
+  }
+  .survey-table td > span {
+    display: block;
+    color: var(--muted);
+    font-size: 0.8rem;
+  }
+}
+
+.modal.survey-modal {
+  width: min(36rem, 100%);
+}
+.survey-pad-controls .actions,
+.survey-result > .actions {
+  margin-block: 0.5rem;
+}
+@media (min-width: 701px) {
+  .survey-sighting {
+    grid-template-columns: minmax(0, 260px) minmax(0, 1fr);
+    column-gap: 1rem;
+  }
+  .survey-sighting > :is(.hint, .survey-pad-options) {
+    grid-column: 1 / -1;
+  }
+}
+
+.survey-plan .bar-outline {
+  stroke: var(--muted);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}

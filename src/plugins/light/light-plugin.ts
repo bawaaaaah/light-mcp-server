@@ -207,7 +207,9 @@ export class LightPlugin implements McpPlugin {
       otherShows: () => showsOnVenueOrThrow(dataRoot, this.config.venue, this.config.show).map(({ id, settings }) => showFolder(dataRoot, id, settings.name || id)),
       place: () => ({ show: this.config.show, venue: this.config.venue }),
     });
-    registerMoveCommands(this.commands, this.runtime, () => this.nextFrame());
+    registerMoveCommands(this.commands, this.runtime, () => this.nextFrame(), {
+      dataRoot, place: () => ({ venue: this.config.venue, show: this.config.show }), sharedWith: otherShowsSharing, proposals: showApi,
+    });
     registerTargetCommands(this.commands, this.runtime);
     registerTracksCommands(this.commands, this.runtime);
 

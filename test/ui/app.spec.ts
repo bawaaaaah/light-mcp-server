@@ -6505,7 +6505,8 @@ test("manual calibration: opened from the fixture's panel, frozen hard, touch an
     }
     await page.locator(".fixture-panel").getByRole("button", { name: "Calibration manuelle" }).click();
     // the assistant opens on its manual tab, on this head
-    await expect(page.locator("details.calibration-box")).toHaveAttribute("open", "");
+    const assistant = page.locator("details.calibration-box").filter({ has: page.locator("summary", { hasText: "Calibrer les lyres" }) });
+    await expect(assistant).toHaveAttribute("open", "");
     const box = page.locator(".calibration");
     await expect(box.getByRole("tab", { name: "Manuelle" })).toHaveAttribute("aria-selected", "true");
     await expect(box.getByLabel("Lyres")).toHaveValue("spot");

@@ -37,6 +37,7 @@ import {
   type PatchGap,
 } from "./patch-check.js";
 import { boundPosition, pointing, type AimSetup } from "./aim.js";
+import type { HeadFrame } from "./beam-direction.js";
 import { beamDirection, isHung } from "./orientation.js";
 import { landing, type Zone } from "./stage.js";
 import { say } from "../../../core/lang.js";
@@ -129,12 +130,17 @@ export interface AttributeFrame {
   lit: Set<string>;
 }
 
+/** Beam angles are known from the patch even when the head has not yet been placed on the plan. */
+export function headFrameOf(r: ResolvedFixture): HeadFrame {
+  const o = r.patch.orientation;
+  return { hung: isHung(r.patch), yaw: o?.yaw ?? 0, panMax: r.panMax, tiltMax: r.tiltMax, panOffset: o?.panOffset ?? 0, tiltOffset: o?.tiltOffset ?? 0 };
+}
+
 /** A placed moving head's geometry for aiming and reading back where it points (aim.ts). */
 export function aimSetupOf(r: ResolvedFixture): AimSetup | undefined {
-  const f = r.patch;
-  if (!f.position) return undefined;
-  const o = f.orientation;
-  return { position: f.position, hung: isHung(f), yaw: o?.yaw ?? 0, panMax: r.panMax, tiltMax: r.tiltMax, panOffset: o?.panOffset ?? 0, tiltOffset: o?.tiltOffset ?? 0, ...(o?.limits ? { limits: o.limits } : {}) };
+  const { position, orientation } = r.patch;
+  if (!position) return undefined;
+  return { ...headFrameOf(r), position, ...(orientation?.limits ? { limits: orientation.limits } : {}) };
 }
 
 /** A mode's lens zoom channel (coarse), and whether a higher value opens the beam. */

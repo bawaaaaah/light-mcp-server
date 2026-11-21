@@ -6,6 +6,7 @@ import { EventBus } from "../../../src/core/event-bus.js";
 import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
 import { installDigest, packInstall } from "../../../src/plugins/light/data/install-archive.js";
 import { systemContext } from "../../../src/plugins/light/commands/registry.js";
+import type { SharedCalibrationSession } from "../../../src/plugins/light/commands/shared-calibration.js";
 import type { Domain } from "../../../src/plugins/light/commands/domains.js";
 
 /** A head with a Reset range (reset-protection.test.ts), for fixture.reset. */
@@ -72,6 +73,9 @@ describe("what a command changes, measured (T45)", () => {
     return JSON.stringify(Object.entries(moods).map(([id, { usedBy: _, ...mood }]) => [id, mood]));
   };
 
+  // Coverage and eligible fixtures in the same read also depend on the patch. The recorded session is the calibration domain.
+  const surveySession = async () => ((await run("calibration.shared.get")) as { session: SharedCalibrationSession | null }).session;
+
   /** What each domain shows, as its screens read it. */
   const observe = async (): Promise<Partial<Record<Domain, string>>> => {
     const state = plugin.state();
@@ -102,7 +106,7 @@ describe("what a command changes, measured (T45)", () => {
       dashboards: await read("dashboard.list"),
       intentions: await intentions(),
       midi: await read("midi.mapping.list"),
-      calibration: await read("calibration.list", { fixture: "spot" }),
+      calibration: (await read("calibration.list", { fixture: "spot" })) + JSON.stringify(await surveySession()),
       // what uses a definition is the patch's
       definitions: await definitions(),
       backups: await read("backup.list"),
@@ -131,6 +135,43 @@ describe("what a command changes, measured (T45)", () => {
   type Step = [name: string, args?: unknown, setup?: () => Promise<unknown>];
   const ids: Record<string, string> = {};
   const definition = async (model: string) => ((await run("library.list")) as { definitions: { id: string; model: string }[] }).definitions.find((d) => d.model === model)!.id;
+  const surveyHeads = ["survey-left", "survey-right"];
+  const heldPair = async () => ({ fixture: surveyHeads[0], point: (await surveySession())!.points[0].id });
+  const surveySteps = (): Step[] => [
+    ["calibration.shared.start", { fixtures: surveyHeads, reference: surveyHeads[0], fixedTilt: surveyHeads }, async () => {
+      for (const [i, fixture] of surveyHeads.entries()) {
+        await run("venue.fixture.put", { fixture: { id: fixture, name: fixture, manufacturer: "Test", model: "Spot 7", mode: "Standard", universe: 1, address: 300 + 10 * i, mount: "hung", position: { x: -2 + 4 * i, y: 0, z: 4 } } });
+      }
+      plugin.engine.start();
+    }],
+    ["calibration.shared.point", { label: "P", xyz: { x: 1, y: 0, z: 2 } }],
+    ["calibration.shared.place", { fixture: surveyHeads[1], anchor: { kind: "fixture", id: surveyHeads[0] }, metres: 4 }],
+    ["calibration.shared.aim", heldPair],
+    // Let the preceding aim reach the output before measuring the recording command in isolation.
+    ["calibration.shared.sight", heldPair, () => new Promise<void>(resolve => {
+      const off = plugin.engine.onFrame(() => { off(); resolve(); });
+      plugin.engine.requestFrame();
+    })],
+    ["calibration.shared.unsight", heldPair],
+    ["calibration.shared.forget", async () => ({ point: (await heldPair()).point })],
+    ["calibration.shared.solve", async () => {
+      // Record non-collinear measured objects through the ordinary gesture and rendered-frame path.
+      for (const xyz of [{ x: -1, y: 0, z: 1 }, { x: 2, y: 0, z: 3 }, { x: 0, y: 1, z: -1 }]) {
+        const { point } = await run("calibration.shared.point", { xyz }) as { point: string };
+        for (const fixture of surveyHeads) {
+          await run("calibration.shared.aim", { fixture, point });
+          await run("calibration.shared.sight", { fixture, point });
+        }
+      }
+      // Make a measurable patch correction: the solution should restore the original surveyed location.
+      const head = plugin.venue.fixtures.get(surveyHeads[1])!;
+      await run("venue.fixture.put", { fixture: { ...head, position: { ...head.position, x: 2.3 } } });
+      const fit = await run("calibration.shared.solve") as { applicable: boolean; preview: string };
+      expect(fit.applicable).to.equal(true);
+      return { apply: true, shared: true, preview: fit.preview };
+    }],
+    ["calibration.shared.clear", {}, async () => plugin.engine.stop()],
+  ];
   const steps = (): Step[] => [
     ["venue.fixture.put", { fixture: { id: "spot", name: "Lyre", manufacturer: "Test", model: "Spot 7", mode: "Standard", universe: 1, address: 100, position: { x: 0, y: 2, z: 5 }, mount: "hung" } }],
     ["venue.fixture.put", { fixture: { id: "roue", name: "Roue", manufacturer: "Test", model: "Wheel Spot", mode: "Standard", universe: 1, address: 130 } }],
@@ -303,6 +344,7 @@ describe("what a command changes, measured (T45)", () => {
       const bytes = await packInstall([{ key, kind: "show", label: "Installed", paths, dependencies: ["venues/default"], digest: installDigest(paths, readManifest) }], [key], readManifest);
       return { archive: Buffer.from(bytes).toString("base64"), selected: [key] };
     }],
+    ...surveySteps(),
   ];
 
   before(async () => {
@@ -339,7 +381,12 @@ describe("what a command changes, measured (T45)", () => {
       try {
         await setup?.();
         const given = typeof args === "function" ? await (args as () => unknown)() : args;
-        const missing = undeclared(name, await measure(name, given));
+        const changed = await measure(name, given);
+        if (name.startsWith("calibration.shared.")) {
+          const expected = name.endsWith(".solve") ? ["patch", "proposals"] : name.endsWith(".aim") ? ["motion"] : ["calibration"];
+          expect(changed, name).to.include.members(expected);
+        }
+        const missing = undeclared(name, changed);
         if (missing.length) wrong.push(`${name} ${JSON.stringify(given).slice(0, 80)}: ${missing.join(", ")}`);
       } catch (err) {
         // a step that cannot run measures nothing: said, never skipped silently

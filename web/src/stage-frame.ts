@@ -43,7 +43,7 @@ export interface StageLayout {
  * before its front. The row is placed from the zones and the fixtures only: a target dragged downstage widens the
  * frame, it never moves the row.
  */
-export function stageLayout(fixtures: readonly FramedFixture[], zones: readonly FramedZone[], points: readonly StageXY[] = []): StageLayout {
+export function stageLayout(fixtures: readonly FramedFixture[], zones: readonly FramedZone[], points: readonly StageXY[] = [], margin?: number): StageLayout {
   const base: [number, number][] = [
     ...zones.flatMap((z) => z.polygon),
     ...fixtures.filter((f) => f.position).map((f) => [f.position!.x, f.position!.y] as [number, number]),
@@ -52,7 +52,7 @@ export function stageLayout(fixtures: readonly FramedFixture[], zones: readonly 
   const rowHalf = Math.max(1.5, unplaced.length * 0.6);
   const rowY = base.length ? Math.min(...base.map((p) => p[1]), 0) - 0.8 : 0; // a row in front of the stage
   const box: [number, number][] = [...base, ...points.map((p) => [p.x, p.y] as [number, number])];
-  const m = box.length ? 0.8 : 0.3;
+  const m = margin ?? (box.length ? 0.8 : 0.3);
   if (!box.length) box.push([-rowHalf, rowY - 0.3], [rowHalf, rowY + 0.3]); // nothing placed yet: just the row
   else if (unplaced.length) box.push([-rowHalf, rowY - 0.3], [rowHalf, rowY]);
   const xs = box.map((p) => p[0]);

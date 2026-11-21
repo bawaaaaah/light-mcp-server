@@ -83,6 +83,13 @@ export interface PlanTarget {
   color?: string;
   engaged: boolean;
 }
+export interface PlanGhost {
+  id: string;
+  name: string;
+  description: string;
+  position: Vec;
+  yaw?: number;
+}
 export interface PlanZone {
   id: string;
   name: string;
@@ -135,6 +142,7 @@ export function StagePlan({
   collapsed = false,
   height,
   targets = [],
+  ghosts = [],
 }: {
   fixtures: PlanFixture[];
   zones: PlanZone[];
@@ -174,6 +182,8 @@ export function StagePlan({
   height?: number;
   /** 3D targets to draw (the venue's plan, T24): at their point seen from above, or at their height from the front. */
   targets?: PlanTarget[];
+  /** Calculated positions in the same units as the plan. Display only. */
+  ghosts?: PlanGhost[];
 }): ReactElement {
   const t = useT();
   const [liveColors, setColors] = useState<Record<string, string[]>>({});
@@ -304,9 +314,20 @@ export function StagePlan({
   // the targets (T24) are framed too (D2): a target outside the zones widens the plan instead of being cut at its edge;
   // from the front, at their height. The fixtures with no position keep their row in front.
   const targetSpots = targets.map((tg) => (front ? { x: tg.point.x, y: tg.point.z } : { x: tg.point.x, y: tg.point.y }));
-  const targetKey = targetSpots.map((p) => `${p.x},${p.y}`).join(";");
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- the targets' places, not the list's identity (read again after every command)
-  const layout = useMemo(() => stageLayout(shown.fixtures, shown.zones, targetSpots), [shown, targetKey]);
+  const ghostSpots = ghosts.map((ghost) => ({ x: ghost.position.x, y: front ? ghost.position.z : ghost.position.y }));
+  const previewSpots = targetSpots.concat(ghostSpots);
+  const targetKey = previewSpots.map((p) => `${p.x},${p.y}`).join(";");
+  const layout = useMemo(() => {
+    // For a relative preview with no metric plan, frame the reconstruction on its own scale.
+    let margin: number | undefined;
+    if (!shown.fixtures.length && !shown.zones.length && ghostSpots.length) {
+      const x = ghostSpots.map((p) => p.x);
+      const y = ghostSpots.map((p) => p.y);
+      margin = Math.max(Math.max(...x) - Math.min(...x), Math.max(...y) - Math.min(...y), 0.01) * 0.15;
+    }
+    return stageLayout(shown.fixtures, shown.zones, previewSpots, margin);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the projected coordinates, not the arrays recreated on every render
+  }, [shown, targetKey]);
 
   const W = 800;
   // upstage at the top, audience at the bottom
@@ -325,6 +346,7 @@ export function StagePlan({
     return () => watch.disconnect();
   }, []);
   const nameSize = Math.min(14, (NAME_PX * W) / drawnWidth);
+  const ghostNameSize = Math.min(48, NAME_PX / Math.min(drawnWidth / W, (height ?? Infinity) / H));
 
   /** Each fixture's body as drawn: its heads, size, turn, and the room it takes around its centre. */
   const bodyOf = (f: PlanFixture) => {
@@ -349,6 +371,7 @@ export function StagePlan({
   // targets (T24): where they are on this view (from the front, at their height), their reticle's size, their label
   const targetRing = Math.max(7, Math.min(16, 0.2 * scale));
   const drawnTargets = targets.map((tg, i) => ({ ...tg, at: targetSpots[i]!, label: `${tg.name} · ${metresText(tg.point.z, t.decimalMark)} m` }));
+  const drawnGhosts = ghosts.map((ghost, index) => ({ ...ghost, at: ghostSpots[index]! }));
   // names under their fixture, else above, never over another; where they stand still (not dragged); the targets' after
   const names = placeLabels(
     [
@@ -357,9 +380,10 @@ export function StagePlan({
         const { halfHeight } = bodyOf(f);
         return { id: f.id, x: sx(p.x), below: sy(p.y) + halfHeight + nameSize * 1.3, above: sy(p.y) - halfHeight - nameSize * 0.5, width: textWidth(f.name, nameSize) };
       }),
+      ...drawnGhosts.map((g) => ({ id: `ghost:${g.id}`, x: sx(g.at.x), below: sy(g.at.y) + targetRing + ghostNameSize * 1.1, above: sy(g.at.y) - targetRing - ghostNameSize * 0.4, width: textWidth(g.name, ghostNameSize) })),
       ...drawnTargets.map((tg) => ({ id: `target:${tg.id}`, x: sx(tg.at.x), below: sy(tg.at.y) + targetRing + nameSize * 1.1, above: sy(tg.at.y) - targetRing - nameSize * 0.4, width: textWidth(tg.label, nameSize) })),
     ],
-    nameSize,
+    ghosts.length ? Math.max(nameSize, ghostNameSize) : nameSize,
   );
   // room for the names past the edges of the stage
   const pad = { left: 0, right: 0, top: 0, bottom: 0 };
@@ -367,12 +391,16 @@ export function StagePlan({
     // a fixture's name, or a target's label (its point widened the frame, its label gets room as a name does)
     const f = fixtures.find((fx) => fx.id === id);
     const tg = f ? undefined : drawnTargets.find((d) => `target:${d.id}` === id);
-    if (!f && !tg) continue;
-    const [x, half] = f ? [sx(layout.pos.get(id)!.x), textWidth(f.name, nameSize) / 2 + 2] : [sx(tg!.at.x), textWidth(tg!.label, nameSize) / 2 + 2];
+    const ghost = f || tg ? undefined : drawnGhosts.find((g) => `ghost:${g.id}` === id);
+    const at = f ? layout.pos.get(f.id) : tg?.at ?? ghost?.at;
+    if (!at) continue;
+    const x = sx(at.x);
+    const size = ghost ? ghostNameSize : nameSize;
+    const half = textWidth(f?.name ?? tg?.label ?? ghost?.name ?? "", size) / 2 + 2;
     pad.left = Math.max(pad.left, half - x);
     pad.right = Math.max(pad.right, x + half - W);
-    pad.top = Math.max(pad.top, nameSize - y);
-    pad.bottom = Math.max(pad.bottom, y + nameSize * 0.4 - H);
+    pad.top = Math.max(pad.top, size - y);
+    pad.bottom = Math.max(pad.bottom, y + size * 0.4 - H);
   }
   const [VW, VH] = [W + pad.left + pad.right, H + pad.top + pad.bottom];
   /** Screen pixels per metre. */
@@ -1234,6 +1262,20 @@ export function StagePlan({
               </g>
             );
           })}
+        {!in3d && drawnGhosts.map((ghost) => {
+          const [x, y] = [sx(ghost.at.x), sy(ghost.at.y)];
+          const labelY = names.get(`ghost:${ghost.id}`);
+          const radius = targetRing * 0.7;
+          return (
+            <g key={ghost.id} className="plan-survey-ghost" data-survey-ghost={ghost.id} role="img" aria-label={ghost.description} pointerEvents="none">
+              <g transform={`translate(${x} ${y}) rotate(${front ? 0 : ghost.yaw === undefined ? 45 : -ghost.yaw})`}>
+                <rect x={-radius} y={-radius} width={radius * 2} height={radius * 2} rx={2} />
+                {!front && ghost.yaw !== undefined && <line x1={0} y1={radius} x2={0} y2={radius * 1.9} />}
+              </g>
+              {labelY !== undefined && <text x={x} y={labelY} textAnchor="middle" style={{ fontSize: `${ghostNameSize}px` }}>{ghost.name}</text>}
+            </g>
+          );
+        })}
         {pending && !front && (() => {
           // the shape drawn, waiting for its name: still on the plan, dashed, its centre marked
           const c = cachedZoneCentre(pending.polygon);

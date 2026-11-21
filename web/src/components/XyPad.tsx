@@ -42,6 +42,8 @@ type XyPadProps = {
   span?: PadSpan;
   /** Called on each move sent from this pad (a drag, a tap, an arrow key): the Show page's « Modifier à la main » keeps the heads adjusted (T32, Q-A). */
   onMoved?: () => void;
+  /** Keep capture and aim actions from overtaking a pending pad write. */
+  onWritePending?: (pending: boolean) => void;
   /**
    * The aiming zones offered as chips under a group's pad (T27, lot 4): a press sends the pad's heads to the zone's
    * aiming point (`position.aim {zone}`, layer Manuel). Absent: no chips.
@@ -104,7 +106,7 @@ const sameChips = (a: LayerChip[], b: LayerChip[]): boolean => a.length === b.le
  * XY pad for moving heads: X = pan, Y = tilt (top = 1). One write is in flight and only the latest pending batch is
  * kept (useThrottledSend, at most 25 a second), so a slow link never builds a queue behind the finger. The shared store supplies sent positions and owners.
  */
-export function XyPad({ group, fixture, label, onError, disabled: disabledByCaller = false, resync, restControls = false, compact = false, span, onMoved, zones, showZones = false, inert = false }: XyPadProps): ReactElement {
+export function XyPad({ group, fixture, label, onError, disabled: disabledByCaller = false, resync, restControls = false, compact = false, span, onMoved, onWritePending, zones, showZones = false, inert = false }: XyPadProps): ReactElement {
   const t = useT();
   // the aiming zones as this head sees them (T27, lot 5): its own pad only, never a group's (each head its own frame)
   const zonesOn = showZones && Boolean(fixture) && !span;
@@ -209,6 +211,8 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
   onMovedRef.current = onMoved;
   /** Heads a gesture left in place (frozen hard on a partly frozen group): said in the status line, not as an error. */
   const refusedRef = useRef<(ids: string[]) => void>(() => undefined);
+  // A direct operation can be waiting for the throttled send before issuing its own command.
+  const directPending = useRef(0);
 
   /** Latest wins: never enqueued behind an in-flight request; at most one batch every 40 ms (useThrottledSend). */
   const sender = useThrottledSend<WriteBatch>(
@@ -229,12 +233,18 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
       );
     },
     // one last read follows even a slow final write, then the local-activity window expires
-    { onSettled: markGesture },
+    { onSettled: () => {
+      markGesture();
+      reportWritePending();
+    } },
   );
+
+  const reportWritePending = (): void => onWritePending?.(directPending.current > 0 || !sender.idle());
 
   const sendBatch = (writes: PositionWrite[], requested: Position | null): void => {
     setPos(requested);
     setKeyboardHint("");
+    onWritePending?.(true);
     sender.send({ writes: writes.map((write) => ({ target: cloneTarget(write.target), point: { ...write.point } })) });
     markGesture();
     onMovedRef.current?.();
@@ -358,6 +368,8 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
   const runMotion = async (name: "position.releaseTop" | "position.home" | "position.rest.set" | "position.rest.clear", args: Record<string, unknown> = {}): Promise<void> => {
     if (inert) return; // arranging: a key on a button acts no more than a press
     const actionTarget = cloneTarget(targetRef.current);
+    directPending.current++;
+    reportWritePending();
     try {
       if (name !== "position.rest.set" && name !== "position.rest.clear") {
         // Discard the trailing gesture and await only the request already on the wire, never a backlog.
@@ -371,6 +383,9 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
       refresh();
     } catch (error) {
       onErrorRef.current((error as Error).message);
+    } finally {
+      directPending.current--;
+      reportWritePending();
     }
   };
 
