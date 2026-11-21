@@ -10646,7 +10646,7 @@ async function withTargetPad(page: Page, body: (pad: Locator) => Promise<void>):
 
 /** Keep the native press and release, but sample the drag in the page: round trips to a
  * loaded Playwright driver can otherwise space every pointer event more than 40 ms apart. */
-async function dragAcrossPad(page: Page, pad: Locator, from: number, to: number, steps: number): Promise<void> {
+async function dragAcrossPad(page: Page, pad: Locator, from: number, to: number, steps: number, finalX = to): Promise<void> {
   const box = (await pad.boundingBox())!;
   const end = box.x + box.width * to;
   const y = box.y + box.height / 2;
@@ -10667,7 +10667,7 @@ async function dragAcrossPad(page: Page, pad: Locator, from: number, to: number,
       }));
     }
   }, { end, steps });
-  await page.mouse.move(end, y);
+  await page.mouse.move(box.x + box.width * finalX, y);
   await page.mouse.up();
 }
 
@@ -10701,7 +10701,7 @@ test("target pad: a drag moves the reticle at 25 writes a second at most, the ke
     const writes = padWrites(page, "target.set");
     const reticle = pad.getByTestId("target-reticle");
     const before = (await reticle.boundingBox())!;
-    await dragAcrossPad(page, plan, 0.5, 0.01, 12); // beyond the target's left bound
+    await dragAcrossPad(page, plan, 0.5, 0.3, 12, 0.01); // only the final sample reaches the target's left bound
     const x = T24_BOUNDS.min.x;
     await expect.poll(() => writes.at(-1)?.body).toMatchObject({ id: "t24", x });
     await expect.poll(async () => (await listedTarget(page, "t24"))!.point.x).toBe(x);
