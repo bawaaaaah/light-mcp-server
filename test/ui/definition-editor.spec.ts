@@ -428,7 +428,7 @@ test("saves venue corrections independently of the draft and requires a fresh fi
   await choice.getByRole("button", { name: "Faire une copie" }).click();
   const notes = editor.getByRole("textbox", { name: "Notes" });
   await notes.fill("Brouillon local");
-  await editor.getByRole("tab", { name: "Physique" }).focus();
+  await editor.getByRole("tab", { name: "Simulation DMX" }).focus();
   await page.keyboard.press("ArrowRight");
   await expect(tab).toBeFocused();
   await expect(editor.getByRole("tabpanel")).toContainText("fichier source de cette copie");
@@ -528,4 +528,59 @@ test("keeps the selected scope’s wheel colour during a delayed reload and desc
     if (baseline) await command(request, "venue.wheel.put", { id: fixedId, scope: "model", wheel: baseline });
     else await command(request, "venue.wheel.clear", { id: fixedId, scope: "model" });
   }
+});
+
+test("offers to reopen a changed simulation source and preserves the local draft until accepted", async ({ page, request }) => {
+  const model = "Source de simulation";
+  const { id } = await command<{ id: string }>(request, "library.duplicate", { id: "shared/bar4.qxf", manufacturer, model });
+  await openLibrary(page);
+  await page.getByRole("button", { name: `Actions sur ${manufacturer} ${model}`, exact: true }).click();
+  await page.getByRole("button", { name: "Modifier la définition…" }).click();
+  const editor = editorOf(page);
+  const notes = editor.getByRole("textbox", { name: "Notes", exact: true });
+  await notes.fill("Brouillon à conserver");
+  const simulation = editor.getByRole("tab", { name: "Simulation DMX" });
+  await simulation.click();
+
+  const source = { kind: "library", id, action: "edit" };
+  const { draft, version } = await command<{ draft: QxfDraft; version: string }>(request, "library.edit.open", { source });
+  const elsewhere = { source, version, draft: { ...draft, notes: "Enregistré ailleurs" } };
+  const { token } = await command<{ token: string }>(request, "library.edit", { ...elsewhere, dryRun: true });
+  await command(request, "library.edit", { ...elsewhere, token });
+
+  // Delay the real refusal while the operator changes the value. Only the next, still-current refusal may mark the editor stale.
+  const url = "**/commands/library.edit.audition.preview";
+  let ready!: () => void;
+  let release!: () => void;
+  const received = new Promise<void>((resolve) => { ready = resolve; });
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(url, async (route) => {
+    const response = await route.fetch();
+    ready();
+    await wait;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  const run = editor.getByRole("button", { name: "Simuler", exact: true });
+  await run.click();
+  await received;
+  await editor.getByLabel("Valeur à simuler").fill("10");
+  const late = page.waitForResponse(url);
+  release();
+  await (await late).finished();
+  const reopen = editor.getByRole("button", { name: "Rouvrir la définition" });
+  await expect(reopen).toHaveCount(0);
+  await run.click();
+  await expect(editor.getByRole("alert")).toContainText("La définition d’origine a changé");
+  await expect(run).toBeDisabled();
+
+  await editor.getByRole("tab", { name: "Identité" }).click();
+  page.once("dialog", (dialog) => void dialog.dismiss());
+  await reopen.click();
+  await expect(notes).toHaveValue("Brouillon à conserver");
+  page.once("dialog", (dialog) => void dialog.accept());
+  await reopen.click();
+  await expect(notes).toHaveValue("Enregistré ailleurs");
+  await simulation.click();
+  await run.click();
+  await expect(editor.getByRole("region", { name: "Résultat de la simulation" })).toBeVisible();
 });

@@ -47,7 +47,7 @@ type Change = ({ kind: "save"; args: { source: QxfEditSource; version: string; d
 
 type Review = { change: Change; plan: DefinitionPlan };
 const commandOf = (change: Change) => change.kind === "save" ? "library.edit" : "library.edit.restore";
-const sections = ["identity", "channels", "modes", "physical", "corrections", "audition", "history"] as const;
+const sections = ["identity", "channels", "modes", "physical", "audition", "corrections", "history"] as const;
 type Section = (typeof sections)[number];
 
 export function DefinitionEditor({ initialSource, onClose, onSaved }: {
@@ -109,7 +109,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
     return () => { disposed = true; };
   }, [source, attempt]);
 
-  const correctionSourceChanged = useCallback(() => {
+  const sourceChanged = useCallback(() => {
     setStale("source");
     setError(t.staleSource);
   }, [t.staleSource]);
@@ -139,10 +139,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
     } else if (opened?.version === current.version) {
       setStale(review ? "plan" : undefined);
       setError(review ? t.stalePlan : "");
-    } else {
-      setStale("source");
-      setError(t.staleSource);
-    }
+    } else sourceChanged();
   };
   const run = async (task: () => Promise<void>, reportError?: (message: string) => void) => {
     if (working.current) return;
@@ -177,8 +174,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
     const requestPlan = async (reviewOptions: MigrationOptions) => {
       const next = await cmd<DefinitionPlan>(commandOf(change), { ...change.args, ...reviewOptions, dryRun: true });
       if (review && next.sourceVersion !== review.plan.sourceVersion) {
-        setStale("source");
-        setError(t.staleSource);
+        sourceChanged();
         window.requestAnimationFrame(() => errorBox.current?.focus());
         return undefined;
       }
@@ -313,9 +309,10 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
               </>
             )}
             {tab === "corrections" && (source.kind === "library" && opened
-              ? !sourceUnverified && <DefinitionVenueCorrections key={opened.version} source={source} version={opened.version} dirty={dirty} onStaleSource={correctionSourceChanged} />
+              ? !sourceUnverified && <DefinitionVenueCorrections key={opened.version} source={source} version={opened.version} dirty={dirty} onStaleSource={sourceChanged} />
               : <><h3>{t.corrections}</h3><p>{t.correctionDraft}</p></>)}
-            {tab === "audition" && opened && <DefinitionAudition source={source} version={opened.version} draft={draft} initialMode={activeMode} />}
+            {tab === "audition" && opened && <DefinitionAudition source={source} version={opened.version} draft={draft} initialMode={activeMode}
+              sourceUnverified={sourceUnverified} onSourceChanged={sourceChanged} />}
             {tab === "history" && (
               <>
                 <h3>{t.versionHistory}</h3>

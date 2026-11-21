@@ -2,13 +2,14 @@ import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactElemen
 import type { AuditionPreview } from "../../../src/plugins/light/commands/library-edit-audition";
 import type { QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands";
 import type { QxfDraft } from "../../../src/plugins/light/venue/qxf-draft";
-import { can, cmd } from "../api";
+import { ApiError, can, cmd } from "../api";
 import { useMe } from "../app-context";
 import { useT } from "../i18n-context";
 import "./DefinitionAudition.css";
 
-export function DefinitionAudition({ source, version, draft, initialMode }: {
+export function DefinitionAudition({ source, version, draft, initialMode, sourceUnverified, onSourceChanged }: {
   source: QxfEditSource; version: string; draft: QxfDraft; initialMode: string;
+  sourceUnverified: boolean; onSourceChanged: () => void;
 }): ReactElement {
   const t = useT().audition;
   const help = useId();
@@ -49,10 +50,10 @@ export function DefinitionAudition({ source, version, draft, initialMode }: {
   useLayoutEffect(() => {
     clearChannel();
     return invalidate;
-  }, [clearChannel, invalidate, draft, source, version, mayRead]);
+  }, [clearChannel, invalidate, draft, source, version, mayRead, sourceUnverified]);
 
   const simulate = async () => {
-    if (!mode || !slot || !channel || !valid || pending) return;
+    if (!mode || !slot || !channel || !valid || pending || sourceUnverified) return;
     const request = ++generation.current;
     setPending(true);
     setPreview(undefined);
@@ -66,7 +67,9 @@ export function DefinitionAudition({ source, version, draft, initialMode }: {
       setPreview(result);
       setFixtures(result.fixtures);
     } catch (cause) {
-      if (request === generation.current) setError((cause as Error).message);
+      if (request !== generation.current) return;
+      if (cause instanceof ApiError && cause.detail?.stale === true) onSourceChanged();
+      else setError((cause as Error).message);
     } finally {
       if (request === generation.current) setPending(false);
     }
@@ -107,7 +110,7 @@ export function DefinitionAudition({ source, version, draft, initialMode }: {
       </label>}
       {!mayRead && <p className="hint">{t.readRight}</p>}
       {mayRead && source.kind === "library" && !fixtures && channel && <p className="hint">{t.findFixtures}</p>}
-      <button type="submit" disabled={!channel || !valid} aria-disabled={pending || undefined}>{t.run}</button>
+      <button type="submit" disabled={!channel || !valid || sourceUnverified} aria-disabled={pending || undefined}>{t.run}</button>
     </form>
     <div role="status" className={pending ? undefined : "sr-only"}>{pending ? t.pending : preview ? t.result : ""}</div>
     {error && <p className="error" role="alert">{error}</p>}
