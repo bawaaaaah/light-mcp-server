@@ -20,7 +20,7 @@ Le travail continue avec un autre modèle. Branche de travail : `fix/t2-look-res
 **Trois choix techniques à faire valider par l'utilisateur** (écrits dans la spec MIDI, pas encore dans `decisions.md`) : regroupement des messages Web MIDI sur 15 ms ; limite de 400 lots/s (800 d'avance) par connexion pour `midi.in` ; arrêt du relais Web MIDI sur un 403 (droit manquant).
 
 **Défauts relevés, à corriger plus tard** :
-- `test/e2e/server.test.ts` prend des ports fixes (Art-Net 16454, RTP 15304-15306, 7272) : il échoue quand une autre suite tourne en même temps. Passer à des ports libres choisis au lancement.
+- **Corrigé (2026-11-21)** : `test/e2e/server.test.ts` utilise des ports choisis au lancement pour Art-Net et RTP-MIDI. OS2L utilisait déjà un port éphémère. Deux suites E2E lancées en parallèle passent chacune leurs 25 tests sur macOS.
 - Les tests UI « tour tablet · admin » et « · regisseur » échouent lancés seuls (840 px au lieu de 820), passent dans la suite complète.
 - `p.error` du menu des widgets hérite de `cursor: pointer` sans être cliquable.
 
@@ -232,6 +232,12 @@ Revue de la structure après T43 à T51 (commit 7f341c1) : jscpd 0,05 % de ligne
 - À la sélection d'un type, n'afficher que les **modes et canaux de ce type** (pas tous les canaux de toutes les définitions).
 - **Précisé (2026-11-11)** : il s'agit de placer un **fader** sur un canal à fonctions (gobos, macros, presets) : chercher la fonction par son nom dans une liste, et que le fader reste dans cette fonction pour régler la valeur à l'intérieur (souvent une vitesse).
 - **Fait (2026-11-11)** : section « Fonction » dans l'éditeur de fader de canaux (recherche + liste en boutons, « Toute la course » pour revenir, modèle en préfixe, avertissement pour les canaux que l'intervalle ne recouvre pas) ; choisir une fonction règle l'intervalle (`range`) sur sa plage, bornes encore modifiables. Reprise après une revue Fable et un essai d'interface Opus le même jour. Spec [groups-masters](specs/groups-masters.md), « Fader de canaux » ; tests `test/fader-functions.test.ts` et parcours UI.
+
+### T56 — Prévisualiser les modes DMX à l’ajout d’un appareil
+- **Besoin** (2026-11-21) : dans **Lieu → Ajouter un appareil**, après avoir choisi le fabricant et le modèle, pouvoir comparer ses modes DMX multicanaux avant d’ajouter l’appareil à la scène.
+- **À prévoir** : afficher le nombre de canaux et l’empreinte dans le patch pour chaque mode. Pour le mode sélectionné, afficher la liste ordonnée des canaux et leurs fonctions (pan/tilt, couleurs, zones, gobos, macros et plages DMX, selon la définition). Permettre de passer d’un mode à l’autre dans l’aperçu avant d’enregistrer.
+- **Réutiliser** les définitions de projecteurs et la présentation des canaux du changement de mode (T6).
+- **Fait (2026-11-21)** : comparaison des modes à l’univers et à l’adresse saisis, avec avertissement de dépassement, empreinte du mode résolu par le patch même sous alias, et liste des canaux avec leurs têtes et plages documentées. Vérifié au clavier et sur mobile en Playwright. Voir [Lieu et projecteurs](specs/venue-fixtures-stage.md).
 
 ### T13 — Gestion des canevas
 - Éditer un canevas existant, y ajouter ou en retirer des éléments, plus facilement (sélection multiple, glisser, suppression directe, annuler/rétablir).
