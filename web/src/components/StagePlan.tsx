@@ -32,7 +32,7 @@ import { useDomainEvents } from "../hooks/useTopic";
 import { useContextMenu } from "./menu";
 import { aimSpot, cachedZoneCentre, ellipseFromDrag, ellipsePolygon, movedZone, rectFromDrag, reshapedZone, validZone, zoneAt, type Pt, type ZoneHandle, type ZoneOutline } from "../zone-shape";
 import { arrange, dragOffset, inFrame, placeLabels, textWidth, type Arrange, type P } from "../plan-tools";
-import { fittedBox, pointerToDrawing, stageFrame, stageLayout } from "../stage-frame";
+import { beamRadius, fittedBox, pointerToDrawing, stageFrame, stageLayout } from "../stage-frame";
 import { metresText } from "../target-status";
 import { aimMisses, type AimReply } from "../aim-feedback";
 import { textOn } from "../color";
@@ -69,8 +69,6 @@ const FACINGS: Facing[] = ["audience", "upstage", "houseLeft", "houseRight", "ce
 type Vec = { x: number; y: number; z: number };
 /** Zoom steps of the plan; above 1 it scrolls inside its frame. */
 const ZOOMS = [1, 1.5, 2, 3, 4];
-/** The opening drawn when the definition gives none: a typical wash. */
-const DEFAULT_BEAM_ANGLE = 24;
 /** The magnetic grid's steps (metres); 0: free, to the centimetre. */
 const GRID_STEPS = [0, 0.1, 0.25, 0.5, 1];
 /** Fixture names on screen (px), whatever the plan's size or zoom. */
@@ -581,8 +579,7 @@ export function StagePlan({
     const asset = canProject && projectGobos && !collapsed && !in3d && d.goboOnFloor ? d.gobo : undefined;
     if (len < 6 && !asset) return halo; // straight at the viewer: the halo says it
     // the opening from the definition's lens, kept readable: a 2° pin spot still shows as a line
-    const halfAngle = (Math.min(Math.max(d.angle ?? DEFAULT_BEAM_ANGLE, 4), 120) * Math.PI) / 360;
-    const half = Math.hypot(end.x - f.position.x, end.y - f.position.y, end.z - f.position.z) * Math.tan(halfAngle) * scale;
+    const half = beamRadius(Math.hypot(end.x - f.position.x, end.y - f.position.y, end.z - f.position.z), d.angle) * scale;
     const [nx, ny] = len >= 6 ? [-(ey - oy) / len, (ex - ox) / len] : [0, 0];
     const spot = len >= 6 && !front && d.z < -0.05 && <circle cx={ex} cy={ey} r={half} opacity={0.3} />;
     return (
@@ -778,7 +775,7 @@ export function StagePlan({
 
   const viewSwitch = (
     <span className="row view-switch">
-      {canProject && !in3d && !collapsed && (
+      {canProject && !collapsed && (
         <button className={projectGobos && beamsShown ? "ghost on" : "ghost"} aria-pressed={projectGobos && beamsShown} disabled={!beamsShown}
           title={t.stageGobosHelp} onClick={() => setProjectGobos(!projectGobos)}>{t.stageGobos}</button>
       )}
@@ -957,7 +954,7 @@ export function StagePlan({
       )}
       {show3d && !collapsed && (
         <Suspense fallback={<p className="hint">…</p>}>
-          <Stage3D fixtures={fixtures} zones={zones} colors={colors} beams={beams} noWebgl={t.noWebgl} label={t.view3dLabel} height={height} />
+          <Stage3D projectGobos={Boolean(canProject && projectGobos && beamsShown)} fixtures={fixtures} zones={zones} colors={colors} beams={beams} noWebgl={t.noWebgl} label={t.view3dLabel} height={height} />
         </Suspense>
       )}
       <div className="plan-scroll" ref={scroller} hidden={show3d || collapsed}>

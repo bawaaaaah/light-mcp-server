@@ -7,6 +7,17 @@
  * the bottom: upstage is up.
  */
 
+/** Lens radius in metres at the beam endpoint, shared by the plan and the 3D cone and floor image. */
+export function beamRadius(distance: number, angle = 24): number {
+  return distance * Math.tan(Math.min(Math.max(angle, 4), 120) * Math.PI / 360);
+}
+
+/** Representative output colour of a lit fixture for the 3D cone and its floor pattern. */
+export function litBeamColor(colors?: readonly string[]): string | undefined {
+  const lit = colors?.filter(color => color !== "#000000");
+  return lit?.[Math.floor(lit.length / 2)];
+}
+
 /** A point on the stage seen from above, metres. */
 export interface StageXY {
   x: number;

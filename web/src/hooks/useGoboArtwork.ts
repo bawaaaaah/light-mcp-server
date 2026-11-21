@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useCallback, useEffect, useState, type RefObject } from "react";
 import type { GoboImageKey } from "../../../src/plugins/light/venue/gobo-image";
 import { useMe } from "../app-context";
 import { can, cmd, type Role } from "../api";
@@ -82,7 +82,7 @@ export function useGoboArtwork(asset: GoboImageKey | undefined, options: { visib
   }, [id, format, key, owner, allowed, visibleSlot, retryFailures]);
 
   const current = allowed && artwork?.key === key && artwork.owner === owner ? artwork : undefined;
-  const decodeError = () => {
+  const decodeError = useCallback(() => {
     const cache = owner && sessions.get(owner);
     if (cache && id && format) {
       const assetKey = id + "." + format;
@@ -90,6 +90,6 @@ export function useGoboArtwork(asset: GoboImageKey | undefined, options: { visib
       rememberFailure(cache.failed, assetKey);
     }
     setArtwork({ key, owner, status: "error" });
-  };
+  }, [owner, id, format, key]);
   return { current, loading: Boolean(allowed && key && !current), decodeError };
 }

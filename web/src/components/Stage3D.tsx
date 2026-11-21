@@ -10,6 +10,9 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { beamRadius, litBeamColor } from "../stage-frame";
+import { StageGobos3D } from "./StageGobos3D";
+import type { LiveBeam } from "../../../src/plugins/light/venue/venue";
 import type { PlanFixture, PlanZone } from "./StagePlan";
 
 type Vec = { x: number; y: number; z: number };
@@ -17,7 +20,8 @@ export interface Stage3DProps {
   fixtures: PlanFixture[];
   zones: PlanZone[];
   colors: Record<string, string[]>;
-  beams: Record<string, Vec & { angle?: number; to: Vec }>;
+  beams: Record<string, LiveBeam>;
+  projectGobos: boolean;
   noWebgl: string;
   label: string;
   /** A height chosen for it (px), instead of one from its width. */
@@ -26,15 +30,16 @@ export interface Stage3DProps {
 
 const ZONE_COLOR: Record<string, string> = { stage: "#2a2f3b", riser: "#343b4a", floor: "#22262f", audience: "#1b2a22", wall: "#3a2f2a", pillar: "#3a2f2a", backdrop: "#30283a" };
 const toThree = (v: Vec) => new THREE.Vector3(v.x, v.z, -v.y);
-const lit = (cs?: string[]) => (cs ?? []).filter((c) => c !== "#000000");
 
-export default function Stage3D({ fixtures, zones, colors, beams, noWebgl, label, height: chosen }: Stage3DProps): ReactElement {
+export default function Stage3D({ fixtures, zones, colors, beams, projectGobos, noWebgl, label, height: chosen }: Stage3DProps): ReactElement {
   const host = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
   // the height chosen, read by the resize: a new one applies at once, without a new renderer
   const chosenHeight = useRef(chosen);
   const resizeNow = useRef<() => void>(() => undefined);
   const heightFor = (w: number) => chosenHeight.current ?? Math.round(Math.min(520, Math.max(300, w * 0.55)));
   const world = useRef<{ scene: THREE.Scene; dynamic: THREE.Group; zones: THREE.Group; camera: THREE.PerspectiveCamera; controls: OrbitControls; framed: boolean } | null>(null);
+  const [floor, setFloor] = useState<THREE.Group>();
   const [failed, setFailed] = useState(false);
 
   // the renderer, camera and controls, once
@@ -53,7 +58,7 @@ export default function Stage3D({ fixtures, zones, colors, beams, noWebgl, label
     renderer.setPixelRatio(window.devicePixelRatio);
     renderer.setSize(width, height);
     renderer.domElement.setAttribute("role", "img");
-    renderer.domElement.setAttribute("aria-label", label);
+    canvas.current = renderer.domElement;
     el.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
     scene.background = new THREE.Color("#0e1015");
@@ -66,7 +71,9 @@ export default function Stage3D({ fixtures, zones, colors, beams, noWebgl, label
     scene.add(grid);
     const zonesGroup = new THREE.Group();
     const dynamic = new THREE.Group();
-    scene.add(zonesGroup, dynamic);
+    const projections = new THREE.Group();
+    scene.add(zonesGroup, dynamic, projections);
+    setFloor(projections);
     const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 200);
     camera.position.set(0, 5, 12);
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -95,11 +102,17 @@ export default function Stage3D({ fixtures, zones, colors, beams, noWebgl, label
       cancelAnimationFrame(frame);
       window.removeEventListener("resize", resize);
       controls.dispose();
+      clear(dynamic);
+      clear(zonesGroup);
+      grid.geometry.dispose();
+      grid.material.dispose();
       renderer.dispose();
       el.removeChild(renderer.domElement);
+      canvas.current = null;
       world.current = null;
     };
-  }, [label]);
+  }, []);
+  useEffect(() => { canvas.current?.setAttribute("aria-label", label); }, [label]);
   useEffect(() => {
     chosenHeight.current = chosen;
     resizeNow.current();
@@ -112,8 +125,10 @@ export default function Stage3D({ fixtures, zones, colors, beams, noWebgl, label
     clear(w.zones);
     for (const z of zones) {
       const shape = new THREE.Shape(z.polygon.map(([x, y]) => new THREE.Vector2(x, y)));
-      const geometry = new THREE.ExtrudeGeometry(shape, { depth: Math.max(0.03, z.floorHeight), bevelEnabled: false });
+      const depth = Math.max(0.03, z.floorHeight);
+      const geometry = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
       geometry.rotateX(-Math.PI / 2); // extruded upward: (X, Y, depth) → (X, depth, −Y)
+      geometry.translate(0, z.floorHeight - depth, 0); // the upper face is the floor height, including ground level
       const slab = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: ZONE_COLOR[z.type] ?? "#262a33", roughness: 0.9 }));
       w.zones.add(slab);
       if (z.protected || z.noAim) w.zones.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry), new THREE.LineBasicMaterial({ color: "#e5484d" })));
@@ -167,16 +182,15 @@ export default function Stage3D({ fixtures, zones, colors, beams, noWebgl, label
       });
       w.dynamic.add(body);
       const beam = beams[f.id];
-      const shine = lit(heads);
-      if (!beam || !f.position || !shine.length) return;
+      const color = litBeamColor(heads);
+      if (!beam || !f.position || !color) return;
       const from = toThree(f.position);
       const to = toThree(beam.to);
       const length = from.distanceTo(to);
       if (length < 0.05) return;
-      const half = (Math.min(Math.max(beam.angle ?? 24, 4), 120) * Math.PI) / 360;
       const cone = new THREE.Mesh(
-        new THREE.ConeGeometry(Math.tan(half) * length, length, 24, 1, true),
-        new THREE.MeshBasicMaterial({ color: shine[Math.floor(shine.length / 2)], transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }),
+        new THREE.ConeGeometry(beamRadius(length, beam.angle), length, 24, 1, true),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }),
       );
       // the cone's tip (+y) at the fixture, its base where the light lands
       cone.position.copy(from.clone().add(to).multiplyScalar(0.5));
@@ -186,7 +200,10 @@ export default function Stage3D({ fixtures, zones, colors, beams, noWebgl, label
   }, [fixtures, colors, beams]);
 
   if (failed) return <p className="hint">{noWebgl}</p>;
-  return <div className="stage-3d" ref={host} />;
+  return <>
+    <div className="stage-3d" ref={host} />
+    {projectGobos && floor && <StageGobos3D group={floor} fixtures={fixtures} colors={colors} beams={beams} />}
+  </>;
 }
 
 /** Empties a group, freeing what its meshes hold on the GPU. */
