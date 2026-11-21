@@ -5,6 +5,7 @@
  */
 import { XMLParser, type EntityDecoderOptions } from "fast-xml-parser";
 import { capabilityHz, effectiveCapabilityResource, isHexColor, isPicturePreset, readImageInstruction, IMAGE_INSTRUCTION, type CapabilityResource } from "./qxf-resource.js";
+import { goboSlots, type GoboSlots } from "./gobo-projection.js";
 import { managedGoboKey, type RangeArtwork } from "./gobo-reference.js";
 import { scan, childrenNamed } from "./qxf-xml.js";
 import { decodeXmlReferences } from "./definition-files.js";
@@ -329,7 +330,8 @@ export function artworkBindingsChanged(before: ReadonlyMap<string, string>, afte
 function parsedDefinition(xml: string, entitiesRead?: (value: Record<string, string>) => void) {
   const root = qxfRoot(xml, entitiesRead ? makeParser(entitiesRead) : parser);
   const channels = new Map<string, FixtureChannel>();
-  const ordered = ((root.Channel as Record<string, unknown>[]) ?? []).map(channelFrom);
+  const nodes = (root.Channel as Record<string, unknown>[]) ?? [];
+  const ordered = nodes.map(channelFrom);
   for (const channel of ordered) channels.set(channel.name, channel);
   tagMachineOutputs(channels, `${text(root.Type)} ${text(root.Model)}`);
   const modes: FixtureMode[] = ((root.Mode as Record<string, unknown>[]) ?? []).map((m) => {
@@ -339,17 +341,24 @@ function parsedDefinition(xml: string, entitiesRead?: (value: Record<string, str
     return { name: String(m["@_Name"]), channels: chans.map((c) => c.name), heads, ...physicalOf(m.Physical) };
   });
   const def = { manufacturer: text(root.Manufacturer), model: text(root.Model), type: text(root.Type), channels, modes, ...physicalOf(root.Physical) };
-  return { def, ordered };
+  return { def, ordered, nodes };
 }
 
 export function parseQxf(xml: string, entitiesRead?: (value: Record<string, string>) => void): FixtureDefinition {
   return parsedDefinition(xml, entitiesRead).def;
 }
 
+interface LibraryDefinition {
+  def: FixtureDefinition;
+  artwork: ReadonlyMap<FixtureCapability, RangeArtwork>;
+  gobos: ReadonlyMap<FixtureChannel, GoboSlots>;
+}
+
 /** Build the separate presentation index only when loading the library, from the same source bytes.
  * Nothing is attached to the engine model, whose signatures also govern structural patch changes. */
-export function parseLibraryQxf(xml: string): { def: FixtureDefinition; artwork: ReadonlyMap<FixtureCapability, RangeArtwork> } {
-  const { def, ordered } = parsedDefinition(xml);
+export function parseLibraryQxf(xml: string): LibraryDefinition {
+  const { def, ordered, nodes } = parsedDefinition(xml);
+  const gobos = new Map<FixtureChannel, GoboSlots>();
   const artwork = new Map<FixtureCapability, RangeArtwork>();
   if (mayHaveArtwork(xml)) {
     // Use the exact source ordinals on both sides. Names and even DMX boundaries can repeat in legacy QXF.
@@ -362,7 +371,14 @@ export function parseLibraryQxf(xml: string): { def: FixtureDefinition; artwork:
       artwork.set(capability, { reference: slot.value, ...(asset && { asset }) });
     }
   }
-  return { def, artwork };
+  if (artwork.size) {
+    for (const [i, channel] of ordered.entries()) {
+      const node = nodes[i]!;
+      const slots = goboSlots(channel, text(node.Group), text(node["@_Preset"]), artwork);
+      if (slots) gobos.set(channel, slots);
+    }
+  }
+  return { def, artwork, gobos };
 }
 
 /**

@@ -13,8 +13,11 @@ import path from "node:path";
 import { z } from "zod";
 import type { FolderStore, Collection } from "../data/store.js";
 import { answersTo, legacyNamesOf, listQxfFiles, readDefinitionText } from "./definition-files.js";
+import type { Point3 } from "./target-aim.js";
+import type { GoboImageKey } from "./gobo-image.js";
+import { projectedGobo, type GoboSlots, type GoboWheel } from "./gobo-projection.js";
 import type { RangeArtwork } from "./gobo-reference.js";
-import { findDefinition, findMode, parseLibraryQxf, strobeHz, type FixtureCapability, type ColorComponent, type FixtureDefinition, type FixtureMode } from "./qxf-import.js";
+import { findDefinition, findMode, parseLibraryQxf, strobeHz, type FixtureCapability, type FixtureChannel, type ColorComponent, type FixtureDefinition, type FixtureMode } from "./qxf-import.js";
 import type { Position } from "../engine/move.js";
 import { displayHex } from "../engine/display.js";
 import { hasRgbw, headsOf } from "./heads.js";
@@ -155,6 +158,12 @@ function zoomOf(def: FixtureDefinition, mode: FixtureMode): { offset: number; op
 
 export const emptyFrame = (): AttributeFrame => ({ colors: new Map(), intensity: new Map(), raw: new Map(), painted: new Map(), paintedBy: new Map(), positions: new Map(), tracks: new Map(), lit: new Set() });
 
+export interface LiveBeam extends Point3 {
+  to: Point3;
+  angle?: number;
+  gobo?: GoboImageKey;
+}
+
 export interface ResolvedFixture {
   patch: PatchedFixture;
   def: FixtureDefinition;
@@ -182,6 +191,7 @@ export interface ResolvedFixture {
   zoom?: { offset: number; opens: boolean };
   /** Colour wheel: channel offset, its coloured slots (ranges, overrides applied) and options (color-wheel.ts). */
   wheel?: Wheel;
+  goboWheels?: readonly GoboWheel[];
   /** Shutter channels and their « open » value, written when nothing else drives them. */
   shutterOpen: Map<number, number>;
   /**
@@ -227,6 +237,7 @@ export class Venue {
   private definitionErrors: string[] = [];
   /** Artwork belongs to a capability; reloaded definitions release their old entries. */
   readonly rangeArtwork = new WeakMap<FixtureCapability, RangeArtwork>();
+  private readonly goboSlots = new WeakMap<FixtureChannel, GoboSlots>();
   /** The names the library gave each Latin-1 definition when it read every file as UTF-8 (accents lost as U+FFFD). */
   private legacyNames = new Map<FixtureDefinition, { manufacturer: string; model: string }>();
 
@@ -327,8 +338,9 @@ export class Venue {
     for (const f of files) {
       try {
         const read = readDefinitionText(f);
-        const { def, artwork } = parseLibraryQxf(read.text); // a Latin-1 file keeps its accents
+        const { def, artwork, gobos } = parseLibraryQxf(read.text); // a Latin-1 file keeps its accents
         for (const [capability, image] of artwork) this.rangeArtwork.set(capability, image);
+        for (const [channel, slots] of gobos) this.goboSlots.set(channel, slots);
         defs.push(def);
         // its names as the library read them before (UTF-8, accents lost as U+FFFD): fixtures patched then still find it
         const legacy = legacyNamesOf(def, read.encoding);
@@ -656,12 +668,15 @@ export class Venue {
       else {
         const dimmers: number[] = [];
         const strobes: number[] = [];
+        const goboWheels: GoboWheel[] = [];
         const shutterOpen = new Map<number, number>();
         let pan: CoarseFine | undefined;
         let tilt: CoarseFine | undefined;
         let wheel: ResolvedFixture["wheel"];
         mode.channels.forEach((name, offset) => {
           const ch = def.channels.get(name);
+          const slots = ch && this.goboSlots.get(ch);
+          if (slots) goboWheels.push({ offset, slots });
           if (ch?.attribute === "intensity") dimmers.push(offset);
           if (ch?.attribute === "strobe") {
             strobes.push(offset);
@@ -690,7 +705,7 @@ export class Venue {
         // the real travel (T8, decision E3): the fixture's own correction first, then the mode's own travel (a model's
         // correction does not touch a mode that declares its own), then the model's correction, the definition, 540°/270°
         const { panMax, tiltMax } = travelOf(def, mode, this.modelTravelOf(patch), patch.overrides?.travel);
-        result = { ...(tracks ? { tracks } : {}), patch, def, mode, heads, accent: found.accent, follow: corrected?.follow ?? true, deducedHeads: found.deduced, escapedColours: found.escaped, dimmers, strobes, pan, tilt, panMax, tiltMax, beamAngle: mode.beamAngle ?? def.beamAngle, beamAngleMin: mode.beamAngleMin ?? def.beamAngleMin, zoom: zoomOf(def, mode), wheel, shutterOpen, lampOnly, levelDimmer };
+        result = { ...(goboWheels.length && { goboWheels }), ...(tracks ? { tracks } : {}), patch, def, mode, heads, accent: found.accent, follow: corrected?.follow ?? true, deducedHeads: found.deduced, escapedColours: found.escaped, dimmers, strobes, pan, tilt, panMax, tiltMax, beamAngle: mode.beamAngle ?? def.beamAngle, beamAngleMin: mode.beamAngleMin ?? def.beamAngleMin, zoom: zoomOf(def, mode), wheel, shutterOpen, lampOnly, levelDimmer };
       }
     }
     this.resolved.set(fixtureId, result);
@@ -1013,9 +1028,9 @@ export class Venue {
    * with the beam opening in degrees when the definition gives it. Fixtures neither placed nor
    * oriented have none.
    */
-  beams(buffers: readonly Uint8Array[], zones: Zone[] = []): Record<string, { x: number; y: number; z: number; angle?: number; to: { x: number; y: number; z: number } }> {
-    const out: Record<string, { x: number; y: number; z: number; angle?: number; to: { x: number; y: number; z: number } }> = {};
-    const round = (d: { x: number; y: number; z: number }) => ({ x: Math.round(d.x * 1000) / 1000, y: Math.round(d.y * 1000) / 1000, z: Math.round(d.z * 1000) / 1000 });
+  beams(buffers: readonly Uint8Array[], zones: Zone[] = []): Record<string, LiveBeam> {
+    const out: Record<string, LiveBeam> = {};
+    const round = (d: Point3) => ({ x: Math.round(d.x * 1000) / 1000, y: Math.round(d.y * 1000) / 1000, z: Math.round(d.z * 1000) / 1000 });
     for (const patch of this.fixtures.list()) {
       if (!patch.position || this.absent.has(patch.id)) continue;
       const r = this.resolve(patch.id);
@@ -1025,7 +1040,8 @@ export class Venue {
       if (!d) continue;
       // where the light lands: the floor of the zone under it, 2 m out otherwise
       const { floor: _, ...to } = landing(patch.position, d, zones);
-      out[patch.id] = { ...round(d), to: round(to), ...(r.beamAngle ? { angle: this.openingOf(r, buf) } : {}) };
+      const gobo = r.goboWheels && projectedGobo(r.goboWheels, buf, patch.address - 1);
+      out[patch.id] = { ...round(d), to: round(to), ...(gobo && { gobo }), ...(r.beamAngle ? { angle: this.openingOf(r, buf) } : {}) };
     }
     return out;
   }
