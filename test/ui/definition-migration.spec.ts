@@ -33,8 +33,8 @@ const look = (request: APIRequestContext) =>
 const faders = (request: APIRequestContext) =>
   command<{ id: string; channels: { fixture: string; offset: number }[]; level: number }[]>(request, "fader.list");
 
-async function seed(request: APIRequestContext, exitFade = 0): Promise<void> {
-  const source = { kind: "import", base64: Buffer.from(xml).toString("base64") };
+async function seed(request: APIRequestContext, exitFade = 0, definition = xml): Promise<void> {
+  const source = { kind: "import", base64: Buffer.from(definition).toString("base64") };
   const opened = await command<{ draft: QxfDraft; version: string }>(request, "library.edit.open", { source });
   const { token } = await command<{ token: string }>(request, "library.edit", { source, ...opened, dryRun: true });
   await command(request, "library.edit", { source, ...opened, token });
@@ -280,4 +280,26 @@ test("confirms stored losses independently of sharing and restores a lost raw lo
   await editor.getByRole("button", { name: "Restaurer cette version", exact: true }).click();
   await expect(editor.getByRole("status").filter({ hasText: "Version restaurée." })).toBeVisible();
   expect((await look(request)).channels).toEqual({ targets: [{ fixture: fixtureId, offset: 2 }], steps: [[73]] });
+});
+
+test("labels a blocked restoration when the fixture has changed mode since a reference loss", async ({ page, request }) => {
+  const alternate = '<Mode Name="Ambre"><Channel Number="0">Red</Channel><Channel Number="1">Green</Channel><Channel Number="2">Amber</Channel></Mode>';
+  await seed(request, 0, xml.replace("</FixtureDefinition>", alternate + "</FixtureDefinition>"));
+  const file = (await definitions(request)).definitions.find(row => row.manufacturer === manufacturer)!;
+  const source = { kind: "library", action: "edit", id: file.id };
+  const { version, draft } = await command<{ version: string; draft: QxfDraft }>(request, "library.edit.open", { source });
+  for (const mode of draft.modes) mode.channels.pop();
+  const args = { source, version, draft, confirmLosses: true };
+  const { token } = await command<{ token: string }>(request, "library.edit", { ...args, dryRun: true });
+  await command(request, "library.edit", { ...args, token });
+  await command(request, "venue.fixture.mode", { id: fixtureId, mode: "Ambre" });
+  const editor = await openEditor(page, 390, 844);
+  await editor.getByRole("tab", { name: "Versions", exact: true }).click();
+  await editor.getByRole("button", { name: "Vérifier la restauration", exact: true }).first().click();
+  const refusal = editor.getByRole("alert").filter({ hasText: "Conflit de migration" });
+  await expect(refusal.getByText("Restauration bloquée", { exact: true })).toBeVisible();
+  await expect(refusal).toContainText(`Wash de test (${fixtureId})`);
+  await expect(editor.getByRole("button", { name: "Restaurer cette version", exact: true })).toBeDisabled();
+  await refusal.scrollIntoViewIfNeeded();
+  await snap(editor, "phone-blocked-restore");
 });

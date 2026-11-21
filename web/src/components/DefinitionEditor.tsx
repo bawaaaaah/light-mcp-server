@@ -460,7 +460,7 @@ function ReviewContents({ review, opened, versions, images, migrationOptions, bu
       {plan.unchanged && <p className="hint">{t.unchanged}</p>}
       {plan.blockers.length > 0 && (
         <div className="qxf-save-blockers" role="alert">
-          <strong>{t.blocked}</strong>
+          <strong>{change.kind === "restore" ? t.restoreBlocked : t.blocked}</strong>
           <ul>{plan.blockers.map((message, index) => <li key={index}>{message}</li>)}</ul>
         </div>
       )}
