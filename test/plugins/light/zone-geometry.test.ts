@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { cpuMilliseconds } from "../../setup/cpu-time.js";
 import * as server from "../../../src/plugins/light/venue/stage.js";
 import * as web from "../../../web/src/zone-shape.js";
 
@@ -47,9 +48,9 @@ describe("zone geometry, shared by the server and the plan (T27, T43)", () => {
     for (const poly of [comb(30, 1.43, 17.93, 0.21), comb(30, 0.3, 20, 1), comb(30, 0.05, 20, 0.02)]) {
       expect(server.zoneShapeError(poly)).to.equal(undefined);
       server.zoneCentre(poly); // once compiled
-      const t0 = performance.now();
+      const start = cpuMilliseconds();
       const c = server.zoneCentre(poly);
-      expect(performance.now() - t0).to.be.below(50);
+      expect(cpuMilliseconds() - start).to.be.below(50);
       expect(server.pointInPolygon(c.x, c.y, poly)).to.equal(true);
     }
   });

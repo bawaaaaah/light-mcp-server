@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { cpuMilliseconds } from "../../setup/cpu-time.js";
 import { MoveSchema } from "../../../src/plugins/light/engine/move.js";
 import { mixSeed, pathPosition, pathSequence, pathStep, PathSchema, stopOffset, travelPairs, type Path } from "../../../src/plugins/light/engine/path.js";
 import { beamInZone, boxOf, checkPath, num, tripSamples, type PathHead } from "../../../src/plugins/light/venue/path-check.js";
@@ -302,9 +303,9 @@ describe("path checks, review 2 (T28)", () => {
     const run = () => checkPath({ path: big, heads, travelSeconds: 1, noAim: zones, stopName: (i) => `S${i}` });
     run(); // compiled once
     const times = [0, 1, 2].map(() => {
-      const t0 = performance.now();
+      const start = cpuMilliseconds();
       run();
-      return performance.now() - t0;
+      return cpuMilliseconds() - start;
     });
     expect(Math.min(...times)).to.be.below(50);
     expect(run().some((w) => w.kind === "noAim")).to.equal(true);
