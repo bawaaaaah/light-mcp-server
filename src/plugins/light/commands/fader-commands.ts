@@ -2,13 +2,22 @@
  * Channel faders: raw channels (white, UV, strobe, machines) driven at a level.
  * Part of the show commands (show-commands.ts registers them all, with the scope they share: show-command-scope.ts).
  */
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import { wholeChannelOf } from "../show/fader-channel.js";
+import { ZoomTargetSchema, zoomTargetOf, type ZoomTarget } from "../show/zoom-target.js";
+import { CommandError } from "./registry.js";
 import { ChannelFaderSchema } from "../show/model.js";
 import { say } from "../../../core/lang.js";
 import type { ShowCommandScope } from "./show-command-scope.js";
 
 export function registerFaderCommands(common: ShowCommandScope): void {
   const { reg, engine, show, venue, removable, deletable, checkChannels } = common;
+  const staleZoom = () => new CommandError("failed", say("Le zoom a changé au patch ou dans les faders.", "The zoom target changed in the patch or faders."));
+  const checkZoom = (target: ZoomTarget): void => {
+    const resolved = venue.resolve(target.fixture);
+    if ("error" in resolved || venue.absent.has(target.fixture) || (!resolved.pan && !resolved.tilt) || !isDeepStrictEqual(target, zoomTargetOf(resolved))) throw staleZoom();
+  };
   // ---- channel faders (white, UV, strobe, machines — like QLC+ « Level » sliders)
   reg.register({ name: "fader.list", title: "Faders de canaux", titleEn: "Channel faders", description: "Channel faders: raw channels (white, UV, strobe, machines…) driven at a level, highest-takes-precedence with the show; on a fixture's dimmer the fader doses it instead (the show holds dimmers at full; at 0 the fixture is dark). A fader dosed by a DCA (dca) follows it.", right: "dashboards:view", readOnly: true, profiles: ["setup", "design", "live"], schema: z.object({}), run: () => show.faders.list() });
   reg.register({
@@ -28,21 +37,24 @@ export function registerFaderCommands(common: ShowCommandScope): void {
       return show.faders.put(fader);
     },
   });
-  /** Whether a fader's range leaves part of the travel out (an explicit 0..255 is the whole travel). */
-  const narrowed = (range: { min: number; max: number } | undefined) => range !== undefined && (range.min > 0 || range.max < 255);
   reg.register({
     name: "fader.channel",
     title: "Fader d'un canal",
     titleEn: "Channel fader",
     hints: "I",
     changes: ["faders"],
-    description: "The fader of one fixture channel, created at its first touch: returns the channel fader driving exactly that channel and nothing else over its whole travel (one narrowed to a function is not reused), or creates one (id panel-<fixture>-<offset>, at `level`; without one, so that creating it switches nothing off: at 1 on the master dimmer of a colour fixture, which such a fader doses, else at the value the channel has on the output now). An existing one is left as it is: move it with fader.level.",
+    description: "The fader of one fixture channel, created at its first touch: returns the channel fader driving exactly that channel and nothing else over its whole travel (one narrowed to a function is not reused), or creates one (id panel-<fixture>-<offset>, at `level`; without one, so that creating it switches nothing off: at 1 on the master dimmer of a colour fixture, which such a fader doses, else at the value the channel has on the output now). An existing one is left as it is: move it with fader.level. Optional zoom also requires commands:level and checks the last resolved zoom target against the current patch before creating the fader.",
     right: "show:write",
     profiles: ["setup", "design"],
-    schema: z.object({ fixture: z.string(), offset: z.number().int().min(0), name: z.string().min(1).optional().describe("the new fader's name; default « <fixture> · <offset + 1> »"), level: z.number().min(0).max(1).optional() }),
-    run: ({ fixture, offset, name, level }) => {
+    schema: z.object({ fixture: z.string(), offset: z.number().int().min(0), name: z.string().min(1).optional().describe("the new fader's name; default « <fixture> · <offset + 1> »"), level: z.number().min(0).max(1).optional(), zoom: ZoomTargetSchema.optional() }),
+    run: ({ fixture, offset, name, level, zoom }, ctx) => {
+      if (zoom) {
+        if (!ctx.can("commands:level")) throw new CommandError("forbidden", say("droit requis : commands:level", "right required: commands:level"));
+        if (zoom.fixture !== fixture || zoom.offset !== offset) throw staleZoom();
+        checkZoom(zoom);
+      }
       // only a fader over the whole travel is this channel's: one narrowed to a function (T12) is something else
-      const own = show.faders.list().find((f) => f.channels.length === 1 && f.channels[0]!.fixture === fixture && f.channels[0]!.offset === offset && !narrowed(f.range));
+      const own = show.faders.list().find((f) => wholeChannelOf(f, fixture) === offset);
       if (own) return { ...own, created: false };
       checkChannels([{ fixture, offset }]);
       const patch = venue.fixtures.get(fixture)!;
@@ -75,13 +87,17 @@ export function registerFaderCommands(common: ShowCommandScope): void {
     titleEn: "Channel fader level",
     hints: "I",
     changes: ["faders"],
-    description: "Sets a channel fader's level (0..1).",
+    description: "Sets a channel fader's level (0..1). Optional zoom requires the fader to still target only the resolved full-range zoom channel at the expected patch location.",
     right: "commands:level",
     profiles: ["live", "design"],
-    schema: z.object({ id: z.string(), level: z.number().min(0).max(1) }),
-    run: ({ id: i, level }) => {
+    schema: z.object({ id: z.string(), level: z.number().min(0).max(1), zoom: ZoomTargetSchema.optional() }),
+    run: ({ id: i, level, zoom }) => {
       const f = show.faders.get(i);
       if (!f) throw new Error(say(`fader inconnu : ${i}`, `unknown fader: ${i}`));
+      if (zoom) {
+        checkZoom(zoom);
+        if (wholeChannelOf(f, zoom.fixture) !== zoom.offset) throw staleZoom();
+      }
       return show.faders.putLive({ ...f, level });
     },
   });

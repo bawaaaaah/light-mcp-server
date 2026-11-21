@@ -220,7 +220,7 @@ Revue de la structure après T43 à T51 (commit 7f341c1) : jscpd 0,05 % de ligne
 ### T10 — Manette (gamepad) pour les lyres
 - **Placée en phase 6, vers la fin** (décision du 2026-11-07).
 - Web Gamepad API, côté navigateur, en trois temps :
-  1. 2 lyres via les deux sticks (axes pan/tilt), zoom sur les gâchettes, boutons pour passer d'une lyre à l'autre ;
+  1. **Disponible dans Live → Manette** : jusqu’à deux lyres choisies, sticks pan/tilt, gâchettes de zoom et boutons du haut pour changer de lyre. Essai en régie avec deux lyres à faire ;
   2. **scènes de manette** : choisir une disposition (qui pilote quoi) et y mapper boutons/faders selon la scène ;
   3. à décider plus tard (**⚪ pas prioritaire**) : pavé tactile et gyroscope de la manette PS5 (lyre supplémentaire, contrôle au gyro) ; à rediscuter avant tout développement, et seulement si le navigateur expose proprement la manette PS5.
 

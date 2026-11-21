@@ -12,6 +12,7 @@ import { useTargetNames } from "../hooks/useTargets";
 import { PROJECTION_CHANGES } from "../hooks/useZoneProjection";
 import { usePositions } from "../hooks/usePositions";
 import type { FixtureFunctions } from "../fader-functions";
+import { LiveGamepad } from "../components/LiveGamepad";
 import { LiveStagePanel } from "../components/LiveStagePanel";
 import { AdvancedEditors } from "../components/AdvancedEditors";
 import { ReadAlert } from "../components/ReadAlert";
@@ -40,7 +41,7 @@ const FAILURES_TOGETHER_MS = 150;
 /** What changes the target pads' plan and the zone chips: the fixtures, the zones (T24, T27). */
 const TARGET_STAGE_CHANGES = PROJECTION_CHANGES;
 
-export function DashboardsPage({ role }: { role: Role }): ReactElement {
+export function DashboardsPage({ role, gamepadGeneration }: { role: Role; gamepadGeneration?: string }): ReactElement {
   const t = useT();
   /** A control whose command the role may not run is shown, greyed, rather than refused on use. */
   const may = (right: string) => can(role, right);
@@ -631,6 +632,7 @@ export function DashboardsPage({ role }: { role: Role }): ReactElement {
             onBlur={(e) => !e.currentTarget.contains(document.activeElement) && (alertFocused.current = false)}
           />
         )}
+        {!edit && gamepadGeneration && may("commands:position") && <LiveGamepad key={gamepadGeneration} role={role} generation={gamepadGeneration} />}
       </section>
 
       {edit && dash && (

@@ -12,6 +12,7 @@ import { expectedMiss, DRAWN_MARK_SIGMA } from "../venue/placement-uncertainty.j
 import { isHung } from "../venue/orientation.js";
 import { zoneAimPoint } from "../venue/stage.js";
 import { say } from "../../../core/lang.js";
+import { zoomTargetOf } from "../show/zoom-target.js";
 import { motionEntries } from "../show/motion-report.js";
 import { stricter, type HeadLock, type MotionLockState } from "../show/motion-lock.js";
 import type { LockLevel } from "../engine/motion.js";
@@ -76,7 +77,7 @@ export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, ne
     title: "Lyres",
     titleEn: "Moving heads",
     description:
-      "Moving heads selected by fixtures, a group (selectors and sub-groups included), or all, with their pan/tilt travel, manual position (recalled = the named position it was recalled to and still holds by hand, T32; aimed = the zone position.aim sent it to and it still holds by hand, T28) and why each is where it is: sent = the position really sent after the rules and guard; rest = where it goes when unclaimed; motion = per axis the winning layer, every claim still present (layers, one entry per claim, strongest first, rest last), owner, glide and error, then masked and released claims. The same report is pushed on light:motion when it changes.",
+      "Moving heads selected by fixtures, a group (selectors and sub-groups included), or all, with their pan/tilt travel, resolved zoom (coarse offset and opens direction when available), manual position (recalled = the named position it was recalled to and still holds by hand, T32; aimed = the zone position.aim sent it to and it still holds by hand, T28) and why each is where it is: sent = the position really sent after the rules and guard; rest = where it goes when unclaimed; motion = per axis the winning layer, every claim still present (layers, one entry per claim, strongest first, rest last), owner, glide and error, then masked and released claims. The same report is pushed on light:motion when it changes.",
     right: "dashboards:view",
     readOnly: true,
     profiles: ["setup", "design", "live"],
@@ -90,7 +91,8 @@ export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, ne
           const f = show.venue.fixtures.get(id)!;
           const recalled = show.recalledPreset(id);
           const aimed = show.aimedZone(id);
-          return { id, name: f.name, panMax: "error" in r ? undefined : r.panMax, tiltMax: "error" in r ? undefined : r.tiltMax, manual: show.manualPosition(id) ?? null, ...(recalled === undefined ? {} : { recalled }), ...(aimed === undefined ? {} : { aimed }), ...why };
+          const zoom = "error" in r ? undefined : zoomTargetOf(r);
+          return { id, name: f.name, panMax: "error" in r ? undefined : r.panMax, tiltMax: "error" in r ? undefined : r.tiltMax, ...(zoom ? { zoom } : {}), manual: show.manualPosition(id) ?? null, ...(recalled === undefined ? {} : { recalled }), ...(aimed === undefined ? {} : { aimed }), ...why };
         });
     },
   });

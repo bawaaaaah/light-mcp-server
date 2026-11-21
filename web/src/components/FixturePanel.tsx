@@ -1,3 +1,4 @@
+import { wholeChannelOf } from "../../../src/plugins/light/show/fader-channel.js";
 /**
  * Control panel of a fixture held on the stage plan (docs/specs/venue-fixtures-stage.md, « Lyres »):
  * it moves its head with the XY pad (`position.set`, a manual position that wins over the looks), and
@@ -64,9 +65,6 @@ interface FaderRow {
 interface Glide {
   faders: Record<string, number>;
 }
-
-/** Whether a fader's range leaves part of the travel out (an explicit 0..255 is the whole travel): such a fader is not the panel's. */
-const narrowed = (range: { min: number; max: number } | undefined) => range !== undefined && (range.min > 0 || range.max < 255);
 
 export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: string; name: string; absent?: boolean }; onError: (msg: string) => void; onClose: () => void }): ReactElement {
   const t = useT();
@@ -138,7 +136,11 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
   }, [followsModes, universe, watchedKey]);
 
   /** The channel faders that drive one channel of this fixture over its whole travel, by channel offset (as fader.channel finds them). */
-  const byOffset = new Map(faders.filter((f) => f.channels.length === 1 && f.channels[0]!.fixture === fixture.id && !narrowed(f.range)).map((f) => [f.channels[0]!.offset, f]));
+  const byOffset = new Map<number, FaderRow>();
+  for (const fader of faders) {
+    const offset = wholeChannelOf(fader, fixture.id);
+    if (offset !== undefined) byOffset.set(offset, fader);
+  }
   const head = heads.find((h) => h.id === fixture.id);
   // the colour applied by hand to this fixture (T41): marked, and its wheel said held by it
   const heldColour = useColoursApplied().fixtures[fixture.id];
@@ -169,7 +171,7 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
       return rest;
     });
     // the gesture shows at once on this channel's fader, like the dashboards
-    setFaders((fs) => fs.map((x) => (x.channels.length === 1 && x.channels[0]!.fixture === fixture.id && x.channels[0]!.offset === c.offset && !narrowed(x.range) ? { ...x, level } : x)));
+    setFaders((fs) => fs.map((x) => (wholeChannelOf(x, fixture.id) === c.offset ? { ...x, level } : x)));
     const created = working.current.get(c.offset);
     if (created) {
       created.pending = level;

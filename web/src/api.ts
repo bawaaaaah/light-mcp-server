@@ -251,9 +251,18 @@ export async function wsTicket(): Promise<string> {
 
 export type VenueCorrectionCommand = <T = unknown>(name: string, args: object) => Promise<T>;
 
-export async function cmd<T = unknown>(name: string, args: unknown = {}): Promise<T> {
+export async function cmd<T = unknown>(name: string, args: unknown = {}, scope?: { showGeneration: string; signal: AbortSignal }): Promise<T> {
   const r = await json<{ ok: boolean; result: T }>(
-    await fetch(`/api/plugins/light/commands/${name}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(args) }),
+    await fetch(`/api/plugins/light/commands/${name}`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        ...(scope ? { "x-light-show-generation": scope.showGeneration } : {}),
+      },
+      body: JSON.stringify(args),
+      ...(scope ? { signal: scope.signal } : {}),
+    }),
   );
   return r.result;
 }
@@ -266,7 +275,7 @@ export interface MotionLockSummary {
 }
 
 export async function lightState(): Promise<{
-  show?: { id: string; name: string };
+  show?: { id: string; name: string; generation: string };
   blackout: boolean;
   universes: number;
   discovery: string;

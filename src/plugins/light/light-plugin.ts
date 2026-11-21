@@ -1,4 +1,5 @@
 import { assertDefinitionMigrationSettled } from "./data/definition-migration-journal.js";
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { InstallationLightEffect, InstallMachine } from "./data/install-machine.js";
 /**
@@ -319,6 +320,13 @@ export class LightPlugin implements McpPlugin {
       },
     });
 
+    // Invalidate delayed hands-on requests before Panic can release their claims.
+    const beforeChange = this.commands.onBeforeChange;
+    this.commands.onBeforeChange = (name, changes) => {
+      beforeChange?.(name, changes);
+      if (name === "panic") this.showGeneration = randomUUID();
+    };
+
     // the activity log, read back from the last run, then recording every command
     restoreActivity(this.activity, activityFile(dataRoot));
     wireActivity(this.commands, this.activity, (args) => intentionLineLabel(this.intentions, args));
@@ -371,8 +379,11 @@ export class LightPlugin implements McpPlugin {
     migrateIntentionWords(this.intentions, this.songs?.songs, this.runtime.looks);
   }
 
+  private showGeneration = randomUUID();
+
   /** Re-reads the show and venue folders (archive restored, show reset or opened) and tells every screen. */
   private reloadFromDisk(): void {
+    this.showGeneration = randomUUID();
     this.show.reloadAll();
     this.migrateLoaded();
     this.venue.reload(); // an archive restored may hold model overrides under an old key
@@ -479,10 +490,10 @@ export class LightPlugin implements McpPlugin {
     this.opts.eventBus.publish({ pluginId: this.id, type, payload, timestamp: Date.now() });
   }
 
-  state(): { show: { id: string; name: string }; blackout: boolean; universes: number; discovery: string; standby: boolean; foreignSources: string[]; foreignLocal: string[]; program: string | null; parked: number; panicUndo: boolean; liveAi: boolean; grandMaster: number; grandMasterSmoothed: boolean; motionLock: MotionLockSummary; movingHeads: { total: number; frozen: number; hard: number } } {
+  state(): { show: { id: string; name: string; generation: string }; blackout: boolean; universes: number; discovery: string; standby: boolean; foreignSources: string[]; foreignLocal: string[]; program: string | null; parked: number; panicUndo: boolean; liveAi: boolean; grandMaster: number; grandMasterSmoothed: boolean; motionLock: MotionLockSummary; movingHeads: { total: number; frozen: number; hard: number } } {
     this.show.assertAvailable();
     return {
-      show: { id: this.config.show, name: this.runtime?.settings.name ?? this.config.show },
+      show: { id: this.config.show, name: this.runtime?.settings.name ?? this.config.show, generation: this.showGeneration },
       program: this.runtime?.activeProgram ?? null,
       blackout: this.engine.isBlackout(),
       universes: this.config.universes,
@@ -797,6 +808,12 @@ export class LightPlugin implements McpPlugin {
     });
     router.post("/commands/:name", async (req: Request, res: Response) => {
       try {
+        // A continuous gesture may outlive the show it was armed on. The guarded commands run synchronously.
+        const generation = req.get("x-light-show-generation");
+        if (generation !== undefined && generation !== this.showGeneration) {
+          res.status(409).json({ ok: false, error: say("Le pilotage doit être réactivé.", "Control needs to be enabled again.") });
+          return;
+        }
         // the CLI says so (activity log); anything else over HTTP is the interface or a script
         const origin = req.get("x-light-origin") === "cli" ? "cli" : "ui";
         // the live connection it came over, if any: read from the transport, never from the request

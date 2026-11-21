@@ -57,6 +57,14 @@ Stack : Vite + React + TypeScript, `react-grid-layout`, client WebSocket (`web/s
 - Les widgets sont **liés à des groupes, rôles ou canevas**, jamais à des canaux. On dispose de **modèles de widgets** et du **reciblage en masse** (douleur QLC+).
 - **Overlay de playbacks** (Onyx) : un panneau escamotable avec les groupes et playbacks, accessible depuis toutes les pages.
 
+### Manette pour les lyres (T10)
+
+Dans la barre du Live, **Manette** ouvre deux sélecteurs, un par stick. Choisir jusqu’à deux lyres installées distinctes, appuyer sur un bouton de la manette pour la rendre visible au navigateur, puis **Activer**. Le navigateur doit exposer une manette avec la [disposition standard Gamepad](https://www.w3.org/TR/gamepad/#remapping). Chaque bouton du haut fait défiler les lyres de son côté sans prendre celle de l’autre stick. Avant le premier geste et après chaque changement de lyre, recentrer le stick et relâcher sa gâchette et son bouton du haut.
+
+Les sticks déplacent le pan et le tilt à partir de la position effectivement envoyée au dernier rendu. Le stick au centre ne revendique aucun axe. Les gestes passent par `position.set` avec les droits et limites du pad XY. Une seule opération est en cours et seule l’entrée la plus récente reste en attente, jusqu’à 25 cycles par seconde. La pression d’une gâchette règle l’ouverture du faisceau sur toute sa course si le zoom est défini avec son sens dans le mode du projecteur. Le zoom passe par le fader de canal, créé à la première utilisation si l’opérateur possède `show:write`, puis piloté avec `commands:level`. Le serveur vérifie le canal et le patch résolus avant l’écriture. Un opérateur sans droit de création retrouve un fader ajouté par la régie dès son prochain appui.
+
+**Arrêter**, fermer le panneau, quitter le Live, masquer l’onglet, perdre la liaison, déconnecter la manette ou déclencher un Panic interrompt la lecture et abandonne le geste en attente. Le serveur contrôle que les requêtes concernent toujours le show pour lequel le pilotage a été activé et qu’aucun Panic ne l’a invalidé. Les positions et niveaux déjà appliqués restent disponibles dans les contrôles du Live. Le pilotage demande une nouvelle activation.
+
 ### Widgets
 - **Bouton** : look, technique, section ou action, avec son mode.
 - **Fader de groupe** : niveau effectif en grisé, mute, flash, marqueur max.

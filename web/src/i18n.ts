@@ -3,6 +3,22 @@ import { auditionFr, auditionEn } from "./definition-audition-text.js";
 import type { MidiType } from "./mappingActions.js";
 
 const fr = {
+  gamepad: {
+    title: "Manette",
+    left: "Stick gauche",
+    right: "Stick droit",
+    none: "Aucune lyre",
+    start: "Activer",
+    stop: "Arrêter",
+    center: "Recentrez les sticks et relâchez les gâchettes et les boutons du haut.",
+    active: "Manette active",
+    stopped: "Appuyez sur un bouton de la manette, puis activez le pilotage.",
+    missing: "Aucune manette standard détectée. Connectez-la, appuyez sur un bouton, puis réactivez le pilotage.",
+    offline: "Liaison avec le serveur interrompue.",
+    noHeads: "Aucune lyre installée dans ce show.",
+    controls: "Sticks pour orienter les lyres. Boutons du haut pour changer de lyre.",
+    controlsWithZoom: "Sticks pour orienter les lyres. Boutons du haut pour changer de lyre. Gâchettes pour ouvrir le faisceau si la lyre a un zoom pilotable.",
+  },
   audition: auditionFr,
   notes: "Notes",
   noNotes: "Aucune note.",
@@ -2679,6 +2695,22 @@ const fr = {
   },
 };
 const en: typeof fr = {
+  gamepad: {
+    title: "Gamepad",
+    left: "Left stick",
+    right: "Right stick",
+    none: "No head",
+    start: "Enable",
+    stop: "Stop",
+    center: "Center the sticks and release the triggers and bumpers.",
+    active: "Gamepad active",
+    stopped: "Press a button on the gamepad, then enable control.",
+    missing: "No standard gamepad detected. Connect it, press a button, then enable control again.",
+    offline: "Server connection lost.",
+    noHeads: "No moving heads installed in this show.",
+    controls: "Sticks aim the heads. Bumpers switch heads.",
+    controlsWithZoom: "Sticks aim the heads. Bumpers switch heads. Triggers widen the beam on heads with controllable zoom.",
+  },
   audition: auditionEn,
   notes: "Notes",
   noNotes: "No notes.",
