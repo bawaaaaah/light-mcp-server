@@ -360,7 +360,7 @@ Constats, relevés dans le code ([venue.ts](../src/plugins/light/venue/venue.ts)
 - Aujourd'hui les gobos ne sont que des noms (« Gobo 1… ») ; QLC+ sait y associer une image, on ne la lit pas.
 - **Proposition** : lire l'image d'une capacité quand la définition en a une ; sinon une **bibliothèque d'images** par type de projecteur (`data/gobos/`, privée) associée par fichier annexe (`<définition>.gobos.json` : case → image ou nom), plus un petit jeu de formes génériques libres de droit livré dans le dépôt (point, étoile, rayons, cercles…).
 - **Où** : sélecteur de gobo (miniatures dans la liste de plages du fader, T6), éditeur de look, aperçu de la scène (le faisceau prend la forme du gobo, en option), export `.lightshow` (images embarquées comme les définitions, d2f7844).
-- À trancher : format des images (PNG/SVG, taille max), et où se téléverse l'image (page Bibliothèque, T20).
+- **Validé (2026-11-21)** : téléversement PNG ou SVG. Si une image référencée dans le `.qxf` manque, conserver la référence et proposer son remplacement. Reste à fixer la taille maximale et le parcours de téléversement dans l’éditeur.
 
 ### T20 — Bibliothèque des projecteurs : gestion complète
 - **Découpée** : **T20a — fait (2026-11-11)** (phase 2) = détection des doublons et avertissement dans « Vérifier le show » ; **T20b** (phase 4) = tout le reste (page, fusion, duplication, éditeur, suppression).
@@ -403,6 +403,7 @@ Ajouts à « Vérifier le show » et à `venue.patch.check` :
 - **Enregistrer** : `.qxf` re-validé par `parseQxf`, rien de ce que l'éditeur ne connaît n'est perdu à l'aller-retour ; refus d'une définition invalide avec le message ; versions et annulation comme les autres objets ; export `.qxf` pour QLC+ (voir T20, « Exporter une définition au format `.qxf` »).
 - **Effet sur le patch** : les appareils qui utilisent la définition suivent ; un mode utilisé qui disparaît ou change de canaux passe par le plan de changement de mode de T6 (report par nom de canal, pertes nommées).
 - **Fait quand** : on peut créer un projecteur de zéro (par exemple une lyre 16 bits avec roue et gobos), le patcher, l'essayer canal par canal et l'exporter vers QLC+ sans perte, entièrement depuis l'interface (clavier compris, utilisable sur tablette).
+- **Premier lot** : création, copie privée, import, édition du QXF, aperçu de l’enregistrement et restauration des versions. Les modifications structurelles d’un mode utilisé restent visibles dans l’aperçu et bloquent l’écriture. **Suite** : report transactionnel T6 dans le patch et les shows, corrections du lieu dans l’éditeur, essai DMX, images T19.
 
 ## 🟠 Mouvements des lyres (demandes du 2026-11-08)
 

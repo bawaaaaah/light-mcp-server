@@ -13,8 +13,8 @@ import { getEnvBool } from "../core/env.js";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { runInstallation } from "./install.js";
 import { connect, CliError, localServerUrl, reachable, type Caller } from "./client.js";
-import { applyRestore, packArchive, readArchive, restoreBackupDir, type FolderDiff, type RestorePreview } from "../plugins/light/data/archive.js";
-import { definitionDirsFor, FixturePolicySchema, type FixturePolicy, type FixtureSummary } from "../plugins/light/data/archive-fixtures.js";
+import { applyRestore, readArchive, restoreBackupDir, type FolderDiff, type RestorePreview } from "../plugins/light/data/archive.js";
+import { FixturePolicySchema, type FixturePolicy, type FixtureSummary } from "../plugins/light/data/archive-fixtures.js";
 
 const USAGE = `light <commande>
   serve [--port 8790] [--host 0.0.0.0] [--stdio] [--no-http] [--standby | --live]
@@ -353,7 +353,7 @@ async function pack(caller: Caller, file: string | undefined, withVenue: boolean
     name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "show.lightshow";
   } else {
     const p = caller.plugin!;
-    bytes = packArchive({ show: { id: path.basename(p.runtime.store.root), dir: p.runtime.store.root, extra: p.showExtra() }, venue: withVenue ? { id: path.basename(p.venue.store.root), dir: p.venue.store.root } : undefined, definitionDirs: definitionDirsFor(DATA_ROOT, path.basename(p.venue.store.root)) });
+    bytes = p.exportArchive(withVenue);
     name = `${path.basename(p.runtime.store.root)}.lightshow`;
   }
   const out = file ?? name;

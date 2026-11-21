@@ -11,6 +11,7 @@ import { activeListenerUrl } from "../core/server-listener.js";
 import { localBaseUrl, resolveListen } from "../core/env.js";
 import { EventBus } from "../core/event-bus.js";
 import { LightPlugin, PLUGIN_ID } from "../plugins/light/light-plugin.js";
+import { reserveDataWriter } from "../plugins/light/venue/definition-lock.js";
 import { systemContext } from "../plugins/light/commands/registry.js";
 
 export interface Caller {
@@ -45,7 +46,7 @@ export async function connect(opts: { configPath: string; dataRoot: string; url?
   if (opts.installation && opts.offline && opts.url) throw new CliError("--offline et --url désignent deux destinations différentes");
   const explicit = opts.url ?? process.env.LIGHT_URL;
   const active = !explicit || opts.offline ? activeListenerUrl(opts.dataRoot) : undefined;
-  if (opts.installation && opts.offline && active) throw new CliError("Un serveur utilise ces données. Retirez --offline pour l’appeler.");
+  if (opts.offline && active) throw new CliError("Un serveur utilise ces données. Retirez --offline pour l’appeler.");
   if (!explicit && !active) await store.load();
   const base = explicit?.replace(/\/$/, "") ?? active ?? localServerUrl(store);
   if (!opts.offline && (await reachable(base))) {
@@ -67,31 +68,50 @@ export async function connect(opts: { configPath: string; dataRoot: string; url?
   if (opts.installation && !opts.offline && (explicit || active)) {
     throw new CliError(explicit ? "Serveur explicitement désigné injoignable. Vérifiez --url ou LIGHT_URL." : "Le serveur de cette installation est encore actif mais injoignable.");
   }
-  if (explicit || active) await store.load();
-  const installationToken = opts.installation === "export" ? await resolveAuthToken(store)
-    : opts.installation === "import" ? (store.getServerAuthToken() || process.env.MCP_AUTH_TOKEN || newMasterToken())
-    : undefined;
-  const auth = installationToken ? new AuthService(installationToken, store) : undefined;
-  const publicUrl = store.getServerPublicUrl();
-  const plugin = new LightPlugin({
-    eventBus: new EventBus(), config: store.scoped(PLUGIN_ID), dataRoot: opts.dataRoot, midiNative: null,
-    installMachine: auth ? (light) => new InstallationMachine({
-      config: store, auth, pluginId: PLUGIN_ID,
-      passkeys: new PasskeyService(store, publicUrl ? URL.parse(publicUrl) ?? undefined : undefined),
-      lightConfig: () => light.getInstallationConfig(),
-      applyLightConfig: (config) => light.applyInstallationConfig(config),
-    }) : undefined,
-  });
-  return {
-    mode: "offline",
-    plugin,
-    async call<T>(command: string, args: unknown = {}): Promise<T> {
-      try {
-        return (await plugin.commands.invoke(command, args, systemContext("cli"))) as T;
-      } catch (err) {
-        throw new CliError(`${command} : ${(err as Error).message}`);
-      }
-    },
-    close: async () => plugin.saveActivity(), // what it changed shows in the activity log too
-  };
+  let release: () => void;
+  try { release = reserveDataWriter(opts.dataRoot).release; }
+  catch (error) { throw new CliError(error instanceof Error ? error.message : String(error)); }
+  try {
+    // An older server has a listener record but no root lease. Recheck after claiming the root.
+    if (activeListenerUrl(opts.dataRoot)) throw new CliError("Un serveur utilise ces données. Retirez --offline pour l’appeler.");
+    await store.load();
+    const installationToken = opts.installation === "export" ? await resolveAuthToken(store)
+      : opts.installation === "import" ? (store.getServerAuthToken() || process.env.MCP_AUTH_TOKEN || newMasterToken())
+      : undefined;
+    const auth = installationToken ? new AuthService(installationToken, store) : undefined;
+    const publicUrl = store.getServerPublicUrl();
+    const plugin = new LightPlugin({
+      eventBus: new EventBus(), config: store.scoped(PLUGIN_ID), dataRoot: opts.dataRoot, midiNative: null,
+      definitionReviewKey: () => resolveAuthToken(store),
+      installMachine: auth ? (light) => new InstallationMachine({
+        config: store, auth, pluginId: PLUGIN_ID,
+        passkeys: new PasskeyService(store, publicUrl ? URL.parse(publicUrl) ?? undefined : undefined),
+        lightConfig: () => light.getInstallationConfig(),
+        applyLightConfig: (config) => light.applyInstallationConfig(config),
+      }) : undefined,
+    });
+    const pending = new Set<Promise<unknown>>();
+    let closing: Promise<void> | undefined;
+    return {
+      mode: "offline",
+      plugin,
+      async call<T>(command: string, args: unknown = {}): Promise<T> {
+        if (closing) throw new CliError("Cette CLI est fermée.");
+        const work = plugin.commands.invoke(command, args, systemContext("cli"));
+        pending.add(work);
+        try { return (await work) as T; }
+        catch (error) { throw new CliError(`${command} : ${(error as Error).message}`); }
+        finally { pending.delete(work); }
+      },
+      close() {
+        return closing ??= (async () => {
+          try { await Promise.allSettled(pending); await plugin.stop(); }
+          finally { release(); }
+        })();
+      },
+    };
+  } catch (error) {
+    release();
+    throw error;
+  }
 }

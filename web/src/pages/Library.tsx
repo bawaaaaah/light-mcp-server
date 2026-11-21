@@ -3,6 +3,10 @@ import { useMe } from "../app-context";
 import { useT } from "../i18n-context";
 import { can, cmd } from "../api";
 import { Modal } from "../components/Modal";
+import { DefinitionEditor } from "../components/DefinitionEditor";
+import { SearchPicker } from "../components/SearchPicker";
+import { fileBase64 } from "../file-base64";
+import type { QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands";
 import { useContextMenu, useFloatingMenu, useMenuFocus } from "../components/menu";
 import { useDomainEvents } from "../hooks/useTopic";
 import type { Texts } from "../i18n";
@@ -51,6 +55,8 @@ interface Duplicates {
   sameSignature: { names: { manufacturer: string; model: string; sources: string[] }[] }[];
 }
 type Dialog =
+  | { kind: "definition"; source: QxfEditSource }
+  | { kind: "definition-template" }
   | { kind: "delete"; row: LibraryRow }
   | { kind: "duplicate"; row: LibraryRow }
   | { kind: "alias"; row: LibraryRow; target?: string }
@@ -83,7 +89,7 @@ const human = (l: L, id: string) => {
  * of the machine, searchable and filtered (manufacturer, type, folder, used in this venue, duplicates), with where each one
  * lies and who uses it; the duplicates side by side; duplicate, delete to a trash, merge (keep one file, or forward one
  * name to another: an alias); the aliases and the trash. Every action goes through a command (library.*), shown first
- * by a dry run where it has one. The editor comes with T39.
+ * by a dry run where it has one. Definition drafts and their save plans open in the T39 editor.
  */
 export function LibraryPage(): ReactElement {
   const t = useT();
@@ -100,6 +106,9 @@ export function LibraryPage(): ReactElement {
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [notice, setNotice] = useState("");
+  const upload = useRef<HTMLInputElement>(null);
+  const [opening, setOpening] = useState(false);
+  const [fileError, setFileError] = useState("");
 
   const refresh = () =>
     Promise.all([cmd<{ definitions: LibraryRow[]; aliases: AliasRow[] }>("library.list"), cmd<TrashRow[]>("library.trash"), cmd<Duplicates>("library.duplicates")]).then(
@@ -163,6 +172,18 @@ export function LibraryPage(): ReactElement {
   };
   /** Bumped when a dialog closed, once the lists it changed are drawn again: the effect below gives the keyboard back. */
   const [focusBack, setFocusBack] = useState(0);
+  const openFile = async (file: File, from: HTMLElement) => {
+    setOpening(true);
+    setFileError("");
+    try {
+      const base64 = await fileBase64(file);
+      openFrom(from, { kind: "definition", source: { kind: "import", base64 } });
+    } catch (error) {
+      setFileError((error as Error).message);
+    } finally {
+      setOpening(false);
+    }
+  };
   const closeDialog = () => {
     setDialog(null);
     setFocusBack((n) => n + 1);
@@ -194,6 +215,8 @@ export function LibraryPage(): ReactElement {
   }, [notice]);
   const menuRow = menu ? byId.get(menu.id) : undefined;
   const mayEmpty = me ? can(me, "show:admin") : false;
+  const editor = t.definitionEditor;
+  const mayEdit = me ? can(me, "show:write") : false;
 
   return (
     <div className="library-page">
@@ -202,6 +225,24 @@ export function LibraryPage(): ReactElement {
           {t.library} <span className="count">({rows.length})</span>
         </h2>
         <p className="hint">{l.help}</p>
+        {mayEdit && (
+          <>
+            <div className="row qxf-library-actions">
+              <button type="button" className="primary" onClick={(event) => openFrom(event.currentTarget, { kind: "definition", source: { kind: "empty" } })}>{editor.new}</button>
+              <button type="button" onClick={(event) => openFrom(event.currentTarget, { kind: "definition-template" })}>{editor.template}</button>
+              <button type="button" disabled={opening} onClick={(event) => {
+                opener.current = event.currentTarget;
+                upload.current?.click();
+              }}>{opening ? t.loading : editor.import}</button>
+              <input ref={upload} type="file" accept=".qxf" hidden onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file && opener.current) void openFile(file, opener.current);
+              }} />
+            </div>
+            {fileError && <p className="error" role="alert">{fileError}</p>}
+          </>
+        )}
         <div className="library-filters" role="search" aria-label={l.filters}>
           <input className="search" type="search" aria-label={t.search} placeholder={l.searchPlaceholder} value={filter.search} onChange={(e) => setFilter({ ...filter, search: e.target.value })} />
           <select aria-label={l.manufacturer} value={filter.manufacturer} onChange={(e) => setFilter({ ...filter, manufacturer: e.target.value })}>
@@ -420,6 +461,7 @@ export function LibraryPage(): ReactElement {
           row={menuRow}
           at={menu}
           l={l}
+          mayEdit={mayEdit}
           onClose={() => setMenu(null)}
           onPick={(d) => {
             lastRow.current = menu.id;
@@ -435,6 +477,10 @@ export function LibraryPage(): ReactElement {
             window.setTimeout(() => setDialog(d), 0);
           }}
         />
+      )}
+      {dialog?.kind === "definition" && <DefinitionEditor initialSource={dialog.source} onClose={closeDialog} onSaved={() => void refresh()} />}
+      {dialog?.kind === "definition-template" && (
+        <DefinitionTemplate rows={rows} onClose={closeDialog} onPick={(source) => setDialog({ kind: "definition", source })} />
       )}
       {dialog?.kind === "delete" && <DeleteDialog row={dialog.row} l={l} onClose={closeDialog} onDone={done} />}
       {dialog?.kind === "duplicate" && <DuplicateDialog row={dialog.row} rows={rows} l={l} onClose={closeDialog} onDone={done} />}
@@ -465,7 +511,8 @@ function Chips({ row, l }: { row: LibraryRow; l: L }): ReactElement {
 }
 
 /** Right-click, a long press, the row's ⋯ button or Shift+F10: what can be done with one definition. */
-function RowMenu({ row, at, l, onClose, onPick }: { row: LibraryRow; at: { x: number; y: number }; l: L; onClose: () => void; onPick: (d: Dialog) => void }): ReactElement {
+function RowMenu({ row, at, l, mayEdit, onClose, onPick }: { row: LibraryRow; at: { x: number; y: number }; l: L; mayEdit: boolean; onClose: () => void; onPick: (d: Dialog) => void }): ReactElement {
+  const t = useT().definitionEditor;
   const { box, style } = useFloatingMenu(at, onClose);
   const trap = useMenuFocus(box);
   useEffect(() => box.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true }), [box]);
@@ -494,6 +541,8 @@ function RowMenu({ row, at, l, onClose, onPick }: { row: LibraryRow; at: { x: nu
       <button onClick={() => onPick({ kind: "duplicate", row })}>
         <span aria-hidden="true">⧉</span> {l.duplicate}
       </button>
+      {mayEdit && row.folder === "venue" && <button onClick={() => onPick({ kind: "definition", source: { kind: "library", id: row.id, action: "edit" } })}>{t.edit}</button>}
+      {mayEdit && <button onClick={() => onPick({ kind: "definition", source: { kind: "library", id: row.id, action: "copy" } })}>{t.editCopy}</button>}
       {!row.aliasedTo && (
         <button onClick={() => onPick({ kind: "alias", row })}>
           <span aria-hidden="true">⇢</span> {l.forward}
@@ -503,6 +552,32 @@ function RowMenu({ row, at, l, onClose, onPick }: { row: LibraryRow; at: { x: nu
         <span aria-hidden="true">🗑</span> {l.delete}
       </button>
     </div>
+  );
+}
+
+function DefinitionTemplate({ rows, onClose, onPick }: {
+  rows: LibraryRow[];
+  onClose: () => void;
+  onPick: (source: QxfEditSource) => void;
+}): ReactElement {
+  const texts = useT();
+  const t = texts.definitionEditor;
+  const l = texts.libraryPage;
+  const [selected, setSelected] = useState<LibraryRow>();
+  return (
+    <Modal label={t.startTitle} className="narrow qxf-template" onClose={onClose}>
+      <h2>{t.startTitle}</h2>
+      <SearchPicker title={texts.definition} items={rows.filter((row) => row.folder !== "builtin").map((row) => ({
+        key: row.id, label: named(row), detail: folderName(l, row.folder), current: selected?.id === row.id,
+      }))} onPick={(item) => setSelected(rows.find((row) => row.id === item.key))} searchFrom={0} heading={false} />
+      <p className="hint">{t.startHelp}</p>
+      <div className="row qxf-library-actions">
+        <button type="button" className="ghost" onClick={onClose}>{texts.cancel}</button>
+        {selected?.folder === "venue" && <button type="button" onClick={() => onPick({ kind: "library", id: selected.id, action: "edit" })}>{t.openPrivate}</button>}
+        <button type="button" className="primary" disabled={!selected}
+          onClick={() => { if (selected) onPick({ kind: "library", id: selected.id, action: "copy" }); }}>{t.copy}</button>
+      </div>
+    </Modal>
   );
 }
 

@@ -1,0 +1,405 @@
+import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { parseQxf } from "../../src/plugins/light/venue/qxf-import.js";
+import type { QxfDraft } from "../../src/plugins/light/venue/qxf-draft.js";
+
+const manufacturer = "Test Editor";
+const movingModel = "Lyre 16 bits";
+const importModel = "Appareil importé";
+const fixedId = "definition-editor-ui";
+
+async function command<T = unknown>(request: APIRequestContext, name: string, data: unknown = {}): Promise<T> {
+  const response = await request.post(`/api/plugins/light/commands/${name}`, { headers: { authorization: "Bearer ui-test-token" }, data });
+  if (!response.ok()) throw new Error(`${name}: ${response.status()} ${await response.text()}`);
+  return ((await response.json()) as { result: T }).result;
+}
+
+async function openLibrary(page: Page): Promise<void> {
+  page.setDefaultTimeout(5000);
+  await page.goto("/#token=ui-test-token");
+  await page.getByRole("button", { name: "Bibliothèque", exact: true }).click();
+}
+
+async function snap(locator: Locator, name: string): Promise<void> {
+  const folder = process.env.UI_T39_SCREENSHOTS;
+  if (folder) await locator.screenshot({ path: `${folder}/${name}.png`, animations: "disabled" });
+}
+
+function editorOf(page: Page): Locator {
+  return page.getByRole("dialog", { name: "Éditeur de définition", exact: true });
+}
+
+test.afterEach(async ({ request }) => {
+  const fixtures = await command<{ id: string }[]>(request, "venue.fixture.list");
+  if (fixtures.some(({ id }) => id === fixedId)) await command(request, "venue.fixture.delete", { id: fixedId });
+  const library = await command<{ definitions: { id: string; manufacturer: string }[] }>(request, "library.list");
+  for (const row of library.definitions.filter((item) => item.manufacturer === manufacturer && item.id.startsWith("venue/"))) {
+    await command(request, "library.delete", { id: row.id, force: true });
+  }
+  await command(request, "library.trash.empty");
+});
+
+async function addChannel(editor: Locator, name: string, group: string, preset?: string): Promise<void> {
+  await editor.getByRole("button", { name: "Ajouter un canal", exact: true }).click();
+  const label = editor.getByRole("textbox", { name: "Nom du canal", exact: true });
+  await expect(label).toBeFocused();
+  await label.fill(name);
+  await editor.getByRole("combobox", { name: "Groupe QLC+", exact: true }).fill(group);
+  if (preset) await editor.getByRole("combobox", { name: "Préréglage", exact: true }).fill(preset);
+}
+
+test("creates a 16-bit fixture, inspects its DMX modes, previews, saves and restores its definition", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await openLibrary(page);
+  await page.getByRole("button", { name: "Nouvelle définition", exact: true }).click();
+  const editor = editorOf(page);
+  await editor.getByRole("textbox", { name: "Fabricant", exact: true }).fill(manufacturer);
+  await editor.getByRole("textbox", { name: "Modèle", exact: true }).fill(movingModel);
+  const type = editor.getByRole("combobox", { name: "Type", exact: true });
+  const typeOptions = await type.evaluate((field: HTMLInputElement) => Array.from(field.list?.options ?? [], (option) => option.value));
+  expect(typeOptions).toContain("LED Bar (Beams)");
+  expect(typeOptions).not.toContain("LED Bar");
+  await type.fill("Moving Head");
+  await editor.getByRole("textbox", { name: "Notes", exact: true }).fill("Version d’origine");
+  await snap(editor, "desktop-identity");
+  const identity = editor.getByRole("tab", { name: "Identité" });
+  await identity.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(editor.getByRole("tab", { name: "Canaux" })).toBeFocused();
+  await addChannel(editor, "Pan", "Pan", "PositionPan");
+  await editor.getByRole("combobox", { name: "Octet DMX" }).selectOption("0");
+  await addChannel(editor, "Pan fin", "Pan", "PositionPanFine");
+  await editor.getByRole("combobox", { name: "Octet DMX" }).selectOption("1");
+  await addChannel(editor, "Roue", "Colour");
+
+  const ranges = editor.getByRole("region", { name: "Plages DMX" });
+  await ranges.getByRole("button", { name: "Ajouter une plage" }).click();
+  let last = ranges.locator("fieldset").last();
+  const rangePresets = last.getByRole("combobox", { name: "Préréglage", exact: true });
+  const rangeOptions = await rangePresets.evaluate((field: HTMLInputElement) => Array.from(field.list?.options ?? [], (option) => option.value));
+  expect(rangeOptions).toEqual(expect.arrayContaining(["GoboMacro", "PrismEffectOn", "ResetAll"]));
+  for (const name of ["GoboIndex", "PrismOn", "Reset"]) expect(rangeOptions).not.toContain(name);
+  await last.getByRole("spinbutton", { name: "Max", exact: true }).fill("31");
+  await last.getByRole("textbox", { name: "Nom de la plage" }).fill("Rouge");
+  await last.getByRole("textbox", { name: "Couleur de case", exact: true }).fill("#ff0000");
+  await expect(ranges).toContainText("32–255");
+  await ranges.getByRole("button", { name: "Ajouter une plage" }).click();
+  last = ranges.locator("fieldset").last();
+  await last.getByRole("spinbutton", { name: "Min", exact: true }).fill("31");
+  await expect(ranges.getByRole("status").filter({ hasText: "se chevauchent" })).toBeVisible();
+  await last.getByRole("spinbutton", { name: "Min", exact: true }).fill("32");
+  await last.getByRole("spinbutton", { name: "Max", exact: true }).fill("255");
+  await last.getByRole("textbox", { name: "Nom de la plage" }).fill("Vert");
+  await last.getByRole("textbox", { name: "Couleur de case", exact: true }).fill("#00ff00");
+  await snap(editor, "desktop-channels");
+
+  await editor.getByRole("tab", { name: "Modes" }).click();
+  await editor.getByRole("button", { name: "Ajouter un mode" }).click();
+  const add = editor.getByRole("button", { name: "Ajouter au mode", exact: true });
+  for (const name of ["Roue", "Pan", "Pan fin"]) {
+    await editor.getByRole("combobox", { name: "Canal", exact: true }).selectOption({ label: name });
+    await add.click();
+  }
+  await editor.getByRole("button", { name: "Monter Pan", exact: true }).click();
+  await editor.getByRole("button", { name: "Monter Pan fin", exact: true }).click();
+  await editor.getByText("Liaisons entre canaux", { exact: true }).click();
+  await editor.getByRole("combobox", { name: "Canal à relier" }).selectOption({ label: "2 · Pan fin" });
+  await editor.getByRole("combobox", { name: "Agit sur", exact: true }).selectOption({ label: "1 · Pan" });
+  await editor.getByText("Têtes", { exact: true }).click();
+  await editor.getByRole("button", { name: "Ajouter une tête" }).click();
+  const prepare = editor.getByRole("button", { name: "Vérifier avant d’enregistrer" });
+  await expect(prepare).toBeDisabled();
+  await editor.getByRole("tab", { name: "Identité" }).click();
+  const headError = editor.getByRole("button", { name: "Standard · Tête 1 sans canal" });
+  await headError.focus();
+  await headError.press("Enter");
+  const head = editor.getByRole("group", { name: "Tête 1", exact: true });
+  await expect(head).toBeFocused();
+  await expect(head).toHaveAccessibleDescription("Cochez au moins un canal ou retirez cette tête.");
+  await page.setViewportSize({ width: 820, height: 1050 });
+  await snap(editor, "tablet-empty-head");
+  await head.getByRole("checkbox", { name: "3 · Roue" }).check();
+  await editor.getByText("Aperçu du mode", { exact: true }).click();
+  await expect(editor.locator(".qxf-mode-preview")).toContainText("0–31 Rouge");
+  await expect(editor.locator(".qxf-mode-preview")).toContainText("Tête 1");
+  await page.setViewportSize({ width: 820, height: 1050 });
+  await editor.locator(".qxf-editor-body").evaluate((panel) => panel.scrollTo(0, 0));
+  await snap(editor, "tablet-mode");
+  await snap(editor.locator(".qxf-mode-preview"), "tablet-mode-preview");
+  await editor.getByRole("button", { name: "Copier le mode" }).click();
+  await editor.getByRole("textbox", { name: "Nom du mode" }).fill("Étendu");
+  await editor.getByText("Physique propre au mode", { exact: true }).click();
+  await editor.getByRole("spinbutton", { name: "Course pan (°)" }).fill("630");
+  await editor.getByRole("tab", { name: "Physique" }).click();
+  for (const [name, whole] of [["Course pan (°)", "540"], ["Course tilt (°)", "270"], ["Largeur (mm)", "120"],
+    ["Hauteur (mm)", "250"], ["Profondeur (mm)", "220"], ["Puissance (W)", "80"]]) {
+    const field = editor.getByRole("spinbutton", { name, exact: true });
+    await expect(field).toHaveAttribute("step", "1");
+    await field.fill(`${whole}.5`);
+    await expect(field).toHaveAccessibleDescription(/Saisissez un entier/);
+    await expect(prepare).toBeDisabled();
+    if (name === "Largeur (mm)") {
+      await field.fill("2147483648");
+      await expect(field).toHaveAttribute("aria-invalid", "true");
+      await expect(field).toHaveAccessibleDescription(/^Maximum /);
+      await field.fill("120.5");
+      await snap(editor, "tablet-integer-error");
+    }
+    await field.fill(whole);
+    await expect(field).not.toHaveAttribute("aria-invalid", "true");
+  }
+  for (const [name, decimal] of [["Faisceau max. (°)", "25.5"], ["Poids (kg)", "6.25"]]) {
+    const field = editor.getByRole("spinbutton", { name, exact: true });
+    await expect(field).toHaveAttribute("step", "any");
+    await field.fill(decimal);
+    await expect(field).not.toHaveAttribute("aria-invalid", "true");
+  }
+
+  await prepare.click();
+  const review = editor.getByRole("region", { name: "Aperçu de l’enregistrement" });
+  await expect(review).toContainText("Test-Editor-Lyre-16-bits.qxf");
+  await expect(review).toContainText("Aucun appareil du patch concerné.");
+  await expect(review.getByRole("heading")).toBeFocused();
+  await snap(editor, "tablet-save-preview");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(async () => editor.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await snap(editor, "phone-save-preview");
+  const openCommand = "**/api/plugins/light/commands/library.edit.open";
+  let releaseOpen!: () => void;
+  const holdOpen = new Promise<void>((resolve) => { releaseOpen = resolve; });
+  await page.route(openCommand, async (route) => {
+    await holdOpen;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    const reopening = page.waitForRequest(openCommand);
+    await editor.getByRole("button", { name: "Enregistrer la définition" }).click();
+    await reopening;
+    await expect(editor.getByRole("status").filter({ hasText: "Définition enregistrée." })).toBeVisible();
+    await expect(editor.getByRole("status")).toHaveCount(1);
+    await expect(editor.getByText("Chargement…", { exact: true })).toHaveCount(0);
+    await expect(editor.getByRole("heading", { name: `${manufacturer} ${movingModel}` })).toBeVisible();
+    await snap(editor, "phone-saved-reopening");
+  } finally {
+    releaseOpen();
+  }
+  await editor.getByRole("tab", { name: "Identité" }).click();
+  await expect(editor.getByRole("textbox", { name: "Notes", exact: true })).toHaveValue("Version d’origine");
+  const library = await command<{ definitions: { id: string; model: string }[] }>(request, "library.list");
+  const id = library.definitions.find((item) => item.model === movingModel)?.id;
+  expect(id).toMatch(/^venue\//);
+  const saved = await command<{ draft: QxfDraft }>(request, "library.edit.open", { source: { kind: "library", id, action: "edit" } });
+  expect(saved.draft.modes.map((mode) => mode.name)).toEqual(["Standard", "Étendu"]);
+  expect(saved.draft.modes[0]?.channels.map((slot) => saved.draft.channels.find((ch) => ch.id === slot.channel)?.name)).toEqual(["Pan", "Pan fin", "Roue"]);
+  expect(saved.draft.modes[0]?.channels[1]?.actsOn).toBe(saved.draft.modes[0]?.channels[0]?.id);
+  expect(saved.draft.modes[0]?.heads[0]?.channels).toEqual([saved.draft.modes[0]?.channels[2]?.id]);
+  const xml = await command<{ xml: string }>(request, "library.get", { id });
+  const model = parseQxf(xml.xml);
+  expect(model.modes.map((mode) => [mode.panMax, mode.tiltMax])).toEqual([[undefined, undefined], [630, 270]]);
+  expect([model.panMax, model.tiltMax]).toEqual([540, 270]);
+  expect(saved.draft.physical).toMatchObject({ width: 120, height: 250, depth: 220, power: 80, weight: 6.25, beamAngle: 25.5 });
+
+  await editor.getByRole("textbox", { name: "Notes", exact: true }).fill("Notes modifiées");
+  await prepare.click();
+  await expect(review).toContainText("Aucun appareil du patch concerné.");
+  const patch = { id: fixedId, name: "Lyre test éditeur", manufacturer, model: movingModel, mode: "Standard", universe: 2, address: 101 };
+  await command(request, "venue.fixture.put", { fixture: patch });
+  const save = editor.getByRole("button", { name: "Enregistrer la définition" });
+  await save.click();
+  await expect(editor.getByRole("alert")).toContainText("Votre brouillon est conservé.");
+  await expect(editor.getByRole("button", { name: "Rouvrir la définition" })).toHaveCount(0);
+  await expect(save).toHaveCount(0);
+  const refresh = editor.getByRole("button", { name: "Recalculer l’aperçu" });
+  await expect(refresh).toBeEnabled();
+  await snap(editor, "phone-stale-preview");
+  await editor.getByRole("button", { name: "Revenir au brouillon" }).click();
+  await expect(editor.getByRole("textbox", { name: "Notes", exact: true })).toHaveValue("Notes modifiées");
+  await expect(refresh).toBeFocused();
+  await snap(editor, "phone-draft-kept");
+  await refresh.click();
+  await expect(review).toContainText(patch.name);
+  await save.click();
+  await expect(editor.getByRole("textbox", { name: "Notes", exact: true })).toHaveValue("Notes modifiées");
+  const undo = editor.getByRole("button", { name: "Annuler l’enregistrement…" });
+  const restoreReview = editor.getByRole("region", { name: "Aperçu de la restauration" });
+  const restore = editor.getByRole("button", { name: "Restaurer cette version" });
+  const staleRestore = async () => {
+    await undo.click();
+    await expect(restoreReview).toContainText(patch.name);
+    const stamp = await restoreReview.locator("time").getAttribute("datetime");
+    expect(stamp).toBeTruthy();
+    await command(request, "venue.fixture.delete", { id: fixedId });
+    await restore.click();
+    await expect(editor.getByRole("alert")).toContainText("L’aperçu est périmé.");
+    await expect(restore).toHaveCount(0);
+    return stamp!;
+  };
+  await staleRestore();
+  await editor.getByRole("button", { name: "Revenir au brouillon" }).click();
+  await expect(editor.getByRole("textbox", { name: "Notes", exact: true })).toHaveValue("Notes modifiées");
+  await expect(prepare).toBeFocused();
+  await expect(refresh).toHaveCount(0);
+
+  await command(request, "venue.fixture.put", { fixture: patch });
+  const restoreAt = await staleRestore();
+  await snap(editor, "phone-stale-restore");
+  await refresh.click();
+  await expect(restoreReview).toContainText("Aucun appareil du patch concerné.");
+  await expect(restoreReview.locator("time")).toHaveAttribute("datetime", restoreAt);
+  await expect(save).toHaveCount(0);
+  await snap(editor, "phone-refreshed-restore");
+  await restore.click();
+  await expect(editor.getByRole("status").filter({ hasText: "Version restaurée." })).toBeVisible();
+  await expect(editor.getByRole("textbox", { name: "Notes", exact: true })).toHaveValue("Version d’origine");
+  const restored = await command<{ draft: QxfDraft }>(request, "library.edit.open", { source: { kind: "library", id, action: "edit" } });
+  expect(restored.draft.notes).toBe("Version d’origine");
+
+  await command(request, "venue.fixture.put", { fixture: patch });
+  await editor.getByRole("tab", { name: "Modes" }).click();
+  await editor.getByRole("button", { name: "Descendre Pan", exact: true }).click();
+  await prepare.click();
+  await expect(review).toContainText("Lyre test éditeur");
+  await expect(review).toContainText("Enregistrement bloqué");
+  await expect(editor.getByRole("button", { name: "Enregistrer la définition" })).toBeDisabled();
+  await snap(editor, "phone-blocked-patch");
+  expect(errors).toEqual([]);
+});
+
+test("opens a library template or imported QXF, copies a mode twice and retains its physical settings", async ({ page, request }) => {
+  await openLibrary(page);
+  await page.getByRole("button", { name: "Partir d’un modèle" }).click();
+  const choice = page.getByRole("dialog", { name: "Choisir une définition de départ" });
+  await choice.getByRole("searchbox").fill("Spot 7");
+  await choice.getByRole("button", { name: /Test Spot 7/ }).click();
+  await choice.getByRole("button", { name: "Faire une copie" }).click();
+  const editor = editorOf(page);
+  await expect(editor.getByRole("textbox", { name: "Modèle", exact: true })).toHaveValue("Spot 7");
+  await editor.getByRole("button", { name: "Vérifier avant d’enregistrer" }).click();
+  await expect(editor.getByRole("region", { name: "Aperçu de l’enregistrement" })).toContainText("Ce modèle existe");
+  await editor.getByRole("button", { name: "Revenir au brouillon" }).click();
+  await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Partir d’un modèle" })).toBeFocused();
+
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Ouvrir un .qxf" }).click();
+  await (await chooser).setFiles({
+    name: "synthetic.qxf", mimeType: "application/xml", buffer: Buffer.from(`<?xml version="1.0"?>
+    <FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition" vendor="keep">
+      <Manufacturer>${manufacturer}</Manufacturer><Model>${importModel}</Model><Type>Dimmer</Type>
+      <Channel Name="Dimmer" Preset="IntensityMasterDimmer"/>
+      <Mode Name="Standard" vendor="mode"><Channel Number="0">Dimmer</Channel></Mode>
+      <Physical><Focus PanMax="540" TiltMax="270"/><Lens DegreesMax="45"/></Physical>
+    </FixtureDefinition>`),
+  });
+  await expect(editor.getByRole("textbox", { name: "Modèle", exact: true })).toHaveValue(importModel);
+  await editor.getByRole("tab", { name: "Modes" }).click();
+  const copy = editor.getByRole("button", { name: "Copier le mode" });
+  const modeName = editor.getByRole("textbox", { name: "Nom du mode" });
+  await copy.click();
+  await modeName.fill("Départ");
+  await editor.getByText("Physique propre au mode", { exact: true }).click();
+  await expect(editor.getByRole("spinbutton", { name: "Course tilt (°)" })).toHaveAttribute("placeholder", "270");
+  await editor.getByRole("spinbutton", { name: "Course pan (°)" }).fill("630");
+  await snap(editor, "desktop-physics-override");
+  await copy.click();
+  await modeName.fill("Final");
+  await editor.getByText("Physique propre au mode", { exact: true }).click();
+  await expect(editor.getByRole("spinbutton", { name: "Course pan (°)" })).toHaveValue("630");
+  await editor.getByRole("combobox", { name: "Modes", exact: true }).selectOption({ label: "Départ · 1 DMX" });
+  await editor.getByRole("button", { name: "Retirer Départ", exact: true }).click();
+  await editor.getByRole("button", { name: "Vérifier avant d’enregistrer" }).click();
+  await editor.getByRole("button", { name: "Enregistrer la définition" }).click();
+  await expect(editor.getByRole("status").filter({ hasText: "Définition enregistrée." })).toBeVisible();
+  const download = page.waitForEvent("download");
+  await editor.getByRole("button", { name: /Exporter le \.qxf/ }).click();
+  expect((await download).suggestedFilename()).toBe("Test-Editor-Appareil-importe.qxf");
+  const library = await command<{ definitions: { id: string; model: string }[] }>(request, "library.list");
+  const id = library.definitions.find((item) => item.model === importModel)?.id;
+  const { xml } = await command<{ xml: string }>(request, "library.get", { id });
+  const model = parseQxf(xml);
+  expect(xml.match(/vendor="mode"/g)?.length).toBe(2);
+  expect(model.modes.map((mode) => [mode.name, mode.panMax, mode.tiltMax, mode.beamAngle])).toEqual([
+    ["Standard", undefined, undefined, undefined], ["Final", 630, 270, 45],
+  ]);
+});
+
+test("keeps legacy layout for a note edit and reopens a concurrently changed source on confirmation", async ({ page, request }) => {
+  const legacyModel = "Lyre définition ancienne";
+  const legacy = Buffer.from(`<?xml version="1.0"?>
+  <FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition">
+    <Manufacturer>${manufacturer}</Manufacturer><Model>Lyre ancienne importée</Model><Type>Moving Head</Type>
+    <Channel Name="Pan"><Group Byte="0">Pan</Group><Colour>Warm White</Colour></Channel>
+    <Channel Name="Pan" Preset="PositionPan"/>
+    <Mode Name="Standard"><Channel Number="0">Pan</Channel></Mode>
+    <Mode Name="Standard"><Channel Number="0">Pan</Channel></Mode>
+    <Physical><Lens DegreesMin="30" DegreesMax="10"/></Physical>
+  </FixtureDefinition>`);
+  await openLibrary(page);
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Ouvrir un .qxf" }).click();
+  await (await chooser).setFiles({ name: "legacy.qxf", mimeType: "application/xml", buffer: legacy });
+  const editor = editorOf(page);
+  const notes = editor.getByRole("textbox", { name: "Notes", exact: true });
+  const preview = editor.getByRole("button", { name: "Vérifier avant d’enregistrer" });
+  const save = editor.getByRole("button", { name: "Enregistrer la définition" });
+  await editor.getByRole("textbox", { name: "Modèle", exact: true }).fill(legacyModel);
+  await notes.fill("Note pour la définition historique");
+  await expect(preview).toBeEnabled();
+
+  await editor.getByRole("tab", { name: "Physique" }).click();
+  const beam = editor.getByRole("spinbutton", { name: "Faisceau max. (°)", exact: true });
+  await expect(beam).toHaveAttribute("aria-invalid", "true");
+  await beam.fill("35");
+  await expect(preview).toBeDisabled();
+  await expect(editor.getByText("Deux canaux ont le même nom.")).toBeVisible();
+  await expect(editor.getByText("Deux modes ont le même nom.")).toBeVisible();
+  await beam.fill("10");
+  await expect(preview).toBeEnabled();
+
+  await editor.getByRole("tab", { name: "Canaux" }).click();
+  const colour = editor.getByRole("combobox", { name: "Composante couleur" });
+  await expect(colour).toHaveValue("Warm White");
+  const colourOptions = await colour.evaluate((field: HTMLInputElement) => Array.from(field.list?.options ?? [], (option) => option.value));
+  expect(colourOptions).toContain("Indigo");
+  expect(colourOptions).not.toContain("Warm White");
+  const presets = editor.getByRole("combobox", { name: "Préréglage", exact: true });
+  const channelOptions = await presets.evaluate((field: HTMLInputElement) => Array.from(field.list?.options ?? [], (option) => option.value));
+  expect(channelOptions).toContain("BeamFocusNearFar");
+  expect(channelOptions).toContain("GoboIndex");
+  expect(channelOptions).not.toContain("BeamFocus");
+
+  await preview.click();
+  await save.click();
+  await expect(editor.getByRole("status").filter({ hasText: "Définition enregistrée." })).toBeVisible();
+  await editor.getByRole("tab", { name: "Identité" }).click();
+  await expect(notes).toHaveValue("Note pour la définition historique");
+  const library = await command<{ definitions: { id: string; model: string }[] }>(request, "library.list");
+  const id = library.definitions.find((item) => item.model === legacyModel)?.id;
+  expect(id).toBeDefined();
+  const source = { kind: "library", id, action: "edit" };
+  const current = await command<{ draft: QxfDraft; version: string }>(request, "library.edit.open", { source });
+  expect(current.draft.channels.map(({ name }) => name)).toEqual(["Pan", "Pan"]);
+  expect(current.draft.modes.map(({ name }) => name)).toEqual(["Standard", "Standard"]);
+  expect(current.draft.physical).toMatchObject({ beamAngleMin: 30, beamAngle: 10 });
+
+  await notes.fill("Mon brouillon local");
+  await preview.click();
+  const external = { source, version: current.version, draft: { ...current.draft, notes: "Note écrite ailleurs" } };
+  const { token } = await command<{ token: string }>(request, "library.edit", { ...external, dryRun: true });
+  await command(request, "library.edit", { ...external, token });
+  await save.click();
+  await expect(editor.getByRole("alert")).toContainText("La définition d’origine a changé.");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await snap(editor, "phone-stale-source");
+  await editor.getByRole("button", { name: "Revenir au brouillon" }).click();
+  await expect(notes).toHaveValue("Mon brouillon local");
+  await expect(preview).toBeDisabled();
+  const reload = editor.getByRole("button", { name: "Rouvrir la définition" });
+  page.once("dialog", (dialog) => void dialog.dismiss());
+  await reload.click();
+  await expect(notes).toHaveValue("Mon brouillon local");
+  page.once("dialog", (dialog) => void dialog.accept());
+  await reload.click();
+  await expect(notes).toHaveValue("Note écrite ailleurs");
+});

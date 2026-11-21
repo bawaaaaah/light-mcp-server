@@ -7,7 +7,7 @@
  * `shared/<file>` (data/fixtures, every venue's). The trash keeps each removed file in a folder of its own under
  * data/backups/deleted-definitions, with where it came from; nothing is purged by itself (decision Q3).
  */
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -83,12 +83,14 @@ export function copyDefinition(source: string, target: string): FixtureDefinitio
 }
 
 /** Bytes written through a temporary file renamed over the target: the library never reads half a file. */
-export function writeWhole(target: string, bytes: Uint8Array): void {
+export function writeWhole(target: string, bytes: Uint8Array, exclusive = false, beforePublish?: () => void): void {
   mkdirSync(path.dirname(target), { recursive: true });
   const tmp = `${target}.tmp-${randomBytes(6).toString("hex")}`;
   try {
     writeFileSync(tmp, bytes);
-    renameSync(tmp, target);
+    beforePublish?.();
+    if (exclusive) linkSync(tmp, target); // publish a new file atomically without clobbering a concurrent creation
+    else renameSync(tmp, target);
   } finally {
     rmSync(tmp, { force: true });
   }

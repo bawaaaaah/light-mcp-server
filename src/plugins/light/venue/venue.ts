@@ -298,7 +298,7 @@ export class Venue {
    * definition dropped into data/fixtures/ while the server runs is used by the next import or
    * library listing, without a restart. Cheap when nothing changed (one stat per file).
    */
-  refreshDefinitions(): void {
+  refreshDefinitions(force = false): void {
     const files = this.definitionDirs.flatMap(listQxfFiles);
     const stamp = files
       .map((f) => {
@@ -306,7 +306,7 @@ export class Venue {
         return `${f}:${st.size}:${st.mtimeMs}`;
       })
       .join("\n");
-    if (stamp === this.definitionStamp) return;
+    if (!force && stamp === this.definitionStamp) return;
     this.definitionStamp = stamp;
     this.definitions.length = 0;
     this.definitionSources = [];

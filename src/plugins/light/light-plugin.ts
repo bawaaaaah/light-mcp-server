@@ -11,7 +11,8 @@ import type { InstallMachine } from "./data/install-machine.js";
 import { wsConnectionOf } from "../../core/ws-rest.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import express, { type Request, type Response, type Router } from "express";
-import { applyRestore, packArchive, previewRestore, readArchive, restoreBackupDir, type RestorePreview, type RestoreResult, type RestoreTargets } from "./data/archive.js";
+import { WriterBusyError } from "./venue/definition-lock.js";
+import { applyRestore, withArchivePacker, previewRestore, readArchive, restoreBackupDir, type RestorePreview, type RestoreResult, type RestoreTargets } from "./data/archive.js";
 import { definitionDirsFor, FixturePolicySchema, type FixturePolicy } from "./data/archive-fixtures.js";
 import { z } from "zod";
 import type { AuthMiddleware } from "../../core/auth.js";
@@ -87,6 +88,8 @@ export interface LightPluginOptions {
   eventBus: EventBus;
   config?: ScopedConfigStore;
   auth?: AuthMiddleware;
+  /** Persistent installation key used to sign definition previews across separate CLI invocations. */
+  definitionReviewKey?: () => string | Promise<string>;
   installMachine?: (light: LightPlugin) => InstallMachine;
   /** Root of the data folders (machine/venues/shows). Default: <repo>/data. */
   dataRoot?: string;
@@ -245,7 +248,7 @@ export class LightPlugin implements McpPlugin {
     registerColourPresetCommands(this.commands, this.runtime, this.colours);
     registerImportCommands(this.commands, { runtime: this.runtime, show: this.show, mappings, mapper: this.mapper, tempo: this.tempo, importsDir: path.join(dataRoot, "imports"), fixturesDir: path.join(dataRoot, "fixtures"), ...(opts.now ? { now: opts.now } : {}) });
     // the fixture library (T20b): list, duplicates, duplicate, delete to a trash, merge (pick or alias)
-    registerLibraryCommands(this.commands, { runtime: this.runtime, dataRoot, venue: () => this.config.venue, ...(opts.now ? { now: opts.now } : {}) });
+    registerLibraryCommands(this.commands, { runtime: this.runtime, dataRoot, venue: () => this.config.venue, definitionReviewKey: opts.definitionReviewKey, ...(opts.now ? { now: opts.now } : {}) });
 
     // files: open, copy, archive, restore, backups
     this.files = {
@@ -388,6 +391,17 @@ export class LightPlugin implements McpPlugin {
     };
   }
 
+  /** Read one committed view of the show, including its buffered live levels. */
+  exportArchive(withVenue: boolean): Uint8Array {
+    return withArchivePacker(this.definitionDirs(this.config.venue), pack => {
+      this.show.flushLive();
+      return pack({
+        show: { id: this.config.show, dir: this.show.root, extra: this.showExtra() },
+        venue: withVenue ? { id: this.config.venue, dir: this.venue.store.root } : undefined,
+      });
+    });
+  }
+
   /** What restoring an archive would change (show, venue, definitions); nothing is written. */
   previewArchive(bytes: Uint8Array, fixtures: FixturePolicy = "missing"): RestorePreview {
     return previewRestore(readArchive(bytes), this.restoreTargets(), fixtures);
@@ -400,13 +414,14 @@ export class LightPlugin implements McpPlugin {
    */
   private restoreArchive(bytes: Uint8Array, fixtures: FixturePolicy = "missing", keepMachine: readonly string[] = []): RestoreResult & { manifest: ReturnType<typeof readArchive>["manifest"] } {
     const content = readArchive(bytes);
-    this.runtime.flushHeld(); // the show replaced is backed up with its heads where they are frozen (T26)
-    this.runtime.stopAll();
-    try {
-      return { manifest: content.manifest, ...applyRestore(content, this.restoreTargets(), fixtures, restoreBackupDir(this.dataRoot), keepMachine) };
-    } finally {
-      this.reloadFromDisk(); // also re-reads the definitions that were added or replaced; after a failure, what is on disk now
-    }
+    const restored = applyRestore(content, this.restoreTargets(), fixtures, restoreBackupDir(this.dataRoot), keepMachine, {
+      beforeWrite: () => {
+        this.runtime.flushHeld(); // back up held heads in their current positions (T26)
+        this.runtime.stopAll();
+      },
+      reload: () => this.reloadFromDisk(),
+    });
+    return { manifest: content.manifest, ...restored };
   }
 
   /** Sends MIDI feedback for state changes (all of it with `full`); silent on standby, where QLC+ holds the controllers. */
@@ -696,9 +711,12 @@ export class LightPlugin implements McpPlugin {
     router.get("/state", (_req, res) => res.json(this.state()));
     router.get("/archive", (req: Request, res: Response) => {
       if (!this.opts.auth?.can(credential(req), "show:write") && this.opts.auth) throw new HttpError(403, say("droit requis : show:write", "right required: show:write"));
-      const withVenue = req.query.venue !== "0";
-      this.show.flushLive(); // live levels not yet on disk
-      const zip = packArchive({ show: { id: this.config.show, dir: this.show.root, extra: this.showExtra() }, venue: withVenue ? { id: this.config.venue, dir: this.venue.store.root } : undefined, definitionDirs: this.definitionDirs(this.config.venue) });
+      let zip: Uint8Array;
+      try { zip = this.exportArchive(req.query.venue !== "0"); }
+      catch (error) {
+        if (error instanceof WriterBusyError) throw new HttpError(409, error.message);
+        throw error;
+      }
       res.setHeader("content-type", "application/zip");
       res.setHeader("content-disposition", `attachment; filename="${this.config.show}.lightshow"`);
       res.send(Buffer.from(zip));

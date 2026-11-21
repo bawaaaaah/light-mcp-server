@@ -1,7 +1,13 @@
+import express from "express";
+import { EventEmitter, once } from "node:events";
 import { expect } from "chai";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { errorHandler } from "../../../src/core/http-errors.js";
+import { readArchive } from "../../../src/plugins/light/data/archive.js";
+import { applyInstallChanges } from "../../../src/plugins/light/data/install-restore.js";
+import { inventoryInstallFiles } from "../../../src/plugins/light/data/install-inventory.js";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
 import { CommandError, systemContext } from "../../../src/plugins/light/commands/registry.js";
@@ -34,6 +40,85 @@ describe("show files (new, open, duplicate, reset, backups)", () => {
       midiNative: null,
     });
     await run("import.qxw", { xml: readFileSync(new URL("../../fixtures/synthetic.qxw", import.meta.url), "utf8"), apply: true });
+  });
+
+  it("keeps provisional installation data out of HTTP exports, show copies and backup retention", async () => {
+    await run("group.put", { group: { id: "group", name: "Original" } });
+    const group = "shows/default/groups/group.json";
+    const original = readFileSync(join(dataRoot, group));
+    const provisional = Buffer.from(JSON.stringify({ id: "group", name: "Provisional" }));
+    const backups = join(dataRoot, "backups");
+    mkdirSync(backups, { recursive: true });
+    const stamp = (day: number) => `default-2026-01-${String(day).padStart(2, "0")}_12-00-00-auto.lightshow`;
+    const previous = Array.from({ length: 14 }, (_, i) => stamp(i + 1));
+    const archive = plugin.exportArchive(false);
+    for (const name of previous) writeFileSync(join(backups, name), archive);
+    const history = join(backups, "shows", "default");
+    mkdirSync(history, { recursive: true });
+    for (let i = 0; i < 501; i++) mkdirSync(join(history, `2024-01-01T00-00-00-000Z-${i}`));
+    const automatic = () => readdirSync(backups).filter(name => name.endsWith("-auto.lightshow")).sort();
+    const today = new Date(2026, 0, 15, 12);
+    const app = express();
+    const router = express.Router();
+    plugin.registerHttpRoutes(router);
+    app.use("/api/plugins/light", router);
+    app.use(errorHandler());
+    const server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("TCP listener expected");
+    const endpoint = `http://127.0.0.1:${address.port}/api/plugins/light/archive`;
+    const gates = new EventEmitter();
+    const entered = once(gates, "entered");
+    let reloads = 0;
+    const restore = applyInstallChanges(dataRoot, inventoryInstallFiles(dataRoot), undefined, {
+      writes: new Map([[group, provisional], ["backups/" + stamp(15), archive]]), deletes: new Set(), createFolders: new Set(), removeFolders: new Set(),
+    }, async () => {
+      if (reloads++ === 0) {
+        gates.emit("entered");
+        await once(gates, "resume");
+        throw new Error("aborted reload");
+      }
+    }).then(() => expect.fail("restore must roll back"), (error: Error) => error);
+    const flush = plugin.show.flushLive.bind(plugin.show);
+    let flushes = 0;
+    plugin.show.flushLive = () => { flushes++; flush(); };
+    try {
+      await Promise.race([entered, restore.then(error => { throw error; })]);
+      expect(readFileSync(join(dataRoot, group))).to.deep.equal(provisional);
+      expect(automatic()).to.deep.equal([...previous, stamp(15)]);
+      for (const query of ["?venue=0", ""]) {
+        const blocked = await fetch(endpoint + query);
+        expect(blocked.status).to.equal(409);
+        expect(await blocked.text()).to.match(/écriture|writer/);
+      }
+      expect(flushes).to.equal(0);
+      const copied = await run("show.create", { name: "Copy", from: "default", open: false })
+        .then(() => expect.fail("copy must be refused"), (error: Error) => error);
+      expect(copied.message).to.match(/écriture|writer/);
+      expect(existsSync(join(dataRoot, "shows", "copy"))).to.equal(false);
+      expect(plugin.autoBackup(today)).to.equal(undefined);
+      expect(automatic()).to.deep.equal([...previous, stamp(15)]);
+      expect(readdirSync(history)).to.have.length(501);
+      gates.emit("resume");
+      expect((await restore).message).to.equal("aborted reload");
+      expect(readFileSync(join(dataRoot, group))).to.deep.equal(original);
+      expect(automatic()).to.deep.equal(previous);
+      const response = await fetch(endpoint + "?venue=0");
+      expect(response.status).to.equal(200);
+      const restored = readArchive(new Uint8Array(await response.arrayBuffer()));
+      expect(restored.show["groups/group.json"]).to.equal(original.toString());
+      expect(restored.manifest.venue).to.equal(undefined);
+      expect(plugin.autoBackup(today)).to.equal(stamp(15));
+      expect(automatic()).to.deep.equal([...previous.slice(1), stamp(15)]);
+      expect(readdirSync(history)).to.have.length(500);
+    } finally {
+      gates.emit("resume");
+      await restore;
+      plugin.show.flushLive = flush;
+      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+      rmSync(history, { recursive: true, force: true });
+    }
   });
 
   it("creates an empty show on the same venue, opens it, and goes back", async () => {

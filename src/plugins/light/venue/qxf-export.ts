@@ -7,7 +7,8 @@
  * venue's corrections has no place in a `.qxf`: `planCorrections` names it, the export says it.
  */
 import { say } from "../../../core/lang.js";
-import { decodeXmlReferences, definitionFileName } from "./definition-files.js";
+import { attr, childrenNamed, scan, setAttr, type Edit, type XmlElement } from "./qxf-xml.js";
+import { definitionFileName } from "./definition-files.js";
 import { foldLatin } from "./names.js";
 import { headsOf, partsOf } from "./heads.js";
 import type { FixtureOverrides } from "./overrides.js";
@@ -49,120 +50,6 @@ export interface PromisedRetouch {
   written: (again: FixtureDefinition) => boolean;
 }
 
-// ---- a minimal XML scanner: element positions, enough to edit a .qxf in place
-
-interface XmlAttr {
-  name: string;
-  /** Raw value (entities not decoded) and where it sits, quotes excluded. */
-  raw: string;
-  valueStart: number;
-  valueEnd: number;
-}
-
-interface XmlElement {
-  name: string;
-  attrs: XmlAttr[];
-  /** `<` of the start tag; just after the last attribute; just after the start tag's `>`. */
-  start: number;
-  attrsEnd: number;
-  openEnd: number;
-  /** `<` of the end tag (= openEnd for a self-closing one); just after the element. */
-  closeStart: number;
-  end: number;
-  /** Written `<X/>`: no end tag, no content. */
-  selfClosing: boolean;
-  children: XmlElement[];
-}
-
-/**
- * An attribute's value as the import reads it (qxf-import.ts): trimmed, the five predefined entities and the numeric
- * character references decoded in one pass by the import's own function (`decodeXmlReferences`; HTML's named
- * entities stay as written on both sides). Names compared through this match those of the parsed definition; a
- * DOCTYPE's own entities do not, and what is then not written is caught when the file is read again.
- */
-const decode = (s: string): string => decodeXmlReferences(s.trim());
-const escapeAttr = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
-
-const NAME_RE = /[^\s/>=]+/y;
-const ATTR_RE = /\s+([^\s=/>]+)\s*=\s*("[^"]*"|'[^']*')/y;
-
-/** The elements of an XML text, nested; comments, CDATA, processing instructions and the DOCTYPE skipped. Throws on a broken nesting. */
-function scan(xml: string): XmlElement[] {
-  const roots: XmlElement[] = [];
-  const stack: XmlElement[] = [];
-  let i = xml.indexOf("<");
-  const skipTo = (marker: string, from: number) => {
-    const at = xml.indexOf(marker, from);
-    if (at < 0) throw new Error("unterminated markup");
-    return at + marker.length;
-  };
-  while (i >= 0 && i < xml.length) {
-    let next: number;
-    if (xml.startsWith("<!--", i)) next = skipTo("-->", i + 4);
-    else if (xml.startsWith("<![CDATA[", i)) next = skipTo("]]>", i + 9);
-    else if (xml.startsWith("<?", i)) next = skipTo("?>", i + 2);
-    else if (xml.startsWith("<!", i)) {
-      // a DOCTYPE with an internal subset (`[ <!ENTITY …> ]`) ends at the `>` after its `]`
-      const gt = skipTo(">", i + 2);
-      const bracket = xml.indexOf("[", i);
-      next = bracket >= 0 && bracket < gt ? skipTo(">", skipTo("]", bracket + 1)) : gt;
-    }
-    else if (xml[i + 1] === "/") {
-      next = skipTo(">", i + 2);
-      const name = xml.slice(i + 2, next - 1).trim();
-      const open = stack.pop();
-      if (!open || open.name !== name) throw new Error(`unexpected </${name}>`);
-      open.closeStart = i;
-      open.end = next;
-    } else {
-      NAME_RE.lastIndex = i + 1;
-      const name = NAME_RE.exec(xml)?.[0];
-      if (!name) throw new Error("bad tag");
-      let at = NAME_RE.lastIndex;
-      const attrs: XmlAttr[] = [];
-      for (;;) {
-        ATTR_RE.lastIndex = at;
-        const m = ATTR_RE.exec(xml);
-        if (!m) break;
-        const quoted = m[2]!;
-        const valueEnd = ATTR_RE.lastIndex - 1;
-        attrs.push({ name: m[1]!, raw: quoted.slice(1, -1), valueStart: valueEnd - (quoted.length - 2), valueEnd });
-        at = ATTR_RE.lastIndex;
-      }
-      const attrsEnd = at;
-      const close = /\s*(\/?)>/y;
-      close.lastIndex = at;
-      const c = close.exec(xml);
-      if (!c) throw new Error(`bad tag <${name}>`);
-      next = close.lastIndex;
-      const el: XmlElement = { name, attrs, start: i, attrsEnd, openEnd: next, closeStart: next, end: next, selfClosing: !!c[1], children: [] };
-      (stack.at(-1)?.children ?? roots).push(el);
-      if (!c[1]) stack.push(el);
-    }
-    i = xml.indexOf("<", next);
-  }
-  if (stack.length) throw new Error(`unclosed <${stack.at(-1)!.name}>`);
-  return roots;
-}
-
-const attr = (el: XmlElement, name: string): string | undefined => {
-  const a = el.attrs.find((x) => x.name === name);
-  return a ? decode(a.raw) : undefined;
-};
-const childrenNamed = (el: XmlElement, name: string) => el.children.filter((c) => c.name === name);
-
-interface Edit {
-  at: number;
-  end: number;
-  text: string;
-}
-
-/** Sets an attribute: its value replaced where it is, or appended after the last attribute. */
-function setAttr(el: XmlElement, name: string, value: string): Edit {
-  const a = el.attrs.find((x) => x.name === name);
-  return a ? { at: a.valueStart, end: a.valueEnd, text: escapeAttr(value) } : { at: el.attrsEnd, end: el.attrsEnd, text: ` ${name}="${escapeAttr(value)}"` };
-}
-
 /** The spaces before an element on its line, or undefined when something else stands before it on that line. */
 function indentOf(xml: string, el: XmlElement): string | undefined {
   const lineStart = xml.lastIndexOf("\n", el.start - 1) + 1;
@@ -174,7 +61,7 @@ function indentOf(xml: string, el: XmlElement): string | undefined {
 const eol = (xml: string) => (xml.includes("\r\n") ? "\r\n" : "\n");
 
 /** A wheel slot's colour can be written: a plain range, or one QLC+ reads as a colour (ColorMacro, ColorDoubleMacro). */
-const COLOUR_PRESET = /^Color(Double)?Macro$/;
+export const wheelPresetCanStoreColor = (preset: string | undefined): boolean => !preset || /^Color(Double)?Macro$/.test(preset);
 
 /** Writes the corrections into a `.qxf` text (`writeQxfCorrections`), its text only. */
 export function applyQxfCorrections(xml: string, c: QxfCorrections): string {
@@ -304,7 +191,7 @@ export function planCorrections(def: FixtureDefinition, o: FixtureOverrides): { 
       }
       if (slot.color) {
         const hex = slot.color.toLowerCase();
-        if (cap.preset && !COLOUR_PRESET.test(cap.preset)) notExported.push({ part: "wheel", message: say(`roue « ${name} », case « ${cap.name} » : son préréglage QLC+ (${cap.preset}) n'a pas de couleur, ${hex} n'y est pas écrit`, `wheel “${name}”, slot “${cap.name}”: its QLC+ preset (${cap.preset}) has no colour, ${hex} is not written`) });
+        if (!wheelPresetCanStoreColor(cap.preset)) notExported.push({ part: "wheel", message: say(`roue « ${name} », case « ${cap.name} » : son préréglage QLC+ (${cap.preset}) n'a pas de couleur, ${hex} n'y est pas écrit`, `wheel “${name}”, slot “${cap.name}”: its QLC+ preset (${cap.preset}) has no colour, ${hex} is not written`) });
         else if (cap.color !== hex) {
           slots[cap.min] = hex;
           const min = cap.min;

@@ -4,6 +4,7 @@
  * intentions and colour presets the show uses, copied as the show's own (`show.extra`, T15, T41).
  * Restoring first backs up the current folders, then writes the archive's files.
  */
+import { withDefinitionLocks } from "../venue/definition-lock.js";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
@@ -48,6 +49,17 @@ function walk(dir: string): Record<string, Uint8Array> {
   return Object.fromEntries(filesOf(dir, true).map((rel) => [rel, readFileSync(path.join(dir, rel))]));
 }
 
+interface ArchiveParts {
+  show?: { id: string; dir: string; extra?: Record<string, string> };
+  venue?: { id: string; dir: string };
+  definitionDirs?: string[];
+}
+
+/** The safety backup and the mutation it protects can share a single explicit transaction. */
+export function withArchivePacker<T>(definitionDirs: string[], work: (pack: (parts: Omit<ArchiveParts, "definitionDirs">) => Uint8Array) => T): T {
+  return withDefinitionLocks(definitionDirs, false, () => work(parts => packUnderLock({ ...parts, definitionDirs })));
+}
+
 /**
  * `definitionDirs`: the library folders (the venue's own, then data/fixtures), searched for the
  * definitions the packed venue's patch uses: they go under `fixtures/`, never the whole library.
@@ -55,7 +67,11 @@ function walk(dir: string): Record<string, Uint8Array> {
  * by `createdAt` (sorted entries, fixed zip dates). `show.extra`: files added to the show's part
  * (path → text) when its folder has none of that path.
  */
-export function packArchive(parts: { show?: { id: string; dir: string; extra?: Record<string, string> }; venue?: { id: string; dir: string }; definitionDirs?: string[] }): Uint8Array {
+export function packArchive(parts: ArchiveParts): Uint8Array {
+  return withArchivePacker(parts.definitionDirs ?? [], pack => pack(parts));
+}
+
+function packUnderLock(parts: ArchiveParts): Uint8Array {
   const manifest: ArchiveManifest = { format: "lightshow", version: 1, createdAt: new Date().toISOString(), show: parts.show?.id, venue: parts.venue?.id };
   const files: Record<string, Uint8Array> = {};
   if (parts.show) for (const [p, d] of Object.entries(walk(parts.show.dir))) files[`show/${p}`] = d;
@@ -378,17 +394,23 @@ export interface RestoreResult {
  * definitions the policy allows are written (a replaced one is copied to `backups/fixtures` first).
  * The caller reloads the venue afterwards (its library re-reads changed .qxf files by itself).
  */
-export function applyRestore(content: ArchiveContent, t: RestoreTargets, policy: FixturePolicy, backups: string, keepMachine: readonly string[] = []): RestoreResult {
-  const plan = planFixtures(content.fixtures, content.rejectedFixtures, t.definitionDirs, t.fixturesDir, content.invalidFixtures);
-  if (Object.keys(content.show).length) {
-    const { show } = showToRestore(content, t);
-    // a twin of one of this machine's (T15b): the archive's copy, unless this machine's is kept
-    const files = keepMachine.length ? keepMachineTwins(show, intentionTwins(show, t.machineIntentions?.() ?? [], listedIntentions(content.manifest)), keepMachine) : show;
-    restoreFolder(t.showDir, files, path.join(backups, "show"));
-    pinShowVenue(t.showDir, t.venueId); // the show stays on the venue it was restored with
-  }
-  // the venue's own definitions (fixture-definitions/) are not JSON: restoreFolder keeps them
-  if (Object.keys(content.venue).length) restoreFolder(t.venueDir, content.venue, path.join(backups, "venue"));
-  const fixtures = applyFixtures(plan, policy, backups);
-  return { files: { show: Object.keys(content.show).length, venue: Object.keys(content.venue).length }, fixtures, backup: path.basename(backups) };
+export function applyRestore(content: ArchiveContent, t: RestoreTargets, policy: FixturePolicy, backups: string, keepMachine: readonly string[] = [], runtime?: { beforeWrite(): void; reload(): void }): RestoreResult {
+  // Acquire before restoring any show/venue object: a busy definition writer must leave the whole archive untouched.
+  return withDefinitionLocks(t.definitionDirs.concat(t.fixturesDir), false, () => {
+    runtime?.beforeWrite();
+    try {
+      const plan = planFixtures(content.fixtures, content.rejectedFixtures, t.definitionDirs, t.fixturesDir, content.invalidFixtures);
+      if (Object.keys(content.show).length) {
+        const { show } = showToRestore(content, t);
+        // a twin of one of this machine's (T15b): the archive's copy, unless this machine's is kept
+        const files = keepMachine.length ? keepMachineTwins(show, intentionTwins(show, t.machineIntentions?.() ?? [], listedIntentions(content.manifest)), keepMachine) : show;
+        restoreFolder(t.showDir, files, path.join(backups, "show"));
+        pinShowVenue(t.showDir, t.venueId); // the show stays on the venue it was restored with
+      }
+      // the venue's own definitions (fixture-definitions/) are not JSON: restoreFolder keeps them
+      if (Object.keys(content.venue).length) restoreFolder(t.venueDir, content.venue, path.join(backups, "venue"));
+      const fixtures = applyFixtures(plan, policy, backups);
+      return { files: { show: Object.keys(content.show).length, venue: Object.keys(content.venue).length }, fixtures, backup: path.basename(backups) };
+    } finally { runtime?.reload(); }
+  });
 }

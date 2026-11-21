@@ -6,7 +6,8 @@ import { InstallationMachine } from "./plugins/light/data/install-machine.js";
 import { configPath, dataRoot, webRoot } from "./core/paths.js";
 import { AuthService, resolveAuthToken } from "./core/auth.js";
 import { ConfigStore } from "./core/config-store.js";
-import { publishListener } from "./core/server-listener.js";
+import { activeListenerUrl, publishListener } from "./core/server-listener.js";
+import { reserveDataWriter } from "./plugins/light/venue/definition-lock.js";
 import { resolveListen } from "./core/env.js";
 import { PasskeyService } from "./core/passkeys.js";
 import { createOAuthIntegration, type OAuthIntegration } from "./core/oauth.js";
@@ -37,8 +38,28 @@ export interface Running {
   stop(): Promise<void>;
 }
 
-
 export async function bootstrap(opts: BootstrapOptions = {}): Promise<Running> {
+  const root = opts.light?.dataRoot ?? dataRoot();
+  const { release, marker } = reserveDataWriter(root);
+  const cleanup: (() => void | Promise<void>)[] = [release];
+  let stopping: Promise<void> | undefined;
+  const stop = () => stopping ??= (async () => {
+    const failures: unknown[] = [];
+    for (const close of cleanup.reverse()) {
+      try { await close(); } catch (error) { failures.push(error); }
+    }
+    if (failures.length) throw new AggregateError(failures, "Erreur à l’arrêt du serveur");
+  })();
+  try {
+    if (activeListenerUrl(root)) throw new Error("Un serveur utilise déjà ces données.");
+    return await startRuntime(opts, root, marker, cleanup, stop);
+  } catch (error) {
+    try { await stop(); } catch (closingError) { throw new AggregateError([error, closingError], "Échec du démarrage et de l’arrêt du serveur"); }
+    throw error;
+  }
+}
+
+async function startRuntime(opts: BootstrapOptions, root: string, marker: string, cleanup: (() => void | Promise<void>)[], stop: () => Promise<void>): Promise<Running> {
   const log = opts.log ?? ((m: string) => console.error(m));
   if (opts.stdio) redirectConsoleToStderr();
   const configStore = new ConfigStore({ filePath: opts.configPath ?? configPath() });
@@ -50,7 +71,8 @@ export async function bootstrap(opts: BootstrapOptions = {}): Promise<Running> {
   const passkeys = new PasskeyService(configStore, publicURL);
   const eventBus = new EventBus();
   const light = new LightPlugin({
-    eventBus, config: configStore.scoped(PLUGIN_ID), auth, dataRoot: dataRoot(),
+    eventBus, config: configStore.scoped(PLUGIN_ID), auth, dataRoot: root,
+    definitionReviewKey: () => auth.installationToken(),
     installMachine: (runtime) => new InstallationMachine({
       config: configStore, auth, passkeys, pluginId: PLUGIN_ID,
       lightConfig: () => runtime.getInstallationConfig(),
@@ -58,12 +80,13 @@ export async function bootstrap(opts: BootstrapOptions = {}): Promise<Running> {
     }),
     ...opts.light,
   });
+  let forgetListener: (() => void) | undefined;
+  cleanup.push(() => forgetListener?.(), () => light.stop());
   const plugins = [light];
   const toolVisibility = new ToolVisibilityController(plugins, configStore);
   await light.start();
 
   let gateway: Gateway | undefined;
-  let forgetListener: (() => void) | undefined;
   if (opts.http !== false) {
     const listen = resolveListen({ port: configStore.getServerPort(), host: configStore.getServerHost() }, { port: opts.port, host: opts.host });
     let oauth: OAuthIntegration | undefined;
@@ -75,20 +98,16 @@ export async function bootstrap(opts: BootstrapOptions = {}): Promise<Running> {
       }
     }
     gateway = new Gateway({ plugins, eventBus, auth, toolVisibility, ...listen, publicUrl, passkeys, oauth, trustProxy: configStore.getServerTrustProxy(), webRoot: webRoot(), log });
+    cleanup.push(() => gateway!.stop());
     await gateway.start();
-    try {
-      const bound = gateway.address;
-      if (!bound) throw new Error("Adresse HTTP indisponible après le démarrage");
-      forgetListener = publishListener(opts.light?.dataRoot ?? dataRoot(), bound);
-    } catch (error) {
-      await gateway.stop();
-      await light.stop();
-      throw error;
-    }
+    const bound = gateway.address;
+    if (!bound) throw new Error("Adresse HTTP indisponible après le démarrage");
+    forgetListener = publishListener(root, bound, marker);
   }
   let stdio: StdioEndpoint | undefined;
   if (opts.stdio) {
-    stdio = new StdioEndpoint({ plugins, toolVisibility, onClientDisconnect: () => void running.stop().then(() => process.exit(0)) });
+    stdio = new StdioEndpoint({ plugins, toolVisibility, onClientDisconnect: () => void stop().then(() => process.exit(0)) });
+    cleanup.push(() => stdio!.stop());
     await stdio.start();
   }
   const running: Running = {
@@ -99,12 +118,7 @@ export async function bootstrap(opts: BootstrapOptions = {}): Promise<Running> {
     get masterToken() {
       return configStore.getServerAuthToken() ?? masterToken;
     },
-    async stop() {
-      await stdio?.stop();
-      await gateway?.stop();
-      await light.stop();
-      forgetListener?.();
-    },
+    stop,
   };
   return running;
 }

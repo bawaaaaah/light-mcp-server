@@ -1,0 +1,379 @@
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
+import type { QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands";
+import type { Carried } from "../../../src/plugins/light/venue/mode-change";
+import type { QxfDraft } from "../../../src/plugins/light/venue/qxf-draft";
+import { ApiError, cmd, downloadLibraryDefinition } from "../api";
+import { draftReadiness, sameDraftStructure, type EmptyDraftHead } from "../fixture-draft";
+import { useT } from "../i18n-context";
+import { ChannelFields, DraftText, ModeFields, PhysicalFields } from "./DefinitionEditorFields";
+import { Modal } from "./Modal";
+import { fixtureTypes } from "../qxf-editor-options";
+import "./DefinitionEditor.css";
+
+interface EditableDefinition {
+  draft: QxfDraft;
+  version: string;
+  versions: { stamp: string; at: string }[];
+}
+
+interface DefinitionPlan {
+  id: string;
+  file: string;
+  manufacturer: string;
+  model: string;
+  token: string;
+  usedBy: { id: string; name: string }[];
+  blockers: string[];
+  sharedShows: { id: string; name: string }[];
+  references: { fixture: string; carried: Carried[] }[];
+  unchanged: boolean;
+  previous?: string;
+}
+
+type Change = { kind: "save"; args: { source: QxfEditSource; version: string; draft: QxfDraft } } |
+  { kind: "restore"; args: { id: string; previous: string } };
+
+type Review = { change: Change; plan: DefinitionPlan };
+const commandOf = (change: Change) => change.kind === "save" ? "library.edit" : "library.edit.restore";
+const sections = ["identity", "channels", "modes", "physical", "history"] as const;
+type Section = (typeof sections)[number];
+
+export function DefinitionEditor({ initialSource, onClose, onSaved }: {
+  initialSource: QxfEditSource;
+  onClose: () => void;
+  onSaved: () => void;
+}): ReactElement {
+  const texts = useT();
+  const t = texts.definitionEditor;
+  const id = useId();
+  const [source, setSource] = useState(initialSource);
+  const [opened, setOpened] = useState<EditableDefinition>();
+  const [draft, setDraft] = useState<QxfDraft>();
+  const [tab, setTab] = useState<Section>("identity");
+  const [attempt, setAttempt] = useState(0);
+  const [activeChannel, setActiveChannel] = useState("");
+  const [activeMode, setActiveMode] = useState("");
+  const [review, setReview] = useState<Review>();
+  const [error, setError] = useState("");
+  const [stale, setStale] = useState<"plan" | "source" | "unknown">();
+  const [status, setStatus] = useState<{ message: string; label: string }>();
+  const [lastVersion, setLastVersion] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const working = useRef(false);
+  const count = useRef(0);
+  const body = useRef<HTMLDivElement>(null);
+  const errorBox = useRef<HTMLParagraphElement>(null);
+  const reviewTitle = useRef<HTMLHeadingElement>(null);
+  const previewButton = useRef<HTMLButtonElement>(null);
+  const privateFile = source.kind === "library" && source.action === "edit";
+  const template = source.kind === "library" && source.action === "copy";
+  const available = privateFile ? sections : sections.slice(0, -1);
+  const newId = (stem: string) => `new-${stem}-${++count.current}`;
+  const dirty = Boolean(draft && opened && draft !== opened.draft);
+  const ready = draft ? draftReadiness(draft) : undefined;
+  const structureChanged = Boolean(draft && opened && (source.kind === "empty" || !sameDraftStructure(opened.draft, draft)));
+  const invalid = structureChanged && ready && (ready.duplicateChannels || ready.duplicateModes || ready.invalidRanges.length > 0 ||
+    ready.invalidColours.length > 0 || ready.missingGroups.length > 0 || ready.invalidBeam || ready.invalidPhysical || ready.emptyHeads.length > 0);
+
+  useEffect(() => {
+    let disposed = false;
+    void cmd<EditableDefinition>("library.edit.open", { source }).then(
+      (next) => {
+        if (disposed) return;
+        setOpened(next);
+        setDraft(next.draft);
+      },
+      (cause: Error) => { if (!disposed) setError(cause.message); },
+    );
+    return () => { disposed = true; };
+  }, [source, attempt]);
+
+  const reloadDraft = () => {
+    if (dirty && !window.confirm(t.reloadConfirm)) return;
+    setError("");
+    setStatus(undefined);
+    setStale(undefined);
+    setOpened(undefined);
+    setDraft(undefined);
+    setReview(undefined);
+    setAttempt((n) => n + 1);
+  };
+  const changeDraft = (next: QxfDraft) => {
+    setDraft(next);
+    if (stale !== "source" && stale !== "unknown") setError("");
+    setStatus(undefined);
+  };
+  const verifyVersion = async () => {
+    // The server uses one refusal for a changed source or changed review. Compare the current
+    // source independently, keeping both the user's draft and the version it was based on.
+    const current = await cmd<EditableDefinition>("library.edit.open", { source }).catch(() => undefined);
+    if (!current) {
+      setStale("unknown");
+      setError(t.staleUnknown);
+    } else if (opened?.version === current.version) {
+      setStale(review ? "plan" : undefined);
+      setError(review ? t.stalePlan : "");
+    } else {
+      setStale("source");
+      setError(t.staleSource);
+    }
+  };
+  const run = async (task: () => Promise<void>) => {
+    if (working.current) return;
+    working.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await task();
+    } catch (cause) {
+      const detail = cause instanceof ApiError ? cause.detail : undefined;
+      const changedPlan = review && typeof detail?.token === "string" && detail.token !== review.plan.token;
+      if (detail?.stale === true || changedPlan) await verifyVersion();
+      else setError((cause as Error).message);
+      window.requestAnimationFrame(() => errorBox.current?.focus());
+    } finally {
+      working.current = false;
+      setBusy(false);
+    }
+  };
+  const preview = (change: Change) => void run(async () => {
+    const plan = await cmd<DefinitionPlan>(commandOf(change), { ...change.args, dryRun: true });
+    setReview({ change, plan });
+    setStale(undefined);
+    body.current?.scrollTo(0, 0);
+    window.requestAnimationFrame(() => reviewTitle.current?.focus({ preventScroll: true }));
+  });
+  const commit = () => {
+    if (!review || stale || review.plan.blockers.length) return;
+    void run(async () => {
+      const changed = await cmd<DefinitionPlan>(commandOf(review.change), { ...review.change.args, token: review.plan.token });
+      setStatus({
+        message: changed.unchanged ? t.unchanged : review.change.kind === "restore" ? t.restored : t.saved,
+        label: `${changed.manufacturer} ${changed.model}`,
+      });
+      setLastVersion(changed.previous);
+      setReview(undefined);
+      setOpened(undefined);
+      setDraft(undefined);
+      setSource({ kind: "library", id: changed.id, action: "edit" });
+      onSaved();
+      window.requestAnimationFrame(() => body.current?.scrollTo(0, 0));
+    });
+  };
+  const restore = (previous: string) => {
+    if (!privateFile || (dirty && !window.confirm(t.discard))) return;
+    preview({ kind: "restore", args: { id: source.id, previous } });
+  };
+  const focusTab = (next: Section) => {
+    setTab(next);
+    body.current?.scrollTo(0, 0);
+  };
+  const goToHead = ({ modeId, headId }: EmptyDraftHead) => {
+    setActiveMode(modeId);
+    focusTab("modes");
+    window.requestAnimationFrame(() => {
+      const field = body.current?.querySelector<HTMLElement>(`[data-qxf-head="${CSS.escape(headId)}"]`);
+      const section = field?.closest("details");
+      if (section) section.open = true;
+      field?.focus();
+    });
+  };
+  const tabKeys = (event: KeyboardEvent<HTMLElement>, index: number) => {
+    const nextIndex = event.key === "Home" ? 0 : event.key === "End" ? available.length - 1 :
+      event.key === "ArrowLeft" ? (index + available.length - 1) % available.length :
+      event.key === "ArrowRight" ? (index + 1) % available.length : -1;
+    const next = available[nextIndex];
+    if (!next) return;
+    event.preventDefault();
+    focusTab(next);
+    document.getElementById(`${id}-tab-${next}`)?.focus();
+  };
+  const dismiss = () => {
+    if (working.current) return;
+    if (review) {
+      setReview(undefined);
+      if (stale === "plan" && review.change.kind === "restore") setStale(undefined);
+      if (!stale || stale === "plan") setError("");
+      window.requestAnimationFrame(() => {
+        const target = stale === "source" || stale === "unknown" ? errorBox.current : previewButton.current;
+        target?.focus();
+      });
+    } else if (!dirty || window.confirm(t.discard)) {
+      onClose();
+    }
+  };
+  const label = draft ? [draft.manufacturer, draft.model].filter(Boolean).join(" ") || t.untitled : status?.label ?? t.untitled;
+  return (
+    <Modal label={t.title} className={review ? "qxf-editor qxf-editor-review" : "qxf-editor"} onClose={dismiss}>
+      <header className="qxf-editor-header">
+        <div><span className="hint">{t.title}</span><h2>{label}</h2></div>
+        {!review && <button type="button" className="ghost" onClick={dismiss} disabled={busy}>{texts.close}</button>}
+      </header>
+      {draft && !review && (
+        <div className="qxf-tabs" role="tablist" aria-label={t.editGroup}>
+          {available.map((section, index) => (
+            <button id={`${id}-tab-${section}`} key={section} type="button" role="tab" aria-selected={tab === section}
+              aria-controls={`${id}-panel`} tabIndex={tab === section ? 0 : -1} onClick={() => focusTab(section)}
+              onKeyDown={(event) => tabKeys(event, index)}>{t[section]}</button>
+          ))}
+        </div>
+      )}
+      <div className="qxf-editor-body" ref={body}>
+        {review ? (
+          <section className="qxf-review" aria-labelledby={`${id}-review`}>
+            <h3 ref={reviewTitle} tabIndex={-1} id={`${id}-review`}>{review.change.kind === "save" ? t.previewTitle : t.restoreTitle}</h3>
+            {!stale && <ReviewContents review={review} versions={opened?.versions ?? []} />}
+          </section>
+        ) : draft ? (
+          <fieldset className="qxf-panel" disabled={busy} id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-tab-${tab}`}>
+            {tab === "identity" && (
+              <>
+                <h3>{t.identity}</h3>
+                {template && <p className="hint">{t.copyHelp}</p>}
+                {privateFile && <p className="hint">{t.privateHelp}</p>}
+                <div className="qxf-fields">
+                  <DraftText label={texts.libraryPage.manufacturer} value={draft.manufacturer} onChange={(manufacturer) => changeDraft({ ...draft, manufacturer })} />
+                  <DraftText label={texts.libraryPage.colModel} value={draft.model} onChange={(model) => changeDraft({ ...draft, model })} />
+                  <DraftText label={texts.libraryPage.type} value={draft.type} suggestions={fixtureTypes} onChange={(type) => changeDraft({ ...draft, type })} />
+                </div>
+                <label className="field qxf-notes">
+                  <span>{texts.notes}</span>
+                  <textarea rows={4} value={draft.notes} onChange={(event) => changeDraft({ ...draft, notes: event.target.value })} />
+                </label>
+              </>
+            )}
+            {tab === "channels" && <ChannelFields draft={draft} active={activeChannel} setActive={setActiveChannel} onChange={changeDraft} newId={newId} />}
+            {tab === "modes" && <ModeFields draft={draft} sourceModes={opened?.draft.modes ?? []} active={activeMode} setActive={setActiveMode} onChange={changeDraft} newId={newId} />}
+            {tab === "physical" && (
+              <>
+                <h3>{t.physical}</h3>
+                <p className="hint">{t.physicalDefaults}</p>
+                <PhysicalFields fields={draft.physical} onChange={(physical) => changeDraft({ ...draft, physical })} />
+              </>
+            )}
+            {tab === "history" && (
+              <>
+                <h3>{t.versionHistory}</h3>
+                {!opened?.versions.length && <p className="hint">{t.noHistory}</p>}
+                <ul className="qxf-history">
+                  {opened?.versions.map(({ stamp, at }) => (
+                    <li key={stamp}><time dateTime={at}>{new Date(at).toLocaleString()}</time>
+                      <button type="button" className="ghost" onClick={() => restore(stamp)}>{t.restoreReview}</button></li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </fieldset>
+        ) : !error && !status && <p className="hint" role="status">{texts.loading}</p>}
+        {error && <p className={stale ? "warn qxf-errors qxf-stale" : "error qxf-errors"} role="alert" tabIndex={-1} ref={errorBox}>{error}</p>}
+        {stale === "unknown" && <button type="button" disabled={busy} onClick={() => void run(verifyVersion)}>{t.verifyVersion}</button>}
+        {((!draft && error) || stale === "source") && <button type="button" onClick={reloadDraft}>{t.refreshDraft}</button>}
+      </div>
+      <footer className="qxf-editor-footer">
+        {!review && draft && ready && !ready.complete && <p className="hint">{t.required}</p>}
+        {!review && ready && invalid && (
+          <ul className="warn qxf-validation" aria-live="polite">
+            {ready.duplicateChannels && <li>{t.duplicateChannels}</li>}
+            {ready.duplicateModes && <li>{t.duplicateModes}</li>}
+            {ready.invalidRanges.length > 0 && <li>{t.badRanges} {ready.invalidRanges.map(({ name }) => name).join(", ")}</li>}
+            {ready.invalidColours.length > 0 && <li>{t.invalidColour} {ready.invalidColours.map(({ name }) => name).join(", ")}</li>}
+            {ready.missingGroups.length > 0 && <li>{t.missingGroups}</li>}
+            {ready.invalidBeam && <li>{t.invalidBeam}</li>}
+            {ready.invalidPhysical && <li>{t.checkPhysical}</li>}
+            {ready.emptyHeads.map((head) => (
+              <li key={`${head.modeId}:${head.headId}`}>
+                <button type="button" className="ghost qxf-reveal-error" onClick={() => goToHead(head)}>
+                  {t.emptyHeadLink.replace("{mode}", () => head.modeName || t.unnamed).replace("{n}", String(head.number))}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {status && !review && <p role="status">{status.message}</p>}
+        <div className="qxf-editor-actions">
+          {review ? (
+            <>
+              <button type="button" className="ghost" disabled={busy} onClick={dismiss}>{t.back}</button>
+              {stale === "plan" ? (
+                <button type="button" className="primary" disabled={busy} onClick={() => preview(review.change)}>
+                  {busy ? texts.loading : t.refreshPreview}
+                </button>
+              ) : (
+                <button type="button" className="primary" disabled={busy || stale !== undefined || review.plan.blockers.length > 0} onClick={commit}>
+                  {busy ? texts.loading : review.change.kind === "save" ? t.save : t.restore}
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              {privateFile && opened && (
+                <button type="button" className="ghost" disabled={busy || dirty} onClick={() => void run(async () => {
+                  await downloadLibraryDefinition(source.id);
+                })}>{texts.qxfExport}</button>
+              )}
+              {lastVersion && <button type="button" className="ghost" disabled={busy} onClick={() => restore(lastVersion)}>{t.undoSave}</button>}
+              {draft && opened && (
+                <button ref={previewButton} className="primary" type="button" disabled={busy || stale === "source" || stale === "unknown" || !ready?.complete || Boolean(invalid)}
+                  onClick={() => preview({ kind: "save", args: { source, version: opened.version, draft } })}>
+                  {busy ? texts.loading : stale === "plan" ? t.refreshPreview : t.previewSave}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </footer>
+    </Modal>
+  );
+}
+
+function ReviewContents({ review, versions }: { review: Review; versions: EditableDefinition["versions"] }): ReactElement {
+  const texts = useT();
+  const t = texts.definitionEditor;
+  const { change, plan } = review;
+  const previous = change.kind === "restore" ? change.args.previous : undefined;
+  const restoreAt = versions.find(({ stamp }) => stamp === previous)?.at;
+  const refs = plan.references.filter(({ carried }) => carried.length > 0);
+  return (
+    <>
+      <dl className="qxf-save-file">
+        <dt>{t.destination}</dt><dd>{plan.file}</dd>
+        {restoreAt && <><dt>{t.restoreVersion}</dt><dd><time dateTime={restoreAt}>{new Date(restoreAt).toLocaleString()}</time></dd></>}
+        {change.kind === "save" && (
+          <><dt>{t.modes}</dt><dd>{change.args.draft.modes.map((mode) => `${mode.name} · ${mode.channels.length} DMX`).join("  /  ")}</dd></>
+        )}
+      </dl>
+      {plan.unchanged && <p className="hint">{t.unchanged}</p>}
+      {plan.blockers.length > 0 && (
+        <div className="qxf-save-blockers" role="alert">
+          <strong>{t.blocked}</strong>
+          <ul>{plan.blockers.map((message, index) => <li key={index}>{message}</li>)}</ul>
+        </div>
+      )}
+      {plan.usedBy.length > 0 ? (
+        <section className="qxf-subsection">
+          <h4>{t.usedBy}</h4>
+          <ul>{plan.usedBy.map(({ id, name }) => <li key={id}>{name}</li>)}</ul>
+        </section>
+      ) : <p>{t.noFixtures}</p>}
+      {plan.sharedShows.length > 0 && (
+        <section className="qxf-subsection">
+          <h4>{t.shows}</h4>
+          <ul>{plan.sharedShows.map(({ id, name }) => <li key={id}>{name}</li>)}</ul>
+        </section>
+      )}
+      {refs.length > 0 && (
+        <section className="qxf-subsection">
+          <h4>{t.references}</h4>
+          {refs.map(({ fixture, carried }) => (
+            <div key={fixture}>
+              <h5>{plan.usedBy.find(({ id }) => id === fixture)?.name ?? fixture}</h5>
+              <ul>{carried.map((item, index) => <li key={`${item.kind}-${item.id}-${index}`}>
+                {item.name}{item.channel && ` · ${item.channel}`} · {item.fate === "lost" ? t.lost : t.moved}
+              </li>)}</ul>
+            </div>
+          ))}
+        </section>
+      )}
+    </>
+  );
+}

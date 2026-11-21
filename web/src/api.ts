@@ -333,9 +333,18 @@ export interface DefinitionExport {
  */
 export async function downloadDefinition(args: { fixture: string } | { manufacturer: string; model: string }, corrections: boolean): Promise<DefinitionExport> {
   const r = await cmd<DefinitionExport>("fixture.definition.export", { ...args, corrections });
-  const body = r.base64 ? Uint8Array.from(atob(r.base64), (c) => c.charCodeAt(0)) : r.xml;
-  saveBlob(new Blob([body], { type: "application/xml" }), r.file);
+  saveDefinitionBlob(r);
   return r;
+}
+
+function saveDefinitionBlob(file: Pick<DefinitionExport, "file" | "xml" | "base64">): void {
+  const body = file.base64 ? Uint8Array.from(atob(file.base64), (c) => c.charCodeAt(0)) : file.xml;
+  saveBlob(new Blob([body], { type: "application/xml" }), file.file);
+}
+
+/** The exact edited file, even when a sibling definition of the same model wins in the patch. */
+export async function downloadLibraryDefinition(id: string): Promise<void> {
+  saveDefinitionBlob(await cmd<Pick<DefinitionExport, "file" | "xml" | "base64">>("library.get", { id }));
 }
 
 export function downloadArchive(withVenue: boolean): Promise<void> {

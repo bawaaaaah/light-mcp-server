@@ -20,7 +20,11 @@ import { normalisedDefinition, resolveModels } from "../data/archive-fixtures.js
 import { copyDefinition, emptyTrash, otherVenuesUsage, venueName, writeWhole, folderOf, freeFileName, libraryId, listTrash, moveToTrash, otherVenuesUsing, parseLibraryId, readDefinitionText, renameDefinition, restoreDirOf, restoreFromTrash, trashEntry, writeDefinition, type LibraryDirs, type LibraryFolder } from "../venue/library.js";
 import { say } from "../../../core/lang.js";
 
+import { withDefinitionLocks } from "../venue/definition-lock.js";
+import { registerLibraryEditCommands } from "./library-edit-commands.js";
+
 export interface LibraryServices {
+  definitionReviewKey?: () => string | Promise<string>;
   runtime: ShowRuntime;
   dataRoot: string;
   /** The open venue's id. */
@@ -142,77 +146,80 @@ export function addDefinition(
   bytes: Buffer,
   opts: { replace?: boolean; force?: boolean; dryRun?: boolean; trash?: { dataRoot: string; venue: string; now: number; who?: string } } = {},
 ): AddedDefinition & Partial<ModeLoss> & { dryRun?: true; refused?: boolean; target?: string } {
-  const { replace = false, force = false, dryRun = false, trash } = opts;
-  const read = decodeDefinition(bytes);
-  const def = parseQxf(read.text); // throws on anything that is not a definition
-  if (!def.manufacturer.trim() || !def.model.trim()) throw new Error(say("définition sans fabricant ou sans modèle", "definition without a manufacturer or a model"));
-  venue.refreshDefinitions();
-  const dirs = dirsOf(venue);
-  const file = definitionFileName(name);
-  let target = path.join(sharedDir, file);
-  const used = venue.libraryFileFor(def.manufacturer, def.model);
-  const summary = (full: string) => ({ file: path.basename(full), folder: folderOf(dirs, full) ?? ("shared" as const), manufacturer: def.manufacturer, model: def.model, modes: def.modes.map((m) => m.name) });
-  if (used && path.resolve(used.path) !== path.resolve(target)) {
-    if (!replace && normalisedDefinition(used.def) === normalisedDefinition(def)) return { ...summary(used.path), unchanged: true as const };
-    const usedFolder = folderOf(dirs, used.path) ?? "shared";
-    if (!replace && !dryRun)
+  return withDefinitionLocks(venue.libraryDirs, Boolean(opts.dryRun), () => {
+    const { replace = false, force = false, dryRun = false, trash } = opts;
+    const read = decodeDefinition(bytes);
+    const def = parseQxf(read.text); // throws on anything that is not a definition
+    if (!def.manufacturer.trim() || !def.model.trim()) throw new Error(say("définition sans fabricant ou sans modèle", "definition without a manufacturer or a model"));
+    venue.refreshDefinitions();
+    const dirs = dirsOf(venue);
+    const file = definitionFileName(name);
+    let target = path.join(sharedDir, file);
+    const used = venue.libraryFileFor(def.manufacturer, def.model);
+    const summary = (full: string) => ({ file: path.basename(full), folder: folderOf(dirs, full) ?? ("shared" as const), manufacturer: def.manufacturer, model: def.model, modes: def.modes.map((m) => m.name) });
+    if (used && path.resolve(used.path) !== path.resolve(target)) {
+      if (!replace && normalisedDefinition(used.def) === normalisedDefinition(def)) return { ...summary(used.path), unchanged: true as const };
+      const usedFolder = folderOf(dirs, used.path) ?? "shared";
+      if (!replace && !dryRun)
+        throw new CommandError(
+          "failed",
+          say(`${def.manufacturer} ${def.model} est déjà dans la bibliothèque, autrement, dans ${used.source}${usedFolder === "venue" ? " (propre à ce lieu)" : ""} : « Remplacer » met cette version à sa place`, `${def.manufacturer} ${def.model} is already in the library, otherwise, in ${used.source}${usedFolder === "venue" ? " (this venue's own)" : ""}: « Replace » puts this version in its place`),
+          { exists: true, file: path.basename(used.path), folder: usedFolder, sameModel: true },
+        );
+      target = used.path;
+    }
+    const exists = existsSync(target);
+    if (exists && readFileSync(target).equals(bytes)) return { ...summary(target), unchanged: true as const }; // the same bytes: nothing to write
+    const folder = folderOf(dirs, target) ?? "shared";
+    const there = exists ? venue.libraryFiles().find((f) => path.resolve(f.path) === path.resolve(target))?.def : undefined;
+    // who resolves the file overwritten: this venue's fixtures, and other venues' for a shared file
+    const usedBy = exists ? (usageByFile(venue).get(path.resolve(target)) ?? []) : [];
+    const otherVenues = exists && trash && folder === "shared" ? otherVenuesUsing(trash.dataRoot, trash.venue, target) : [];
+    const plan = {
+      ...summary(target),
+      target: path.basename(target),
+      ...(exists ? { replaced: true as const } : {}),
+      usedBy: named(usedBy),
+      otherVenues,
+      ...(exists && folder === "venue" ? { sharedUnchanged: true as const } : {}),
+    };
+    // another model in service there: never overwritten (it is added under another file name instead)
+    if (there && !sameModel(there, def) && (usedBy.length || otherVenues.length)) {
+      const who = [...usedBy.map((u) => u.name), ...otherVenues.map((v) => `${v.name} (${v.fixtures.join(", ")})`)].join(", ");
       throw new CommandError(
         "failed",
-        say(`${def.manufacturer} ${def.model} est déjà dans la bibliothèque, autrement, dans ${used.source}${usedFolder === "venue" ? " (propre à ce lieu)" : ""} : « Remplacer » met cette version à sa place`, `${def.manufacturer} ${def.model} is already in the library, otherwise, in ${used.source}${usedFolder === "venue" ? " (this venue's own)" : ""}: « Replace » puts this version in its place`),
-        { exists: true, file: path.basename(used.path), folder: usedFolder, sameModel: true },
+        say(`${file} contient ${there.manufacturer} ${there.model}, qui sert : ${who} ; l'ajouter sous un autre nom de fichier`, `${file} holds ${there.manufacturer} ${there.model}, which serves: ${who}; add it under another file name`),
+        { exists: true, file, otherModel: { manufacturer: there.manufacturer, model: there.model }, usedBy: named(usedBy), otherVenues },
       );
-    target = used.path;
-  }
-  const exists = existsSync(target);
-  if (exists && readFileSync(target).equals(bytes)) return { ...summary(target), unchanged: true as const }; // the same bytes: nothing to write
-  const folder = folderOf(dirs, target) ?? "shared";
-  const there = exists ? venue.libraryFiles().find((f) => path.resolve(f.path) === path.resolve(target))?.def : undefined;
-  // who resolves the file overwritten: this venue's fixtures, and other venues' for a shared file
-  const usedBy = exists ? (usageByFile(venue).get(path.resolve(target)) ?? []) : [];
-  const otherVenues = exists && trash && folder === "shared" ? otherVenuesUsing(trash.dataRoot, trash.venue, target) : [];
-  const plan = {
-    ...summary(target),
-    target: path.basename(target),
-    ...(exists ? { replaced: true as const } : {}),
-    usedBy: named(usedBy),
-    otherVenues,
-    ...(exists && folder === "venue" ? { sharedUnchanged: true as const } : {}),
-  };
-  // another model in service there: never overwritten (it is added under another file name instead)
-  if (there && !sameModel(there, def) && (usedBy.length || otherVenues.length)) {
-    const who = [...usedBy.map((u) => u.name), ...otherVenues.map((v) => `${v.name} (${v.fixtures.join(", ")})`)].join(", ");
-    throw new CommandError(
-      "failed",
-      say(`${file} contient ${there.manufacturer} ${there.model}, qui sert : ${who} ; l'ajouter sous un autre nom de fichier`, `${file} holds ${there.manufacturer} ${there.model}, which serves: ${who}; add it under another file name`),
-      { exists: true, file, otherModel: { manufacturer: there.manufacturer, model: there.model }, usedBy: named(usedBy), otherVenues },
-    );
-  }
-  if (exists && !replace && !dryRun) throw new CommandError("failed", say(`${file} existe déjà, autrement : « Remplacer » met cette version à sa place`, `${file} already exists, otherwise: « Replace » puts this version in its place`), { exists: true, file }); // detail: the UI offers « Remplacer »
-  // the modes its fixtures use, here and elsewhere: still there, laid out alike
-  const loss = modeLoss(there, def, [
-    ...usedBy.map((f) => ({ mode: aliasTarget(venue.aliases, f).mode ?? f.mode })),
-    ...otherVenues.flatMap((v) => v.modes.map((m) => ({ who: v.name, mode: m }))),
-  ]);
-  const refused = loss.lostModes.length > 0 || loss.changedModes.length > 0;
-  if (dryRun) return { ...plan, ...loss, dryRun: true as const, refused: refused && !force };
-  if (refused && !force) {
-    const parts = [loss.lostModes.length ? say(`modes absents de la nouvelle version : ${loss.lostModes.join(", ")}`, `modes missing from the new version: ${loss.lostModes.join(", ")}`) : "", loss.changedModes.length ? say(`modes aux canaux différents : ${loss.changedModes.join(", ")}`, `modes with other channels: ${loss.changedModes.join(", ")}`) : ""].filter(Boolean);
-    throw new CommandError("failed", say(`des appareils utilisent des modes que cette version change (${parts.join(" ; ")}) : la remplacer quand même ?`, `fixtures use modes this version changes (${parts.join("; ")}): replace it anyway?`), { exists: true, ...plan, ...loss, force: true });
-  }
-  // the version overwritten goes to the trash first: « Remplacer » can be undone (library.restore)
-  const previous =
-    exists && trash
-      ? moveToTrash(trash.dataRoot, target, { folder, ...(folder === "venue" ? { venue: trash.venue } : {}), manufacturer: there?.manufacturer ?? def.manufacturer, model: there?.model ?? def.model, reason: "replaced", ...(trash.who ? { who: trash.who } : {}) }, trash.now, true)
-      : undefined;
-  writeWhole(target, bytes); // byte for byte: a Latin-1 file stays Latin-1
-  venue.refreshDefinitions();
-  const { target: _t, ...done } = plan;
-  return { ...done, ...(previous ? { previous } : {}), ...(refused ? loss : {}) };
+    }
+    if (exists && !replace && !dryRun) throw new CommandError("failed", say(`${file} existe déjà, autrement : « Remplacer » met cette version à sa place`, `${file} already exists, otherwise: « Replace » puts this version in its place`), { exists: true, file }); // detail: the UI offers « Remplacer »
+    // the modes its fixtures use, here and elsewhere: still there, laid out alike
+    const loss = modeLoss(there, def, [
+      ...usedBy.map((f) => ({ mode: aliasTarget(venue.aliases, f).mode ?? f.mode })),
+      ...otherVenues.flatMap((v) => v.modes.map((m) => ({ who: v.name, mode: m }))),
+    ]);
+    const refused = loss.lostModes.length > 0 || loss.changedModes.length > 0;
+    if (dryRun) return { ...plan, ...loss, dryRun: true as const, refused: refused && !force };
+    if (refused && !force) {
+      const parts = [loss.lostModes.length ? say(`modes absents de la nouvelle version : ${loss.lostModes.join(", ")}`, `modes missing from the new version: ${loss.lostModes.join(", ")}`) : "", loss.changedModes.length ? say(`modes aux canaux différents : ${loss.changedModes.join(", ")}`, `modes with other channels: ${loss.changedModes.join(", ")}`) : ""].filter(Boolean);
+      throw new CommandError("failed", say(`des appareils utilisent des modes que cette version change (${parts.join(" ; ")}) : la remplacer quand même ?`, `fixtures use modes this version changes (${parts.join("; ")}): replace it anyway?`), { exists: true, ...plan, ...loss, force: true });
+    }
+    // the version overwritten goes to the trash first: « Remplacer » can be undone (library.restore)
+    const previous =
+      exists && trash
+        ? moveToTrash(trash.dataRoot, target, { folder, ...(folder === "venue" ? { venue: trash.venue } : {}), manufacturer: there?.manufacturer ?? def.manufacturer, model: there?.model ?? def.model, reason: "replaced", ...(trash.who ? { who: trash.who } : {}) }, trash.now, true)
+        : undefined;
+    writeWhole(target, bytes); // byte for byte: a Latin-1 file stays Latin-1
+    venue.refreshDefinitions();
+    const { target: _t, ...done } = plan;
+    return { ...done, ...(previous ? { previous } : {}), ...(refused ? loss : {}) };
+  });
 }
 
 export function registerLibraryCommands(reg: CommandRegistry, s: LibraryServices): void {
   const venue = s.runtime.venue;
   const now = () => s.now?.() ?? Date.now();
+  registerLibraryEditCommands(reg, s, (id) => fileById(venue, id));
   const IdSchema = z.string().min(1).describe("a definition: venue/<file> (this venue's own folder) or shared/<file> (data/fixtures), as library.list gives it");
 
   /** One row of the list. */
@@ -391,7 +398,7 @@ export function registerLibraryCommands(reg: CommandRegistry, s: LibraryServices
     profiles: ["setup"],
     schema: z.object({ id: IdSchema, force: z.boolean().default(false), dryRun: z.boolean().default(false), dropOverrides: z.boolean().default(false), dropAliases: z.boolean().default(false) }),
     dry: (a) => a.dryRun,
-    run: ({ id, force, dryRun, dropOverrides, dropAliases }, ctx) => {
+    run: ({ id, force, dryRun, dropOverrides, dropAliases }, ctx) => withDefinitionLocks(venue.libraryDirs, dryRun, () => {
       const f = fileById(venue, id);
       const p = removalPlan(f);
       const key = modelKeyOrUndefined(f.def.manufacturer, f.def.model);
@@ -410,7 +417,7 @@ export function registerLibraryCommands(reg: CommandRegistry, s: LibraryServices
       const droppedOverrides = dropOverrides && orphanOverrides && key ? venue.models.delete(key) : false;
       const droppedAliases = dropAliases ? p.aliases.filter((a) => venue.aliases.delete(a.id)).map((a) => a.from) : [];
       return { ...plan, deleted: true, trash, droppedOverrides, droppedAliases };
-    },
+    }),
   });
 
   reg.register({
@@ -520,7 +527,7 @@ export function registerLibraryCommands(reg: CommandRegistry, s: LibraryServices
     profiles: ["setup"],
     schema: z.object({ id: z.string().min(1), as: z.enum(["auto", "replace", "beside"]).default("auto"), force: z.boolean().default(false), dryRun: z.boolean().default(false) }),
     dry: (a) => a.dryRun,
-    run: ({ id, as, force, dryRun }, ctx) => {
+    run: ({ id, as, force, dryRun }, ctx) => withDefinitionLocks(venue.libraryDirs, dryRun, () => {
       const { plan, dir, displaced, changes } = restorePlan(id, as);
       // « replace » is the explicit yes to the change; « beside » changes nothing
       const refused = changes && as === "auto";
@@ -541,7 +548,7 @@ export function registerLibraryCommands(reg: CommandRegistry, s: LibraryServices
       const file = restoreFromTrash(s.dataRoot, id, dir, plan.file);
       venue.refreshDefinitions();
       return { ...plan, file, restored: true, ...(replacedBy ? { previous: replacedBy } : {}) };
-    },
+    }),
   });
 
   reg.register({
@@ -556,7 +563,7 @@ export function registerLibraryCommands(reg: CommandRegistry, s: LibraryServices
     profiles: ["setup"],
     schema: z.object({ ids: z.array(z.string().min(1)).optional(), dryRun: z.boolean().default(false) }),
     dry: (a) => a.dryRun,
-    run: ({ ids, dryRun }) => {
+    run: ({ ids, dryRun }) => withDefinitionLocks(venue.libraryDirs, dryRun, () => {
       const listed = listTrash(s.dataRoot);
       const wanted = ids ? listed.filter((e) => ids.includes(e.id)) : listed;
       const missing = ids ? ids.filter((i) => !listed.some((e) => e.id === i)) : [];
@@ -567,7 +574,7 @@ export function registerLibraryCommands(reg: CommandRegistry, s: LibraryServices
         ...(missing.length ? { missing } : {}),
         ...(dryRun ? { dryRun: true } : {}),
       };
-    },
+    }),
   });
 
   // ---- duplicate
@@ -583,7 +590,7 @@ export function registerLibraryCommands(reg: CommandRegistry, s: LibraryServices
     right: "show:write",
     profiles: ["setup"],
     schema: z.object({ id: IdSchema, model: z.string().trim().min(1).max(120).optional(), manufacturer: z.string().trim().min(1).max(120).optional(), sameName: z.boolean().default(false), folder: z.enum(["venue", "shared"]).default("venue") }),
-    run: ({ id, model, manufacturer, sameName: keepNames, folder }) => {
+    run: ({ id, model, manufacturer, sameName: keepNames, folder }) => withDefinitionLocks(venue.libraryDirs, false, () => {
       const f = fileById(venue, id);
       const dirs = dirsOf(venue);
       if (keepNames) {
@@ -618,7 +625,7 @@ export function registerLibraryCommands(reg: CommandRegistry, s: LibraryServices
       const copied = Boolean(corrections && !venue.models.get(newKey));
       if (copied) venue.models.put({ id: newKey, manufacturer: names.manufacturer, model: names.model, overrides: corrections!.overrides });
       return { id: libraryId(folder, name), manufacturer: names.manufacturer, model: names.model, copiedOverrides: copied };
-    },
+    }),
   });
 
   // ---- merge
@@ -650,12 +657,12 @@ export function registerLibraryCommands(reg: CommandRegistry, s: LibraryServices
         error: () => say("pick : drop (un fichier au moins) ; alias : drop ou from, pas les deux", "pick: drop (one file at least); alias: drop or from, not both"),
       }),
     dry: (a) => a.dryRun,
-    run: (a, ctx) => {
+    run: (a, ctx) => withDefinitionLocks(venue.libraryDirs, a.dryRun, () => {
       const keep = fileById(venue, a.keep);
       const drops = [...new Set(a.drop)].map((id) => fileById(venue, id));
       if (drops.some((d) => d.id === keep.id)) throw new Error(say("la définition gardée ne peut pas être aussi retirée", "the kept definition cannot be dropped too"));
       return a.as === "pick" ? mergePick(keep, drops, a, ctx.who) : mergeAlias(keep, a.from ?? drops[0]!.def, drops, a);
-    },
+    }),
   });
 
   const mergePick = (keep: LibraryFile, drops: LibraryFile[], a: { force: boolean; dryRun: boolean }, who?: string) => {
@@ -765,7 +772,7 @@ export function registerLibraryCommands(reg: CommandRegistry, s: LibraryServices
     profiles: ["setup"],
     schema: z.object({ id: z.string().min(1), dryRun: z.boolean().default(false) }),
     dry: (a) => a.dryRun,
-    run: ({ id, dryRun }) => {
+    run: ({ id, dryRun }) => withDefinitionLocks(venue.libraryDirs, dryRun, () => {
       const alias = venue.aliases.get(id);
       if (!alias) throw new Error(say(`alias inconnu : ${id}`, `unknown alias: ${id}`));
       const own = venue.libraryFileFor(alias.from.manufacturer, alias.from.model)?.def;
@@ -781,6 +788,6 @@ export function registerLibraryCommands(reg: CommandRegistry, s: LibraryServices
       if (dryRun) return { ...plan, removed: false };
       venue.aliases.delete(id);
       return { ...plan, removed: true };
-    },
+    }),
   });
 }

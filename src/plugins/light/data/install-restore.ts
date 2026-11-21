@@ -7,6 +7,7 @@ import { installPath } from "./install-inventory.js";
 import type { InstallMachine } from "./install-machine.js";
 import type { InstallPreview } from "./install-plan.js";
 import { stableStringify } from "./store.js";
+import { withDefinitionLocks } from "../venue/definition-lock.js";
 import { ShowSettingsSchema } from "../show/model.js";
 
 export type MachineSnapshot = ReturnType<InstallMachine["snapshot"]>;
@@ -104,6 +105,12 @@ function writeAtomic(full: string, bytes: Uint8Array): void {
 /** A fresh, private pre-import copy is kept even after rollback. It is never part of the exportable history. */
 export async function applyInstallChanges(root: string, items: readonly InstallItem[], snapshot: MachineSnapshot | undefined, changes: InstallChanges, reload: () => Promise<void>): Promise<string | undefined> {
   if (!changes.machine && !changes.writes.size && !changes.deletes.size && !changes.createFolders.size && !changes.removeFolders.size) return;
+  // Every definition writer (private or shared) also reserves the shared library. Put the marker
+  // outside any venue folder the restore may rename. Keep it through machine rollback and reload.
+  return withDefinitionLocks([path.join(root, "fixtures")], false, () => restoreUnderLock(root, items, snapshot, changes, reload));
+}
+
+async function restoreUnderLock(root: string, items: readonly InstallItem[], snapshot: MachineSnapshot | undefined, changes: InstallChanges, reload: () => Promise<void>): Promise<string> {
   const conflicts = conflictingFolders(changes);
   if (conflicts.length) throw new Error(conflicts.join("\n"));
   const backups = installPath(root, "backups");

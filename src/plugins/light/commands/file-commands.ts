@@ -7,10 +7,11 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { packArchive, readArchive, type ArchiveManifest, type RestorePreview, type RestoreResult } from "../data/archive.js";
+import { withArchivePacker, readArchive, type ArchiveManifest, type RestorePreview, type RestoreResult } from "../data/archive.js";
 import { definitionDirsFor, FixturePolicySchema, type FixturePolicy } from "../data/archive-fixtures.js";
 import { ID_RE, slugify, stableStringify } from "../data/store.js";
 import { settingsOn, showsOnVenue, type ShowSettings } from "../data/show-folders.js";
+import { withDefinitionLocks } from "../venue/definition-lock.js";
 import { PatchedFixtureSchema, type PatchedFixture } from "../venue/venue.js";
 import type { HeadFlips } from "../show/motion-lock.js";
 import { pairFixtures, placementChange } from "../venue/positions-import.js";
@@ -68,13 +69,19 @@ export function sharedWith(s: Pick<FileServices, "dataRoot" | "current">): strin
 
 /** Packs the current show and venue into <backups>/<show>-<date>[-label].lightshow. */
 export function writeBackup(s: FileServices, label?: string, now = new Date()): string {
-  s.flush();
+  return withBackupWriter(s, now, save => save(label));
+}
+
+function withBackupWriter<T>(s: FileServices, now: Date, work: (save: (label: string | undefined) => string) => T): T {
   const { show, venue } = s.current();
-  const backupsDir = path.join(s.dataRoot, "backups");
-  mkdirSync(backupsDir, { recursive: true });
-  const name = `${show}-${stamp(now)}${label ? `-${slugify(label)}` : ""}.lightshow`;
-  writeFileSync(path.join(backupsDir, name), packArchive({ show: { id: show, dir: path.join(s.dataRoot, "shows", show), extra: s.showExtra?.() }, venue: { id: venue, dir: path.join(s.dataRoot, "venues", venue) }, definitionDirs: definitionDirsFor(s.dataRoot, venue) }));
-  return name;
+  return withArchivePacker(definitionDirsFor(s.dataRoot, venue), pack => work(label => {
+    s.flush();
+    const backupsDir = path.join(s.dataRoot, "backups");
+    mkdirSync(backupsDir, { recursive: true });
+    const name = `${show}-${stamp(now)}${label ? `-${slugify(label)}` : ""}.lightshow`;
+    writeFileSync(path.join(backupsDir, name), pack({ show: { id: show, dir: path.join(s.dataRoot, "shows", show), extra: s.showExtra?.() }, venue: { id: venue, dir: path.join(s.dataRoot, "venues", venue) } }));
+    return name;
+  }));
 }
 
 /**
@@ -82,30 +89,39 @@ export function writeBackup(s: FileServices, label?: string, now = new Date()): 
  * backups and of old object history (rules in data/retention.ts). Returns the file written, if any.
  */
 export function runAutoBackup(s: FileServices, changedSince: boolean, now = new Date()): string | undefined {
-  const backupsDir = path.join(s.dataRoot, "backups");
-  const { show } = s.current();
-  const files = existsSync(backupsDir) ? readdirSync(backupsDir) : [];
-  const last = autoBackupsOf(files, show)[0];
-  const written = autoBackupDue(now, last ? autoBackupTime(last, show) : undefined, changedSince) ? writeBackup(s, "auto", now) : undefined;
-  for (const f of autoBackupsToPrune(written ? [...files, written] : files, show)) rmSync(path.join(backupsDir, f), { force: true });
-  // the copies of shows, venues and the personal intentions library (backups/private/library)
-  for (const kind of ["shows", "venues", "private"]) {
-    const root = path.join(backupsDir, kind);
-    if (!existsSync(root)) continue;
-    for (const store of readdirSync(root)) {
-      const dir = path.join(root, store);
-      if (!statSync(dir).isDirectory()) continue;
-      for (const entry of historyToPrune(readdirSync(dir), now)) rmSync(path.join(dir, entry), { recursive: true, force: true });
+  return withBackupWriter(s, now, save => {
+    const backupsDir = path.join(s.dataRoot, "backups");
+    const { show } = s.current();
+    const files = existsSync(backupsDir) ? readdirSync(backupsDir) : [];
+    const last = autoBackupsOf(files, show)[0];
+    const written = autoBackupDue(now, last ? autoBackupTime(last, show) : undefined, changedSince) ? save("auto") : undefined;
+    for (const f of autoBackupsToPrune(written ? [...files, written] : files, show)) rmSync(path.join(backupsDir, f), { force: true });
+    // the copies of shows, venues and the personal intentions library (backups/private/library)
+    for (const kind of ["shows", "venues", "private"]) {
+      const root = path.join(backupsDir, kind);
+      if (!existsSync(root)) continue;
+      for (const store of readdirSync(root)) {
+        const dir = path.join(root, store);
+        if (!statSync(dir).isDirectory()) continue;
+        for (const entry of historyToPrune(readdirSync(dir), now)) rmSync(path.join(dir, entry), { recursive: true, force: true });
+      }
     }
-  }
-  return written;
+    return written;
+  });
 }
 
 export function registerFileCommands(reg: CommandRegistry, s: FileServices): void {
   const showsDir = path.join(s.dataRoot, "shows");
+  const sharedDefinitions = [path.join(s.dataRoot, "fixtures")];
   const venuesDir = path.join(s.dataRoot, "venues");
   const backupsDir = path.join(s.dataRoot, "backups");
   const showDir = (id: string) => path.join(showsDir, id);
+  const copyVenue = (from: string, to: string) => {
+    const source = path.join(venuesDir, from);
+    const target = path.join(venuesDir, to);
+    if (existsSync(source)) cpSync(source, target, { recursive: true, filter: file => !path.basename(file).startsWith(".definition-write-") });
+    else mkdirSync(target, { recursive: true });
+  };
   const settingsOf = (id: string) => settingsOn(s.dataRoot, id);
   const writeSettings = (id: string, patch: Record<string, unknown>) => {
     mkdirSync(showDir(id), { recursive: true });
@@ -201,7 +217,7 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): voi
       open: z.boolean().default(true),
       qxw: z.string().optional(),
     }),
-    run: async ({ name, from, venue, open, qxw }) => {
+    run: ({ name, from, venue, open, qxw }) => withDefinitionLocks(sharedDefinitions, !from && venue !== "copy", async () => {
       if (qxw && (from || !open)) throw new Error(say("un workspace QLC+ s'importe dans un show neuf, ouvert aussitôt", "a QLC+ workspace is imported into a new show, opened at once"));
       if (from) known(from);
       s.flush();
@@ -212,7 +228,7 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): voi
       let venueId = baseVenue;
       if (venue !== "current") {
         venueId = freeId(id, venuesDir);
-        if (venue === "copy" && existsSync(path.join(venuesDir, baseVenue))) cpSync(path.join(venuesDir, baseVenue), path.join(venuesDir, venueId), { recursive: true });
+        if (venue === "copy") copyVenue(baseVenue, venueId);
         else mkdirSync(path.join(venuesDir, venueId), { recursive: true });
       }
       // an empty venue has none of the copied show's fixtures: its absent list would darken fixtures patched later under the same ids, and its rest positions would apply to them
@@ -220,7 +236,7 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): voi
       if (open) await s.open(id);
       const imported = qxw ? await s.importQxw(qxw) : undefined;
       return { id, name, venue: venueId, opened: open, imported };
-    },
+    }),
   });
 
   reg.register({
@@ -306,12 +322,13 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): voi
       const from = venueOf(target);
       const others = showsOn(from, target);
       if (!others.length) return { show: target, venue: from, detached: false, sharedWith: [] };
-      s.flush();
-      const copy = freeId(target, venuesDir);
-      if (existsSync(path.join(venuesDir, from))) cpSync(path.join(venuesDir, from), path.join(venuesDir, copy), { recursive: true });
-      else mkdirSync(path.join(venuesDir, copy), { recursive: true });
-      await attach(target, copy);
-      return { show: target, venue: copy, from, detached: true, sharedWith: others };
+      return withDefinitionLocks(sharedDefinitions, false, async () => {
+        s.flush();
+        const copy = freeId(target, venuesDir);
+        copyVenue(from, copy);
+        await attach(target, copy);
+        return { show: target, venue: copy, from, detached: true, sharedWith: others };
+      });
     },
   });
 
@@ -424,8 +441,8 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): voi
     right: "show:admin",
     profiles: ["setup"],
     schema: z.object({ venue: z.boolean().default(false) }),
-    run: ({ venue }) => {
-      const saved = backup("avant-reinitialisation");
+    run: ({ venue }) => withBackupWriter(s, new Date(), save => {
+      const saved = save("avant-reinitialisation");
       const { show, venue: venueId } = s.current();
       const { name, absentFixtures } = settingsOf(show);
       rmSync(showDir(show), { recursive: true, force: true });
@@ -437,7 +454,7 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): voi
       }
       s.reload();
       return { show, venue: venue ? venueId : undefined, backup: saved };
-    },
+    }),
   });
 
   reg.register({

@@ -315,16 +315,31 @@ export class FolderStore {
 
   /** One copy from the history; undefined when the entry or the file is not there. */
   readHistory(stamp: string, relative: string): unknown {
-    if (!this.backupRoot || historyTime(stamp) === undefined || !/^[\w-]+$/.test(stamp)) return undefined;
-    const file = join(this.backupRoot, stamp, relative);
-    return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined;
+    const bytes = this.readHistoryBytes(stamp, relative);
+    return bytes ? JSON.parse(bytes.toString("utf8")) : undefined;
   }
 
-  backup(relative: string, path: string): void {
+  /** The original bytes of a saved file (a QXF may use a single-byte encoding). */
+  readHistoryBytes(stamp: string, relative: string): Buffer | undefined {
+    if (!this.backupRoot || historyTime(stamp) === undefined || !/^[\w-]+$/.test(stamp)) return undefined;
+    const file = join(this.backupRoot, stamp, relative);
+    return existsSync(file) ? readFileSync(file) : undefined;
+  }
+
+  /** Discard just the copy created for a write that never published its target. */
+  discardBackup(stamp: string, relative: string): void {
+    if (this.backupRoot && historyTime(stamp) !== undefined && /^[\w-]+$/.test(stamp)) {
+      rmSync(join(this.backupRoot, stamp, relative), { force: true });
+    }
+  }
+
+  backup(relative: string, path: string, at = new Date(), bytes?: Buffer): string | undefined {
     if (!this.backupRoot) return;
-    const stamp = `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomBytes(3).toString("hex")}`;
+    const stamp = `${at.toISOString().replace(/[:.]/g, "-")}-${randomBytes(3).toString("hex")}`;
     const target = join(this.backupRoot, stamp, relative);
     mkdirSync(join(target, ".."), { recursive: true });
-    copyFileSync(path, target);
+    if (bytes) writeFileSync(target, bytes);
+    else copyFileSync(path, target);
+    return stamp;
   }
 }

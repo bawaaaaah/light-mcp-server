@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactElement } from "react";
 import { ApiError, cmd, switchingShow } from "../api";
 import { useT } from "../i18n-context";
 import { quoted } from "../typography";
+import { fileBase64 } from "../file-base64";
 import { Modal } from "../components/Modal";
 
 interface Proposal {
@@ -62,13 +63,6 @@ interface ReplacePlan extends AddedDefinition {
   lostModes?: string[];
   changedModes?: string[];
   refused?: boolean;
-}
-/** A file's bytes in base64: a .qxf goes to the server byte for byte (an ISO-8859-1 file stays one, T20b review 3). */
-async function fileBase64(f: File): Promise<string> {
-  const bytes = new Uint8Array(await f.arrayBuffer());
-  let text = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(text);
 }
 /** The result of an import into a new show, kept across the reload that opening it causes. */
 const LAST_IMPORT = "lastImport";

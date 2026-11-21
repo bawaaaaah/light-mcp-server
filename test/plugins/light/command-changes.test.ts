@@ -8,6 +8,7 @@ import { installDigest, packInstall } from "../../../src/plugins/light/data/inst
 import { systemContext } from "../../../src/plugins/light/commands/registry.js";
 import type { SharedCalibrationSession } from "../../../src/plugins/light/commands/shared-calibration.js";
 import type { Domain } from "../../../src/plugins/light/commands/domains.js";
+import type { QxfDraft } from "../../../src/plugins/light/venue/qxf-draft.js";
 
 /** A head with a Reset range (reset-protection.test.ts), for fixture.reset. */
 const HEAD = `<?xml version="1.0" encoding="UTF-8"?>
@@ -211,6 +212,20 @@ describe("what a command changes, measured (T45)", () => {
     ["library.delete", async () => ({ id: await definition("Head 3"), force: true })],
     ["library.restore", async () => ({ id: ((await run("library.trash")) as { id: string }[])[0]!.id })],
     ["library.trash.empty", {}, async () => run("library.delete", { id: await definition("Head 3"), force: true })],
+    ["library.edit", async () => {
+      const source = { kind: "library", id: await definition("Editor sample"), action: "edit" };
+      const { version, draft } = await run("library.edit.open", { source }) as { version: string; draft: QxfDraft };
+      const args = { source, version, draft: { ...draft, model: "Editor sample revised" } };
+      const { token } = await run("library.edit", { ...args, dryRun: true }) as { token: string };
+      return { ...args, token };
+    }, async () => run("library.duplicate", { id: await definition("Head 2"), model: "Editor sample" })],
+    ["library.edit.restore", async () => {
+      const id = await definition("Editor sample revised");
+      const { versions } = await run("library.edit.open", { source: { kind: "library", id, action: "edit" } }) as { versions: { stamp: string }[] };
+      const args = { id, previous: versions[0]!.stamp };
+      const { token } = await run("library.edit.restore", { ...args, dryRun: true }) as { token: string };
+      return { ...args, token };
+    }],
     ["palette.put", { palette: { id: "chaude", name: "Chaude", colors: ["#ff8800", "#ff0000"] } }],
     ["look.put", async () => ({ look: { ...((await run("look.get", { id: ids.look0! })) as Record<string, unknown>), id: "copie", name: "Copie", active: undefined, swatch: undefined } })],
     ["look.go", () => ({ id: ids.look0 })],

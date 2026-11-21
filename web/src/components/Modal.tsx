@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { wrappedFocus } from "../focus-trap";
 import { guardPassed } from "../preview-first";
 
-const FOCUSABLE = "input, select, textarea, button, [href], [tabindex]:not([tabindex='-1'])";
+const FOCUSABLE = "input, select, textarea, button, summary, [href], [tabindex]";
 
 /**
  * An editor over the page (docs/specs/ui-dashboards.md, « Éditeurs ») : opened from the bottom of a
@@ -39,7 +39,7 @@ export function Modal({ label, className, onClose, children }: { label: string; 
       }
       if (e.key !== "Tab") return;
       // the focus goes round inside the dialog, and comes back into it when it was outside
-      const items = [...(box.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((el) => !el.hasAttribute("disabled"));
+      const items = [...(box.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((el) => el.tabIndex >= 0 && !el.matches(":disabled") && el.getClientRects().length > 0);
       if (!items.length) return;
       const to = items.includes(document.activeElement as HTMLElement) ? wrappedFocus(items, document.activeElement, e.shiftKey) : items[e.shiftKey ? items.length - 1 : 0];
       if (to) {
