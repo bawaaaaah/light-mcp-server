@@ -5366,9 +5366,15 @@ test("look editor: create with a live preview, then paint steps", async ({ page 
 
 test("illustrated raw ranges keep keyboard focus and follow the button while the look scrolls", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  let missingReads = 0;
+  await page.route("**/commands/library.gobo.get", (route) => {
+    missingReads++;
+    return route.fulfill({ json: { ok: true, result: { found: false } } });
+  });
+  const asset = { id: "e".repeat(64), format: "png" };
   const ranges = Array.from({ length: 16 }, (_, i) => ({
     name: `Motif ${i + 1}`, min: i * 16, max: i * 16 + 15,
-    ...(i === 0 && { artwork: { reference: "Vendor/Pattern.png" } }),
+    ...(i === 0 && { artwork: { reference: `light-gobos/${asset.id}.png`, asset } }),
   }));
   await page.route("**/commands/venue.fixture.channels", (route) => route.fulfill({ json: {
     ok: true, result: [{ id: "wheel", name: "Roue", channels: [{ name: "Gobos", offset: 0, ranges }] }],
@@ -5388,6 +5394,8 @@ test("illustrated raw ranges keep keyboard focus and follow the button while the
   const search = picker.getByRole("searchbox");
   const last = picker.getByRole("button", { name: /Motif 16/ });
   await expect(search).toBeFocused();
+  await expect(picker.getByRole("button", { name: /^Motif 1 / }).locator(".range-artwork")).toHaveText("–");
+  expect(missingReads).toBe(1);
   expect(await search.evaluate((el) => el.clientWidth / el.parentElement!.clientWidth)).toBeGreaterThan(0.9);
   await search.press("ArrowDown");
   await page.keyboard.press("End");
@@ -5425,6 +5433,30 @@ test("illustrated raw ranges keep keyboard focus and follow the button while the
   await expect(picker).toHaveCount(0);
   await expect(trigger).toBeFocused();
   await expect(editor.getByLabel("pas 1 · Roue · Gobos", { exact: true })).toHaveValue("255");
+
+  // Switch steps by pointer. The old search must neither stay open nor steal focus from the new one.
+  await page.setViewportSize({ width: 1280, height: 1100 });
+  await editor.getByRole("button", { name: "+ Ajouter un pas" }).click();
+  const second = editor.getByRole("button", { name: /pas 2 · Roue · Gobos · fonction/ });
+  const secondPicker = editor.getByRole("dialog", { name: "pas 2 · Roue · Gobos · fonction" });
+  await second.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await second.click();
+  await expect(secondPicker.getByRole("searchbox")).toBeFocused();
+  await trigger.click();
+  await expect(secondPicker).toHaveCount(0);
+  await expect(second).toHaveAttribute("aria-expanded", "false");
+  await expect(search).toBeFocused();
+  await expect(picker.getByRole("button", { name: /^Motif 1 / }).locator(".range-artwork")).toHaveText("–");
+  await picker.getByRole("button", { name: /^Motif 3 / }).click();
+  await expect(editor.locator(".mode-menu")).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(editor.getByLabel("pas 1 · Roue · Gobos", { exact: true })).toHaveValue("32");
+  await expect(editor.getByLabel("pas 2 · Roue · Gobos", { exact: true })).toHaveValue("255");
+  await second.click();
+  await secondPicker.getByRole("searchbox").press("Escape");
+  await expect(editor.locator(".mode-menu")).toHaveCount(0);
+  await expect(second).toBeFocused();
+  expect(missingReads).toBe(1);
 });
 
 test("machine button: a look with raw channels and no colour", async ({ page }) => {

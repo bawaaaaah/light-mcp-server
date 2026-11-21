@@ -15,7 +15,7 @@ function ArtworkImage({ reference, asset, name, compact = false }: {
   const t = texts.definitionEditor;
   const slot = useRef<HTMLSpanElement>(null);
   const [attempt, setAttempt] = useState(0);
-  const { current, loading, decodeError } = useGoboArtwork(asset, { attempt, visibleSlot: compact ? slot : undefined });
+  const { current, loading, decodeError } = useGoboArtwork(asset, { attempt, retryFailures: !compact, visibleSlot: compact ? slot : undefined });
   const img = current?.status === "ready" && <img className={compact ? undefined : "qxf-gobo-thumbnail"} src={current.src}
     alt={compact ? "" : t.goboPreview.replace("{name}", () => name)} onError={decodeError} />;
   if (compact) {

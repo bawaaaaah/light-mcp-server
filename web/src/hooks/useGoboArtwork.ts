@@ -7,7 +7,7 @@ type GoboRead = { found: false } | { found: true; mime: "image/png" | "image/svg
 type ImageResult = { status: "ready"; src: string } | { status: "missing" | "error" };
 type Artwork = { key: string; owner: Role | null } & ImageResult;
 
-/** One in-memory cache per authenticated role object, released on sign-out. Only projections consult the short-lived failure cache.
+/** One in-memory cache per authenticated role object, released on sign-out. Passive readers share a short-lived failure cache.
  * The editor can immediately retry a transient read or repair a missing blob. */
 const sessions = new WeakMap<Role, { ready: Map<string, ImageResult>; failed: Map<string, number>; pending: Map<string, Promise<ImageResult>> }>();
 const maxCachedImages = 16; // Each image is bounded to 1 MiB by library.gobo.get.
@@ -18,7 +18,7 @@ function rememberFailure(failed: Map<string, number>, key: string): void {
   failed.set(key, Date.now() + 30_000);
 }
 
-function readArtwork(owner: Role, id: string, format: GoboImageKey["format"], projection: boolean): Promise<ImageResult> {
+function readArtwork(owner: Role, id: string, format: GoboImageKey["format"], retryFailures: boolean): Promise<ImageResult> {
   let cache = sessions.get(owner);
   if (!cache) {
     cache = { ready: new Map(), failed: new Map(), pending: new Map() };
@@ -32,10 +32,10 @@ function readArtwork(owner: Role, id: string, format: GoboImageKey["format"], pr
     ready.set(key, cached);
     return Promise.resolve(cached);
   }
-  // A strobe or a wheel revisiting a missing file can remount the projection many times a second.
-  if (projection && (failed.get(key) ?? 0) > Date.now()) return Promise.resolve({ status: "missing" });
   const loading = pending.get(key);
   if (loading) return loading;
+  // A fader crossing ranges or a strobe can remount passive readers many times a second.
+  if (!retryFailures && (failed.get(key) ?? 0) > Date.now()) return Promise.resolve({ status: "missing" });
   const request = cmd<GoboRead>("library.gobo.get", { id, format }).then((result): ImageResult => {
     if (!result.found) return { status: "missing" };
     const image = { status: "ready" as const, src: `data:${result.mime};base64,${result.base64}` };
@@ -51,8 +51,8 @@ function readArtwork(owner: Role, id: string, format: GoboImageKey["format"], pr
   return request;
 }
 
-export function useGoboArtwork(asset: GoboImageKey | undefined, options: { visibleSlot?: RefObject<HTMLSpanElement | null>; attempt?: number; projection?: boolean } = {}): { current: Artwork | undefined; loading: boolean; decodeError: () => void } {
-  const { visibleSlot, attempt = 0, projection = false } = options;
+export function useGoboArtwork(asset: GoboImageKey | undefined, options: { visibleSlot?: RefObject<HTMLSpanElement | null>; attempt?: number; retryFailures?: boolean } = {}): { current: Artwork | undefined; loading: boolean; decodeError: () => void } {
+  const { visibleSlot, attempt = 0, retryFailures = false } = options;
   const owner = useMe();
   const allowed = owner && can(owner, "dashboards:view");
   const { id, format } = asset ?? {};
@@ -62,7 +62,7 @@ export function useGoboArtwork(asset: GoboImageKey | undefined, options: { visib
     if (!id || !format || !allowed) return;
     let disposed = false;
     const load = () => {
-      void readArtwork(owner, id, format, projection).then(
+      void readArtwork(owner, id, format, retryFailures).then(
         (result) => { if (!disposed) setArtwork({ key, owner, ...result }); },
         () => { if (!disposed) setArtwork({ key, owner, status: "error" }); },
       );
@@ -79,7 +79,7 @@ export function useGoboArtwork(asset: GoboImageKey | undefined, options: { visib
       observer.observe(visibleSlot.current);
     } else load();
     return () => { disposed = true; observer?.disconnect(); };
-  }, [id, format, key, owner, allowed, visibleSlot, projection]);
+  }, [id, format, key, owner, allowed, visibleSlot, retryFailures]);
 
   const current = allowed && artwork?.key === key && artwork.owner === owner ? artwork : undefined;
   const decodeError = () => {

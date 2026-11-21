@@ -76,8 +76,8 @@ export function tabStops(box: HTMLElement): HTMLElement[] {
  * the page behind, and the focus goes back to where it was (the row, the plan's fixture or zone) when it closes.
  * Returns the menu's onKeyDown.
  */
-export function useMenuFocus(box: RefObject<HTMLElement | null>, trigger?: HTMLElement): (e: ReactKeyboardEvent) => void {
-  const opener = useRef<HTMLElement | SVGElement | null>(trigger ?? (document.activeElement instanceof HTMLElement || document.activeElement instanceof SVGElement ? document.activeElement : null));
+export function useMenuFocus(box: RefObject<HTMLElement | null>): (e: ReactKeyboardEvent) => void {
+  const opener = useRef<HTMLElement | SVGElement | null>(document.activeElement instanceof HTMLElement || document.activeElement instanceof SVGElement ? document.activeElement : null);
   useEffect(() => {
     const back = opener.current;
     return () => {
@@ -89,23 +89,26 @@ export function useMenuFocus(box: RefObject<HTMLElement | null>, trigger?: HTMLE
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once; `box` is a stable ref
   }, []);
-  return (e: ReactKeyboardEvent) => {
-    if (e.key !== "Tab" || !box.current) return;
-    const stops = tabStops(box.current);
-    if (!stops.length) return;
-    const [first, last] = [stops[0]!, stops[stops.length - 1]!];
-    // the key reaches this handler only from inside the box: the box itself (after a click on its background) goes back to a stop
-    if (document.activeElement === box.current) {
-      e.preventDefault();
-      (e.shiftKey ? last : first).focus();
-    } else if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
-  };
+  return (event) => trapMenuTab(box.current, event);
+}
+
+/** Keep Tab within a menu. Callers that own the active trigger restore focus when they close it. */
+export function trapMenuTab(box: HTMLElement | null, e: ReactKeyboardEvent): void {
+  if (e.key !== "Tab" || !box) return;
+  const stops = tabStops(box);
+  if (!stops.length) return;
+  const [first, last] = [stops[0]!, stops[stops.length - 1]!];
+  // the key reaches this handler only from inside the box: the box itself (after a click on its background) goes back to a stop
+  if (document.activeElement === box) {
+    e.preventDefault();
+    (e.shiftKey ? last : first).focus();
+  } else if (e.shiftKey && document.activeElement === first) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault();
+    first.focus();
+  }
 }
 
 const LONG_PRESS_MS = 600;

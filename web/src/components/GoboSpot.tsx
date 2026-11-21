@@ -7,7 +7,7 @@ export function GoboSpot({ asset, x, y, radius, front, fallback }: {
   asset: GoboImageKey; x: number; y: number; radius: number; front: boolean; fallback: ReactNode;
 }): ReactElement {
   const mask = useId();
-  const { current, decodeError } = useGoboArtwork(asset, { projection: true });
+  const { current, decodeError } = useGoboArtwork(asset);
   const [decoded, setDecoded] = useState<string>();
   if (current?.status !== "ready") return <>{fallback}</>;
   const src = current.src;

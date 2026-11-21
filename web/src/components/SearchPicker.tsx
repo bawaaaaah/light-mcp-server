@@ -10,7 +10,7 @@
  */
 import { RangeThumbnail } from "./GoboArtwork";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
-import { useFloatingMenu, useMenuFocus } from "./menu";
+import { trapMenuTab, useFloatingMenu } from "./menu";
 import { useT } from "../i18n-context";
 import { pickerRows, rowAfterKey, SEARCH_FROM, type SearchItem } from "../search-picker";
 
@@ -131,9 +131,8 @@ export function FloatingSearchPicker({ anchor, title, items, onPick, onClose }: 
     };
   }, [anchor]);
   const { box, style } = useFloatingMenu({ x: rect.left, y: rect.bottom + 4 }, onClose, rect.top - 4);
-  const trap = useMenuFocus(box, anchor);
   return (
-    <div ref={box} className="widget-menu mode-menu" role="dialog" aria-label={title} style={style} onKeyDown={trap}>
+    <div ref={box} className="widget-menu mode-menu" role="dialog" aria-label={title} style={style} onKeyDown={(e) => trapMenuTab(box.current, e)}>
       <SearchPicker title={title} heading={false} focusOnOpen searchLabel={t.fixtureMode.search} items={items} onPick={onPick} />
     </div>
   );
