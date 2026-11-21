@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import type { DefinitionMigrationReport, QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands";
 import type { MigrationRestoreReview } from "../../../src/plugins/light/commands/library-edit-publication";
 import type { Carried } from "../../../src/plugins/light/venue/mode-change";
@@ -6,6 +6,7 @@ import type { QxfDraft } from "../../../src/plugins/light/venue/qxf-draft";
 import type { GoboImageKey } from "../../../src/plugins/light/venue/gobo-image";
 import type { GoboReference } from "../../../src/plugins/light/venue/gobo-reference";
 import { ApiError, cmd, downloadLibraryDefinition } from "../api";
+import { labelDefinitionVersions, type DefinitionVersion } from "../definition-versions";
 import { fileBase64 } from "../file-base64";
 import { draftArtworkChanges, draftReadiness, sameDraftStructure, type EmptyDraftHead } from "../fixture-draft";
 import { useT } from "../i18n-context";
@@ -22,7 +23,7 @@ interface EditableDefinition {
   draft: QxfDraft;
   images: GoboReference[];
   version: string;
-  versions: { stamp: string; at: string; migration?: boolean }[];
+  versions: DefinitionVersion[];
 }
 
 interface DefinitionPlan {
@@ -69,6 +70,8 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
   const [activeChannel, setActiveChannel] = useState("");
   const [activeMode, setActiveMode] = useState("");
   const [review, setReview] = useState<Review>();
+  const versionList = tab === "history" || review?.change.kind === "restore" ? opened?.versions : undefined;
+  const versions = useMemo(() => labelDefinitionVersions(versionList ?? []), [versionList]);
   const [migrationOptions, setMigrationOptions] = useState<MigrationOptions>({});
   const [error, setError] = useState("");
   const [stale, setStale] = useState<"plan" | "source" | "unknown">();
@@ -279,7 +282,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
         {review ? (
           <section className="qxf-review" aria-labelledby={`${id}-review`}>
             <h3 ref={reviewTitle} tabIndex={-1} id={`${id}-review`}>{review.change.kind === "save" ? t.previewTitle : t.restoreTitle}</h3>
-            {!stale && <ReviewContents review={review} opened={opened} images={images} migrationOptions={migrationOptions} busy={busy} onMigrationOptions={setMigrationOptions} />}
+            {!stale && <ReviewContents review={review} opened={opened} versions={versions} images={images} migrationOptions={migrationOptions} busy={busy} onMigrationOptions={setMigrationOptions} />}
           </section>
         ) : draft ? (
           <fieldset className="qxf-panel" disabled={busy} id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-tab-${tab}`}>
@@ -318,10 +321,10 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
             {tab === "history" && (
               <>
                 <h3>{t.versionHistory}</h3>
-                {!opened?.versions.length && <p className="hint">{t.noHistory}</p>}
+                {!versions.length && <p className="hint">{t.noHistory}</p>}
                 <ul className="qxf-history">
-                  {opened?.versions.map(({ stamp, at, migration }) => (
-                    <li key={stamp}><span><time dateTime={at}>{new Date(at).toLocaleString()}</time>
+                  {versions.map(({ stamp, at, label: timeLabel, migration }) => (
+                    <li key={stamp}><span><time dateTime={at}>{timeLabel}</time>
                       {migration && <> · {t.migrationVersion}</>}</span>
                       <button type="button" className="ghost" disabled={sourceUnverified} onClick={() => restore(stamp)}>{t.restoreReview}</button></li>
                   ))}
@@ -397,9 +400,10 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
   );
 }
 
-function ReviewContents({ review, opened, images, migrationOptions, busy, onMigrationOptions }: {
+function ReviewContents({ review, opened, versions, images, migrationOptions, busy, onMigrationOptions }: {
   review: Review;
   opened?: EditableDefinition;
+  versions: ReturnType<typeof labelDefinitionVersions>;
   images: GoboImages;
   migrationOptions: MigrationOptions;
   busy: boolean;
@@ -409,7 +413,7 @@ function ReviewContents({ review, opened, images, migrationOptions, busy, onMigr
   const t = texts.definitionEditor;
   const { change, plan } = review;
   const previous = change.kind === "restore" ? change.args.previous : undefined;
-  const restoreAt = opened?.versions.find(({ stamp }) => stamp === previous)?.at;
+  const restoredVersion = versions.find(({ stamp }) => stamp === previous);
   const refs = plan.references.filter(({ carried }) => carried.length > 0);
   const migration = hasMigrationReport(plan.migration) ? plan.migration : undefined;
   const artworkChanges = change.kind === "save" ? draftArtworkChanges(opened?.draft.channels ?? [], change.args.draft.channels) : [];
@@ -418,7 +422,7 @@ function ReviewContents({ review, opened, images, migrationOptions, busy, onMigr
     <>
       <dl className="qxf-save-file">
         <dt>{t.destination}</dt><dd>{plan.file}</dd>
-        {restoreAt && <><dt>{t.restoreVersion}</dt><dd><time dateTime={restoreAt}>{new Date(restoreAt).toLocaleString()}</time></dd></>}
+        {restoredVersion && <><dt>{t.restoreVersion}</dt><dd><time dateTime={restoredVersion.at}>{restoredVersion.label}</time></dd></>}
         {change.kind === "save" && (
           <><dt>{t.modes}</dt><dd>{change.args.draft.modes.map((mode) => `${mode.name} · ${mode.channels.length} DMX`).join("  /  ")}</dd></>
         )}

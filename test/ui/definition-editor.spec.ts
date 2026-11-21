@@ -593,3 +593,51 @@ test("offers to reopen a changed simulation source and preserves the local draft
   await run.click();
   await expect(editor.getByRole("region", { name: "Résultat de la simulation" })).toBeVisible();
 });
+
+const parisTest = test.extend({ timezoneId: "Europe/Paris" });
+parisTest("distinguishes subsecond versions and repeated local times in the phone list and restore preview", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const model = "Historique précis";
+  const { id } = await command<{ id: string }>(request, "library.duplicate", { id: "shared/bar4.qxf", manufacturer, model });
+  const source = { kind: "library", id, action: "edit" };
+  const times = [
+    "2026-11-21T12:00:00.981Z", "2026-11-21T12:00:00.981Z", "2026-11-21T12:00:00.020Z", "2026-11-21T11:59:37.001Z",
+    "2026-10-25T01:30:00.777Z", "2026-10-25T01:01:00.900Z", "2026-10-25T00:30:00.777Z", "2026-10-25T00:01:00.321Z",
+  ];
+  for (const [index] of times.entries()) {
+    const { draft, version } = await command<{ draft: QxfDraft; version: string }>(request, "library.edit.open", { source });
+    const change = { source, version, draft: { ...draft, notes: String(index) } };
+    const { token } = await command<{ token: string }>(request, "library.edit", { ...change, dryRun: true });
+    await command(request, "library.edit", { ...change, token });
+  }
+  // Give real, restorable stamps deterministic clock collisions in the order returned by the server.
+  await page.route("**/commands/library.edit.open", async route => {
+    const response = await route.fetch();
+    const body = await response.json() as { result: { versions: { at: string }[] } };
+    body.result.versions = body.result.versions.slice(0, times.length).map((entry, i) => ({ ...entry, at: times[i] }));
+    await route.fulfill({ response, json: body });
+  });
+  await openLibrary(page);
+  await page.getByRole("button", { name: `Actions sur ${manufacturer} ${model}` }).click();
+  await page.getByRole("button", { name: "Modifier la définition…" }).click();
+  const editor = editorOf(page);
+  await editor.getByRole("tab", { name: "Versions", exact: true }).click();
+  const rows = editor.locator(".qxf-history li");
+  const dates = rows.locator("time");
+  const ordinary = await page.evaluate(at => new Date(at).toLocaleString(), times[3]);
+  await expect(dates).toHaveText([
+    /,981 · #1$/, /,981 · #2$/, /,020$/, ordinary,
+    /02:30:00,777 UTC\+1$/, /02:01:00,900$/, /02:30:00,777 UTC\+2$/, /02:01:00,321$/,
+  ]);
+  expect(await rows.first().evaluate(row => row.scrollWidth <= row.clientWidth)).toBe(true);
+  await snap(editor, "phone-subsecond-versions");
+  for (const index of times.keys()) {
+    const row = rows.nth(index);
+    const label = await row.locator("time").innerText();
+    await row.getByRole("button", { name: "Vérifier la restauration" }).click();
+    const selected = editor.getByRole("region", { name: "Aperçu de la restauration" }).locator("time");
+    await expect(selected).toHaveText(label);
+    await expect(selected).toHaveAttribute("datetime", times[index]);
+    await editor.getByRole("button", { name: "Revenir au brouillon" }).click();
+  }
+});
