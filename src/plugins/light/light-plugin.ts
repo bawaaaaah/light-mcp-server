@@ -448,18 +448,9 @@ export class LightPlugin implements McpPlugin {
     this.midi.syncFeedback(full);
   }
 
-  /** Resolves true after the next frame the engine renders, false when none comes within 100 ms (the engine does not run). */
+  /** Give the calibration gesture up to 100 ms to reach a newly rendered and published frame. */
   private nextFrame(): Promise<boolean> {
-    return new Promise((resolve) => {
-      const done = (came: boolean) => {
-        off();
-        clearTimeout(timer);
-        resolve(came);
-      };
-      const off = this.engine.onFrame(() => done(true));
-      const timer = setTimeout(() => done(false), 100);
-      this.engine.requestFrame();
-    });
+    return this.engine.waitForNextFrame();
   }
 
   private publish(type: string, payload: unknown): void {

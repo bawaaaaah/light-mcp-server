@@ -38,7 +38,9 @@ export class DmxEngine {
   private blackout = false;
   private blackoutKeep: (() => Map<number, number[]>) | undefined;
   private readonly ticker: Ticker;
-  private readonly listeners = new Set<EngineFrameListener>();
+  /** Display observers have no threshold. Capture waits for a complete render newer than its subscription. */
+  private readonly listeners = new Map<EngineFrameListener, number | undefined>();
+  private renderSequence = 0;
   /** Show renderer (looks, groups, venue conversion), called before parks and blackout. */
   private renderer: ((buffers: Uint8Array[], auditionBeforeRules?: () => void) => void) | undefined;
   private auditionBuffers?: Uint8Array[];
@@ -53,7 +55,13 @@ export class DmxEngine {
   private restoration?: Promise<RestorationResult>;
   private finishRestore?: (result: RestorationResult) => void;
   /** Only the latest submission may commit. A replaced promise's late handlers keep no frame buffers. */
-  private pending?: { expected: Readonly<GuardedDelivery>; contextCurrent: () => boolean; data: Uint8Array; matchesFrame: boolean };
+  private pending?: {
+    expected: Readonly<GuardedDelivery>;
+    contextCurrent: () => boolean;
+    data: Uint8Array;
+    matchesFrame: boolean;
+    siblingsPublishedAt?: number;
+  };
   private waitingChanges = 0;
   private outputRevision = 0;
   private framePhase: "idle" | "rendering" | "publishing" = "idle";
@@ -141,8 +149,23 @@ export class DmxEngine {
 
   /** A post-transfer notification. Only the output sink receives transmit buffers. */
   onFrame(fn: EngineFrameListener): () => void {
-    this.listeners.add(fn);
+    this.listeners.set(fn, undefined);
     return () => this.listeners.delete(fn);
+  }
+
+  /** Wait for a newly rendered frame to reach output, with the same 100 ms limit as calibration. */
+  waitForNextFrame(): Promise<boolean> {
+    return new Promise(resolve => {
+      const done = (fresh: boolean) => {
+        this.listeners.delete(listener);
+        this.clock.clearTimeout(timer);
+        resolve(fresh);
+      };
+      const listener = () => done(true);
+      const timer = this.clock.setTimeout(() => done(false), 100);
+      this.listeners.set(listener, this.renderSequence);
+      this.requestFrame();
+    });
   }
 
   /** Renders a frame as soon as possible (call after any state change). */
@@ -284,6 +307,7 @@ export class DmxEngine {
   private frame(now: number): void {
     if (this.framePhase !== "idle") return;
     this.framePhase = "rendering";
+    const sequence = ++this.renderSequence;
     try {
       let plan = this.stopping || this.finishRestore ? undefined : this.audition?.current();
       if (plan) {
@@ -315,6 +339,7 @@ export class DmxEngine {
       }
       if (plan && this.audition?.current() !== plan) return;
       this.framePhase = "publishing";
+      let complete = true;
       if (owed) {
         const currentRevision = () => this.outputRevision === revision && this.audition?.safetyRevision === safety;
         if (!currentRevision()) return;
@@ -323,7 +348,7 @@ export class DmxEngine {
         // A queued packet is a whole universe. Compare it before any sink can submit an older
         // packet reentrantly, and keep it obsolete even if a later render returns to the same bytes.
         if (pending?.matchesFrame && Buffer.compare(pending.data, target) !== 0) pending.matchesFrame = false;
-        let siblingAccepted = false;
+        let siblingsAccepted = 0;
         for (let i = 0; i < approved.length; i++) {
           if (i + 1 === owed.universe) continue;
           if (!currentRevision() || !this.sink?.sendUniverse) return;
@@ -331,20 +356,21 @@ export class DmxEngine {
           try {
             this.sink.sendUniverse(i + 1, bytes.slice(), now);
             this.output.buffers[i]!.set(bytes);
-            siblingAccepted = true;
+            siblingsAccepted++;
           } catch (error) {
             // A sibling transport failure must not prevent the reviewed route's guarded return.
             console.warn("DMX universe output:", error);
           }
         }
         if (!currentRevision() || (plan && this.audition?.current() !== plan)) return;
-        const accepted = this.submit(owed, plan, target, now, currentRevision, siblingAccepted);
-        if (!accepted && !siblingAccepted) return;
+        const accepted = this.submit(owed, plan, target, now, currentRevision, siblingsAccepted);
+        if (!accepted && !siblingsAccepted) return;
+        complete = accepted && siblingsAccepted === this.output.count - 1;
       } else {
         this.sink?.send(approved, now);
       }
       this.frames++;
-      this.notifyFrame(now, plan);
+      this.notifyFrame(now, complete ? sequence : undefined, plan);
     } catch (err) {
       if (!this.outstanding) throw err;
       this.audition?.cancel();
@@ -355,10 +381,15 @@ export class DmxEngine {
     }
   }
 
-  private submit(owed: Readonly<AuditionPlan>, plan: Readonly<AuditionPlan> | undefined, data: Uint8Array, now: number, currentRevision: () => boolean, siblingAccepted: boolean): boolean {
+  private submit(owed: Readonly<AuditionPlan>, plan: Readonly<AuditionPlan> | undefined, data: Uint8Array, now: number, currentRevision: () => boolean, siblingsAccepted: number): boolean {
     const phase = plan ? "audition" : "restore";
     const pending = this.pending;
-    if (pending?.expected.phase === phase && pending.contextCurrent()) return false;
+    const sequence = this.renderSequence;
+    const siblingsPublishedAt = siblingsAccepted === this.output.count - 1 ? sequence : undefined;
+    if (pending?.expected.phase === phase && pending.contextCurrent()) {
+      pending.siblingsPublishedAt = siblingsPublishedAt;
+      return false;
+    }
     // An unanswered return must eventually yield to a fresh guarded attempt, even outside a barrier.
     const expires = phase === "restore" ? this.clock.now() + RESTORE_TIMEOUT_MS : Infinity;
     const contextCurrent = (): boolean => this.pending?.expected === expected && (!plan || this.audition?.current() === plan)
@@ -368,7 +399,7 @@ export class DmxEngine {
       universe: owed.universe, route: owed.route, phase,
       current: () => this.framePhase !== "rendering" && contextCurrent() && this.pending?.matchesFrame === true,
     });
-    this.pending = { expected, contextCurrent, data, matchesFrame: true };
+    this.pending = { expected, contextCurrent, data, matchesFrame: true, siblingsPublishedAt };
     const transfer = data.slice();
     if (!expected.current()) {
       if (this.pending?.expected === expected) this.pending = undefined;
@@ -386,11 +417,14 @@ export class DmxEngine {
     // Keeping just the immutable receipt in both handlers makes a late completion inert once
     // cancellation/expiry has submitted the priority return, including a late rejection.
     void result.then(receipt => {
+      const latestSiblings = this.pending?.siblingsPublishedAt;
       if (this.accept(expected, receipt)) {
         // Siblings may have already counted this render. The newly committed target is observable
         // even if accepting its restoration has stopped the ticker for good.
-        if (!siblingAccepted) this.frames++;
-        this.notifyFrame(this.clock.now(), plan);
+        if (!siblingsAccepted) this.frames++;
+        // A newer render may have coalesced its identical target while failing a sibling output.
+        const complete = siblingsPublishedAt !== undefined && latestSiblings === this.renderSequence;
+        this.notifyFrame(this.clock.now(), complete ? sequence : undefined, plan);
       }
     }, () => { this.accept(expected, undefined); }).catch(error => {
       console.warn("DMX audition receipt:", error);
@@ -417,10 +451,10 @@ export class DmxEngine {
     return true;
   }
 
-  private notifyFrame(now: number, plan?: Readonly<AuditionPlan>): void {
-    for (const listener of this.listeners) {
+  private notifyFrame(now: number, publishedRender: number | undefined, plan?: Readonly<AuditionPlan>): void {
+    for (const [listener, afterRender] of this.listeners) {
       if (plan && this.audition?.current() !== plan) break;
-      listener(now);
+      if (afterRender === undefined || (publishedRender !== undefined && publishedRender > afterRender)) listener(now);
     }
   }
 

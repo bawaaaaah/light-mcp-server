@@ -156,6 +156,93 @@ describe("asynchronous DMX receipts (memory only)", () => {
     expect(seen).to.have.length(count);
   });
 
+  for (const siblingDelivered of [true, false]) {
+    it(`waits for a new render before calibration even when the old receipt ${siblingDelivered ? "updates a previously counted frame" : "counts its frame for the first time"}`, async () => {
+      const { clock, engine, deliveries, level } = rig();
+      level.other = 0;
+      clock.advance(46);
+      level.failOther = !siblingDelivered;
+      const barrier = engine.cancelAndRestore();
+      const old = deliveries.at(-1)!;
+      level.other = 70;
+      const captured: number[] = [];
+      const capture = engine.waitForNextFrame().then(ready => {
+        if (ready) captured.push(engine.output.get(2)[0]!);
+      });
+      const displays: number[] = [];
+      engine.onFrame(() => displays.push(engine.output.get(2)[0]!));
+      old.accept();
+      await barrier;
+      await Promise.resolve();
+      expect(displays).to.deep.equal([0]);
+      expect(captured).to.be.empty;
+      level.failOther = false;
+      clock.advance(4);
+      await capture;
+      expect(captured).to.deep.equal([70]);
+      expect(await engine.stop()).to.equal("stopped");
+    });
+  }
+
+  it("wakes a capture when the fresh render's last universe is accepted asynchronously", async () => {
+    const { clock, engine, deliveries, level } = rig();
+    const captured: number[] = [];
+    level.other = 70;
+    const capture = engine.waitForNextFrame().then(ready => {
+      if (ready) captured.push(engine.output.get(2)[0]!);
+    });
+    deliveries[0]!.accept();
+    await Promise.resolve();
+    clock.advance(4);
+    await Promise.resolve();
+    expect(captured).to.be.empty;
+    deliveries.at(-1)!.accept();
+    await capture;
+    expect(captured).to.deep.equal([70]);
+    const stop = engine.stop();
+    deliveries.at(-1)!.accept();
+    expect(await stop).to.equal("stopped");
+  });
+
+  it("keeps waiting if a later render fails to publish the universe carrying the gesture", async () => {
+    const { clock, engine, deliveries, level } = rig();
+    const captured: number[] = [];
+    const capture = engine.waitForNextFrame().then(ready => {
+      if (ready) captured.push(engine.output.get(2)[0]!);
+    });
+    deliveries[0]!.accept();
+    await Promise.resolve();
+    clock.advance(4);
+    const delayed = deliveries.at(-1)!;
+    level.other = 70;
+    level.failOther = true;
+    clock.advance(46);
+    delayed.accept();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(captured).to.be.empty;
+    level.failOther = false;
+    engine.requestFrame();
+    clock.advance(4);
+    deliveries.at(-1)!.accept();
+    await capture;
+    expect(captured).to.deep.equal([70]);
+    const stop = engine.stop();
+    deliveries.at(-1)!.accept();
+    expect(await stop).to.equal("stopped");
+  });
+
+  it("times out a capture started after the last rendered blackout even if its outstanding receipt arrives", async () => {
+    const { clock, engine, deliveries } = rig();
+    engine.setBlackout(true);
+    const stop = engine.stop();
+    const capture = engine.waitForNextFrame();
+    deliveries.at(-1)!.accept();
+    expect(await stop).to.equal("stopped");
+    clock.advance(100);
+    expect(await capture).to.equal(false);
+  });
+
   it("requires synchronous sibling delivery at the sink boundary", () => {
     type DeferredSink = { send(): void; sendUniverse(): Promise<undefined> };
     const assignable: DeferredSink extends Parameters<DmxEngine["setOutputSink"]>[0] ? true : false = false;
