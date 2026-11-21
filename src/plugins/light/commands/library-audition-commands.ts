@@ -6,8 +6,8 @@ import type { AuditionPlan, DmxAudition } from "../engine/dmx-audition.js";
 import type { DmxEngine, RestorationResult } from "../engine/dmx-engine.js";
 import { ruleApplies } from "../rules/rules.js";
 import { plainColour } from "../venue/heads.js";
-import type { QxfDraft } from "../venue/qxf-edit.js";
-import { describesMachine, type FixtureDefinition } from "../venue/qxf-import.js";
+import type { QxfAuditionSource } from "../venue/qxf-edit.js";
+import { capabilityKind, describesMachine, type FixtureDefinition } from "../venue/qxf-import.js";
 import { zoneOf } from "../venue/stage.js";
 import type { ResolvedFixture } from "../venue/venue.js";
 import { changesAny } from "./domains.js";
@@ -28,6 +28,14 @@ export interface PhysicalAuditionReview {
 export interface PhysicalAuditionStop { stopped: boolean; restoration: RestorationResult | "not-active" }
 
 export const AUDITION_RIGHTS = ["show:write", "dashboards:view", "commands:dmx"] as const;
+export interface AuditionAuthorization {
+  /** Opaque, nonrecycled authenticated session identity; never a credential. */
+  readonly id: string;
+  /** Safe integer increased synchronously on every change to this session’s effective grants,
+   * role or validity, including revocation followed immediately by regrant. Never reuse a revision. */
+  readonly authorizationRevision: number;
+}
+
 export interface PhysicalAuditionServices {
   trial: DmxAudition;
   engine: DmxEngine;
@@ -35,7 +43,7 @@ export interface PhysicalAuditionServices {
   routeFor(universe: number): string | undefined;
   /** Resolve the request's trusted session and verify its current grants and lifetime, including
    * at frame time. Never use display names or credentials supplied in command arguments. */
-  sessionFor(ctx: CommandContext, required: typeof AUDITION_RIGHTS): string | undefined;
+  sessionFor(ctx: CommandContext, required: typeof AUDITION_RIGHTS): AuditionAuthorization | undefined;
 }
 
 const reasons = {
@@ -53,7 +61,7 @@ function refuse(reason: keyof typeof reasons): never {
   throw new CommandError(reason === "session" ? "forbidden" : "failed", say(reasons[reason][0], reasons[reason][1]), { reason });
 }
 
-type SavedSource = { definition: FixtureDefinition; draft: QxfDraft };
+type SavedSource = QxfAuditionSource & { definition: FixtureDefinition };
 type ReadSource = (a: PhysicalAuditionSelection) => SavedSource;
 const lightLabel = (name: string) => name.trim().toLowerCase().replace(/[ _-]?\d+$/, "");
 const intensityLabels = ["intensity", "dimmer", "master dimmer"];
@@ -62,8 +70,12 @@ const additive = ["red", "green", "blue", "white", "amber"];
 /** Check the source declarations as well as the resolved emitter: a QXF preset can otherwise
  * mask a contradictory group, colour or capability. One mixed slot disqualifies the mode. */
 function continuousMode(fx: ResolvedFixture, saved: SavedSource, modeId: string): boolean {
-  if (!/^(color changer|colour changer|dimmer|led bar)$/i.test(fx.def.type) || /laser/i.test(fx.def.model) ||
+  if (!/^(color changer|colour changer|dimmer|led bar)$/i.test(fx.def.type) || saved.aliasModes.has(fx.mode.name) ||
+      [fx.patch.model, fx.def.model, fx.patch.mode, fx.mode.name].some(name => /laser|strob|flash/i.test(name)) ||
       describesMachine(fx.def.model, fx.def.channels)) return false;
+  // An RGB-only mode does not establish that a device explicitly declaring a strobe is an ordinary light.
+  const strobePreset = (preset?: string) => !!preset && (/strob/i.test(preset) || capabilityKind({ name: "", preset }) === "strobe");
+  if (saved.draft.channels.some(ch => strobePreset(ch.preset) || ch.capabilities.some(c => strobePreset(c.preset)))) return false;
   const mode = saved.draft.modes.find(m => m.id === modeId);
   const declarations = new Map(saved.draft.channels.map(ch => [ch.id, ch]));
   return !!mode && mode.channels.every((slot, offset) => {
@@ -93,11 +105,11 @@ export function registerPhysicalAudition(reg: CommandRegistry, s: LibraryService
   let owner: { session: string; id: string } | undefined;
   const actor = (ctx: CommandContext) => {
     const session = AUDITION_RIGHTS.every(right => ctx.can(right)) && physical.sessionFor(ctx, AUDITION_RIGHTS);
-    if (!session) return refuse("session");
-    return JSON.stringify([session, ctx.origin, ctx.role]);
+    if (!session || !session.id || !Number.isSafeInteger(session.authorizationRevision) || session.authorizationRevision < 0) return refuse("session");
+    return { key: JSON.stringify([session.id, ctx.origin, ctx.role]), revision: session.authorizationRevision };
   };
 
-  function review(a: PhysicalAuditionSelection, ctx: CommandContext) {
+  function review(a: PhysicalAuditionSelection, ctx: CommandContext, session: ReturnType<typeof actor>) {
     const saved = readSource(a);
     const preview = previewAudition({ runtime, engine }, { ...a, draft: saved.draft }, saved);
     const target = preview.target;
@@ -108,11 +120,11 @@ export function registerPhysicalAudition(reg: CommandRegistry, s: LibraryService
     const fx = venue.resolve(a.fixture);
     if ("error" in fx || !continuousMode(fx, saved, a.mode)) return refuse("channel");
     const channel = fx.def.channels.get(preview.channel)!;
-    const session = actor(ctx);
     const read = (checkStatic: boolean): AuditionPlan => {
       runtime.store.assertAvailable();
       venue.store.assertAvailable();
-      if (actor(ctx) !== session) return refuse("session");
+      const current = actor(ctx);
+      if (current.key !== session.key || current.revision !== session.revision) return refuse("session");
       if (engine.isBlackout()) return refuse("blackout");
       const route = physical.routeFor(target.universe);
       if (!route || !engine.frames) return refuse("output");
@@ -135,7 +147,7 @@ export function registerPhysicalAudition(reg: CommandRegistry, s: LibraryService
       // its dosed byte, even if another rule currently masks a positive minimum or allowed value.
       if (rules.some(r => (r.min ?? 0) > value || r.values?.some(v => v > value))) return refuse("rule");
       if (checkStatic && runtime.simulateChannel(fx, preview.offset, value, engine.output.get(target.universe)).staticValue > value) return refuse("rule");
-      const revision = JSON.stringify([a.source.id, a.version, a.mode, a.slot, a.range, a.value, runtime.store.root, venue.store.root, fx.patch, rules, factor, zone]);
+      const revision = JSON.stringify([session.revision, a.source.id, a.version, a.mode, a.slot, a.range, a.value, runtime.store.root, venue.store.root, fx.patch, rules, factor, zone]);
       return { fixture: a.fixture, universe: target.universe, channel: target.address, route, value, revision };
     };
     return { preview, target, read };
@@ -151,8 +163,8 @@ export function registerPhysicalAudition(reg: CommandRegistry, s: LibraryService
       const session = actor(ctx);
       reg.assertExclusiveCommand();
       let output: Omit<PhysicalAuditionReview, "token" | "durationMs" | "validForMs"> | undefined;
-      const result = trial.prepare(session, () => {
-        const { preview, target, read } = review(a, ctx);
+      const result = trial.prepare(session.key, () => {
+        const { preview, target, read } = review(a, ctx, session);
         const plan = read(true);
         output = { fixture: a.fixture, name: target.name, mode: preview.mode, channel: preview.channel, offset: preview.offset,
           universe: target.universe, address: target.address, requested: a.value, value: plan.value };
@@ -171,8 +183,8 @@ export function registerPhysicalAudition(reg: CommandRegistry, s: LibraryService
       const session = actor(ctx);
       reg.assertExclusiveCommand();
       let eligible: (() => boolean) | undefined;
-      const result = trial.start(session, a.token, a.confirm, () => {
-        const { read } = review(a, ctx);
+      const result = trial.start(session.key, a.token, a.confirm, () => {
+        const { read } = review(a, ctx, session);
         const plan = read(true);
         eligible = () => {
           const now = read(false);
@@ -180,7 +192,7 @@ export function registerPhysicalAudition(reg: CommandRegistry, s: LibraryService
         };
         return plan;
       }, () => eligible?.() === true);
-      owner = { session, id: result.id };
+      owner = { session: session.key, id: result.id };
       return result;
     },
   });
@@ -190,7 +202,7 @@ export function registerPhysicalAudition(reg: CommandRegistry, s: LibraryService
     hints: "IO", changes: ["output"], schema: z.object({ id: z.uuid() }).strict(), eventArgs: () => ({}),
     async run({ id }, ctx): Promise<PhysicalAuditionStop> {
       const session = actor(ctx);
-      if (owner?.session !== session || owner.id !== id || !trial.stop(id)) return { stopped: false, restoration: "not-active" };
+      if (owner?.session !== session.key || owner.id !== id || !trial.stop(id)) return { stopped: false, restoration: "not-active" };
       owner = undefined;
       return { stopped: true, restoration: await engine.cancelAndRestore() };
     },

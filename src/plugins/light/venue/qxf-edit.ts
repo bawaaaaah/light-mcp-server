@@ -102,6 +102,29 @@ export function readQxfDraft(xml: string): QxfDraft {
   return draftFrom(document(xml));
 }
 
+export interface QxfAuditionSource {
+  draft: QxfDraft;
+  /** Modes where a native capability Alias can change the function of a physical slot. */
+  aliasModes: ReadonlySet<string>;
+}
+
+export function readQxfAuditionSource(xml: string): QxfAuditionSource {
+  const doc = document(xml);
+  const draft = draftFrom(doc);
+  const modes = new Set(draft.modes.map(mode => mode.name));
+  const aliasModes = new Set<string>();
+  for (const channel of doc.root.children("Channel")) {
+    for (const cap of channel.children("Capability")) {
+      for (const alias of cap.children("Alias")) {
+        const mode = alias.attr("Mode");
+        if (!mode || !modes.has(mode)) return { draft, aliasModes: modes };
+        aliasModes.add(mode);
+      }
+    }
+  }
+  return { draft, aliasModes };
+}
+
 function unique(values: string[], label: string): void {
   const seen = new Set<string>();
   for (const value of values) {

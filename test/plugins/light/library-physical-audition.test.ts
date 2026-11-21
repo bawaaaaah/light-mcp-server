@@ -35,6 +35,7 @@ describe("explicit physical audition commands with an in-memory route", () => {
   let other: CommandContext;
   let trusted: Map<CommandContext, string>;
   let rights: Set<string>;
+  let authorizationRevision: number;
   let args: PhysicalAuditionSelection;
   let deliveries: { phase: GuardedDelivery["phase"]; value: number }[];
   const run = <T>(name: string, data: unknown, caller = ctx) => reg.invoke(name, data, caller) as Promise<T>;
@@ -70,12 +71,16 @@ describe("explicit physical audition commands with an in-memory route", () => {
       return delivery;
     } });
     rights = new Set(AUDITION_RIGHTS);
+    authorizationRevision = 0;
     ctx = { origin: "ui", role: "same-role", who: "same-name", can: right => rights.has(right) };
     other = { ...ctx };
     trusted = new Map([[ctx, "session-A"], [other, "session-B"]]);
     reg = new CommandRegistry();
     registerLibraryCommands(reg, { runtime, engine, dataRoot: root, venue: () => "default" },
-      { trial, engine, routeFor: () => route, sessionFor: caller => trusted.get(caller) });
+      { trial, engine, routeFor: () => route, sessionFor: (caller, required) => {
+        const id = trusted.get(caller);
+        return id && required.every(right => rights.has(right)) ? { id, authorizationRevision } : undefined;
+      } });
     engine.start();
     clock.advance(0);
     await open();
@@ -163,10 +168,10 @@ describe("explicit physical audition commands with an in-memory route", () => {
     venue.fixtures.put(patch);
     for (const right of AUDITION_RIGHTS) {
       const p = await prepare();
-      rights.delete(right);
+      changeGrant(right, false);
       expect((await failure(start(p.token))).code).to.equal("forbidden");
       expect((await failure(prepare())).code).to.equal("forbidden");
-      rights.add(right);
+      changeGrant(right, true);
     }
     expect((await failure(run(prefix + "prepare", args, { ...ctx, origin: "osc" }))).code).to.equal("forbidden");
     plan = await prepare();
@@ -175,6 +180,34 @@ describe("explicit physical audition commands with an in-memory route", () => {
     trusted.delete(ctx);
     clock.advance(100);
     expect(deliveries.at(-1)?.phase).to.equal("restore");
+  });
+
+  function changeGrant(right: string, grant: boolean): void {
+    if (rights.has(right) === grant) return;
+    if (grant) rights.add(right);
+    else rights.delete(right);
+    authorizationRevision++;
+  }
+
+  it("requires fresh consent after revocation and regrant to the same session between prepare and start", async () => {
+    const review = await prepare();
+    changeGrant("commands:dmx", false);
+    changeGrant("commands:dmx", true);
+    expect((await failure(start(review.token))).code).to.equal("failed");
+    expect(deliveries).to.be.empty;
+    expect(await start((await prepare()).token)).to.have.property("id");
+  });
+
+  it("restores without emitting a further candidate after revocation and regrant between frame checks", async () => {
+    await start((await prepare()).token);
+    clock.advance(50);
+    expect(deliveries.at(-1)?.phase).to.equal("audition");
+    const sent = deliveries.length;
+    changeGrant("show:write", false);
+    changeGrant("show:write", true);
+    clock.advance(100);
+    expect(deliveries.slice(sent)).to.deep.equal([{ phase: "restore", value: 0 }]);
+    expect(trial.current()).to.equal(undefined);
   });
 
   it("invalidates a master change restored between commands and revokes an active pulse when the dose changes", async () => {
@@ -234,6 +267,40 @@ describe("explicit physical audition commands with an in-memory route", () => {
       expect(await reason()).to.deep.equal({ reason: "rule" });
       runtime.rules.delete("timed");
     }
+  });
+
+  it("refuses a native capability alias on another channel of the selected mode, including ambiguous mode names", async () => {
+    const aliasSource = (mode: string) => rgb.replace('<Channel Name="Green" Preset="IntensityGreen"/>',
+      '<Channel Name="Reset"><Group>Maintenance</Group></Channel><Channel Name="Green" Preset="IntensityGreen">' +
+      '<Capability Min="0" Max="255">Green<Alias ' + mode + ' Channel="Red" With="Reset"/></Capability></Channel>')
+      .replace("</FixtureDefinition>", '<Mode Name="Other"><Channel Number="0">Green</Channel></Mode></FixtureDefinition>');
+    writeFileSync(file, aliasSource('Mode="Other"'));
+    venue.refreshDefinitions(true);
+    await open();
+    expect((await prepare()).channel).to.equal("Red");
+    for (const mode of ['Mode="3&#32;Channel"', "", 'Mode="Unknown"']) {
+      writeFileSync(file, aliasSource(mode));
+      venue.refreshDefinitions(true);
+      await open();
+      expect((await failure(prepare())).detail).to.deep.equal({ reason: "channel" });
+    }
+    expect(deliveries).to.be.empty;
+  });
+
+  it("refuses a strobe model, mode or native strobe preset even with ordinary RGB slots", async () => {
+    for (const [model, mode, extra] of [
+      ["Strobe RGB", patch.mode, ""], [patch.model, "Stroboscope RGB", ""],
+      [patch.model, patch.mode, '<Channel Name="FX" Preset="ShutterStrobeSlowFast"/>'],
+      [patch.model, patch.mode, '<Channel Name="FX"><Capability Min="0" Max="255" Preset="PulseInSlowToFast">Green</Capability></Channel>'],
+      [patch.model, patch.mode, '<Channel Name="FX"><Capability Min="0" Max="255" Preset="StrobeFreqRange">Open</Capability></Channel>'],
+    ] as const) {
+      writeFileSync(file, rgb.replace(patch.model, model).replace(patch.mode, mode).replace("</FixtureDefinition>", extra + "</FixtureDefinition>"));
+      venue.refreshDefinitions(true);
+      venue.fixtures.put({ ...patch, model, mode });
+      await open();
+      expect((await failure(prepare())).detail).to.deep.equal({ reason: "channel" });
+    }
+    expect(deliveries).to.be.empty;
   });
 
   it("refuses mixed functions and machines anywhere in the mode, even when a safe colour is selected", async () => {

@@ -17,7 +17,7 @@ import type { FixtureCarried } from "../venue/mode-change.js";
 import { fixtureNameKey, isGenericDimmer } from "../venue/names.js";
 import { dmxSpan, UNIVERSE_SLOTS } from "../venue/patch-check.js";
 import { modelKeyOrUndefined } from "../venue/overrides.js";
-import { emptyQxfDraft, prepareQxfDraft, qxfDraftSchema, readQxfDraft, type QxfDraft } from "../venue/qxf-edit.js";
+import { emptyQxfDraft, prepareQxfDraft, qxfDraftSchema, readQxfAuditionSource, readQxfDraft, type QxfAuditionSource, type QxfDraft } from "../venue/qxf-edit.js";
 import { qxfFileName } from "../venue/qxf-export.js";
 import { artworkBindingsChanged, parseQxf, qxfArtworkBindings, type FixtureDefinition } from "../venue/qxf-import.js";
 import type { GoboImageStore } from "../venue/gobo-image-store.js";
@@ -72,7 +72,7 @@ const historyFile = (name: string) => path.join("fixture-definitions", name);
 export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServices, libraryFile: (id: string, refresh?: boolean) => SourceFile, artwork: GoboImageStore, physicalAudition?: PhysicalAuditionServices): void {
   const venue = s.runtime.venue;
   // Keep one analysed source (bounded by MAX_DEFINITION_BYTES); neither drafts nor patch/rule results are cached.
-  let auditionSource: { version: string; definition: FixtureDefinition; draft: QxfDraft } | undefined;
+  let auditionSource: (QxfAuditionSource & { version: string; definition: FixtureDefinition }) | undefined;
   const place = () => [realpathSync(s.dataRoot), s.venue(), path.basename(s.runtime.store.root)];
 
   function requireArtworkAccess(ctx: CommandContext): void {
@@ -139,7 +139,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     if (!origin || !read) return undefined;
     if (auditionSource?.version !== version || auditionSource.definition !== origin.def) {
       if (normalisedDefinition(parseQxf(read.text)) !== normalisedDefinition(origin.def)) throw stale();
-      auditionSource = { version, definition: origin.def, draft: readQxfDraft(read.text) };
+      auditionSource = { version, definition: origin.def, ...readQxfAuditionSource(read.text) };
     }
     return auditionSource;
   }
