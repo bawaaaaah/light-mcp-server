@@ -79,7 +79,7 @@ function withBackupWriter<T>(s: FileServices, now: Date, work: (save: (label: st
     const backupsDir = path.join(s.dataRoot, "backups");
     mkdirSync(backupsDir, { recursive: true });
     const name = `${show}-${stamp(now)}${label ? `-${slugify(label)}` : ""}.lightshow`;
-    writeFileSync(path.join(backupsDir, name), pack({ show: { id: show, dir: path.join(s.dataRoot, "shows", show), extra: s.showExtra?.() }, venue: { id: venue, dir: path.join(s.dataRoot, "venues", venue) } }));
+    writeFileSync(path.join(backupsDir, name), pack({ dataRoot: s.dataRoot, show: { id: show, dir: path.join(s.dataRoot, "shows", show), extra: s.showExtra?.() }, venue: { id: venue, dir: path.join(s.dataRoot, "venues", venue) } }));
     return name;
   }));
 }

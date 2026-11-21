@@ -382,6 +382,7 @@ export class LightPlugin implements McpPlugin {
 
   restoreTargets(): RestoreTargets {
     return {
+      dataRoot: this.dataRoot,
       showDir: this.show.root,
       venueDir: this.venue.store.root,
       venueId: this.config.venue,
@@ -396,6 +397,7 @@ export class LightPlugin implements McpPlugin {
     return withArchivePacker(this.definitionDirs(this.config.venue), pack => {
       this.show.flushLive();
       return pack({
+        dataRoot: this.dataRoot,
         show: { id: this.config.show, dir: this.show.root, extra: this.showExtra() },
         venue: withVenue ? { id: this.config.venue, dir: this.venue.store.root } : undefined,
       });

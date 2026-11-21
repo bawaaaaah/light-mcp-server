@@ -21,6 +21,8 @@ import { copyDefinition, emptyTrash, otherVenuesUsage, venueName, writeWhole, fo
 import { say } from "../../../core/lang.js";
 
 import { withDefinitionLocks } from "../venue/definition-lock.js";
+import { GoboImageStore } from "../venue/gobo-image-store.js";
+import { registerGoboCommands } from "./gobo-commands.js";
 import { registerLibraryEditCommands } from "./library-edit-commands.js";
 
 export interface LibraryServices {
@@ -219,6 +221,7 @@ export function addDefinition(
 export function registerLibraryCommands(reg: CommandRegistry, s: LibraryServices): void {
   const venue = s.runtime.venue;
   const now = () => s.now?.() ?? Date.now();
+  registerGoboCommands(reg, new GoboImageStore(s.dataRoot));
   registerLibraryEditCommands(reg, s, (id) => fileById(venue, id));
   const IdSchema = z.string().min(1).describe("a definition: venue/<file> (this venue's own folder) or shared/<file> (data/fixtures), as library.list gives it");
 

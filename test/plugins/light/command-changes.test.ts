@@ -8,6 +8,7 @@ import { installDigest, packInstall } from "../../../src/plugins/light/data/inst
 import { systemContext } from "../../../src/plugins/light/commands/registry.js";
 import type { SharedCalibrationSession } from "../../../src/plugins/light/commands/shared-calibration.js";
 import type { Domain } from "../../../src/plugins/light/commands/domains.js";
+import { decodeGoboImage } from "../../../src/plugins/light/venue/gobo-image.js";
 import type { QxfDraft } from "../../../src/plugins/light/venue/qxf-draft.js";
 
 /** A head with a Reset range (reset-protection.test.ts), for fixture.reset. */
@@ -61,11 +62,15 @@ describe("what a command changes, measured (T45)", () => {
   const readWithout = async (name: string, keys: string[], args: unknown = {}) =>
     JSON.stringify(((await run(name, args)) as Record<string, unknown>[]).map((row) => Object.fromEntries(Object.entries(row).filter(([k]) => !keys.includes(k)))));
 
+  const goboBytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><circle cx="4" cy="4" r="2"/></svg>');
+  const { id: goboId, format: goboFormat } = decodeGoboImage(goboBytes);
+
   /** The library as its page shows it, but for what uses each definition (the patch's) and the trash. */
   const definitions = async () => {
     const { definitions: rows, aliases } = (await run("library.list")) as { definitions: Record<string, unknown>[]; aliases: Record<string, unknown>[] };
     const without = (list: Record<string, unknown>[], key: string) => list.map(({ [key]: _, ...rest }) => rest);
-    return JSON.stringify([without(rows, "usedBy"), without(aliases, "fixtures")]) + (await read("library.trash"));
+    return JSON.stringify([without(rows, "usedBy"), without(aliases, "fixtures")]) +
+      (await read("library.trash")) + (await read("library.gobo.get", { id: goboId, format: goboFormat }));
   };
 
   /** The intentions as the show sees them, but for their uses (by songs and looks: those domains'). */
@@ -207,6 +212,7 @@ describe("what a command changes, measured (T45)", () => {
     ["calibration.solve", { fixture: "spot", apply: true }, async () => run("calibration.record", { fixture: "spot", point: { x: -2, y: 3, z: 0 } })],
     ["calibration.correct", { fixture: "spot", point: { x: 1, y: 1, z: 0 }, apply: true }],
     ["calibration.clear", { fixture: "spot" }, async () => plugin.engine.stop()],
+    ["library.gobo.put", { base64: goboBytes.toString("base64") }],
     ["fixture.definition.add", { name: "head2.qxf", xml: HEAD.replace("<Model>Head</Model>", "<Model>Head 2</Model>") }],
     ["library.duplicate", async () => ({ id: await definition("Head 2"), model: "Head 3" })],
     ["library.delete", async () => ({ id: await definition("Head 3"), force: true })],

@@ -8,6 +8,7 @@
  * sorted by name (listQxfFiles, as Venue reads them): the first definition of a manufacturer/model
  * wins, as in Venue.
  */
+import { capabilityResourceSignature } from "./archive-gobos.js";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -218,7 +219,10 @@ export function planFixtures(fixtures: Record<string, Uint8Array | string>, reje
   valid.forEach(({ file, bytes, def }, i) => {
     const base = { file, manufacturer: def.manufacturer, model: def.model, bytes };
     const lib = found[i];
-    if (lib) plan.entries.push({ ...base, status: normalisedDefinition(lib.def) === normalisedDefinition(def) ? "same" : "differs", target: lib.full });
+    if (lib) {
+      const same = normalisedDefinition(lib.def) === normalisedDefinition(def) && capabilityResourceSignature(bytes) === capabilityResourceSignature(readFileSync(lib.full));
+      plan.entries.push({ ...base, status: same ? "same" : "differs", target: lib.full });
+    }
     // a new definition: its own name in the shared folder, unless that name is already used
     else plan.entries.push({ ...base, status: "missing", target: path.join(writeDir, freeName(file, taken)) });
   });

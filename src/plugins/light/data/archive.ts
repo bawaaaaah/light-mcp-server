@@ -8,6 +8,9 @@ import { withDefinitionLocks } from "../venue/definition-lock.js";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
+import { GoboImageStore } from "../venue/gobo-image-store.js";
+import { GOBO_REFERENCE_PREFIX } from "../venue/gobo-reference.js";
+import { applyRestoreGobos, checkArchiveGobos, isArchiveGobo, packGobos, planRestoreGobos, type GoboRestoreSummary } from "./archive-gobos.js";
 import { say } from "../../../core/lang.js";
 import { stableStringify } from "./store.js";
 import { intentionTwins, keepMachineTwins, sameIntention, type IntentionTwin, type MachineIntention } from "./archive-intentions.js";
@@ -22,6 +25,8 @@ export interface ArchiveManifest {
   venue?: string;
   /** Names of the fixture definitions carried under `fixtures/` (absent in older archives). */
   fixtures?: string[];
+  /** Packed, content-addressed artwork, each value the full relative QXF/ZIP resource name. */
+  gobos?: string[];
   /**
    * Keys of the intentions copied from the packing machine (personal library, private file) under
    * `show/intentions/` (T15): a restore on a machine that has them as they are leaves them there.
@@ -50,6 +55,7 @@ function walk(dir: string): Record<string, Uint8Array> {
 }
 
 interface ArchiveParts {
+  dataRoot?: string;
   show?: { id: string; dir: string; extra?: Record<string, string> };
   venue?: { id: string; dir: string };
   definitionDirs?: string[];
@@ -98,8 +104,22 @@ function packUnderLock(parts: ArchiveParts): Uint8Array {
     const defs = usedDefinitions(parts.definitionDirs, patchModels(venueFiles));
     for (const [name, bytes] of defs) files[`fixtures/${name}`] = bytes;
     if (defs.length) manifest.fixtures = defs.map(([name]) => name);
+    const shared = parts.definitionDirs.find((dir) => path.basename(dir) === "fixtures");
+    const dataRoot = parts.dataRoot ?? (shared && path.dirname(shared));
+    if (dataRoot && defs.length) {
+      const remaining = MAX_ARCHIVE_BYTES - Object.values(files).reduce((sum, bytes) => sum + bytes.length, 0);
+      const portable = defs.flatMap(([, bytes]) => bytes.length <= MAX_DEFINITION_BYTES ? [bytes] : []);
+      const blobs = packGobos(portable, new GoboImageStore(dataRoot), remaining);
+      const names = Object.keys(blobs);
+      if (names.length) {
+        manifest.gobos = names;
+        Object.assign(files, blobs);
+      }
+    }
   }
-  return zipSync({ "manifest.json": strToU8(JSON.stringify(manifest, null, 2)), ...files }, { level: 6, mtime: new Date("2026-01-01T00:00:00Z") });
+  const note = strToU8(JSON.stringify(manifest, null, 2));
+  if (Object.values(files).reduce((sum, bytes) => sum + bytes.length, note.length) > MAX_ARCHIVE_BYTES) throw new Error(say("Archive trop grosse.", "Archive too large."));
+  return zipSync({ "manifest.json": note, ...files }, { level: 6, mtime: new Date("2026-01-01T00:00:00Z") });
 }
 
 export interface ArchiveContent {
@@ -110,6 +130,8 @@ export interface ArchiveContent {
   fixtures: Record<string, Uint8Array>;
   /** Entries under `fixtures/` that are not a plain `<name>.qxf`: ignored, named. */
   rejectedFixtures: string[];
+  /** Validated canonical bytes by managed reference; absent in archives predating artwork. */
+  gobos?: Record<string, Uint8Array>;
   /** Definitions too big to read (MAX_DEFINITION_BYTES): not decompressed, named. */
   invalidFixtures: { file: string; error: string }[];
 }
@@ -130,6 +152,7 @@ export function readArchive(bytes: Uint8Array): ArchiveContent {
   const show: Record<string, string> = {};
   const venue: Record<string, string> = {};
   const fixtures: Record<string, Uint8Array> = {};
+  const gobos: Record<string, Uint8Array> = {};
   const rejectedFixtures: string[] = [];
   const invalidFixtures: { file: string; error: string }[] = [];
   const seen = new Set<string>();
@@ -150,7 +173,7 @@ export function readArchive(bytes: Uint8Array): ArchiveContent {
           invalidFixtures.push({ file: name.slice(9), error: say(`trop gros (${f.originalSize} octets)`, `too big (${f.originalSize} bytes)`) });
           return false;
         }
-      } else if (!(name === "manifest.json" || ((name.startsWith("show/") || name.startsWith("venue/")) && name.endsWith(".json")))) return false;
+      } else if (!(isArchiveGobo(name, f.originalSize) || name === "manifest.json" || ((name.startsWith("show/") || name.startsWith("venue/")) && name.endsWith(".json")))) return false;
       total += f.originalSize;
       if (total > MAX_ARCHIVE_BYTES) throw new Error(say("archive trop grosse une fois décompressée", "archive too big once decompressed"));
       return true;
@@ -162,13 +185,15 @@ export function readArchive(bytes: Uint8Array): ArchiveContent {
   if (manifest.format !== "lightshow") throw new Error(say("ce fichier n'est pas une archive .lightshow", "this file is not a .lightshow archive"));
   for (const [name, data] of Object.entries(entries)) {
     if (name.startsWith("fixtures/")) fixtures[name.slice(9)] = data; // bytes: read as the library reads them, written as they are
+    else if (name.startsWith(GOBO_REFERENCE_PREFIX)) gobos[name] = data;
     else if (name.startsWith("show/")) show[name.slice(5)] = strFromU8(data);
     else if (name.startsWith("venue/")) venue[name.slice(6)] = strFromU8(data);
   }
   for (const text of [...Object.values(show), ...Object.values(venue)]) JSON.parse(text); // every file must be valid JSON
   const subLookErrors = archiveSubLookErrors(Object.entries(show));
   if (subLookErrors.length) throw new Error(subLookErrors.join("\n"));
-  return { manifest, show, venue, fixtures, rejectedFixtures, invalidFixtures };
+  checkArchiveGobos(manifest.gobos, gobos, Object.values(fixtures));
+  return { manifest, show, venue, fixtures, rejectedFixtures, invalidFixtures, ...(Object.keys(gobos).length ? { gobos } : {}) };
 }
 
 export interface FolderDiff {
@@ -264,6 +289,8 @@ export const listedIntentions = (manifest: ArchiveManifest): string[] => (Array.
 
 /** The folders a restore reads and writes. */
 export interface RestoreTargets {
+  /** Installation artwork storage. Older callers use the parent of the shared fixtures folder. */
+  dataRoot?: string;
   showDir: string;
   venueDir: string;
   /** Id of the venue in place (the restored show stays on it). */
@@ -321,6 +348,7 @@ export interface RestorePreview {
   show: FolderDiff | null;
   venue: FolderDiff | null;
   fixtures: FixtureSummary;
+  gobos?: GoboRestoreSummary;
   /**
    * The show's intentions (T15), counted apart: a restore replaces them like every collection of the
    * show, so an archive without any removes the show's own. Null when the show is left untouched.
@@ -366,6 +394,8 @@ function withPinnedSettings(diff: FolderDiff, files: Record<string, string>, t: 
 /** What restoring would change, definitions included. Writes nothing. The one function behind HTTP, commands, CLI and SDK previews. */
 export function previewRestore(content: ArchiveContent, t: RestoreTargets, policy: FixturePolicy = "missing"): RestorePreview {
   const plan = planFixtures(content.fixtures, content.rejectedFixtures, t.definitionDirs, t.fixturesDir, content.invalidFixtures);
+  const store = new GoboImageStore(t.dataRoot ?? path.dirname(t.fixturesDir));
+  const gobos = planRestoreGobos(plan, policy, content.gobos ?? {}, store);
   const { show: files, known, coloursKnown } = showToRestore(content, t);
   const show = Object.keys(content.show).length ? withPinnedSettings(diffFolder(t.showDir, files), files, t) : null;
   return {
@@ -374,6 +404,7 @@ export function previewRestore(content: ArchiveContent, t: RestoreTargets, polic
     show,
     venue: Object.keys(content.venue).length ? diffFolder(t.venueDir, content.venue) : null,
     fixtures: summarizeFixtures(plan, policy),
+    ...(gobos ? { gobos } : {}),
     intentions: show && countCollection(show, "intentions"),
     intentionsKnown: known,
     intentionTwins: intentionTwins(files, t.machineIntentions?.() ?? [], listedIntentions(content.manifest)),
@@ -384,6 +415,7 @@ export function previewRestore(content: ArchiveContent, t: RestoreTargets, polic
 export interface RestoreResult {
   files: { show: number; venue: number };
   fixtures: FixtureSummary;
+  gobos?: GoboRestoreSummary;
   /** Folder (under backups) holding the copies of what was replaced. */
   backup: string;
 }
@@ -397,9 +429,14 @@ export interface RestoreResult {
 export function applyRestore(content: ArchiveContent, t: RestoreTargets, policy: FixturePolicy, backups: string, keepMachine: readonly string[] = [], runtime?: { beforeWrite(): void; reload(): void }): RestoreResult {
   // Acquire before restoring any show/venue object: a busy definition writer must leave the whole archive untouched.
   return withDefinitionLocks(t.definitionDirs.concat(t.fixturesDir), false, () => {
+    const plan = planFixtures(content.fixtures, content.rejectedFixtures, t.definitionDirs, t.fixturesDir, content.invalidFixtures);
+    const blobs = content.gobos ?? {};
+    checkArchiveGobos(content.manifest.gobos, blobs, Object.values(content.fixtures));
+    const store = new GoboImageStore(t.dataRoot ?? path.dirname(t.fixturesDir));
+    const gobos = planRestoreGobos(plan, policy, blobs, store);
+    applyRestoreGobos(gobos, blobs, store);
     runtime?.beforeWrite();
     try {
-      const plan = planFixtures(content.fixtures, content.rejectedFixtures, t.definitionDirs, t.fixturesDir, content.invalidFixtures);
       if (Object.keys(content.show).length) {
         const { show } = showToRestore(content, t);
         // a twin of one of this machine's (T15b): the archive's copy, unless this machine's is kept
@@ -410,7 +447,7 @@ export function applyRestore(content: ArchiveContent, t: RestoreTargets, policy:
       // the venue's own definitions (fixture-definitions/) are not JSON: restoreFolder keeps them
       if (Object.keys(content.venue).length) restoreFolder(t.venueDir, content.venue, path.join(backups, "venue"));
       const fixtures = applyFixtures(plan, policy, backups);
-      return { files: { show: Object.keys(content.show).length, venue: Object.keys(content.venue).length }, fixtures, backup: path.basename(backups) };
+      return { files: { show: Object.keys(content.show).length, venue: Object.keys(content.venue).length }, fixtures, ...(gobos ? { gobos } : {}), backup: path.basename(backups) };
     } finally { runtime?.reload(); }
   });
 }
