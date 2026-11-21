@@ -928,6 +928,9 @@ describe("private definition editor commands", () => {
     const created = await save(initial, await open(initial));
     const source = privateFile(created.id);
     const par = plugin.venue.fixtures.put({ id: "par", name: "Front", manufacturer: "Test", model: "Par RGB", mode: "3 Channel", universe: 1, address: 1 });
+    const physicalMode = async () => (await run<{ id: string; physicalMode: { status: string; signature: string } }[]>("venue.fixture.list", {})).find(f => f.id === par.id)!.physicalMode;
+    const observe = async () => plugin.commands.invoke("venue.fixture.mode.confirm", { id: par.id, signature: (await physicalMode()).signature }, systemContext("cli"));
+    await observe();
     const fader = plugin.runtime.faders.put({ id: "green", name: "Green", channels: [{ fixture: par.id, offset: 1 }] });
     const peer = path.join(root, "shows", "second");
     const manifest = path.join(peer, "show.json");
@@ -944,7 +947,10 @@ describe("private definition editor commands", () => {
     expect(plan.blockers).to.deep.equal([]);
     const saved = await run<Review>("library.edit", { ...args, token: plan.token });
     expect(plugin.venue.fixtures.get(par.id)?.mode).to.equal("Short");
+    expect((await physicalMode()).status).to.equal("unconfirmed");
+    expect(plugin.venue.fixtures.get(par.id)).not.to.have.property("physicalModeSignature");
     plugin = newSession();
+    await observe(); // The inverse patch change must also retire the observation made in Short mode.
     const undo = { id: created.id, previous: saved.previous, confirmShared: true, modeMap: { Short: "3 Channel" } };
     writeFileSync(manifest, JSON.stringify({ venue: "another" }));
     const detached = await run<Review>("library.edit.restore", { ...undo, dryRun: true });
@@ -954,6 +960,7 @@ describe("private definition editor commands", () => {
     const ready = await run<Review>("library.edit.restore", { ...undo, dryRun: true });
     expect(ready.blockers).to.deep.equal([]);
     await run("library.edit.restore", { ...undo, token: ready.token });
+    expect((await physicalMode()).status).to.equal("unconfirmed");
     expect(plugin.venue.fixtures.get(par.id)).to.deep.equal(par);
     expect(plugin.runtime.faders.get(fader.id)).to.deep.equal(fader);
     expect(readFileSync(sharedFader, "utf8")).to.equal(JSON.stringify(fader));

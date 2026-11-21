@@ -3,7 +3,13 @@ import { createHash } from "node:crypto";
 import { say } from "../../../core/lang.js";
 import { UNIVERSE_SLOTS, type PatchedRange } from "./patch-check.js";
 import type { FixtureDefinition, FixtureMode } from "./qxf-import.js";
+import type { ChangeEvent } from "../data/store.js";
 import type { PatchedFixture, ResolvedFixture } from "./venue.js";
+
+/** This patch write changes only the operator's observation and leaves live output alone. */
+export function isPhysicalModeObservation(e: ChangeEvent): boolean {
+  return e.collection === "fixtures" && e.kind === "put" && e.field === "physicalModeSignature";
+}
 
 export interface ResolvedPhysicalMode {
   status: "confirmed" | "unconfirmed";

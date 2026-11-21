@@ -133,6 +133,29 @@ describe("fixture audition through the installed plugin and memory Art-Net socke
     expect(events.join(" ")).not.to.include(token).and.not.to.include(review.token);
   });
 
+  it("keeps a prepared review valid across a physical mode observation", async () => {
+    const review = await prepare();
+    const [row] = await invoke<{ physicalMode: { signature: string } }[]>("venue.fixture.list", {});
+    await invoke("venue.fixture.mode.confirm", { id: fixture.id, signature: row!.physicalMode.signature });
+    await start(review);
+    clock.advance(5);
+    await settle();
+    expect(values()).to.deep.equal([0, 77]);
+  });
+
+  it("keeps the approved output while recording a physical mode observation", async () => {
+    const [row] = await invoke<{ physicalMode: { signature: string } }[]>("venue.fixture.list", {});
+    await pulse();
+    expect(values()).to.deep.equal([0, 77]);
+    await invoke("venue.fixture.mode.confirm", { id: fixture.id, signature: row!.physicalMode.signature });
+    clock.advance(40);
+    await settle();
+    expect(values().at(-1)).to.equal(77);
+    clock.advance(1000);
+    await settle();
+    expect(values().at(-1)).to.equal(0);
+  });
+
   it("rejects the master over plain HTTP semantics or a claimed connection and cancels when its trusted WS closes", async () => {
     await rejected(invoke(prefix + "prepare", selection, "master"));
     await rejected(plugin.invoke(prefix + "prepare", selection, "ui", "master", "claimed"));

@@ -6,6 +6,7 @@ import type { ZodType } from "zod";
 import { MAX_MIGRATION_BYTES, MAX_MIGRATION_MEMBERS, publishMigrationFiles, readMigrationFile, readMigrationImage, type MigrationFile } from "../data/definition-migration-journal.js";
 import { readExactJson, isRawJson } from "../data/exact-json.js";
 import { say } from "../../../core/lang.js";
+import { migratedPatch } from "./library-edit-impact.js";
 import { usersOfRemovedFaders } from "./library-edit-inventory.js";
 import { ID_RE, stableStringify, type Collection } from "../data/store.js";
 import { ChannelFaderSchema, LookSchema } from "../show/model.js";
@@ -92,7 +93,7 @@ export function prepareDefinitionMigration(input: Publication): PreparedPublicat
   }
   const definition = parseQxf(decodeDefinition(qxf.after).text);
   for (const { before, after } of writes.fixtures) {
-    const changed = { ...before, manufacturer: definition.manufacturer, model: definition.model, mode: after.mode };
+    const changed = migratedPatch(before, definition, after.mode);
     if (stableStringify(changed) !== stableStringify(after) || definition.modes.filter(mode => mode.name === after.mode).length !== 1) {
       throw new Error("Invalid fixture mode migration: " + before.id);
     }

@@ -11,6 +11,7 @@
  * show/colour-layer.ts, each reading the runtime through a narrow host interface. The public methods of both stay on
  * ShowRuntime as one-line delegates.
  */
+import { isPhysicalModeObservation } from "../venue/physical-mode.js";
 import { UNIVERSE_SLOTS } from "../venue/patch-check.js";
 import { planFixtureReferences, type Remap } from "../venue/mode-change.js";
 import type { Collection, FolderStore } from "../data/store.js";
@@ -378,7 +379,7 @@ export class ShowRuntime {
     });
     // a patch change may put another fixture's channel on a remembered slot: the Reset protection forgets
     venue.store.onChange((e) => {
-      if ((e.collection === "fixtures" && e.field !== "physicalModeSignature") || e.collection === "models") this.atRest.clear();
+      if ((e.collection === "fixtures" && !isPhysicalModeObservation(e)) || e.collection === "models") this.atRest.clear();
     });
     store.onChange((e) => {
       // a named position saved (a command, a version restored): the looks following it know at once what it covers

@@ -3,6 +3,7 @@
  * Part of the show commands (show-commands.ts registers them all, with the scope they share: show-command-scope.ts).
  */
 import { z } from "zod";
+import { readGuardedEntity } from "../data/guarded-entity.js";
 import { ANSWERING_ORIGINS, CommandError, type CommandContext } from "./registry.js";
 import { DegreeRangeSchema, FixtureEditSchema, PatchedFixtureSchema, type PatchedFixture } from "../venue/venue.js";
 import { GENERIC_DIMMER, sameName } from "../venue/qxf-import.js";
@@ -118,7 +119,14 @@ export function registerVenueCommands(common: ShowCommandScope): void {
         say("Cet appareil est absent du show.", "This fixture is absent from the show."), { reason: "absent" });
       if (mode.signature !== signature) throw new CommandError("invalid",
         say("Le mode a changé. Relisez le patch avant de confirmer.", "The mode changed. Read the patch again before confirming."), { reason: "stale" });
-      if (mode.status !== "confirmed") venue.fixtures.updateField(id, "physicalModeSignature", signature);
+      const file = readGuardedEntity(venue.store, venue.fixtures, patch, () => new CommandError("invalid",
+        say("Le fichier du projecteur a changé. Rechargez le lieu avant de confirmer.", "The fixture file changed. Reload the venue before confirming."), { reason: "stale" }));
+      if (mode.status !== "confirmed") {
+        file.raw.physicalModeSignature = signature;
+        file.publish(Buffer.from(JSON.stringify(file.raw, null, 2) + "\n"));
+        venue.fixtures.adoptPersisted({ ...patch, physicalModeSignature: signature });
+        venue.store.emit({ collection: "fixtures", id, kind: "put", field: "physicalModeSignature" });
+      }
       return { physicalMode: { ...mode, status: "confirmed" as const } };
     },
   });

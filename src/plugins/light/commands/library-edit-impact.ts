@@ -19,6 +19,12 @@ function layout(def: FixtureDefinition | undefined, mode: FixtureMode | undefine
   return { channels: mode.channels, heads };
 }
 
+/** An explicit patch mode migration requires a new observation on the physical fixture. */
+export function migratedPatch(fixture: PatchedFixture, definition: FixtureDefinition, mode: string): PatchedFixture {
+  const { physicalModeSignature: _previousObservation, ...patch } = fixture;
+  return { ...patch, manufacturer: definition.manufacturer, model: definition.model, mode };
+}
+
 export function engineValues(def: FixtureDefinition | undefined, mode: FixtureMode | undefined): string {
   if (!def || !mode) return "";
   return stableStringify({
@@ -116,7 +122,7 @@ export function fixtureEditImpact(
     if (!mappings.has(before.name) && naturallyResolved?.name === before.name &&
         engineValues(def, before) === engineValues(definition, naturallyResolved)) continue;
     const updated = after && (before.name !== after.name || naturallyResolved?.name !== after.name)
-      ? { ...fixture, manufacturer: definition.manufacturer, model: definition.model, mode: after.name } : fixture;
+      ? migratedPatch(fixture, definition, after.name) : fixture;
     if (after && updated === fixture && engineValues(def, before) === engineValues(definition, after)) continue;
     const overrides = venue.overridesOf(fixture).heads;
     const oldLayout = layout(def, before, overrides);

@@ -5,6 +5,7 @@ import { say } from "../../../core/lang.js";
 import type { AuditionPlan, DmxAudition } from "../engine/dmx-audition.js";
 import type { DmxEngine, RestorationResult } from "../engine/dmx-engine.js";
 import { ruleApplies } from "../rules/rules.js";
+import { isPhysicalModeObservation } from "../venue/physical-mode.js";
 import { plainColour } from "../venue/heads.js";
 import type { QxfAuditionSource } from "../venue/qxf-edit.js";
 import { capabilityKind, describesMachine, type FixtureDefinition } from "../venue/qxf-import.js";
@@ -147,7 +148,8 @@ export function registerPhysicalAudition(reg: CommandRegistry, s: LibraryService
       // its dosed byte, even if another rule currently masks a positive minimum or allowed value.
       if (rules.some(r => (r.min ?? 0) > value || r.values?.some(v => v > value))) return refuse("rule");
       if (checkStatic && runtime.simulateChannel(fx, preview.offset, value, engine.output.get(target.universe)).staticValue > value) return refuse("rule");
-      const revision = JSON.stringify([session.revision, engine.safetyRevision, venue.definitionRevision, a.source.id, a.version, a.mode, a.slot, a.range, a.value, runtime.store.root, venue.store.root, fx.patch, rules, factor, zone]);
+      const { physicalModeSignature: _observation, ...patch } = fx.patch;
+      const revision = JSON.stringify([session.revision, engine.safetyRevision, venue.definitionRevision, a.source.id, a.version, a.mode, a.slot, a.range, a.value, runtime.store.root, venue.store.root, patch, rules, factor, zone]);
       return { fixture: a.fixture, universe: target.universe, channel: target.address, route, value, revision };
     };
     return { preview, target, read };
@@ -209,10 +211,12 @@ export function registerPhysicalAudition(reg: CommandRegistry, s: LibraryService
   });
   // A changed setting and its immediate reversal still invalidate the previous consent.
   runtime.store.onChange(() => trial.cancel());
-  venue.store.onChange(() => trial.cancel());
+  venue.store.onChange(e => {
+    if (!isPhysicalModeObservation(e)) trial.cancel();
+  });
   runtime.onAuditionInvalidated = () => trial.cancel();
   const invalidate = (name: string, changes: readonly Domain[] | undefined): void => {
-    if (!name.startsWith(prefix) && changesAny(changes, [
+    if (name !== "venue.fixture.mode.confirm" && !name.startsWith(prefix) && changesAny(changes, [
       "machine", "output", "patch", "groups", "rules", "playback", "motion", "definitions",
       "faders", "colours", "settings", "show", "zones", "canvases", "looks", "targets",
     ])) trial.cancel();

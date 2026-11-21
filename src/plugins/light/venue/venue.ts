@@ -16,7 +16,7 @@ import { saveGuardedOverride } from "./override-file.js";
 import { answersTo, legacyNamesOf, listQxfFiles, readDefinitionText } from "./definition-files.js";
 import type { Point3 } from "./target-aim.js";
 import type { GoboImageKey } from "./gobo-image.js";
-import { physicalMode, physicalModeSignature, nextFreeAddresses, unconfirmedModeNote, type PhysicalMode, type UnconfirmedMode } from "./physical-mode.js";
+import { isPhysicalModeObservation, physicalMode, physicalModeSignature, nextFreeAddresses, unconfirmedModeNote, type PhysicalMode, type UnconfirmedMode } from "./physical-mode.js";
 import { projectedGobo, type GoboSlots, type GoboWheel } from "./gobo-projection.js";
 import type { RangeArtwork } from "./gobo-reference.js";
 import { findDefinition, findMode, parseLibraryQxf, strobeHz, type FixtureCapability, type FixtureChannel, type ColorComponent, type FixtureDefinition, type FixtureMode } from "./qxf-import.js";
@@ -259,7 +259,13 @@ export class Venue {
     this.canvases = store.collection("canvases", CanvasSchema);
     this.models = store.collection("models", ModelOverridesSchema);
     this.aliases = store.collection("aliases", AliasSchema);
-    store.onChange(() => this.resolved.clear());
+    store.onChange(e => {
+      if (isPhysicalModeObservation(e)) {
+        const resolved = this.resolved.get(e.id);
+        const fixture = this.fixtures.get(e.id);
+        if (resolved && !("error" in resolved) && fixture) resolved.patch = fixture;
+      } else this.resolved.clear();
+    });
     this.migrateModelKeys();
   }
 

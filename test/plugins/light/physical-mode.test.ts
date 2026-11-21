@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, statSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
@@ -57,6 +57,71 @@ describe("physical mode observed by an operator", () => {
     expect(plugin.engine.parked(1)).to.deep.equal({});
     plugin = build();
     expect((await status()).status).to.equal("confirmed");
+  });
+
+  it("refuses a stale disk patch and preserves opaque fields and the exact backup after reloading", async () => {
+    const { signature } = await resolvable();
+    const relative = "fixtures/" + patch.id + ".json";
+    const file = path.join(plugin.venue.store.root, relative);
+    const external = JSON.stringify({ ...patch, address: 44, future: { value: "exact" } }).replace('"exact"', "9007199254740993");
+    writeFileSync(file, external);
+    const history = plugin.venue.store.history(relative);
+    expect((await refused(confirm(signature))).detail).to.deep.equal({ reason: "stale" });
+    expect(readFileSync(file, "utf8")).to.equal(external);
+    expect(plugin.venue.store.history(relative)).to.deep.equal(history);
+    plugin = build();
+    expect(await resolvable()).to.include({ signature, nextFreeAddress: 47 });
+    await confirm(signature);
+    const saved = readFileSync(file, "utf8");
+    expect(saved).to.include("9007199254740993");
+    expect(JSON.parse(saved)).to.include({ address: 44, physicalModeSignature: signature });
+    const latest = plugin.venue.store.history(relative)[0]!;
+    expect(plugin.venue.store.readHistoryBytes(latest.stamp, relative)?.toString()).to.equal(external);
+    writeFileSync(file, external);
+    // An idempotent request also detects that another editor removed the observation.
+    expect((await refused(confirm(signature))).detail).to.deep.equal({ reason: "stale" });
+  });
+
+  it("checks the raw fixture bytes again after saving history", async () => {
+    const { signature } = await resolvable();
+    const relative = "fixtures/" + patch.id + ".json";
+    const file = path.join(plugin.venue.store.root, relative);
+    const store = plugin.venue.store;
+    const history = store.history(relative);
+    const backup = store.backup.bind(store);
+    const external = JSON.stringify({ ...patch, noteFromAnotherEditor: true });
+    store.backup = (...args) => {
+      const result = backup(...args);
+      writeFileSync(file, external);
+      return result;
+    };
+    expect((await refused(confirm(signature))).detail).to.deep.equal({ reason: "stale" });
+    expect(readFileSync(file, "utf8")).to.equal(external);
+    expect(store.history(relative)).to.deep.equal(history);
+    expect((await status()).status).to.equal("unconfirmed");
+  });
+
+  it("leaves a concurrent permission change in place and refuses a malformed disk patch", async function () {
+    if (process.platform === "win32") this.skip();
+    const { signature } = await resolvable();
+    const relative = "fixtures/" + patch.id + ".json";
+    const store = plugin.venue.store;
+    const file = path.join(store.root, relative);
+    const original = readFileSync(file);
+    chmodSync(file, 0o640);
+    const backup = store.backup.bind(store);
+    store.backup = (...args) => {
+      const stamp = backup(...args);
+      chmodSync(file, 0o600);
+      return stamp;
+    };
+    expect((await refused(confirm(signature))).detail).to.deep.equal({ reason: "stale" });
+    expect(statSync(file).mode & 0o777).to.equal(0o600);
+    expect(readFileSync(file)).to.deep.equal(original);
+    expect(store.history(relative)).to.be.empty;
+    writeFileSync(file, "{broken");
+    expect((await refused(confirm(signature))).detail).to.deep.equal({ reason: "stale" });
+    expect(readFileSync(file, "utf8")).to.equal("{broken");
   });
 
   it("keeps the last safe DMX byte in the guard when recording an observation", async () => {

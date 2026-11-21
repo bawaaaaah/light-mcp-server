@@ -126,16 +126,6 @@ export class Collection<T extends { id: string }> {
   }
 
   put(value: unknown): T {
-    return this.write(value);
-  }
-
-  updateField<K extends Exclude<keyof T, "id"> & string>(id: string, field: K, value: T[K]): T {
-    const current = this.items.get(id);
-    if (!current) throw new Error(say(`Objet introuvable : ${id}`, `Object not found: ${id}`));
-    return this.write({ ...current, [field]: value }, field);
-  }
-
-  private write(value: unknown, field?: string): T {
     this.store.assertAvailable();
     const item = this.schema.parse(value);
     if (!ID_RE.test(item.id)) throw new Error(say(`identifiant invalide : « ${item.id} » (a-z, 0-9, - et _)`, `invalid id: “${item.id}” (a-z, 0-9, - and _)`));
@@ -153,7 +143,7 @@ export class Collection<T extends { id: string }> {
     }
     writeAtomic(path, text);
     this.items.set(item.id, item);
-    this.store.emit({ collection: this.name, id: item.id, kind: "put", ...(field ? { field } : {}) });
+    this.store.emit({ collection: this.name, id: item.id, kind: "put" });
     return item;
   }
 
