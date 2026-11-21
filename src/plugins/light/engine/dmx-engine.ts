@@ -3,11 +3,15 @@
  * on every frame of the Ticker (regular 44 Hz ticks + immediate frames on state changes).
  * The rules mask (docs/specs/rules-limits.md) comes next, as the last stage before output.
  */
-import type { DmxAudition } from "./dmx-audition.js";
+import type { AuditionPlan, DmxAudition } from "./dmx-audition.js";
 import { realClock, Ticker, type TickerClock, type TickerOptions } from "./ticker.js";
 import { UniverseStore } from "../output/universes.js";
 
-export type EngineFrameListener = (buffers: readonly Uint8Array[], nowMs: number) => void;
+type OutputSink = (buffers: readonly Uint8Array[], nowMs: number) => void;
+export type EngineFrameListener = (nowMs: number) => void;
+
+export type EngineStopResult = "stopped" | "restoration-failed";
+const RESTORE_TIMEOUT_MS = 250;
 
 export class DmxEngine {
   readonly output: UniverseStore;
@@ -20,7 +24,14 @@ export class DmxEngine {
   /** Show renderer (looks, groups, venue conversion), called before parks and blackout. */
   private renderer: ((buffers: Uint8Array[], auditionBeforeRules?: () => void) => void) | undefined;
   private auditionBuffers?: Uint8Array[];
-  private trialSent = false;
+  /** A candidate has been attempted. Only an ordinary guarded frame accepted by the sink clears it. */
+  private outstanding?: Readonly<AuditionPlan>;
+  private sink?: OutputSink;
+  private beforeSend?: () => void;
+  private stopResult?: Promise<EngineStopResult>;
+  private restoreDeadline?: number;
+  private finishStop?: (result: EngineStopResult) => void;
+  private outputRevision = 0;
   private rendering = false;
   private readonly clock: TickerClock;
   /** What still holds after the parks (the locked rules): a forced channel overrides the show, not that. */
@@ -34,17 +45,44 @@ export class DmxEngine {
   }
 
   start(): void {
+    if (this.finishStop) return;
+    if (this.stopResult) this.audition?.cancel();
+    this.stopResult = undefined;
     this.ticker.start();
   }
 
-  stop(): void {
+  /** Keep the sink and frame loop alive for a bounded guarded return. Reentrant stops share the outcome. */
+  stop(): Promise<EngineStopResult> {
+    if (this.stopResult) return this.stopResult;
+    let timeout: unknown;
+    this.stopResult = new Promise(resolve => {
+      this.finishStop = result => {
+        this.ticker.stop();
+        if (timeout !== undefined) this.clock.clearTimeout(timeout);
+        this.restoreDeadline = undefined;
+        this.finishStop = undefined;
+        resolve(result);
+      };
+    });
     this.audition?.cancel();
-    this.ticker.stop();
-    // A receiver may hold the last sent value. Restore the current guarded show while the sink
-    // is still attached. A stop raised by the renderer itself must never recurse into the show.
-    if (this.trialSent && !this.rendering) this.frame(this.clock.now());
+    if (!this.outstanding) this.finishStop?.("stopped");
+    else {
+      this.restoreDeadline = this.clock.now() + RESTORE_TIMEOUT_MS;
+      timeout = this.clock.setTimeout(() => this.finishStop?.("restoration-failed"), RESTORE_TIMEOUT_MS);
+      if (this.rendering) this.requestFrame();
+      else this.frame(this.clock.now());
+    }
+    return this.stopResult;
   }
 
+  /** One synchronous transfer to the output router. Observers run after this boundary. */
+  setOutputSink(sink: OutputSink, beforeSend?: () => void): void {
+    if (this.sink) throw new Error("DMX output sink is already installed");
+    this.sink = sink;
+    this.beforeSend = beforeSend;
+  }
+
+  /** A post-transfer notification. Only the output sink receives transmit buffers. */
   onFrame(fn: EngineFrameListener): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
@@ -57,10 +95,12 @@ export class DmxEngine {
 
   setRenderer(fn: (buffers: Uint8Array[], auditionBeforeRules?: () => void) => void): void {
     this.renderer = fn;
+    this.outputRevision++;
   }
 
   setGuard(fn: (buffers: Uint8Array[]) => void): void {
     this.guard = fn;
+    this.outputRevision++;
   }
 
   park(universe: number, channel: number, value: number): void {
@@ -69,12 +109,14 @@ export class DmxEngine {
     this.audition?.cancelSlot(universe, channel);
     let u = this.programmer.get(universe);
     if (!u) this.programmer.set(universe, (u = new Map<number, number>()));
+    if (u.get(channel) !== value) this.outputRevision++;
     u.set(channel, value);
   }
 
   release(universe?: number, channels?: number[]): number {
     if (universe === undefined) {
       const parked = [...this.programmer.values()].reduce((a, m) => a + m.size, 0);
+      if (parked) this.outputRevision++;
       this.programmer.clear();
       return parked;
     }
@@ -83,11 +125,13 @@ export class DmxEngine {
     if (!u) return 0;
     if (!channels) {
       const parked = u.size;
+      if (parked) this.outputRevision++;
       this.programmer.delete(universe);
       return parked;
     }
     let n = 0;
     for (const c of channels) if (u.delete(c)) n += 1;
+    if (n) this.outputRevision++;
     return n;
   }
 
@@ -107,6 +151,7 @@ export class DmxEngine {
 
   setBlackout(on: boolean): void {
     if (on) this.audition?.cancel();
+    if (on !== this.blackout) this.outputRevision++;
     this.blackout = on;
   }
 
@@ -117,24 +162,18 @@ export class DmxEngine {
   /** Slots (universe → 0-based indices) that Blackout leaves untouched: moving heads' pan/tilt. */
   setBlackoutKeep(fn: () => Map<number, number[]>): void {
     this.blackoutKeep = fn;
+    this.outputRevision++;
   }
 
   /** Computes the output buffers. Exposed for tests and previews. */
   render(): readonly Uint8Array[] {
-    this.computeFrame(false);
+    if (!this.rendering && !this.outstanding) this.computeFrame(this.output.buffers);
     return this.output.buffers;
   }
 
-  private computeFrame(scheduled: boolean): "ordinary" | "audition" | false {
-    let plan = scheduled ? this.audition?.current() : undefined;
-    if (plan && (this.blackout || !this.guard || plan.universe > this.output.count || this.programmer.get(plan.universe)?.has(plan.channel))) {
-      this.audition?.cancel();
-      plan = undefined;
-    }
-    // A trial goes to a separate buffer until the renderer and the complete output guard succeed.
-    const staged = Boolean(plan) || this.trialSent;
+  private computeFrame(buffers: Uint8Array[], plan?: Readonly<AuditionPlan>): boolean {
+    const staged = Boolean(this.outstanding);
     if (staged && (!this.renderer || !this.guard)) return false;
-    const buffers = staged ? (this.auditionBuffers ??= this.output.buffers.map(buf => new Uint8Array(buf.length))) : this.output.buffers;
     for (const buf of buffers) buf.fill(0);
     let applied = false;
     try {
@@ -163,7 +202,7 @@ export class DmxEngine {
         return false;
       }
     }
-    if (plan && (!applied || this.audition?.current() !== plan)) {
+    if (plan && !applied) {
       this.audition?.cancel();
       return false;
     }
@@ -182,20 +221,53 @@ export class DmxEngine {
         for (const [i, v] of kept) buf[i] = v;
       }
     }
-    if (staged) buffers.forEach((buf, i) => this.output.buffers[i]!.set(buf));
-    return plan ? "audition" : "ordinary";
+    return true;
   }
 
   private frame(now: number): void {
+    if (this.rendering) return;
     this.rendering = true;
     try {
-      const result = this.computeFrame(true);
-      if (!result) return;
-      this.trialSent = result === "audition";
-      this.frames += 1;
-      for (const l of this.listeners) l(this.output.buffers, now);
+      let plan = this.stopResult ? undefined : this.audition?.current();
+      if (plan) {
+        this.outstanding ??= plan;
+        if (this.outstanding !== plan || this.blackout || !this.sink || !this.guard || plan.universe > this.output.count || this.programmer.get(plan.universe)?.has(plan.channel)) {
+          this.audition?.cancel();
+          plan = undefined;
+        }
+      }
+      // Public buffers keep the last committed frame throughout trial rendering and pre-send work.
+      const staged = Boolean(this.outstanding);
+      const revision = this.outputRevision;
+      const buffers = staged ? (this.auditionBuffers ??= this.output.buffers.map(buf => new Uint8Array(buf.length))) : this.output.buffers;
+      if (!this.computeFrame(buffers, plan)) return;
+      // Renderer, guard and even the sink may retain their own buffers. Only this snapshot
+      // describes the approved frame across pre-send work, delivery and observers.
+      const approved = staged ? buffers.map(buf => buf.slice()) : buffers;
+      const transfer = staged ? approved.map(buf => buf.slice()) : approved;
+      this.beforeSend?.();
+      if (this.restoreDeadline !== undefined && this.clock.now() >= this.restoreDeadline) {
+        this.finishStop?.("restoration-failed");
+        return;
+      }
+      if (plan && this.audition?.current() !== plan) return;
+      // A console edit or blackout can also arrive while the ordinary return frame is staged.
+      if (staged && (!this.sink || this.outputRevision !== revision)) return;
+      this.sink?.(transfer, now);
+      if (staged) approved.forEach((buf, i) => this.output.buffers[i]!.set(buf));
+      if (!plan) this.outstanding = undefined;
+      this.frames++;
+      for (const listener of this.listeners) {
+        if (plan && this.audition?.current() !== plan) break;
+        listener(now);
+      }
+    } catch (err) {
+      if (!this.outstanding) throw err;
+      this.audition?.cancel();
+      console.warn("DMX audition output:", (err as Error).message);
     } finally {
       this.rendering = false;
+      if (!this.outstanding) this.finishStop?.("stopped");
     }
   }
 }

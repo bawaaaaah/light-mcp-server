@@ -83,7 +83,7 @@ export class Ticker {
       this.nextTickAt += this.periodMs;
       // If we fell far behind (e.g. process paused), resynchronise instead of bursting.
       if (now - this.nextTickAt > this.periodMs * 2) this.nextTickAt = now + this.periodMs;
-      this.scheduleTick();
+      if (this.running) this.scheduleTick();
     }, delay);
   }
 

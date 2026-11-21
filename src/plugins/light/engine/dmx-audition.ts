@@ -47,6 +47,7 @@ function checked(read: () => AuditionPlan | undefined): Readonly<AuditionPlan> {
 }
 
 export class DmxAudition {
+  private generation = 0;
   private pending?: Review;
   private session?: Session;
 
@@ -54,7 +55,10 @@ export class DmxAudition {
 
   prepare(actor: string, read: () => AuditionPlan | undefined): { token: string; durationMs: number; validForMs: number } {
     if (!actor || this.current()) throw refused();
+    const generation = ++this.generation;
+    this.pending = undefined;
     const plan = checked(read);
+    if (generation !== this.generation) throw stale();
     const token = randomUUID();
     this.pending = { actor, token, expires: this.clock.now() + REVIEW_MS, plan };
     return { token, durationMs: AUDITION_MS, validForMs: REVIEW_MS };
@@ -65,10 +69,11 @@ export class DmxAudition {
     const pending = this.pending;
     if (this.current() || confirm !== true || !pending || pending.actor !== actor || pending.token !== token) throw stale();
     this.pending = undefined;
+    const generation = ++this.generation;
     const plan = checked(read);
     const before = pending.plan;
     if (before.fixture !== plan.fixture || before.universe !== plan.universe || before.channel !== plan.channel ||
-        before.value !== plan.value || before.revision !== plan.revision || !eligible() || this.clock.now() >= pending.expires) throw stale();
+        before.value !== plan.value || before.revision !== plan.revision || !eligible() || this.clock.now() >= pending.expires || this.generation !== generation) throw stale();
     const id = randomUUID();
     const expires = this.clock.now() + AUDITION_MS;
     const timer = this.clock.setTimeout(() => this.stop(id), AUDITION_MS);
@@ -100,12 +105,14 @@ export class DmxAudition {
 
   /** A safety or ownership transition invalidates consent even if reverted before the next tick. */
   cancel(): void {
+    this.generation++;
     this.pending = undefined;
     if (this.session) this.stop(this.session.id);
   }
 
   cancelSlot(universe: number, channel: number): void {
     const plan = this.session?.plan ?? this.pending?.plan;
-    if (plan?.universe === universe && plan.channel === channel) this.cancel();
+    // While prepare/start is reading there is no published target to match. Invalidate that read.
+    if (!plan || (plan.universe === universe && plan.channel === channel)) this.cancel();
   }
 }

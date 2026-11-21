@@ -2,6 +2,8 @@ import { expect } from "chai";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { EventBus } from "../../../src/core/event-bus.js";
+import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
 import { FolderStore } from "../../../src/plugins/light/data/store.js";
 import { ShowRuntime } from "../../../src/plugins/light/show/runtime.js";
 import { Venue } from "../../../src/plugins/light/venue/venue.js";
@@ -20,6 +22,7 @@ describe("single-slot DMX audition (in-memory sink)", () => {
   let endInGuard: (() => void) | undefined;
   let sent: number[][];
   let renders: number;
+  let beforeSend: (() => void) | undefined;
 
   beforeEach(() => {
     clock = new FakeClock();
@@ -27,6 +30,8 @@ describe("single-slot DMX audition (in-memory sink)", () => {
     current = plan;
     show = 11;
     renders = 0;
+    beforeSend = undefined;
+    endInGuard = undefined;
     trial = new DmxAudition(clock, () => engine.requestFrame());
     engine = new DmxEngine(1, { clock, rateHz: 20 }, trial);
     engine.setRenderer((buffers, audition) => {
@@ -41,7 +46,7 @@ describe("single-slot DMX audition (in-memory sink)", () => {
       endInGuard?.();
     });
     sent = [];
-    engine.onFrame(buffers => sent.push(Array.from(buffers[0]!.slice(0, 2))));
+    engine.setOutputSink(buffers => sent.push(Array.from(buffers[0]!.slice(0, 2))), () => beforeSend?.());
     engine.start();
     clock.advance(0);
   });
@@ -78,6 +83,161 @@ describe("single-slot DMX audition (in-memory sink)", () => {
     expect(sent.flat()).not.to.include(130);
   });
 
+  it("invalidates prepare and start when a safety transition occurs inside their synchronous rechecks", () => {
+    expect(() => trial.prepare("operator", () => { trial.cancel(); return plan; })).to.throw();
+    for (const stage of ["read", "eligible"] as const) {
+      const { token } = prepare();
+      expect(() => trial.start("operator", token, true, () => {
+        if (stage === "read") trial.cancelSlot(1, 2);
+        return plan;
+      }, () => {
+        if (stage === "eligible") trial.cancel();
+        return true;
+      })).to.throw();
+      expect(() => start(token)).to.throw();
+      expect(trial.current()).to.equal(undefined);
+    }
+    clock.advance(50);
+    expect(sent.at(-1)).to.deep.equal([77, 11]);
+  });
+
+  it("rechecks consent after pre-send work and never exposes a cancelled candidate to the sink", () => {
+    const { id } = start(prepare().token);
+    beforeSend = () => { trial.stop(id); };
+    const count = sent.length;
+    clock.advance(4);
+    expect(sent).to.have.length(count);
+    expect(engine.output.get(1)[1]).to.equal(11);
+    clock.advance(50);
+    expect(sent.at(-1)).to.deep.equal([77, 11]);
+  });
+
+  it("isolates post-send observers and stops notifying them of a candidate after cancellation", () => {
+    const { id } = start(prepare().token);
+    const seen: number[] = [];
+    engine.onFrame((...notification) => {
+      // No packet is handed to observers, including the first observer registered.
+      expect(notification).to.deep.equal([clock.now()]);
+      seen.push(engine.output.get(1)[1]!);
+      trial.stop(id);
+    });
+    engine.onFrame(() => { seen.push(engine.output.get(1)[1]!); });
+    clock.advance(4);
+    expect(seen).to.deep.equal([130]);
+    expect(sent.at(-1)).to.deep.equal([77, 130]);
+    expect(engine.output.get(1)[1]).to.equal(130);
+    clock.advance(50);
+    expect(sent.at(-1)).to.deep.equal([77, 11]);
+  });
+
+  it("hands the sink only approved bytes even if pre-send work mutates the renderer’s retained buffer", () => {
+    let retained: Uint8Array | undefined;
+    engine.setRenderer((buffers, insert) => {
+      retained = buffers[0]!;
+      retained[1] = show;
+      insert?.();
+    });
+    beforeSend = () => { if (retained) retained[1] = 250; };
+    start(prepare().token);
+    clock.advance(4);
+    expect(sent.at(-1)).to.deep.equal([0, 130]);
+    expect(engine.output.get(1)[1]).to.equal(130);
+  });
+
+  it("keeps every restoration guarded after failure on the very first trial frame", () => {
+    start(prepare().token);
+    show = 102;
+    const count = sent.length;
+    engine.setGuard(() => { throw new Error("guard unavailable"); });
+    clock.advance(100);
+    expect(sent).to.have.length(count);
+    expect(engine.output.get(1)[1]).to.equal(11);
+    engine.setGuard(buffers => { buffers[0]![1] = Math.min(66, buffers[0]![1]!); });
+    clock.advance(50);
+    expect(sent.at(-1)).to.deep.equal([77, 66]);
+  });
+
+  it("finishes a repeated stop after a transient failure even when requested inside the guard", async () => {
+    start(prepare().token);
+    clock.advance(4);
+    expect(sent.at(-1)).to.deep.equal([77, 130]);
+    let stop: ReturnType<DmxEngine["stop"]> | undefined;
+    let attempts = 0;
+    endInGuard = () => {
+      attempts++;
+      stop ??= engine.stop();
+      if (attempts === 2) throw new Error("temporary guard failure");
+    };
+    show = 38;
+    const count = sent.length;
+    clock.advance(46);
+    expect(stop).to.exist;
+    expect(engine.stop()).to.equal(stop);
+    clock.advance(4);
+    expect(sent).to.have.length(count);
+    clock.advance(50);
+    expect(await stop).to.equal("stopped");
+    expect(sent.at(-1)).to.deep.equal([77, 38]);
+    const stopped = sent.length;
+    clock.advance(500);
+    expect(sent).to.have.length(stopped);
+  });
+
+  it("signals failed restoration after 250 ms and never releases an unguarded value on shutdown", async () => {
+    start(prepare().token);
+    clock.advance(4);
+    const count = sent.length;
+    endInGuard = () => { throw new Error("guard unavailable"); };
+    const stopped = engine.stop();
+    expect(engine.stop()).to.equal(stopped);
+    let resolved = false;
+    void stopped.then(() => { resolved = true; });
+    clock.advance(249);
+    await Promise.resolve();
+    expect(resolved).to.equal(false);
+    clock.advance(1);
+    expect(await stopped).to.equal("restoration-failed");
+    expect(engine.stop()).to.equal(stopped);
+    const last = renders;
+    clock.advance(1000);
+    expect(renders).to.equal(last);
+    expect(sent).to.have.length(count);
+  });
+
+  it("recomputes restoration when blackout changes after its guard and before the sink", async () => {
+    start(prepare().token);
+    clock.advance(4);
+    const count = sent.length;
+    beforeSend = () => { beforeSend = undefined; engine.setBlackout(true); };
+    const stopped = engine.stop();
+    expect(sent).to.have.length(count);
+    clock.advance(50);
+    expect(await stopped).to.equal("stopped");
+    expect(sent.at(-1)).to.deep.equal([0, 0]);
+  });
+
+  it("keeps the plugin router attached until the engine stop result and reports a failed return", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "light-stop-"));
+    try {
+      const plugin = new LightPlugin({ dataRoot: dir, eventBus: new EventBus(), midiNative: null });
+      const calls: string[] = [];
+      let resolveStop: (() => void) | undefined;
+      plugin.engine.stop = () => {
+        calls.push("engine");
+        return new Promise(resolve => { resolveStop = () => resolve("restoration-failed"); });
+      };
+      plugin.router.stop = () => { calls.push("router"); };
+      const stopping = plugin.stop().then(() => expect.fail("expected failed restoration"), (err: Error) => err);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(calls).to.deep.equal(["engine"]);
+      resolveStop!();
+      expect((await stopping).message).to.match(/restitution|restoration/);
+      expect(calls).to.deep.equal(["engine", "router"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("rejects invalid channel bounds and never publishes when the renderer omits the insertion point", () => {
     for (const changes of [{ channel: 0 }, { channel: 513 }, { value: -1 }, { value: 256 }, { universe: 0 }, { value: 0.5 }]) {
       current = { ...plan, ...changes };
@@ -106,7 +266,7 @@ describe("single-slot DMX audition (in-memory sink)", () => {
     expect(trial.current()).to.equal(undefined);
   });
 
-  it("cancels on an interleaved park and release, a blackout, stop, and a failed frame gate", () => {
+  it("cancels on an interleaved park and release, a blackout, stop, and a failed frame gate", async () => {
     const arm = () => start(prepare().token);
     arm();
     engine.park(1, 2, 87);
@@ -125,18 +285,18 @@ describe("single-slot DMX audition (in-memory sink)", () => {
     clock.advance(50);
     expect(sent.at(-1)).to.deep.equal([77, 11]);
     arm();
-    engine.stop();
+    expect(await engine.stop()).to.equal("stopped");
     engine.start();
     clock.advance(50);
     expect(sent.at(-1)).to.deep.equal([77, 11]);
   });
 
-  it("publishes the current ordinary show before the ticker stops after sending a candidate", () => {
+  it("publishes the current ordinary show before the ticker stops after sending a candidate", async () => {
     start(prepare().token);
     clock.advance(50);
     expect(sent.at(-1)).to.deep.equal([77, 130]);
     show = 69;
-    engine.stop();
+    expect(await engine.stop()).to.equal("stopped");
     expect(sent.at(-1)).to.deep.equal([77, 69]);
     expect(trial.current()).to.equal(undefined);
     const frames = sent.length;

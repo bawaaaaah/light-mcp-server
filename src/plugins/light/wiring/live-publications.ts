@@ -34,9 +34,8 @@ export function wireLivePublications({ engine, router, runtime, songs, publish }
   // 100 ms, built when it leaves (the state then, not the state that triggered it)
   const publishMotion = throttleMerge<null>(100, () => null, () => publish("motion", { heads: motionEntries(runtime) }));
   let lastMotionKey = "";
-  engine.onFrame((buffers, now) => {
-    followPosition(songs);
-    router.sendFrame(buffers);
+  engine.setOutputSink(buffers => router.sendFrame(buffers), () => followPosition(songs));
+  engine.onFrame(now => {
     publishFrame(now);
     const glide = runtime.gliding();
     const gliding = !!glide && (glide.gm !== undefined || Object.keys(glide.groups).length > 0 || Object.keys(glide.faders).length > 0);

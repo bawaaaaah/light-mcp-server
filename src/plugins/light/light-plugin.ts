@@ -306,7 +306,9 @@ export class LightPlugin implements McpPlugin {
     this.runtime.onDefinitionRecoveryRequired = reason => {
       this.commands.suspend(reason);
       personal.quarantine(reason);
-      this.engine.stop();
+      void this.engine.stop().then(result => {
+        if (result === "restoration-failed") console.error("DMX audition: guarded output could not be restored before quarantine.");
+      });
       this.backups.stop();
       if (this.tempoTimer) clearInterval(this.tempoTimer);
     };
@@ -586,6 +588,7 @@ export class LightPlugin implements McpPlugin {
   }
 
   async stop(): Promise<void> {
+    const stopping = this.engine.stop();
     if (this.tempoTimer) clearInterval(this.tempoTimer);
     this.loopDelay.stop();
     this.saveActivity();
@@ -599,9 +602,10 @@ export class LightPlugin implements McpPlugin {
     await this.link.stop();
     await this.sync.stopOs2l();
     this.hub.stop();
-    this.engine.stop();
+    const stopped = await stopping;
     this.router.stop();
     this.started = false;
+    if (stopped === "restoration-failed") throw new Error(say("Arrêt DMX sans restitution confirmée du rendu protégé.", "DMX stopped without confirming restoration of the guarded output."));
   }
 
   async getHealth(): Promise<PluginHealth> {
