@@ -13,13 +13,16 @@ export type Pt = [number, number];
 /** A length rounded to the centimetre. */
 export const cm = (v: number): number => Math.round(v * 100) / 100;
 
+/** Whether the ray from (x, y) to the right crosses the edge, for the even-odd rule. */
+function crossesRay(x: number, y: number, a: Readonly<Pt>, b: Readonly<Pt>): boolean {
+  return a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0];
+}
+
 /** Whether (x, y) lies inside a polygon (even-odd rule). */
 export function pointInPolygon(x: number, y: number, poly: readonly (readonly [number, number])[]): boolean {
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [xi, yi] = poly[i]!;
-    const [xj, yj] = poly[j]!;
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    if (crossesRay(x, y, poly[i]!, poly[j]!)) inside = !inside;
   }
   return inside;
 }
@@ -68,16 +71,24 @@ function meanOf(poly: readonly Pt[]): { x: number; y: number } {
 /** How far (x, y) lies from a polygon's outline: positive inside, negative outside. */
 function signedDistance(x: number, y: number, poly: readonly Pt[]): number {
   let min = Infinity;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) min = Math.min(min, edgeDistance2(x, y, poly[j]!, poly[i]!));
-  return pointInPolygon(x, y, poly) ? Math.sqrt(min) : -Math.sqrt(min);
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[j]!;
+    const b = poly[i]!;
+    min = Math.min(min, edgeDistance2(x, y, a, b));
+    if (crossesRay(x, y, b, a)) inside = !inside;
+  }
+  return inside ? Math.sqrt(min) : -Math.sqrt(min);
 }
 
 /** The square of the distance from (x, y) to the segment a-b. */
 export function edgeDistance2(x: number, y: number, a: Pt, b: Pt): number {
-  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
   const len = dx * dx + dy * dy;
   const t = len ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / len)) : 0;
-  const [ex, ey] = [x - a[0] - t * dx, y - a[1] - t * dy];
+  const ex = x - a[0] - t * dx;
+  const ey = y - a[1] - t * dy;
   return ex * ex + ey * ey;
 }
 
