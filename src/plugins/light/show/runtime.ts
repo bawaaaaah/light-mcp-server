@@ -1906,7 +1906,7 @@ export class ShowRuntime {
   }
 
   /** Renders the playing looks into DMX buffers. */
-  render(buffers: Uint8Array[]): void {
+  render(buffers: Uint8Array[], auditionBeforeRules?: () => void): void {
     this.store.assertAvailable();
     this.motion.withHeads(() => {
       const tempo = this.tempo.state();
@@ -1917,6 +1917,7 @@ export class ShowRuntime {
       this.colours.prune(now);
       const run = this.motion.run(tempo.bpm ?? FALLBACK_BPM);
       const errors = this.motion.frame(run, () => this.compose(buffers, now, tempo.beats, this.wheels, run, true));
+      auditionBeforeRules?.();
       // Rules mask: last stage of the show's output.
       this.lastClamps = this.mask(buffers, this.rulesInForce());
       this.lastErrors = errors;
