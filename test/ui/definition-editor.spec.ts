@@ -437,6 +437,23 @@ test("saves venue corrections independently of the draft and requires a fresh fi
   await expect(select).toHaveValue("");
   await expect(tracks).toHaveCount(0);
   await select.selectOption(fixedId);
+  const wheelButton = editor.getByRole("button", { name: "Roue de couleurs…", exact: true });
+  await wheelButton.click();
+  const wheel = editor.getByRole("group", { name: "Roue de couleurs…" });
+  await wheel.getByRole("radio", { name: "Cet appareil seul" }).click();
+  await wheel.getByLabel("Couleur réelle de la case · Red", { exact: true }).fill("#bb1122");
+  await expect(wheel.locator(".wheel-modified")).toBeVisible();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const columns = await wheel.locator(".wheel-head > span:nth-child(2), .wheel-real > input").evaluateAll(elements => elements.map(el => Math.round(el.getBoundingClientRect().left)));
+    expect(new Set(columns).size).toBe(1);
+    const add = await wheel.locator(".wheel-add input").first().boundingBox();
+    expect(add?.width).toBeGreaterThanOrEqual(width === 390 ? 44 : 20);
+  }
+  const small = await wheel.locator('button:enabled, input[type="color"], select').evaluateAll(elements =>
+    elements.filter(el => el.getBoundingClientRect().width < 44 || el.getBoundingClientRect().height < 44).map(el => el.getAttribute("aria-label") ?? el.textContent));
+  expect(small).toEqual([]);
+  await wheelButton.click();
   await tracks.click();
   const enable = editor.getByRole("button", { name: "Pistes activées sur cet appareil" });
   await expect(enable).toHaveAttribute("aria-pressed", "false");

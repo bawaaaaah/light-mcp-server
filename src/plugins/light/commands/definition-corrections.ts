@@ -1,12 +1,16 @@
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
+import path from "node:path";
 import { z } from "zod";
 import { say } from "../../../core/lang.js";
 import { MAX_DEFINITION_BYTES } from "../data/archive-fixtures.js";
+import { ShowSettingsSchema } from "../show/model.js";
+import type { ShowRuntime } from "../show/runtime.js";
 import { stableStringify } from "../data/store.js";
 import { withDefinitionLocks } from "../venue/definition-lock.js";
 import type { FixtureDefinition } from "../venue/qxf-import.js";
 import type { PatchedFixture, Venue } from "../venue/venue.js";
+import { checkFixtureCollections } from "./library-edit-inventory.js";
 import { CommandError } from "./registry.js";
 
 export const correctionTargetSchema = z.object({ fixture: z.string().min(1), version: z.string().length(64), settingsVersion: z.string().length(64).optional() });
@@ -14,7 +18,7 @@ export type CorrectionTarget = z.infer<typeof correctionTargetSchema>;
 
 export interface DefinitionCorrectionTargets {
   version: string;
-  fixtures: Pick<PatchedFixture, "id" | "name" | "mode" | "universe" | "address">[];
+  fixtures: (Pick<PatchedFixture, "id" | "name" | "mode" | "universe" | "address"> & { absent?: true })[];
 }
 
 export function definitionCorrectionTargets(venue: Venue, file: { path: string; def: FixtureDefinition }, bytes: Buffer): DefinitionCorrectionTargets {
@@ -27,7 +31,7 @@ export function definitionCorrectionTargets(venue: Venue, file: { path: string; 
       universe: fixture.universe, address: fixture.address }];
   }).sort((a, b) => a.id.localeCompare(b.id));
   const version = createHash("sha256").update(bytes).update(JSON.stringify([venue.store.root, file.path, fixtures])).digest("hex");
-  return { version, fixtures: fixtures.map(({ id, name, mode, universe, address }) => ({ id, name, mode, universe, address })) };
+  return { version, fixtures: fixtures.map(({ id, name, mode, universe, address }) => ({ id, name, mode, universe, address, ...(venue.absent.has(id) ? { absent: true } : {}) })) };
 }
 
 export interface GuardedCorrectionResult<T> { value: T; settingsVersion: string }
@@ -48,10 +52,26 @@ const staleTarget = () => new CommandError("failed", say(
   "The fixture, its mode or its definition changed. Refresh the list and select the fixture again.",
 ), { staleCorrection: true });
 
+/** Reject manual or offline disk changes before using the running patch for a correction. */
+export function checkCorrectionVenue(runtime: ShowRuntime): void {
+  try {
+    const { venue } = runtime.store.readManifest("show.json", ShowSettingsSchema, ShowSettingsSchema.parse({}));
+    if (venue !== path.basename(runtime.venue.store.root)) throw new Error(say("Le show utilise un autre lieu sur disque.", "The show uses another venue on disk."));
+    checkFixtureCollections(runtime.venue);
+  } catch (error) {
+    throw new CommandError("failed", say(
+      "Le lieu du show, le patch, les alias ou les réglages de modèle diffèrent sur disque ou sont illisibles. Rechargez le lieu avant de poursuivre.",
+      "The show’s venue, fixtures, aliases or model settings on disk have changed or cannot be read. Reload the venue before continuing.",
+    ), { staleCorrection: true, reason: error instanceof Error ? error.message : String(error) });
+  }
+}
+
 /** A correction opened from a definition must still address its exact file and patch, including a bulk tracks write. */
-export function withCorrectionTarget<T>(venue: Venue, target: CorrectionTarget | undefined, ids: readonly string[], part: Part, readOnly: boolean, run: () => T): T | GuardedCorrectionResult<T> {
+export function withCorrectionTarget<T>(runtime: ShowRuntime, target: CorrectionTarget | undefined, ids: readonly string[], part: Part, readOnly: boolean, run: () => T): T | GuardedCorrectionResult<T> {
   if (!target) return run();
+  const { venue } = runtime;
   return withDefinitionLocks(venue.libraryDirs, readOnly, () => {
+    if (!readOnly) checkCorrectionVenue(runtime);
     venue.refreshDefinitions();
     const fixture = venue.fixtures.get(target.fixture);
     const file = fixture && venue.definitionFileFor(fixture.manufacturer, fixture.model);

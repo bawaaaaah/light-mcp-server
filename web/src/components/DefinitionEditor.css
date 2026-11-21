@@ -478,3 +478,28 @@
   border: 1px solid var(--line);
   border-radius: 6px;
 }
+/* The header and every slot share column tracks, including rows with a correction or extra answers. */
+.qxf-corrections .wheel-slots {
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) max-content;
+  column-gap: 0.4rem;
+}
+.qxf-corrections .wheel-slots :is(.wheel-head, ul, li) {
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  column-gap: inherit;
+}
+.qxf-corrections .wheel-add input[type="color"] {
+  flex: 0 0 2em;
+  width: 2em;
+}
+.qxf-corrections .wheel-slots :is(.wheel-head > span, .wheel-real, .swatches) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 850px), (pointer: coarse), (any-pointer: coarse) {
+  .qxf-corrections .invert-row > button,
+  .qxf-corrections .wheel-editor :is(button, input[type="color"], select, .wheel-add) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

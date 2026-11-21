@@ -13,7 +13,7 @@ import { say } from "../../../core/lang.js";
 import type { ShowCommandScope } from "./show-command-scope.js";
 
 export function registerFixtureOverrideCommands(common: ShowCommandScope): void {
-  const { reg, venue, idSchema } = common;
+  const { reg, show, venue, idSchema } = common;
   // ---- heads and accent heads (venue/heads.ts): corrected per model, overridden per fixture (venue/overrides.ts)
   const headsScope = z.enum(["model", "fixture"]).default("model").describe("model: every fixture of its manufacturer and model follows; fixture: this one only, over its model's");
   // through the venue's aliases: a merged model's corrections are its target's (T20b)
@@ -56,7 +56,7 @@ export function registerFixtureOverrideCommands(common: ShowCommandScope): void 
     readOnly: true,
     profiles: ["setup"],
     schema: z.object({ correctionTarget: correctionTargetSchema.optional(), fixture: z.string() }),
-    run: ({ fixture, correctionTarget }) => withCorrectionTarget(venue, correctionTarget, [fixture], "heads", true, () => headsOfFixture(fixture).view),
+    run: ({ fixture, correctionTarget }) => withCorrectionTarget(show, correctionTarget, [fixture], "heads", true, () => headsOfFixture(fixture).view),
   });
   reg.register({
     name: "venue.fixture.heads.set",
@@ -69,7 +69,7 @@ export function registerFixtureOverrideCommands(common: ShowCommandScope): void 
     right: "show:write",
     profiles: ["setup"],
     schema: z.object({ correctionTarget: correctionTargetSchema.optional(), fixture: z.string(), scope: headsScope, accent: z.array(z.string()).nullable().optional(), follow: z.boolean().nullable().optional() }),
-    run: ({ fixture, scope, accent, follow, correctionTarget }) => withCorrectionTarget(venue, correctionTarget, [fixture], "heads", false, () => {
+    run: ({ fixture, scope, accent, follow, correctionTarget }) => withCorrectionTarget(show, correctionTarget, [fixture], "heads", false, () => {
       const { r, view } = headsOfFixture(fixture);
       if (accent?.length) {
         const { unknown, partial, every } = accentProblems(r.def, accent);
@@ -109,7 +109,7 @@ export function registerFixtureOverrideCommands(common: ShowCommandScope): void 
     right: "show:write",
     profiles: ["setup"],
     schema: z.object({ correctionTarget: correctionTargetSchema.optional(), fixture: z.string(), scope: headsScope }),
-    run: ({ fixture, scope, correctionTarget }) => withCorrectionTarget(venue, correctionTarget, [fixture], "heads", false, () => {
+    run: ({ fixture, scope, correctionTarget }) => withCorrectionTarget(show, correctionTarget, [fixture], "heads", false, () => {
       headsOfFixture(fixture); // an unknown fixture is an error
       putHeads(fixture, scope, undefined);
       return headsOfFixture(fixture).view;
@@ -215,7 +215,7 @@ export function registerFixtureOverrideCommands(common: ShowCommandScope): void 
     readOnly: true,
     profiles: ["setup"],
     schema: idSchema.extend({ correctionTarget: correctionTargetSchema.optional() }),
-    run: ({ id: fixtureId, correctionTarget }) => withCorrectionTarget(venue, correctionTarget, [fixtureId], "wheel", true, () => {
+    run: ({ id: fixtureId, correctionTarget }) => withCorrectionTarget(show, correctionTarget, [fixtureId], "wheel", true, () => {
       const found = wheelOrNone(fixtureId);
       if (!found) return null;
       const { f, wheel, slots, key } = found;
@@ -243,7 +243,7 @@ export function registerFixtureOverrideCommands(common: ShowCommandScope): void 
     right: "show:write",
     profiles: ["setup"],
     schema: z.object({ correctionTarget: correctionTargetSchema.optional(), id: z.string(), scope: wheelScope, wheel: WheelOverridesSchema }),
-    run: ({ id: fixtureId, scope, wheel: settings, correctionTarget }) => withCorrectionTarget(venue, correctionTarget, [fixtureId], "wheel", false, () => {
+    run: ({ id: fixtureId, scope, wheel: settings, correctionTarget }) => withCorrectionTarget(show, correctionTarget, [fixtureId], "wheel", false, () => {
       const { f, slots } = wheelOfFixture(fixtureId);
       const unknown = Object.keys(settings.slots ?? {}).filter((k) => !slots.some((s) => String(s.min) === k));
       if (unknown.length) throw new Error(say(`case inconnue sur cette roue : ${unknown.join(", ")} (une case se nomme par la première valeur de sa plage)`, `no such slot on this wheel: ${unknown.join(", ")} (a slot is named by the first value of its range)`));
@@ -267,7 +267,7 @@ export function registerFixtureOverrideCommands(common: ShowCommandScope): void 
     right: "show:write",
     profiles: ["setup"],
     schema: z.object({ correctionTarget: correctionTargetSchema.optional(), id: z.string(), scope: wheelScope }),
-    run: ({ id: fixtureId, scope, correctionTarget }) => withCorrectionTarget(venue, correctionTarget, [fixtureId], "wheel", false, () => {
+    run: ({ id: fixtureId, scope, correctionTarget }) => withCorrectionTarget(show, correctionTarget, [fixtureId], "wheel", false, () => {
       const { f, key } = wheelOfFixture(fixtureId);
       const set = scope === "fixture" ? f.overrides?.wheel : key ? venue.models.get(key)?.overrides.wheel : undefined;
       if (!set) return { cleared: false };

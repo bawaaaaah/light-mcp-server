@@ -9,7 +9,7 @@ import { ChannelFaderSchema, checkRawSteps, LookSchema } from "../show/model.js"
 import type { ShowRuntime } from "../show/runtime.js";
 import { AliasSchema } from "../venue/aliases.js";
 import { ModelOverridesSchema } from "../venue/overrides.js";
-import { CanvasSchema, PatchedFixtureSchema } from "../venue/venue.js";
+import { CanvasSchema, PatchedFixtureSchema, type Venue } from "../venue/venue.js";
 import type { DefinitionShow } from "./library-edit-migration.js";
 
 const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
@@ -37,13 +37,18 @@ function checkLiveMatches(collection: string, disk: unknown, live: unknown): voi
   ));
 }
 
-export function checkMigrationVenue(runtime: ShowRuntime): void {
-  const venue = runtime.venue;
+/** Corrections depend on the saved fixture, its alias and its model’s overrides. */
+export function checkFixtureCollections(venue: Venue): void {
   const root = venue.store.root;
   checkLiveMatches("fixtures", inventory(root, "fixtures", PatchedFixtureSchema), venue.fixtures.list().sort(byId));
   checkLiveMatches("aliases", inventory(root, "aliases", AliasSchema), venue.aliases.list().sort(byId));
   checkLiveMatches("models", inventory(root, "models", ModelOverridesSchema), venue.models.list().sort(byId));
-  checkLiveMatches("canvases", inventory(root, "canvases", CanvasSchema), venue.canvases.list().sort(byId));
+}
+
+export function checkMigrationVenue(runtime: ShowRuntime): void {
+  const { venue } = runtime;
+  checkFixtureCollections(venue);
+  checkLiveMatches("canvases", inventory(venue.store.root, "canvases", CanvasSchema), venue.canvases.list().sort(byId));
 }
 
 export function readMigrationShow(root: string, show: { id: string; name: string }, live?: ShowRuntime): DefinitionShow {

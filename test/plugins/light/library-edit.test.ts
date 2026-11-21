@@ -15,6 +15,9 @@ import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
 import { modelKey } from "../../../src/plugins/light/venue/overrides.js";
 import type { FixtureCarried } from "../../../src/plugins/light/venue/mode-change.js";
 import type { QxfDraft } from "../../../src/plugins/light/venue/qxf-edit.js";
+import { publishTrackSwitches } from "../../../src/plugins/light/commands/tracks-publication.js";
+import { prepareMigrationJournal, recoverDefinitionMigrationOnStartup } from "../../../src/plugins/light/data/definition-migration-journal.js";
+import { writeWhole } from "../../../src/plugins/light/venue/library.js";
 import type { DefinitionCorrectionTargets, GuardedCorrectionResult } from "../../../src/plugins/light/commands/definition-corrections.js";
 import type { QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands.js";
 
@@ -406,6 +409,135 @@ describe("private definition editor commands", () => {
     writeFileSync(path.join(own, created.file), Buffer.concat([rgb, Buffer.from("\n")]));
     expect((await failure(run("venue.tracks.clear", { fixture: "a", correctionTarget: third }))).detail).to.deep.equal({ staleCorrection: true });
     expect((await failure(targets())).detail).to.deep.equal({ stale: true });
+  });
+
+  async function pairedTracks() {
+    const source = imported(rgb);
+    const definition = privateFile((await save(source, await open(source))).id);
+    const { version } = await open(definition);
+    for (const [id, address] of [["a", 1], ["b", 11]] as const) {
+      plugin.venue.fixtures.put({ id, name: id, manufacturer: "Test", model: "Par RGB", mode: "3 Channel", universe: 1, address });
+    }
+    const targets = () => run<DefinitionCorrectionTargets>("library.edit.fixtures", { source: definition, version });
+    const select = async () => {
+      const selection = { fixture: "a", version: (await targets()).version };
+      const { settingsVersion } = await run<GuardedCorrectionResult<unknown>>("venue.tracks.get", { fixture: "a", correctionTarget: selection });
+      return { ...selection, settingsVersion };
+    };
+    return { select, targets, dir: path.join(plugin.venue.store.root, "fixtures") };
+  }
+
+  it("refuses a guarded write on stale fixture, alias, model or show files before touching the venue", async () => {
+    const { select, targets, dir } = await pairedTracks();
+    const selection = await select();
+    const venueRoot = plugin.venue.store.root;
+    const manifest = path.join(plugin.runtime.store.root, "show.json");
+    const fixtureFile = path.join(dir, "a.json");
+    const changes: [string, object][] = [
+      [fixtureFile, { ...plugin.venue.fixtures.get("a"), address: 99 }],
+      [path.join(venueRoot, "aliases", "old.json"), { id: "old", from: { manufacturer: "Test", model: "Old" }, to: { manufacturer: "Test", model: "Par RGB" }, modes: {} }],
+      [path.join(venueRoot, "models", "test_parrgb.json"), { id: "test_parrgb", manufacturer: "Test", model: "Par RGB", overrides: { tracks: { fade: ["Red"] } } }],
+      [manifest, { venue: "other" }],
+    ];
+    for (const [file, value] of changes) {
+      const original = existsSync(file) ? readFileSync(file) : undefined;
+      mkdirSync(path.dirname(file), { recursive: true });
+      const bytes = Buffer.from(JSON.stringify(value));
+      writeFileSync(file, bytes);
+      try {
+        expect((await failure(run("venue.tracks.put", { fixtures: ["a"], enabled: true, correctionTarget: selection }))).detail).to.include({ staleCorrection: true });
+        expect((await failure(targets())).detail).to.include({ staleCorrection: true });
+        expect(readFileSync(file)).to.deep.equal(bytes);
+        expect(plugin.venue.fixtures.get("a")).to.include({ address: 1 });
+        expect(plugin.venue.fixtures.get("a")?.overrides).to.equal(undefined);
+      } finally {
+        if (original) writeFileSync(file, original);
+        else rmSync(file);
+      }
+    }
+    await run("venue.tracks.put", { fixtures: ["a"], enabled: true, correctionTarget: selection });
+  });
+
+  it("protects each sibling’s fade list and restricts a guarded group to distinct fixtures of the selected model", async () => {
+    const { select } = await pairedTracks();
+    const correctionTarget = await select();
+    await run("venue.tracks.put", { fixtures: ["b"], fade: ["Green"] });
+    for (const args of [{ fixtures: ["a", "b"], fade: ["Red"] }, { fixtures: ["a", "b"], scope: "model", fade: ["Red"] }, { fixtures: ["a", "a"], enabled: true }]) {
+      expect((await failure(run("venue.tracks.put", { ...args, correctionTarget }))).code).to.equal("invalid");
+    }
+    await run("venue.tracks.put", { fixtures: ["a", "b"], enabled: true, correctionTarget });
+    expect(plugin.venue.fixtures.get("b")?.overrides?.tracks).to.deep.equal({ fade: ["Green"], enabled: true });
+  });
+
+  it("keeps two model scopes distinct when a legacy patch name resolves the same definition file", async () => {
+    const bytes = readFixture("latin1-eclat.qxf");
+    const definition = privateFile((await save(imported(bytes), await open(imported(bytes)))).id);
+    const { draft, version } = await open(definition);
+    const broken = (name: string) => Buffer.from(name, "latin1").toString("utf8");
+    for (const [id, manufacturer, model, address] of [["proper", draft.manufacturer, draft.model, 1], ["legacy", broken(draft.manufacturer), broken(draft.model), 11]] as const) {
+      plugin.venue.fixtures.put({ id, name: id, manufacturer, model, mode: draft.modes[0]!.name, universe: 1, address });
+    }
+    const targets = await run<DefinitionCorrectionTargets>("library.edit.fixtures", { source: definition, version });
+    expect(targets.fixtures.map(f => f.id)).to.deep.equal(["legacy", "proper"]);
+    const selection = { fixture: "proper", version: targets.version };
+    const { settingsVersion, value } = await run<GuardedCorrectionResult<{ model: { ids: string[] } }>>("venue.tracks.get", { fixture: "proper", correctionTarget: selection });
+    expect(value.model.ids).to.deep.equal(["proper"]);
+    const error = await failure(run("venue.tracks.put", { fixtures: ["proper", "legacy"], enabled: true, correctionTarget: { ...selection, settingsVersion } }));
+    expect(error.code).to.equal("invalid");
+    expect(plugin.venue.fixtures.get("legacy")?.overrides).to.equal(undefined);
+  });
+
+  it("rolls back the second switch write without adopting, notifying or adding history, then retries the command", async () => {
+    const { select, dir } = await pairedTracks();
+    const { venue } = plugin;
+    const ids = ["a", "b"];
+    const paths = ids.map(id => path.join(dir, id + ".json"));
+    const original = readFileSync(paths[0]!, "utf8").trimEnd().slice(0, -1);
+    writeFileSync(paths[0]!, original + ',"hardwareId":9007199254740993,"__proto__":{"tag":0},"overrides":{"tracks":{"vendor":1e7}}}');
+    venue.reload();
+    const before = paths.map(file => readFileSync(file));
+    const versions = () => ids.map(id => venue.fixtures.versions(id).length);
+    const history = versions();
+    const selected = await select();
+    const states = () => ids.map(id => venue.fixtures.get(id)?.overrides?.tracks?.enabled === true);
+    const notices: boolean[][] = [];
+    venue.store.onChange(() => notices.push(states()));
+    let writes = 0;
+    expect(() => publishTrackSwitches(root, plugin.runtime, ids.map(id => venue.fixtures.get(id)!), true, (file, bytes, exclusive, verify, mode) => {
+      expect(states()).to.deep.equal([false, false]);
+      if (++writes === 2) throw new Error("second fixture failed");
+      writeWhole(file, bytes, exclusive, verify, mode);
+    })).to.throw("second fixture failed");
+    expect(writes).to.equal(2);
+    expect(paths.map(file => readFileSync(file))).to.deep.equal(before);
+    expect(versions()).to.deep.equal(history);
+    expect(notices).to.be.empty;
+    expect(states()).to.deep.equal([false, false]);
+    expect(existsSync(path.join(root, ".definition-migration.pending.json"))).to.equal(false);
+    await run("venue.tracks.put", { fixtures: ids, enabled: true, correctionTarget: selected });
+    expect(notices).to.deep.equal([[true, true]]);
+    expect(versions()).to.deep.equal(history.map(n => n + 1));
+    await run("venue.tracks.put", { fixtures: ids, enabled: false, correctionTarget: await select() });
+    expect(notices).to.deep.equal([[true, true], [false, false]]);
+    const persisted = readFileSync(paths[0]!, "utf8");
+    expect(persisted).to.include("9007199254740993").and.to.include("1e7").and.to.include('"__proto__"');
+    expect(JSON.parse(persisted)).to.have.nested.property("overrides.tracks").that.deep.equals({ vendor: 1e7 });
+  });
+
+  it("recovers a fixture-only journal at startup and refuses other collections, venues or an unmarked journal", async () => {
+    const { dir } = await pairedTracks();
+    const files = ["a", "b"].map(id => {
+      const before = readFileSync(path.join(dir, id + ".json"));
+      return { file: "venues/default/fixtures/" + id + ".json", before, after: Buffer.concat([before, Buffer.from("\n")]) };
+    });
+    expect(() => prepareMigrationJournal(root, files)).to.throw("member set");
+    for (const file of ["shows/default/faders/b.json", "venues/second/fixtures/b.json", "venues/default/canvases/b.json", "venues/default/fixture-definitions/b.qxf"]) {
+      expect(() => prepareMigrationJournal(root, [files[0]!, { ...files[1]!, file }], "fixture-tracks")).to.throw("member set");
+    }
+    prepareMigrationJournal(root, files, "fixture-tracks");
+    writeFileSync(path.join(root, files[0]!.file), files[0]!.after);
+    recoverDefinitionMigrationOnStartup(root);
+    expect(files.map(({ file }) => readFileSync(path.join(root, file)))).to.deep.equal(files.map(f => f.before));
   });
 
   it("copies a shared definition under a free model, refuses in-place writes and detects replaced source bytes", async () => {

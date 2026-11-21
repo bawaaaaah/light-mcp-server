@@ -216,7 +216,7 @@ export class LightPlugin implements McpPlugin {
       dataRoot, place: () => ({ venue: this.config.venue, show: this.config.show }), sharedWith: otherShowsSharing, proposals: showApi,
     });
     registerTargetCommands(this.commands, this.runtime);
-    registerTracksCommands(this.commands, this.runtime);
+    registerTracksCommands(this.commands, this.runtime, dataRoot);
 
     // MIDI: the show's mappings, the hub, the midi.* commands
     this.midi = new MidiWiring({ commands: this.commands, engine: this.engine, router: this.router, runtime: this.runtime, show: this.show, mapper: this.mapper, tempo: this.tempo, loopDelay: this.loopDelay, config: config.section("midi"), ...(opts.midiNative === null ? { midiNative: null } : {}), publish, state: () => this.state() });

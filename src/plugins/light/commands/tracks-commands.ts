@@ -4,8 +4,9 @@
  * `tracks` part of the overrides, venue/overrides.ts); it applies only where the fixture enables its tracks.
  */
 import { z } from "zod";
+import { publishTrackSwitches } from "./tracks-publication.js";
 import { correctionTargetSchema, withCorrectionTarget } from "./definition-corrections.js";
-import type { CommandRegistry } from "./registry.js";
+import { CommandError, type CommandRegistry } from "./registry.js";
 import type { ShowRuntime } from "../show/runtime.js";
 import type { ResolvedFixture } from "../venue/venue.js";
 import type { TrackOverrides } from "../venue/overrides.js";
@@ -14,7 +15,7 @@ import { say } from "../../../core/lang.js";
 
 const Scope = z.enum(["model", "fixture"]).describe("model: every fixture of its manufacturer and model follows the list; fixture: this one only, over its model's");
 
-export function registerTracksCommands(reg: CommandRegistry, show: ShowRuntime): void {
+export function registerTracksCommands(reg: CommandRegistry, show: ShowRuntime, dataRoot: string): void {
   const venue = show.venue;
   // through the venue's aliases: a merged model's corrections are its target's (T20b)
   const keyOf = (f: { manufacturer: string; model: string }) => venue.modelKeyOf(f);
@@ -71,7 +72,7 @@ export function registerTracksCommands(reg: CommandRegistry, show: ShowRuntime):
     readOnly: true,
     profiles: ["setup"],
     schema: z.object({ correctionTarget: correctionTargetSchema.optional(), fixture: z.string() }),
-    run: ({ fixture, correctionTarget }) => withCorrectionTarget(venue, correctionTarget, [fixture], "tracks", true, () => view(fixture)),
+    run: ({ fixture, correctionTarget }) => withCorrectionTarget(show, correctionTarget, [fixture], "tracks", true, () => view(fixture)),
   });
   reg.register({
     name: "venue.tracks.put",
@@ -84,8 +85,18 @@ export function registerTracksCommands(reg: CommandRegistry, show: ShowRuntime):
     right: "show:write",
     profiles: ["setup"],
     schema: z.object({ correctionTarget: correctionTargetSchema.optional(), fixtures: z.array(z.string()).min(1), scope: Scope.default("fixture"), enabled: z.boolean().optional(), fade: z.array(z.string().min(1)).max(128).nullable().optional() }),
-    run: ({ fixtures, scope, enabled, fade, correctionTarget }) => withCorrectionTarget(venue, correctionTarget, fixtures, "tracks", false, () => {
+    run: ({ fixtures, scope, enabled, fade, correctionTarget }) => withCorrectionTarget(show, correctionTarget, fixtures, "tracks", false, () => {
       const all = fixtures.map(resolved);
+      if (correctionTarget && fixtures.length > 1) {
+        const key = keyOf(all[0]!.patch);
+        if (scope !== "fixture" || enabled === undefined || fade !== undefined || !key ||
+            new Set(fixtures).size !== fixtures.length || all.some(({ patch }) => keyOf(patch) !== key)) {
+          throw new CommandError("invalid", say("En groupe, seule l’activation des pistes d’appareils du même modèle peut être modifiée.",
+            "Only the track enable switches of fixtures of the same model can be changed together."));
+        }
+        publishTrackSwitches(dataRoot, show, all.map(({ patch }) => patch), enabled);
+        return { updated: fixtures, ...view(fixtures[0]!) };
+      }
       if (fade) for (const r of all) checkNames(r, fade);
       if (scope === "model") {
         if (enabled !== undefined) throw new Error(say("les pistes s'activent sur l'appareil, pas sur le modèle (portée fixture)", "tracks are enabled on a fixture, not on its model (scope fixture)"));
@@ -121,7 +132,7 @@ export function registerTracksCommands(reg: CommandRegistry, show: ShowRuntime):
     right: "show:write",
     profiles: ["setup"],
     schema: z.object({ correctionTarget: correctionTargetSchema.optional(), fixture: z.string(), scope: Scope.default("fixture") }),
-    run: ({ fixture, scope, correctionTarget }) => withCorrectionTarget(venue, correctionTarget, [fixture], "tracks", false, () => {
+    run: ({ fixture, scope, correctionTarget }) => withCorrectionTarget(show, correctionTarget, [fixture], "tracks", false, () => {
       const r = resolved(fixture);
       if (scope === "model") venue.putOverridePart(fixture, "model", "tracks", undefined);
       else venue.putOverridePart(fixture, "fixture", "tracks", r.patch.overrides?.tracks?.enabled ? { enabled: true } : undefined);

@@ -14,7 +14,8 @@ export const MAX_MIGRATION_BYTES = 64 * 1024 * 1024;
 export const MAX_MIGRATION_MEMBERS = 8192;
 const hash = (data: Buffer) => createHash("sha256").update(data).digest("hex");
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
-const journalSchema = z.object({ version: z.literal(1), members: z.array(z.object({
+type JournalKind = "definition" | "fixture-tracks";
+const journalSchema = z.object({ version: z.literal(1), kind: z.literal("fixture-tracks").optional(), members: z.array(z.object({
   file: z.string(), before: z.base64(), beforeHash: sha256, afterHash: sha256,
 }).strict()).min(1).max(MAX_MIGRATION_MEMBERS) }).strict();
 
@@ -44,25 +45,32 @@ export function readMigrationFile(root: string, file: string): Buffer {
   return readFileSync(full);
 }
 
-function checkMemberSet(members: readonly { file: string }[]): void {
+function checkMemberSet(members: readonly { file: string }[], kind: JournalKind): void {
   const names = members.map(member => member.file);
+  const invalid = () => new Error("Invalid definition migration member set");
+  if (!names.length || names.length > MAX_MIGRATION_MEMBERS || new Set(names).size !== names.length) throw invalid();
+  if (kind === "fixture-tracks") {
+    const trackVenue = names[0]!.split("/")[1];
+    if (names.some(name => {
+      const [scope, id, collection] = name.split("/");
+      return scope !== "venues" || id !== trackVenue || collection !== "fixtures";
+    })) throw invalid();
+    return;
+  }
   const definitions = names.filter(file => file.split("/")[2] === "fixture-definitions");
   const venue = definitions[0]?.split("/")[1];
-  if (!names.length || names.length > MAX_MIGRATION_MEMBERS || new Set(names).size !== names.length || definitions.length !== 1 ||
-      names.some(file => file.startsWith("venues/") && file.split("/")[1] !== venue)) {
-    throw new Error("Invalid definition migration member set");
-  }
+  if (definitions.length !== 1 || names.some(file => file.startsWith("venues/") && file.split("/")[1] !== venue)) throw invalid();
 }
 
 /** Check every precondition first, including duplicate paths and the total recovery size. */
-export function prepareMigrationJournal(root: string, files: readonly MigrationFile[]): () => void {
-  checkMemberSet(files);
+export function prepareMigrationJournal(root: string, files: readonly MigrationFile[], kind: JournalKind = "definition"): () => void {
+  checkMemberSet(files, kind);
   if (files.reduce((size, f) => size + f.before.length + f.after.length, 0) > MAX_MIGRATION_BYTES) throw new Error("Definition migration exceeds recovery limit");
   const members = files.map(({ file, before, after }) => {
     if (!readMigrationFile(root, file).equals(before)) throw new Error("Definition migration member changed: " + file);
     return { file, before: before.toString("base64"), beforeHash: hash(before), afterHash: hash(after) };
   });
-  const bytes = Buffer.from(JSON.stringify({ version: 1, members }));
+  const bytes = Buffer.from(JSON.stringify({ version: 1, ...(kind === "definition" ? {} : { kind }), members }));
   if (bytes.length > MAX_MIGRATION_BYTES) throw new Error("Definition migration journal exceeds recovery limit");
   const pending = path.join(root, journalName);
   const temporary = pending + "." + randomUUID();
@@ -71,6 +79,35 @@ export function prepareMigrationJournal(root: string, files: readonly MigrationF
     linkSync(temporary, pending); // never replace an unresolved earlier migration
   } finally { rmSync(temporary, { force: true }); }
   return () => rmSync(pending);
+}
+
+/** Publish all prepared files under the caller’s writer lock, or roll them back before returning. */
+export function publishMigrationFiles(root: string, files: readonly MigrationFile[], kind: JournalKind, options: {
+  write?: typeof writeWhole; checkPublished?: () => void; requireRecovery: () => void;
+}): void {
+  const write = options.write ?? writeWhole;
+  const commit = prepareMigrationJournal(root, files, kind);
+  try {
+    for (const member of files) {
+      const target = path.join(root, member.file);
+      write(target, member.after, false, () => {
+        if (!readMigrationFile(root, member.file).equals(member.before)) throw new Error("Definition migration member changed: " + member.file);
+      }, lstatSync(target).mode & 0o777);
+    }
+    options.checkPublished?.();
+    for (const member of files) {
+      if (!readMigrationFile(root, member.file).equals(member.after)) throw new Error("Definition migration publication changed: " + member.file);
+    }
+    commit();
+  } catch (error) {
+    try {
+      recoverDefinitionMigration(root);
+    } catch (recoveryError) {
+      options.requireRecovery();
+      throw new AggregateError([error, recoveryError], "Definition migration needs recovery", { cause: recoveryError });
+    }
+    throw error;
+  }
 }
 
 /** An embedded runtime has no ownership of the data root and cannot recover it itself. */
@@ -93,8 +130,8 @@ export function recoverDefinitionMigration(root: string): void {
   const stat = lstatSync(pending, { throwIfNoEntry: false });
   if (!stat) return;
   if (!stat.isFile() || stat.size > MAX_MIGRATION_BYTES) throw new Error("Invalid definition migration recovery journal");
-  const { members } = journalSchema.parse(JSON.parse(readFileSync(pending, "utf8")));
-  checkMemberSet(members);
+  const { members, kind } = journalSchema.parse(JSON.parse(readFileSync(pending, "utf8")));
+  checkMemberSet(members, kind ?? "definition");
   const restore = members.flatMap(({ file, before, beforeHash, afterHash }) => {
     const original = Buffer.from(before, "base64");
     if (hash(original) !== beforeHash) throw new Error("Damaged definition migration journal: " + file);

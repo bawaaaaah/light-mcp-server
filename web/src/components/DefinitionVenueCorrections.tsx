@@ -108,7 +108,7 @@ export function DefinitionVenueCorrections({ source, version, dirty, onStaleSour
           <select ref={chooser} value={selected?.fixture ?? ""} onChange={(event) => select(event.target.value)}>
             <option value="">{t.correctionChoose}</option>
             {targets.fixtures.map((fixture) => <option key={fixture.id} value={fixture.id}>
-              {fixture.name} · {fixture.mode} · U{fixture.universe}/{fixture.address}
+              {fixture.name} · {fixture.mode} · U{fixture.universe}/{fixture.address}{fixture.absent && ` · ${t.correctionAbsent}`}
             </option>)}
           </select>
         </label>

@@ -1,8 +1,8 @@
 /** Publish one already-confirmed, lossless definition remap under the library's writer lock. */
-import { lstatSync } from "node:fs";
 import path from "node:path";
 import type { ZodType } from "zod";
-import { MAX_MIGRATION_BYTES, MAX_MIGRATION_MEMBERS, prepareMigrationJournal, readMigrationFile, recoverDefinitionMigration, type MigrationFile } from "../data/definition-migration-journal.js";
+import { MAX_MIGRATION_BYTES, MAX_MIGRATION_MEMBERS, publishMigrationFiles, readMigrationFile, type MigrationFile } from "../data/definition-migration-journal.js";
+import { readExactJson, isRawJson } from "../data/exact-json.js";
 import { ID_RE, stableStringify, type Collection } from "../data/store.js";
 import { ChannelFaderSchema, LookSchema } from "../show/model.js";
 import type { ShowRuntime } from "../show/runtime.js";
@@ -21,18 +21,6 @@ interface Publication {
   inverse: ReadonlyMap<string, Remap>;
   qxf: { target: string; before: Buffer; after: Buffer };
   assertSource(): void;
-}
-
-// Node 22 exposes primitive source text to JSON.parse and can serialize a validated raw token.
-// The project's ES2023 TypeScript library predates these methods.
-const nativeJson = JSON as JSON & { rawJSON(source: string): object; isRawJSON(value: unknown): boolean };
-
-function readExactJson(text: string): unknown {
-  return JSON.parse(text, (_key: string, value: unknown, context?: { source?: string }) => {
-    if (typeof value !== "number") return value;
-    if (context?.source === undefined) throw new Error("Cannot preserve JSON number precision with this runtime");
-    return context.source === JSON.stringify(value) ? value : nativeJson.rawJSON(context.source);
-  });
 }
 
 /** Change only the known fields that moved. Schema defaults and unrecognised legacy metadata
@@ -57,7 +45,7 @@ function patchPersisted(raw: unknown, before: unknown, after: unknown): unknown 
     }
     return Object.fromEntries(fields);
   }
-  if (raw !== null && typeof raw === "object" && !nativeJson.isRawJSON(raw)) throw new Error("Cannot replace a legacy structure");
+  if (raw !== null && typeof raw === "object" && !isRawJson(raw)) throw new Error("Cannot replace a legacy structure");
   return after;
 }
 
@@ -133,29 +121,11 @@ export function publishDefinitionMigration(input: Publication, write = writeWhol
 
   const adoptPlayback = runtime.prepareDefinitionPlayback(remaps, input.inverse);
   input.assertSource();
-  const commit = prepareMigrationJournal(dataRoot, files);
   let adoptDefinitions: (() => void) | undefined;
-  try {
-    for (const member of files) {
-      const target = path.join(dataRoot, member.file);
-      write(target, member.after, false, () => {
-        if (!readMigrationFile(dataRoot, member.file).equals(member.before)) throw new Error("Definition migration member changed: " + member.file);
-      }, lstatSync(target).mode & 0o777);
-    }
-    adoptDefinitions = venue.prepareDefinitionRefresh(true, qxf.target);
-    for (const member of files) {
-      if (!readMigrationFile(dataRoot, member.file).equals(member.after)) throw new Error("Definition migration publication changed: " + member.file);
-    }
-    commit();
-  } catch (error) {
-    try {
-      recoverDefinitionMigration(dataRoot);
-    } catch (recoveryError) {
-      runtime.requireDefinitionRecovery();
-      throw new AggregateError([error, recoveryError], "Definition migration needs recovery", { cause: recoveryError });
-    }
-    throw error;
-  }
+  publishMigrationFiles(dataRoot, files, "definition", {
+    write, checkPublished: () => { adoptDefinitions = venue.prepareDefinitionRefresh(true, qxf.target); },
+    requireRecovery: () => runtime.requireDefinitionRecovery(),
+  });
   // No I/O, commands, rule evaluation or user callbacks between the disk commit and these
   // in-memory assignments. A failed file operation never touches a live timer, player or hold.
   adoptDefinitions?.();

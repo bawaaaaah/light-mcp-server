@@ -27,7 +27,7 @@ import { withDefinitionLocks } from "../venue/definition-lock.js";
 import { checkMigrationVenue, readMigrationShow } from "./library-edit-inventory.js";
 import { definitionReferenceChanges, type DefinitionReferenceChanges, type DefinitionShow } from "./library-edit-migration.js";
 import { publishDefinitionMigration } from "./library-edit-publication.js";
-import { definitionCorrectionTargets } from "./definition-corrections.js";
+import { checkCorrectionVenue, definitionCorrectionTargets } from "./definition-corrections.js";
 import { fixtureEditImpact, type FixtureEditImpact } from "./library-edit-impact.js";
 import { ANSWERING_ORIGINS, CommandError, type CommandContext, type CommandRegistry } from "./registry.js";
 
@@ -323,6 +323,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     run: ({ source, version }) => {
       const opened = open(source);
       if (!opened.sourceFile || !opened.read || opened.version !== version) throw stale();
+      checkCorrectionVenue(s.runtime);
       return { file: opened.sourceFile.file, ...definitionCorrectionTargets(venue, opened.sourceFile, opened.read.bytes) };
     },
   });
