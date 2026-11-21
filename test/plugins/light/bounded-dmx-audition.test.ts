@@ -51,9 +51,9 @@ describe("single-slot DMX audition (in-memory sink)", () => {
     const send = (buffers: readonly Uint8Array[]) => { sent.push(Array.from(buffers[0]!.slice(0, 2))); };
     engine.setOutputSink({
       send,
-      sendGuarded(buffers, _now, delivery) {
+      sendGuarded(bytes, _now, delivery) {
         const receipt = accept(delivery);
-        if (receipt === delivery) send(buffers);
+        if (receipt === delivery) send([bytes]);
         return receipt;
       },
     }, () => beforeSend?.());

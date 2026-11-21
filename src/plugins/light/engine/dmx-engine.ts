@@ -9,16 +9,23 @@ import { UniverseStore } from "../output/universes.js";
 
 export interface GuardedDelivery extends Pick<AuditionPlan, "universe" | "route"> {
   phase: "audition" | "restore";
+  /** A sink delaying submission must check this immediately before writing and drop stale work. */
+  current(): boolean;
 }
+
+type Receipt = Readonly<GuardedDelivery> | undefined;
 
 interface OutputSink {
   send(buffers: readonly Uint8Array[], nowMs: number): void;
-  /** Reject before handing bytes to a different or inactive destination. Return this exact per-frame
-   * object only after all reviewed local outputs accepted this frame. No device acknowledgement is implied. */
-  sendGuarded?(buffers: readonly Uint8Array[], nowMs: number, expected: Readonly<GuardedDelivery>): Readonly<GuardedDelivery> | undefined;
+  /** Ordinary delivery of one other universe while the reviewed universe is waiting for acceptance. */
+  sendUniverse?(universe: number, bytes: Uint8Array, nowMs: number): void;
+  /** Preserve submission order at the reviewed local outputs. Drop an expired queued write before
+   * submission, and return this exact receipt only after all reviewed destinations accepted it locally. */
+  sendGuarded?(bytes: Uint8Array, nowMs: number, expected: Readonly<GuardedDelivery>): Receipt | Promise<Receipt>;
 }
 export type EngineFrameListener = (nowMs: number) => void;
 
+export type RestorationResult = "restored" | "restoration-failed";
 export type EngineStopResult = "stopped" | "restoration-failed";
 const RESTORE_TIMEOUT_MS = 250;
 
@@ -39,7 +46,13 @@ export class DmxEngine {
   private beforeSend?: () => void;
   private stopResult?: Promise<EngineStopResult>;
   private restoreDeadline?: number;
-  private finishStop?: (result: EngineStopResult) => void;
+  private stopping = false;
+  private lifecycleRevision = 0;
+  private restoration?: Promise<RestorationResult>;
+  private finishRestore?: (result: RestorationResult) => void;
+  /** Only the latest submission may commit. A replaced promise's late handlers keep no frame buffers. */
+  private pending?: { expected: Readonly<GuardedDelivery>; contextCurrent: () => boolean; data: Uint8Array; matchesValue: boolean };
+  private waitingChanges = 0;
   private outputRevision = 0;
   private rendering = false;
   private readonly clock: TickerClock;
@@ -54,37 +67,70 @@ export class DmxEngine {
   }
 
   start(): void {
-    if (this.finishStop) return;
-    if (this.stopResult) this.audition?.cancel();
+    if (this.finishRestore) return;
+    this.stopping = false;
     this.stopResult = undefined;
+    this.resumeAdmission();
     this.ticker.start();
   }
 
-  /** Keep the sink and frame loop alive for a bounded guarded return. Reentrant stops share the outcome. */
-  stop(): Promise<EngineStopResult> {
-    if (this.stopResult) return this.stopResult;
+  /** Cancel the review/session and wait for an ordinary guarded return while the ticker keeps running. */
+  cancelAndRestore(change?: () => undefined): Promise<RestorationResult> {
+    // The caller revalidates the proposed change and applies it synchronously while admission is
+    // held. Multiple waiting changes run in registration order, with a chance to revalidate each.
+    if (change) {
+      const lifecycle = this.lifecycleRevision;
+      this.waitingChanges++;
+      return this.cancelAndRestore().then(result => {
+        if (this.stopping || lifecycle !== this.lifecycleRevision) throw new Error("DMX output lifecycle changed");
+        if (result === "restored") change();
+        return result;
+      }).finally(() => {
+        this.waitingChanges--;
+        this.resumeAdmission();
+      });
+    }
+    if (this.restoration) return this.restoration;
+    if (this.stopResult) return this.stopResult.then(result => result === "stopped" ? "restored" : result);
     let timeout: unknown;
-    this.stopResult = new Promise(resolve => {
-      this.finishStop = result => {
-        this.ticker.stop();
+    const restoration = new Promise<RestorationResult>(resolve => {
+      this.finishRestore = result => {
         if (timeout !== undefined) this.clock.clearTimeout(timeout);
+        if (this.stopping) this.ticker.stop();
+        if (result === "restoration-failed") this.pending = undefined;
         this.restoreDeadline = undefined;
-        this.finishStop = undefined;
+        this.finishRestore = undefined;
+        this.restoration = undefined;
+        this.resumeAdmission();
         resolve(result);
       };
     });
-    this.audition?.cancel();
-    if (!this.outstanding) this.finishStop?.("stopped");
+    this.restoration = restoration;
+    this.audition?.setAdmissionBlocked(true);
+    if (!this.outstanding) this.finishRestore?.("restored");
     else {
       this.restoreDeadline = this.clock.now() + RESTORE_TIMEOUT_MS;
-      timeout = this.clock.setTimeout(() => this.finishStop?.("restoration-failed"), RESTORE_TIMEOUT_MS);
+      timeout = this.clock.setTimeout(() => this.finishRestore?.("restoration-failed"), RESTORE_TIMEOUT_MS);
       if (this.rendering) this.requestFrame();
       else this.frame(this.clock.now());
     }
-    return this.stopResult;
+    return restoration;
   }
 
-  /** One synchronous transfer to the output router. Observers run after this boundary. */
+  private resumeAdmission(): void {
+    if (!this.stopping && !this.waitingChanges && !this.outstanding) this.audition?.setAdmissionBlocked(false);
+  }
+
+  /** Shutdown joins any existing restoration and keeps the sink attached until its bounded outcome. */
+  stop(): Promise<EngineStopResult> {
+    if (this.stopResult) return this.stopResult;
+    this.stopping = true;
+    this.lifecycleRevision++;
+    const restoration = this.cancelAndRestore();
+    return this.stopResult ??= restoration.then(result => result === "restored" ? "stopped" : result);
+  }
+
+  /** A single sink owns each output. A guarded transfer can complete asynchronously. */
   setOutputSink(sink: OutputSink | OutputSink["send"], beforeSend?: () => void): void {
     if (this.sink) throw new Error("DMX output sink is already installed");
     this.sink = typeof sink === "function" ? { send: sink } : sink;
@@ -237,11 +283,11 @@ export class DmxEngine {
     if (this.rendering) return;
     this.rendering = true;
     try {
-      let plan = this.stopResult ? undefined : this.audition?.current();
+      let plan = this.stopping || this.finishRestore ? undefined : this.audition?.current();
       if (plan) {
         const otherTrial = this.outstanding !== undefined && this.outstanding !== plan;
         if (otherTrial || this.blackout || !this.renderer || !this.guard || !this.sink?.sendGuarded
-          || plan.universe > this.output.count || this.programmer.get(plan.universe)?.has(plan.channel)) {
+          || (this.output.count > 1 && !this.sink.sendUniverse) || plan.universe > this.output.count || this.programmer.get(plan.universe)?.has(plan.channel)) {
           this.audition?.cancel();
           plan = undefined;
         } else {
@@ -251,6 +297,7 @@ export class DmxEngine {
       }
       // Public buffers keep the last committed frame throughout trial rendering and pre-send work.
       const owed = this.outstanding;
+      if (owed && !plan) this.audition?.setAdmissionBlocked(true);
       const staged = Boolean(owed);
       const safety = this.audition?.safetyRevision;
       const revision = this.outputRevision;
@@ -259,39 +306,115 @@ export class DmxEngine {
       // Renderer, guard and even the sink may retain their own buffers. Only this snapshot
       // describes the approved frame across pre-send work, delivery and observers.
       const approved = staged ? buffers.map(buf => buf.slice()) : buffers;
-      const transfer = staged ? approved.map(buf => buf.slice()) : approved;
       this.beforeSend?.();
       if (this.restoreDeadline !== undefined && this.clock.now() >= this.restoreDeadline) {
-        this.finishStop?.("restoration-failed");
+        this.finishRestore?.("restoration-failed");
         return;
       }
       if (plan && this.audition?.current() !== plan) return;
       if (owed) {
-        // Safety changes still invalidate the guarded return after the trial session is gone.
-        if (this.outputRevision !== revision || this.audition?.safetyRevision !== safety) return;
-        const expected: Readonly<GuardedDelivery> = Object.freeze({ universe: owed.universe, route: owed.route, phase: plan ? "audition" : "restore" });
-        if (this.sink?.sendGuarded?.(transfer, now, expected) !== expected) {
-          if (plan) this.audition?.cancel();
-          return;
+        const currentRevision = () => this.outputRevision === revision && this.audition?.safetyRevision === safety;
+        if (!currentRevision()) return;
+        let siblingAccepted = false;
+        for (let i = 0; i < approved.length; i++) {
+          if (i + 1 === owed.universe) continue;
+          if (!currentRevision() || !this.sink?.sendUniverse) return;
+          const bytes = approved[i]!;
+          try {
+            this.sink.sendUniverse(i + 1, bytes.slice(), now);
+            this.output.buffers[i]!.set(bytes);
+            siblingAccepted = true;
+          } catch (error) {
+            // A sibling transport failure must not prevent the reviewed route's guarded return.
+            console.warn("DMX universe output:", error);
+          }
         }
-        approved.forEach((buf, i) => this.output.buffers[i]!.set(buf));
-        // A synchronous acceptance can itself trigger a safety transition. The new guarded return is still due.
-        if (!plan && this.outputRevision === revision && this.audition?.safetyRevision === safety) this.outstanding = undefined;
+        if (!currentRevision() || (plan && this.audition?.current() !== plan)) return;
+        const accepted = this.submit(owed, plan, approved[owed.universe - 1]!, now, currentRevision, siblingAccepted);
+        if (!accepted && !siblingAccepted) return;
       } else {
-        this.sink?.send(transfer, now);
+        this.sink?.send(approved, now);
       }
-      this.frames++;
-      for (const listener of this.listeners) {
-        if (plan && this.audition?.current() !== plan) break;
-        listener(now);
-      }
+      this.notifyFrame(now, plan);
     } catch (err) {
       if (!this.outstanding) throw err;
       this.audition?.cancel();
       console.warn("DMX audition output:", (err as Error).message);
     } finally {
       this.rendering = false;
-      if (!this.outstanding) this.finishStop?.("stopped");
+      if (!this.outstanding) this.finishRestore?.("restored");
     }
   }
+
+  private submit(owed: Readonly<AuditionPlan>, plan: Readonly<AuditionPlan> | undefined, data: Uint8Array, now: number, currentRevision: () => boolean, siblingAccepted: boolean): boolean {
+    const phase = plan ? "audition" : "restore";
+    const value = data[owed.channel - 1]!;
+    const pending = this.pending;
+    if (pending?.expected.phase === phase && pending.contextCurrent()) {
+      // A moving show is coalesced while its packet is in flight. On receipt, a stale return
+      // needs the latest guarded byte; it must not release the route for reconfiguration.
+      if (pending.data[owed.channel - 1] !== value) pending.matchesValue = false;
+      return false;
+    }
+    // An unanswered return must eventually yield to a fresh guarded attempt, even outside a barrier.
+    const expires = phase === "restore" ? this.clock.now() + RESTORE_TIMEOUT_MS : Infinity;
+    const contextCurrent = (): boolean => this.pending?.expected === expected && (!plan || this.audition?.current() === plan)
+      && this.pending?.expected === expected && this.outstanding === owed && currentRevision()
+      && this.clock.now() < Math.min(expires, this.restoreDeadline ?? Infinity);
+    const expected: Readonly<GuardedDelivery> = Object.freeze({
+      universe: owed.universe, route: owed.route, phase,
+      current: () => contextCurrent() && this.pending?.matchesValue === true,
+    });
+    this.pending = { expected, contextCurrent, data, matchesValue: true };
+    const transfer = data.slice();
+    if (!expected.current()) {
+      if (this.pending?.expected === expected) this.pending = undefined;
+      return false;
+    }
+    let result: Receipt | Promise<Receipt>;
+    try {
+      result = this.sink?.sendGuarded?.(transfer, now, expected);
+    } catch (error) {
+      this.accept(expected, undefined);
+      console.warn("DMX guarded handoff:", error);
+      return false;
+    }
+    if (!result || !("then" in result)) return this.accept(expected, result);
+    // Keeping just the immutable receipt in both handlers makes a late completion inert once
+    // cancellation/expiry has submitted the priority return, including a late rejection.
+    void result.then(receipt => {
+      if (this.accept(expected, receipt) && !siblingAccepted) this.notifyFrame(this.clock.now(), plan);
+    }, () => { this.accept(expected, undefined); }).catch(error => {
+      console.warn("DMX audition receipt:", error);
+    });
+    return false;
+  }
+
+  private accept(expected: Readonly<GuardedDelivery>, receipt: Receipt): boolean {
+    const pending = this.pending;
+    if (pending?.expected !== expected) return false;
+    const current = expected.current();
+    if (this.pending !== pending) return false;
+    this.pending = undefined;
+    if (!current || receipt !== expected) {
+      if (expected.phase === "audition" && this.audition?.current() === this.outstanding) this.audition?.cancel();
+      return false;
+    }
+    this.output.get(expected.universe).set(pending.data);
+    if (expected.phase === "restore") {
+      this.outstanding = undefined;
+      this.finishRestore?.("restored");
+      this.resumeAdmission();
+    }
+    return true;
+  }
+
+  private notifyFrame(now: number, plan?: Readonly<AuditionPlan>): void {
+    this.frames++;
+    for (const listener of this.listeners) {
+      if (plan && this.audition?.current() !== plan) break;
+      listener(now);
+    }
+  }
+
 }

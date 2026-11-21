@@ -50,6 +50,7 @@ function checked(read: () => AuditionPlan | undefined): Readonly<AuditionPlan> {
 
 export class DmxAudition {
   private generation = 0;
+  private admissionBlocked = false;
   private pending?: Review;
   private session?: Session;
 
@@ -58,8 +59,15 @@ export class DmxAudition {
   /** Version of the trusted review and safety state, including invalidations after the session ends. */
   get safetyRevision(): number { return this.generation; }
 
+  /** Keep a new review from racing a guarded return or engine shutdown. */
+  setAdmissionBlocked(blocked: boolean): void {
+    if (blocked === this.admissionBlocked) return;
+    this.admissionBlocked = blocked;
+    if (blocked) this.cancel();
+  }
+
   prepare(actor: string, read: () => AuditionPlan | undefined): { token: string; durationMs: number; validForMs: number } {
-    if (!actor || this.current()) throw refused();
+    if (this.admissionBlocked || !actor || this.current()) throw refused();
     const generation = ++this.generation;
     this.pending = undefined;
     const plan = checked(read);
@@ -72,7 +80,7 @@ export class DmxAudition {
   /** Re-read synchronously before acquiring the slot. Frame eligibility reads in-memory state only. */
   start(actor: string, token: string, confirm: boolean, read: () => AuditionPlan | undefined, eligible: () => boolean): { id: string; durationMs: number } {
     const pending = this.pending;
-    if (this.current() || confirm !== true || !pending || pending.actor !== actor || pending.token !== token) throw stale();
+    if (this.admissionBlocked || this.current() || confirm !== true || !pending || pending.actor !== actor || pending.token !== token) throw stale();
     this.pending = undefined;
     const generation = ++this.generation;
     const plan = checked(read);
