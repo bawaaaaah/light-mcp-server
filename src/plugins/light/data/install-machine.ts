@@ -253,7 +253,9 @@ export class InstallationMachine implements InstallMachine {
       warnings,
       apply: async () => { initialSessions = await this.write(previous, next, changes); },
       rollback: async () => {
-        if (initialSessions) await this.write(next, previous, changes, initialSessions);
+        if (!initialSessions) return;
+        await this.write(next, previous, changes, initialSessions);
+        initialSessions = undefined;
       },
     };
   }
@@ -310,12 +312,9 @@ export class InstallationMachine implements InstallMachine {
       } catch (error) {
         if (lightApplied) {
           const latest = structuredClone(this.services.lightConfig());
-          for (const key of changes.light) {
-            if (isDeepStrictEqual(latest[key], desired.light[key])) {
-              Object.assign(latest, { [key]: expected.light[key] });
-            }
-          }
-          await this.services.applyLightConfig(latest);
+          const owned = changes.light.filter(key => isDeepStrictEqual(latest[key], desired.light[key]));
+          for (const key of owned) Object.assign(latest, { [key]: expected.light[key] });
+          if (owned.length) await this.services.applyLightConfig(latest);
         }
         throw error;
       }

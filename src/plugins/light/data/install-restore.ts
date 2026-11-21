@@ -181,7 +181,7 @@ async function restoreUnderLock(root: string, items: readonly InstallItem[], sna
   const touched = new Set<string>();
   const createdFolders = new Set<string>();
   const moved = new Map<string, string>();
-  let machineStarted = false;
+  let machineApplied = false;
   const ensureParents = (name: string, mode?: number) => {
     const dir = installPath(root, name);
     if (!existsSync(dir)) {
@@ -215,7 +215,10 @@ async function restoreUnderLock(root: string, items: readonly InstallItem[], sna
       rmSync(full);
       touched.add(name);
     }
-    if (changes.machine) { machineStarted = true; await changes.machine.apply(); }
+    if (changes.machine) {
+      await changes.machine.apply();
+      machineApplied = true;
+    }
     await reload();
     return path.relative(root, backup).split(path.sep).join("/");
   } catch (error) {
@@ -234,7 +237,7 @@ async function restoreUnderLock(root: string, items: readonly InstallItem[], sna
       if (existsSync(dest)) throw new Error(say(`Dossier déjà recréé : ${dir}`, `Folder already recreated: ${dir}`));
       cpSync(saved, dest, { recursive: true, force: false, errorOnExist: true, verbatimSymlinks: true, preserveTimestamps: true });
     });
-    try { if (machineStarted) await changes.machine?.rollback(); } catch (child) { failures.push(child); }
+    try { if (machineApplied) await changes.machine?.rollback(); } catch (child) { failures.push(child); }
     try { await reload(); } catch (child) { failures.push(child); }
     if (failures.length) throw new AggregateError([error].concat(failures), say(`Restauration interrompue, copie disponible dans ${backup}`, `Restore interrupted, backup available in ${backup}`));
     throw error;

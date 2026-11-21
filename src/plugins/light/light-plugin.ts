@@ -713,12 +713,7 @@ export class LightPlugin implements McpPlugin {
     const next = LightConfigSchema.parse(config);
     if (next.universes !== this.config.universes) throw new HttpError(409, say("changer le nombre d'univers demande un redémarrage", "changing the number of universes needs a restart"));
     if (next.show !== this.config.show || next.venue !== this.config.venue) this.runtime.onAuditionInvalidated?.();
-    this.enterRequestedStandby(next.output.standby);
-    if (isDeepStrictEqual(this.config.output, next.output)) this.configCell.put(next);
-    else await this.changeOutput(() => {
-      this.applyOutput(next.output);
-      this.configCell.put(next);
-    }, next.output.standby ? undefined : "resume");
+    await this.commitOutputConfig(next.output, () => this.configCell.put(next));
     await this.configCell.save();
   }
 
@@ -738,10 +733,30 @@ export class LightPlugin implements McpPlugin {
     }
   }
 
-  private enterRequestedStandby(standby: boolean): void {
-    if (!standby) return;
-    this.router.setStandby(true);
-    if (!this.config.output.standby) this.configCell.put({ ...this.config, output: { ...this.config.output, standby: true } });
+  private async commitOutputConfig(output: LightConfig["output"], commit: () => void): Promise<void> {
+    const entering = output.standby && !this.config.output.standby;
+    if (output.standby) this.router.setStandby(true);
+    if (entering) this.configCell.put({ ...this.config, output: { ...this.config.output, standby: true } });
+    if (isDeepStrictEqual(this.config.output, output)) {
+      commit();
+      return;
+    }
+    // Standby already released the old destinations. Keep it across restart even if the
+    // requested route can no longer receive a guarded return or this whole-config edit goes stale.
+    const revision = this.configCell.revision;
+    const assertCurrent = (): void => {
+      if (revision !== this.configCell.revision) throw new HttpError(409,
+        say("La configuration a changé pendant la restitution DMX. Relisez les réglages.", "The configuration changed during DMX restoration. Read the settings again."));
+    };
+    if (entering && this.guardedOutput) {
+      await this.configCell.save();
+      assertCurrent();
+    }
+    await this.changeOutput(() => {
+      assertCurrent();
+      this.applyOutput(output);
+      commit();
+    }, output.standby ? undefined : "resume");
   }
 
   private applyOutput(output: LightConfig["output"]): void {
@@ -753,13 +768,7 @@ export class LightPlugin implements McpPlugin {
 
   async applyInstallationConfig(config: LightConfig): Promise<void> {
     this.show.assertAvailable();
-    const output = this.configCell.installationOutput(config);
-    this.enterRequestedStandby(output.standby);
-    if (isDeepStrictEqual(output, this.config.output)) this.configCell.stageInstallation(config);
-    else await this.changeOutput(() => {
-      this.applyOutput(output);
-      this.configCell.stageInstallation(config);
-    }, output.standby ? undefined : "resume");
+    await this.commitOutputConfig(this.configCell.installationOutput(config), () => this.configCell.stageInstallation(config));
   }
 
   registerHttpRoutes(router: Router): void {

@@ -66,6 +66,10 @@ export interface ConfigSection<K extends keyof LightConfig> {
 /** The plugin's config in memory: every change goes through put(), then save() keeps it in the machine config. */
 export class ConfigCell {
   private pending: Partial<LightConfig> = {};
+  private writeRevision = 0;
+
+  /** Includes settings staged for restart even when the live config has the same identity. */
+  get revision(): number { return this.writeRevision; }
 
   /** Config to persist, including install settings that only become active at restart. */
   persisted(): LightConfig {
@@ -87,6 +91,7 @@ export class ConfigCell {
   stageInstallation(config: LightConfig): void {
     const { show: _show, venue: _venue, ...settings } = config;
     this.pending = structuredClone(settings);
+    this.writeRevision++;
     if (config.universes === this.value.universes) {
       const output = this.installationOutput(config);
       this.value = { ...this.value, output };
@@ -105,6 +110,8 @@ export class ConfigCell {
   }
 
   put(next: LightConfig): void {
+    if (isDeepStrictEqual(next, this.value)) return;
+    this.writeRevision++;
     for (const key of Object.keys(this.pending) as (keyof LightConfig)[]) {
       if (isDeepStrictEqual(this.value[key], next[key])) {
         continue;

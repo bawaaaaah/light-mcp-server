@@ -59,6 +59,17 @@ describe("installation machine settings", () => {
     assert.equal(target.config.getServerAuthToken(), target.token);
   });
 
+  it("never rolls back an external edit after a reverted stage is retried and refused", async () => {
+    const { installation, cell } = await machine("target");
+    const plan = installation.prepare(new Map([["settings/discovery.json", Buffer.from("false")]]), []);
+    await plan.apply();
+    await plan.rollback();
+    cell.put({ ...cell.get(), discovery: false });
+    await assert.rejects(plan.apply());
+    await plan.rollback();
+    assert.equal(cell.persisted().discovery, false);
+  });
+
   it("preserves an excluded PIN when removing its user would orphan it", async () => {
     const { installation, auth } = await machine("target");
     await auth.addUser({ id: "operator", name: "Operator", role: "regisseur", pin: "7426" });

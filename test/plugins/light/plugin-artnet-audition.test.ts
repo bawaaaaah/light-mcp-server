@@ -6,6 +6,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setImmediate as settle } from "node:timers/promises";
 import { AuthService } from "../../../src/core/auth.js";
+import { ConfigStore } from "../../../src/core/config-store.js";
+import { PasskeyService } from "../../../src/core/passkeys.js";
+import { InstallationMachine } from "../../../src/plugins/light/data/install-machine.js";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { replayThroughServer } from "../../../src/core/ws-rest.js";
 import { LightConfigSchema, LightPlugin } from "../../../src/plugins/light/light-plugin.js";
@@ -20,6 +23,10 @@ const source = { kind: "library", action: "edit", id: "venue/test.qxf" } as cons
 const sourceBytes = readFileSync(new URL("../../fixtures/par-rgb.qxf", import.meta.url));
 const prefix = "library.edit.audition.";
 const local = { address: "127.0.0.1", netmask: "255.255.255.0" };
+const staleConfig = (p: Promise<unknown>) => p.then(() => expect.fail("expected a stale configuration"), (error: Error) => {
+  expect(error).to.have.property("status", 409);
+  expect(error.message).to.match(/a changé|configuration changed/i);
+});
 const rejected = (p: Promise<unknown>) => p.then(() => expect.fail("expected rejection"), error => expect(error).to.be.instanceOf(Error));
 
 class CountingAuth extends AuthService {
@@ -40,6 +47,8 @@ describe("fixture audition through the installed plugin and memory Art-Net socke
   let selection: PhysicalAuditionSelection;
   let events: string[];
   let linked: boolean;
+  let store: ConfigStore;
+  let lastSave: Promise<void> | undefined;
   const host = "127.0.0.2";
   const nextHost = "127.0.0.3";
   const routes = (target: string) => [{ universe: 1, artnet: { portAddress: 3, send: "nodes" as const, targets: [target] } }];
@@ -66,7 +75,13 @@ describe("fixture audition through the installed plugin and memory Art-Net socke
     const bus = new EventBus();
     events = [];
     bus.subscribe(event => { if (event.type === "command") events.push(JSON.stringify(event)); });
-    plugin = new LightPlugin({ auth, dataRoot: root, eventBus: bus, midiNative: null, serial: null, config: { get: () => cfg, set: async () => {} },
+    store = new ConfigStore({ filePath: path.join(root, "config.json") });
+    await store.load();
+    const scoped = store.scoped("light");
+    await scoped.set(cfg);
+    lastSave = undefined;
+    plugin = new LightPlugin({ auth, dataRoot: root, eventBus: bus, midiNative: null, serial: null,
+      config: { get: () => scoped.get(), set: value => lastSave = scoped.set(value) },
       outputRouter: router, tickerClock: clock, now: () => clock.now() });
     plugin.venue.fixtures.put(fixture);
     plugin.engine.start();
@@ -158,6 +173,79 @@ describe("fixture audition through the installed plugin and memory Art-Net socke
       expect(memory.writes.at(-1)!.host).to.equal(nextHost);
     });
   }
+
+  it("preserves the show opened while a whole-config reroute awaits its return", async () => {
+    await pulse();
+    memory.submitted = undefined;
+    const cfg = plugin.getInstallationConfig();
+    const updating = plugin.setConfig({ ...cfg, output: { ...cfg.output, routes: routes(nextHost) } });
+    const outcome = staleConfig(updating);
+    await plugin.openShow("other");
+    memory.submitted = () => memory.writes.at(-1)!.finish();
+    memory.writes.at(-1)!.finish();
+    clock.advance(50);
+    await settle();
+    await outcome;
+    expect(plugin.getInstallationConfig().show).to.equal("other");
+    expect(plugin.show.root).to.equal(path.join(root, "shows/other"));
+    expect(plugin.router.getConfig().routes).to.deep.equal(routes(host));
+    expect(LightConfigSchema.parse(store.getPluginConfig("light")).show).to.equal("other");
+  });
+
+  it("keeps independent config writes and pending restart settings when an installation route goes stale", async () => {
+    const machine = new InstallationMachine({ config: store, auth, passkeys: new PasskeyService(store, undefined), pluginId: "light",
+      lightConfig: () => plugin.getInstallationConfig(), applyLightConfig: cfg => plugin.applyInstallationConfig(cfg) });
+    for (const change of ["discovery", "universes"] as const) {
+      await pulse();
+      memory.submitted = undefined;
+      const cfg = plugin.getInstallationConfig();
+      const plan = machine.prepare(new Map([["settings/output.json", Buffer.from(JSON.stringify({ ...cfg.output, routes: routes(nextHost) }))]]), []);
+      const apply = staleConfig(plan.apply());
+      if (change === "discovery") await plugin.setConfig({ ...cfg, discovery: false });
+      else await plugin.applyInstallationConfig({ ...cfg, universes: cfg.universes + 1 });
+      memory.writes.at(-1)!.finish();
+      await apply;
+      await plan.rollback();
+      expect(plugin.getInstallationConfig().discovery).to.equal(false);
+      expect(plugin.getInstallationConfig().universes).to.equal(change === "discovery" ? 1 : 2);
+      expect(plugin.router.getConfig().routes).to.deep.equal(routes(host));
+      memory.submitted = () => memory.writes.at(-1)!.finish();
+      clock.advance(50);
+      await settle();
+    }
+  });
+
+  for (const entry of ["plugin", "installation"] as const) {
+    it("boots in standby on the old route after a compound emergency change through " + entry + " times out", async () => {
+      await pulse();
+      const cfg = plugin.getInstallationConfig();
+      const next = { ...cfg, output: { ...cfg.output, standby: true, routes: routes(nextHost) } };
+      const apply = entry === "plugin" ? plugin.setConfig(next) : plugin.applyInstallationConfig(next);
+      const result = apply.then(() => "applied", () => "failed");
+      expect(plugin.router.isStandby()).to.equal(true);
+      expect(values().slice(-3)).to.deep.equal([0, 0, 0]);
+      // The scoped config queues its emergency write before the route barrier.
+      await lastSave;
+      await settle();
+      clock.advance(250);
+      expect(await result).to.equal("failed");
+      const disk = new ConfigStore({ filePath: path.join(root, "config.json") });
+      await disk.load();
+      const rebooted = new LightPlugin({ eventBus: new EventBus(), config: disk.scoped("light"), dataRoot: root, midiNative: null, serial: null });
+      expect(rebooted.router.isStandby()).to.equal(true);
+      expect(rebooted.router.getConfig().routes).to.deep.equal(routes(host));
+    });
+  }
+
+  it("applies a combined standby and route change immediately after the neutral release when no trial needs returning", async () => {
+    const cfg = plugin.getInstallationConfig();
+    const next = { ...cfg, output: { ...cfg.output, standby: true, routes: routes(nextHost) } };
+    await plugin.setConfig(next);
+    expect(plugin.router.isStandby()).to.equal(true);
+    expect(plugin.router.getConfig().routes).to.deep.equal(routes(nextHost));
+    expect(memory.writes.every(w => w.host === host)).to.equal(true);
+    expect(LightConfigSchema.parse(store.getPluginConfig("light")).output).to.deep.equal(next.output);
+  });
 
   it("keeps a fading show in control and restores its current level on blackout or explicit stop", async () => {
     plugin.venue.canvases.put({ id: "lights", name: "Lights", cells: 1, render: [{ from: 0, to: 0, targets: [{ fixture: fixture.id, head: 0 }] }] });
