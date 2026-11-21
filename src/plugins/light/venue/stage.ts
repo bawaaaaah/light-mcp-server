@@ -75,13 +75,27 @@ export type Zone = z.infer<typeof ZoneSchema>;
 
 type Vec = { x: number; y: number; z: number };
 
-/** Where a beam from `o` along `d` meets the floor of the zone under it (the stage floor at first guess), else 2 m out. */
+/** The nearest horizontal floor reached by a descending beam, or a two-metre direction in the air. */
 export function landing(o: Vec, d: Vec, zones: Zone[]): Vec & { floor: boolean } {
   if (d.z < -0.05) {
-    let t = -o.z / d.z;
-    const zone = zones.find((candidate) => pointInPolygon(o.x + t * d.x, o.y + t * d.y, candidate.polygon));
-    if (zone?.floorHeight) t = (zone.floorHeight - o.z) / d.z;
-    if (t > 0 && t < 20) return { x: o.x + t * d.x, y: o.y + t * d.y, z: o.z + t * d.z, floor: true };
+    const reach = 20;
+    let nearest = reach;
+    let height = 0;
+    const ground = -o.z / d.z;
+    if (ground > 0 && ground < reach) {
+      const x = o.x + ground * d.x;
+      const y = o.y + ground * d.y;
+      // A recessed zone opens the implicit room floor. Explicit floors can still cover that opening.
+      if (!zones.some(zone => zone.floorHeight < 0 && pointInPolygon(x, y, zone.polygon))) nearest = ground;
+    }
+    for (const zone of zones) {
+      const distance = (zone.floorHeight - o.z) / d.z;
+      if (distance > 0 && distance < nearest && pointInPolygon(o.x + distance * d.x, o.y + distance * d.y, zone.polygon)) {
+        nearest = distance;
+        height = zone.floorHeight;
+      }
+    }
+    if (nearest < reach) return { x: o.x + nearest * d.x, y: o.y + nearest * d.y, z: height, floor: true };
   }
   return { x: o.x + 2 * d.x, y: o.y + 2 * d.y, z: o.z + 2 * d.z, floor: false };
 }
