@@ -239,10 +239,14 @@ export class DmxEngine {
     try {
       let plan = this.stopResult ? undefined : this.audition?.current();
       if (plan) {
-        this.outstanding ??= plan;
-        if (this.outstanding !== plan || this.blackout || !this.sink?.sendGuarded || !this.guard || plan.universe > this.output.count || this.programmer.get(plan.universe)?.has(plan.channel)) {
+        const otherTrial = this.outstanding !== undefined && this.outstanding !== plan;
+        if (otherTrial || this.blackout || !this.renderer || !this.guard || !this.sink?.sendGuarded
+          || plan.universe > this.output.count || this.programmer.get(plan.universe)?.has(plan.channel)) {
           this.audition?.cancel();
           plan = undefined;
+        } else {
+          // The first admitted render owes a guarded return even if its renderer or guard fails.
+          this.outstanding = plan;
         }
       }
       // Public buffers keep the last committed frame throughout trial rendering and pre-send work.

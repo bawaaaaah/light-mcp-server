@@ -270,23 +270,54 @@ describe("single-slot DMX audition (in-memory sink)", () => {
     expect(engine.output.get(1)[1]).to.equal(130);
   });
 
-  it("never gives trial or restoration bytes to a legacy sink that only implements ordinary send", async () => {
-    await engine.stop();
-    engine = new DmxEngine(1, { clock, rateHz: 20 }, trial);
-    engine.setRenderer((buffers, insert) => { buffers[0]![1] = 12; insert?.(); });
-    engine.setGuard(() => {});
-    const ordinary: number[] = [];
-    engine.setOutputSink(buffers => { ordinary.push(buffers[0]![1]!); });
-    engine.start();
-    clock.advance(0);
-    expect(ordinary).to.deep.equal([12]);
+  for (const reason of ["ordinary sink", "missing guard", "missing renderer", "unavailable universe", "parked slot", "blackout"] as const) {
+    it(`keeps ordinary output and blackout available after refusing a first trial for ${reason}`, async () => {
+      await engine.stop();
+      engine = new DmxEngine(1, { clock, rateHz: 20 }, trial);
+      if (reason !== "missing renderer") engine.setRenderer((buffers, insert) => { buffers[0]![1] = 10; insert?.(); });
+      if (reason !== "missing guard") engine.setGuard(() => {});
+      const ordinary: number[] = [];
+      const send = (buffers: readonly Uint8Array[]) => { ordinary.push(buffers[0]![1]!); };
+      const guarded: string[] = [];
+      engine.setOutputSink(reason === "ordinary sink" ? send : {
+        send, sendGuarded(_buffers, _now, delivery) { guarded.push(delivery.phase); return delivery; },
+      });
+      if (reason === "parked slot") engine.park(1, 2, 10);
+      if (reason === "unavailable universe") current = { ...plan, universe: 2 };
+      if (reason === "blackout") engine.setBlackout(true);
+      engine.start();
+      clock.advance(0);
+      const baseline = reason === "missing renderer" || reason === "blackout" ? 0 : 10;
+      expect(ordinary).to.deep.equal([baseline]);
+      start(prepare().token);
+      clock.advance(4);
+      expect(trial.current()).to.equal(undefined);
+      engine.setBlackout(true);
+      engine.requestFrame();
+      clock.advance(4);
+      expect(ordinary).to.deep.equal([baseline, baseline, 0]);
+      expect(guarded).to.deep.equal([]);
+      expect(await engine.stop()).to.equal("stopped");
+    });
+  }
+
+  it("keeps a previously admitted restoration strict across rejection of a new trial", async () => {
+    const first = start(prepare().token);
+    clock.advance(4);
+    expect(sent.at(-1)).to.deep.equal([77, 130]);
+    trial.stop(first.id);
+    const count = sent.length;
+    const restores: number[] = [];
+    accept = delivery => { if (delivery.phase === "restore") restores.push(delivery.universe); return undefined; };
+    current = { ...plan, universe: 2 };
     start(prepare().token);
     clock.advance(50);
     expect(trial.current()).to.equal(undefined);
+    expect(restores).to.include(1);
+    expect(sent).to.have.length(count);
     const stopped = engine.stop();
     clock.advance(250);
     expect(await stopped).to.equal("restoration-failed");
-    expect(ordinary).to.deep.equal([12]);
   });
 
   it("recovers when the original route explicitly accepts the ordinary frame after a silent interval", async () => {
