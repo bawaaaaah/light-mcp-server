@@ -113,96 +113,173 @@ export interface Carried {
   why?: "absent" | "ambiguous" | "beyond";
 }
 
-export interface ModePlan<L, F, C> {
-  carried: Carried[];
+/** Per-reference attribution for an edit affecting several patched fixtures in the same show. */
+export interface FixtureCarried extends Carried {
+  fixture: string;
+}
+
+export interface ModeReferences<L extends LookLike, F extends FaderLike, C extends CanvasLike> {
+  looks: readonly L[];
+  faders: readonly F[];
+  canvases: readonly C[];
+}
+
+/** Kept references retain their metadata; their translated offsets and heads are ordinary numbers.
+ * A rewrite can drop columns, targets or whole ranges, so its arrays no longer have input tuple lengths. */
+type Metadata<T, Fields extends PropertyKey> = { [K in keyof T as Exclude<K, Fields>]: T[K] };
+type RewrittenChannel<T extends ChannelRef> = Metadata<T, "offset"> & { offset: number };
+type RawChannels = NonNullable<LookLike["channels"]>;
+type RewrittenBlock<B extends RawChannels> = Metadata<B, "targets" | "steps"> & {
+  targets: RewrittenChannel<B["targets"][number]>[];
+  steps: number[][];
+};
+export type RewrittenLook<L extends LookLike> = Metadata<L, "channels"> & { channels?: RewrittenBlock<NonNullable<L["channels"]>> };
+type RewrittenFader<F extends FaderLike> = Metadata<F, "channels"> & { channels: RewrittenChannel<F["channels"][number]>[] };
+type CanvasRange = CanvasLike["render"][number];
+type RewrittenHead<H extends CanvasRange["targets"][number]> = Metadata<H, "head"> & { head: number };
+type RewrittenRange<R extends CanvasRange> = Metadata<R, "targets"> & { targets: RewrittenHead<R["targets"][number]>[] };
+type RewrittenCanvas<C extends CanvasLike> = Metadata<C, "render"> & { render: RewrittenRange<C["render"][number]>[] };
+
+export interface ModePlan<L extends LookLike, F extends FaderLike, C extends CanvasLike, R extends Carried = Carried> {
+  carried: R[];
   /** The objects to write again (something moved or was lost), rewritten; the others are not listed. */
-  looks: L[];
-  faders: F[];
-  canvases: C[];
+  looks: RewrittenLook<L>[];
+  faders: RewrittenFader<F>[];
+  canvases: RewrittenCanvas<C>[];
   /** Faders left with no channel at all: they cannot stay (a fader drives one channel at least). */
   emptied: F[];
   /** Per canvas, the cells left with no target at all once lost targets are taken out. */
   cellsWithoutRender: { canvas: string; name: string; cells: number[] }[];
 }
 
-/**
- * The plan of a mode change for one fixture: its looks' raw channels, its faders' channels and its canvas
- * targets, carried by `remap`. A lost raw channel is taken out of the look (its column of steps with it);
- * a lost fader channel out of the fader; a lost canvas target out of `render` (never left dangling).
- */
-export function planReferences<L extends LookLike, F extends FaderLike, C extends CanvasLike>(fixture: string, remap: Remap, parts: { looks: readonly L[]; faders: readonly F[]; canvases: readonly C[] }): ModePlan<L, F, C> {
-  const carried: Carried[] = [];
-  const note = (kind: Carried["kind"], o: { id: string; name: string }, fate: ChannelFate) =>
-    carried.push({ kind, id: o.id, name: o.name, from: fate.offset, ...(fate.kind === "lost" ? { why: fate.why } : { to: fate.kind === "moved" ? fate.to : fate.offset }), ...(fate.name !== undefined ? { channel: fate.name } : {}), fate: fate.kind });
-  const looks: L[] = [];
-  for (const look of parts.looks) {
-    const ch = look.channels;
-    if (!ch?.targets.some((t) => t.fixture === fixture)) continue;
-    const keep: number[] = [];
-    const targets: ChannelRef[] = [];
-    let changed = false;
-    ch.targets.forEach((t, i) => {
-      if (t.fixture !== fixture) return void (keep.push(i), targets.push(t));
-      const fate = remap.channel(t.offset);
-      note("look", look, fate);
-      if (fate.kind === "lost") return void (changed = true);
-      if (fate.kind === "moved") changed = true;
-      keep.push(i);
-      targets.push({ ...t, offset: fate.kind === "moved" ? fate.to : t.offset });
-    });
-    if (!changed) continue;
-    const { channels: _drop, ...rest } = look;
-    looks.push((targets.length ? { ...rest, channels: { targets, steps: ch.steps.map((row) => keep.map((i) => row[i] ?? 0)) } } : rest) as L);
+function rewriteBlock<B extends RawChannels>(
+  block: B, targets: RewrittenChannel<B["targets"][number]>[], columns: number[],
+): RewrittenBlock<B> {
+  return { ...block, targets, steps: block.steps.map((row) => columns.map((i) => row[i] ?? 0)) };
+}
+
+/** Cells covered by the ranges; empty ones only count for the original T6 before-state report. */
+function coveredCells(cells: number, render: CanvasLike["render"], countEmpty = false): Set<number> {
+  const lit = new Set<number>();
+  for (const range of render) {
+    if (!countEmpty && !range.targets.length) continue;
+    for (let i = range.from; i <= Math.min(range.to, cells - 1); i++) lit.add(i);
   }
-  const faders: F[] = [];
+  return lit;
+}
+
+/**
+ * Rewrite each look, fader and canvas once against all changed fixtures. The order of references
+ * in the original objects determines both the report and the result, independently of map order.
+ * Object IDs belong to one show (and its venue's canvases); plan other shows separately.
+ */
+export function planFixtureReferences<L extends LookLike, F extends FaderLike, C extends CanvasLike>(
+  remaps: ReadonlyMap<string, Remap>, parts: ModeReferences<L, F, C>,
+): ModePlan<L, F, C, FixtureCarried> {
+  return buildReferencePlan(remaps, parts, "preserve");
+}
+
+function buildReferencePlan<L extends LookLike, F extends FaderLike, C extends CanvasLike>(
+  remaps: ReadonlyMap<string, Remap>, parts: ModeReferences<L, F, C>, emptyRanges: "preserve" | "removeAndReport",
+): ModePlan<L, F, C, FixtureCarried> {
+  const carried: FixtureCarried[] = [];
+  const carryChannels = <T extends ChannelRef>(kind: "look" | "fader", object: Pick<LookLike, "id" | "name">, refs: T[]) => {
+    if (!refs.some((ref) => remaps.has(ref.fixture))) return;
+    const channels: RewrittenChannel<T>[] = [];
+    const columns: number[] = [];
+    let changed = false;
+    for (const [i, ref] of refs.entries()) {
+      const fate = remaps.get(ref.fixture)?.channel(ref.offset);
+      if (fate) {
+        carried.push({
+          kind, fixture: ref.fixture, id: object.id, name: object.name, from: fate.offset, fate: fate.kind,
+          ...(fate.kind === "lost" ? { why: fate.why } : { to: fate.kind === "moved" ? fate.to : fate.offset }),
+          ...(fate.name !== undefined ? { channel: fate.name } : {}),
+        });
+        if (fate.kind !== "same") changed = true;
+        if (fate.kind === "lost") continue;
+      }
+      channels.push(fate?.kind === "moved" ? { ...ref, offset: fate.to } : ref);
+      columns.push(i);
+    }
+    return changed ? { channels, columns } : undefined;
+  };
+
+  const looks: RewrittenLook<L>[] = [];
+  for (const look of parts.looks) {
+    const block: L["channels"] = look.channels;
+    if (!block) continue;
+    const rewrite = carryChannels<NonNullable<L["channels"]>["targets"][number]>("look", look, block.targets);
+    if (!rewrite) continue;
+    if (rewrite.channels.length) {
+      looks.push({ ...look, channels: rewriteBlock<NonNullable<L["channels"]>>(block, rewrite.channels, rewrite.columns) });
+    } else {
+      const updated: RewrittenLook<L> = { ...look, channels: undefined };
+      delete updated.channels;
+      looks.push(updated);
+    }
+  }
+
+  const faders: RewrittenFader<F>[] = [];
   const emptied: F[] = [];
   for (const fader of parts.faders) {
-    if (!fader.channels.some((c) => c.fixture === fixture)) continue;
-    let changed = false;
-    const channels = fader.channels.flatMap((c) => {
-      if (c.fixture !== fixture) return [c];
-      const fate = remap.channel(c.offset);
-      note("fader", fader, fate);
-      if (fate.kind === "lost") return (changed = true), [];
-      if (fate.kind === "moved") changed = true;
-      return [{ ...c, offset: fate.kind === "moved" ? fate.to : c.offset }];
-    });
-    if (!changed) continue;
-    if (channels.length) faders.push({ ...fader, channels });
+    const rewrite = carryChannels<F["channels"][number]>("fader", fader, fader.channels);
+    if (!rewrite) continue;
+    if (rewrite.channels.length) faders.push({ ...fader, channels: rewrite.channels });
     else emptied.push(fader);
   }
-  const canvases: C[] = [];
+
+  const canvases: RewrittenCanvas<C>[] = [];
   const cellsWithoutRender: ModePlan<L, F, C>["cellsWithoutRender"] = [];
   for (const canvas of parts.canvases) {
-    if (!canvas.render.some((r) => r.targets.some((t) => t.fixture === fixture))) continue;
+    if (!canvas.render.some((r) => r.targets.some((t) => remaps.has(t.fixture)))) continue;
     let changed = false;
-    const seen = new Set<number>();
-    const render = canvas.render
-      .map((r) => ({
-        ...r,
-        targets: r.targets.flatMap((t) => {
-          if (t.fixture !== fixture) return [t];
-          const fate = remap.head(t.head);
-          if (!seen.has(t.head)) {
-            seen.add(t.head);
-            carried.push({ kind: "canvas", id: canvas.id, name: canvas.name, from: t.head, ...(fate.kind === "lost" ? {} : { to: fate.to }), fate: fate.kind });
-          }
-          if (fate.kind === "lost") return (changed = true), [];
-          if (fate.to !== t.head) changed = true;
-          return [{ ...t, head: fate.to }];
-        }),
-      }))
-      .filter((r) => r.targets.length > 0);
+    const seen = new Map<string, Set<number>>();
+    const render: RewrittenRange<C["render"][number]>[] = [];
+    const ranges: readonly C["render"][number][] = canvas.render;
+    for (const range of ranges) {
+      let changedRange = false;
+      type Head = C["render"][number]["targets"][number];
+      const originalTargets: readonly Head[] = range.targets;
+      const targets = originalTargets.flatMap<RewrittenHead<Head>>((target) => {
+        const fate = remaps.get(target.fixture)?.head(target.head);
+        if (!fate) return [target];
+        let heads = seen.get(target.fixture);
+        if (!heads) {
+          heads = new Set<number>();
+          seen.set(target.fixture, heads);
+        }
+        if (!heads.has(target.head)) {
+          heads.add(target.head);
+          carried.push({
+            fixture: target.fixture, kind: "canvas", id: canvas.id, name: canvas.name, from: target.head,
+            fate: fate.kind, ...(fate.kind === "lost" ? {} : { to: fate.to }),
+          });
+        }
+        if (fate.kind === "same") return [target];
+        changedRange = true;
+        return fate.kind === "lost" ? [] : [{ ...target, head: fate.to }];
+      });
+      if (changedRange) changed = true;
+      if (targets.length || (!changedRange && emptyRanges === "preserve")) render.push({ ...range, targets });
+    }
     if (!changed) continue;
-    const lit = new Set<number>();
-    for (const r of render) for (let i = r.from; i <= Math.min(r.to, canvas.cells - 1); i++) lit.add(i);
-    const wasLit = new Set<number>();
-    for (const r of canvas.render) for (let i = r.from; i <= Math.min(r.to, canvas.cells - 1); i++) wasLit.add(i);
-    const dark = [...wasLit].filter((i) => !lit.has(i)).sort((a, b) => a - b);
+    const lit = coveredCells(canvas.cells, render);
+    // T6 historically reports every covered range it removes, including originally empty ranges.
+    const before = coveredCells(canvas.cells, canvas.render, emptyRanges === "removeAndReport");
+    const dark = Array.from(before).filter((i) => !lit.has(i)).sort((a, b) => a - b);
     if (dark.length) cellsWithoutRender.push({ canvas: canvas.id, name: canvas.name, cells: dark });
     canvases.push({ ...canvas, render });
   }
   return { carried, looks, faders, canvases, emptied, cellsWithoutRender };
+}
+
+/** The single-fixture T6 command already identifies the fixture outside the carried rows. */
+export function planReferences<L extends LookLike, F extends FaderLike, C extends CanvasLike>(
+  fixture: string, remap: Remap, parts: ModeReferences<L, F, C>,
+): ModePlan<L, F, C> {
+  const plan = buildReferencePlan(new Map([[fixture, remap]]), parts, "removeAndReport");
+  return { ...plan, carried: plan.carried.map(({ fixture: _fixture, ...row }) => row) };
 }
 
 /**
