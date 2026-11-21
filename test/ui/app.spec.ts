@@ -9426,9 +9426,11 @@ test("motion pad: latest write wins on a slow link and shared polling sleeps at 
   await page.waitForTimeout(500);
   expect(listCalls).toBe(quiet); // no perpetual 5 Hz read at rest
   const writes: number[] = [];
+  let release!: () => void;
+  const firstWrite = new Promise<void>((resolve) => { release = resolve; });
   await page.route("**/api/plugins/light/commands/position.set", async (route) => {
     writes.push((route.request().postDataJSON() as { pan: number }).pan);
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    if (writes.length === 1) await firstWrite;
     await route.continue();
   });
   try {
@@ -9436,19 +9438,20 @@ test("motion pad: latest write wins on a slow link and shared polling sleeps at 
     const y = box.y + box.height / 2;
     await page.mouse.move(box.x + box.width * 0.1, y);
     await page.mouse.down();
-    for (let i = 1; i <= 10; i++) {
-      await page.mouse.move(box.x + box.width * (i / 10), y);
-      await page.waitForTimeout(25);
-    }
+    await expect.poll(() => writes.length).toBe(1);
+    expect(writes[0]).toBeCloseTo(0.1, 2);
+    for (let i = 2; i <= 10; i++) await page.mouse.move(box.x + box.width * (i / 10), y);
     await page.mouse.up();
-    await expect.poll(async () => (await dmx(page, 2))[0]).toBe(255); // final 100% arrived
-    expect(writes.length).toBeLessThanOrEqual(5); // in-flight + latest pending, not a promise chain per pointer sample
-    expect(writes.at(-1)).toBe(1);
+    expect(writes).toHaveLength(1); // the wire is still occupied by the first sample
+    release();
+    await expect.poll(async () => (await dmx(page, 2))[0]).toBe(255);
+    expect(writes.slice(1)).toEqual([1]); // only the final pending point reached the wire
     await page.waitForTimeout(1300); // final local-activity read, then inactivity
     const settled = listCalls;
     await page.waitForTimeout(500);
     expect(listCalls).toBe(settled);
   } finally {
+    release();
     await page.unroute("**/api/plugins/light/commands/position.set");
     await api(page, "position.home", {}).catch(() => undefined);
   }
@@ -10641,6 +10644,52 @@ async function withTargetPad(page: Page, body: (pad: Locator) => Promise<void>):
   }
 }
 
+/** Keep the native press and release, but sample the drag in the page: round trips to a
+ * loaded Playwright driver can otherwise space every pointer event more than 40 ms apart. */
+async function dragAcrossPad(page: Page, pad: Locator, from: number, to: number, steps: number): Promise<void> {
+  const box = (await pad.boundingBox())!;
+  const end = box.x + box.width * to;
+  const y = box.y + box.height / 2;
+  const drag = await pad.evaluateHandle((el) => ({
+    el, down: new Promise<PointerEvent>((resolve) => {
+      el.addEventListener("pointerdown", (event) => resolve(event as PointerEvent), { once: true });
+    }),
+  }));
+  await page.mouse.move(box.x + box.width * from, y);
+  await page.mouse.down();
+  await drag.evaluate(async ({ el, down }, args) => {
+    const press = await down;
+    for (let i = 1; i < args.steps; i++) {
+      await new Promise<void>((next) => window.setTimeout(next, 5));
+      el.dispatchEvent(new PointerEvent("pointermove", {
+        bubbles: true, buttons: 1, pointerId: press.pointerId, pointerType: press.pointerType,
+        clientX: press.clientX + (args.end - press.clientX) * i / args.steps, clientY: press.clientY,
+      }));
+    }
+  }, { end, steps });
+  await page.mouse.move(end, y);
+  await page.mouse.up();
+}
+
+/** Observe the browser's request start time once its response is available. The test driver's
+ * receipt time can bunch events together or spread them apart when Chromium is busy. */
+function padWrites(page: Page, command: "position.set" | "target.set") {
+  const writes: { at: number; body: { id?: string; x?: number; pan?: number } }[] = [];
+  page.on("response", (response) => {
+    if (!response.url().endsWith("/commands/" + command)) return;
+    const request = response.request();
+    writes.push({ at: request.timing().startTime, body: request.postDataJSON() as (typeof writes)[number]["body"] });
+  });
+  return writes;
+}
+
+function expectPadRate(writes: readonly { at: number }[]): void {
+  expect(writes.length).toBeGreaterThan(1);
+  for (let i = 1; i < writes.length; i++) expect(writes[i].at - writes[i - 1].at).toBeGreaterThanOrEqual(35);
+  // The production interval is 40 ms. Allow 5 ms of network timing variance across the whole drag.
+  expect(writes.at(-1)!.at - writes[0].at + 5).toBeGreaterThanOrEqual((writes.length - 1) * 40);
+}
+
 test("target pad: a drag moves the reticle at 25 writes a second at most, the keys and the Z fader move it too", async ({ page }) => {
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1400, height: 900 });
@@ -10649,37 +10698,15 @@ test("target pad: a drag moves the reticle at 25 writes a second at most, the ke
     const plan = pad.getByRole("slider", { name: "Cible test, vue de dessus" });
     await expect(plan).toHaveAttribute("aria-valuetext", "x 0 · y 3 · z 1 m");
     await expect(pad.getByTestId("target-status")).toHaveText("Non engagée · 1 lyre");
-    const writes: { at: number; body: { id: string; x?: number; y?: number } }[] = [];
-    page.on("request", (r) => {
-      if (r.url().endsWith("/commands/target.set")) writes.push({ at: Date.now(), body: r.postDataJSON() as { id: string; x?: number } });
-    });
-    const box = (await plan.boundingBox())!;
+    const writes = padWrites(page, "target.set");
     const reticle = pad.getByTestId("target-reticle");
     const before = (await reticle.boundingBox())!;
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.down();
-    for (let i = 1; i <= 12; i++) {
-      await page.mouse.move(box.x + box.width / 2 - i * (box.width / 40), box.y + box.height / 2);
-      await page.waitForTimeout(5);
-    }
-    await page.mouse.up();
-    await expect.poll(async () => (await listedTarget(page, "t24"))!.point.x).toBeLessThan(-0.5);
+    await dragAcrossPad(page, plan, 0.5, 0.01, 12); // beyond the target's left bound
+    const x = T24_BOUNDS.min.x;
+    await expect.poll(() => writes.at(-1)?.body).toMatchObject({ id: "t24", x });
+    await expect.poll(async () => (await listedTarget(page, "t24"))!.point.x).toBe(x);
     expect((await reticle.boundingBox())!.x).toBeLessThan(before.x - 20);
-    expect(writes.length).toBeLessThan(12); // the latest only, never one write per pointer sample
-    // at most 25 a second: never two writes less than 40 ms apart (35 ms here: the test's own clock), the last one
-    // carries the point the finger stopped at, for the target it was made for
-    // the last write may still be in flight after the poll above: wait until no write came for 100 ms and the target
-    // listed is the one the last write carried, then read x
-    await expect
-      .poll(async () => {
-        const seen = writes.length;
-        await page.waitForTimeout(100);
-        return writes.length === seen && (await listedTarget(page, "t24"))!.point.x === writes.at(-1)!.body.x;
-      })
-      .toBe(true);
-    for (let i = 1; i < writes.length; i++) expect(writes[i]!.at - writes[i - 1]!.at).toBeGreaterThanOrEqual(35);
-    const x = (await listedTarget(page, "t24"))!.point.x;
-    expect(writes.at(-1)!.body).toMatchObject({ id: "t24", x });
+    expectPadRate(writes);
     // the keys: 10 cm, Shift 1 m; Page up / down: the height, 1 m (as on the Z fader)
     await plan.focus();
     await page.keyboard.press("ArrowRight");
@@ -11070,25 +11097,16 @@ test("XY pad: a drag writes at most 25 times a second, the last point last (useT
   await login(page);
   const pad = page.locator(".xy .pad").first();
   await expect(pad).toBeVisible();
-  const writes: { at: number; body: { pan?: number; tilt?: number } }[] = [];
-  page.on("request", (r) => {
-    if (r.url().endsWith("/commands/position.set")) writes.push({ at: Date.now(), body: r.postDataJSON() as { pan?: number } });
-  });
-  const box = (await pad.boundingBox())!;
-  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.5);
-  await page.mouse.down();
-  for (let i = 1; i <= 15; i++) {
-    await page.mouse.move(box.x + box.width * (0.2 + i * 0.04), box.y + box.height * 0.5);
-    await page.waitForTimeout(5);
+  const writes = padWrites(page, "position.set");
+  try {
+    await dragAcrossPad(page, pad, 0.2, 0.8, 15);
+    await expect(page.locator(".xy-position").first()).toHaveText("80 / 50");
+    await expect.poll(() => writes.at(-1)?.body.pan).toBeCloseTo(0.8, 2);
+    expectPadRate(writes);
+    await page.getByRole("button", { name: "Rendre la main", exact: true }).first().click();
+  } finally {
+    await asDesk(page, "position.release", { fixtures: ["spot"] });
   }
-  await page.mouse.up();
-  await expect(page.locator(".xy-position").first()).toHaveText("80 / 50");
-  await page.waitForTimeout(200);
-  expect(writes.length).toBeGreaterThan(0);
-  expect(writes.length).toBeLessThan(15);
-  for (let i = 1; i < writes.length; i++) expect(writes[i]!.at - writes[i - 1]!.at).toBeGreaterThanOrEqual(35);
-  expect(writes.at(-1)!.body.pan).toBeCloseTo(0.8, 2);
-  await page.getByRole("button", { name: "Rendre la main", exact: true }).first().click();
   expect(errors).toEqual([]);
 });
 
@@ -11096,13 +11114,14 @@ test("target pad: in English the line says why a head holds in English (the serv
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1400, height: 900 });
   await login(page);
-  await withTargetPad(page, async () => {
+  await withTargetPad(page, async (pad) => {
+    await asDesk(page, "position.release", { fixtures: ["spot"] }); // manual ownership takes precedence over a target
     await asDesk(page, "target.engage", { id: "t24", on: true });
+    await expect(pad.getByTestId("target-status")).toHaveText("1 lyre suit");
     await asDesk(page, "stage.zone.put", { zone: { id: "t24-desk", name: "Desk test", type: "floor", polygon: [[-1, 2], [1, 2], [1, 4], [-1, 4]], noAim: true } });
     try {
       await page.evaluate(() => localStorage.setItem("lang", "en"));
       await page.reload();
-      const pad = page.getByTestId("target-pad");
       await pad.scrollIntoViewIfNeeded();
       await expect(pad.getByTestId("target-status")).toHaveText("1 held, towards a no-aim zone (“Desk test”): Lyre");
       await page.screenshot({ path: "test-results/t24-pad-held-en.png" });
