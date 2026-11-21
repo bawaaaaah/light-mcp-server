@@ -114,7 +114,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
     setError(t.staleSource);
   }, [t.staleSource]);
   const reloadDraft = () => {
-    if (dirty && !window.confirm(t.reloadConfirm)) return;
+    if (working.current || (dirty && !window.confirm(t.reloadConfirm))) return;
     setError("");
     setStatus(undefined);
     setStale(undefined);
@@ -329,7 +329,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
         ) : !error && !status && <p className="hint" role="status">{texts.loading}</p>}
         {error && <p className={stale ? "warn qxf-errors qxf-stale" : "error qxf-errors"} role="alert" tabIndex={-1} ref={errorBox}>{error}</p>}
         {stale === "unknown" && <button type="button" disabled={busy} onClick={() => void run(verifyVersion)}>{t.verifyVersion}</button>}
-        {((!draft && error) || stale === "source") && <button type="button" onClick={reloadDraft}>{t.refreshDraft}</button>}
+        {((!draft && error) || stale === "source") && <button type="button" disabled={busy} onClick={reloadDraft}>{t.refreshDraft}</button>}
       </div>
       {(review || tab !== "corrections") && <footer className="qxf-editor-footer">
         {!review && draft && ready && !ready.complete && <p className="hint">{t.required}</p>}

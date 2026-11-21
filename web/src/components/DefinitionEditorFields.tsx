@@ -230,7 +230,7 @@ export function ChannelFields({ draft, original, images, uploadGobo, active, set
             {!channel.capabilities.length && <p className="hint">{t.noCapabilities}</p>}
             {issues?.invalid && <p className="warn" role="status">{t.badRanges}</p>}
             {Boolean(issues?.missing.length) && <p className="hint">{t.gaps}{texts.colon + " "}{issues?.missing.join(", ")}</p>}
-            <div className="qxf-ranges">
+            <div className="qxf-ranges" key={channel.id}>
               {channel.capabilities.map((cap, position) => (
                 <CapabilityFields key={cap.id} cap={cap} name={`#${position + 1}`} channelName={channel.name} onChange={updateCap}
                   originalImage={originalCapabilities?.find(({ id }) => id === cap.id)?.image} images={images} uploadGobo={uploadGobo}

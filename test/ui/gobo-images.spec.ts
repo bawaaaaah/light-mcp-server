@@ -253,6 +253,71 @@ test.describe("generic gobo patterns", () => {
   });
 });
 
+test("closes the palette when switching to the same range index on another channel", async ({ page }) => {
+  await page.goto("/#token=ui-test-token");
+  await page.getByRole("button", { name: "Bibliothèque", exact: true }).click();
+  await chooseFile(page, page.getByRole("button", { name: "Ouvrir un .qxf" }), "artwork.qxf", "application/xml", fixture);
+  const editor = page.getByRole("dialog", { name: "Éditeur de définition" });
+  await editor.getByRole("tab", { name: "Canaux" }).click();
+  const open = editor.getByRole("group", { name: "Ouvert", exact: true });
+  await open.getByRole("button", { name: "Choisir un motif" }).click();
+  await expect(open.getByRole("button", { name: "Anneaux" })).toBeVisible();
+  await editor.getByRole("combobox", { name: "Canal", exact: true }).selectOption({ label: "2 · Couleurs" });
+  const orange = editor.getByRole("group", { name: "Orange", exact: true });
+  await expect(orange.getByRole("button", { name: "Choisir un motif" })).toHaveAttribute("aria-expanded", "false");
+  await expect(orange.getByRole("button", { name: "Anneaux" })).toHaveCount(0);
+});
+
+test("waits for an artwork attachment before reopening a changed source", async ({ page, request }) => {
+  await page.goto("/#token=ui-test-token");
+  await page.getByRole("button", { name: "Bibliothèque", exact: true }).click();
+  await chooseFile(page, page.getByRole("button", { name: "Ouvrir un .qxf" }), "artwork.qxf", "application/xml", fixture);
+  const editor = page.getByRole("dialog", { name: "Éditeur de définition" });
+  await editor.getByRole("button", { name: "Vérifier avant d’enregistrer" }).click();
+  await editor.getByRole("button", { name: "Enregistrer la définition" }).click();
+  await expect(editor.getByRole("status").filter({ hasText: "Définition enregistrée." })).toBeVisible();
+  const notes = editor.getByRole("textbox", { name: "Notes", exact: true });
+  await notes.fill("Brouillon local");
+  const id = (await definitions(request)).definitions.find((row) => row.manufacturer === manufacturer)?.id;
+  const source = { kind: "library", action: "edit", id };
+  const { draft, version } = await command<{ draft: QxfDraft; version: string }>(request, "library.edit.open", { source });
+  const external = { source, version, draft: { ...draft, notes: "Note enregistrée ailleurs" } };
+  const { token } = await command<{ token: string }>(request, "library.edit", { ...external, dryRun: true });
+  await command(request, "library.edit", { ...external, token });
+  await editor.getByRole("tab", { name: "Simulation DMX" }).click();
+  await editor.getByRole("button", { name: "Simuler", exact: true }).click();
+  const reopen = editor.getByRole("button", { name: "Rouvrir la définition" });
+  await expect(reopen).toBeEnabled();
+
+  await editor.getByRole("tab", { name: "Canaux" }).click();
+  const range = editor.getByRole("group", { name: "Rosace", exact: true });
+  await range.getByRole("button", { name: "Choisir un motif" }).click();
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/library.gobo.put", async (route) => {
+    const response = await route.fetch();
+    await waiting;
+    await route.fulfill({ response });
+  });
+  let confirmations = 0;
+  page.on("dialog", async (dialog) => { confirmations++; await dialog.accept(); });
+  const upload = page.waitForRequest("**/library.gobo.put");
+  await range.getByRole("button", { name: "Étoile", exact: true }).click();
+  await upload;
+  try {
+    await expect(reopen).toBeDisabled();
+    await reopen.click({ force: true });
+    expect(confirmations).toBe(0);
+  } finally { release(); }
+  await expect(range.getByRole("img", { name: "Image de Rosace" })).toHaveJSProperty("naturalWidth", 64);
+  await expect(reopen).toBeEnabled();
+  await reopen.click();
+  await expect(range.locator("code")).toHaveText(missingReference);
+  await editor.getByRole("tab", { name: "Identité" }).click();
+  await expect(notes).toHaveValue("Note enregistrée ailleurs");
+  expect(confirmations).toBe(1);
+});
+
 test("reports artwork removed with a range or channel and missing artwork in a restoration", async ({ page }) => {
   await page.setViewportSize({ width: 820, height: 1180 });
   const missingAsset = `light-gobos/${"0".repeat(64)}.svg`;
