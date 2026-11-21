@@ -69,6 +69,8 @@ const historyFile = (name: string) => path.join("fixture-definitions", name);
 
 export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServices, libraryFile: (id: string, refresh?: boolean) => SourceFile, artwork: GoboImageStore): void {
   const venue = s.runtime.venue;
+  // Keep one analysed source (bounded by MAX_DEFINITION_BYTES); neither drafts nor patch/rule results are cached.
+  let auditionSource: { version: string; definition: FixtureDefinition; draft: QxfDraft } | undefined;
   const place = () => [realpathSync(s.dataRoot), s.venue(), path.basename(s.runtime.store.root)];
 
   function requireArtworkAccess(ctx: CommandContext): void {
@@ -339,8 +341,11 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       const { read, origin, version } = open(a.source, false);
       if (a.version !== version) throw stale();
       if (!origin || !read) return previewAudition(s, a);
-      if (normalisedDefinition(parseQxf(read.text)) !== normalisedDefinition(origin.def)) throw stale();
-      return previewAudition(s, a, { definition: origin.def, draft: readQxfDraft(read.text) });
+      if (auditionSource?.version !== version || auditionSource.definition !== origin.def) {
+        if (normalisedDefinition(parseQxf(read.text)) !== normalisedDefinition(origin.def)) throw stale();
+        auditionSource = { version, definition: origin.def, draft: readQxfDraft(read.text) };
+      }
+      return previewAudition(s, a, auditionSource);
     },
   });
   reg.register({

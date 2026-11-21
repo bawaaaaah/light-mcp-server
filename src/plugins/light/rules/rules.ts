@@ -195,22 +195,31 @@ function limitHz(v: number, ch: FixtureChannel, maxHz: number): number {
   return outside.sort((a, b) => Math.abs(a - v) - Math.abs(b - v))[0] ?? v;
 }
 
-/** Applies constraints to a value; returns the new value. */
-function enforce(v: number, c: { min?: number; max?: number; maxHz?: number; values?: number[]; forbidTags?: string[]; allowCapabilities?: string[] }, ch: FixtureChannel): number {
+/** Apply constraints in engine order, retaining the last one that actually changed the byte. */
+type RuleStep = (key: Constraint, from: number, to: number) => void;
+function enforce(value: number, c: Pick<EffectiveRule, Constraint>, ch: FixtureChannel, step?: RuleStep): { value: number; changedBy?: Constraint } {
+  let changedBy: Constraint | undefined;
+  function apply(key: Constraint, next: number): void {
+    if (next !== value) {
+      step?.(key, value, next);
+      value = next;
+      changedBy = key;
+    }
+  }
   const forbid = c.forbidTags;
-  if (forbid?.length) v = avoidRanges(v, ch, (cap) => cap.tags.some((t) => forbid.includes(t)));
+  if (forbid?.length) apply("forbidTags", avoidRanges(value, ch, cap => cap.tags.some(t => forbid.includes(t))));
   const allow = c.allowCapabilities;
   if (allow?.length) {
-    v = avoidRanges(v, ch, (cap) => {
+    apply("allowCapabilities", avoidRanges(value, ch, cap => {
       const kind = capabilityKind(cap);
       return kind !== "neutral" && !allow.includes(kind);
-    });
+    }));
   }
-  if (c.maxHz !== undefined) v = limitHz(v, ch, c.maxHz);
-  if (c.values?.length) v = c.values.reduce((best, x) => (Math.abs(x - v) < Math.abs(best - v) ? x : best), c.values[0]!);
-  if (c.min !== undefined && v < c.min) v = c.min;
-  if (c.max !== undefined && v > c.max) v = c.max;
-  return v;
+  if (c.maxHz !== undefined) apply("maxHz", limitHz(value, ch, c.maxHz));
+  if (c.values?.length) apply("values", c.values.reduce((best, x) => Math.abs(x - value) < Math.abs(best - value) ? x : best, c.values[0]!));
+  if (c.min !== undefined && value < c.min) apply("min", c.min);
+  if (c.max !== undefined && value > c.max) apply("max", c.max);
+  return { value, changedBy };
 }
 
 /**
@@ -334,7 +343,7 @@ export function applySteady(rules: Rule[], fx: ResolvedFixture, buffer: Uint8Arr
 }
 
 /** Applies the effective rules to a fixture's channels in a DMX buffer; returns what was moved. */
-export function applyRules(rules: Rule[], fx: ResolvedFixture, buffer: Uint8Array, zoneOfFixture?: (id: string) => string | undefined): Clamp[] {
+export function applyRules(rules: Rule[], fx: ResolvedFixture, buffer: Uint8Array, zoneOfFixture?: (id: string) => string | undefined, detail: "channel" | "steps" = "channel"): Clamp[] {
   const clamps: Clamp[] = [];
   const byId = new Map(rules.map((r) => [r.id, r]));
   fx.mode.channels.forEach((name, offset) => {
@@ -345,16 +354,18 @@ export function applyRules(rules: Rule[], fx: ResolvedFixture, buffer: Uint8Arra
     const index = fx.patch.address - 1 + offset;
     if (index < 0 || index >= 512) return;
     const original = buffer[index]!;
-    let v = enforce(original, eff, ch);
-    let last = v !== original ? (Object.values(eff.from).at(-1) ?? "") : "";
+    const record = (rule: string, from: number, to: number): void => { clamps.push({ fixture: fx.patch.id, channel: name, from, to, rule }); };
+    const applied = enforce(original, eff, ch, detail === "steps" ? (key, from, to) => record(eff.from[key]!, from, to) : undefined);
+    let v = applied.value;
+    let last = applied.changedBy ? eff.from[applied.changedBy] : undefined;
     for (const id of eff.locked) {
       const before = v;
-      v = enforce(v, byId.get(id)!, ch); // locked bounds cannot be relaxed
+      v = enforce(v, byId.get(id)!, ch, detail === "steps" ? (_key, from, to) => record(id, from, to) : undefined).value; // locked bounds cannot be relaxed
       if (v !== before) last = id;
     }
     if (v !== original) {
       buffer[index] = v;
-      clamps.push({ fixture: fx.patch.id, channel: name, from: original, to: v, rule: last });
+      if (detail === "channel") record(last!, original, v);
     }
   });
   return clamps;

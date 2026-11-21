@@ -2471,7 +2471,7 @@ export class ShowRuntime {
     const index = fixture.patch.address - 1 + offset;
     buffer[index] = value;
     const rules = this.rulesInForce();
-    const clamps = applyRules(rules.filter(rule => !isBuiltinRule(rule.id)), fixture, buffer, this.zoneLookup());
+    const clamps = applyRules(rules.filter(rule => !isBuiltinRule(rule.id)), fixture, buffer, this.zoneLookup(), "steps");
     if (rules.some(rule => rule.id === RESET_RULE_ID)) clamps.push(...holdAtRest(fixture, buffer, new Map(this.atRest)));
     return { staticValue: buffer[index]!, clamps: clamps.filter(clamp => clamp.channel === fixture.mode.channels[offset]) };
   }

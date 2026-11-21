@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { say } from "../../../core/lang.js";
 import { slotValue } from "../venue/color-wheel.js";
-import { validateQxfDraft, type QxfDraft } from "../venue/qxf-edit.js";
+import { validateQxfDraft, type QxfDraft, type QxfModeDraft } from "../venue/qxf-edit.js";
 import { UNIVERSE_SLOTS } from "../venue/patch-check.js";
 import type { FixtureDefinition } from "../venue/qxf-import.js";
 import type { ResolvedFixture } from "../venue/venue.js";
@@ -34,13 +34,30 @@ export interface AuditionPreview {
   fixtures: { id: string; name: string }[]; target: Target; limits: "static-only";
 }
 
+/** A coarse/fine selection includes the slot it acts on and the companions acting on it. */
+function bindings(draft: QxfDraft, mode: QxfModeDraft, id: string): string {
+  const slot = mode.channels.find(row => row.id === id);
+  return JSON.stringify(mode.channels.flatMap((row, offset) => {
+    if (row.id !== id && row.id !== slot?.actsOn && row.actsOn !== id) return [];
+    const channel = draft.channels.find(c => c.id === row.channel);
+    return [[offset, row.id, row.channel, row.actsOn, channel?.name, channel?.group, channel?.byte, channel?.preset, channel?.colour]];
+  }));
+}
+
 export function previewAudition(s: Pick<LibraryServices, "runtime" | "engine">, a: Request, source?: Source): AuditionPreview {
-  validateQxfDraft(a.draft);
   const mode = a.draft.modes.find(row => row.id === a.mode);
   const offset = mode?.channels.findIndex(row => row.id === a.slot) ?? -1;
   const slot = mode?.channels[offset];
   const channel = slot && a.draft.channels.find(row => row.id === slot.channel);
   if (!mode || !slot || !channel) throw new CommandError("invalid", say("Mode ou canal du brouillon introuvable.", "Unknown draft mode or slot."));
+  if (a.draft.modes.some(row => row !== mode && (row.id === mode.id || row.name === mode.name))) {
+    throw new CommandError("invalid", say("Mode du brouillon ambigu.", "Ambiguous draft mode."));
+  }
+  // Validate the selected mode's wiring and the selected channel's ranges. An untouched legacy
+  // overlap on another channel cannot make this read ambiguous. Saving still validates edits in full.
+  const assigned = new Set(mode.channels.map(row => row.channel));
+  const selectedChannels = a.draft.channels.filter(row => assigned.has(row.id) || row.name === channel.name);
+  validateQxfDraft({ ...a.draft, modes: [mode], channels: selectedChannels.map(row => row.id === channel.id ? row : { ...row, capabilities: [] }) });
   const range = channel.capabilities.find(row => row.id === a.range);
   if (a.range && !range) throw new CommandError("invalid", say("Plage introuvable sur ce canal.", "Unknown range on this channel."));
   const { min, max } = range ?? { min: 0, max: 255 };
@@ -51,11 +68,8 @@ export function previewAudition(s: Pick<LibraryServices, "runtime" | "engine">, 
   const originalMode = original?.modes.find(row => row.id === mode.id);
   const originalSlot = originalMode?.channels[offset];
   const originalChannel = original?.channels.find(row => row.id === slot.channel);
-  const linkOffset = mode.channels.findIndex(member => member.id === slot.actsOn);
-  const link = mode.channels[linkOffset];
-  const originalLink = originalMode?.channels[linkOffset];
-  const compatible = (!link || (originalLink?.id === link.id && originalLink.channel === link.channel)) && originalSlot?.id === slot.id && originalSlot.channel === slot.channel && originalSlot.actsOn === slot.actsOn
-    && originalChannel?.name === channel.name && originalChannel.byte === channel.byte && originalChannel?.group === channel.group && originalChannel?.preset === channel.preset && originalChannel?.colour === channel.colour;
+  const compatible = original && originalMode && originalSlot?.id === slot.id
+    && bindings(original, originalMode, slot.id) === bindings(a.draft, mode, slot.id);
   const venue = s.runtime.venue;
   const output = s.engine.output;
   const fixtures: AuditionPreview["fixtures"] = [];

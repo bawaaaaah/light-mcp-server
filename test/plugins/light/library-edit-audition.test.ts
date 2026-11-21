@@ -77,6 +77,47 @@ describe("local DMX simulation from the QXF editor", () => {
     expect(touched).to.deep.equal([]);
   });
 
+  it("reports only the rules which changed the requested byte, in application order", async () => {
+    const { rules } = plugin.runtime;
+    const put = (id: string, bounds: { min?: number; max?: number; values?: number[] }) =>
+      rules.put(rules.validate({ id, target: { channel: "Wheel" }, ...bounds }));
+    put("upper", { max: 120 });
+    put("lower", { min: 0 });
+    const target = async (value: number) => (await run({ fixture: patch.id, value })).target;
+    expect(await target(155)).to.have.deep.property("clamps", [{ rule: "upper", from: 155, to: 120 }]);
+    expect(await target(110)).to.have.deep.property("clamps", []);
+    put("upper", { max: 100 });
+    put("preset", { values: [120] });
+    expect(await target(155)).to.have.deep.property("clamps", [{ rule: "preset", from: 155, to: 120 }, { rule: "upper", from: 120, to: 100 }]);
+  });
+
+  it("tolerates an unrelated historical overlap while rejecting ambiguous selections and changed fine bindings", async () => {
+    const legacy = xml.replace('<Mode Name="Full">', '<Channel Name="Aux"><Capability Min="0" Max="32">A</Capability><Capability Min="32" Max="255">B</Capability></Channel><Mode Name="Full">')
+      .replace('<Channel Number="1">Wheel</Channel>', '<Channel Number="1" ActsOn="0">Wheel</Channel>');
+    writeFileSync(path.join(root, "fixtures", "wheel.qxf"), legacy);
+    opened = await open(source);
+    expect((await run({ fixture: patch.id })).target).to.include({ status: "matched", address: 12 });
+    const draft = structuredClone(opened.draft);
+    draft.channels[1]!.capabilities[1]!.min = 99;
+    expect((await failure(run({ draft }))).message).to.match(/chevauchement|overlapping/i);
+    const mode = opened.draft.modes[0]!;
+    mode.channels.push({ ...mode.channels[0]!, id: mode.channels[1]!.id });
+    expect((await failure(run({}))).message).to.match(/doublon|duplicate/i);
+    mode.channels.pop();
+    opened.draft.channels[1]!.byte = 1;
+    const coarse = await run({ slot: mode.channels[0]!.id, range: undefined, fixture: patch.id });
+    expect(coarse.target).to.include({ status: "unavailable", reason: "slot" });
+    mode.channels[1]!.actsOn = "gone";
+    expect((await failure(run({}))).message).to.match(/liaison|binding/i);
+  });
+
+  it("refreshes cached analysis when the loaded definition identity changes at the same source version", async () => {
+    expect((await run({ fixture: patch.id })).target.status).to.equal("matched");
+    plugin.venue.refreshDefinitions(true);
+    expect((await run({ fixture: patch.id })).target.status).to.equal("matched");
+    expect((await failure(run({ fixture: patch.id }, { ...ctx, can: right => right === "show:write" }))).code).to.equal("forbidden");
+  });
+
   it("follows the effective alias and patch on each request, including absent, shared and out-of-output slots", async () => {
     const from = { manufacturer: "Fixture Maker", model: "Legacy" };
     plugin.venue.aliases.put({ id: modelKey(from.manufacturer, from.model), from, to: { manufacturer: patch.manufacturer, model: patch.model }, modes: { Old: "Full" } });
