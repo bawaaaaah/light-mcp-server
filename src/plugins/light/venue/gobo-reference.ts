@@ -19,6 +19,12 @@ export function managedGoboReference(key: GoboImageKey): string {
   return reference;
 }
 
+/** A range describes the reference, independently of whether a managed blob is currently installed. */
+export interface RangeArtwork {
+  reference: string;
+  asset?: GoboImageKey;
+}
+
 export type GoboReference =
   | { status: "available"; reference: string; asset: GoboImageKey }
   | { status: "missing"; reference: string; asset?: GoboImageKey };

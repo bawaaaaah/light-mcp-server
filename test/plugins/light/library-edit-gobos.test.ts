@@ -6,6 +6,7 @@ import { EventBus } from "../../../src/core/event-bus.js";
 import { systemContext, type CommandContext } from "../../../src/plugins/light/commands/registry.js";
 import { applyRestore, readArchive } from "../../../src/plugins/light/data/archive.js";
 import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
+import type { ModePreview } from "../../../src/plugins/light/venue/channel-list.js";
 import type { GoboReference } from "../../../src/plugins/light/venue/gobo-reference.js";
 import { GoboImageStore } from "../../../src/plugins/light/venue/gobo-image-store.js";
 import { parseQxf } from "../../../src/plugins/light/venue/qxf-import.js";
@@ -67,6 +68,8 @@ describe("private artwork in the versioned QXF editor", () => {
     const saved = readFileSync(target).toString("latin1");
     expect(saved).to.equal(original.toString("latin1").replace(vendor, native.reference).replace("<!--keep-->", `<!--keep--><?light-gobo-image ref="${app.reference}"?>`));
     expect(parseQxf(saved)).to.deep.equal(parseQxf(original.toString("latin1")));
+    const mode = await call<ModePreview>("venue.library.mode", { manufacturer: "Test", model: "Wheel", mode: "Standard" });
+    expect(mode.channels[0]?.ranges.map((r) => r.artwork)).to.deep.equal([native, app].map(({ reference, id, format }) => ({ reference, asset: { id, format } })));
     expect((await open()).images).to.deep.equal([native, app].map(({ reference, id, format }) => ({ reference, status: "available", asset: { id, format } })));
     const archive = readArchive(plugin.exportArchive(true));
     expect(archive.manifest.gobos).to.deep.equal([native.reference, app.reference].sort());

@@ -5,6 +5,7 @@
  */
 import { XMLParser, type EntityDecoderOptions } from "fast-xml-parser";
 import { capabilityHz, effectiveCapabilityResource, isHexColor, isPicturePreset, readImageInstruction, IMAGE_INSTRUCTION, type CapabilityResource } from "./qxf-resource.js";
+import { managedGoboKey, type RangeArtwork } from "./gobo-reference.js";
 import { scan, childrenNamed } from "./qxf-xml.js";
 import { decodeXmlReferences } from "./definition-files.js";
 import { GENERIC_DIMMER_NAMES, sameName } from "./names.js";
@@ -263,9 +264,17 @@ export type QxfCapabilityResource = (CapabilityResource | { kind: "artwork"; val
 
 /** QLC+ gives legacy Res precedence over Res1. Compare the effective typed value even when the
  * engine imports a different field, and retain the exact spelling of opaque resources. */
-export function* qxfCapabilityResources(xml: string): Generator<QxfCapabilityResource> {
+function* positionedResources(xml: string, displayOnly: boolean): Generator<{ channelIndex: number; slot: QxfCapabilityResource }> {
   const root = qxfRoot(xml, resourceParser);
-  const positions = xml.includes(`<?${IMAGE_INSTRUCTION}`) ? scan(xml).find((node) => node.name === "FixtureDefinition") : undefined;
+  let positions;
+  if (xml.includes(`<?${IMAGE_INSTRUCTION}`)) {
+    try {
+      positions = scan(xml).find((node) => node.name === "FixtureDefinition");
+    } catch (error) {
+      // A malformed extension cannot disable a fixture the DMX reader already accepted.
+      if (!displayOnly) throw error;
+    }
+  }
   const rows = positions && childrenNamed(positions, "Channel");
   const occurrences = new Map<string, number>();
   const channels = (root.Channel as Record<string, unknown>[] | undefined) ?? [];
@@ -278,20 +287,32 @@ export function* qxfCapabilityResources(xml: string): Generator<QxfCapabilityRes
     const slots = row && childrenNamed(row, "Capability");
     for (const [index, cap] of caps.entries()) {
       const resource = effectiveCapabilityResource((key) => cap[`@_${key}`]);
-      if (resource) yield { channel: name, occurrence, index, ...resource };
+      if (resource) yield { channelIndex, slot: { channel: name, occurrence, index, ...resource } };
       const instructions = slots?.[index]?.instructions;
       if (instructions) {
-        const artwork = readImageInstruction(instructions.filter((i) => i.target === IMAGE_INSTRUCTION).map((i) => xml.slice(i.start, i.end)));
-        if (artwork) yield { channel: name, occurrence, index, kind: "artwork", value: artwork };
+        let artwork;
+        try {
+          artwork = readImageInstruction(instructions.filter((i) => i.target === IMAGE_INSTRUCTION).map((i) => xml.slice(i.start, i.end)));
+        } catch (error) {
+          if (!displayOnly) throw error;
+        }
+        if (artwork) yield { channelIndex, slot: { channel: name, occurrence, index, kind: "artwork", value: artwork } };
       }
     }
   }
 }
 
+export function* qxfCapabilityResources(xml: string): Generator<QxfCapabilityResource> {
+  for (const { slot } of positionedResources(xml, false)) yield slot;
+}
+
+// A channel or capability named "Reset" is common and does not warrant a second parse.
+const mayHaveArtwork = (xml: string) => /\s(?:Res1?|Color)\s*=/.test(xml) || xml.includes(`<?${IMAGE_INSTRUCTION}`);
+
 /** Per-slot artwork bindings, including a native QLC+ picture under an application override. */
 export function qxfArtworkBindings(xml: string | undefined): Map<string, string> {
   const bindings = new Map<string, string>();
-  if (xml && (xml.includes("Res") || xml.includes(IMAGE_INSTRUCTION))) {
+  if (xml && mayHaveArtwork(xml)) {
     for (const slot of qxfCapabilityResources(xml)) {
       if (slot.kind === "reference" || slot.kind === "artwork") {
         bindings.set(JSON.stringify([slot.channel, slot.occurrence, slot.index, slot.kind]), slot.value);
@@ -305,13 +326,11 @@ export function artworkBindingsChanged(before: ReadonlyMap<string, string>, afte
   return before.size !== after.size || [...after].some(([slot, ref]) => before.get(slot) !== ref);
 }
 
-export function parseQxf(xml: string, entitiesRead?: (value: Record<string, string>) => void): FixtureDefinition {
+function parsedDefinition(xml: string, entitiesRead?: (value: Record<string, string>) => void) {
   const root = qxfRoot(xml, entitiesRead ? makeParser(entitiesRead) : parser);
   const channels = new Map<string, FixtureChannel>();
-  for (const ch of (root.Channel as Record<string, unknown>[]) ?? []) {
-    const c = channelFrom(ch);
-    channels.set(c.name, c);
-  }
+  const ordered = ((root.Channel as Record<string, unknown>[]) ?? []).map(channelFrom);
+  for (const channel of ordered) channels.set(channel.name, channel);
   tagMachineOutputs(channels, `${text(root.Type)} ${text(root.Model)}`);
   const modes: FixtureMode[] = ((root.Mode as Record<string, unknown>[]) ?? []).map((m) => {
     const chans = ((m.Channel as unknown[]) ?? []).map((c) => ({ n: Number((c as Record<string, unknown>)["@_Number"]), name: text(c) }));
@@ -319,7 +338,31 @@ export function parseQxf(xml: string, entitiesRead?: (value: Record<string, stri
     const heads = ((m.Head as Record<string, unknown>[]) ?? []).map((h) => ((h.Channel as unknown[]) ?? []).map((x) => Number(text(x))));
     return { name: String(m["@_Name"]), channels: chans.map((c) => c.name), heads, ...physicalOf(m.Physical) };
   });
-  return { manufacturer: text(root.Manufacturer), model: text(root.Model), type: text(root.Type), channels, modes, ...physicalOf(root.Physical) };
+  const def = { manufacturer: text(root.Manufacturer), model: text(root.Model), type: text(root.Type), channels, modes, ...physicalOf(root.Physical) };
+  return { def, ordered };
+}
+
+export function parseQxf(xml: string, entitiesRead?: (value: Record<string, string>) => void): FixtureDefinition {
+  return parsedDefinition(xml, entitiesRead).def;
+}
+
+/** Build the separate presentation index only when loading the library, from the same source bytes.
+ * Nothing is attached to the engine model, whose signatures also govern structural patch changes. */
+export function parseLibraryQxf(xml: string): { def: FixtureDefinition; artwork: ReadonlyMap<FixtureCapability, RangeArtwork> } {
+  const { def, ordered } = parsedDefinition(xml);
+  const artwork = new Map<FixtureCapability, RangeArtwork>();
+  if (mayHaveArtwork(xml)) {
+    // Use the exact source ordinals on both sides. Names and even DMX boundaries can repeat in legacy QXF.
+    for (const { channelIndex, slot } of positionedResources(xml, true)) {
+      if (slot.kind !== "reference" && slot.kind !== "artwork") continue;
+      const capability = ordered[channelIndex]?.capabilities[slot.index];
+      if (!capability) continue;
+      const asset = managedGoboKey(slot.value);
+      // The application instruction follows the native resource and overrides it for this range.
+      artwork.set(capability, { reference: slot.value, ...(asset && { asset }) });
+    }
+  }
+  return { def, artwork };
 }
 
 /**

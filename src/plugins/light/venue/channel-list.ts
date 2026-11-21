@@ -1,3 +1,4 @@
+import type { RangeArtwork } from "./gobo-reference.js";
 import { partsOf } from "./heads.js";
 import { capabilityKind, type FixtureCapability, type FixtureChannel, type FixtureDefinition, type FixtureMode } from "./qxf-import.js";
 
@@ -8,7 +9,8 @@ interface ChannelDescription {
   color?: NonNullable<FixtureChannel["color"]>;
 }
 
-type NamedRange = Pick<FixtureCapability, "min" | "max" | "name">;
+export type NamedRange = Pick<FixtureCapability, "min" | "max" | "name"> & { artwork?: RangeArtwork };
+type ArtworkLookup = Pick<WeakMap<FixtureCapability, RangeArtwork>, "get">;
 
 export interface ModePreview {
   name: string;
@@ -29,12 +31,16 @@ export function modeChannels(def: FixtureDefinition, mode: FixtureMode): (Channe
   });
 }
 
-const namedRange = ({ min, max, name }: FixtureCapability): NamedRange => ({ min, max, name });
+function namedRange(cap: FixtureCapability, images?: ArtworkLookup): NamedRange {
+  const { min, max, name } = cap;
+  const artwork = images?.get(cap);
+  return { min, max, name, ...(artwork && { artwork }) };
+}
 
-export const namedRanges = (capabilities: readonly FixtureCapability[]): NamedRange[] => capabilities.map(namedRange);
+export const namedRanges = (capabilities: readonly FixtureCapability[], images?: ArtworkLookup): NamedRange[] => capabilities.map((cap) => namedRange(cap, images));
 
 /** Heads declared in the definition or deduced by the same code as in the patched fixture. */
-export function modePreview(def: FixtureDefinition, mode: FixtureMode): ModePreview {
+export function modePreview(def: FixtureDefinition, mode: FixtureMode, images?: ArtworkLookup): ModePreview {
   const zonesByOffset = new Map<number, number[]>();
   const { parts } = partsOf(def, mode);
   parts.forEach(({ offsets }, index) => {
@@ -49,7 +55,7 @@ export function modePreview(def: FixtureDefinition, mode: FixtureMode): ModePrev
     channels: modeChannels(def, mode).map(({ capabilities, ...channel }) => ({
       ...channel,
       zones: zonesByOffset.get(channel.offset) ?? [],
-      ranges: capabilities.map((capability) => ({ ...namedRange(capability), kind: capabilityKind(capability) })).sort((a, b) => a.min - b.min),
+      ranges: capabilities.map((capability) => ({ ...namedRange(capability, images), kind: capabilityKind(capability) })).sort((a, b) => a.min - b.min),
     })),
   };
 }

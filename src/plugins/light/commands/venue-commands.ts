@@ -60,7 +60,7 @@ export function registerVenueCommands(common: ShowCommandScope): void {
     name: "venue.library.mode",
     title: "Canaux d’un mode de la bibliothèque",
     titleEn: "Library mode channels",
-    description: "The ordered channels of one DMX mode of a library model, with their names, attributes, colour components, zone numbers and DMX ranges from the definition with their capability kinds. Offsets are 0-based, zone numbers are 1-based. No fixture needs to be patched.",
+    description: "The ordered channels of one DMX mode of a library model, with their names, attributes, colour components, zone numbers and DMX ranges from the definition with their capability kinds and optional artwork references (asset keys only for managed images). Offsets are 0-based, zone numbers are 1-based. No fixture needs to be patched.",
     right: "dashboards:view",
     readOnly: true,
     profiles: ["setup"],
@@ -70,7 +70,7 @@ export function registerVenueCommands(common: ShowCommandScope): void {
       const { def, mode } = venue.definitionModeFor(names);
       if (!def) throw new CommandError("invalid", say(`définition introuvable : ${names.manufacturer} ${names.model}`, `definition not found: ${names.manufacturer} ${names.model}`));
       if (!mode) throw new CommandError("invalid", say(`mode inconnu pour ${names.model} : ${names.mode}`, `unknown mode for ${names.model}: ${names.mode}`));
-      return modePreview(def, mode);
+      return modePreview(def, mode, venue.rangeArtwork);
     },
   });
   reg.register({
@@ -123,7 +123,7 @@ export function registerVenueCommands(common: ShowCommandScope): void {
     title: "Canaux des fixtures",
     titleEn: "Fixture channels",
     description:
-      "Channels of each patched fixture (with its model, universe, start address, type and marker colour) from its definition: offset (0-based from its address), name, attribute (intensity, color, strobe…), colour component of a colour channel and, for a channel cut into functions, its named ranges (min, max, name: a mode, a colour preset, a macro) and the same ranges read as working modes (modes: name, min, max, variants — consecutive ranges sharing a name once a number or a speed word is taken off, « Auto 1 », « Auto 2 » — and continuous for one wide range whose value is a speed; fixture.channel.mode sets one). Fixtures without a definition have none (give offsets by hand).",
+      "Channels of each patched fixture (with its model, universe, start address, type and marker colour) from its definition: offset (0-based from its address), name, attribute (intensity, color, strobe…), colour component of a colour channel and, for a channel cut into functions, its named ranges (min, max, name: a mode, a colour preset, a macro) and the same ranges read as working modes (modes: name, min, max, variants — consecutive ranges sharing a name once a number or a speed word is taken off, « Auto 1 », « Auto 2 » — and continuous for one wide range whose value is a speed; fixture.channel.mode sets one). An illustrated range includes its artwork reference and, for managed images, the asset key. A single illustrated range is included too. Fixtures without a definition have none (give offsets by hand).",
     right: "dashboards:view",
     readOnly: true,
     profiles: ["setup", "design"],
@@ -137,7 +137,8 @@ export function registerVenueCommands(common: ShowCommandScope): void {
             : modeChannels(r.def, r.mode).map(({ capabilities, ...channel }) => ({
                 ...channel,
                 // Grouped variants for the live panel, alongside the original ranges.
-                ...(capabilities.length > 1 ? { ranges: namedRanges(capabilities), modes: channelModes(capabilities) } : {}),
+                ...(capabilities.length > 1 || capabilities.some((cap) => venue.rangeArtwork.has(cap)) ? { ranges: namedRanges(capabilities, venue.rangeArtwork) } : {}),
+                ...(capabilities.length > 1 ? { modes: channelModes(capabilities) } : {}),
               }));
         return { id: f.id, name: f.name, model: `${f.manufacturer} ${f.model}`, universe: f.universe, address: f.address, ...(f.color ? { color: f.color } : {}), ...("error" in r ? {} : { type: r.def.type }), channels };
       }),

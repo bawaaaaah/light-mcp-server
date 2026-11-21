@@ -13,7 +13,8 @@ import path from "node:path";
 import { z } from "zod";
 import type { FolderStore, Collection } from "../data/store.js";
 import { answersTo, legacyNamesOf, listQxfFiles, readDefinitionText } from "./definition-files.js";
-import { findDefinition, findMode, parseQxf, strobeHz, type ColorComponent, type FixtureDefinition, type FixtureMode } from "./qxf-import.js";
+import type { RangeArtwork } from "./gobo-reference.js";
+import { findDefinition, findMode, parseLibraryQxf, strobeHz, type FixtureCapability, type ColorComponent, type FixtureDefinition, type FixtureMode } from "./qxf-import.js";
 import type { Position } from "../engine/move.js";
 import { displayHex } from "../engine/display.js";
 import { hasRgbw, headsOf } from "./heads.js";
@@ -224,6 +225,8 @@ export class Venue {
   /** Names, sizes and dates of the .qxf files last read, and the errors they gave. */
   private definitionStamp = "";
   private definitionErrors: string[] = [];
+  /** Artwork belongs to a capability; reloaded definitions release their old entries. */
+  readonly rangeArtwork = new WeakMap<FixtureCapability, RangeArtwork>();
   /** The names the library gave each Latin-1 definition when it read every file as UTF-8 (accents lost as U+FFFD). */
   private legacyNames = new Map<FixtureDefinition, { manufacturer: string; model: string }>();
 
@@ -324,7 +327,8 @@ export class Venue {
     for (const f of files) {
       try {
         const read = readDefinitionText(f);
-        const def = parseQxf(read.text); // a Latin-1 file keeps its accents
+        const { def, artwork } = parseLibraryQxf(read.text); // a Latin-1 file keeps its accents
+        for (const [capability, image] of artwork) this.rangeArtwork.set(capability, image);
         defs.push(def);
         // its names as the library read them before (UTF-8, accents lost as U+FFFD): fixtures patched then still find it
         const legacy = legacyNamesOf(def, read.encoding);

@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
 import { systemContext, type CommandError } from "../../../src/plugins/light/commands/registry.js";
-import type { ModePreview } from "../../../src/plugins/light/venue/channel-list.js";
+import { qxfArtworkBindings } from "../../../src/plugins/light/venue/qxf-import.js";
+import { modelKey } from "../../../src/plugins/light/venue/overrides.js";
+import type { ModePreview, NamedRange } from "../../../src/plugins/light/venue/channel-list.js";
 import { IntentionSchema } from "../../../src/plugins/light/knowledge/intentions.js";
 
 /**
@@ -95,6 +97,84 @@ describe("fixture modes: DMX mode and a channel's working mode (T6)", () => {
     await run("venue.fixture.put", { fixture: { ...names, id: "gobo", name: "Gobo", universe: 1, address: 30 } });
     const patched = (await run("venue.fixture.channels") as { id: string; channels: { ranges?: unknown }[] }[]).find((f) => f.id === "gobo");
     expect(patched?.channels[4]?.ranges).to.deep.equal([{ name: "Open", min: 0, max: 9 }, { name: "Triangle", min: 10, max: 20 }]);
+  });
+
+  it("describes native and attached artwork of the winning aliased definition without fetching pictures", async () => {
+    const key = { id: "ab".repeat(32), format: "svg" } as const;
+    const managed = `light-gobos/${key.id}.svg`;
+    const vendor = "  https://vendor.invalid/wheel.svg  ";
+    const names = { manufacturer: "Test", model: "Former Wheel", mode: "Old" };
+    const target = { manufacturer: "Test", model: "New Wheel" };
+    const content = `<FixtureDefinition><Manufacturer>Test</Manufacturer><Model>New Wheel</Model><Type>Other</Type>
+      <Channel Name="Wheel"><Capability Min="0" Max="127" Preset="GoboMacro" Res="shadow.svg">Twin</Capability></Channel>
+      <Channel Name="Wheel">
+       <Capability Min="128" Max="255" Preset="ColorMacro" Res1="#224466">Twin<?light-gobo-image ref="${managed}"?></Capability>
+       <Capability Min="0" Max="127" Preset="GoboMacro" Res="${vendor}" Res1="ignored">Twin</Capability>
+      </Channel>
+      <Channel Name="Fixed"><Capability Min="0" Max="255" Preset="GenericPicture" Res1="${managed}">Alone</Capability></Channel>
+      <Channel Name="Plain"><Capability Min="0" Max="255" Preset="StrobeFrequency" Res1="1">Plain</Capability></Channel>
+      <Mode Name="Actual"><Channel Number="0">Wheel</Channel><Channel Number="1">Fixed</Channel><Channel Number="2">Plain</Channel></Mode></FixtureDefinition>`;
+    writeFixtureFile(join(dataRoot, "fixtures", "art.qxf"), content.replaceAll(managed, "wrong.svg").replace(vendor, "wrong.svg"));
+    const own = join(plugin.venue.store.root, "fixture-definitions");
+    mkdirSync(own, { recursive: true });
+    writeFixtureFile(join(own, "art.qxf"), content);
+    plugin.venue.aliases.put({ id: modelKey(names.manufacturer, names.model), from: { manufacturer: names.manufacturer, model: names.model }, to: target, modes: { Old: "Actual" } });
+    const native = { reference: vendor };
+    const attached = { reference: managed, asset: key };
+    // A blob read would reject this deliberately corrupt managed file.
+    mkdirSync(join(dataRoot, "gobos"), { recursive: true });
+    writeFixtureFile(join(dataRoot, "gobos", key.id + ".svg"), "not artwork");
+    const fetch = globalThis.fetch;
+    let requests = 0;
+    globalThis.fetch = () => { requests++; throw new Error("unexpected network fetch"); };
+    try {
+      const preview = await run("venue.library.mode", names) as ModePreview;
+      expect(preview.name).to.equal("Actual");
+      // The library sorts by DMX value, whereas the flat patch ranges retain source order.
+      expect(preview.channels[0]?.ranges.map((r) => [r.min, r.artwork])).to.deep.equal([[0, native], [128, attached]]);
+      expect(preview.channels[1]?.ranges[0]?.artwork).to.deep.equal(attached);
+      expect(preview.channels[2]?.ranges[0]).not.to.have.property("artwork");
+      await run("venue.fixture.put", { fixture: { ...names, id: "art", name: "Art", universe: 1, address: 45 } });
+      const fixtures = await run("venue.fixture.channels") as { id: string; channels: { ranges?: NamedRange[]; modes?: unknown[] }[] }[];
+      const channels = fixtures.find((f) => f.id === "art")!.channels;
+      expect(channels[0]?.ranges?.map((r) => [r.min, r.artwork])).to.deep.equal([[128, attached], [0, native]]);
+      expect(channels[0]?.modes).to.have.length(2);
+      expect(channels[1]).to.deep.include({ ranges: [{ min: 0, max: 255, name: "Alone", artwork: attached }] });
+      expect(channels[1]).not.to.have.property("modes");
+      expect(channels[2]).not.to.have.property("ranges");
+      expect(requests).to.equal(0);
+    } finally {
+      globalThis.fetch = fetch;
+    }
+  });
+
+  it("reads legacy Color picture references independently of another channel's Res1 attribute", async () => {
+    for (const hasOtherResource of [false, true]) {
+      const model = hasOtherResource ? "With resource" : "Color only";
+      const xml = `<FixtureDefinition><Manufacturer>Test</Manufacturer><Model>${model}</Model><Type>Other</Type>
+        <Channel Name="Wheel">
+          <Capability Min="0" Max="127" Preset="GenericPicture" Color="#abcdef">Picture</Capability>
+          <Capability Min="128" Max="255" Preset="ColorMacro" Color="#abcdef">Colour</Capability>
+        </Channel>
+        ${hasOtherResource ? '<Channel Name="Strobe"><Capability Min="0" Max="255" Preset="StrobeFrequency" Res1="8">Fast</Capability></Channel>' : ""}
+        <Mode Name="M"><Channel Number="0">Wheel</Channel></Mode></FixtureDefinition>`;
+      writeFixtureFile(join(dataRoot, "fixtures", model + ".qxf"), xml);
+      const preview = await run("venue.library.mode", { manufacturer: "Test", model, mode: "M" }) as ModePreview;
+      expect(preview.channels[0]?.ranges.map((r) => r.artwork)).to.deep.equal([{ reference: "#abcdef" }, undefined]);
+      expect([...qxfArtworkBindings(xml).values()]).to.deep.equal(["#abcdef"]);
+    }
+  });
+
+  it("keeps the native fallback and the other ranges readable when one private instruction is malformed", async () => {
+    const xml = `<FixtureDefinition><Manufacturer>Test</Manufacturer><Model>Legacy</Model><Type>Other</Type>
+      <Channel Name="Wheel">
+        <Capability Min="0" Max="125" Preset="GoboMacro" Res1="first.svg">First<?light-gobo-image ref="bad"?></Capability>
+        <Capability Min="126" Max="255" Preset="GoboMacro" Res1="second.svg">Second</Capability>
+      </Channel><Mode Name="M"><Channel Number="0">Wheel</Channel></Mode></FixtureDefinition>`;
+    writeFixtureFile(join(dataRoot, "fixtures", "legacy-art.qxf"), xml);
+    expect(() => qxfArtworkBindings(xml)).to.throw(); // Mutation and archive validation still reject the bad instruction.
+    const preview = await run("venue.library.mode", { manufacturer: "Test", model: "Legacy", mode: "M" }) as ModePreview;
+    expect(preview.channels[0]?.ranges.map((r) => r.artwork)).to.deep.equal([{ reference: "first.svg" }, { reference: "second.svg" }]);
   });
 
   it("refuses a mode the definition does not have, naming those it has, and a fixture without a definition", async () => {
