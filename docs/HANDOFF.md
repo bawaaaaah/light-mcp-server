@@ -2,6 +2,12 @@
 
 Point d'entrée pour un agent ou un humain qui reprend le projet. **À lire en premier.**
 
+## Reprise du chantier lyres (2026-11-21)
+
+- La branche locale `fix/t2-look-restart-mid-fade` porte la reprise. La [liste de travail](todo.md) détaille les lots et les essais en régie encore ouverts.
+- T50 permet d’exporter et d’importer l’installation au format `.lightinstall`. T56 prévisualise les canaux des modes multicanaux avant d’ajouter un appareil à la scène.
+- L’éditeur de définition T39 réunit les corrections du lieu, la simulation DMX, l’historique de migration et l’essai temporaire Art-Net unicast avec confirmation. L’accusé porte sur la remise locale du datagramme. La réception et le retour sur le projecteur attendent un essai en régie. Les images de roue et de gobo T19 acceptent les formats PNG et SVG statiques.
+
 ## Où on en est (2026-10-22)
 - **v0 fonctionnellement complète côté logiciel**, en attente des tests matériel de l'utilisateur (fin de semaine).
 - **Prototypes** : [research/proto-resultats.md](research/proto-resultats.md). **Tests sur le Mac (2026-10-14)** : P1 (bus IAC), P2, P3 (rack chargé dans Live), P4/P5 (horloge, SPP, aftertouch depuis Live), P7, P9 à P11 validés ; **vrai show importé et auto-testé : 92/92 mappings, cadence 100 %**. Restent : P8 (Live Set dans Live), la bascule QLC+ et la sortie vers le node regardée sur scène (P6, découverte sur le réseau lumière, validé le 2026-10-21 : un node à deux ports, l'un en Art-Net, l'autre en sACN), hotplug USB, regard sur la vraie scène ; **réimporter le workspace** sur le Mac (la réimportation garde les retouches faites à la main, voir [tests-mac](tests-mac.md) § 6 bis) : depuis le 2026-10-15 l'import convertit aussi les Scenes et matrices RGB lancées par un widget, les faders Playback, les Submasters au milieu de faders, les séquences de machines (canaux bruts), le gradateur « Generic » ; copier d'abord dans `data/fixtures/` les `.qxf` du dossier QLC+ de l'utilisateur et ceux fournis avec QLC+. **Vérifié hors Mac sur les 16 workspaces de l'utilisateur** : aucune définition manquante, plus aucune fonction lancée par un widget laissée de côté (hors fonctions vides ou supprimées) ; sur deux d'entre eux, tous les looks allument, lint sans erreur, auto-test 100 %.
