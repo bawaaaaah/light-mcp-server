@@ -2464,6 +2464,18 @@ export class ShowRuntime {
     };
   }
 
+  /** A single requested byte under the installed fixture's static rules, using a private frame and
+   * a copy of Reset's last safe values. Timed rules, console parks, motion and blackout remain live-only. */
+  simulateChannel(fixture: ResolvedFixture, offset: number, value: number, output: Uint8Array): { staticValue: number; clamps: Clamp[] } {
+    const buffer = Uint8Array.from(output);
+    const index = fixture.patch.address - 1 + offset;
+    buffer[index] = value;
+    const rules = this.rulesInForce();
+    const clamps = applyRules(rules.filter(rule => !isBuiltinRule(rule.id)), fixture, buffer, this.zoneLookup());
+    if (rules.some(rule => rule.id === RESET_RULE_ID)) clamps.push(...holdAtRest(fixture, buffer, new Map(this.atRest)));
+    return { staticValue: buffer[index]!, clamps: clamps.filter(clamp => clamp.channel === fixture.mode.channels[offset]) };
+  }
+
   /** Since when each channel bound by a duration rule has been above its level (rules.ts, applyHolds). */
   private readonly holdSince = new Map<string, number>();
   /** Last pan/tilt sent per axis (applySpeeds), and last value per steady channel (applySteady). */

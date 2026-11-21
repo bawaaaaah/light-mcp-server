@@ -379,8 +379,8 @@ export class Venue {
   }
 
   /** Every definition read from a file, with its full path and its name as the library lists it, in reading order. */
-  libraryFiles(): { def: FixtureDefinition; path: string; source: string }[] {
-    this.refreshDefinitions();
+  libraryFiles(refresh = true): { def: FixtureDefinition; path: string; source: string }[] {
+    if (refresh) this.refreshDefinitions();
     return this.definitions.map((def, i) => ({ def, path: this.definitionPaths[i]!, source: this.definitionSources[i]! }));
   }
 

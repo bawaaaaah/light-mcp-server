@@ -250,7 +250,7 @@ export class LightPlugin implements McpPlugin {
     registerColourPresetCommands(this.commands, this.runtime, this.colours);
     registerImportCommands(this.commands, { runtime: this.runtime, show: this.show, mappings, mapper: this.mapper, tempo: this.tempo, importsDir: path.join(dataRoot, "imports"), fixturesDir: path.join(dataRoot, "fixtures"), ...(opts.now ? { now: opts.now } : {}) });
     // the fixture library (T20b): list, duplicates, duplicate, delete to a trash, merge (pick or alias)
-    registerLibraryCommands(this.commands, { runtime: this.runtime, dataRoot, venue: () => this.config.venue, definitionReviewKey: opts.definitionReviewKey, ...(opts.now ? { now: opts.now } : {}) });
+    registerLibraryCommands(this.commands, { runtime: this.runtime, engine: this.engine, dataRoot, venue: () => this.config.venue, definitionReviewKey: opts.definitionReviewKey, ...(opts.now ? { now: opts.now } : {}) });
 
     // files: open, copy, archive, restore, backups
     this.files = {

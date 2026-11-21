@@ -5,7 +5,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, statSync } f
 import path from "node:path";
 import { z } from "zod";
 import { say } from "../../../core/lang.js";
-import { MAX_DEFINITION_BYTES } from "../data/archive-fixtures.js";
+import { MAX_DEFINITION_BYTES, normalisedDefinition } from "../data/archive-fixtures.js";
 import { FolderStore, stableStringify } from "../data/store.js";
 import { settingsOn, showsOnVenue, unreadableWhy } from "../data/show-folders.js";
 import { PatchedFixtureSchema } from "../venue/venue.js";
@@ -22,6 +22,7 @@ import { artworkBindingsChanged, parseQxf, qxfArtworkBindings, type FixtureDefin
 import type { GoboImageStore } from "../venue/gobo-image-store.js";
 import { managedGoboKey, type GoboReference } from "../venue/gobo-reference.js";
 import { draftValues } from "../venue/qxf-roundtrip.js";
+import { auditionSelection, previewAudition } from "./library-edit-audition.js";
 import type { LibraryServices } from "./library-commands.js";
 import { withDefinitionLocks } from "../venue/definition-lock.js";
 import { checkMigrationVenue, readMigrationShow } from "./library-edit-inventory.js";
@@ -66,7 +67,7 @@ const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
 
 const historyFile = (name: string) => path.join("fixture-definitions", name);
 
-export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServices, libraryFile: (id: string) => SourceFile, artwork: GoboImageStore): void {
+export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServices, libraryFile: (id: string, refresh?: boolean) => SourceFile, artwork: GoboImageStore): void {
   const venue = s.runtime.venue;
   const place = () => [realpathSync(s.dataRoot), s.venue(), path.basename(s.runtime.store.root)];
 
@@ -108,11 +109,11 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     return digest(stableStringify([place(), source.kind === "library" ? source : source.kind, read && digest(read.bytes)]));
   }
 
-  function open(source: QxfEditSource) {
+  function open(source: QxfEditSource, refresh = true) {
     let file: SourceFile | undefined;
     let read: DefinitionText | undefined;
     if (source.kind === "library") {
-      file = libraryFile(source.id);
+      file = libraryFile(source.id, refresh);
       if (source.action === "edit" && file.folder !== "venue") {
         throw new CommandError("invalid", say("Le fichier partagé s’édite en copie privée.", "Edit a shared file as a private copy."));
       }
@@ -124,7 +125,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       read = decodeDefinition(Buffer.from(source.base64, "base64"));
     }
     const version = openedVersion(source, read);
-    return { read, sourceFile: file, file: source.kind === "library" && source.action === "edit" ? file : undefined, version };
+    return { read, origin: file, file: source.kind === "library" && source.action === "edit" ? file : undefined, version };
   }
 
   function checkPatchOnDisk(): void {
@@ -322,9 +323,24 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     right: "dashboards:view", readOnly: true, profiles: ["setup"], schema: z.object({ source: librarySourceSchema, version: z.string() }),
     run: ({ source, version }) => {
       const opened = open(source);
-      if (!opened.sourceFile || !opened.read || opened.version !== version) throw stale();
+      if (!opened.origin || !opened.read || opened.version !== version) throw stale();
       checkCorrectionVenue(s.runtime);
-      return { file: opened.sourceFile.file, ...definitionCorrectionTargets(venue, opened.sourceFile, opened.read.bytes) };
+      return { file: opened.origin.file, ...definitionCorrectionTargets(venue, opened.origin, opened.read.bytes) };
+    },
+  });
+  reg.register({
+    name: "library.edit.audition.preview", title: "Simuler un canal du brouillon", titleEn: "Simulate a draft channel",
+    description: "Simulate one draft slot or range by its row IDs. Optionally compare with the currently patched fixture, the last rendered byte and its static rule limits. No live state is changed.",
+    right: "show:write", readOnly: true, origins: ANSWERING_ORIGINS, profiles: ["setup"],
+    schema: z.object({ source: qxfSourceSchema, version: z.string(), draft: qxfDraftSchema, ...auditionSelection.shape }),
+    run: (a, ctx) => {
+      if (a.fixture && !ctx.can("dashboards:view")) throw new CommandError("forbidden", say("Droit requis pour lire la sortie : dashboards:view.", "Reading output requires dashboards:view."));
+      // The simulation must not adopt definitions changed on disk into the running show.
+      const { read, origin, version } = open(a.source, false);
+      if (a.version !== version) throw stale();
+      if (!origin || !read) return previewAudition(s, a);
+      if (normalisedDefinition(parseQxf(read.text)) !== normalisedDefinition(origin.def)) throw stale();
+      return previewAudition(s, a, { definition: origin.def, draft: readQxfDraft(read.text) });
     },
   });
   reg.register({

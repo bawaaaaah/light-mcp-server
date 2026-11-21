@@ -24,8 +24,10 @@ import { withDefinitionLocks } from "../venue/definition-lock.js";
 import { GoboImageStore } from "../venue/gobo-image-store.js";
 import { registerGoboCommands } from "./gobo-commands.js";
 import { registerLibraryEditCommands } from "./library-edit-commands.js";
+import type { DmxEngine } from "../engine/dmx-engine.js";
 
 export interface LibraryServices {
+  engine: Pick<DmxEngine, "output" | "frames" | "isBlackout" | "parked">;
   definitionReviewKey?: () => string | Promise<string>;
   runtime: ShowRuntime;
   dataRoot: string;
@@ -50,17 +52,17 @@ const MAX_SAME_STRUCTURE = 8;
 /** The venue's two library folders (Venue.libraryDirs: its own first, then the shared one). */
 const dirsOf = (venue: Venue): LibraryDirs => ({ venue: venue.libraryDirs[0] ?? "", shared: venue.libraryDirs[1] ?? "" });
 
-function filesOf(venue: Venue): LibraryFile[] {
+function filesOf(venue: Venue, refresh = true): LibraryFile[] {
   const dirs = dirsOf(venue);
-  return venue.libraryFiles().flatMap((f) => {
+  return venue.libraryFiles(refresh).flatMap((f) => {
     const folder = folderOf(dirs, f.path);
     return folder ? [{ id: libraryId(folder, path.basename(f.path)), file: path.basename(f.path), folder, path: f.path, def: f.def }] : [];
   });
 }
 
-const fileById = (venue: Venue, id: string): LibraryFile => {
+const fileById = (venue: Venue, id: string, refresh = true): LibraryFile => {
   parseLibraryId(id); // a malformed id says so
-  const f = filesOf(venue).find((x) => x.id === id);
+  const f = filesOf(venue, refresh).find((x) => x.id === id);
   if (!f) throw new CommandError("failed", say(`définition inconnue : ${id}`, `unknown definition: ${id}`), { unknown: "definition" });
   return f;
 };
@@ -223,7 +225,7 @@ export function registerLibraryCommands(reg: CommandRegistry, s: LibraryServices
   const now = () => s.now?.() ?? Date.now();
   const artwork = new GoboImageStore(s.dataRoot);
   registerGoboCommands(reg, artwork, path.join(s.dataRoot, "fixtures"));
-  registerLibraryEditCommands(reg, s, (id) => fileById(venue, id), artwork);
+  registerLibraryEditCommands(reg, s, (id, refresh) => fileById(venue, id, refresh), artwork);
   const IdSchema = z.string().min(1).describe("a definition: venue/<file> (this venue's own folder) or shared/<file> (data/fixtures), as library.list gives it");
 
   /** One row of the list. */

@@ -110,7 +110,7 @@ function unique(values: string[], label: string): void {
   }
 }
 
-function validateDraft(draft: QxfDraft): void {
+export function validateQxfDraft(draft: QxfDraft): void {
   unique(draft.channels.map((channel) => channel.name), "Channel");
   unique(draft.channels.map((channel) => channel.id), "Channel ID");
   unique(draft.modes.map((mode) => mode.name), "Mode");
@@ -319,7 +319,7 @@ function modeOrigins(root: QxfFragment, modes: QxfModeDraft[]): Map<string, numb
 }
 
 function writeStructure(root: QxfFragment, draft: QxfDraft): void {
-  validateDraft(draft);
+  validateQxfDraft(draft);
   const origins = modeOrigins(root, draft.modes);
   const targets = new AliasTargets(root, draft, origins);
   root.rows("Channel", draft.channels, (channel) => sourceIndex(channel.id, "channel"), (child, channel) => writeChannel(child, channel, targets), ["Mode", "Physical"]);
