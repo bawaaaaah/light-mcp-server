@@ -204,7 +204,7 @@ export class ColourLayer {
   }
 
   /** The fixtures a look paints: its canvas's, but those its groups exclude. */
-  private fixturesPainted(look: Look): Set<string> {
+  fixturesPainted(look: Look): Set<string> {
     const out = new Set<string>();
     if (look.technique.kind === "aucune") return out; // it only moves heads: their colour stays
     try {

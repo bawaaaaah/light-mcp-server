@@ -1031,6 +1031,18 @@ export class ShowRuntime {
     return this.colours.paintedByLooks(fixture);
   }
 
+  /** A test source must not replace an existing look, fader or manual colour on the fixture.
+   * Include fading, held and parked snapshots, whose channel targets can differ from the library. */
+  auditionLightFactor(fixture: string): number | undefined {
+    if (this.manualColour(fixture) || this.faders.list().some(f => f.channels.some(c => c.fixture === fixture))) return undefined;
+    const uses = ({ look }: { look: Look }) => look.channels?.targets.some(t => t.fixture === fixture) || this.colours.fixturesPainted(look).has(fixture);
+    for (const entries of [this.active, this.releasing, this.playback.parked]) {
+      for (const entry of entries.values()) if (uses(entry)) return undefined;
+    }
+    for (const fade of this.crossfades.values()) if (fade.outgoing.some(uses)) return undefined;
+    return this.intensityOf(fixture);
+  }
+
   /** The colour a fixture holds by hand (`#rrggbb`), if any (a release fading out holds none). */
   manualColour(fixture: string): string | undefined {
     return this.colours.colourOf(fixture);

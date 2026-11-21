@@ -233,6 +233,11 @@ function physicalOf(node: unknown): { panMax?: number; tiltMax?: number; beamAng
   return { ...(panMax ? { panMax } : {}), ...(tiltMax ? { tiltMax } : {}), ...(beamAngle ? { beamAngle } : {}), ...(beamAngleMin ? { beamAngleMin } : {}) };
 }
 
+/** QXF evidence that a definition is a machine, even when its selected mode has only LEDs. */
+export function describesMachine(kind: string, channels: ReadonlyMap<string, FixtureChannel>): boolean {
+  return MACHINE_TYPE.test(kind) || [...channels.keys()].some(name => MACHINE_ONLY.test(name));
+}
+
 /**
  * A machine's outputs are tagged « machine », so a rule can forbid them (« the AI never fires the
  * CO2 »): fog, haze, bubbles, flames… anywhere; a fan, a pump, a valve or a plain « Output » only on
@@ -240,7 +245,7 @@ function physicalOf(node: unknown): { panMax?: number; tiltMax?: number; beamAng
  * on a light, a fan is its cooling, never to stop. Its working ranges are tagged, or the whole channel when the definition gives none.
  */
 function tagMachineOutputs(channels: Map<string, FixtureChannel>, kind: string): void {
-  const machine = MACHINE_TYPE.test(kind) || [...channels.keys()].some((n) => MACHINE_ONLY.test(n));
+  const machine = describesMachine(kind, channels);
   const resting = (c: FixtureCapability) => capabilityKind(c) === "neutral" || /\b(off|stop|closed?)\b|no function/i.test(c.name);
   for (const ch of channels.values()) {
     if (ch.attribute === "maintenance" || ch.attribute === "color" || !(MACHINE_ONLY.test(ch.name) || (machine && (MACHINE_OUTPUT.test(ch.name) || MACHINE_PART.test(ch.name))))) continue;

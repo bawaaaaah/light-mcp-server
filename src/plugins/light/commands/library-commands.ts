@@ -23,6 +23,7 @@ import { say } from "../../../core/lang.js";
 import { withDefinitionLocks } from "../venue/definition-lock.js";
 import { GoboImageStore } from "../venue/gobo-image-store.js";
 import { registerGoboCommands } from "./gobo-commands.js";
+import type { PhysicalAuditionServices } from "./library-audition-commands.js";
 import { registerLibraryEditCommands } from "./library-edit-commands.js";
 import type { DmxEngine } from "../engine/dmx-engine.js";
 
@@ -220,12 +221,12 @@ export function addDefinition(
   });
 }
 
-export function registerLibraryCommands(reg: CommandRegistry, s: LibraryServices): void {
+export function registerLibraryCommands(reg: CommandRegistry, s: LibraryServices, physicalAudition?: PhysicalAuditionServices): void {
   const venue = s.runtime.venue;
   const now = () => s.now?.() ?? Date.now();
   const artwork = new GoboImageStore(s.dataRoot);
   registerGoboCommands(reg, artwork, path.join(s.dataRoot, "fixtures"));
-  registerLibraryEditCommands(reg, s, (id, refresh) => fileById(venue, id, refresh), artwork);
+  registerLibraryEditCommands(reg, s, (id, refresh) => fileById(venue, id, refresh), artwork, physicalAudition);
   const IdSchema = z.string().min(1).describe("a definition: venue/<file> (this venue's own folder) or shared/<file> (data/fixtures), as library.list gives it");
 
   /** One row of the list. */

@@ -23,6 +23,7 @@ import { artworkBindingsChanged, parseQxf, qxfArtworkBindings, type FixtureDefin
 import type { GoboImageStore } from "../venue/gobo-image-store.js";
 import { managedGoboKey, type GoboReference } from "../venue/gobo-reference.js";
 import { draftValues } from "../venue/qxf-roundtrip.js";
+import { registerPhysicalAudition, type PhysicalAuditionServices } from "./library-audition-commands.js";
 import { auditionSelection, previewAudition } from "./library-edit-audition.js";
 import type { LibraryServices } from "./library-commands.js";
 import { withDefinitionLocks } from "../venue/definition-lock.js";
@@ -68,7 +69,7 @@ const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
 
 const historyFile = (name: string) => path.join("fixture-definitions", name);
 
-export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServices, libraryFile: (id: string, refresh?: boolean) => SourceFile, artwork: GoboImageStore): void {
+export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServices, libraryFile: (id: string, refresh?: boolean) => SourceFile, artwork: GoboImageStore, physicalAudition?: PhysicalAuditionServices): void {
   const venue = s.runtime.venue;
   // Keep one analysed source (bounded by MAX_DEFINITION_BYTES); neither drafts nor patch/rule results are cached.
   let auditionSource: { version: string; definition: FixtureDefinition; draft: QxfDraft } | undefined;
@@ -129,6 +130,18 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     }
     const version = openedVersion(source, read);
     return { read, origin: file, file: source.kind === "library" && source.action === "edit" ? file : undefined, version };
+  }
+
+  function auditionDefinition(source: QxfEditSource, version: string) {
+    const opened = open(source, false);
+    if (opened.version !== version) throw stale();
+    const { read, origin } = opened;
+    if (!origin || !read) return undefined;
+    if (auditionSource?.version !== version || auditionSource.definition !== origin.def) {
+      if (normalisedDefinition(parseQxf(read.text)) !== normalisedDefinition(origin.def)) throw stale();
+      auditionSource = { version, definition: origin.def, draft: readQxfDraft(read.text) };
+    }
+    return auditionSource;
   }
 
   function checkPatchOnDisk(): void {
@@ -348,15 +361,17 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     run: (a, ctx) => {
       if (a.fixture && !ctx.can("dashboards:view")) throw new CommandError("forbidden", say("Droit requis pour lire la sortie : dashboards:view.", "Reading output requires dashboards:view."));
       // The simulation must not adopt definitions changed on disk into the running show.
-      const { read, origin, version } = open(a.source, false);
-      if (a.version !== version) throw stale();
-      if (!origin || !read) return previewAudition(s, a);
-      if (auditionSource?.version !== version || auditionSource.definition !== origin.def) {
-        if (normalisedDefinition(parseQxf(read.text)) !== normalisedDefinition(origin.def)) throw stale();
-        auditionSource = { version, definition: origin.def, draft: readQxfDraft(read.text) };
-      }
-      return previewAudition(s, a, auditionSource);
+      return previewAudition(s, a, auditionDefinition(a.source, a.version));
     },
+  });
+  if (physicalAudition) registerPhysicalAudition(reg, s, physicalAudition, a => {
+    checkPatchOnDisk();
+    checkShowVenue(path.basename(s.runtime.store.root));
+    // A newly dropped private model could shadow the reviewed file. Do not adopt it while testing.
+    if (venue.prepareDefinitionRefresh(false)) throw stale();
+    const definition = auditionDefinition(a.source, a.version);
+    if (!definition) throw stale();
+    return definition;
   });
   reg.register({
     name: "library.edit", title: "Enregistrer une définition privée", titleEn: "Save a private fixture definition",
