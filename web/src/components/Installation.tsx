@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactElement } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import type { InstallItem } from "../../../src/plugins/light/data/install-archive.js";
 import type { InstallOptions, InstallPreview, InstallRow } from "../../../src/plugins/light/data/install-plan.js";
 import { canRemoveInstallItem, defaultInstallItem } from "../../../src/plugins/light/data/install-wire.js";
@@ -95,6 +95,20 @@ interface ImportRecipe {
 }
 
 const emptyRecipe: ImportRecipe = { mode: "merge", checked: new Set(), copies: new Set(), importSecrets: false, password: "" };
+const emptySource: ImportSource = { items: [], rows: new Map(), destination: new Map(), encrypted: false };
+
+async function readImportSource(file: File): Promise<{ source: ImportSource; preview: InstallPreview }> {
+  // Without the recipe, the preview gives the archive's original rows, before copies and removals.
+  const [{ items: localItems }, preview] = await Promise.all([installationInventory(), installationImport(file, {})]);
+  return {
+    source: {
+      items: preview.items, encrypted: preview.encrypted,
+      rows: new Map(preview.rows.map((row) => [row.key, row])),
+      destination: new Map(localItems.map((item) => [item.key, item])),
+    },
+    preview,
+  };
+}
 
 function satisfied(source: ImportSource): ReadonlySet<string> {
   return new Set([...source.destination.keys()].filter((key) => !source.rows.has(key) || source.rows.get(key)?.status === "identical"));
@@ -108,6 +122,42 @@ function removalCandidates(source: ImportSource, recipe: ImportRecipe): InstallI
     kinds.has(item.kind) && !source.rows.has(item.key) && canRemoveInstallItem(item) && (item.kind !== "secret" || recipe.importSecrets));
 }
 
+function importSelection(source: ImportSource, recipe: ImportRecipe) {
+  const removals = removalCandidates(source, recipe);
+  const conflicts = source.items.filter((item) => recipe.mode === "merge" && recipe.checked.has(item.key) && ["show", "venue"].includes(item.kind) && source.rows.get(item.key)?.status === "different");
+  const copies = new Set(conflicts.filter((item) => recipe.copies.has(item.key)).map((item) => item.key));
+  const rows = new Map(source.rows);
+  // An otherwise identical show or definition can be imported with a venue copied to a new id.
+  for (const item of source.items) {
+    const row = rows.get(item.key);
+    const copyVenue = item.kind === "show" ? item.dependencies.some((key) => copies.has(key) && key.startsWith("venues/"))
+      : item.kind === "definition" && copies.has(item.key.split("/").slice(0, 2).join("/"));
+    if (copyVenue && row?.status === "identical") rows.set(item.key, { ...row, status: item.kind === "show" ? "different" : "new" });
+  }
+  const state = { rows, destination: source.destination, removals, importSecrets: recipe.importSecrets };
+  const chosenRemovals = removals.filter((item) => recipe.checked.has(removalKey(item.key)));
+  const removedKeys = new Set(chosenRemovals.map((item) => item.key));
+  const available = new Set([...satisfied(source)].filter((key) => !removedKeys.has(key)));
+  const needsPassword = source.encrypted && source.items.some((item) => item.kind === "secret" && recipe.checked.has(item.key));
+  const options: Partial<InstallOptions> = {
+    selected: [...[...recipe.checked].filter((key) => source.rows.has(key)), ...removedKeys].sort(),
+    mode: recipe.mode, replaceKinds: [...new Set(chosenRemovals.map((item) => item.kind))].sort(), copies: [...copies].sort(),
+    importSecrets: recipe.importSecrets, password: needsPassword ? recipe.password : undefined,
+  };
+  return { removals, conflicts, copies, state, available, needsPassword, options };
+}
+
+function sameConflictStatuses(source: ImportSource, preview: InstallPreview, copies: ReadonlySet<string>): boolean {
+  const planned = new Map(preview.rows.filter(row => row.status !== "removed").map(row => [row.key, row.status]));
+  return source.items.every(item => {
+    if (item.kind !== "show" && item.kind !== "venue") return true;
+    const before = source.rows.get(item.key)?.status;
+    const after = planned.get(item.key);
+    // The plan can mark an identical show different just to attach it to the copied venue.
+    return before === after || (item.kind === "show" && before === "identical" && after === "different" && item.dependencies.some(key => copies.has(key)));
+  });
+}
+
 function InstallationImport({ onClose }: { onClose: () => void }): ReactElement {
   const text = useT();
   const t = text.installation;
@@ -117,23 +167,24 @@ function InstallationImport({ onClose }: { onClose: () => void }): ReactElement 
   const [verified, setVerified] = useState<{ recipe: ImportRecipe; preview: InstallPreview }>();
   const [applied, setApplied] = useState<InstallPreview & { backup?: string }>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [recovering, setRecovering] = useState(false);
+  const [error, setError] = useState<{ message: string; reverify?: boolean }>();
+  const verifyButton = useRef<HTMLButtonElement>(null);
   const currentPreview = verified?.recipe === recipe ? verified.preview : undefined;
+  useLayoutEffect(() => {
+    if (!busy && error?.reverify) verifyButton.current?.focus();
+  }, [busy, error]);
   const close = () => { if (!busy) { if (applied) location.reload(); else onClose(); } };
   const pick = async (nextFile: File) => {
     setFile(nextFile);
     setSource(undefined);
     setRecipe(emptyRecipe);
     setVerified(undefined);
-    setError("");
+    setRecovering(false);
+    setError(undefined);
     setBusy(true);
     try {
-      const [{ items: localItems }, preview] = await Promise.all([installationInventory(), installationImport(nextFile, {})]);
-      const initial = {
-        items: preview.items, encrypted: preview.encrypted,
-        rows: new Map(preview.rows.map((row) => [row.key, row])),
-        destination: new Map(localItems.map((item) => [item.key, item])),
-      };
+      const { source: initial, preview } = await readImportSource(nextFile);
       const nodes = installTree(initial.items, t, { ...initial, removals: [], importSecrets: false });
       const initialKeys = new Set(preview.rows.filter((row) => row.selected).map((row) => row.key));
       const checked = completeTreeSelection(nodes, initialKeys, satisfied(initial));
@@ -142,37 +193,22 @@ function InstallationImport({ onClose }: { onClose: () => void }): ReactElement 
       setRecipe(first);
       if (initialKeys.size === checked.size && [...checked].every((key) => initialKeys.has(key))) setVerified({ recipe: first, preview });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError({ message: e instanceof Error ? e.message : String(e) });
     } finally {
       setBusy(false);
     }
   };
 
-  const removals = source ? removalCandidates(source, recipe) : [];
-  const conflicts = source?.items.filter((item) => recipe.mode === "merge" && recipe.checked.has(item.key) && ["show", "venue"].includes(item.kind) && source.rows.get(item.key)?.status === "different") ?? [];
-  const copies = new Set(conflicts.filter((item) => recipe.copies.has(item.key)).map((item) => item.key));
-  const rows = new Map(source?.rows);
-  // An otherwise identical show or definition can be imported with a venue copied to a new id.
-  for (const item of source?.items ?? []) {
-    const row = rows.get(item.key);
-    const copyVenue = item.kind === "show" ? item.dependencies.some((key) => copies.has(key) && key.startsWith("venues/"))
-      : item.kind === "definition" && copies.has(item.key.split("/").slice(0, 2).join("/"));
-    if (copyVenue && row?.status === "identical") rows.set(item.key, { ...row, status: item.kind === "show" ? "different" : "new" });
-  }
-  const state = source && { rows, destination: source.destination, removals, importSecrets: recipe.importSecrets };
-  const tree = source && state ? installTree(source.items, t, state) : [];
-  const chosenRemovals = removals.filter((item) => recipe.checked.has(removalKey(item.key)));
-  const removedKeys = new Set(chosenRemovals.map((item) => item.key));
-  const available = source ? new Set([...satisfied(source)].filter((key) => !removedKeys.has(key))) : undefined;
+  const { removals, conflicts, copies, state, available, needsPassword, options } = importSelection(source ?? emptySource, recipe);
+  const tree = source ? installTree(source.items, t, state) : [];
   const hasSecrets = source?.items.some((item) => item.kind === "secret") ?? false;
-  const needsPassword = source?.encrypted && source.items.some((item) => item.kind === "secret" && recipe.checked.has(item.key));
 
   const changeMode = (mode: ImportRecipe["mode"]) => {
     const checked = new Set([...recipe.checked].filter((key) => source?.rows.has(key)));
     setRecipe({ ...recipe, mode, copies: new Set(), checked });
   };
   const changeSecrets = (importSecrets: boolean) => {
-    if (!source || !state) return;
+    if (!source) return;
     const secretKeys = new Set([
       ...source.items.filter((item) => item.kind === "secret").map((item) => item.key),
       ...removals.filter((item) => item.kind === "secret").map((item) => removalKey(item.key)),
@@ -184,20 +220,38 @@ function InstallationImport({ onClose }: { onClose: () => void }): ReactElement 
   };
   const transfer = async (apply: boolean) => {
     if (!file) return;
-    const replaceKinds = [...new Set(chosenRemovals.map((item) => item.kind))];
-    const options: Partial<InstallOptions> = {
-      selected: [...[...recipe.checked].filter((key) => source?.rows.has(key)), ...removedKeys],
-      mode: recipe.mode, replaceKinds, copies: [...copies],
-      importSecrets: recipe.importSecrets, password: needsPassword ? recipe.password : undefined,
-    };
     setBusy(true);
-    setError("");
+    setError(undefined);
     try {
+      let refreshed: ImportSource | undefined;
+      let reviewedRecipe = recipe;
+      if (!apply && recovering) {
+        const { source: fresh } = await readImportSource(file);
+        refreshed = fresh;
+        const freshState = importSelection(fresh, recipe).state;
+        const selectable = new CheckTreeModel(installTree(fresh.items, t, freshState)).selection(recipe.checked).states;
+        reviewedRecipe = {
+          ...recipe,
+          checked: new Set([...recipe.checked].filter((key) => selectable.has(key))),
+          copies: new Set([...recipe.copies].filter((key) => fresh.rows.get(key)?.status === "different")),
+        };
+        setSource(fresh);
+        setRecipe(reviewedRecipe);
+        if (JSON.stringify(importSelection(fresh, reviewedRecipe).options) !== JSON.stringify(options)) {
+          setError({ message: t.verifyAdjusted, reverify: true });
+          return;
+        }
+      }
       const preview = await installationImport(file, options, apply);
       if (apply) setApplied(preview);
-      else setVerified({ recipe, preview });
+      else if (refreshed && !sameConflictStatuses(refreshed, preview, copies)) setError({ message: t.verifyAdjusted, reverify: true });
+      else setVerified({ recipe: reviewedRecipe, preview });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (apply) {
+        setVerified(undefined);
+        setRecovering(true);
+      }
+      setError({ message: e instanceof Error ? e.message : String(e), reverify: apply || recovering });
     } finally {
       setBusy(false);
     }
@@ -264,14 +318,14 @@ function InstallationImport({ onClose }: { onClose: () => void }): ReactElement 
               {currentPreview && <InstallMessages preview={currentPreview} />}
             </>
           )}
-          {error && <p role="alert" className="error">{error}</p>}
+          {error && <p role="alert" className="error">{error.message}</p>}
           {busy && <p role="status">{text.loading}</p>}
           <div className="row installation-actions">
             <button type="button" onClick={close} disabled={busy}>{text.cancel}</button>
             {source && (currentPreview ? (
               <button type="button" className="primary" disabled={busy || currentPreview.errors.length > 0 || !currentPreview.rows.some((row) => row.selected)} onClick={() => void transfer(true)}>{t.import}</button>
             ) : (
-              <button type="button" className="primary" disabled={busy || recipe.checked.size === 0 || (needsPassword && !recipe.password)} onClick={() => void transfer(false)}>{t.verify}</button>
+              <button ref={verifyButton} type="button" className="primary" disabled={busy || recipe.checked.size === 0 || (needsPassword && !recipe.password)} onClick={() => void transfer(false)}>{t.verify}</button>
             ))}
           </div>
         </>

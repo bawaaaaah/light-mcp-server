@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { InstallPreview } from "../../src/plugins/light/data/install-plan.js";
+import { decodeInstallUpload } from "../../src/plugins/light/data/install-wire.js";
 
 interface ShowRow { id: string; name: string; active: boolean }
 
@@ -141,6 +143,129 @@ test("installation is usable on a phone in English", async ({ page }) => {
   expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Export installation", exact: true })).toBeFocused();
+});
+
+test("requires a fresh installation preview after an import fails", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const key = "settings/output.json";
+  const item: InstallPreview["items"][number] = { key, kind: "setting", label: "output", dependencies: [], paths: [key], digest: "a".repeat(64) };
+  const preview: InstallPreview = {
+    items: [item],
+    rows: [{ key, target: key, status: "different", selected: true }],
+    errors: [], warnings: [], encrypted: false,
+  };
+  const error = "L’installation a changé depuis l’aperçu. Vérifie de nouveau la sélection.";
+  const requests: { action: string; options: Record<string, unknown> }[] = [];
+  await page.route("**/commands/install.inventory", route => route.fulfill({ json: { ok: true, result: { items: [{ ...item, digest: "b".repeat(64) }] } } }));
+  await page.route("**/install/{preview,apply}", route => {
+    const action = new URL(route.request().url()).pathname.split("/").at(-1)!;
+    const { options } = decodeInstallUpload(route.request().postDataBuffer()!);
+    const firstApply = action === "apply" && !requests.some(request => request.action === "apply");
+    requests.push({ action, options });
+    return firstApply ? route.fulfill({ status: 400, json: { ok: false, error } }) :
+      route.fulfill({ json: { ok: true, result: preview } });
+  });
+
+  await files(page, true);
+  await page.getByRole("button", { name: "Importer une installation" }).click();
+  const dialog = page.getByRole("dialog", { name: "Importer une installation" });
+  await dialog.getByLabel("Archive .lightinstall").setInputFiles({ name: "sortie-test.lightinstall", mimeType: "application/octet-stream", buffer: Buffer.from("test archive") });
+  const replace = dialog.getByRole("radio", { name: "Remplacer", exact: true });
+  const verify = dialog.getByRole("button", { name: "Vérifier la sélection" });
+  const apply = dialog.getByRole("button", { name: "Importer la sélection" });
+  const output = dialog.getByRole("treeitem", { name: "Sorties Art-Net, sACN et DMX USB" });
+  const settings = dialog.getByRole("treeitem", { name: "Réglages", exact: true });
+  await settings.press("ArrowRight");
+  await expect(output).toHaveAttribute("aria-checked", "true");
+  await replace.click();
+  await verify.click();
+  await apply.press("Enter");
+  await expect(dialog.getByRole("alert")).toHaveText(error);
+  await expect(apply).toHaveCount(0);
+  await expect(verify).toBeFocused();
+  await expect(output).toHaveAttribute("aria-checked", "true");
+  await expect(replace).toHaveAttribute("aria-checked", "true");
+  expect(requests.map(({ action }) => action)).toEqual(["preview", "preview", "apply"]);
+
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(apply).toBeEnabled();
+  await apply.click();
+  await expect(dialog.getByRole("status").filter({ hasText: "Installation importée." })).toBeVisible();
+  expect(requests.map(({ action }) => action)).toEqual(["preview", "preview", "apply", "preview", "preview", "apply"]);
+  expect(requests[3]?.options).toEqual({});
+  for (const index of [1, 2, 4, 5]) expect(requests[index]?.options).toMatchObject({ selected: [key], mode: "replace" });
+});
+
+test("offers a copy when a show appears in the destination after the first preview", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const key = "shows/qa";
+  const show: InstallPreview["items"][number] = { key, kind: "show", label: "Show de test", dependencies: [], paths: [key + "/show.json"], digest: "a".repeat(64) };
+  let exists = false;
+  const inventoryStates: boolean[] = [];
+  const requests: { action: string; options: Record<string, unknown> }[] = [];
+  await page.route("**/commands/install.inventory", route => {
+    inventoryStates.push(exists);
+    return route.fulfill({ json: { ok: true, result: { items: exists ? [{ ...show, digest: "b".repeat(64) }] : [] } } });
+  });
+  await page.route("**/install/{preview,apply}", route => {
+    const action = new URL(route.request().url()).pathname.split("/").at(-1)!;
+    const { options } = decodeInstallUpload(route.request().postDataBuffer()!);
+    requests.push({ action, options });
+    if (action === "apply" && !exists) {
+      exists = true;
+      return route.fulfill({ status: 400, json: { ok: false, error: "L’installation a changé depuis l’aperçu." } });
+    }
+    const target = Array.isArray(options.copies) && options.copies.includes(key) ? key + "-copy" : key;
+    const preview: InstallPreview = {
+      items: [show], rows: [{ key, target, status: exists ? "different" : "new", selected: true }],
+      errors: [], warnings: [], encrypted: false,
+    };
+    return route.fulfill({ json: { ok: true, result: preview } });
+  });
+
+  await files(page, true);
+  await page.getByRole("button", { name: "Importer une installation" }).click();
+  const dialog = page.getByRole("dialog", { name: "Importer une installation" });
+  await dialog.getByLabel("Archive .lightinstall").setInputFiles({ name: "show-test.lightinstall", mimeType: "application/octet-stream", buffer: Buffer.from("test archive") });
+  await dialog.getByRole("treeitem", { name: "Shows", exact: true }).press("ArrowRight");
+  const row = dialog.getByRole("treeitem", { name: show.label, exact: true });
+  const conflict = dialog.getByRole("combobox", { name: show.label, exact: true });
+  const verify = dialog.getByRole("button", { name: "Vérifier la sélection" });
+  const apply = dialog.getByRole("button", { name: "Importer la sélection" });
+  await expect(row).toHaveAccessibleDescription(/Nouveau/);
+  await expect(conflict).toHaveCount(0);
+  await apply.click();
+  await expect(verify).toBeFocused();
+  await verify.press("Enter");
+  await expect(row).toHaveAccessibleDescription(/Différent/);
+  await expect(row).toHaveAttribute("aria-checked", "true");
+  await expect(conflict).toHaveValue("replace");
+  await conflict.selectOption({ label: "Importer comme copie" });
+  await expect(apply).toHaveCount(0);
+  exists = false;
+  await verify.click();
+  await expect(dialog.getByRole("alert")).toHaveText("L’installation a changé. Vérifiez de nouveau la sélection.");
+  await expect(verify).toBeFocused();
+  await expect(apply).toHaveCount(0);
+  await expect(conflict).toHaveCount(0);
+  await expect(row).toHaveAccessibleDescription(/Nouveau/);
+  await expect(row).toHaveAttribute("aria-checked", "true");
+  expect(requests.at(-1)).toEqual({ action: "preview", options: {} });
+
+  exists = true;
+  await verify.click();
+  await expect(conflict).toHaveValue("replace");
+  await conflict.selectOption({ label: "Importer comme copie" });
+  await verify.click();
+  await expect(dialog.getByRole("region", { name: "Aperçu de l’import" })).toContainText(key + "-copy");
+  await expect(conflict).toHaveValue("copy");
+  await apply.click();
+  await expect(dialog.getByRole("status").filter({ hasText: "Installation importée." })).toBeVisible();
+  expect(inventoryStates).toEqual([false, true, false, true, true]);
+  expect(requests.filter(({ action, options }) => action === "preview" && Object.keys(options).length === 0)).toHaveLength(5);
+  expect(requests.filter(({ action }) => action === "apply")).toHaveLength(2);
+  expect(requests.slice(-2).map(({ options }) => options.copies)).toEqual([[key], [key]]);
 });
 
 test("the installation controls require auth:admin", async ({ page }) => {
