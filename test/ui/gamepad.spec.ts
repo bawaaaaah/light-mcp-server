@@ -145,12 +145,12 @@ test("T10: explicit arming, relative sticks, opposite zoom directions, bumper an
 
 test("T10: stale HTTP generation refuses a movement before mutating the active show", async ({ request }) => {
   const state = await request.get("/api/plugins/light/state", { headers });
-  const { show } = (await state.json()) as { show: { id: string; generation: string } };
+  const { show, showGeneration } = (await state.json()) as { show: { id: string }; showGeneration: string };
   const other = await command<{ id: string }>(request, "show.create", { name: "T10 Show échange", venue: "current" });
   try {
     await command(request, "show.open", { id: show.id });
     const response = await request.post("/api/plugins/light/commands/position.set", {
-      headers: { ...headers, "x-light-show-generation": show.generation },
+      headers: { ...headers, "x-light-show-generation": showGeneration },
       data: { fixtures: [zoomHead], pan: 0.1 },
     });
     expect(response.status()).toBe(409);
@@ -217,12 +217,12 @@ test("T10: a delayed level refuses a reassigned fader and delayed creation refus
 
 test("T10: Panic invalidates a pending position write before it can claim a head again", async ({ request }) => {
   const state = await request.get("/api/plugins/light/state", { headers });
-  const { show } = (await state.json()) as { show: { generation: string } };
+  const { showGeneration } = (await state.json()) as { showGeneration: string };
   await command(request, "position.set", { fixtures: [zoomHead], pan: 0.4 });
   await command(request, "panic");
   try {
     const delayed = await request.post("/api/plugins/light/commands/position.set", {
-      headers: { ...headers, "x-light-show-generation": show.generation },
+      headers: { ...headers, "x-light-show-generation": showGeneration },
       data: { fixtures: [zoomHead], pan: 0.7 },
     });
     expect(delayed.status()).toBe(409);

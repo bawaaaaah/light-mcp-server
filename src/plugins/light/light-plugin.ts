@@ -490,10 +490,11 @@ export class LightPlugin implements McpPlugin {
     this.opts.eventBus.publish({ pluginId: this.id, type, payload, timestamp: Date.now() });
   }
 
-  state(): { show: { id: string; name: string; generation: string }; blackout: boolean; universes: number; discovery: string; standby: boolean; foreignSources: string[]; foreignLocal: string[]; program: string | null; parked: number; panicUndo: boolean; liveAi: boolean; grandMaster: number; grandMasterSmoothed: boolean; motionLock: MotionLockSummary; movingHeads: { total: number; frozen: number; hard: number } } {
+  state(): { show: { id: string; name: string }; showGeneration: string; blackout: boolean; universes: number; discovery: string; standby: boolean; foreignSources: string[]; foreignLocal: string[]; program: string | null; parked: number; panicUndo: boolean; liveAi: boolean; grandMaster: number; grandMasterSmoothed: boolean; motionLock: MotionLockSummary; movingHeads: { total: number; frozen: number; hard: number } } {
     this.show.assertAvailable();
     return {
-      show: { id: this.config.show, name: this.runtime?.settings.name ?? this.config.show, generation: this.showGeneration },
+      show: { id: this.config.show, name: this.runtime?.settings.name ?? this.config.show },
+      showGeneration: this.showGeneration,
       program: this.runtime?.activeProgram ?? null,
       blackout: this.engine.isBlackout(),
       universes: this.config.universes,

@@ -275,7 +275,8 @@ export interface MotionLockSummary {
 }
 
 export async function lightState(): Promise<{
-  show?: { id: string; name: string; generation: string };
+  show?: { id: string; name: string };
+  showGeneration?: string;
   blackout: boolean;
   universes: number;
   discovery: string;
