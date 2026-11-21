@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { FolderStore } from "../../../src/plugins/light/data/store.js";
 import { Venue, type ResolvedFixture } from "../../../src/plugins/light/venue/venue.js";
 import { ShowRuntime } from "../../../src/plugins/light/show/runtime.js";
+import { fixtureFadeRanges } from "../../../src/plugins/light/venue/fade-ranges.js";
 import { modelKey } from "../../../src/plugins/light/venue/overrides.js";
 
 /**
@@ -70,6 +71,22 @@ const steepest = (rows: number[][]) => rows[0]!.map((_, c) => Math.max(...rows.s
 const bound = (...fades: number[]) => Math.ceil(fades.reduce((s, T) => s + (1.5 * 0.02 * 255) / T, 0)) + 1;
 
 describe("fadeable tracks in the engine (T5)", () => {
+  it("renders only requested program bytes on entry, crossing, retrigger and exit", () => {
+    const t = setup({ tracks: { fade: ["Program", "Dimmer"] } });
+    fixtureFadeRanges(t.venue, "bar-l", [{ offset: 2, min: 99, max: 99 }]);
+    for (const [id, program] of [["a", 20], ["b", 220]] as const)
+      t.show.looks.put(look(id, undefined, { entryFade: 1, exitFade: 1 }, [[2, program], [0, 200]]));
+    t.show.groups.put({ id: "ex", name: "Ex", exclusive: true, members: { looks: ["a", "b"] } });
+    const run = sample(t, 4500, [2, 0], i => {
+      if (i === 5 || i === 90) t.show.go("a");
+      if (i === 55) t.show.go("b");
+      if (i === 140) t.show.stop("a");
+    });
+    expect([...new Set(run.map(row => row[0]))]).to.deep.equal([0, 20, 220]);
+    expect(run.at(-1)![0]).to.equal(0);
+    expect(new Set(run.map(row => row[1])).size).to.be.greaterThan(12);
+  });
+
   it("resolves the list from the model, overridden by the fixture, only where the fixture enables it", () => {
     const t = setup();
     const r = () => t.venue.resolve("bar-l") as ResolvedFixture;

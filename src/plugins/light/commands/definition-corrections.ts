@@ -36,12 +36,13 @@ export function definitionCorrectionTargets(venue: Venue, file: { path: string; 
 
 export interface GuardedCorrectionResult<T> { value: T; settingsVersion: string }
 
-type Part = "dependencies" | "wheel" | "heads" | "tracks";
+type Part = "dependencies" | "wheel" | "heads" | "tracks" | "fadeRanges";
 function settingsVersion(venue: Venue, id: string, part: Part): string {
   const fixture = venue.fixtures.get(id)!;
   const key = venue.modelKeyOf(fixture);
-  const record = part === "dependencies" ? venue.modelRecord(fixture) : key ? venue.models.get(key) : undefined;
-  const model = part === "dependencies" ? [record?.id ?? key, record?.overrides.dependencies] : record?.overrides[part];
+  const modePart = part === "dependencies" || part === "fadeRanges";
+  const record = modePart ? venue.modelRecord(fixture) : key ? venue.models.get(key) : undefined;
+  const model = modePart ? [record?.id ?? key, record?.overrides[part]] : record?.overrides[part];
   // The tracks panel can also flip the individual enable switches of all siblings together.
   const switches = part === "tracks" && key ? venue.fixtures.list().filter((item) => venue.modelKeyOf(item) === key)
     .map((item) => [item.id, item.overrides?.tracks?.enabled === true] as const).sort(([a], [b]) => a.localeCompare(b)) : undefined;

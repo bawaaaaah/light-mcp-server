@@ -330,6 +330,39 @@ describe("private definition editor commands", () => {
     expect(JSON.stringify(events)).not.to.include("private draft payload");
   });
 
+  it("saves no-fade ranges for the exact mode, rejects stale writes and ignores a changed channel layout", async () => {
+    mkdirSync(own, { recursive: true });
+    const file = path.join(own, "range.qxf");
+    const bytes = rgb.toString().replace('<Mode Name="3 Channel">', '<Mode Name="3-CH"><Channel Number="0">Red</Channel></Mode><Mode Name="3 Channel">');
+    writeFileSync(file, bytes);
+    const fixture = "range";
+    plugin.venue.fixtures.put({ id: fixture, name: fixture, manufacturer: "Test", model: "Par RGB", mode: "3 Channel", address: 1, universe: 1,
+      overrides: { tracks: { enabled: true, fade: ["Red"] } } });
+    const source = privateFile("venue/range.qxf");
+    async function selection() {
+      const { version } = await run<DefinitionCorrectionTargets>("library.edit.fixtures", { source, version: (await open(source)).version });
+      return { fixture, version };
+    }
+    type View = GuardedCorrectionResult<{ stale: boolean; rules: unknown[] }>;
+    const get = (correctionTarget: {fixture: string; version: string}) => run<View>("venue.fixture.fadeRanges.get", { fixture, correctionTarget });
+    const selected = await selection();
+    const target = { ...selected, settingsVersion: (await get(selected)).settingsVersion };
+    const put = (rules: unknown[]) => run<View>("venue.fixture.fadeRanges.put", { fixture, correctionTarget: target, rules });
+    const rule = { offset: 0, min: 100, max: 100 };
+    for (const invalid of [{...rule, min: 101}, {...rule, max: 256}, {...rule, offset: 3}]) await failure(put([invalid]));
+    expect((await put([rule])).value.rules).to.deep.equal([rule]);
+    expect((await failure(put([]))).detail).to.deep.equal({ staleCorrection: true });
+    plugin = newSession();
+    const resolved = plugin.venue.resolve(fixture);
+    expect(!("error" in resolved) && resolved.tracks?.ranges?.get(0)).to.deep.equal([rule]);
+    plugin.venue.fixtures.put({ ...plugin.venue.fixtures.get(fixture)!, mode: "3ch" });
+    await failure(get(await selection()));
+    plugin.venue.fixtures.put({ ...plugin.venue.fixtures.get(fixture)!, mode: "3 Channel" });
+    writeFileSync(file, bytes.replaceAll('Number="0">Red', 'Number="0">Blue'));
+    plugin.venue.refreshDefinitions(true);
+    expect((await get(await selection())).value).to.include({ stale: true });
+  });
+
   it("explains explicit manual-channel dependencies from the guarded output of the exact model and mode", async () => {
     mkdirSync(own, { recursive: true });
     const file = path.join(own, "program.qxf");

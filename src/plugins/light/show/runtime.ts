@@ -389,7 +389,7 @@ export class ShowRuntime {
     });
     // a patch change may put another fixture's channel on a remembered slot: the Reset protection forgets
     venue.store.onChange((e) => {
-      if ((e.collection === "fixtures" && !isPhysicalModeObservation(e)) || (e.collection === "models" && !isDependencyEdit(e))) this.atRest.clear();
+      if ((e.collection === "fixtures" && !isPhysicalModeObservation(e)) || (e.collection === "models" && !isDependencyEdit(e) && e.field !== "fadeRanges")) this.atRest.clear();
     });
     store.onChange((e) => {
       // a named position saved (a command, a version restored): the looks following it know at once what it covers

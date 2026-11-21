@@ -50,7 +50,7 @@ export function saveGuardedOverride<T extends { id: string; overrides?: FixtureO
   if (!ID_RE.test(id)) throw new Error(say("Identifiant de correction invalide.", "Invalid correction ID."));
   const relative = path.join(collection.name, id + ".json");
   const file = path.join(store.root, relative);
-  const field = part === "dependencies" ? { field: part } : {};
+  const field = part === "dependencies" || part === "fadeRanges" ? { field: part } : {};
   const notifyPut = (item: T) => {
     collection.adoptPersisted(item);
     store.emit({ collection: collection.name, id, kind: "put", ...field });

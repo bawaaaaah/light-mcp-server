@@ -14,6 +14,12 @@ import { normaliseName } from "./qxf-import.js";
 
 import { ModeDependenciesSchema } from "./mode-dependencies.js";
 
+const fadeByte = z.number().int().min(0).max(255);
+export const FadeRangeRules = z.array(z.object({
+  offset: z.number().int().min(0).max(511), min: fadeByte, max: fadeByte,
+}).refine(rule => rule.min <= rule.max, { message: "Expected min <= max" })).max(128);
+export type FadeRangeRule = z.infer<typeof FadeRangeRules>[number];
+
 const HexSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 
 /** T18 — one slot of the colour wheel, named by the first DMX value of its range (its `min`). */
@@ -77,6 +83,7 @@ export type TravelOverrides = z.infer<typeof TravelOverridesSchema>;
 
 export const FixtureOverridesSchema = z.object({
   dependencies: ModeDependenciesSchema.optional(),
+  fadeRanges: z.record(z.string(), z.object({ signature: z.string().length(64), rules: FadeRangeRules })).optional(),
   wheel: WheelOverridesSchema.optional(),
   heads: HeadOverridesSchema.optional(),
   tracks: TrackOverridesSchema.optional(),

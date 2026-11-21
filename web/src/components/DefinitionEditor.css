@@ -525,19 +525,19 @@
   }
 }
 
-.dmx-dependencies {
+.dmx-correction-form {
   margin-block-start: 0.75rem;
 }
-.dmx-dependency-rule select {
+.dmx-correction-rule select {
   max-width: 100%;
 }
-.dmx-dependency-range,
+.dmx-correction-range,
 .dmx-dependency-channels {
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem 0.8rem;
 }
-.dmx-dependency-range {
+.dmx-correction-range {
   margin-block-start: 0.5rem;
 }
 .dmx-dependency-channels .tracks-channel {
@@ -549,17 +549,17 @@
   width: 1em;
   margin-inline: 0;
 }
-.dmx-dependency-rule > .hint,
-.dmx-dependency-rule > .error {
+.dmx-correction-rule > .hint,
+.dmx-correction-rule > .error {
   display: block;
   margin-block: 0.4rem;
 }
-.dmx-dependency-actions {
+.dmx-correction-actions {
   flex-wrap: wrap;
 }
 @media (pointer: coarse), (max-width: 600px) {
-  .dmx-dependency-entry > button,
-  .dmx-dependencies :is(button, select, input[type="number"], .tracks-channel) {
+  .dmx-correction-entry > button,
+  .dmx-correction-form :is(button, select, input[type="number"], .tracks-channel) {
     min-height: 44px;
   }
 }

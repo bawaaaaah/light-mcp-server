@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactElement }
 import type { DependencyRule, ModeDependencies } from "../../../src/plugins/light/venue/mode-dependencies";
 import type { VenueCorrectionCommand } from "../api";
 import { useT } from "../i18n-context";
+import { DmxRangeFields, parseDmxRange } from "./DmxRangeFields";
 
 type Dependencies = ReturnType<ModeDependencies["view"]>;
 
@@ -16,11 +17,9 @@ interface RuleInput {
 function parseRules(draft: RuleInput[]): DependencyRule[] | undefined {
   const rules: DependencyRule[] = [];
   for (const { selector, min, max, blocked } of draft) {
-    const low = Number(min);
-    const high = Number(max);
-    if (selector === "" || min === "" || max === "" || !Number.isInteger(low) || !Number.isInteger(high) ||
-        low < 0 || high > 255 || low > high || blocked.length === 0) return undefined;
-    rules.push({ selector: Number(selector), min: low, max: high, blocked });
+    const range = parseDmxRange(min, max);
+    if (selector === "" || !range || blocked.length === 0) return undefined;
+    rules.push({ selector: Number(selector), ...range, blocked });
   }
   return rules;
 }
@@ -112,13 +111,13 @@ export function DmxDependenciesEditor({ fixture, command, onSaved }: {
       <div id={id} hidden={!open}>
         {open && (!data && !error ? <p role="status">{texts.loading}</p> : null)}
         {open && data && (
-          <form className="dmx-dependencies" aria-label={t.title} onSubmit={submit}>
+          <form className="dmx-correction-form" aria-label={t.title} onSubmit={submit}>
             <p><strong>{t.scope.replace("{mode}", data.mode)}</strong></p>
             <p className="hint">{t.help}</p>
             {data.stale && <p className="warn" role="status">{t.stale}</p>}
             {draft.length === 0 && !data.stale && <p className="hint">{t.empty}</p>}
             {draft.map((rule, index) => (
-              <fieldset key={rule.id} className="dmx-dependency-rule" disabled={busy}>
+              <fieldset key={rule.id} className="dmx-correction-rule" disabled={busy}>
                 <legend>{t.condition.replace("{n}", String(index + 1))}</legend>
                 <label className="field">
                   <span>{t.selector}</span>
@@ -135,17 +134,7 @@ export function DmxDependenciesEditor({ fixture, command, onSaved }: {
                     {data.channels.map((name, offset) => <option key={offset} value={offset}>{offset + 1} · {name}</option>)}
                   </select>
                 </label>
-                <div className="dmx-dependency-range">
-                  <label className="field">
-                    <span>{t.min}</span>
-                    <input type="number" min={0} max={255} step={1} required value={rule.min} onChange={event => change(rule.id, { min: event.target.value })} />
-                  </label>
-                  <label className="field">
-                    <span>{t.max}</span>
-                    <input type="number" min={0} max={255} step={1} required value={rule.max} onChange={event => change(rule.id, { max: event.target.value })} />
-                  </label>
-                </div>
-                {rule.min !== "" && rule.max !== "" && Number(rule.min) > Number(rule.max) && <small className="error">{t.invalidRange}</small>}
+                <DmxRangeFields min={rule.min} max={rule.max} onChange={update => change(rule.id, update)} />
                 <fieldset className="dmx-dependency-channels" disabled={rule.selector === ""}>
                   <legend>{t.blocked}</legend>
                   {data.channels.map((name, offset) => String(offset) !== rule.selector && (
@@ -161,7 +150,7 @@ export function DmxDependenciesEditor({ fixture, command, onSaved }: {
                 <button type="button" className="ghost" onClick={() => remove(rule.id)}>{t.remove}</button>
               </fieldset>
             ))}
-            <div className="row dmx-dependency-actions">
+            <div className="row dmx-correction-actions">
               <button type="button" ref={addButton} className="ghost" disabled={busy || data.channels.length < 2} onClick={add}>{t.add}</button>
               <button type="submit" className="primary" disabled={busy || !rules || (!dirty && !data.stale)}>
                 {data.stale && draft.length === 0 ? t.clearStale : t.save}

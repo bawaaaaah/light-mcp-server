@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import type { FadeRangesView } from "../../src/plugins/light/venue/fade-ranges.js";
 import { parseQxf } from "../../src/plugins/light/venue/qxf-import.js";
 import type { WheelOverrides } from "../../src/plugins/light/venue/overrides.js";
 import type { QxfDraft } from "../../src/plugins/light/venue/qxf-draft.js";
@@ -739,6 +740,95 @@ test("declares a model mode dependency and diagnoses its matching DMX selector i
     const { settingsVersion } = await readDependencies(fixedId);
     await command(request, "venue.fixture.dependencies.put", {
       fixture: fixedId, correctionTarget: { fixture: fixedId, version, settingsVersion }, rules: baseline,
+    });
+  }
+});
+
+test("edits inclusive no-fade ranges for the selected fixture mode", async ({ page, request }) => {
+  const fixture = { id: fixedId, name: "Appareil à plages", manufacturer: "Test", model: "Spot 7", mode: "Standard", universe: 2, address: 150 };
+  await command(request, "venue.fixture.put", { fixture });
+  const source = { kind: "library", id: "shared/spot.qxf", action: "copy" };
+  const opened = await command<{ version: string }>(request, "library.edit.open", { source });
+  const readRanges = async (id: string) => {
+    const { version } = await command<{ version: string }>(request, "library.edit.fixtures", { source, version: opened.version });
+    const result = await command<{ settingsVersion: string; value: FadeRangesView }>(
+      request, "venue.fixture.fadeRanges.get", { fixture: id, correctionTarget: { fixture: id, version } },
+    );
+    return { ...result, version };
+  };
+  const { value: { rules: baseline } } = await readRanges("spot");
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openLibrary(page);
+    await page.getByRole("button", { name: "Partir d’un modèle" }).click();
+    const choice = page.getByRole("dialog", { name: "Choisir une définition de départ" });
+    await choice.getByRole("searchbox").fill("Spot 7");
+    await choice.getByRole("button", { name: /Test Spot 7/ }).click();
+    await choice.getByRole("button", { name: "Faire une copie" }).click();
+    const editor = editorOf(page);
+    await editor.getByRole("tab", { name: "Corrections du lieu" }).click();
+    const fixtureSelector = editor.getByRole("combobox", { name: "Appareil du lieu" });
+    await fixtureSelector.selectOption(fixedId);
+    const toggle = editor.getByRole("button", { name: "Plages sans fondu…" });
+    await toggle.click();
+    const form = editor.getByRole("form", { name: "Plages sans fondu…" });
+    await expect(form).toContainText("Ce modèle dans le mode « Standard »");
+    await expect(form).toContainText("0 à 255, bornes incluses");
+    const add = form.getByRole("button", { name: "Ajouter une plage" });
+    await add.click();
+    const first = form.getByRole("group", { name: "Plage 1", exact: true });
+    const channel = first.getByRole("combobox", { name: "Canal DMX" });
+    await expect(channel).toBeFocused();
+    await expect(channel.getByRole("option", { name: /Pan|Tilt|Color Wheel/ })).toHaveCount(0);
+    await channel.selectOption({ label: "6 · Dimmer" });
+    const min = first.getByRole("spinbutton", { name: "DMX minimum" });
+    const max = first.getByRole("spinbutton", { name: "DMX maximum" });
+    const save = form.getByRole("button", { name: "Enregistrer les plages" });
+    await min.fill("80");
+    await max.fill("79");
+    await expect(save).toBeDisabled();
+    await expect(first).toContainText("Le minimum doit être inférieur ou égal au maximum.");
+    await max.fill("256");
+    await expect(save).toBeDisabled();
+    await expect(max).toHaveAccessibleDescription("Saisissez un nombre entier de 0 à 255.");
+    await max.fill("80");
+    await toggle.click();
+    await toggle.click();
+    await expect(min).toHaveValue("80");
+    await add.click();
+    const second = form.getByRole("group", { name: "Plage 2", exact: true });
+    await second.getByRole("combobox", { name: "Canal DMX" }).selectOption({ label: "6 · Dimmer" });
+    await second.getByRole("spinbutton", { name: "DMX minimum" }).fill("245");
+    await second.getByRole("spinbutton", { name: "DMX maximum" }).fill("255");
+    await save.click();
+    await expect(editor.getByRole("status").filter({ hasText: "Correction enregistrée" })).toBeVisible();
+    expect((await readRanges("spot")).value.rules).toEqual([
+      ...baseline, { offset: 5, min: 80, max: 80 }, { offset: 5, min: 245, max: 255 },
+    ]);
+    await snap(form, "desktop-dmx-no-fade-ranges");
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await form.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await second.getByRole("button", { name: "Retirer la plage" }).click();
+    await expect(add).toBeFocused();
+    await save.click();
+    await expect(save).toBeDisabled();
+    expect((await readRanges("spot")).value.rules).toEqual([...baseline, { offset: 5, min: 80, max: 80 }]);
+
+    await snap(form, "phone-dmx-no-fade-ranges");
+
+    await command(request, "venue.fixture.put", { fixture: { ...fixture, mode: "Basic" } });
+    await expect(fixtureSelector).toHaveValue("");
+    await fixtureSelector.selectOption(fixedId);
+    await toggle.click();
+    await expect(form).toContainText("Ce modèle dans le mode « Basic »");
+    await expect(form).toContainText("Aucune plage sans fondu déclarée.");
+    await form.getByRole("button", { name: "Ajouter une plage" }).click();
+    await expect(form.getByRole("option", { name: "3 · Dimmer" })).toHaveCount(1);
+    await expect(form.getByRole("option", { name: "6 · Dimmer" })).toHaveCount(0);
+  } finally {
+    const { settingsVersion, version } = await readRanges("spot");
+    await command(request, "venue.fixture.fadeRanges.put", {
+      fixture: "spot", correctionTarget: { fixture: "spot", version, settingsVersion }, rules: baseline,
     });
   }
 });

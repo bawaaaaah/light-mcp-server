@@ -5,6 +5,7 @@ import { ApiError, cmd, type VenueCorrectionCommand } from "../api";
 import { useDomainEvents } from "../hooks/useTopic";
 import { useT } from "../i18n-context";
 import { DmxDependenciesEditor } from "./DmxDependenciesEditor";
+import { DmxFadeRangesEditor } from "./DmxFadeRangesEditor";
 import { FixtureHeads } from "./FixtureHeads";
 import { TracksEntry } from "./TracksEditor";
 import { WheelEntry } from "./WheelEditor";
@@ -41,6 +42,7 @@ function CorrectionPanels({ target, onError }: { target: CorrectionTarget; onErr
       wheel: forPanel("venue.wheel.get"),
       heads: forPanel("venue.fixture.heads"),
       tracks: forPanel("venue.tracks.get"),
+      fadeRanges: forPanel("venue.fixture.fadeRanges.get"),
       dependencies: forPanel("venue.fixture.dependencies.get"),
     };
   }, [target, onError]);
@@ -50,6 +52,7 @@ function CorrectionPanels({ target, onError }: { target: CorrectionTarget; onErr
       <WheelEntry fixtureId={target.fixture} onSaved={onSaved} command={commands.wheel} />
       <FixtureHeads fixture={target.fixture} onSaved={onSaved} command={commands.heads} />
       <TracksEntry fixtureId={target.fixture} onSaved={onSaved} command={commands.tracks} />
+      <DmxFadeRangesEditor fixture={target.fixture} command={commands.fadeRanges} onSaved={onSaved} />
       <DmxDependenciesEditor fixture={target.fixture} command={commands.dependencies} onSaved={onSaved} />
       {saved && <p role="status">{t.correctionSaved}</p>}
     </div>

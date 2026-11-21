@@ -82,6 +82,77 @@ describe("fadeable tracks: names to offsets (tracksOf)", () => {
 });
 
 describe("fadeable tracks: composition (composeTracks)", () => {
+  it("cuts across a protected program, including its boundaries, while ordinary programs glide", () => {
+    const r = resolved(venue(), "bar");
+    const t = tracks(r, ["Program"]);
+    t.ranges = new Map([[2, [{ offset: 2, min: 100, max: 104 }]]]);
+    for (const merge of ["last", "highest"] as const) {
+      const read = (layers: TrackLayer[]) => composeTracks(r, t, layers, { ...opts, merge }).get(2) ?? 0;
+      const transition = (from: number, to: number) => [0.1, 0.45, 0.5, 0.9].map(weight =>
+        Math.round(read([layer("x", 1 - weight, { look: "a", raw: [[2, from]] }), layer("x", weight, { look: "b", raw: [[2, to]] })])));
+      for (const [from, to] of [[30, 209], [200, 20], [100, 102], [104, 180]] as const)
+        expect(transition(from, to)).to.deep.equal([from, from, to, to]);
+      expect(transition(10, 90)).to.deep.equal([18, 46, 50, 82]);
+      expect(transition(110, 210)).to.deep.equal([120, 155, 160, 200]);
+      expect([read([]), ...[0, 0.1, 1, 0.1].map(w => read([layer("a", w, { raw: [[2, 101]] })])), read([])])
+        .to.deep.equal([0, 101, 101, 101, 101, 0]);
+      expect(read([layer("x", 0.3, {look: "a", raw: [[2, 101]]}), layer("x", 0.45, {look: "b", raw: [[2, 200]]}),
+        layer("x", 0.25, {look: "a", raw: [[2, 101]]})])).to.equal(101);
+    }
+  });
+
+  it("glides over an opaque look when only the hidden layer would cross a protected range", () => {
+    const r = resolved(venue(), "bar");
+    const t = tracks(r, ["Program"]);
+    t.ranges = new Map([[2, [{ offset: 2, min: 90, max: 99 }]]]);
+    const layers = [layer("a", 1, { raw: [[2, 20]] }), layer("b", 1, { raw: [[2, 120]] }),
+      layer("c", 0.25, { raw: [[2, 180]] })];
+    expect(composeTracks(r, t, layers, opts).get(2)).to.equal(135);
+    expect(composeTracks(r, t, layers, { ...opts, merge: "highest" }).get(2)).to.equal(120);
+  });
+
+  it("holds an intervening program until the incoming look outweighs its masked predecessor", () => {
+    const r = resolved(venue(), "bar");
+    const t = tracks(r, ["Program"]);
+    t.ranges = new Map([[2, [{ offset: 2, min: 150, max: 160 }]]]);
+    for (const w of [0.1, 0.49, 0.5, 0.51, 0.9]) {
+      const layers = [layer("x", 1 - w, { look: "a", raw: [[2, 20]] }), layer("y", 1, { raw: [[2, 120]] }),
+        layer("x", w, { look: "c", raw: [[2, 200]] })];
+      expect(composeTracks(r, t, layers, opts).get(2)).to.equal(w < 0.5 ? 120 : 200);
+    }
+  });
+
+  it("selects only visible programs when a protected HTP transition cuts", () => {
+    const r = resolved(venue(), "bar");
+    const t = tracks(r, ["Program"]);
+    t.ranges = new Map([[2, [{ offset: 2, min: 150, max: 160 }]]]);
+    for (const w of [0.25, 0.99, 1]) {
+      const layers = [layer("a", 1, { raw: [[2, 120]] }), layer("b", 1, { raw: [[2, 20]] }),
+        layer("c", w, { raw: [[2, 200]] })];
+      expect(composeTracks(r, t, layers, { ...opts, merge: "highest" }).get(2)).to.equal(w < 1 ? 120 : 200);
+    }
+  });
+
+  it("preserves a crossfade whose low programs are covered by a full higher sheet", () => {
+    const r = resolved(venue(), "bar");
+    const t = tracks(r, ["Program"]);
+    t.ranges = new Map([[2, [{ offset: 2, min: 50, max: 60 }]]]);
+    const layers = [layer("a", 1, { raw: [[2, 140]] }), layer("x", 0.1, { look: "b", raw: [[2, 10]] }),
+      layer("x", 0.9, { look: "c", raw: [[2, 220]] })];
+    expect(composeTracks(r, t, layers, { ...opts, merge: "highest" }).get(2)).to.equal(199);
+  });
+
+  it("keeps the winning coarse and fine bytes together across a forbidden coarse range", () => {
+    const r = resolved(venue(), "zoom");
+    const t = tracks(r, ["Zoom"]);
+    t.ranges = new Map([[1, [{ offset: 1, min: 77, max: 77 }]]]);
+    for (const w of [0.2, 0.49, 0.5, 0.8]) {
+      const values = composeTracks(r, t, [layer("x", 1-w, {look: "a", raw: [[1, 20], [2, 199]]}),
+        layer("x", w, {look: "b", raw: [[1, 200], [2, 11]]})], opts);
+      expect([values.get(1), values.get(2)]).to.deep.equal(w < 0.5 ? [20, 199] : [200, 11]);
+    }
+  });
+
   it("doses a painted look alone once: the fading dimmer carries its weight, its colour stays at full", () => {
     const r = resolved(venue(), "bar");
     const out = composeTracks(r, tracks(r, LIGHT), [layer("look:a", 0.5, { colors: [RED] })], opts);

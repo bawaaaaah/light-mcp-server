@@ -19,6 +19,12 @@ export function isDependencyEdit(event: ChangeEvent): boolean {
   return event.collection === "models" && event.field === "dependencies";
 }
 
+export function modeSignature({ def, mode }: Pick<ResolvedFixture, "def" | "mode">): string {
+  return createHash("sha256").update(JSON.stringify([
+    mode.name, mode.capabilityAliases, mode.channels.map(name => [name, def.channels.get(name)]),
+  ])).digest("hex");
+}
+
 /** One model correction for one exact personality. Prefix arbitrary QXF names to keep JSON keys safe. */
 export class ModeDependencies {
   private readonly key: string;
@@ -32,15 +38,8 @@ export class ModeDependencies {
     this.key = "mode:" + mode.name;
     this.stored = venue.modelRecord(patch)?.overrides.dependencies;
     const previous = this.stored?.[this.key];
-    this.stale = !!previous && (mode.capabilityAliases === true || previous.signature !== this.signature() || def.modes.filter(other => other.name === mode.name).length !== 1);
+    this.stale = !!previous && (mode.capabilityAliases === true || previous.signature !== modeSignature(this.fixture) || def.modes.filter(other => other.name === mode.name).length !== 1);
     this.rules = this.stale ? [] : previous?.rules ?? [];
-  }
-
-  private signature(): string {
-    const { def, mode } = this.fixture;
-    return createHash("sha256").update(JSON.stringify([
-      mode.name, mode.capabilityAliases, mode.channels.map(name => [name, def.channels.get(name)]),
-    ])).digest("hex");
   }
 
   private checkAliases(): void {
@@ -64,7 +63,7 @@ export class ModeDependencies {
       throw new Error(say("Mode ambigu ou canal absent de ce mode.", "Ambiguous mode or channel missing from this mode."));
     }
     const next = { ...this.stored };
-    if (rules.length) next[this.key] = { signature: this.signature(), rules };
+    if (rules.length) next[this.key] = { signature: modeSignature(this.fixture), rules };
     else delete next[this.key];
     this.venue.putOverridePart(patch.id, "model", "dependencies", Object.keys(next).length ? next : undefined, true);
   }

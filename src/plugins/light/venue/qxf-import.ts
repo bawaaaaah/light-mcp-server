@@ -395,14 +395,15 @@ export function parseLibraryQxf(xml: string): LibraryDefinition {
   return { def, artwork, gobos };
 }
 
+export const normaliseModeName = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, "").replace(/channels?$/, "ch").replace(/ch$/, "");
+
 /**
  * Mode names differ between QLC+ versions ("39-channel" vs "39 Channel"): compare loosely. With the
  * channel count of the workspace, a definition whose modes are named otherwise (« Standard » vs
  * « 2ch ») still matches when exactly one of its modes has that many channels.
  */
 export function findMode(def: FixtureDefinition, name: string, channels?: number): FixtureMode | undefined {
-  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "").replace(/channels?$/, "ch").replace(/ch$/, "");
-  const byName = def.modes.find((m) => m.name === name) ?? def.modes.find((m) => norm(m.name) === norm(name));
+  const byName = def.modes.find((m) => m.name === name) ?? def.modes.find((m) => normaliseModeName(m.name) === normaliseModeName(name));
   if (byName || channels === undefined) return byName;
   const sameCount = def.modes.filter((m) => m.channels.length === channels);
   return sameCount.length === 1 ? sameCount[0] : undefined;

@@ -6,6 +6,7 @@
  * per fixture, raw values for special channels) and the venue converts it. A show written on a
  * canvas therefore plays on another venue's kit unchanged — only the canvas rendering differs.
  */
+import { activeFadeRanges } from "./fade-ranges.js";
 import { isDependencyEdit } from "./mode-dependencies.js";
 import { FixtureOverridesSchema, mergeOverrides, modelKey, modelKeyOrUndefined, ModelOverridesSchema, type FixtureOverrides, type ModelOverrides, type TravelOverrides } from "./overrides.js";
 import { travelOf } from "./travel.js";
@@ -560,7 +561,7 @@ export class Venue {
     const names = this.modelOf(f);
     const key = modelKey(names.manufacturer, names.model);
     // A diagnostic edit must never shadow effective corrections stored under a legacy spelling.
-    const m = part === "dependencies" ? this.modelRecord(f) : this.models.get(key);
+    const m = (part === "dependencies" || part === "fadeRanges") ? this.modelRecord(f) : this.models.get(key);
     const id = m?.id ?? key;
     const overrides = withPart(m?.overrides);
     const next = Object.keys(overrides).length ? { id, manufacturer: m?.manufacturer ?? names.manufacturer, model: m?.model ?? names.model, overrides } : undefined;
@@ -751,6 +752,7 @@ export class Venue {
         // correction does not touch a mode that declares its own), then the model's correction, the definition, 540°/270°
         const { panMax, tiltMax } = travelOf(def, mode, this.modelTravelOf(patch), patch.overrides?.travel);
         result = { ...(goboWheels.length && { goboWheels }), ...(tracks ? { tracks } : {}), patch, def, mode, heads, accent: found.accent, follow: corrected?.follow ?? true, deducedHeads: found.deduced, escapedColours: found.escaped, dimmers, strobes, pan, tilt, panMax, tiltMax, beamAngle: mode.beamAngle ?? def.beamAngle, beamAngleMin: mode.beamAngleMin ?? def.beamAngleMin, zoom: zoomOf(def, mode), wheel, shutterOpen, lampOnly, levelDimmer };
+        if (tracks) tracks.ranges = activeFadeRanges(result, this.modelRecord(patch)?.overrides.fadeRanges, to.mode ?? patch.mode);
       }
     }
     this.resolved.set(fixtureId, result);

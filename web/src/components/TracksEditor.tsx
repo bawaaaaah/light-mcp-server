@@ -189,6 +189,7 @@ export function TracksEntry({ fixtureId, mode, onSaved, command = cmd }: { fixtu
           <small className="hint" role="status">
             {nothing ? t.tracksNothing : t.tracksSome}
           </small>
+          {!nothing && <small className="hint">{t.dmxFadeRanges.tracksHint}</small>}
           {faderDark && (
             <small className="warn" role="note">
               {t.tracksFaderDark.replace("{names}", held.join(", "))}

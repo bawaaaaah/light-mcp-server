@@ -26,7 +26,7 @@ export interface QxfCorrections {
 
 /** One line of the export's report: which part of the corrections, and what it says. */
 export interface ExportNote {
-  part: "wheel" | "heads" | "tracks" | "travel" | "orientation";
+  part: "wheel" | "heads" | "tracks" | "travel" | "orientation" | "fadeRanges";
   message: string;
 }
 
@@ -237,6 +237,8 @@ export function planCorrections(def: FixtureDefinition, o: FixtureOverrides): { 
   if (o.tracks && (o.tracks.enabled !== undefined || o.tracks.fade))
     notExported.push({ part: "tracks", message: say("pistes fondables : QLC+ n'a pas de liste des canaux qui suivent les fondus dans une définition", "fadeable tracks: QLC+ has no list of the channels that follow the fades in a definition") });
 
+  if (Object.values(o.fadeRanges ?? {}).some(mode => mode.rules.length))
+    notExported.push({ part: "fadeRanges", message: say("Les plages DMX sans fondu sont conservées dans le lieu.", "No-fade DMX ranges are stored in the venue.") });
   return { corrections, promised, applied: promised.map((p) => p.note), notExported };
 }
 

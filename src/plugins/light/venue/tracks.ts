@@ -16,7 +16,7 @@
  *   layer's and no key of the result; `motion` only declares, per axis, whether it glides or cuts.
  */
 import type { ColorComponent, FixtureDefinition, FixtureMode } from "./qxf-import.js";
-import type { TrackOverrides } from "./overrides.js";
+import type { FadeRangeRule, TrackOverrides } from "./overrides.js";
 import type { WheelFrame } from "./color-wheel.js";
 import { rawOver, wholeColorAt, type Color, type CoarseFine, type LooksMerge } from "./frame-merge.js";
 import { say } from "../../../core/lang.js";
@@ -24,6 +24,7 @@ import { say } from "../../../core/lang.js";
 /** What the engine reads of a fixture's enabled tracks: the offsets that fade (coarse and fine) and, per axis, what the motion layer does. */
 export interface ResolvedTracks {
   fade: ReadonlySet<number>;
+  ranges?: ReadonlyMap<number, FadeRangeRule[]>;
   /** A coarse channel's fine one (offsets), when the mode has it: a ticked pair glides as one 16-bit value. */
   fine: ReadonlyMap<number, number>;
   /** Read by the motion layer (T25): « glide » for a ticked axis, « cut » for an unticked one, at a change of owner. */
@@ -198,6 +199,34 @@ export function overSheets(carried: readonly Carried[], merge: LooksMerge, held:
   return { value, opacity };
 }
 
+/** Omit sheets that cannot contribute to this transition under the active merge policy. */
+function visibleCarriers(carried: readonly Carried[], merge: LooksMerge): { visible: readonly Carried[]; floor: number } {
+  if (carried.length < 2) return { visible: carried, floor: 0 };
+  if (merge === "highest") {
+    const sheets = new Map<string, { weight: number; min: number; max: number }>();
+    for (const c of carried) {
+      const sheet = sheets.get(c.sheet) ?? { weight: 0, min: Infinity, max: -Infinity };
+      sheet.weight += Math.max(0, c.weight);
+      sheet.min = Math.min(sheet.min, c.value);
+      sheet.max = Math.max(sheet.max, c.value);
+      sheets.set(c.sheet, sheet);
+    }
+    // A full HTP sheet cannot lose to one whose every value is lower, even at full opacity.
+    const floor = Math.max(...[...sheets.values()].filter(sheet => sheet.weight >= 1).map(sheet => sheet.min));
+    return { visible: carried.filter(c => sheets.get(c.sheet)!.max >= floor), floor };
+  }
+  const total = new Map<string, number>();
+  for (const c of carried) total.set(c.sheet, (total.get(c.sheet) ?? 0) + Math.max(0, c.weight));
+  const above = new Map<string, number>();
+  for (let i = carried.length - 1; i > 0; i--) {
+    const c = carried[i]!;
+    const sum = (above.get(c.sheet) ?? 0) + Math.max(0, c.weight);
+    if (sum >= Math.max(1, total.get(c.sheet)!)) return { visible: carried.slice(i), floor: 0 };
+    above.set(c.sheet, sum);
+  }
+  return { visible: carried, floor: 0 };
+}
+
 /**
  * The layer whose value a jumping channel takes — the colour wheel's rule (T18 wheelFrame), so that one behaviour
  * explains both: with « last » only the latest sheet carrying the channel counts (a look started over another takes
@@ -325,6 +354,67 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
   for (const o of offsets) {
     if (paired.has(o)) continue;
     const fine = pairs.get(o);
+    const carried: Carried[] = ordered.flatMap(({ l, order }) => {
+      const v = valueOf(l, o);
+      return v === undefined ? [] : [{ sheet: l.sheet, weight: l.weight, value: v, order }];
+    });
+    const isDimmer = dimmers.includes(o);
+    const isColour = colourOf.has(o);
+    if (o === wheelOffset && !carried.length) {
+      // the wheel follows T18, faded or not: never interpolated
+      if (opts.wheel?.pick) out.set(o, opts.wheel.pick.value);
+      continue;
+    }
+    const ranges = tracks.ranges?.get(o);
+    if (!carried.length) {
+      // at rest: a colour fixture's dimmer held at full (dark under black colours), a lamp's dark, a shutter open; under
+      // machine layers only, a fading dimmer follows them from black (a jumping one is at full at once)
+      if (isDimmer) out.set(o, r.levelDimmer ? 0 : !ranges?.length && tracks.fade.has(o) && !based && layers.some(present) ? machineFill * 255 : 255);
+      else if (isColour) out.set(o, 0);
+      else if (r.shutterOpen.has(o)) out.set(o, r.shutterOpen.get(o)!);
+      continue;
+    }
+    const rest = isDimmer ? (r.levelDimmer ? 0 : 255) : isColour ? 0 : (r.shutterOpen.get(o) ?? 0);
+    let visibleOrders: Set<number> | undefined;
+    if (tracks.fade.has(o) && ranges?.length) {
+      const { visible, floor } = visibleCarriers(carried, opts.merge);
+      const endpoints = visible.map(c => c.value);
+      const sheets = new Set(visible.map(c => c.sheet));
+      if (ordered.some(({ l }) => sheets.has(l.sheet) && present(l) && valueOf(l, o) === undefined)) endpoints.push(rest);
+      // Light tracks can also blend against a base. Machine tracks normalize out opacity and hold alone.
+      if (!isDimmer && !isColour && carried.length === 1) endpoints.push(rest);
+      if (isDimmer && machineFill > 0) endpoints.push(255);
+      if ((isDimmer || (isColour && (!hasDimmer || !dimmerFades || based || ordered.some(({l}) => present(l) && valueOf(l, o) === undefined)))) && overSheets(carried, opts.merge, 0).opacity < 1) endpoints.push(isDimmer && based ? 255 : 0);
+      const lo = Math.round(Math.max(floor, Math.min(...endpoints)));
+      const hi = Math.round(Math.max(...endpoints));
+      if (ranges.some(range => lo <= range.max && hi >= range.min)) visibleOrders = new Set(visible.map(c => c.order));
+    }
+    if (!tracks.fade.has(o) || o === wheelOffset || visibleOrders) {
+      // in the sheets carrying the channel, a layer lighting the fixture without it counts at the channel's rest value:
+      // a crossfade from a look writing a mode channel to one that does not switches it back at mid-fade too
+      // Last-wins dominance needs the outgoing layer's weight even if an intervening sheet hides its
+      // value. dominantLayer selects that intervening sheet until the incoming layer wins.
+      const eligibleOrders = opts.merge === "highest" ? visibleOrders : undefined;
+      const sheets = new Set(carried.filter(c => !eligibleOrders || eligibleOrders.has(c.order)).map(c => c.sheet));
+      // one entry per look: a look started again while it left lies at two ranks (show/runtime.ts), and it is the whole of
+      // its weight that makes it the heaviest — weighed layer by layer, the look it releases would take the channel for a moment
+      const whole = new Map<string, Carried>();
+      for (const { l, order } of ordered) {
+        const ownValue = valueOf(l, o);
+        if (ownValue !== undefined && eligibleOrders && !eligibleOrders.has(order)) continue;
+        const v = ownValue ?? (sheets.has(l.sheet) && present(l) ? rest : undefined);
+        if (v === undefined) continue;
+        // its layers come in paint order: the later one says where the look lies now
+        whole.set(l.look, { sheet: l.sheet, weight: (whole.get(l.look)?.weight ?? 0) + Math.max(0, l.weight), value: v, order });
+      }
+      const winner = dominantLayer([...whole.values()], opts.merge, isDimmer || isColour ? "value" : "later")!;
+      out.set(o, winner.value);
+      if (fine !== undefined) {
+        const raw = ordered[winner.order]!.l.raw;
+        out.set(fine, raw.has(o) ? raw.get(fine) ?? 0 : 0);
+      }
+      continue;
+    }
     if (fine !== undefined) {
       // a layer writing only the fine byte of the pair carries nothing here: the coarse byte says where the value is
       const wide: Carried[] = ordered.flatMap(({ l, order }) => {
@@ -337,42 +427,6 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
         out.set(o, v16 >> 8);
         out.set(fine, v16 & 255);
       } else if (r.shutterOpen.has(o)) out.set(o, r.shutterOpen.get(o)!);
-      continue;
-    }
-    const carried: Carried[] = ordered.flatMap(({ l, order }) => {
-      const v = valueOf(l, o);
-      return v === undefined ? [] : [{ sheet: l.sheet, weight: l.weight, value: v, order }];
-    });
-    const isDimmer = dimmers.includes(o);
-    const isColour = colourOf.has(o);
-    if (o === wheelOffset && !carried.length) {
-      // the wheel follows T18, faded or not: never interpolated
-      if (opts.wheel?.pick) out.set(o, opts.wheel.pick.value);
-      continue;
-    }
-    if (!carried.length) {
-      // at rest: a colour fixture's dimmer held at full (dark under black colours), a lamp's dark, a shutter open; under
-      // machine layers only, a fading dimmer follows them from black (a jumping one is at full at once)
-      if (isDimmer) out.set(o, r.levelDimmer ? 0 : tracks.fade.has(o) && !based && layers.some(present) ? machineFill * 255 : 255);
-      else if (isColour) out.set(o, 0);
-      else if (r.shutterOpen.has(o)) out.set(o, r.shutterOpen.get(o)!);
-      continue;
-    }
-    if (!tracks.fade.has(o) || o === wheelOffset) {
-      // in the sheets carrying the channel, a layer lighting the fixture without it counts at the channel's rest value:
-      // a crossfade from a look writing a mode channel to one that does not switches it back at mid-fade too
-      const sheets = new Set(carried.map((c) => c.sheet));
-      const rest = isDimmer ? (r.levelDimmer ? 0 : 255) : isColour ? 0 : (r.shutterOpen.get(o) ?? 0);
-      // one entry per look: a look started again while it left lies at two ranks (show/runtime.ts), and it is the whole of
-      // its weight that makes it the heaviest — weighed layer by layer, the look it releases would take the channel for a moment
-      const whole = new Map<string, Carried>();
-      for (const { l, order } of ordered) {
-        const v = valueOf(l, o) ?? (sheets.has(l.sheet) && present(l) ? rest : undefined);
-        if (v === undefined) continue;
-        // its layers come in paint order: the later one says where the look lies now
-        whole.set(l.look, { sheet: l.sheet, weight: (whole.get(l.look)?.weight ?? 0) + Math.max(0, l.weight), value: v, order });
-      }
-      out.set(o, dominantLayer([...whole.values()], opts.merge, isDimmer || isColour ? "value" : "later")!.value);
       continue;
     }
     const { value, opacity } = overSheets(carried, opts.merge, isDimmer && based ? 255 : 0);

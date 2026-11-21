@@ -2,12 +2,13 @@
  * A fixture's corrections, per model or per fixture (venue/overrides.ts): heads and accent heads, real pan/tilt travel, colour wheel.
  * Part of the show commands (show-commands.ts registers them all, with the scope they share: show-command-scope.ts).
  */
+import { fixtureFadeRanges } from "../venue/fade-ranges.js";
 import { DependencyRules, ModeDependencies } from "../venue/mode-dependencies.js";
 import { z } from "zod";
 import { correctionTargetSchema, withCorrectionTarget } from "./definition-corrections.js";
 import { displayHex } from "../engine/display.js";
 import { accentProblems, headsOf } from "../venue/heads.js";
-import { TravelOverridesSchema, WheelOverridesSchema, type HeadOverrides } from "../venue/overrides.js";
+import { FadeRangeRules, TravelOverridesSchema, WheelOverridesSchema, type HeadOverrides } from "../venue/overrides.js";
 import { finerModes, modesKeepingTravel, stepDeg, travelOf } from "../venue/travel.js";
 import { slotValue, wheelCapabilities } from "../venue/color-wheel.js";
 import { say } from "../../../core/lang.js";
@@ -16,6 +17,18 @@ import type { ShowCommandScope } from "./show-command-scope.js";
 export function registerFixtureOverrideCommands(common: ShowCommandScope): void {
   const { reg, show, venue, idSchema } = common;
   const dependencyTarget = z.object({ fixture: z.string(), correctionTarget: correctionTargetSchema });
+  reg.register({
+    name: "venue.fixture.fadeRanges.get", title: "Plages sans fondu", titleEn: "No-fade ranges",
+    description: "Read the venue model’s no-fade DMX ranges for this exact mode. Offsets start at zero.",
+    right: "dashboards:view", readOnly: true, profiles: ["setup"], schema: dependencyTarget,
+    run: ({ fixture, correctionTarget }) => withCorrectionTarget(show, correctionTarget, [fixture], "fadeRanges", true, () => fixtureFadeRanges(venue, fixture)),
+  });
+  reg.register({
+    name: "venue.fixture.fadeRanges.put", title: "Régler les plages sans fondu", titleEn: "Set no-fade ranges",
+    description: "Replace inclusive DMX ranges where look transitions must cut on enabled tracks. An empty list clears this mode.",
+    right: "show:write", hints: "I", changes: ["patch", "definitions"], profiles: ["setup"], schema: dependencyTarget.extend({ rules: FadeRangeRules }),
+    run: ({ fixture, correctionTarget, rules }) => withCorrectionTarget(show, correctionTarget, [fixture], "fadeRanges", false, () => fixtureFadeRanges(venue, fixture, rules)),
+  });
   function dependencies(id: string) {
     const resolved = venue.resolve(id);
     if ("error" in resolved) throw new Error(resolved.error);

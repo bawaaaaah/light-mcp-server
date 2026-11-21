@@ -184,6 +184,14 @@ describe("what a command changes, measured (T45)", () => {
     }],
     ["calibration.shared.clear", {}, async () => plugin.engine.stop()],
   ];
+  const spotCorrection = async (command: string) => {
+    const fixture = "spot";
+    const source = { kind: "library", id: await definition("Spot 7"), action: "copy" };
+    const opened = await run("library.edit.open", { source }) as { version: string };
+    const { version } = await run("library.edit.fixtures", { source, version: opened.version }) as { version: string };
+    const { settingsVersion } = await run(command, { fixture, correctionTarget: { fixture, version } }) as { settingsVersion: string };
+    return { fixture, correctionTarget: { fixture, version, settingsVersion } };
+  };
   const steps = (): Step[] => [
     ["venue.fixture.put", { fixture: { id: "spot", name: "Lyre", manufacturer: "Test", model: "Spot 7", mode: "Standard", universe: 1, address: 100, position: { x: 0, y: 2, z: 5 }, mount: "hung" } }],
     ["venue.fixture.put", { fixture: { id: "roue", name: "Roue", manufacturer: "Test", model: "Wheel Spot", mode: "Standard", universe: 1, address: 130 } }],
@@ -191,13 +199,12 @@ describe("what a command changes, measured (T45)", () => {
     ["venue.fixture.mark", { id: "bar-0", name: "Barre jardin" }],
     ["venue.fixture.orient", { id: "spot", facing: "audience" }],
     ["venue.fixture.dependencies.put", async () => {
-      const fixture = "spot";
-      const source = { kind: "library", id: await definition("Spot 7"), action: "copy" };
-      const opened = await run("library.edit.open", { source }) as { version: string };
-      const { version } = await run("library.edit.fixtures", { source, version: opened.version }) as { version: string };
-      const { settingsVersion } = await run("venue.fixture.dependencies.get", { fixture, correctionTarget: { fixture, version } }) as { settingsVersion: string };
-      return { fixture, correctionTarget: { fixture, version, settingsVersion }, rules: [{ selector: 0, min: 128, max: 255, blocked: [1] }] };
+      const { fixture, correctionTarget } = await spotCorrection("venue.fixture.dependencies.get");
+      return { fixture, correctionTarget, rules: [{ selector: 0, min: 128, max: 255, blocked: [1] }] };
     }],
+    ["venue.fixture.fadeRanges.put", async () => ({
+      ...await spotCorrection("venue.fixture.fadeRanges.get"), rules: [{ offset: 5, min: 128, max: 255 }],
+    })],
     ["venue.fixture.heads.set", { fixture: "bar-0", scope: "fixture", follow: false }],
     ["venue.fixture.heads.clear", { fixture: "bar-0", scope: "fixture" }],
     ["venue.fixture.travel.set", { fixture: "spot", scope: "fixture", panMax: 500 }],
