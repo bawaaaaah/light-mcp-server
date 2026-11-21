@@ -5277,6 +5277,48 @@ test("DMX console: reset submits the preview signature and reports refusal witho
   }
 });
 
+test("venue: the fixture menu scrolls inside a narrow visual viewport, including after zoom", async ({ browser }) => {
+  const context = await browser.newContext({
+    baseURL: `http://127.0.0.1:${PORT}`, locale: "fr-FR",
+    viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true,
+  });
+  try {
+    const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    await login(page);
+    await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+    const row = page.getByRole("row").filter({ hasText: "Lyre" });
+    const name = row.getByText("Lyre", { exact: true });
+    await name.scrollIntoViewIfNeeded();
+    const bounds = (await name.boundingBox())!;
+    const point = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    await page.waitForTimeout(700);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+
+    const menu = page.getByRole("dialog", { name: "Réglages de l'appareil" });
+    const remove = menu.getByRole("button", { name: "Supprimer", exact: true });
+    const fits = (target: Locator) => target.evaluate((element) => {
+      const viewport = window.visualViewport!;
+      const rect = element.getBoundingClientRect();
+      return rect.left >= viewport.offsetLeft - 1 && rect.top >= viewport.offsetTop - 1 &&
+        rect.right <= viewport.offsetLeft + viewport.width + 1 && rect.bottom <= viewport.offsetTop + viewport.height + 1;
+    });
+    await expect(menu).toBeVisible();
+    await expect.poll(() => fits(menu)).toBe(true);
+    await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1.25 });
+    await expect.poll(() => page.evaluate(() => window.visualViewport?.scale)).toBe(1.25);
+    await expect.poll(() => fits(menu)).toBe(true);
+    await remove.scrollIntoViewIfNeeded();
+    await expect.poll(() => menu.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    await expect.poll(() => fits(remove)).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
 // ---- DMX console: who places a moving head's pan (the motion layer, T25)
 test("DMX console: « Pourquoi ce canal » on a pan channel names who places the head and who is masked", async ({ page }) => {
   const errors = watchErrors(page);

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type RefObject, type CSSProperties } from "react";
 
 /**
  * A menu opened where the click was (right-click, or a long press on a touch screen), kept on screen
@@ -8,12 +8,20 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
  * above that instead of sliding up over it. `closeOutside` false: a click elsewhere leaves it open (a form whose
  * input would be lost: only its own buttons and Escape close it). `at.before`: the x where what it describes starts on
  * the left: with no room right of `at.x`, it opens to the left of that rather than over it.
+ * `fitVisualViewport` also constrains the menu to the visible area during pinch zoom and keyboard resizing.
  */
-export function useFloatingMenu<E extends HTMLElement = HTMLDivElement>(at: { x: number; y: number; before?: number }, onClose: () => void, above?: number, closeOutside = true): { box: RefObject<E | null>; style: { left: number; top: number } } {
+export function useFloatingMenu<E extends HTMLElement = HTMLDivElement>(
+  at: { x: number; y: number; before?: number },
+  onClose: () => void,
+  above?: number,
+  closeOutside = true,
+  { fitVisualViewport = false } = {},
+): { box: RefObject<E | null>; style: CSSProperties } {
   const box = useRef<E>(null);
   const [size, setSize] = useState({ width: 340, height: 380 });
   // the window's size, only to place the menu again when it changes
-  const [, setViewport] = useState({ width: 0, height: 0 });
+  const [, redraw] = useState(0);
+  const viewport = fitVisualViewport ? window.visualViewport : null;
   useEffect(() => {
     const away = (e: PointerEvent) => closeOutside && !box.current?.contains(e.target as Node) && onClose();
     const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -39,14 +47,18 @@ export function useFloatingMenu<E extends HTMLElement = HTMLDivElement>(at: { x:
     const measure = () => setSize((s) => (s.width === el.offsetWidth && s.height === el.offsetHeight ? s : { width: el.offsetWidth, height: el.offsetHeight }));
     const watching = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
     observer.current = watching;
-    const resized = () => (measure(), setViewport({ width: window.innerWidth, height: window.innerHeight }));
+    const resized = () => (measure(), redraw((version) => version + 1));
     window.addEventListener("resize", resized);
+    viewport?.addEventListener("resize", resized);
+    viewport?.addEventListener("scroll", resized);
     return () => {
       watching?.disconnect();
       observer.current = undefined;
       window.removeEventListener("resize", resized);
+      viewport?.removeEventListener("resize", resized);
+      viewport?.removeEventListener("scroll", resized);
     };
-  }, []);
+  }, [viewport]);
   // The observer only reports a size that differs from the last one IT saw, at the end of a frame. The measure after
   // a render (above) can record a size the observer never saw (an entry shrinking then growing back within one
   // frame): the box is then back at the observer's last size, nothing is reported, and the menu stays placed for the
@@ -59,11 +71,18 @@ export function useFloatingMenu<E extends HTMLElement = HTMLDivElement>(at: { x:
     watching.unobserve(el);
     watching.observe(el);
   }, [size.width, size.height]);
-  const width = document.documentElement.clientWidth;
-  const left = at.before !== undefined && at.x + size.width + 8 > width && at.before - size.width >= 8 ? at.before - size.width : Math.max(8, Math.min(at.x, width - size.width - 8));
-  const flip = above !== undefined && at.y + size.height + 8 > window.innerHeight;
-  const top = flip ? Math.max(8, above - size.height) : Math.max(8, Math.min(at.y, window.innerHeight - size.height - 8));
-  return { box, style: { left, top } };
+  const x = viewport?.offsetLeft ?? 0;
+  const y = viewport?.offsetTop ?? 0;
+  const width = viewport?.width ?? document.documentElement.clientWidth;
+  const height = viewport?.height ?? window.innerHeight;
+  const maxWidth = viewport ? Math.max(0, Math.floor(width) - 16) : undefined;
+  const maxHeight = viewport ? Math.max(0, Math.floor(height) - 16) : undefined;
+  const menuWidth = Math.min(size.width, maxWidth ?? size.width);
+  const menuHeight = Math.min(size.height, maxHeight ?? size.height);
+  const left = at.before !== undefined && at.x + menuWidth + 8 > x + width && at.before - menuWidth >= x + 8 ? at.before - menuWidth : Math.max(x + 8, Math.min(at.x, x + width - menuWidth - 8));
+  const flip = above !== undefined && at.y + menuHeight + 8 > y + height;
+  const top = flip ? Math.max(y + 8, above - menuHeight) : Math.max(y + 8, Math.min(at.y, y + height - menuHeight - 8));
+  return { box, style: { left, top, maxWidth, maxHeight } };
 }
 
 /** The controls Tab stops at, in order (a radio group's unchecked radios are not stops). */

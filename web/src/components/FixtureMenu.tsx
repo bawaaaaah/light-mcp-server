@@ -89,7 +89,7 @@ export function FixtureMenu({
   onClose: () => void;
 }): ReactElement {
   const t = useT();
-  const { box, style } = useFloatingMenu(at, onClose);
+  const { box, style } = useFloatingMenu(at, onClose, undefined, true, { fitVisualViewport: true });
   // Tab stays inside; the focus goes back to the row or the plan's fixture on close
   const trap = useMenuFocus(box);
   const [name, setName] = useState(fixture.name);
