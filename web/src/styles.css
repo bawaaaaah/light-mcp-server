@@ -2121,7 +2121,22 @@ table.rules td {
 .rule-form {
   margin-top: 0.8em;
 }
-.raw-steps { width: auto; }
+.look-editor .raw-channels-toggle {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.raw-steps-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 4px;
+}
+.raw-steps-scroll .raw-steps {
+  display: table;
+  width: auto;
+  max-width: none;
+  overflow: visible;
+}
 .raw-steps input[type="number"] { width: 4.5em; }
 .raw-steps th { font-weight: normal; font-size: 0.85em; }
 .raw-steps th, .raw-steps td { padding: 2px 8px; }

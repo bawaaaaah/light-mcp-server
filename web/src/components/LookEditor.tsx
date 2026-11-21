@@ -977,8 +977,9 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
       )}
 
       <h3>
-        <label className="row">
-          <input type="checkbox" checked={Boolean(look.channels) || rawOpen} onChange={(e) => (setRawOpen(e.target.checked), e.target.checked || set({ channels: undefined }))} /> {t.rawChannels}
+        <label className="row raw-channels-toggle">
+          <input type="checkbox" checked={Boolean(look.channels) || rawOpen} onChange={(e) => (setRawOpen(e.target.checked), e.target.checked || set({ channels: undefined }))} />
+          <span>{t.rawChannels}</span>
         </label>
       </h3>
       {(look.channels || rawOpen) && <RawChannelsEditor value={look.channels} onChange={(channels) => set({ channels })} />}

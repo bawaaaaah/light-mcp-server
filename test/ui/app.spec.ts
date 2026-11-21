@@ -5151,7 +5151,7 @@ test("DCA: the group editor, the fader editor and the raw channels say what a DC
   // the raw channels of a look say which of them follow the DCAs
   await page.getByRole("button", { name: "+ Nouveau look" }).click();
   const look = page.locator(".look-editor").last();
-  await look.getByLabel("Canaux bruts (machines, lampes)").check();
+  await look.getByRole("checkbox", { name: /^Canaux bruts/ }).check();
   await expect(look.locator(".raw-dca")).toContainText("Un gradateur ou une couleur bruts suivent le grand master et les DCA de leur projecteur");
   await look.getByRole("button", { name: "Fermer", exact: true }).click();
   await expect(look).toHaveCount(0);
@@ -5484,17 +5484,42 @@ test("illustrated raw ranges keep keyboard focus and follow the button while the
     name: `Motif ${i + 1}`, min: i * 16, max: i * 16 + 15,
     ...(i === 0 && { artwork: { reference: `light-gobos/${asset.id}.png`, asset } }),
   }));
+  const channelNames = ["Gobos", "Prisme", "Focus", "Zoom", "Frost", "Macro", "Vitesse", "Mode"];
   await page.route("**/commands/venue.fixture.channels", (route) => route.fulfill({ json: {
-    ok: true, result: [{ id: "wheel", name: "Roue", channels: [{ name: "Gobos", offset: 0, ranges }] }],
+    ok: true, result: [{ id: "wheel", name: "Roue", channels: channelNames.map((name, offset) => ({ name, offset, ...(offset === 0 && { ranges }) })) }],
   } }));
   await login(page);
   await page.locator("nav.pages button", { hasText: "Show" }).click();
   await page.getByRole("button", { name: "+ Nouveau look" }).click();
   const editor = page.locator(".look-editor");
   await editor.getByLabel("Technique").selectOption("aucune");
-  await editor.getByLabel("Canaux bruts (machines, lampes)").check();
+  await editor.getByRole("checkbox", { name: /^Canaux bruts/ }).check();
   await editor.getByLabel("projecteur", { exact: true }).selectOption("wheel");
-  await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
+  for (let offset = 0; offset < channelNames.length; offset++) {
+    await editor.getByLabel("canal", { exact: true }).selectOption(String(offset));
+    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
+  }
+  const grid = editor.getByRole("region", { name: "Pas des canaux bruts" });
+  const lastCell = grid.getByLabel("pas 1 · Roue · Mode", { exact: true });
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const scrollers = await grid.evaluate((el) => {
+      const modal = el.closest(".modal-backdrop")!;
+      return { gridOverflows: el.scrollWidth > el.clientWidth, modalOverflow: modal.scrollWidth - modal.clientWidth };
+    });
+    expect(scrollers).toEqual({ gridOverflows: true, modalOverflow: 0 });
+    await grid.focus();
+    await grid.evaluate((el) => { el.scrollLeft = 0; });
+    await grid.press("ArrowRight");
+    await expect.poll(() => grid.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+    await lastCell.focus();
+    await expect(lastCell).toBeInViewport({ ratio: 1 });
+    expect(await grid.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+    const addStep = editor.getByRole("button", { name: "+ Ajouter un pas" });
+    await addStep.scrollIntoViewIfNeeded();
+    await expect(addStep).toBeInViewport({ ratio: 1 });
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
   const trigger = editor.getByRole("button", { name: /pas 1 · Roue · Gobos · fonction/ });
   await trigger.scrollIntoViewIfNeeded();
   await trigger.press("Enter");
@@ -5576,7 +5601,7 @@ test("machine button: a look with raw channels and no colour", async ({ page }) 
   const editor = page.locator(".look-editor");
   await editor.getByLabel("Nom", { exact: true }).fill("Machine");
   await editor.getByLabel("Technique").selectOption("aucune");
-  await editor.getByLabel("Canaux bruts (machines, lampes)").check();
+  await editor.getByRole("checkbox", { name: /^Canaux bruts/ }).check();
   await editor.getByLabel("projecteur").selectOption("bar-0");
   await editor.getByLabel("canal", { exact: true }).selectOption("2"); // « 3. Program »
   await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();

@@ -111,61 +111,63 @@ export function RawChannelsEditor({ value, onChange }: { value?: LookChannelsDra
         </button>
       </div>
       {value && (
-        <table className="raw-steps">
-          <thead>
-            <tr>
-              <th>{t.step}</th>
-              {value.targets.map((c, k) => (
-                <th key={`${c.fixture}:${c.offset}`}>
-                  {label(c)}{" "}
-                  <button className="ghost" aria-label={`${t.delete} ${label(c)}`} onClick={() => removeTarget(k)}>
-                    ×
-                  </button>
-                </th>
-              ))}
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {value.steps.map((row, s) => (
-              <tr key={s}>
-                <td>{s + 1}</td>
-                {row.map((v, k) => {
-                  const ranges = rangesOf(value.targets[k]!);
-                  const at = ranges?.findIndex((r) => v >= r.min && v <= r.max) ?? -1;
-                  const rangeLabel = `${t.step} ${s + 1} · ${label(value.targets[k]!)} · ${t.rangeName}`;
-                  return (
-                    <td key={k}>
-                      <input aria-label={`${t.step} ${s + 1} · ${label(value.targets[k]!)}`} type="number" min={0} max={255} value={v} onChange={(e) => setCell(s, k, Number(e.target.value))} />
-                      {ranges?.some((r) => r.artwork) ? (
-                        <IllustratedRangePicker ranges={ranges} at={at} label={rangeLabel}
-                          anchor={picker?.step === s && picker.column === k ? picker.anchor : undefined}
-                          setAnchor={(anchor) => setPicker(anchor ? { step: s, column: k, anchor } : undefined)}
-                          onPick={(dmx) => setCell(s, k, dmx)} />
-                      ) : ranges && (
-                        <select className="range" aria-label={rangeLabel} value={at} onChange={(e) => setCell(s, k, ranges[Number(e.target.value)]!.min)}>
-                          {at < 0 && <option value={-1}>—</option>}
-                          {ranges.map((r, i) => (
-                            <option key={i} value={i}>
-                              {r.name} ({r.min}–{r.max})
-                            </option>
-                          ))}
-                        </select>
-                      )}
-                    </td>
-                  );
-                })}
-                <td>
-                  {value.steps.length > 1 && (
-                    <button className="ghost" aria-label={`${t.delete} ${t.step} ${s + 1}`} onClick={() => removeStep(s)}>
+        <div className="raw-steps-scroll" role="region" aria-label={t.rawSteps} tabIndex={0}>
+          <table className="raw-steps">
+            <thead>
+              <tr>
+                <th>{t.step}</th>
+                {value.targets.map((c, k) => (
+                  <th key={`${c.fixture}:${c.offset}`}>
+                    {label(c)}{" "}
+                    <button className="ghost" aria-label={`${t.delete} ${label(c)}`} onClick={() => removeTarget(k)}>
                       ×
                     </button>
-                  )}
-                </td>
+                  </th>
+                ))}
+                <th />
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {value.steps.map((row, s) => (
+                <tr key={s}>
+                  <td>{s + 1}</td>
+                  {row.map((v, k) => {
+                    const ranges = rangesOf(value.targets[k]!);
+                    const at = ranges?.findIndex((r) => v >= r.min && v <= r.max) ?? -1;
+                    const rangeLabel = `${t.step} ${s + 1} · ${label(value.targets[k]!)} · ${t.rangeName}`;
+                    return (
+                      <td key={k}>
+                        <input aria-label={`${t.step} ${s + 1} · ${label(value.targets[k]!)}`} type="number" min={0} max={255} value={v} onChange={(e) => setCell(s, k, Number(e.target.value))} />
+                        {ranges?.some((r) => r.artwork) ? (
+                          <IllustratedRangePicker ranges={ranges} at={at} label={rangeLabel}
+                            anchor={picker?.step === s && picker.column === k ? picker.anchor : undefined}
+                            setAnchor={(anchor) => setPicker(anchor ? { step: s, column: k, anchor } : undefined)}
+                            onPick={(dmx) => setCell(s, k, dmx)} />
+                        ) : ranges && (
+                          <select className="range" aria-label={rangeLabel} value={at} onChange={(e) => setCell(s, k, ranges[Number(e.target.value)]!.min)}>
+                            {at < 0 && <option value={-1}>—</option>}
+                            {ranges.map((r, i) => (
+                              <option key={i} value={i}>
+                                {r.name} ({r.min}–{r.max})
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </td>
+                    );
+                  })}
+                  <td>
+                    {value.steps.length > 1 && (
+                      <button className="ghost" aria-label={`${t.delete} ${t.step} ${s + 1}`} onClick={() => removeStep(s)}>
+                        ×
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       {value && (
         <button className="ghost" onClick={addStep}>
