@@ -23,7 +23,11 @@ test("simulates an imported draft explicitly on a phone without a patched fixtur
   await page.keyboard.press("ArrowRight");
   await expect(editor.getByRole("tab", { name: "Simulation DMX" })).toBeFocused();
   await editor.getByLabel("Canal du mode").selectOption({ label: "3 · Program" });
-  await editor.getByRole("combobox", { name: "Plage DMX", exact: true }).selectOption({ label: "128–191 Pre-Programmed Automatic Show" });
+  const range = editor.getByRole("combobox", { name: "Plage DMX", exact: true });
+  await range.selectOption({ label: "0–127 Manual" });
+  await expect(editor.locator(".qxf-audition-range-name")).toHaveCount(0);
+  await range.selectOption({ label: "128–191 Pre-Programmed Automatic Show" });
+  await expect(editor.locator(".qxf-audition-range-name")).toHaveText("Pre-Programmed Automatic Show");
   const value = editor.getByLabel("Valeur à simuler");
   const run = editor.getByRole("button", { name: "Simuler", exact: true });
   await value.fill("200");
@@ -49,6 +53,7 @@ test("compares only an explicitly selected fixture and discards outdated or refu
   await page.getByRole("button", { name: "Ouvrir une copie dans l’éditeur…" }).click();
   const editor = editorOf(page);
   await editor.getByRole("tab", { name: "Simulation DMX" }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
   const run = editor.getByRole("button", { name: "Simuler", exact: true });
   await run.click();
   const result = editor.getByRole("region", { name: "Résultat de la simulation" });
@@ -61,7 +66,10 @@ test("compares only an explicitly selected fixture and discards outdated or refu
   await value.fill("200");
   await run.click();
   await expect(result).toContainText("Univers 1 · adresse 1");
-  await expect(result).toContainText("Dernière sortie observée");
+  const compared = result.locator("dl").first();
+  await expect(compared).toContainText("Dernière sortie observée");
+  expect(await compared.evaluate((el) => el.getBoundingClientRect().bottom <= el.closest(".qxf-editor-body")!.getBoundingClientRect().bottom)).toBe(true);
+  await expect(run).toBeFocused();
 
   let release!: () => void;
   let received!: () => void;
@@ -89,9 +97,23 @@ test("compares only an explicitly selected fixture and discards outdated or refu
   await expect(result).toContainText("Bar 1");
   await expect(result).toContainText("test-limit · 200 → 110");
   await expect(result).toContainText("Blackout actif");
-  await expect(result.locator("dl").last().locator("dd")).toHaveText(["Univers 1 · adresse 16", "110", "0", "0"]);
+  await expect(compared.locator("dd")).toHaveText(["110", "0"]);
+  await expect(result.locator("dl").last().locator("dd")).toHaveText(["Univers 1 · adresse 16", "0"]);
 
   await page.unroute(url);
+  const viewport = editor.locator(".qxf-editor-body");
+  let readingAt: number | undefined;
+  await page.route(url, async (route) => {
+    const response = await route.fetch();
+    await value.focus();
+    readingAt = await viewport.evaluate((el) => { el.scrollTop = 0; return el.scrollTop; });
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await run.click();
+  await expect(result).toContainText("Bar 1");
+  await expect(value).toBeFocused();
+  expect(await viewport.evaluate((el) => el.scrollTop)).toBe(readingAt);
+
   await page.route(url, (route) => route.fulfill({ status: 403, json: { error: "Droit requis pour lire la sortie : dashboards:view." } }));
   await run.click();
   await expect(editor.getByRole("alert")).toContainText("dashboards:view");

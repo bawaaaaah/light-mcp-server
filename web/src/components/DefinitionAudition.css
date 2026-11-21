@@ -14,3 +14,5 @@
 }
 .qxf-audition-values dt { color: var(--muted); font-size: 0.9em; }
 .qxf-audition-values dd { margin: 0.2rem 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.qxf-audition-range-name { overflow-wrap: anywhere; color: var(--text); }

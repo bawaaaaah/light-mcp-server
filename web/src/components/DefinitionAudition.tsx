@@ -1,7 +1,7 @@
-import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactElement } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactElement, type RefObject } from "react";
 import type { AuditionPreview } from "../../../src/plugins/light/commands/library-edit-audition";
 import type { QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands";
-import type { QxfDraft } from "../../../src/plugins/light/venue/qxf-draft";
+import type { QxfCapabilityDraft, QxfDraft } from "../../../src/plugins/light/venue/qxf-draft";
 import { ApiError, can, cmd } from "../api";
 import { useMe } from "../app-context";
 import { useT } from "../i18n-context";
@@ -25,6 +25,9 @@ export function DefinitionAudition({ source, version, draft, initialMode, source
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const generation = useRef(0);
+  const form = useRef<HTMLFormElement>(null);
+  const comparison = useRef<HTMLDivElement>(null);
+  const reading = useRef<{ viewport: HTMLElement; scrollTop: number; focus: Element } | null>(null);
 
   const mode = draft.modes.find((m) => m.id === modeId) ?? draft.modes[0];
   const slot = mode?.channels.find((s) => s.id === slotId) ?? mode?.channels[0];
@@ -55,6 +58,10 @@ export function DefinitionAudition({ source, version, draft, initialMode, source
   const simulate = async () => {
     if (!mode || !slot || !channel || !valid || pending || sourceUnverified) return;
     const request = ++generation.current;
+    const viewport = form.current?.closest<HTMLElement>(".qxf-editor-body");
+    const focus = document.activeElement;
+    reading.current = fixture && viewport && focus && form.current?.contains(focus)
+      ? { viewport, scrollTop: viewport.scrollTop, focus } : null;
     setPending(true);
     setPreview(undefined);
     setError("");
@@ -75,9 +82,17 @@ export function DefinitionAudition({ source, version, draft, initialMode, source
     }
   };
 
+  useLayoutEffect(() => {
+    if (!preview || !comparison.current) return;
+    const start = reading.current;
+    if (!start || document.activeElement !== start.focus || start.viewport.scrollTop !== start.scrollTop) return;
+    const hidden = comparison.current.getBoundingClientRect().bottom - start.viewport.getBoundingClientRect().bottom;
+    if (hidden > 0) start.viewport.scrollTop += hidden + 6;
+  }, [preview]);
+
   return <section className="qxf-audition">
     <p className="hint">{t.intro}</p>
-    <form onSubmit={(event) => { event.preventDefault(); void simulate(); }}>
+    <form ref={form} onSubmit={(event) => { event.preventDefault(); void simulate(); }}>
       <div className="qxf-fields">
         <label className="field"><span>{t.mode}</span>
           <select disabled={!draft.modes.length} value={mode?.id ?? ""} onChange={(e) => { clearChannel(); setMode(e.target.value); setSlot(""); }}>
@@ -89,12 +104,8 @@ export function DefinitionAudition({ source, version, draft, initialMode, source
             {mode?.channels.map((s, i) => <option key={s.id} value={s.id}>{i + 1} · {draft.channels.find((ch) => ch.id === s.channel)?.name}</option>)}
           </select>
         </label>
-        <label className="field"><span>{t.range}</span>
-          <select disabled={!channel?.capabilities.length} value={range?.id ?? ""} onChange={(e) => { clear(); setRange(e.target.value); setInput(""); }}>
-            <option value="">{t.full}</option>
-            {channel?.capabilities.map((r) => <option key={r.id} value={r.id}>{r.min}–{r.max} {r.name}</option>)}
-          </select>
-        </label>
+        <AuditionRange ranges={channel?.capabilities} selected={range}
+          onChange={(id) => { clear(); setRange(id); setInput(""); }} />
         <label className="field"><span>{t.input}</span>
           <input type="number" min={min} max={max} step="1" value={input} disabled={!slot} placeholder={t.midpoint}
             aria-invalid={!valid || undefined} aria-describedby={help} onChange={(e) => { clear(); setInput(e.target.value); }} />
@@ -114,15 +125,59 @@ export function DefinitionAudition({ source, version, draft, initialMode, source
     </form>
     <div role="status" className={pending ? undefined : "sr-only"}>{pending ? t.pending : preview ? t.result : ""}</div>
     {error && <p className="error" role="alert">{error}</p>}
-    {preview && <AuditionResult preview={preview} mayRead={mayRead} />}
+    {preview && <AuditionResult preview={preview} mayRead={mayRead} comparisonRef={comparison} />}
   </section>;
 }
 
-function AuditionResult({ preview, mayRead }: { preview: AuditionPreview; mayRead: boolean }): ReactElement {
+function AuditionRange({ ranges, selected, onChange }: {
+  ranges?: readonly QxfCapabilityDraft[]; selected?: QxfCapabilityDraft; onChange: (id: string) => void;
+}): ReactElement {
+  const t = useT().audition;
+  const select = useRef<HTMLSelectElement>(null);
+  const [clipped, setClipped] = useState(false);
+  useLayoutEffect(() => {
+    const el = select.current;
+    if (!el || !selected?.name) return;
+    const ctx = document.createElement("canvas").getContext("2d");
+    if (!ctx) { setClipped(true); return; }
+    const measure = () => {
+      const style = getComputedStyle(el);
+      ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      // Native selects reserve space for the arrow in addition to their CSS padding.
+      const inset = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + parseFloat(style.fontSize) * 1.25;
+      setClipped(ctx.measureText(el.selectedOptions[0]?.text ?? "").width > el.clientWidth - inset);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    document.fonts.addEventListener("loadingdone", measure);
+    return () => { observer.disconnect(); document.fonts.removeEventListener("loadingdone", measure); };
+  }, [selected]);
+  return <label className="field"><span>{t.range}</span>
+    <select ref={select} aria-label={t.range} disabled={!ranges?.length} value={selected?.id ?? ""} onChange={(e) => onChange(e.target.value)}>
+      <option value="">{t.full}</option>
+      {ranges?.map((r) => <option key={r.id} value={r.id}>{r.min}–{r.max} {r.name}</option>)}
+    </select>
+    {clipped && selected?.name && <small aria-hidden="true" className="qxf-audition-range-name">{selected.name}</small>}
+  </label>;
+}
+
+function AuditionResult({ preview, mayRead, comparisonRef }: {
+  preview: AuditionPreview; mayRead: boolean; comparisonRef: RefObject<HTMLDivElement | null>;
+}): ReactElement {
   const t = useT().audition;
   const { target } = preview;
+  const fixtureHeading = useId();
   return <section className="qxf-audition-result" aria-label={t.result} aria-live="polite">
     <h3>{t.result}</h3>
+    {target.status === "unavailable" && <div ref={comparisonRef}><p className="warn">{target.message}</p></div>}
+    {target.status === "matched" && mayRead && <div ref={comparisonRef}>
+      <h4 id={fixtureHeading}>{target.name} · {target.mode}</h4>
+      <dl className="qxf-audition-values" aria-labelledby={fixtureHeading}>
+        <div><dt>{t.staticValue}</dt><dd>{target.staticValue}</dd></div>
+        <div><dt>{t.observed}</dt><dd>{target.observed ?? t.unknown}</dd></div>
+      </dl>
+    </div>}
     <p>{preview.mode} · {preview.channel}{preview.range && ` · ${preview.range}`}</p>
     <dl className="qxf-audition-values">
       <div><dt>{t.offset}</dt><dd>+{preview.offset}</dd></div>
@@ -130,13 +185,9 @@ function AuditionResult({ preview, mayRead }: { preview: AuditionPreview; mayRea
       <div><dt>{t.requested}</dt><dd>{preview.value}</dd></div>
     </dl>
     {target.status === "unselected" && mayRead && !preview.fixtures.length && <p className="hint">{t.noMatch}</p>}
-    {target.status === "unavailable" && <p className="warn">{target.message}</p>}
     {target.status === "matched" && mayRead && <>
-      <h4>{target.name} · {target.mode}</h4>
       <dl className="qxf-audition-values">
         <div><dt>{t.address}</dt><dd>{t.addressOf(target.universe, target.address)}</dd></div>
-        <div><dt>{t.staticValue}</dt><dd>{target.staticValue}</dd></div>
-        <div><dt>{t.observed}</dt><dd>{target.observed ?? t.unknown}</dd></div>
         {target.parked !== undefined && <div><dt>{t.parked}</dt><dd>{target.parked}</dd></div>}
       </dl>
       {target.blackout && <p className="warn">{t.blackout}</p>}
