@@ -358,7 +358,7 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
               channels.length ? (
                 <>
                   <div className="panel-channels">{channels.map(faderRow)}</div>
-                  {open?.modes && picking && <FloatingSearchPicker anchor={picking.anchor} title={`${open.name} — ${t.fixtureMode.pickHelp}`} items={modeItems(open)} onPick={(i) => onModePick(open, i)} onClose={closePicker} />}
+                  {open?.modes && picking && <FloatingSearchPicker key={open.offset} anchor={picking.anchor} title={`${open.name} — ${t.fixtureMode.pickHelp}`} items={modeItems(open)} onPick={(i) => onModePick(open, i)} onClose={closePicker} />}
                   {held.map(({ c, say }) => (
                     <p key={c.offset} className="warn" role="status">
                       {c.name}
