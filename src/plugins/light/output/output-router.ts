@@ -49,6 +49,9 @@ interface ReviewedRoute extends UnicastRoute {
   key: string;
 }
 
+/** Each explicit resume owns its own permission, including any datagrams awaiting a receipt. */
+interface ResumePermit { submittedTo?: ReviewedRoute }
+
 export interface OutputStats {
   framesSent: number;
   packetsSent: number;
@@ -115,6 +118,8 @@ export class OutputRouter {
   private guardedChanges = false;
   private changingRoutes = false;
   private enteringStandby = false;
+  /** Only an explicit resume may restore the former local route while ordinary output is muted. */
+  private resumePermit?: ResumePermit;
   private outputStopped = false;
   private routeRevision = 0;
   private routeSnapshot?: {
@@ -180,6 +185,7 @@ export class OutputRouter {
 
   setConfig(config: OutputConfig): void {
     this.beforeRouteChange();
+    if (!sameValue(config.routes, this.config.routes)) this.lastSent.clear();
     this.noteArtnetChanges(config.routes);
     this.config = this.guardedChanges ? structuredClone(config) : config;
     if (this.artnet) this.usb.use(this.usbRoutes());
@@ -348,14 +354,22 @@ export class OutputRouter {
   setStandby(on: boolean, nowMs = this.clock()): void {
     if (this.enteringStandby) return;
     if (!on && this.config.standby) this.beforeRouteChange();
-    if (on && !this.config.standby) {
+    const release = on && (!this.config.standby || !!this.resumePermit);
+    if (release) {
+      const interrupted = this.config.standby ? this.resumePermit : undefined;
+      // Fence pending changes but retain the identity of the unmodified destination for a guarded return.
+      if (this.routeSnapshot?.revision === this.routeRevision) this.routeSnapshot.revision++;
       this.routeRevision++;
       this.enteringStandby = true;
       this.config = { ...this.config, standby: true };
-      const zeros = Array.from({ length: Math.max(0, ...this.config.routes.map((r) => r.universe)) }, () => new Uint8Array(512));
       try {
-        for (let i = 0; i < 3; i++) this.sendRoutedFrame(zeros, nowMs, true);
+        if (interrupted) this.releaseInterruptedResume(interrupted, nowMs);
+        else {
+          const zeros = Array.from({ length: Math.max(0, ...this.config.routes.map(r => r.universe)) }, () => new Uint8Array(512));
+          for (let i = 0; i < 3; i++) this.sendRoutedFrame(zeros, nowMs, true);
+        }
       } finally {
+        this.resumePermit = undefined;
         this.enteringStandby = false;
         if (this.artnet) this.usb.setActive(false);
       }
@@ -432,9 +446,21 @@ export class OutputRouter {
     return packet;
   }
 
-  private reviewedRoute(universe: number): ReviewedRoute | undefined {
+  private releaseInterruptedResume(permit: ResumePermit, now: number): void {
+    const route = permit.submittedTo;
+    if (!route) return;
+    const current = (): boolean => this.reviewedRoute(route.universe, permit, true)?.key === route.key;
+    const zeros = new Uint8Array(512);
+    for (let i = 0; i < 3 && current(); i++) {
+      const packet = this.artnetPacket(route.universe, route.portAddress, zeros, now);
+      for (const host of route.hosts) this.send(route.socket, packet, route.port, host, undefined, current);
+    }
+  }
+
+  private reviewedRoute(universe: number, restorePermit?: ResumePermit, releasing = false): ReviewedRoute | undefined {
     const socket = this.artnetOutput();
-    if (!socket?.sendCurrent || !socket.canSendCurrent || this.outputStopped || this.enteringStandby || this.config.standby) {
+    if (this.enteringStandby && !releasing) return;
+    if (!socket?.sendCurrent || !socket.canSendCurrent || this.outputStopped) {
       this.routeSnapshot = undefined;
       return;
     }
@@ -457,7 +483,12 @@ export class OutputRouter {
     const network = JSON.stringify([bound.address, bound.port, all.map(s => s.address + "/" + s.netmask).sort()]);
     const cached = this.routeSnapshot;
     if (cached && cached.socket === socket && cached.network === network && cached.revision === this.routeRevision) {
+      if (this.config.standby && (!restorePermit || restorePermit !== this.resumePermit)) return;
       return socket.canSendCurrent() ? cached.routes.get(universe) : undefined;
+    }
+    if (this.config.standby) {
+      this.routeSnapshot = undefined;
+      return;
     }
     const routes = new Map<number, ReviewedRoute>();
     for (const [u, route] of reviewedUnicastRoutes(this.config, all, bound.address) ?? []) {
@@ -476,7 +507,7 @@ export class OutputRouter {
       routeFor: universe => this.reviewedRoute(universe)?.key,
       send: (buffers, now) => this.sendFrame(buffers, now),
       sendUniverse: (universe, bytes, now, current) => {
-        if (!this.config.routes.some(r => r.universe === universe)) return;
+        if (this.config.standby || !this.config.routes.some(r => r.universe === universe)) return;
         const route = this.reviewedRoute(universe);
         if (!route) throw new Error("Art-Net unicast route unavailable");
         if (!this.networkFrameDue(universe, bytes, now)) return;
@@ -489,22 +520,36 @@ export class OutputRouter {
         this.stats.framesSent++;
       },
       sendGuarded: (bytes, now, expected) => this.sendReviewed(bytes, now, expected),
-      reconfigure: change => {
+      reconfigure: async (change, intent) => {
         const revision = this.routeRevision;
-        return engine.cancelAndRestore(() => {
-          if (revision !== this.routeRevision) throw new Error("Art-Net configuration changed during restoration");
-          this.changingRoutes = true;
-          try { change(); } finally { this.changingRoutes = false; }
-        });
+        const permit: ResumePermit | undefined = intent === "resume" && this.config.standby ? {} : undefined;
+        if (permit && this.resumePermit) throw new Error("Art-Net resume already pending");
+        if (permit) this.resumePermit = permit;
+        try {
+          const restored = await engine.cancelAndRestore(() => {
+            if (revision !== this.routeRevision) throw new Error("Art-Net configuration changed during restoration");
+            this.changingRoutes = true;
+            try { change(); } finally { this.changingRoutes = false; }
+          });
+          return restored;
+        } finally {
+          // A return can have reached a node even if a local receipt was lost. Release it
+          // again if the resume never committed, including a second urgent standby.
+          if (permit && permit === this.resumePermit) {
+            if (this.config.standby) this.setStandby(true);
+            this.resumePermit = undefined;
+          }
+        }
       },
     };
   }
 
   private async sendReviewed(bytes: Uint8Array, now: number, expected: Readonly<GuardedDelivery>): Promise<Readonly<GuardedDelivery> | undefined> {
-    const route = this.reviewedRoute(expected.universe);
+    const permit = expected.phase === "restore" && this.config.standby ? this.resumePermit : undefined;
+    const route = this.reviewedRoute(expected.universe, permit);
     if (bytes.length !== 512 || !route || route.key !== expected.route) return;
     const current = (): boolean => {
-      try { return expected.current() && this.reviewedRoute(expected.universe)?.key === route.key; }
+      try { return expected.current() && this.reviewedRoute(expected.universe, permit)?.key === route.key; }
       catch { return false; }
     };
     if (!current()) return;
@@ -517,6 +562,7 @@ export class OutputRouter {
       for (const host of route.hosts) {
         if (finished || !current()) { fail(); return; }
         try {
+          if (permit) permit.submittedTo = route;
           const submitted = this.send(route.socket, packet, route.port, host, ok => {
             if (finished) return;
             if (!ok || !current()) { fail(); return; }

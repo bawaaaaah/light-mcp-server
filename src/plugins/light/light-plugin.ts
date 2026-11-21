@@ -9,7 +9,7 @@ import type { InstallMachine } from "./data/install-machine.js";
  * that of the subscriptions (commands.onCommand: who hears a command first; hub.on; engine.onFrame) and of the
  * collections opened; the command list is sorted by name (registry.ts), whatever the registration order.
  */
-import { wsConnectionOf } from "../../core/ws-rest.js";
+import { wsConnectionOf, wsLifetimeOf } from "../../core/ws-rest.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import express, { type Request, type Response, type Router } from "express";
 import { WriterBusyError } from "./venue/definition-lock.js";
@@ -62,6 +62,9 @@ import { openApiDocument } from "./commands/openapi.js";
 import { getPackageVersion } from "../../core/version.js";
 import { argsShape, CommandError, CommandRegistry, commandTitle, type CommandContext, type CommandDef, type Origin } from "./commands/registry.js";
 import { toolHints } from "./commands/tool-hints.js";
+import { realClock, type TickerClock } from "./engine/ticker.js";
+import { DmxAudition } from "./engine/dmx-audition.js";
+import type { AuditionAuthorization } from "./commands/library-audition-commands.js";
 import { DmxEngine } from "./engine/dmx-engine.js";
 import { OutputRouter, type OutputConfig } from "./output/output-router.js";
 import { DmxUsbOutputs, type SerialBinding } from "./output/dmx-usb.js";
@@ -98,6 +101,8 @@ export interface LightPluginOptions {
   standby?: boolean;
   /** Test seams. */
   tickerRateHz?: number;
+  tickerClock?: TickerClock;
+  outputRouter?: OutputRouter;
   midiNative?: null;
   /** The show runtime's clock (ms): fades, holds and voluntary resets follow it. */
   now?: () => number;
@@ -106,6 +111,8 @@ export interface LightPluginOptions {
 }
 
 export class LightPlugin implements McpPlugin {
+  private readonly guardedOutput?: ReturnType<OutputRouter["auditionOutput"]>;
+  private readonly auditionReaders = new WeakMap<CommandContext, (required: readonly string[]) => AuditionAuthorization | undefined>();
   private installationMachine?: InstallMachine;
   readonly id = PLUGIN_ID;
   readonly name = "Lumière";
@@ -158,8 +165,11 @@ export class LightPlugin implements McpPlugin {
     const publish = (type: string, payload: unknown) => this.publish(type, payload);
 
     // output and engine; every command's outcome first goes to the screens and the MIDI feedback
-    this.engine = new DmxEngine(this.config.universes, { rateHz: opts.tickerRateHz });
-    this.router = new OutputRouter(this.config.output as OutputConfig, new DmxUsbOutputs(opts.serial));
+    const clock = opts.tickerClock ?? realClock;
+    const trial = opts.auth ? new DmxAudition(clock, () => this.engine.requestFrame()) : undefined;
+    this.engine = new DmxEngine(this.config.universes, { rateHz: opts.tickerRateHz, clock }, trial);
+    this.router = opts.outputRouter ?? new OutputRouter(this.config.output as OutputConfig, new DmxUsbOutputs(opts.serial));
+    if (trial) this.guardedOutput = this.router.auditionOutput(this.engine);
     this.commands.onStateChange = () => {
       this.engine.requestFrame();
       this.publish("state", this.state());
@@ -174,12 +184,20 @@ export class LightPlugin implements McpPlugin {
       this.engine,
       this.router,
       async (standby) => {
-        config.put({ ...this.config, output: { ...this.config.output, standby } });
+        const change = (): undefined => {
+          this.router.setStandby(standby);
+          config.put({ ...this.config, output: { ...this.config.output, standby } });
+        };
+        if (standby) change();
+        else await this.changeOutput(change, "resume");
         await config.save();
         if (!standby) this.syncMidiFeedback(true); // take the controllers' LEDs back too
       },
       async (routes) => {
-        config.put({ ...this.config, output: { ...this.config.output, routes } });
+        await this.changeOutput(() => {
+          this.router.setRoutes(routes);
+          config.put({ ...this.config, output: { ...this.config.output, routes } });
+        });
         await config.save();
       },
     );
@@ -194,7 +212,7 @@ export class LightPlugin implements McpPlugin {
     );
     this.runtime = new ShowRuntime(this.show, this.venue, this.tempo, opts.now);
     this.runtime.otherShowsGroups = () => groupsOfOtherShows(dataRoot, this.config.show, this.config.venue);
-    this.engine.setRenderer((buffers) => this.runtime.render(buffers));
+    this.engine.setRenderer((buffers, beforeRules) => this.runtime.render(buffers, beforeRules));
     this.engine.setGuard((buffers) => this.runtime.guard(buffers));
     // the hard motion lock freezes pan/tilt bytes in the guard, but leaves the DMX console's (T26, Q4)
     this.runtime.consoleSlots = () => this.engine.parkedSlots();
@@ -250,7 +268,9 @@ export class LightPlugin implements McpPlugin {
     registerColourPresetCommands(this.commands, this.runtime, this.colours);
     registerImportCommands(this.commands, { runtime: this.runtime, show: this.show, mappings, mapper: this.mapper, tempo: this.tempo, importsDir: path.join(dataRoot, "imports"), fixturesDir: path.join(dataRoot, "fixtures"), ...(opts.now ? { now: opts.now } : {}) });
     // the fixture library (T20b): list, duplicates, duplicate, delete to a trash, merge (pick or alias)
-    registerLibraryCommands(this.commands, { runtime: this.runtime, engine: this.engine, dataRoot, venue: () => this.config.venue, definitionReviewKey: opts.definitionReviewKey, ...(opts.now ? { now: opts.now } : {}) });
+    registerLibraryCommands(this.commands, { runtime: this.runtime, engine: this.engine, dataRoot, venue: () => this.config.venue, definitionReviewKey: opts.definitionReviewKey, ...(opts.now ? { now: opts.now } : {}) },
+      trial && this.guardedOutput ? { trial, engine: this.engine, routeFor: universe => this.guardedOutput?.routeFor(universe),
+        sessionFor: (ctx, required) => this.auditionReaders.get(ctx)?.(required) } : undefined);
 
     // files: open, copy, archive, restore, backups
     this.files = {
@@ -321,7 +341,7 @@ export class LightPlugin implements McpPlugin {
     this.ableset = this.sync.ableset;
 
     // every frame to the nodes and the dashboards
-    wireLivePublications({ engine: this.engine, router: this.router, runtime: this.runtime, songs, publish });
+    wireLivePublications({ engine: this.engine, router: this.router, output: this.guardedOutput, runtime: this.runtime, songs, publish });
   }
 
   private definitionDirs(venue: string): string[] {
@@ -488,9 +508,20 @@ export class LightPlugin implements McpPlugin {
 
   /** Invokes a command for a caller identified by its credential (HTTP, WS, OSC…). */
   invoke(name: string, args: unknown, origin: Origin, credential?: string, connection?: string, binary?: CommandContext["binary"]): Promise<unknown> {
+    return this.invokeForCaller(name, args, origin, credential, connection, binary);
+  }
+
+  private invokeForCaller(name: string, args: unknown, origin: Origin, credential?: string, connection?: string, binary?: CommandContext["binary"], lifetime?: AbortSignal): Promise<unknown> {
     const who = this.opts.auth?.nameOf(credential);
     const role = this.opts.auth?.roleOf(credential)?.id;
     const ctx: CommandContext = { origin, binary, can: (right) => (this.opts.auth ? this.opts.auth.can(credential, right) : true), ...(who ? { who } : {}), ...(role ? { role } : {}), ...(connection ? { connection } : {}) };
+    const auth = this.opts.auth;
+    if (auth && (origin === "ui" || origin === "cli") && name.startsWith("library.edit.audition.")) {
+      this.auditionReaders.set(ctx, required => {
+        if (connection && (!lifetime || lifetime.aborted)) return;
+        return auth.auditionSession(credential, connection, required);
+      });
+    }
     return this.commands.invoke(name, args, ctx);
   }
 
@@ -675,14 +706,19 @@ export class LightPlugin implements McpPlugin {
   }
 
   getConfig(): unknown {
-    return this.config;
+    return structuredClone(this.config);
   }
 
   async setConfig(config: unknown): Promise<void> {
     const next = LightConfigSchema.parse(config);
     if (next.universes !== this.config.universes) throw new HttpError(409, say("changer le nombre d'univers demande un redémarrage", "changing the number of universes needs a restart"));
-    this.configCell.put(next);
-    this.router.setConfig(next.output as OutputConfig);
+    if (next.show !== this.config.show || next.venue !== this.config.venue) this.runtime.onAuditionInvalidated?.();
+    this.enterRequestedStandby(next.output.standby);
+    if (isDeepStrictEqual(this.config.output, next.output)) this.configCell.put(next);
+    else await this.changeOutput(() => {
+      this.applyOutput(next.output);
+      this.configCell.put(next);
+    }, next.output.standby ? undefined : "resume");
     await this.configCell.save();
   }
 
@@ -692,21 +728,38 @@ export class LightPlugin implements McpPlugin {
   }
 
   getInstallationConfig(): LightConfig {
-    return this.configCell.persisted();
+    return structuredClone(this.configCell.persisted());
   }
 
-  applyInstallationConfig(config: LightConfig): void {
-    this.show.assertAvailable();
-    const previous = this.config.output;
-    this.configCell.stageInstallation(config);
-    const output = this.config.output;
-    if (isDeepStrictEqual(output, previous)) return;
-    // Release the old routes before switching to standby. When resuming, set up the new routes first.
-    if (output.standby && !previous.standby) this.router.setStandby(true);
-    this.router.setConfig({ ...output, standby: this.router.isStandby(), routes: previous.routes });
-    this.router.setRoutes(output.routes);
-    if (!output.standby && previous.standby) this.router.setStandby(false);
+  private async changeOutput(change: () => undefined, intent?: "resume"): Promise<void> {
+    if (!this.guardedOutput) { change(); return; }
+    if (await this.guardedOutput.reconfigure(change, intent) !== "restored") {
+      throw new HttpError(409, say("La restitution DMX a échoué. La configuration de sortie est conservée.", "DMX restoration failed. Output configuration was retained."));
+    }
+  }
+
+  private enterRequestedStandby(standby: boolean): void {
+    if (!standby) return;
+    this.router.setStandby(true);
+    if (!this.config.output.standby) this.configCell.put({ ...this.config, output: { ...this.config.output, standby: true } });
+  }
+
+  private applyOutput(output: LightConfig["output"]): void {
+    const standby = this.router.isStandby();
+    this.router.setConfig({ ...output, standby });
+    if (standby !== output.standby) this.router.setStandby(output.standby);
     this.engine.requestFrame();
+  }
+
+  async applyInstallationConfig(config: LightConfig): Promise<void> {
+    this.show.assertAvailable();
+    const output = this.configCell.installationOutput(config);
+    this.enterRequestedStandby(output.standby);
+    if (isDeepStrictEqual(output, this.config.output)) this.configCell.stageInstallation(config);
+    else await this.changeOutput(() => {
+      this.applyOutput(output);
+      this.configCell.stageInstallation(config);
+    }, output.standby ? undefined : "resume");
   }
 
   registerHttpRoutes(router: Router): void {
@@ -726,7 +779,7 @@ export class LightPlugin implements McpPlugin {
         // the CLI says so (activity log); anything else over HTTP is the interface or a script
         const origin = req.get("x-light-origin") === "cli" ? "cli" : "ui";
         // the live connection it came over, if any: read from the transport, never from the request
-        res.json({ ok: true, result: await this.invoke(String(req.params.name), req.body, origin, credential(req), wsConnectionOf(req)) });
+        res.json({ ok: true, result: await this.invokeForCaller(String(req.params.name), req.body, origin, credential(req), wsConnectionOf(req), undefined, wsLifetimeOf(req)) });
       } catch (err) {
         const status = err instanceof CommandError ? { unknown: 404, invalid: 400, forbidden: 403, failed: 422 }[err.code] : 500;
         res.status(status).json({ ok: false, error: err instanceof Error ? err.message : String(err), detail: err instanceof CommandError ? err.detail : undefined });

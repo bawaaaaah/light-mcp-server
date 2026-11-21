@@ -403,6 +403,8 @@ export class ShowRuntime {
   }
 
   assertExclusiveDefinitionPublication?: () => void;
+  /** Synchronous live changes may be made directly by MIDI, snapshots or show switches. */
+  onAuditionInvalidated?: () => void;
   onDefinitionRecoveryRequired?: (reason: string) => void;
 
   /** The journal is unresolved. Keep the last committed in-memory scene and prevent further
@@ -445,6 +447,7 @@ export class ShowRuntime {
   }
 
   reloadSettings(): void {
+    this.onAuditionInvalidated?.();
     this.settings = this.store.readManifest("show.json", ShowSettingsSchema, ShowSettingsSchema.parse({}));
     this.venue.absent = new Set(this.settings.absentFixtures);
     // the lock is the open show's, with its heads where that show froze them
@@ -452,6 +455,7 @@ export class ShowRuntime {
   }
 
   saveSettings(patch: Partial<ShowSettings>): ShowSettings {
+    this.onAuditionInvalidated?.();
     this.settings = ShowSettingsSchema.parse({ ...this.settings, ...patch });
     this.venue.absent = new Set(this.settings.absentFixtures);
     this.store.writeManifest("show.json", this.settings);
@@ -603,6 +607,7 @@ export class ShowRuntime {
 
   /** Puts colours held by hand back (panic.undo), at once (review 2 m1: the undo puts back what showed, without a fade). */
   restoreColours(colours: Record<string, string>): string[] {
+    this.onAuditionInvalidated?.();
     return this.colours.restore(colours);
   }
 
@@ -769,6 +774,7 @@ export class ShowRuntime {
   }
 
   private launchRoot(id: string, caller: LaunchCaller, playbackGroup?: string): LookLaunch {
+    this.onAuditionInvalidated?.();
     const look = this.launchable(id, caller);
     if (caller.checkRules || look.subLooks?.length) this.checkLaunchRules(id, caller);
     const walk = this.walk(caller);
@@ -1013,6 +1019,7 @@ export class ShowRuntime {
    * on them. `hex` null releases. Returns the fixtures it changed.
    */
   setColour(fixtures: readonly string[], hex: string | null, fadeMs: number = MANUAL_COLOUR_FADE_MS): string[] {
+    this.onAuditionInvalidated?.();
     return this.colours.set(fixtures, hex, fadeMs);
   }
 
@@ -1229,6 +1236,7 @@ export class ShowRuntime {
 
   /** Forgets everything live (looks, flashes, manual positions, program): another show opens. */
   resetLive(): void {
+    this.onAuditionInvalidated?.();
     this.playback = new Playback();
     this.flashes.clear();
     this.colours.reset();
@@ -1296,6 +1304,7 @@ export class ShowRuntime {
 
   setFlash(groupId: string, on: boolean): void {
     if (!this.groups.get(groupId)) throw new Error(say(`groupe inconnu : ${groupId}`, `unknown group: ${groupId}`));
+    this.onAuditionInvalidated?.();
     if (on) this.flashes.add(groupId);
     else this.flashes.delete(groupId);
   }
@@ -1614,6 +1623,7 @@ export class ShowRuntime {
     const channels = resetChannels(r);
     if (!channels.length) throw new Error(say(`${r.patch.name} n'a pas de canal Reset dans sa définition`, `${r.patch.name} has no Reset channel in its definition`));
     const until = this.now() + RESET_WINDOW_MS;
+    this.onAuditionInvalidated?.();
     this.resets.set(fixtureId, until);
     return { fixture: fixtureId, channels, until, seconds: RESET_WINDOW_MS / 1000 };
   }
@@ -1686,6 +1696,7 @@ export class ShowRuntime {
   selectProgram(id: string | undefined): boolean {
     if (id !== undefined && !this.programs.get(id)) throw new Error(say(`programme inconnu : ${id}`, `unknown program: ${id}`));
     const changed = this.activeProgram !== id;
+    if (changed) this.onAuditionInvalidated?.();
     this.activeProgram = id;
     return changed;
   }

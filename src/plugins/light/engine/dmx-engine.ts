@@ -64,6 +64,8 @@ export class DmxEngine {
   };
   private waitingChanges = 0;
   private outputRevision = 0;
+  /** A console override or safety change also invalidates reviews when immediately undone. */
+  get safetyRevision(): number { return this.outputRevision; }
   private framePhase: "idle" | "rendering" | "publishing" = "idle";
   private readonly clock: TickerClock;
   /** What still holds after the parks (the locked rules): a forced channel overrides the show, not that. */

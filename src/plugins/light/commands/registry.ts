@@ -119,6 +119,9 @@ export class CommandRegistry {
   private readonly commands = new Map<string, CommandDef>();
   private readonly listeners = new Set<(e: CommandEvent) => void>();
 
+  /** Runs synchronously before an authorized mutation, including asynchronous commands. */
+  onBeforeChange?: (name: string, changes: readonly Domain[] | undefined) => void;
+
   /** Called after every successful state-changing command (the engine renders immediately). */
   onStateChange: () => void = () => undefined;
 
@@ -159,6 +162,7 @@ export class CommandRegistry {
     const execution = Symbol(name);
     this.inFlight.add(execution);
     try {
+      if (!quiet) this.onBeforeChange?.(name, def.changes);
       const result = await this.executing.run(execution, () => def.run(parsed.data, ctx));
       if (!quiet && !this.suspended) this.onStateChange();
       return result;

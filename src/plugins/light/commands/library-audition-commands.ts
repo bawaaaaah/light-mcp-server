@@ -10,7 +10,7 @@ import type { QxfAuditionSource } from "../venue/qxf-edit.js";
 import { capabilityKind, describesMachine, type FixtureDefinition } from "../venue/qxf-import.js";
 import { zoneOf } from "../venue/stage.js";
 import type { ResolvedFixture } from "../venue/venue.js";
-import { changesAny } from "./domains.js";
+import { changesAny, type Domain } from "./domains.js";
 import { auditionSelection, previewAudition } from "./library-edit-audition.js";
 import type { LibraryServices } from "./library-commands.js";
 import { ANSWERING_ORIGINS, CommandError, type CommandContext, type CommandRegistry } from "./registry.js";
@@ -104,7 +104,7 @@ export function registerPhysicalAudition(reg: CommandRegistry, s: LibraryService
   const { trial, engine } = physical;
   let owner: { session: string; id: string } | undefined;
   const actor = (ctx: CommandContext) => {
-    const session = AUDITION_RIGHTS.every(right => ctx.can(right)) && physical.sessionFor(ctx, AUDITION_RIGHTS);
+    const session = physical.sessionFor(ctx, AUDITION_RIGHTS);
     if (!session || !session.id || !Number.isSafeInteger(session.authorizationRevision) || session.authorizationRevision < 0) return refuse("session");
     return { key: JSON.stringify([session.id, ctx.origin, ctx.role]), revision: session.authorizationRevision };
   };
@@ -147,7 +147,7 @@ export function registerPhysicalAudition(reg: CommandRegistry, s: LibraryService
       // its dosed byte, even if another rule currently masks a positive minimum or allowed value.
       if (rules.some(r => (r.min ?? 0) > value || r.values?.some(v => v > value))) return refuse("rule");
       if (checkStatic && runtime.simulateChannel(fx, preview.offset, value, engine.output.get(target.universe)).staticValue > value) return refuse("rule");
-      const revision = JSON.stringify([session.revision, a.source.id, a.version, a.mode, a.slot, a.range, a.value, runtime.store.root, venue.store.root, fx.patch, rules, factor, zone]);
+      const revision = JSON.stringify([session.revision, engine.safetyRevision, venue.definitionRevision, a.source.id, a.version, a.mode, a.slot, a.range, a.value, runtime.store.root, venue.store.root, fx.patch, rules, factor, zone]);
       return { fixture: a.fixture, universe: target.universe, channel: target.address, route, value, revision };
     };
     return { preview, target, read };
@@ -210,10 +210,13 @@ export function registerPhysicalAudition(reg: CommandRegistry, s: LibraryService
   // A changed setting and its immediate reversal still invalidate the previous consent.
   runtime.store.onChange(() => trial.cancel());
   venue.store.onChange(() => trial.cancel());
-  reg.onCommand(e => {
-    if (!e.name.startsWith(prefix) && changesAny(e.changes, [
+  runtime.onAuditionInvalidated = () => trial.cancel();
+  const invalidate = (name: string, changes: readonly Domain[] | undefined): void => {
+    if (!name.startsWith(prefix) && changesAny(changes, [
       "machine", "output", "patch", "groups", "rules", "playback", "motion", "definitions",
       "faders", "colours", "settings", "show", "zones", "canvases", "looks", "targets",
     ])) trial.cancel();
-  });
+  };
+  reg.onBeforeChange = invalidate;
+  reg.onCommand(e => invalidate(e.name, e.changes));
 }

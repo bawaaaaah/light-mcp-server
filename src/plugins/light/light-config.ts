@@ -72,21 +72,25 @@ export class ConfigCell {
     return { ...this.value, ...this.pending };
   }
 
+  /** Output that this running engine can adopt; the socket binding and universe count require restart. */
+  installationOutput(config: LightConfig): LightConfig["output"] {
+    if (config.universes !== this.value.universes) return this.value.output;
+    const { bindAddress, artnetPort } = this.value.output;
+    const output = { ...config.output };
+    if (bindAddress === undefined) delete output.bindAddress;
+    else output.bindAddress = bindAddress;
+    if (artnetPort === undefined) delete output.artnetPort;
+    else output.artnetPort = artnetPort;
+    return output;
+  }
+
   stageInstallation(config: LightConfig): void {
     const { show: _show, venue: _venue, ...settings } = config;
     this.pending = structuredClone(settings);
-    const current = this.value;
-    if (config.universes === current.universes) {
-      const { bindAddress, artnetPort } = current.output;
-      const output = { ...config.output };
-      if (bindAddress === undefined) delete output.bindAddress;
-      else output.bindAddress = bindAddress;
-      if (artnetPort === undefined) delete output.artnetPort;
-      else output.artnetPort = artnetPort;
-      this.value = { ...current, output };
-      if (bindAddress === config.output.bindAddress && artnetPort === config.output.artnetPort) {
-        delete this.pending.output;
-      }
+    if (config.universes === this.value.universes) {
+      const output = this.installationOutput(config);
+      this.value = { ...this.value, output };
+      if (output.bindAddress === config.output.bindAddress && output.artnetPort === config.output.artnetPort) delete this.pending.output;
     }
   }
 

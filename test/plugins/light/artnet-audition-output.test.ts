@@ -1,5 +1,6 @@
 import { expect } from "chai";
-import type { AddressInfo } from "node:net";
+import { setImmediate as settle } from "node:timers/promises";
+import { MemorySocket } from "./memory-artnet-socket.js";
 import { DmxEngine, type GuardedDelivery } from "../../../src/plugins/light/engine/dmx-engine.js";
 import { DmxAudition, type AuditionPlan } from "../../../src/plugins/light/engine/dmx-audition.js";
 import { decodeDmx, ARTNET_PORT } from "../../../src/plugins/light/output/artnet.js";
@@ -13,22 +14,6 @@ const local = { address: "127.0.0.1", netmask: "255.255.255.0" };
 const routes = (): UniverseRoute[] => [{ universe: 1, artnet: { send: "nodes", portAddress: 2, targets: [first, second, first] } }];
 const bytes = (n: number) => Uint8Array.from({ length: 512 }, () => n);
 
-class MemorySocket implements ArtNetDatagramSocket {
-  readonly writes: { host: string; port: number; packet: Buffer; finish: (err?: Error, n?: number) => void }[] = [];
-  submitted?: () => void;
-  address(): AddressInfo { return { address: local.address, family: "IPv4", port: 22222 }; }
-  send(packet: Buffer, port: number, host: string, done: (err: Error | null, bytes: number) => void): void {
-    this.writes.push({ host, port, packet, finish: (err, n = packet.length) => done(err ?? null, n) });
-    this.submitted?.();
-  }
-  canSendCurrent(): boolean { return true; }
-  sendCurrent(packet: Buffer, port: number, host: string, current: () => boolean, done: (err: Error | null, bytes: number) => void): boolean {
-    if (!current()) return false;
-    this.send(packet, port, host, done);
-    return true;
-  }
-  values(): number[] { return this.writes.map(w => decodeDmx(w.packet)!.data[0]!); }
-}
 
 function rig(config: OutputConfig = { routes: routes() }) {
   const clock = new FakeClock();
@@ -285,6 +270,39 @@ describe("Art-Net unicast bounded audition (in-memory datagrams only)", () => {
     expect(memory.values()).to.deep.equal([77, 0, 0, 0, 0, 0, 0]);
     expect(memory.writes.filter(w => w.host === second).every(w => decodeDmx(w.packet)!.data[0] === 0)).to.equal(true);
     memory.writes[0]!.finish();
+  });
+
+  it("restores only the original universe on resume, even while a sibling changes and standby is reasserted", async () => {
+    const sibling = { universe: 2, artnet: { send: "nodes", portAddress: 8, targets: [second] } } satisfies UniverseRoute;
+    const { engine, clock, memory, sink, router, arm } = rig({ routes: [...routes(), sibling] });
+    engine.start(); clock.advance(0); arm();
+    router.setStandby(true);
+    engine.park(2, 1, 55);
+    const initial = memory.writes.length;
+    clock.advance(300);
+    await settle();
+    expect(memory.writes.length).to.equal(initial);
+    const resume = () => sink.reconfigure(() => { router.setStandby(false); }, "resume");
+    const interrupted = resume().then(() => "resumed", () => "cancelled");
+    const attempts = memory.writes.slice(initial);
+    expect(attempts.map(w => decodeDmx(w.packet)!.data[0])).to.deep.equal([10, 10]);
+    router.setStandby(true);
+    attempts.forEach(w => w.finish());
+    clock.advance(250);
+    await interrupted;
+    expect(router.isStandby()).to.equal(true);
+    const retry = resume();
+    const restoring = memory.writes.slice(-2);
+    const whileMuted = memory.writes.slice(initial);
+    expect(whileMuted.every(w => decodeDmx(w.packet)!.portAddress === 2)).to.equal(true);
+    expect(whileMuted.map(w => decodeDmx(w.packet)!.data[0])).not.to.include(77);
+    restoring.forEach(w => w.finish());
+    expect(await retry).to.equal("restored");
+    clock.advance(50);
+    const last = decodeDmx(memory.writes.at(-1)!.packet)!;
+    expect(last.portAddress).to.equal(8);
+    expect(last.data[0]).to.equal(55);
+    expect(await engine.stop()).to.equal("stopped");
   });
 
   it("emergency standby publishes the existing zero release, revokes outstanding callbacks and keeps a failed change unapplied", async () => {

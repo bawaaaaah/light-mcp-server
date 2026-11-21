@@ -14,7 +14,7 @@ export interface ArtNetDatagramSocket {
 export interface ArtNetAuditionOutput extends Required<OutputSink> {
   routeFor(universe: number): string | undefined;
   sendGuarded(bytes: Uint8Array, now: number, expected: Readonly<GuardedDelivery>): Promise<Readonly<GuardedDelivery> | undefined>;
-  reconfigure(change: () => undefined): Promise<RestorationResult>;
+  reconfigure(change: () => undefined, intent?: "resume"): Promise<RestorationResult>;
 }
 
 export interface UnicastRoute {

@@ -237,6 +237,8 @@ export class Venue {
   absent: ReadonlySet<string> = new Set();
   /** Names, sizes and dates of the .qxf files last read, and the errors they gave. */
   private definitionStamp = "";
+  private libraryRevision = 0;
+  get definitionRevision(): number { return this.libraryRevision; }
   private definitionErrors: string[] = [];
   /** Artwork belongs to a capability; reloaded definitions release their old entries. */
   readonly rangeArtwork = new WeakMap<FixtureCapability, RangeArtwork>();
@@ -360,6 +362,7 @@ export class Venue {
     const retainedErrors = this.store.loadErrors.filter(error => !this.definitionErrors.includes(error));
     return () => {
       this.definitionStamp = stamp;
+      this.libraryRevision++;
       this.definitions.length = 0;
       for (const def of defs) this.definitions.push(def);
       this.definitionSources = sources;

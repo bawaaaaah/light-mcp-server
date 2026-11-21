@@ -22,8 +22,8 @@ export function registerCoreCommands(
   reg: CommandRegistry,
   engine: DmxEngine,
   router: OutputRouter,
-  persistStandby: (on: boolean) => Promise<void> = async () => undefined,
-  persistRoutes: (routes: UniverseRoute[]) => Promise<void> = async () => undefined,
+  setStandby: (on: boolean) => Promise<void> = async on => router.setStandby(on),
+  setRoutes: (routes: UniverseRoute[]) => Promise<void> = async routes => router.setRoutes(routes),
 ): void {
   const routeCoverage = () => router.coverage();
   reg.register({
@@ -173,8 +173,7 @@ export function registerCoreCommands(
       const taken = usb && others.find((r) => r.usb?.path === usb.path); // only for an interface being given: an old config with two routes to one port can still be edited otherwise
       if (taken) throw new CommandError("invalid", say(`${usb.path} sort déjà l'univers ${taken.universe} : une interface DMX USB sort un seul univers`, `${usb.path} already outputs universe ${taken.universe}: a DMX USB interface outputs one universe`));
       const updated = (next.artnet || next.sacn || next.usb ? [...others, next] : others).sort((x, y) => x.universe - y.universe);
-      router.setRoutes(updated);
-      await persistRoutes(updated);
+      await setRoutes(updated);
       return { routes: updated, coverage: routeCoverage() };
     },
   });
@@ -191,8 +190,7 @@ export function registerCoreCommands(
     profiles: ["setup", "live"],
     schema: z.object({ on: z.boolean() }),
     run: async ({ on }) => {
-      router.setStandby(on);
-      await persistStandby(on);
+      await setStandby(on);
       return { standby: on, foreignSources: router.foreignSources().map((f) => f.ip) };
     },
   });

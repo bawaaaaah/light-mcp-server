@@ -3,6 +3,7 @@ import http, { type Server as HttpServer } from "node:http";
 import { duplexPair } from "node:stream";
 import type { WsRestRequest, WsRestResponse } from "./ws-hub.js";
 
+const WS_LIFETIME = Symbol("light.wsLifetime");
 const WS_CONNECTION = Symbol("light.wsConnection");
 
 /**
@@ -11,6 +12,11 @@ const WS_CONNECTION = Symbol("light.wsConnection");
  */
 export function wsConnectionOf(req: http.IncomingMessage): string | undefined {
   return (req.socket as { [WS_CONNECTION]?: string })[WS_CONNECTION];
+}
+
+/** Only replayed requests carry the hub's connection lifetime. */
+export function wsLifetimeOf(req: http.IncomingMessage): AbortSignal | undefined {
+  return (req.socket as { [WS_LIFETIME]?: AbortSignal })[WS_LIFETIME];
 }
 
 /**
@@ -30,6 +36,7 @@ export function replayThroughServer(server: HttpServer, req: WsRestRequest): Pro
     Object.defineProperty(serverSide, "remoteAddress", { value: req.remoteAddress });
     // the connection it came over, on the stream itself: no header, so no HTTP client can claim one
     Object.defineProperty(serverSide, WS_CONNECTION, { value: req.connectionId });
+    Object.defineProperty(serverSide, WS_LIFETIME, { value: req.signal });
     server.emit("connection", serverSide);
 
     const search = new URLSearchParams();

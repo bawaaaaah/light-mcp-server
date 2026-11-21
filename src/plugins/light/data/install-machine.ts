@@ -57,7 +57,7 @@ interface MachineServices {
   passkeys: PasskeyService;
   pluginId: string;
   lightConfig(): LightConfig;
-  applyLightConfig(config: LightConfig): void;
+  applyLightConfig(config: LightConfig): void | Promise<void>;
 }
 
 export class InstallationMachine implements InstallMachine {
@@ -297,21 +297,25 @@ export class InstallationMachine implements InstallMachine {
           Object.assign(light, { [key]: desired.light[key] });
         }
       }
+      let lightApplied = false;
       try {
-        // Stage the scoped change in the live config cell before yielding so independent controls retain it.
-        if (light) this.services.applyLightConfig(light);
+        if (light) {
+          const applied = this.services.applyLightConfig(light);
+          if (applied) await applied;
+          lightApplied = true;
+        }
         if (light || Object.keys(server).length) {
           await config.saveInstallation(server, pluginId, light ? () => this.services.lightConfig() : undefined);
         }
       } catch (error) {
-        if (light) {
+        if (lightApplied) {
           const latest = structuredClone(this.services.lightConfig());
           for (const key of changes.light) {
             if (isDeepStrictEqual(latest[key], desired.light[key])) {
               Object.assign(latest, { [key]: expected.light[key] });
             }
           }
-          this.services.applyLightConfig(latest);
+          await this.services.applyLightConfig(latest);
         }
         throw error;
       }
