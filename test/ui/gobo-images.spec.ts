@@ -199,6 +199,60 @@ for (const [layout, width, height, format] of [
   });
 }
 
+test.describe("generic gobo patterns", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test("attaches only a chosen pattern and reuses its managed image across ranges", async ({ page, request }) => {
+    let uploads = 0;
+    page.on("request", (r) => { if (r.url().endsWith("/library.gobo.put")) uploads++; });
+    await page.goto("/#token=ui-test-token");
+    await page.getByRole("button", { name: "Bibliothèque", exact: true }).click();
+    await chooseFile(page, page.getByRole("button", { name: "Ouvrir un .qxf" }), "artwork.qxf", "application/xml", fixture);
+    const editor = page.getByRole("dialog", { name: "Éditeur de définition" });
+    await editor.getByRole("tab", { name: "Canaux" }).click();
+    const range = editor.getByRole("group", { name: "Rosace", exact: true });
+    const choose = range.getByRole("button", { name: "Choisir un motif" });
+    const palette = range.getByRole("group", { name: "Choisir un motif", exact: true });
+    await choose.press("Enter");
+    await expect(palette.getByRole("button")).toHaveText(["Point", "Étoile", "Rayons", "Anneaux"]);
+    await page.keyboard.press("Tab");
+    await expect(palette.getByRole("button", { name: "Point" })).toBeFocused();
+    await snap(range, "phone-generic-patterns");
+    expect(uploads).toBe(0);
+    const picture = range.getByRole("img", { name: "Image de Rosace" });
+    const motifs = new Set<string | null>();
+    for (const [i, name] of ["Point", "Étoile", "Rayons", "Anneaux"].entries()) {
+      if (i === 0) await page.keyboard.press("Enter");
+      else {
+        await choose.tap();
+        await palette.getByRole("button", { name }).tap();
+      }
+      await expect(choose).toHaveAttribute("aria-expanded", "false");
+      await expect(picture).toHaveJSProperty("naturalWidth", 64);
+      if (i === 0) await expect(choose).toBeFocused();
+      motifs.add(await picture.getAttribute("src"));
+      expect(uploads).toBe(i + 1);
+    }
+    expect(motifs.size).toBe(4);
+    await range.getByRole("button", { name: "Annuler le changement" }).tap();
+    await expect(range.locator("code")).toHaveText(missingReference);
+    for (const name of ["Ouvert", "Rosace"]) {
+      const row = editor.getByRole("group", { name, exact: true });
+      await row.getByRole("button", { name: "Choisir un motif" }).tap();
+      await row.getByRole("button", { name: "Étoile", exact: true }).tap();
+      await expect(row.getByRole("img", { name: `Image de ${name}` })).toHaveJSProperty("naturalWidth", 64);
+    }
+    await editor.getByRole("button", { name: "Vérifier avant d’enregistrer" }).click();
+    await editor.getByRole("button", { name: "Enregistrer la définition" }).click();
+    await expect(editor.getByRole("status").filter({ hasText: "Définition enregistrée." })).toBeVisible();
+    const id = (await definitions(request)).definitions.find((row) => row.manufacturer === manufacturer)?.id;
+    const { draft } = await command<{ draft: QxfDraft }>(request, "library.edit.open", { source: { kind: "library", action: "edit", id } });
+    const [open, rosette] = draft.channels[0].capabilities;
+    expect(open.image).toMatch(/^light-gobos\/[a-f0-9]{64}\.svg$/);
+    expect(rosette).toMatchObject({ image: open.image, name: "Rosace", min: 32, max: 255, preset: "GoboMacro" });
+  });
+});
+
 test("reports artwork removed with a range or channel and missing artwork in a restoration", async ({ page }) => {
   await page.setViewportSize({ width: 820, height: 1180 });
   const missingAsset = `light-gobos/${"0".repeat(64)}.svg`;

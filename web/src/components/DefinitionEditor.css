@@ -282,6 +282,24 @@
   flex-wrap: wrap;
   gap: 0.35rem;
 }
+.qxf-gobo-patterns:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  flex-basis: 100%;
+  margin-block: 0.5rem;
+}
+.qxf-gobo-patterns button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 44px;
+}
+.qxf-gobo-patterns img {
+  padding: 2px;
+  border-radius: 3px;
+  background: #20242a;
+}
 .qxf-gobo-thumbnail {
   display: block;
   padding: 4px;

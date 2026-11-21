@@ -1,7 +1,8 @@
-import { useRef, useState, type ReactElement } from "react";
+import { useId, useRef, useState, type ReactElement } from "react";
 import type { GoboImageKey } from "../../../src/plugins/light/venue/gobo-image";
 import type { GoboReference, RangeArtwork } from "../../../src/plugins/light/venue/gobo-reference";
 import { MAX_GOBO_IMAGE_BYTES, MAX_GOBO_IMAGE_DIMENSION } from "../../../src/plugins/light/venue/gobo-limits";
+import { genericGobos } from "../generic-gobos";
 import { useGoboArtwork } from "../hooks/useGoboArtwork";
 import { useT } from "../i18n-context";
 
@@ -54,6 +55,9 @@ export function GoboArtworkFields({ name, reference, original, images, upload, o
   const t = useT().definitionEditor;
   const fileInput = useRef<HTMLInputElement>(null);
   const chooseButton = useRef<HTMLButtonElement>(null);
+  const patternButton = useRef<HTMLButtonElement>(null);
+  const paletteId = useId();
+  const [showPatterns, setShowPatterns] = useState(false);
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
   const changed = (reference ?? null) !== (original ?? null);
@@ -63,6 +67,20 @@ export function GoboArtworkFields({ name, reference, original, images, upload, o
     onChange(next);
     chooseButton.current?.focus({ preventScroll: true });
   };
+  const attachFile = (file: File, button: HTMLButtonElement | null) => {
+    setError("");
+    if (file.size > MAX_GOBO_IMAGE_BYTES) {
+      setError(t.goboTooLarge);
+      return;
+    }
+    setUploading(true);
+    void upload(file, (next) => { onChange(next); setShowPatterns(false); }, setError).finally(() => {
+      setUploading(false);
+      window.requestAnimationFrame(() => {
+        if (document.activeElement === document.body) button?.focus({ preventScroll: true });
+      });
+    });
+  };
   return (
     <div className="qxf-gobo" role="group" aria-label={t.goboArtwork}>
       {reference && <GoboArtworkPreview reference={reference} resource={images.get(reference)} name={name} />}
@@ -71,19 +89,7 @@ export function GoboArtworkFields({ name, reference, original, images, upload, o
         <input ref={fileInput} type="file" hidden accept=".png,.svg,image/png,image/svg+xml" onChange={(event) => {
           const file = event.currentTarget.files?.[0];
           event.currentTarget.value = "";
-          if (!file) return;
-          setError("");
-          if (file.size > MAX_GOBO_IMAGE_BYTES) {
-            setError(t.goboTooLarge);
-            return;
-          }
-          setUploading(true);
-          void upload(file, onChange, setError).finally(() => {
-            setUploading(false);
-            window.requestAnimationFrame(() => {
-              if (document.activeElement === document.body) chooseButton.current?.focus();
-            });
-          });
+          if (file) attachFile(file, chooseButton.current);
         }} />
         <div className="qxf-gobo-actions">
           <button ref={chooseButton} type="button" onClick={() => fileInput.current?.click()}>
@@ -91,6 +97,17 @@ export function GoboArtworkFields({ name, reference, original, images, upload, o
           </button>
           {reference && <button type="button" className="ghost" onClick={() => changeReference(original === undefined ? undefined : null)}>{t.goboRemove}</button>}
           {changed && <button type="button" className="ghost" onClick={() => changeReference(original)}>{t.goboUndo}</button>}
+          <button type="button" className="ghost" ref={patternButton} aria-expanded={showPatterns} aria-controls={paletteId}
+            onClick={() => setShowPatterns(!showPatterns)}>{t.goboChoosePattern}</button>
+        </div>
+        <div id={paletteId} className="qxf-gobo-patterns" role="group" aria-label={t.goboChoosePattern} hidden={!showPatterns}>
+          {showPatterns && genericGobos.map(({ name: pattern, svg, preview }) => (
+            <button type="button" key={pattern} onClick={() =>
+              attachFile(new File([svg], `${pattern}.svg`, { type: "image/svg+xml" }), patternButton.current)}>
+              <img src={preview} alt="" width="28" height="28" />
+              {t.goboPatterns[pattern]}
+            </button>
+          ))}
         </div>
         <small className="hint">{instructions}</small>
         {uploading && <p className="hint qxf-field-error" role="status">{t.goboUploading}</p>}
