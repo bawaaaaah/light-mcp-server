@@ -127,6 +127,11 @@ export async function resolveAuthToken(configStore: ConfigStore): Promise<string
   return token;
 }
 
+export interface AuditionSession {
+  readonly id: string;
+  readonly authorizationRevision: number;
+}
+
 /** Same contract as wing-mcp-server's AuthMiddleware (the WS hub depends on it), plus roles. */
 export interface AuthMiddleware {
   requireAuth(): RequestHandler;
@@ -139,6 +144,7 @@ export interface AuthMiddleware {
   isValidCredential(candidate: string): boolean;
   roleOf(credential: string | undefined): Role | undefined;
   can(credential: string | undefined, right: string): boolean;
+  auditionSession(credential: string | undefined, connection: string | undefined, required: readonly string[]): AuditionSession | undefined;
   /** Who a credential is, as people read it: the user's name, or what kind of key it is. */
   nameOf(credential: string | undefined): string | undefined;
 }
@@ -148,6 +154,7 @@ const STREAM_TICKET_TTL_MS = 30_000;
 const SESSION_TTL_MS = 12 * 3600_000;
 const SessionSchema = z.object({ hash: z.string(), userId: z.string(), expiresAt: z.number() });
 export type InstallationSession = z.infer<typeof SessionSchema>;
+type Session = Omit<InstallationSession, "hash">;
 
 /** Sessions are kept by hash: the stored copy (config file) holds no usable token. */
 const hashToken = (token: string) => crypto.createHash("sha256").update(token, "utf8").digest("hex");
@@ -159,7 +166,10 @@ export class AuthService implements AuthMiddleware {
   // a copy: the state is edited in place, the built-in roles must stay as they are
   private state: AuthState = { roles: DEFAULT_ROLES.map((r) => ({ ...r, rights: [...r.rights] })), users: [], migrations: [] };
   /** By token hash; persisted, so a server restart signs no tablet out in the middle of a service. */
-  private readonly sessions = new Map<string, { userId: string; expiresAt: number }>();
+  private readonly sessions = new Map<string, Session>();
+  private readonly auditionIds = new WeakMap<Session, string>();
+  private masterGeneration = crypto.randomUUID();
+  private authorizationRevision = 0;
   private resolveToken: ((token: string) => { userId?: string } | undefined) | undefined;
   private readonly tickets = new Map<string, { credential: string; expiresAt: number }>();
   private installing = false;
@@ -247,6 +257,8 @@ export class AuthService implements AuthMiddleware {
   loadInstallationState(state: AuthState, masterToken: string, restoreSessions: readonly InstallationSession[] = []): void {
     const retained = this.retainedInstallationUsers(state);
     this.state = structuredClone(state);
+    this.authorizationRevision++;
+    if (this.masterToken !== masterToken) this.masterGeneration = crypto.randomUUID();
     this.masterToken = masterToken;
     for (const [hash, session] of this.sessions) {
       if (!retained.has(session.userId)) {
@@ -326,6 +338,8 @@ export class AuthService implements AuthMiddleware {
   }
 
   private save(): Promise<void> {
+    // The policy is live before its asynchronous write. A revoke/regrant between frames must be visible.
+    this.authorizationRevision++;
     return this.configStore?.setAuthState(this.state) ?? Promise.resolve();
   }
 
@@ -400,9 +414,12 @@ export class AuthService implements AuthMiddleware {
 
   /** Whether a user (enabled) has a right through their role. */
   userCan(userId: string, right: string): boolean {
+    return this.roleForUser(userId)?.rights.some((g) => rightMatches(g, right)) ?? false;
+  }
+
+  private roleForUser(userId: string): Role | undefined {
     const user = this.state.users.find((u) => u.id === userId);
-    const role = user && !user.disabled ? this.state.roles.find((r) => r.id === user.role) : undefined;
-    return role?.rights.some((g) => rightMatches(g, right)) ?? false;
+    return user && !user.disabled ? this.state.roles.find((r) => r.id === user.role) : undefined;
   }
 
   /** A session for a user who proved who they are some other way (a hardware key). */
@@ -426,17 +443,17 @@ export class AuthService implements AuthMiddleware {
    * whole day of service never ends on an expired tablet, and the file is written rarely); an
    * expired one is dropped.
    */
-  private sessionOf(credential: string): { userId: string; expiresAt: number } | undefined {
+  private sessionOf(credential: string, renew = true): Session | undefined {
     const hash = hashToken(credential);
     const session = this.sessions.get(hash);
     if (!session) return undefined;
     const now = this.now();
-    if (session.expiresAt < now) {
+    if (session.expiresAt <= now) {
       this.sessions.delete(hash);
-      this.saveSessions();
+      if (renew) this.saveSessions();
       return undefined;
     }
-    if (session.expiresAt - now < SESSION_TTL_MS / 2) {
+    if (renew && session.expiresAt - now < SESSION_TTL_MS / 2) {
       session.expiresAt = now + SESSION_TTL_MS;
       this.saveSessions();
     }
@@ -447,7 +464,7 @@ export class AuthService implements AuthMiddleware {
   private saveSessions(): void {
     if (!this.configStore) return;
     const now = this.now();
-    for (const [hash, s] of this.sessions) if (s.expiresAt < now) this.sessions.delete(hash);
+    for (const [hash, s] of this.sessions) if (s.expiresAt <= now) this.sessions.delete(hash);
     const entries = [...this.sessions].map(([hash, s]) => ({ hash, ...s }));
     void this.configStore.setAuthSessions(entries).catch((e: Error) => console.error("Could not save the sessions:", e.message));
   }
@@ -493,13 +510,23 @@ export class AuthService implements AuthMiddleware {
       const token = newMasterToken();
       await this.configStore?.setServerAuthToken(token);
       this.masterToken = token;
+      this.masterGeneration = crypto.randomUUID();
+      this.authorizationRevision++;
     } finally {
       unlock();
     }
   }
 
   logout(token: string): void {
-    if (this.sessions.delete(hashToken(token))) this.saveSessions();
+    if (this.isMasterToken(token)) {
+      // Master-token logout has no per-browser identity on HTTP.
+      this.authorizationRevision++;
+      return;
+    }
+    if (this.sessions.delete(hashToken(token))) {
+      this.authorizationRevision++;
+      this.saveSessions();
+    }
   }
 
   bearerOf(req: Pick<Request, "headers">): string | undefined {
@@ -530,8 +557,7 @@ export class AuthService implements AuthMiddleware {
       if (!resolved.userId) return admin(); // an OAuth grant approved with the master token
       userId = resolved.userId;
     }
-    const user = this.state.users.find((u) => u.id === userId);
-    return user && !user.disabled ? this.state.roles.find((r) => r.id === user.role) : undefined;
+    return this.roleForUser(userId);
   }
 
   nameOf(credential: string | undefined): string | undefined {
@@ -544,6 +570,28 @@ export class AuthService implements AuthMiddleware {
 
   can(credential: string | undefined, right: string): boolean {
     return this.roleOf(credential)?.rights.some((g) => rightMatches(g, right)) ?? false;
+  }
+
+  /**
+   * Passive authorization for a physical trial. Named PIN/passkey sessions work on HTTP and WS.
+   * A shared master token needs the current connection ID assigned by the WS hub; ordinary HTTP,
+   * the master-token CLI and MCP OAuth grants cannot identify an operator session here.
+   */
+  auditionSession(credential: string | undefined, connection: string | undefined, required: readonly string[]): AuditionSession | undefined {
+    if (!credential) return undefined;
+    const allowed = (role: Role | undefined): boolean => Boolean(role && required.every(right => role.rights.some(grant => rightMatches(grant, right))));
+    if (this.isMasterToken(credential)) {
+      if (!connection || !allowed(this.state.roles.find(r => r.id === "admin"))) return undefined;
+      return { id: hashToken(this.masterGeneration + connection), authorizationRevision: this.authorizationRevision };
+    }
+    const session = this.sessionOf(credential, false);
+    if (!session || !allowed(this.roleForUser(session.userId))) return undefined;
+    let id = this.auditionIds.get(session);
+    if (!id) {
+      id = crypto.randomUUID();
+      this.auditionIds.set(session, id);
+    }
+    return { id, authorizationRevision: this.authorizationRevision };
   }
 
   isValidCredential(candidate: string): boolean {
