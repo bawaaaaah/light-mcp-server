@@ -4,22 +4,27 @@ import { DmxEngine, type GuardedDelivery } from "../../../src/plugins/light/engi
 import { FakeClock } from "./ticker-clock.js";
 
 type Receipt = Readonly<GuardedDelivery>;
-type Transfer = { expected: Receipt; byte: number; accept: (receipt?: Receipt) => void; reject: () => void };
+type Transfer = { expected: Receipt; byte: number; writeIfCurrent: () => boolean; accept: (receipt?: Receipt) => void; reject: () => void };
 
-function rig() {
+function rig(guardedSlot = 1, duringGuard?: () => void) {
   const clock = new FakeClock();
   const trial = new DmxAudition(clock, () => engine.requestFrame());
   const engine = new DmxEngine(2, { clock, rateHz: 20 }, trial);
   const plan: AuditionPlan = { fixture: "lamp", universe: 1, channel: 1, value: 20, route: "reviewed", revision: "source" };
-  const level = { target: 10, other: 30, failOther: false };
+  const level = { target: 10, other: 30, failOther: false, ceiling: 80 };
   const other: number[] = [];
+  const writes: number[][] = [];
   const deliveries: Transfer[] = [];
   engine.setRenderer((buffers, apply) => {
     buffers[0]![0] = level.target;
+    buffers[0]![guardedSlot] = 80;
     buffers[1]![0] = level.other;
     apply?.();
   });
-  engine.setGuard(() => {});
+  engine.setGuard(buffers => {
+    duringGuard?.();
+    buffers[0]![guardedSlot] = Math.min(buffers[0]![guardedSlot]!, level.ceiling);
+  });
   engine.setOutputSink({
     send(buffers) { other.push(buffers[1]![0]!); },
     sendUniverse(universe, bytes) {
@@ -29,7 +34,16 @@ function rig() {
     },
     sendGuarded(bytes, _now, expected) {
       return new Promise((resolve, reject) => {
-        deliveries.push({ expected, byte: bytes[0]!, accept: (receipt = expected) => resolve(receipt), reject: () => reject(new Error("local handoff failed")) });
+        deliveries.push({
+          expected, byte: bytes[0]!,
+          writeIfCurrent() {
+            if (!expected.current()) return false;
+            writes.push([bytes[0]!, bytes[guardedSlot]!]);
+            return true;
+          },
+          accept: (receipt = expected) => resolve(receipt),
+          reject: () => reject(new Error("local handoff failed")),
+        });
       });
     },
   });
@@ -38,7 +52,7 @@ function rig() {
   const arm = () => trial.start("operator", trial.prepare("operator", () => plan).token, true, () => plan, () => true);
   arm();
   clock.advance(4);
-  return { clock, engine, trial, level, other, deliveries, arm };
+  return { clock, engine, trial, level, other, writes, deliveries, arm };
 }
 
 describe("asynchronous DMX receipts (memory only)", () => {
@@ -74,6 +88,79 @@ describe("asynchronous DMX receipts (memory only)", () => {
       await engine.stop();
     });
   }
+
+  for (const phase of ["audition", "restore"] as const) {
+    it(`drops a queued ${phase} universe when a guard changes the last channel and the selected byte is stable`, async () => {
+      const { clock, engine, deliveries, level, writes } = rig(511);
+      const barrier = phase === "restore" ? engine.cancelAndRestore() : undefined;
+      const stale = deliveries.at(-1)!;
+      expect(stale.expected.phase).to.equal(phase);
+      // Model a local write followed by a delayed receipt. Another submission of those bytes must be refused.
+      expect(stale.writeIfCurrent()).to.equal(true);
+      level.ceiling = 0;
+      clock.advance(50);
+      expect(stale.writeIfCurrent()).to.equal(false);
+      stale.accept();
+      await Promise.resolve();
+      expect(engine.output.get(1)[0]).to.equal(10);
+      clock.advance(50);
+      const fresh = deliveries.at(-1)!;
+      expect(fresh.expected.phase).to.equal("restore");
+      expect(fresh.writeIfCurrent()).to.equal(true);
+      fresh.accept();
+      if (barrier) expect(await barrier).to.equal("restored");
+      await Promise.resolve();
+      expect(writes).to.deep.equal([[phase === "restore" ? 10 : 20, 80], [10, 0]]);
+      expect(engine.output.get(1)[511]).to.equal(0);
+      expect(await engine.stop()).to.equal("stopped");
+    });
+  }
+
+  it("blocks reentrant use of an old receipt while the next guarded universe is being calculated", async () => {
+    let beforeGuard: (() => void) | undefined;
+    const { engine, clock, deliveries, level } = rig(1, () => beforeGuard?.());
+    const barrier = engine.cancelAndRestore();
+    const previous = deliveries.at(-1)!;
+    const checks: boolean[] = [];
+    beforeGuard = () => checks.push(previous.writeIfCurrent());
+    level.ceiling = 0;
+    clock.advance(50);
+    expect(checks).not.to.be.empty;
+    expect(checks).not.to.include(true);
+    expect(previous.expected.current()).to.equal(false);
+    previous.reject();
+    await Promise.resolve();
+    beforeGuard = undefined;
+    clock.advance(50);
+    deliveries.at(-1)!.accept();
+    expect(await barrier).to.equal("restored");
+    await engine.stop();
+  });
+
+  it("notifies the final accepted blackout even after stopping the ticker with siblings already published", async () => {
+    const { clock, engine, deliveries } = rig();
+    const seen: number[] = [];
+    engine.onFrame(() => seen.push(engine.output.get(1)[0]!));
+    deliveries[0]!.accept();
+    await Promise.resolve();
+    engine.setBlackout(true);
+    const stop = engine.stop();
+    const frames = engine.frames;
+    expect(seen.at(-1)).to.equal(20);
+    deliveries.at(-1)!.accept();
+    expect(await stop).to.equal("stopped");
+    expect(seen.at(-1)).to.equal(0);
+    expect(engine.frames).to.equal(frames);
+    const count = seen.length;
+    clock.advance(500);
+    expect(seen).to.have.length(count);
+  });
+
+  it("requires synchronous sibling delivery at the sink boundary", () => {
+    type DeferredSink = { send(): void; sendUniverse(): Promise<undefined> };
+    const assignable: DeferredSink extends Parameters<DmxEngine["setOutputSink"]>[0] ? true : false = false;
+    expect(assignable).to.equal(false);
+  });
 
   it("rejects replay of another frame, then requires current restoration after a safety change", async () => {
     const { trial, clock, engine, deliveries, level } = rig();

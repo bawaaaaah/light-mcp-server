@@ -9,7 +9,8 @@ import { UniverseStore } from "../output/universes.js";
 
 export interface GuardedDelivery extends Pick<AuditionPlan, "universe" | "route"> {
   phase: "audition" | "restore";
-  /** A sink delaying submission must check this immediately before writing and drop stale work. */
+  /** Check immediately before a delayed local write. All 512 bytes must still match the latest
+   * guarded render. As with synchronous output, safety transitions between renders must invalidate the review. */
   current(): boolean;
 }
 
@@ -17,10 +18,11 @@ type Receipt = Readonly<GuardedDelivery> | undefined;
 
 interface OutputSink {
   send(buffers: readonly Uint8Array[], nowMs: number): void;
-  /** Ordinary delivery of one other universe while the reviewed universe is waiting for acceptance. */
-  sendUniverse?(universe: number, bytes: Uint8Array, nowMs: number): void;
+  /** Hand off this sibling universe synchronously or throw. Never queue a deferred write. */
+  sendUniverse?(universe: number, bytes: Uint8Array, nowMs: number): undefined;
   /** Preserve submission order at the reviewed local outputs. Drop an expired queued write before
-   * submission, and return this exact receipt only after all reviewed destinations accepted it locally. */
+   * submission, and return this exact receipt only after all reviewed destinations accepted it locally.
+   * A delayed receipt for a superseded frame cannot settle restoration, even if its write took place. */
   sendGuarded?(bytes: Uint8Array, nowMs: number, expected: Readonly<GuardedDelivery>): Receipt | Promise<Receipt>;
 }
 export type EngineFrameListener = (nowMs: number) => void;
@@ -51,10 +53,10 @@ export class DmxEngine {
   private restoration?: Promise<RestorationResult>;
   private finishRestore?: (result: RestorationResult) => void;
   /** Only the latest submission may commit. A replaced promise's late handlers keep no frame buffers. */
-  private pending?: { expected: Readonly<GuardedDelivery>; contextCurrent: () => boolean; data: Uint8Array; matchesValue: boolean };
+  private pending?: { expected: Readonly<GuardedDelivery>; contextCurrent: () => boolean; data: Uint8Array; matchesFrame: boolean };
   private waitingChanges = 0;
   private outputRevision = 0;
-  private rendering = false;
+  private framePhase: "idle" | "rendering" | "publishing" = "idle";
   private readonly clock: TickerClock;
   /** What still holds after the parks (the locked rules): a forced channel overrides the show, not that. */
   private guard: ((buffers: Uint8Array[]) => void) | undefined;
@@ -111,7 +113,7 @@ export class DmxEngine {
     else {
       this.restoreDeadline = this.clock.now() + RESTORE_TIMEOUT_MS;
       timeout = this.clock.setTimeout(() => this.finishRestore?.("restoration-failed"), RESTORE_TIMEOUT_MS);
-      if (this.rendering) this.requestFrame();
+      if (this.framePhase !== "idle") this.requestFrame();
       else this.frame(this.clock.now());
     }
     return restoration;
@@ -222,7 +224,7 @@ export class DmxEngine {
 
   /** Computes the output buffers. Exposed for tests and previews. */
   render(): readonly Uint8Array[] {
-    if (!this.rendering && !this.outstanding) this.computeFrame(this.output.buffers);
+    if (this.framePhase === "idle" && !this.outstanding) this.computeFrame(this.output.buffers);
     return this.output.buffers;
   }
 
@@ -280,8 +282,8 @@ export class DmxEngine {
   }
 
   private frame(now: number): void {
-    if (this.rendering) return;
-    this.rendering = true;
+    if (this.framePhase !== "idle") return;
+    this.framePhase = "rendering";
     try {
       let plan = this.stopping || this.finishRestore ? undefined : this.audition?.current();
       if (plan) {
@@ -312,9 +314,15 @@ export class DmxEngine {
         return;
       }
       if (plan && this.audition?.current() !== plan) return;
+      this.framePhase = "publishing";
       if (owed) {
         const currentRevision = () => this.outputRevision === revision && this.audition?.safetyRevision === safety;
         if (!currentRevision()) return;
+        const target = approved[owed.universe - 1]!;
+        const pending = this.pending;
+        // A queued packet is a whole universe. Compare it before any sink can submit an older
+        // packet reentrantly, and keep it obsolete even if a later render returns to the same bytes.
+        if (pending?.matchesFrame && Buffer.compare(pending.data, target) !== 0) pending.matchesFrame = false;
         let siblingAccepted = false;
         for (let i = 0; i < approved.length; i++) {
           if (i + 1 === owed.universe) continue;
@@ -330,32 +338,27 @@ export class DmxEngine {
           }
         }
         if (!currentRevision() || (plan && this.audition?.current() !== plan)) return;
-        const accepted = this.submit(owed, plan, approved[owed.universe - 1]!, now, currentRevision, siblingAccepted);
+        const accepted = this.submit(owed, plan, target, now, currentRevision, siblingAccepted);
         if (!accepted && !siblingAccepted) return;
       } else {
         this.sink?.send(approved, now);
       }
+      this.frames++;
       this.notifyFrame(now, plan);
     } catch (err) {
       if (!this.outstanding) throw err;
       this.audition?.cancel();
       console.warn("DMX audition output:", (err as Error).message);
     } finally {
-      this.rendering = false;
+      this.framePhase = "idle";
       if (!this.outstanding) this.finishRestore?.("restored");
     }
   }
 
   private submit(owed: Readonly<AuditionPlan>, plan: Readonly<AuditionPlan> | undefined, data: Uint8Array, now: number, currentRevision: () => boolean, siblingAccepted: boolean): boolean {
     const phase = plan ? "audition" : "restore";
-    const value = data[owed.channel - 1]!;
     const pending = this.pending;
-    if (pending?.expected.phase === phase && pending.contextCurrent()) {
-      // A moving show is coalesced while its packet is in flight. On receipt, a stale return
-      // needs the latest guarded byte; it must not release the route for reconfiguration.
-      if (pending.data[owed.channel - 1] !== value) pending.matchesValue = false;
-      return false;
-    }
+    if (pending?.expected.phase === phase && pending.contextCurrent()) return false;
     // An unanswered return must eventually yield to a fresh guarded attempt, even outside a barrier.
     const expires = phase === "restore" ? this.clock.now() + RESTORE_TIMEOUT_MS : Infinity;
     const contextCurrent = (): boolean => this.pending?.expected === expected && (!plan || this.audition?.current() === plan)
@@ -363,9 +366,9 @@ export class DmxEngine {
       && this.clock.now() < Math.min(expires, this.restoreDeadline ?? Infinity);
     const expected: Readonly<GuardedDelivery> = Object.freeze({
       universe: owed.universe, route: owed.route, phase,
-      current: () => contextCurrent() && this.pending?.matchesValue === true,
+      current: () => this.framePhase !== "rendering" && contextCurrent() && this.pending?.matchesFrame === true,
     });
-    this.pending = { expected, contextCurrent, data, matchesValue: true };
+    this.pending = { expected, contextCurrent, data, matchesFrame: true };
     const transfer = data.slice();
     if (!expected.current()) {
       if (this.pending?.expected === expected) this.pending = undefined;
@@ -383,7 +386,12 @@ export class DmxEngine {
     // Keeping just the immutable receipt in both handlers makes a late completion inert once
     // cancellation/expiry has submitted the priority return, including a late rejection.
     void result.then(receipt => {
-      if (this.accept(expected, receipt) && !siblingAccepted) this.notifyFrame(this.clock.now(), plan);
+      if (this.accept(expected, receipt)) {
+        // Siblings may have already counted this render. The newly committed target is observable
+        // even if accepting its restoration has stopped the ticker for good.
+        if (!siblingAccepted) this.frames++;
+        this.notifyFrame(this.clock.now(), plan);
+      }
     }, () => { this.accept(expected, undefined); }).catch(error => {
       console.warn("DMX audition receipt:", error);
     });
@@ -410,7 +418,6 @@ export class DmxEngine {
   }
 
   private notifyFrame(now: number, plan?: Readonly<AuditionPlan>): void {
-    this.frames++;
     for (const listener of this.listeners) {
       if (plan && this.audition?.current() !== plan) break;
       listener(now);
