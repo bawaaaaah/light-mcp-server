@@ -473,6 +473,8 @@ Note : la **priorité entre couches de mouvement** (T25) et le **sous-look parta
 - **Dépend de** : T27 (zones), T25 (couche Mouvement). **Rang** : dur ; **phase 4**.
 - **État (2026-11-16)** : **codé** (branche `feat/t28-zone-looks`, pas fusionné ; décisions 1 à 5 de l'utilisateur appliquées, voir [decisions.md](decisions.md)). Moteur : `move.at.zone` (un bouton par zone) et `move.at.path` (parcours : arrêts zone, point, position nommée, cible ; boucle, aller-retour, aléatoire, pondéré ; lyres ensemble, décalées ou chacune sa suite ; trajet en pan/tilt), `engine/path.ts`, `stepSequence` extraite du player ; avertissements (arrêts hors d'atteinte, vitesse par lyre et par axe, zone interdite traversée) à l'enregistrement, dans l'aperçu et dans « Vérifier le show » (`venue/path-check.ts`). Interface : modes « Zone » et « Parcours » de l'éditeur de look (`PathEditor.tsx`), widget **« Zones »** du Live (`ZonesWidget.tsx`). **Revues 1 et 2 corrigées** (2026-11-16 ; revue 2 : forme gardée à travers « Parcours », contrôles rapides, mots du mode Zone ; doublon d'un nouveau look enregistré deux fois, zones interdites étroites et arrêts qui y visent, look sur une zone contrôlé, raison de la tenue dite par lyre, focus, cibles tactiles, widget « Zones »). **Reste** : essai sur la sortie locale puis sur les vraies lyres (un parcours à 3 zones en boucle puis en aléatoire, regardé sur la scène du Live 2D/3D), revue code + interface ; plus tard, l'option « ligne droite au sol » (décision 2).
 
+- **Fait (2026-11-22)** : le pad X/Y du look règle chaque arrêt en commun ou par lyre. Les mouvements et les canaux bruts peuvent suivre indépendamment les pas couleur. En synchronisation, ils reprennent l’index réellement joué, y compris lors des tirages pondérés. Essai sur les vraies lyres à faire.
+
 ### T29 — Mouvements indépendants des pas du look, et sous-looks
 - **Besoin** : les lyres doivent pouvoir avoir **d'autres déplacements que les pas du look**, soit par un **look spécial de mouvement**, soit surtout en faisant qu'**un look en lance un autre** : le **sous-look** (« super feature » selon l'utilisateur).
 - **Modèle proposé** : un look peut référencer des **sous-looks** (liste, avec leurs cibles : lyres ou groupes). Le sous-look a sa **propre horloge** (cadence, BPM, pas) indépendante de celle du parent. Sous-look de mouvement d'abord ; rien n'empêche un sous-look de couleur ensuite.
@@ -482,6 +484,7 @@ Note : la **priorité entre couches de mouvement** (T25) et le **sous-look parta
 - **Dépend de** : T25. **Rang** : très dur (modèle, moteur, éditeur, migration). **Phase 3**, avec T25.
 
 - **Fait côté logiciel (2026-11-21)** : les sous-looks partagés ont leur propre horloge et peuvent hériter des fondus du parent ou avoir des durées réglées par lien. Tempo multiplié ou fixe. Le dernier parent lancé impose ses réglages et une collision est visible dans Live et Show. Les rappels conservent les liens réellement actifs. Voir [moteur](specs/engine-effects-timing.md#sous-looks-t29).
+- **Fait (2026-11-22)** : l’action d’ajout d’un sous-look est visible dans le haut de l’éditeur du parent.
 
 ### T30 — Placer et régler les lyres avec des angles seulement (sans mesurer les distances)
 - **Besoin** : en prestation, on ne peut pas toujours mesurer des distances. Placer et configurer les lyres **à partir d'angles** seulement.
