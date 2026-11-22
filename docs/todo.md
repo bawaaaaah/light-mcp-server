@@ -26,7 +26,7 @@ Le travail continue avec un autre modèle. Branche de travail : `fix/t2-look-res
 
 **Reprise du 2026-11-21** : T19 (images de gobo et de roue), la livraison 2 de T20b (éditeur de définition T39), la confirmation du mode physique de T22, T23, T29, T30, T42, T50 et T56 sont disponibles sur la branche de travail locale. T39 couvre l’essai temporaire Art-Net unicast sur les canaux lumineux continus admissibles et la restauration des pertes enregistrées dont les liaisons sont encore vérifiables.
 
-**Essais en régie** : réception de l’essai et du retour DMX sur un récepteur Art-Net unicast (T39), page Bibliothèque (T20b), projecteurs physiques pour T8, T23, T24, T25, T26, T27, T28, T29, T30, T32, T41 et T42.
+**Essais en régie** : suivre la [checklist des essais restants](tests-mac.md#checklist-des-essais-restants) pour les validations à faire ensemble, dont la réception et le retour DMX sur un récepteur Art-Net unicast (T39).
 
 **Méthode suivie jusqu'ici** (voir aussi `plan-agent.md`) :
 - par tâche : implémentation sur une branche et un worktree à part ; revue de code et d'interface, puis test en opérateur ; corrections ; nouvelle revue jusqu'à ce qu'il ne reste rien de réel (l'utilisateur a demandé « zéro remarque », mineurs compris, mais rien de spéculatif) ; chaque correctif tenu par un test qui échoue sans lui (mutation) ;
