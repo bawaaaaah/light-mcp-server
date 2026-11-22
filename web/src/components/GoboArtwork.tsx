@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactElement } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactElement } from "react";
 import type { GoboImageKey } from "../../../src/plugins/light/venue/gobo-image";
 import type { GoboReference, RangeArtwork } from "../../../src/plugins/light/venue/gobo-reference";
 import { MAX_GOBO_IMAGE_BYTES, MAX_GOBO_IMAGE_DIMENSION } from "../../../src/plugins/light/venue/gobo-limits";
@@ -56,10 +56,18 @@ export function GoboArtworkFields({ name, reference, original, images, upload, o
   const fileInput = useRef<HTMLInputElement>(null);
   const chooseButton = useRef<HTMLButtonElement>(null);
   const patternButton = useRef<HTMLButtonElement>(null);
+  const focusAfterUpload = useRef<HTMLButtonElement | null>(null);
   const paletteId = useId();
   const [showPatterns, setShowPatterns] = useState(false);
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
+  useLayoutEffect(() => {
+    if (uploading) return;
+    const button = focusAfterUpload.current;
+    focusAfterUpload.current = null;
+    // The editor fieldset is disabled during upload. Restore focus after it re-enables.
+    if (document.activeElement === document.body) button?.focus({ preventScroll: true });
+  }, [uploading]);
   const changed = (reference ?? null) !== (original ?? null);
   const instructions = t.goboLimits.replace("{max}", String(MAX_GOBO_IMAGE_DIMENSION));
   const changeReference = (next: string | null | undefined) => {
@@ -75,10 +83,8 @@ export function GoboArtworkFields({ name, reference, original, images, upload, o
     }
     setUploading(true);
     void upload(file, (next) => { onChange(next); setShowPatterns(false); }, setError).finally(() => {
+      focusAfterUpload.current = button;
       setUploading(false);
-      window.requestAnimationFrame(() => {
-        if (document.activeElement === document.body) button?.focus({ preventScroll: true });
-      });
     });
   };
   return (
