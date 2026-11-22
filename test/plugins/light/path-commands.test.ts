@@ -51,7 +51,7 @@ describe("zones and paths through the commands (T28)", () => {
   });
 
   it("validates X/Y stops, reports clipped positions and protects fixture references", async () => {
-    const at = (axes: object) => look({ at: { path: { stops: [{ axes }] } } });
+    const at = (axesDraft: object) => look({ at: { path: { stops: [{ axes: axesDraft }] } } });
     expect(await refusal("look.put", { look: at({ fixtures: {} }) })).to.match(/position X\/Y/);
     expect(await refusal("look.put", { look: at({ common: { pan: 1.1, tilt: 0.5 } }) })).to.match(/pan/);
     expect(await refusal("look.put", { look: at({ fixtures: { unknown: { pan: 0.25, tilt: 0.75 } } }) })).to.match(/arrêt 1 : projecteur inconnu/);

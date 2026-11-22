@@ -463,11 +463,11 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
     setAim(mode);
     if (look.move && look.move.shape !== "fixe") shapeBeforePath.current = look.move.shape;
     const previous = look.move?.at?.path ?? lastPath.current ?? NEW_PATH;
-    const path = mode === "axes" && !previous.stops.length
+    const nextPath = mode === "axes" && !previous.stops.length
       ? { ...previous, stops: [{ axes: { common: look.move?.center ?? MOVE.center } }] }
       : previous;
-    lastPath.current = path;
-    setMove({ shape: "fixe", at: { path } });
+    lastPath.current = nextPath;
+    setMove({ shape: "fixe", at: { path: nextPath } });
   };
   /** Return the previous shape when leaving both path-based modes. */
   const leavingPath = (choose: () => void) => (): void => {
@@ -477,10 +477,10 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
     }
     choose();
   };
-  const setPath = (path: PathDraft): void => {
-    lastPath.current = path;
-    setMove({ at: { path } });
-    if (path.stops.length) setError((e) => (e === t.paths.pickFirst ? "" : e));
+  const setPath = (nextPath: PathDraft): void => {
+    lastPath.current = nextPath;
+    setMove({ at: { path: nextPath } });
+    if (nextPath.stops.length) setError((e) => (e === t.paths.pickFirst ? "" : e));
   };
   const [showMoveFade, setShowMoveFade] = useState<MoveFade | undefined>(undefined);
   /** The glide field while its text is not a valid duration: Save waits for it. */

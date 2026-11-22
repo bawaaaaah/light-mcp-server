@@ -10,8 +10,8 @@ export function PathAxesPad({ label, point, onChange }: { label: string; point: 
   const drag = useRef<{ pointer: number; rect: DOMRect } | null>(null);
   const update = (event: PointerEvent<HTMLDivElement>): void => {
     if (drag.current?.pointer !== event.pointerId) return;
-    const [pan, tilt] = padPoint(drag.current.rect, event.clientX, event.clientY);
-    onChange({ pan: padCoordinate(pan), tilt: padCoordinate(tilt) });
+    const [rawPan, rawTilt] = padPoint(drag.current.rect, event.clientX, event.clientY);
+    onChange({ pan: padCoordinate(rawPan), tilt: padCoordinate(rawTilt) });
   };
   const clear = (): void => { drag.current = null; };
   const pan = Math.round(point.pan * 1000) / 10;
