@@ -305,6 +305,7 @@ describe("what a command changes, measured (T45)", () => {
     ["output.standby", { on: true }],
     ["output.standby", { on: false }],
     ["position.set", { fixtures: ["spot"], pan: 0.3, tilt: 0.6 }],
+    ["position.nudge", { fixtures: ["spot"], pan: 0.125 }],
     ["position.preset.save", { fixtures: ["spot"], id: "pos1", name: "Face" }],
     ["position.preset.put", async () => ({ position: { ...((await run("position.preset.list")) as { id: string }[]).find((p) => p.id === "pos1"), name: "Face 2" } })],
     ["position.preset.refresh", { id: "pos1", how: "keep" }],
@@ -439,6 +440,12 @@ describe("what a command changes, measured (T45)", () => {
         const changed = await measure(name, given);
         if (name === "midi.web.configure") expect(changed, name).to.deep.equal(["machine"]);
         if (name === "venue.fixture.move") expect(changed, name).to.include("patch");
+        if (name === "position.nudge") {
+          expect(changed, name).to.deep.equal(["motion"]);
+          const [head] = (await run("position.list", { fixtures: ["spot"] })) as { manual: { pan: number; tilt: number } }[];
+          expect(head?.manual.pan).to.be.closeTo(0.425, 1e-12);
+          expect(head?.manual.tilt).to.equal(0.6);
+        }
         if (name.startsWith("calibration.shared.")) {
           const expected = name.endsWith(".solve") ? ["patch", "proposals"] : name.endsWith(".aim") ? ["motion"] : ["calibration"];
           expect(changed, name).to.include.members(expected);
