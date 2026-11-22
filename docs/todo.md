@@ -38,6 +38,7 @@ Le travail continue avec un autre modèle. Branche de travail : `fix/t2-look-res
 
 - Parcourir l’application sur ordinateur, tablette et téléphone avec des scénarios concrets de préparation et de régie. Couvrir au moins Lieu, Bibliothèque, canevas, Show, Live, MIDI et Réglages.
 - Vérifier où l’on s’attend à trouver chaque action, si son libellé annonce son effet, et si l’interface confirme clairement la sélection, l’écriture, l’annulation et le changement de contexte. Inclure la navigation tactile et clavier.
+- Inventorier les actions et réglages destinés aux opérateurs à partir des specs et des commandes disponibles. Pour chacun, relever le chemin dans l’interface et vérifier de bout en bout, avec le rôle et dans le contexte prévus, qu’on peut le trouver, l’utiliser et retrouver le résultat. Relever les boutons ou réglages manquants, les commandes accessibles uniquement par un menu difficile à trouver et les actions visibles mais inutilisables. Expliquer les restrictions de rôle ou de contexte attendues.
 - Relever les points de friction avec des captures et les étapes pour les reproduire, puis convenir des corrections prioritaires avant de les lancer.
 
 ## 🔴 Nettoyage du code (prioritaire, demandé le 2026-11-16)
