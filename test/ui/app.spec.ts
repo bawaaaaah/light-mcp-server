@@ -519,6 +519,56 @@ test("Live: the bar stays in view while the buttons scroll; pinned, the stage or
   expect(errors).toEqual([]);
 });
 
+for (const viewport of [{ width: 1280, height: 720 }, { width: 375, height: 812 }]) {
+  test(`Live: the pinned palette covers a scrolling fader at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await login(page);
+    const id = "stacking";
+    await api(page, "dashboard.put", { dashboard: {
+      id, name: "Superposition", columns: 12, widgets: [
+        { id: "master", kind: "grand-master", x: 0, y: 6, w: 1, h: 4 },
+        { id: "end", kind: "label", label: "Bas de grille", x: 0, y: 30, w: 1, h: 1 },
+      ],
+    } });
+    try {
+      await page.reload();
+      await page.locator(".dash-top .bar .tab", { hasText: "Superposition" }).click();
+      await page.getByRole("button", { name: "✎" }).click();
+      await page.evaluate(() => window.scrollTo(0, 250));
+      const search = page.getByRole("textbox", { name: "Chercher un look ou un instantané" });
+      await search.evaluate((element) => {
+        const panel = element.closest(".dash-top");
+        if (!panel) throw new Error("Pinned edit tools are missing");
+        const clipped = element.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom;
+        if (clipped > 0) panel.scrollTop += clipped + 16;
+      });
+      await expect(search).toBeInViewport();
+      const thumb = page.locator('[data-widget="master"] .fader-thumb');
+      const bounds = await search.boundingBox();
+      if (!bounds) throw new Error("Palette search is missing");
+      const searchY = bounds.y + bounds.height / 2;
+      await thumb.evaluate((element, y) => {
+        const rect = element.getBoundingClientRect();
+        window.scrollBy(0, rect.top + rect.height / 2 - y);
+      }, searchY);
+      await page.screenshot({ path: `test-results/palette-stacking-${viewport.width}.png` });
+      const front = await thumb.evaluate((element) => {
+        if (!(element instanceof HTMLElement)) throw new Error("Fader thumb is missing");
+        // Expose the edit-mode thumb to hit testing so this checks its paint order.
+        element.style.pointerEvents = "auto";
+        const rect = element.getBoundingClientRect();
+        const elements = document.elementsFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        element.style.removeProperty("pointer-events");
+        return { thumbUnderPoint: elements.includes(element), searchOnTop: elements[0]?.matches(".palette input.search") };
+      });
+      expect(front).toEqual({ thumbUnderPoint: true, searchOnTop: true });
+      await search.fill("test");
+    } finally {
+      await api(page, "dashboard.delete", { id });
+    }
+  });
+}
+
 test("Live: the beams on the stage and a look's preview on hover can both be left out", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);

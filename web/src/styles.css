@@ -1831,6 +1831,10 @@ table.cues select {
   user-select: none;
   cursor: pointer;
 }
+/* Keep the dashboard fader's layers together below the sticky Live tools. */
+.dgrid .fader .track {
+  isolation: isolate;
+}
 .fader .track input[type="range"] {
   position: absolute;
   inset: 0;
