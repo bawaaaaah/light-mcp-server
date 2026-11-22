@@ -5,6 +5,7 @@ import { z } from "zod";
 import { TechniqueSchema } from "../engine/techniques.js";
 import { FadeSecondsSchema, TimingSchema } from "../engine/player.js";
 import { MoveFadeSchema, MoveSchema, DEFAULT_MOVE_FADE, RestPositionSchema } from "../engine/move.js";
+import { PositionSchema } from "../engine/position.js";
 import { normalizeFolder } from "./folders.js";
 import { MotionLockSchema, MotionLockStateSchema } from "./motion-lock.js";
 import { MAX_SUB_LOOKS } from "./sub-look-graph.js";
@@ -185,7 +186,7 @@ export const TargetSchema = z.object({
 export type Target = z.infer<typeof TargetSchema>;
 
 /** A logical pan/tilt (0..1 of the travel, 0.5 = centre), as a named position stores it per head. */
-export const PresetValueSchema = z.object({ pan: z.number().min(0).max(1), tilt: z.number().min(0).max(1) });
+export const PresetValueSchema = PositionSchema;
 
 /**
  * Named position (« position nommée », T32; docs/specs/venue-fixtures-stage.md, « Positions nommées »): where moving

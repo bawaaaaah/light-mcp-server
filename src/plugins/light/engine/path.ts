@@ -1,7 +1,7 @@
 /**
  * The path of a look's move (T28; docs/specs/engine-effects-timing.md, « Move FX », « Parcours »): a base of the motion
- * layer (`move.at.path`) that takes the heads from stop to stop — an aiming zone, a 3D point, a named position or a
- * target — in an order (loop, ping-pong, random, weighted), one stop per `move.every`, gliding the first `travel` part
+ * layer (`move.at.path`) that takes the heads from stop to stop — an aiming zone, a 3D point, a named position, a
+ * target or direct pan/tilt — in an order (loop, ping-pong, random, weighted), one stop per `move.every`, gliding the first `travel` part
  * of each step with a cosine ease and resting on the stop for the rest.
  *
  * Pure and geometry-blind, like `movePosition`: the caller resolves each stop into a pan/tilt for each head (`aimAt` per
@@ -12,9 +12,18 @@ import { z } from "zod";
 import { say } from "../../../core/lang.js";
 import { stepSequence } from "./player.js";
 import { shuffled } from "./techniques.js";
-import type { Position } from "./move.js";
+import { PositionSchema, type Position } from "./position.js";
 
-/** One stop of a path: exactly one of `zone`, `point`, `position`, `target`. */
+const PathAxesSchema = z.object({
+  /** Position used for every moved fixture without its own override. */
+  common: PositionSchema.optional(),
+  /** Overrides keyed by fixture ID. */
+  fixtures: z.record(z.string(), PositionSchema).optional(),
+}).refine((axes) => axes.common !== undefined || Object.keys(axes.fixtures ?? {}).length > 0, {
+  error: () => say("renseigner une position X/Y commune ou au moins une position par lyre", "set a common X/Y position or at least one fixture position"),
+});
+
+/** One stop of a path: exactly one destination. */
 export const PathStopSchema = z
   .object({
     /** An aiming zone (T27): its aiming point, at its aiming height (or `height`). */
@@ -25,13 +34,15 @@ export const PathStopSchema = z
     position: z.string().optional(),
     /** A target (T24): its point now (the only stop that moves by itself). */
     target: z.string().optional(),
+    /** Normalised pan/tilt set on the X/Y pad. */
+    axes: PathAxesSchema.optional(),
     /** Metres above the zone's floor, instead of the zone's aiming height: a zone stop only. */
     height: z.number().min(0).max(30).optional(),
     /** Weighted order: this stop's weight (default 1, 0 = never drawn). */
     weight: z.number().min(0).max(100).optional(),
   })
-  .refine((s) => [s.zone, s.point, s.position, s.target].filter((v) => v !== undefined).length === 1, {
-    error: () => say("un arrêt de parcours a exactement une destination : zone, point, position ou cible", "a path stop has exactly one destination: zone, point, position or target"),
+  .refine((s) => [s.zone, s.point, s.position, s.target, s.axes].filter((v) => v !== undefined).length === 1, {
+    error: () => say("un arrêt de parcours a exactement une destination : zone, point, position, cible ou X/Y", "a path stop has exactly one destination: zone, point, position, target or X/Y"),
   })
   .refine((s) => s.height === undefined || s.zone !== undefined, { error: () => say("la hauteur d'un arrêt ne vaut que pour une zone", "a stop's height applies to a zone only") });
 export type PathStop = z.infer<typeof PathStopSchema>;
@@ -126,7 +137,7 @@ export function pathPosition(a: Position, b: Position, ease: number): Position {
 }
 
 /** A stop resolved for one head: its pan/tilt, or why the head cannot go there. */
-export type StopPosition = Position | { error: string };
+export type StopPosition = (Position & { limited?: true }) | { error: string };
 
 /**
  * The pairs of stops a head may travel between, as indexes: loop k → k + 1 (and back to the first), ping-pong k ↔ k + 1,

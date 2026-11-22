@@ -49,7 +49,7 @@ export interface PathCheckInput {
   bpm?: number;
 }
 
-export type PathWarningKind = "unreachable" | "nowhere" | "speed" | "noAim" | "noAimStop";
+export type PathWarningKind = "unreachable" | "nowhere" | "speed" | "noAim" | "noAimStop" | "stopsClipped";
 export interface PathWarning {
   kind: PathWarningKind;
   message: string;
@@ -160,6 +160,16 @@ export function checkPath(input: PathCheckInput): PathWarning[] {
     if (failing.length === heads.length)
       out.push({ kind: "nowhere", stops: [i], heads: failing.map((h) => h.id), message: say(`${where} n'est ${input.zoneLook ? "atteinte" : "atteint"} par aucune lyre — ${why} : ${holds}${when}`, `${where} is reached by no head — ${whyEn}: ${holds}${when}`) });
     else out.push({ kind: "unreachable", stops: [i], heads: failing.map((h) => h.id), message: say(`${where} est hors d'atteinte — ${why} : ${holds}${when}`, `${where} is out of reach — ${whyEn}: ${holds}${when}`) });
+  });
+  path.stops.forEach((_, i) => {
+    const clipped = heads.filter((head) => head.stops[i] && "limited" in head.stops[i]!);
+    if (!clipped.length) return;
+    const names = clipped.map((head) => head.name).join(", ");
+    const where = stopSaid(i);
+    out.push({ kind: "stopsClipped", stops: [i], heads: clipped.map((head) => head.id), message: say(
+      `${where} dépasse les butées utiles de ${names} : la position X/Y est ramenée aux butées`,
+      `${where} exceeds the useful stops of ${names}: the X/Y position is clipped to the stops`,
+    ) });
   });
   const pairs = travelPairs(path);
   // speed, per head and per axis: the worst trip against the slowest rule that applies

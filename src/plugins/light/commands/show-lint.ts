@@ -172,6 +172,16 @@ export function registerShowLint(reg: CommandRegistry, { runtime, songs, mapping
         }
         if (!at?.path && at?.zone === undefined) continue;
         (at.path?.stops ?? []).forEach((s, i) => {
+          for (const id of Object.keys(s.axes?.fixtures ?? {})) {
+            if (!runtime.venue.fixtures.get(id)) warn(`look ${l.id}`, say(
+              `parcours, arrêt ${i + 1} : la position X/Y du projecteur ${id}, absent du patch, est ignorée`,
+              `path, stop ${i + 1}: the X/Y position for fixture ${id}, no longer patched, is ignored`,
+            ));
+            else if (!runtime.venue.absent.has(id) && !installedHeads.has(id)) warn(`look ${l.id}`, say(
+              `parcours, arrêt ${i + 1} : la position X/Y de « ${headName(id)} » est ignorée, cet appareil ne peut pas être piloté en pan/tilt`,
+              `path, stop ${i + 1}: the X/Y position for “${headName(id)}” is ignored because this fixture cannot be controlled in pan/tilt`,
+            ));
+          }
           const gone =
             s.zone !== undefined && !runtime.zones.get(s.zone)
               ? say(`zone inconnue ${runtime.goneName("zone", s.zone)}`, `unknown zone ${runtime.goneName("zone", s.zone)}`)

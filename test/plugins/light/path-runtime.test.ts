@@ -121,6 +121,47 @@ describe("zones and paths in the engine (T28)", () => {
     expect(t.show.motionStatus().get("spot8")!.pan.animated).to.equal(true);
   });
 
+  it("plays X/Y stops on unplaced heads, with shared positions and fixture overrides, in ping-pong order", () => {
+    const t = setup();
+    for (const id of HEADS) {
+      const { position: _position, ...fixture } = t.venue.fixtures.get(id)!;
+      t.venue.fixtures.put(fixture);
+    }
+    const common = [
+      { pan: 0.25, tilt: 0.4 },
+      { pan: 0.4, tilt: 0.5 },
+      { pan: 0.55, tilt: 0.6 },
+    ];
+    const override = { pan: 0.65, tilt: 0.7 };
+    const stops = common.map((position, index) => ({ axes: { common: position, ...(index === 1 ? { fixtures: { spot8: override } } : {}) } }));
+    t.place("xy", { every: { seconds: 1 }, fade: { seconds: 0 }, at: { path: { stops, order: "pingpong" } } });
+    t.show.go("xy");
+    const frames = t.run(4800);
+    [0, 1, 2, 1, 0].forEach((stop, index) => {
+      const frame = frames[(index * 1000 + 800) / 20]!;
+      for (const head of HEADS) {
+        const expected = head === "spot8" && stop === 1 ? override : common[stop]!;
+        expect(frame[head].pan, head).to.be.closeTo(expected.pan, 0.005);
+        expect(frame[head].tilt, head).to.be.closeTo(expected.tilt, 0.005);
+      }
+    });
+  });
+
+  it("holds a head whose X/Y stop has no shared or individual position", () => {
+    const t = setup();
+    const also = { pan: 0.2, tilt: 0.3 };
+    t.place("xy", { fade: { seconds: 0 }, at: { path: { stops: [{ axes: { fixtures: { spot16: also } } }] } } });
+    const look = t.show.looks.get("xy")!;
+    const report = t.show.pathReport(look);
+    expect(report?.warnings[0]).to.include({ kind: "unreachable" });
+    expect(report?.warnings[0]?.heads).to.deep.equal(["spot8"]);
+    t.show.go("xy");
+    const frame = t.run(800).at(-1)!;
+    expect(frame.spot16.pan).to.be.closeTo(also.pan, 0.001);
+    expect(frame.spot8.pan).to.be.closeTo(0.5, 0.005);
+    expect(t.show.motionStatus().get("spot8")!.pan.error).to.match(/aucune position X\/Y pour cette lyre/);
+  });
+
   it("the same look replays the same bytes (random order, deterministic), and another order draws differently", () => {
     const play = (order: string) => {
       const t = setup();

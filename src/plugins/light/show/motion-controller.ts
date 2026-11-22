@@ -877,6 +877,13 @@ export class MotionController {
   pathStopAt(stop: PathStop, head: string): StopPosition {
     const r = this.venue.resolve(head);
     if ("error" in r) return { error: r.error };
+    if (stop.axes) {
+      const { common, fixtures } = stop.axes;
+      const requested = (fixtures && Object.hasOwn(fixtures, head) ? fixtures[head] : undefined) ?? common;
+      if (!requested) return { error: say("aucune position X/Y pour cette lyre", "no X/Y position for this head") };
+      const bounded = boundPosition({ panMax: r.panMax, tiltMax: r.tiltMax, limits: r.patch.orientation?.limits }, requested);
+      return bounded.pan !== requested.pan || bounded.tilt !== requested.tilt ? { ...bounded, limited: true } : bounded;
+    }
     const aimPoint = (p: Point3): StopPosition => {
       const setup = aimSetupOf(r);
       if (!setup) return { error: say("position sur la scène inconnue", "stage position unknown") };
@@ -911,6 +918,7 @@ export class MotionController {
     if (stop.zone !== undefined) return named("zone", stop.zone, this.zones.get(stop.zone)?.name, "zone", "zone");
     if (stop.position !== undefined) return named("position", stop.position, this.positionPresets.get(stop.position)?.name, "position", "position");
     if (stop.target !== undefined) return named("target", stop.target, this.targets.get(stop.target)?.name, "cible", "target");
+    if (stop.axes) return say("position X/Y", "X/Y position");
     if (stop.point) return say(`point (${m(stop.point.x)} ; ${m(stop.point.y)} ; ${m(stop.point.z)})`, `point (${m(stop.point.x)}; ${m(stop.point.y)}; ${m(stop.point.z)})`);
     return "?";
   }

@@ -50,6 +50,27 @@ describe("zones and paths through the commands (T28)", () => {
     expect(back.move.at.path.stops).to.deep.equal(stops);
   });
 
+  it("validates X/Y stops, reports clipped positions and protects fixture references", async () => {
+    const at = (axes: object) => look({ at: { path: { stops: [{ axes }] } } });
+    expect(await refusal("look.put", { look: at({ fixtures: {} }) })).to.match(/position X\/Y/);
+    expect(await refusal("look.put", { look: at({ common: { pan: 1.1, tilt: 0.5 } }) })).to.match(/pan/);
+    expect(await refusal("look.put", { look: at({ fixtures: { unknown: { pan: 0.25, tilt: 0.75 } } }) })).to.match(/arrêt 1 : projecteur inconnu/);
+    const spot = plugin.runtime.venue.fixtures.get("spot")!;
+    plugin.runtime.venue.fixtures.put({ ...spot, orientation: { limits: { pan: [-54, 54] } } });
+    const axes = { common: { pan: 0.5, tilt: 0.5 }, fixtures: { spot: { pan: 0.75, tilt: 0.25 } } };
+    const draft = at(axes);
+    const saved = (await run("look.put", { look: draft })) as { warnings?: string[] };
+    expect(saved.warnings?.join(" ")).to.match(/dépasse les butées utiles de Spot 1/);
+    const preview = (await run("look.preview", { look: draft })) as { path: { stops: { heads: unknown[] }[] } };
+    expect(preview.path.stops[0]!.heads).to.deep.equal([{ id: "spot", pan: 0.6, tilt: 0.25, limited: true }]);
+    const back = (await run("look.get", { id: "p" })) as { move: { at: { path: { stops: unknown[] } } } };
+    expect(back.move.at.path.stops).to.deep.equal([{ axes }]);
+    expect(await refusal("venue.fixture.delete", { id: "spot" })).to.match(/Parcours.*parcours X\/Y/);
+    await run("venue.fixture.delete", { id: "spot", force: true });
+    await run("look.put", { look: draft }); // a reference already stored remains editable
+    expect((await lintOf("p")).some((issue) => /position X\/Y du projecteur spot, absent du patch/.test(issue.message))).to.equal(true);
+  });
+
   it("look.put and look.preview say a trip crossing a no-aim zone; the preview gives each stop for each head", async () => {
     await run("stage.zone.put", { zone: { id: "pupitre", name: "Pupitre", polygon: [[-1, 3], [1, 3], [1, 4], [-1, 4]], noAim: true } });
     const saved = (await run("look.put", { look: look({ at: { path: { stops } } }) })) as { warnings?: string[] };

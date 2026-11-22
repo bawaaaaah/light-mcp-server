@@ -8,13 +8,11 @@
  */
 import { z } from "zod";
 import { PathSchema } from "./path.js";
+import { PositionSchema, type Position } from "./position.js";
 import { EverySchema } from "./player.js";
 import { rng, shuffled } from "./techniques.js";
 
-export interface Position {
-  pan: number;
-  tilt: number;
-}
+export type { Position } from "./position.js";
 
 /**
  * How long a head glides to a new position (docs/specs/engine-effects-timing.md, « Move FX », champs de la couche Mouvement):
@@ -27,7 +25,7 @@ export type MoveFade = z.infer<typeof MoveFadeSchema>;
 export const DEFAULT_MOVE_FADE: MoveFade = { seconds: 1 };
 
 /** A rest position: where a head that nobody moves goes back to (normalised, 0.5 = centre). */
-export const RestPositionSchema = z.object({ pan: z.number().min(0).max(1), tilt: z.number().min(0).max(1) });
+export const RestPositionSchema = PositionSchema;
 export type RestPosition = z.infer<typeof RestPositionSchema>;
 
 export const MoveSchema = z.object({
