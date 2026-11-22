@@ -2947,9 +2947,10 @@ test("canvas editor: pick with click, Ctrl and Shift or a frame, remove at once,
   expect(errors).toEqual([]);
 });
 
-test("canvas editor: add a wash and its RGB halo separately, preview the colours, and render distinct DMX", async ({ page }) => {
+test("canvas editor: add a wash with its RGB halo by default or choose heads, then preview and render distinct DMX", async ({ page }) => {
   const errors = watchErrors(page);
   const fixture = "canvas-wash";
+  const washPatch = { id: fixture, name: "Wash zones", manufacturer: "Test", model: "Wash Zones", mode: "18 Channel", universe: 2, address: 200 };
   const look = "canvas-wash-colors";
   const identifications: unknown[] = [];
   await page.route("**/commands/venue.fixture.identify", (route) => {
@@ -2957,7 +2958,7 @@ test("canvas editor: add a wash and its RGB halo separately, preview the colours
     return route.fulfill({ json: { result: { durationMs: 1000 } } });
   });
   await login(page);
-  await api(page, "venue.fixture.put", { fixture: { id: fixture, name: "Wash zones", manufacturer: "Test", model: "Wash Zones", mode: "18 Channel", universe: 2, address: 200 } });
+  await api(page, "venue.fixture.put", { fixture: washPatch });
   await api(page, "venue.canvas.put", { canvas: editableCanvas, force: true });
   try {
     const dialog = await openCanvasEditor(page);
@@ -2965,9 +2966,27 @@ test("canvas editor: add a wash and its RGB halo separately, preview the colours
     const wash = dialog.locator(".canvas-add-list").getByRole("checkbox", { name: /Wash zones/ });
     const headChoice = dialog.getByLabel("Têtes à ajouter pour Wash zones");
     const add = dialog.getByRole("button", { name: "Ajouter (1)" });
-    await wash.check();
-    await expect(headChoice).toHaveValue("");
-    await expect(headChoice.getByRole("option", { name: "Toutes les zones principales" })).toHaveCount(1);
+    const headsPath = "**/commands/venue.fixture.heads";
+    let releaseHeads: () => void = () => undefined;
+    const headsReady = new Promise<void>((resolve) => { releaseHeads = resolve; });
+    await page.route(headsPath, async (route) => {
+      await headsReady;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await wash.check();
+      await expect(add).toBeDisabled();
+      await expect(headChoice).toHaveCount(0);
+    } finally {
+      releaseHeads();
+    }
+    await expect(headChoice).toHaveValue("all");
+    await headChoice.selectOption({ label: "Toutes les zones principales" });
+    await Promise.all([
+      page.waitForResponse(headsPath),
+      api(page, "venue.fixture.put", { fixture: { ...washPatch, tags: ["wash"] } }),
+    ]);
+    await expect(headChoice).toHaveValue("main");
     await expect(headChoice.getByRole("option", { name: /^Zone [123]$/ })).toHaveCount(3);
     await add.click();
     await expect.poll(() => canvasHeads(page)).toEqual(["bar-0:0", "bar-0:1", "bar-0:2", "bar-0:3", "canvas-wash:0", "canvas-wash:1", "canvas-wash:2"]);
@@ -2990,14 +3009,16 @@ test("canvas editor: add a wash and its RGB halo separately, preview the colours
     await expect.poll(() => identifications).toEqual([{ id: fixture }, { id: fixture }]);
     await expect.poll(async () => (await canvasHeads(page)).slice(4)).toEqual(["canvas-wash:0", "canvas-wash:1", "canvas-wash:2", "canvas-wash:3"]);
 
-    // Both additions can also be done together and make one undo entry.
+    // The default adds the main zones and halo together as one edit.
     const undo = dialog.getByRole("button", { name: "Annuler", exact: true }).first();
     await undo.click();
     await expect.poll(async () => (await canvasHeads(page)).length).toBe(7);
     await undo.click();
     await expect.poll(async () => (await canvasHeads(page)).length).toBe(4);
     await wash.check();
-    await headChoice.selectOption({ label: "Zones principales et halo" });
+    await expect(headChoice).toHaveValue("all");
+    await headChoice.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: "test-results/canvas-add-halo-default-phone.png" });
     await add.click();
     await expect.poll(async () => (await canvasHeads(page)).slice(4)).toEqual(["canvas-wash:0", "canvas-wash:1", "canvas-wash:2", "canvas-wash:3"]);
 
