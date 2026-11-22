@@ -292,7 +292,7 @@ export function adaptSteps(rows: readonly (readonly string[])[], origin: readonl
 /** Sparse additions to a row preview, indexed by the cell's position after the edit. */
 export type InferredColor = [cell: number, color: string];
 
-export function colorContinuity(origin: readonly (number | null)[]) {
+export function colorContinuity(origin: readonly (number | null)[]): ((row: readonly string[]) => InferredColor[]) | undefined {
   const spans: { left: number; right: number }[] = [];
   for (let cell = 1; cell < origin.length - 1; cell++) {
     if (origin[cell] !== null || origin[cell - 1] === null) continue;
