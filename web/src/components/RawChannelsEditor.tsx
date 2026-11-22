@@ -16,6 +16,7 @@ import type { FixtureChannels } from "./FaderEditor";
 export interface LookChannelsDraft {
   targets: { fixture: string; offset: number }[];
   steps: number[][];
+  syncColorSteps?: boolean;
 }
 
 function IllustratedRangePicker({ ranges, at, label, anchor, setAnchor, onPick }: {
@@ -40,7 +41,12 @@ function IllustratedRangePicker({ ranges, at, label, anchor, setAnchor, onPick }
   </>;
 }
 
-export function RawChannelsEditor({ value, onChange }: { value?: LookChannelsDraft; onChange: (v: LookChannelsDraft | undefined) => void }): ReactElement {
+export function RawChannelsEditor({ value, selectedStep, colorSteps, onChange }: {
+  value?: LookChannelsDraft;
+  selectedStep?: number;
+  colorSteps?: number;
+  onChange: (v: LookChannelsDraft | undefined) => void;
+}): ReactElement {
   const t = useT();
   const [all, setAll] = useState<FixtureChannels[]>([]);
   const [fixture, setFixture] = useState("");
@@ -58,17 +64,31 @@ export function RawChannelsEditor({ value, onChange }: { value?: LookChannelsDra
     if (!fixture) return;
     const target = { fixture, offset };
     if (value?.targets.some((x) => x.fixture === fixture && x.offset === offset)) return;
-    onChange(value ? { targets: [...value.targets, target], steps: value.steps.map((row) => [...row, 0]) } : { targets: [target], steps: [[255]] });
+    onChange(value ? { ...value, targets: [...value.targets, target], steps: value.steps.map((row) => [...row, 0]) } : { targets: [target], steps: [[255]] });
   };
   const removeTarget = (k: number) => {
     if (!value) return;
     const targets = value.targets.filter((_, i) => i !== k);
-    onChange(targets.length ? { targets, steps: value.steps.map((row) => row.filter((_, i) => i !== k)) } : undefined);
+    onChange(targets.length ? { ...value, targets, steps: value.steps.map((row) => row.filter((_, i) => i !== k)) } : undefined);
   };
   const setCell = (s: number, k: number, v: number) => value && onChange({ ...value, steps: value.steps.map((row, i) => (i === s ? row.map((x, j) => (j === k ? Math.max(0, Math.min(255, Math.round(v))) : x)) : row)) });
   const addStep = () => value && onChange({ ...value, steps: [...value.steps, [...value.steps[value.steps.length - 1]!]] });
   const removeStep = (s: number) => value && value.steps.length > 1 && onChange({ ...value, steps: value.steps.filter((_, i) => i !== s) });
 
+  const sync = value?.syncColorSteps === true;
+  const tooMany = colorSteps !== undefined && (value?.steps.length ?? 0) > colorSteps;
+  const changeSync = (option: string): void => {
+    if (!value) return;
+    if (option === "sync") {
+      if (colorSteps === undefined || tooMany) return;
+      const last = value.steps[value.steps.length - 1]!;
+      const steps = Array.from({ length: colorSteps }, (_, index) => value.steps[index] ?? last.slice());
+      onChange({ ...value, syncColorSteps: true, steps });
+    } else {
+      onChange({ ...value, syncColorSteps: option === "independent" ? false : undefined });
+    }
+  };
+  const rows = value?.steps.entries();
   return (
     <div className="raw-channels">
       <p className="hint">{t.rawChannelsHelp}</p>
@@ -111,6 +131,17 @@ export function RawChannelsEditor({ value, onChange }: { value?: LookChannelsDra
         </button>
       </div>
       {value && (
+        <label className="field">
+          <span>{t.stepSync.rawMode}</span>
+          <select value={sync ? "sync" : value.syncColorSteps === false ? "independent" : "auto"} onChange={(event) => changeSync(event.currentTarget.value)}>
+            <option value="auto">{t.stepSync.auto}</option>
+            <option value="independent">{t.stepSync.independent}</option>
+            {colorSteps !== undefined && <option value="sync" disabled={tooMany}>{t.stepSync.follow}</option>}
+          </select>
+          <small className="hint">{tooMany ? t.stepSync.rawTooMany : sync ? t.stepSync.selected.replace("{n}", String((selectedStep ?? 0) + 1)) : colorSteps === undefined ? t.stepSync.rawLegacyHelp : t.stepSync.rawHelp}</small>
+        </label>
+      )}
+      {value && rows && (
         <div className="raw-steps-scroll" role="region" aria-label={t.rawSteps} tabIndex={0}>
           <table className="raw-steps">
             <thead>
@@ -128,7 +159,7 @@ export function RawChannelsEditor({ value, onChange }: { value?: LookChannelsDra
               </tr>
             </thead>
             <tbody>
-              {value.steps.map((row, s) => (
+              {Array.from(rows).filter(([index]) => !sync || index === selectedStep).map(([s, row]) => (
                 <tr key={s}>
                   <td>{s + 1}</td>
                   {row.map((v, k) => {
@@ -157,7 +188,7 @@ export function RawChannelsEditor({ value, onChange }: { value?: LookChannelsDra
                     );
                   })}
                   <td>
-                    {value.steps.length > 1 && (
+                    {!sync && value.steps.length > 1 && (
                       <button className="ghost" aria-label={`${t.delete} ${t.step} ${s + 1}`} onClick={() => removeStep(s)}>
                         ×
                       </button>
@@ -169,7 +200,7 @@ export function RawChannelsEditor({ value, onChange }: { value?: LookChannelsDra
           </table>
         </div>
       )}
-      {value && (
+      {value && !sync && (
         <button className="ghost" onClick={addStep}>
           + {t.addStep}
         </button>

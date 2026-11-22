@@ -50,6 +50,7 @@ export interface PathDraft {
   order: PathOrder;
   travel: number;
   heads: PathHeads;
+  syncColorSteps?: boolean;
 }
 /** look.preview's `path` (T28): each stop for each head (`gone`: the last name of what it names, deleted), and the warnings. */
 export interface PathReport {
@@ -70,6 +71,7 @@ const AXES_CENTER: Position = { pan: 0.5, tilt: 0.5 };
 const HEAD_MODES: PathHeads[] = ["ensemble", "decales", "chacune"];
 const drawnOrder = (order: PathOrder) => order === "random" || order === "weighted";
 /** The bounds of a stop's fields (the server's schema): what is typed beyond is brought back, never refused in English. */
+export const PATH_STOP_LIMIT = 32;
 export const HEIGHT_MAX = 30;
 export const WEIGHT_MAX = 100;
 const clampTo = (v: number, max: number): number => Math.min(max, Math.max(0, v));
@@ -87,10 +89,10 @@ export const lastName = (kind: "zone" | "position" | "target", id: string, gone?
 export const rememberZones = (zones: readonly PathZone[]): void => remember("zone", zones);
 
 /** Weighted with every weight at 0: the heads would stay on one stop, the server refuses it (look.preview, look.put). */
-export const allWeightsZero = (path: Pick<PathDraft, "order" | "stops">): boolean => path.order === "weighted" && path.stops.length > 0 && path.stops.every((s) => (s.weight ?? 1) <= 0);
+export const allWeightsZero = (path: Pick<PathDraft, "order" | "stops" | "syncColorSteps">): boolean => !path.syncColorSteps && path.order === "weighted" && path.stops.length > 0 && path.stops.every((s) => (s.weight ?? 1) <= 0);
 
 /** The zone buttons (aiming zones only, in their colour): a press picks one (mode Zone) or adds a stop (mode Parcours). */
-export function ZoneButtons({ zones, current, onPick, adding, disabled }: { zones: readonly PathZone[]; current?: string | undefined; onPick: (zone: PathZone) => void; adding: boolean; disabled?: boolean }): ReactElement {
+export function ZoneButtons({ zones, current, onPick, adding, replacing = false, disabled }: { zones: readonly PathZone[]; current?: string | undefined; onPick: (zone: PathZone) => void; adding: boolean; replacing?: boolean; disabled?: boolean }): ReactElement {
   const t = useT();
   const p = t.paths;
   const aiming = zones.filter((z) => z.aim);
@@ -98,17 +100,17 @@ export function ZoneButtons({ zones, current, onPick, adding, disabled }: { zone
   if (aiming.length > ZONE_BUTTONS)
     return (
       <SearchPicker
-        title={adding ? p.addZones : p.zonePick}
+        title={adding && !replacing ? p.addZones : p.zonePick}
         currentLabel={p.zoneCurrent}
         disabled={disabled}
-        items={aiming.map((z) => ({ key: z.id, label: z.name, ...(z.aim?.color ? { color: z.aim.color } : {}), current: !adding && current === z.id }))}
+        items={aiming.map((z) => ({ key: z.id, label: z.name, ...(z.aim?.color ? { color: z.aim.color } : {}), current: (!adding || replacing) && current === z.id }))}
         onPick={(item) => onPick(aiming.find((z) => z.id === item.key)!)}
       />
     );
   return (
     <div className="path-zone-buttons" role="group" aria-label={adding ? p.addZones : p.zones} data-testid={adding ? "path-zone-add" : "look-zone-buttons"}>
       {aiming.map((z) => {
-        const on = !adding && current === z.id;
+        const on = (!adding || replacing) && current === z.id;
         return (
           <button
             key={z.id}
@@ -116,12 +118,12 @@ export function ZoneButtons({ zones, current, onPick, adding, disabled }: { zone
             className={`path-zone${on ? " on" : ""}`}
             data-zone={z.id}
             disabled={disabled}
-            {...(adding ? { "aria-label": p.addZone.replace("{name}", () => z.name) } : { "aria-pressed": on })}
+            {...(adding ? { "aria-label": (replacing ? p.replaceZone : p.addZone).replace("{name}", () => z.name) } : { "aria-pressed": on })}
             style={{ "--zone-color": z.aim?.color ?? "var(--aim-color)" } as CSSProperties}
             onClick={() => onPick(z)}
           >
             <i className="zone-chip-mark" aria-hidden="true" />
-            {adding && <span aria-hidden="true">+ </span>}
+            {adding && !replacing && <span aria-hidden="true">+ </span>}
             {z.name}
             {on && <span aria-hidden="true"> ✓</span>}
           </button>
@@ -158,6 +160,8 @@ export function PathEditor({
   path,
   axesOnly = false,
   assignedHeads,
+  colorStep,
+  colorOrder,
   onChange,
   zones,
   positions,
@@ -171,6 +175,8 @@ export function PathEditor({
   path: PathDraft;
   axesOnly?: boolean;
   assignedHeads: readonly { id: string; name: string }[];
+  colorStep?: number;
+  colorOrder?: PathOrder;
   onChange: (path: PathDraft) => void;
   zones: readonly PathZone[];
   positions: readonly PositionRow[];
@@ -186,6 +192,11 @@ export function PathEditor({
   const t = useT();
   const p = t.paths;
   const id = useId();
+  const outcomeIndex = path.syncColorSteps ? colorStep : undefined;
+  const synchronized = outcomeIndex !== undefined;
+  const pointLabel = synchronized ? p.choosePoint : p.addPoint;
+  const positionLabel = synchronized ? p.choosePosition : p.addPosition;
+  const targetLabel = synchronized ? p.chooseTarget : p.addTarget;
   const [editingAxes, setEditingAxes] = useState<number | null>(() => {
     const first = axesOnly ? path.stops.findIndex((stop) => stop.axes) : -1;
     return first >= 0 ? first : null;
@@ -244,7 +255,11 @@ export function PathEditor({
 
   const set = (patch: Partial<PathDraft>) => onChange({ ...path, ...patch });
   const add = (stop: PathStopDraft) => {
-    if (path.stops.length >= 32) return;
+    if (outcomeIndex !== undefined) {
+      set({ stops: path.stops.map((previous, index) => index === outcomeIndex ? stop : previous) });
+      return;
+    }
+    if (path.stops.length >= PATH_STOP_LIMIT) return;
     set({ stops: [...path.stops, stop] });
     setSaid(p.added.replace("{n}", String(path.stops.length + 1)).replace("{name}", () => stopName(stop)));
   };
@@ -311,30 +326,35 @@ export function PathEditor({
     if (!failing.length) return undefined;
     return failing.length === row.heads.length ? p.nowhere : p.unreachable.replace("{names}", () => failing.map((h) => headName(h.id)).join(", "));
   };
-  const axes = editingAxes === null ? undefined : path.stops[editingAxes]?.axes;
+  const axesIndex = outcomeIndex ?? editingAxes;
+  const axes = axesIndex === null ? undefined : path.stops[axesIndex]?.axes;
   const editAxes = (next: AxesDraft): void => {
-    if (editingAxes !== null) patchStop(editingAxes, { axes: next });
+    if (axesIndex !== null) patchStop(axesIndex, { axes: next });
   };
   const addAxes = (): void => {
-    const index = path.stops.length;
+    if (outcomeIndex !== undefined && axes) return;
+    const index = outcomeIndex ?? path.stops.length;
     const common = path.stops[index - 1]?.axes?.common ?? AXES_CENTER;
     add({ axes: { common } });
-    setEditingAxes(index);
+    if (!synchronized) setEditingAxes(index);
   };
+  const showStops = !synchronized || !axesOnly || !axes;
   const headsMode = (m: PathHeads) => m === "chacune" && !drawnOrder(path.order);
 
   return (
     <div className="path-editor" data-testid="path-editor">
-      {!axesOnly && <p className="hint">{p.shapeFixed}</p>}
-      {!axesOnly && <ZoneButtons zones={zones} adding onPick={(z) => add({ zone: z.id })} />}
-      <div className="row path-add">
-        <button type="button" disabled={path.stops.length >= 32} onClick={addAxes}>{p.addAxes}</button>
+      {synchronized
+        ? <p className="hint">{t.stepSync.selected.replace("{n}", String(outcomeIndex + 1))}</p>
+        : !axesOnly && <p className="hint">{p.shapeFixed}</p>}
+      {!axesOnly && <ZoneButtons zones={zones} adding replacing={synchronized} current={outcomeIndex === undefined ? undefined : path.stops[outcomeIndex]?.zone} onPick={(z) => add({ zone: z.id })} />}
+      {showStops && <div className="row path-add">
+        <button type="button" disabled={synchronized ? Boolean(axes) : path.stops.length >= PATH_STOP_LIMIT} onClick={addAxes}>{synchronized ? p.aimAxes : p.addAxes}</button>
         {!axesOnly && (["point", "position", "target"] as const).map((k) => (
           <button key={k} type="button" aria-expanded={adding === k} aria-controls={`${id}-${k}`} data-testid={`path-add-${k}`} className={adding === k ? "on" : undefined} onClick={() => setAdding((a) => (a === k ? null : k))}>
-            {k === "point" ? p.addPoint : k === "position" ? p.addPosition : p.addTarget}
+            {k === "point" ? pointLabel : k === "position" ? positionLabel : targetLabel}
           </button>
         ))}
-      </div>
+      </div>}
       {adding === "point" && (
         <form
           id={`${id}-point`}
@@ -352,7 +372,7 @@ export function PathEditor({
             </label>
           ))}
           <button type="submit" data-testid="path-point-add">
-            {p.add}
+            {synchronized ? p.usePoint : p.add}
           </button>
           {pointError && (
             <small className="error" role="alert">
@@ -364,7 +384,7 @@ export function PathEditor({
       {adding === "position" && (
         <div id={`${id}-position`}>
           {positions.length ? (
-            <SearchPicker title={p.addPosition} focusOnOpen items={positions.map((x) => ({ key: x.id, label: x.name, ...(x.color ? { color: x.color } : {}), detail: x.kind === "point" ? t.positions.kindPoint : x.covers.length === 1 ? t.positions.headCountOne : t.positions.headCountMany.replace("{n}", () => String(x.covers.length)) }))} onPick={(item) => add({ position: item.key })} />
+            <SearchPicker title={positionLabel} focusOnOpen items={positions.map((x) => ({ key: x.id, label: x.name, ...(x.color ? { color: x.color } : {}), detail: x.kind === "point" ? t.positions.kindPoint : x.covers.length === 1 ? t.positions.headCountOne : t.positions.headCountMany.replace("{n}", () => String(x.covers.length)) }))} onPick={(item) => add({ position: item.key })} />
           ) : (
             <p className="hint">{t.positions.pickNone}</p>
           )}
@@ -372,10 +392,11 @@ export function PathEditor({
       )}
       {adding === "target" && (
         <div id={`${id}-target`}>
-          {targets.length ? <SearchPicker title={p.addTarget} focusOnOpen items={targets.map((x) => ({ key: x.id, label: x.name }))} onPick={(item) => add({ target: item.key })} /> : <p className="hint">{t.targets.pickNone}</p>}
+          {targets.length ? <SearchPicker title={targetLabel} focusOnOpen items={targets.map((x) => ({ key: x.id, label: x.name }))} onPick={(item) => add({ target: item.key })} /> : <p className="hint">{t.targets.pickNone}</p>}
         </div>
       )}
 
+      {showStops && <>
       <h4 id={`${id}-stops`} ref={heading} tabIndex={-1} data-testid="path-stops-heading">
         {p.stops}
       </h4>
@@ -388,26 +409,25 @@ export function PathEditor({
           {path.stops.map((s, i) => {
             const n = i + 1;
             const cut = reach(i);
+            if (synchronized && i !== outcomeIndex) return null;
             return (
               <li
                 key={i}
                 className={`path-stop${s.axes ? " path-stop-axes" : ""}${over === i ? " over" : ""}`}
                 data-testid="path-stop"
-                draggable
+                draggable={!synchronized}
                 onDragStart={onDragStart(i)}
                 onDragOver={(e) => (e.preventDefault(), setOver(i))}
                 onDragLeave={() => setOver((o) => (o === i ? null : o))}
                 onDragEnd={() => (setOver(null), (dragged.current = null))}
                 onDrop={onDrop(i)}
               >
-                <span className="path-stop-grip" title={p.drag} aria-hidden="true">
-                  ⠿
-                </span>
+                {!synchronized && <span className="path-stop-grip" title={p.drag} aria-hidden="true">⠿</span>}
                 <span className="path-stop-n" aria-hidden="true">
                   {n}
                 </span>
                 <span className="path-stop-name">
-                  {s.axes ? (
+                  {s.axes && !synchronized ? (
                     <button type="button" className="path-stop-edit" aria-pressed={editingAxes === i}
                       aria-label={p.editAxes.replace("{n}", String(n))} onClick={() => setEditingAxes(i)}>
                       {stopName(s, i)}
@@ -437,7 +457,7 @@ export function PathEditor({
                     />
                   </label>
                 )}
-                {path.order === "weighted" && (
+                {!synchronized && path.order === "weighted" && (
                   <label className="path-stop-field">
                     <small>{p.weight}</small>
                     <input
@@ -452,6 +472,7 @@ export function PathEditor({
                     />
                   </label>
                 )}
+                {!synchronized && <>
                 <button type="button" className="path-stop-up" aria-label={p.up.replace("{n}", String(n))} title={p.up.replace("{n}", String(n))} disabled={i === 0} onClick={() => move(i, i - 1)}>
                   ↑
                 </button>
@@ -461,15 +482,17 @@ export function PathEditor({
                 <button type="button" className="path-stop-remove danger" aria-label={p.remove.replace("{n}", String(n))} title={p.remove.replace("{n}", String(n))} onClick={() => remove(i)}>
                   ✕
                 </button>
+                </>}
               </li>
             );
           })}
         </ol>
       )}
-      {axes && editingAxes !== null && (
+      </>}
+      {axes && axesIndex !== null && (
         <AxesStopEditor
-          key={editingAxes}
-          label={p.editAxes.replace("{n}", String(editingAxes + 1))}
+          key={axesIndex}
+          label={p.editAxes.replace("{n}", String(axesIndex + 1))}
           axes={axes}
           heads={assignedHeads}
           onChange={editAxes}
@@ -485,7 +508,7 @@ export function PathEditor({
       </p>
 
       {(!axesOnly || path.stops.length > 1) && <div className="fields path-settings">
-        <label className="field">
+        {!synchronized && <label className="field">
           <span>{p.order}</span>
           <select value={path.order} data-testid="path-order" onChange={(e) => set({ order: e.target.value as PathOrder })}>
             {ORDERS.map((o) => (
@@ -494,14 +517,14 @@ export function PathEditor({
               </option>
             ))}
           </select>
-        </label>
+        </label>}
         <label className="field" title={p.travelHelp}>
           <span>
             {p.travel} · {Math.round(path.travel * 100)} %
           </span>
           <input type="range" min={0} max={1} step={0.05} value={path.travel} data-testid="path-travel" onChange={(e) => set({ travel: Number(e.target.value) })} />
         </label>
-        <fieldset className="move-aim field">
+        {!synchronized && <fieldset className="move-aim field">
           <legend id={`${id}-heads`}>{p.heads}</legend>
           <SegmentedRadio
             labelledBy={`${id}-heads`}
@@ -518,8 +541,8 @@ export function PathEditor({
             onChange={(mode) => set({ heads: mode })}
           />
           <small className="hint">{headsMode(path.heads) ? p.chacuneOnlyRandom : p.headsHelp[path.heads]}</small>
-        </fieldset>
-        {path.heads === "decales" && (
+        </fieldset>}
+        {!synchronized && path.heads === "decales" && (
           // the staggered heads take their order from the move's reverse and shuffle (engine/path.ts stopOffset)
           <div className="row path-stagger" data-testid="path-stagger">
             <label className="row">
@@ -533,7 +556,8 @@ export function PathEditor({
       </div>}
 
       {!axesOnly && <PathPlan
-        path={path}
+        replacing={synchronized}
+        path={synchronized && colorOrder ? { ...path, order: colorOrder } : path}
         zones={zones}
         fixtures={fixtures}
         spots={path.stops.map(spotOf)}
@@ -608,7 +632,7 @@ const zoneLabel = (z: PathZone): string => (z.noAim ? `⛔ ${z.name}` : z.name);
  * order only numbers them; a trip through a stop with no place on the floor is dashed). The zones' names never overlap
  * (`placeLabels`). A click in an aiming zone adds the zone, elsewhere a point.
  */
-function PathPlan({ path, zones, fixtures, spots, onAddZone, onAddPoint }: { path: PathDraft; zones: readonly PathZone[]; fixtures: readonly PlanFixture[]; spots: readonly (StageXY | undefined)[]; onAddZone: (zone: string) => void; onAddPoint: (xy: StageXY) => void }): ReactElement {
+function PathPlan({ path, zones, fixtures, spots, onAddZone, onAddPoint, replacing }: { path: PathDraft; zones: readonly PathZone[]; fixtures: readonly PlanFixture[]; spots: readonly (StageXY | undefined)[]; onAddZone: (zone: string) => void; onAddPoint: (xy: StageXY) => void; replacing: boolean }): ReactElement {
   const t = useT();
   const p = t.paths;
   const marker = useId().replace(/:/g, "");
@@ -668,7 +692,7 @@ function PathPlan({ path, zones, fixtures, spots, onAddZone, onAddPoint }: { pat
   return (
     <figure className="path-plan">
       <figcaption>
-        {p.plan} <small className="hint">{p.planHelp}</small>
+        {p.plan} <small className="hint">{replacing ? p.planReplace : p.planHelp}</small>
       </figcaption>
       <svg viewBox={`0 0 ${W} ${frame.H}`} role="img" aria-label={`${p.plan} : ${path.stops.length}`} data-testid="path-plan" onClick={click} style={{ fontSize: PLAN_FONT }}>
         <defs>

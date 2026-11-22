@@ -13,7 +13,7 @@ import { cmd } from "../api";
 import { useT } from "../i18n-context";
 import { useTopic } from "../hooks/useTopic";
 import { defaultsFor, SchemaFields, type JsonSchema } from "./SchemaFields";
-import { BlockNames, StepsEditor } from "./StepsEditor";
+import { BlockNames, StepsEditor, type StepEdit } from "./StepsEditor";
 import { canvasBlocks, fixtureColors, stageOrder, type CanvasRender } from "../canvas-blocks";
 import { LiveStage } from "./StagePlan";
 import { LookPreview, usePreviewFrame, type Preview } from "./LookPreview";
@@ -26,7 +26,7 @@ import { SearchPicker } from "./SearchPicker";
 import { targetsStore, useTargets } from "../hooks/useTargets";
 import { positionsStore, usePositions, type PositionRow } from "../hooks/usePositions";
 import type { MoveFade } from "../../../src/plugins/light/engine/move";
-import { allWeightsZero, HEIGHT_MAX, lastName, NEW_PATH, PathEditor, PathWarnings, rememberZones, ZoneButtons, type PathDraft, type PathZone } from "./PathEditor";
+import { allWeightsZero, HEIGHT_MAX, lastName, NEW_PATH, PATH_STOP_LIMIT, PathEditor, PathWarnings, rememberZones, ZoneButtons, type PathDraft, type PathOrder, type PathZone } from "./PathEditor";
 import { SegmentedRadio } from "./SegmentedRadio";
 import { SubLookEditor } from "./SubLookEditor";
 import { Modal } from "./Modal";
@@ -540,7 +540,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   const frame = usePreviewFrame(preview, look.timing, tempo?.bpm ?? 120, frozen);
   const stageColors = useMemo(() => (onStage ? fixtureColors(frame, canvas?.render ?? []) : undefined), [onStage, frame, canvas]);
   // one grid for the strip, the names and the steps: the number, a column per cell, duplicate and delete
-  const grid = { "--step-columns": `2em repeat(${cells}, minmax(0.4em, 1.6em)) 2.2em 2.2em` } as CSSProperties;
+  const grid = { "--step-columns": `var(--step-index-width, 2em) repeat(${cells}, minmax(0.4em, 1.6em)) 2.2em 2.2em` } as CSSProperties;
 
   // Server-side preview, debounced: the same generator as the show.
   useEffect(() => {
@@ -559,6 +559,49 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   const set = (patch: Partial<LookDraft>) => setLook((l) => ({ ...l, ...patch }));
   const setTiming = (patch: Partial<LookDraft["timing"]>) => setLook((l) => ({ ...l, timing: { ...l.timing, ...patch } }));
   const setMove = (patch: Partial<Move>) => setLook((l) => ({ ...l, move: { ...(l.move ?? MOVE), ...patch } }));
+  const colorSteps = look.technique.kind === "pas" ? (look.technique.steps as string[][] | undefined) ?? [[]] : undefined;
+  const path = look.move?.at?.path;
+  const syncedMove = path?.syncColorSteps === true;
+  const syncedRaw = look.channels?.syncColorSteps === true;
+  const synced = syncedMove || syncedRaw;
+  const [selectedStepIndex, setSelectedStep] = useState(0);
+  const selectedStep = Math.min(selectedStepIndex, (colorSteps?.length ?? 1) - 1);
+  const movementSection = useRef<HTMLHeadingElement>(null);
+  const channelsSection = useRef<HTMLHeadingElement>(null);
+  const [weightsRevision, setWeightsRevision] = useState(0);
+  const editColorSteps = (steps: string[][], edit?: StepEdit): void => {
+    const patch: Partial<LookDraft> = { technique: { ...look.technique, steps } };
+    if (edit) setSelectedStep(edit.selected);
+    if (edit && synced) {
+      const { sources } = edit;
+      if (syncedMove && look.move && path) {
+        const aligned = { ...path, stops: sources.map((source) => path.stops[source ?? path.stops.length - 1]!) };
+        lastPath.current = aligned;
+        patch.move = { ...look.move, at: { path: aligned } };
+      }
+      const channels = look.channels;
+      if (syncedRaw && channels) {
+        patch.channels = { ...channels, steps: sources.map((source) => channels.steps[source ?? channels.steps.length - 1]!.slice()) };
+      }
+      const weights = look.timing.weights;
+      if (weights && weights.length === colorSteps?.length) {
+        patch.timing = { ...look.timing, weights: sources.map((source) => source === null ? 1 : weights[source] ?? 1) };
+        setWeightsRevision((revision) => revision + 1);
+      }
+    }
+    set(patch);
+  };
+  const togglePathSync = (enabled: boolean): void => {
+    if (!path || !colorSteps) return;
+    if (!enabled) {
+      setPath({ ...path, syncColorSteps: undefined });
+      return;
+    }
+    if (path.stops.length > colorSteps.length || colorSteps.length > PATH_STOP_LIMIT) return;
+    const last = path.stops[path.stops.length - 1] ?? { axes: { common: look.move?.center ?? MOVE.center } };
+    const stops = Array.from({ length: colorSteps.length }, (_, index) => path.stops[index] ?? last);
+    setPath({ ...path, syncColorSteps: true, stops });
+  };
   const changeKind = (kind: string) => {
     const s = kinds.find((k) => k.kind === kind)?.schema;
     if (s) set({ technique: defaultsFor(s, look.technique, cells) as LookDraft["technique"] });
@@ -709,13 +752,14 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
         </label>
         <label className="field">
           <span>{t.technique}</span>
-          <select value={look.technique.kind} onChange={(e) => changeKind(e.target.value)}>
+          <select value={look.technique.kind} disabled={synced} aria-describedby={synced ? `${aimId}-sync-technique` : undefined} onChange={(e) => changeKind(e.target.value)}>
             {kinds.map((k) => (
               <option key={k.kind} value={k.kind}>
                 {labelOf(t.techniqueNames, k.kind)}
               </option>
             ))}
           </select>
+          {synced && <small className="hint" id={`${aimId}-sync-technique`}>{t.stepSync.technique}</small>}
         </label>
         <label className="field">
           <span>{t.palette}</span>
@@ -747,7 +791,18 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
         </div>
       )}
       {schema && <SchemaFields schema={schema} values={look.technique} onChange={(v) => set({ technique: v as LookDraft["technique"] })} skip={look.palette ? ["colors", "color", "base"] : []} />}
-      {look.technique.kind === "pas" && <StepsEditor steps={(look.technique.steps as string[][]) ?? [[]]} cells={cells} blocks={shown.blocks} order={shown.order} onChange={(steps) => set({ technique: { ...look.technique, steps } })} />}
+      {colorSteps && (
+        <StepsEditor steps={colorSteps} cells={cells} blocks={shown.blocks} order={shown.order}
+          selected={synced ? selectedStep : undefined} onSelect={synced ? setSelectedStep : undefined}
+          limit={syncedMove ? PATH_STOP_LIMIT : undefined} onChange={editColorSteps}
+        />
+      )}
+      {synced && (
+        <div className="row sync-step-navigation">
+          {syncedMove && <button type="button" onClick={() => movementSection.current?.focus()}>{t.stepSync.editMove}</button>}
+          {syncedRaw && <button type="button" onClick={() => channelsSection.current?.focus()}>{t.stepSync.editRaw}</button>}
+        </div>
+      )}
 
       <h3>{t.timing}</h3>
       <div className="fields">
@@ -775,6 +830,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
           <label className="field">
             <span>{t.weights}</span>
             <input
+              key={weightsRevision}
               placeholder="1, 1, 4…"
               defaultValue={(look.timing.weights ?? []).join(", ")}
               onBlur={(e) => {
@@ -796,9 +852,15 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
 
       {(hasHeads || look.move) && (
         <>
-          <h3>
+          <h3 ref={movementSection} tabIndex={-1}>
             <label className="row">
-              <input type="checkbox" checked={Boolean(look.move)} onChange={(e) => (set({ move: e.target.checked ? MOVE : undefined }), e.target.checked || setAim("center"))} /> {t.moveFx}
+              <input type="checkbox" checked={Boolean(look.move)} onChange={(e) => {
+                set({ move: e.target.checked ? MOVE : undefined });
+                if (!e.target.checked) {
+                  if (lastPath.current?.syncColorSteps) lastPath.current = { ...lastPath.current, syncColorSteps: undefined };
+                  setAim("center");
+                }
+              }} /> {t.moveFx}
             </label>
           </h3>
           {!look.move && <p className="hint">{t.moveNoneHelp}</p>}
@@ -832,7 +894,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
                   labelledBy={`${aimId}-legend`}
                   className="move-aim-choices"
                   buttonClassName=""
-                  options={AIM_CHOICES.map((c) => ({ value: c.mode, label: c.label, ...(c.icon ? { icon: c.icon } : {}), testId: `move-aim-${c.mode}` }))}
+                  options={AIM_CHOICES.map((c) => ({ value: c.mode, label: c.label, ...(c.icon ? { icon: c.icon } : {}), testId: `move-aim-${c.mode}`, disabled: syncedMove && c.mode !== "path" && c.mode !== "axes" }))}
                   value={aim}
                   onChange={(mode) => AIM_CHOICES.find((c) => c.mode === mode)!.choose()}
                 />
@@ -933,15 +995,29 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
                   ))}
                 </select>
               </label>
-              {usingPath && look.move.at?.path && (
+              {usingPath && path && (
                 <div className="field move-aim-target move-path" ref={pathPicker}>
-                  {(aim !== "axes" || look.move.at.path.stops.length > 1) && (
+                  {colorSteps && (
+                    <label className="field">
+                      <span className="row path-step-sync"><input type="checkbox" checked={syncedMove}
+                        disabled={colorSteps.length > PATH_STOP_LIMIT || path.stops.length > colorSteps.length}
+                        onChange={(event) => togglePathSync(event.currentTarget.checked)} />{t.stepSync.follow}</span>
+                      <small className="hint">{colorSteps.length > PATH_STOP_LIMIT
+                        ? t.stepSync.limit.replace("{n}", String(PATH_STOP_LIMIT))
+                        : path.stops.length > colorSteps.length ? t.stepSync.pathTooMany : t.stepSync.pathHelp}</small>
+                    </label>
+                  )}
+                  {!syncedMove && (aim !== "axes" || path.stops.length > 1) && (
                     <label className="field" title={t.paths.stepHelp}>
                       <span>{t.paths.step}</span>
                       <EveryInput value={look.move.every} onChange={(every) => setMove({ every })} />
                     </label>
                   )}
-                  <PathEditor key={aim} axesOnly={aim === "axes"} assignedHeads={assignedHeads} path={look.move.at.path} onChange={setPath} zones={zones} positions={positions} targets={targets} fixtures={fixtures} report={preview?.path} heads={heads} move={look.move} onMove={(patch) => setMove(patch)} />
+                  <PathEditor key={aim} axesOnly={aim === "axes"} assignedHeads={assignedHeads} colorStep={selectedStep}
+                    colorOrder={look.timing.order as PathOrder} path={path} onChange={setPath} zones={zones}
+                    positions={positions} targets={targets} fixtures={fixtures} report={preview?.path}
+                    heads={heads} move={look.move} onMove={(patch) => setMove(patch)}
+                  />
                 </div>
               )}
               {aim === "center" &&
@@ -998,13 +1074,13 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
         </>
       )}
 
-      <h3>
+      <h3 ref={channelsSection} tabIndex={-1}>
         <label className="row raw-channels-toggle">
           <input type="checkbox" checked={Boolean(look.channels) || rawOpen} onChange={(e) => (setRawOpen(e.target.checked), e.target.checked || set({ channels: undefined }))} />
           <span>{t.rawChannels}</span>
         </label>
       </h3>
-      {(look.channels || rawOpen) && <RawChannelsEditor value={look.channels} onChange={(channels) => set({ channels })} />}
+      {(look.channels || rawOpen) && <RawChannelsEditor value={look.channels} selectedStep={selectedStep} colorSteps={colorSteps?.length} onChange={(channels) => set({ channels })} />}
 
       <h3>{t.flags}</h3>
       <div className="fields">

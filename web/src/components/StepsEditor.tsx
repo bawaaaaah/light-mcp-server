@@ -5,6 +5,7 @@
  * a new fixture begins; painting one paints its own cell of the canvas.
  */
 import { useState, type ReactElement } from "react";
+import { moveStop } from "../path-edit";
 import { useT } from "../i18n-context";
 import { PresetColorInput } from "./SchemaFields";
 import type { Block } from "../canvas-blocks";
@@ -26,13 +27,48 @@ export function BlockNames({ blocks }: { blocks: Block[] }): ReactElement | null
   );
 }
 
-export function StepsEditor({ steps, cells, blocks = [], order, onChange }: { steps: string[][]; cells: number; blocks?: Block[]; order?: number[]; onChange: (s: string[][]) => void }): ReactElement {
+/** For structural changes, use the old index of each new row (null starts a new row). */
+export interface StepEdit {
+  sources: (number | null)[];
+  selected: number;
+}
+
+export function StepsEditor({ steps, cells, blocks = [], order, selected, onSelect, limit, onChange }: {
+  steps: string[][];
+  cells: number;
+  blocks?: Block[];
+  order?: number[];
+  selected?: number;
+  onSelect?: (index: number) => void;
+  limit?: number;
+  onChange: (steps: string[][], edit?: StepEdit) => void;
+}): ReactElement {
   const t = useT();
   const [brush, setBrush] = useState("#ff0000");
   const [mode, setMode] = useState<"color" | "off" | "free">("color");
   const value = mode === "color" ? brush : mode === "off" ? "-" : "";
   const rows = steps.map((r) => Array.from({ length: cells }, (_, k) => r[k] ?? ""));
   const shown = order ?? Array.from({ length: cells }, (_, k) => k);
+  const indexes = rows.map((_, index) => index);
+  const canAdd = limit === undefined || rows.length < limit;
+  const move = (from: number, to: number): void => {
+    onChange(moveStop(rows, from, to), { sources: moveStop(indexes, from, to), selected: to });
+  };
+  const duplicate = (index: number): void => {
+    const sources = indexes.slice();
+    sources.splice(index + 1, 0, index);
+    onChange(sources.map((source) => rows[source]!.slice()), { sources, selected: index + 1 });
+  };
+  const remove = (index: number): void => {
+    const sources = indexes.filter((source) => source !== index);
+    const current = selected ?? index;
+    const next = current > index ? current - 1 : Math.min(current, sources.length - 1);
+    onChange(sources.map((source) => rows[source]!), { sources, selected: next });
+  };
+  const append = (): void => {
+    const step = Array.from({ length: cells }, () => "-");
+    onChange(rows.concat([step]), { sources: [...indexes, null], selected: rows.length });
+  };
   const starts = new Set(blocks.filter((b) => b.from > 0).map((b) => b.from));
   const paint = (s: number, k: number) => {
     if (rows[s]![k] === value) return;
@@ -53,10 +89,18 @@ export function StepsEditor({ steps, cells, blocks = [], order, onChange }: { st
           <input type="radio" checked={mode === "free"} onChange={() => setMode("free")} /> {t.untouched}
         </label>
       </div>
+      {selected !== undefined && (
+        <div className="row sync-step-navigation">
+          <strong>{t.stepSync.selected.replace("{n}", String(selected + 1))}</strong>
+          <button type="button" disabled={selected === 0} onClick={() => move(selected, selected - 1)}>{t.stepSync.up}</button>
+          <button type="button" disabled={selected >= rows.length - 1} onClick={() => move(selected, selected + 1)}>{t.stepSync.down}</button>
+        </div>
+      )}
       <BlockNames blocks={blocks} />
       {rows.map((r, s) => (
-        <div key={s} className="step-row">
-          <small>{s + 1}</small>
+        <div key={s} className={selected === s ? "step-row active-color-step" : "step-row"}>
+          {onSelect ? <button type="button" className="step-number" aria-pressed={selected === s}
+            aria-label={t.stepSync.select.replace("{n}", String(s + 1))} onClick={() => onSelect(s)}>{s + 1}</button> : <small>{s + 1}</small>}
           {shown.map((k, i) => {
             const c = r[k]!;
             return (
@@ -69,17 +113,18 @@ export function StepsEditor({ steps, cells, blocks = [], order, onChange }: { st
               />
             );
           })}
-          <button className="ghost" title={t.duplicate} onClick={() => onChange([...rows.slice(0, s + 1), [...r], ...rows.slice(s + 1)])}>
+          <button className="ghost" title={t.duplicate} aria-label={t.duplicate} disabled={!canAdd} onClick={() => duplicate(s)}>
             ⧉
           </button>
           {rows.length > 1 && (
-            <button className="ghost" title={t.delete} onClick={() => onChange(rows.filter((_, i) => i !== s))}>
+            <button className="ghost" title={t.delete} aria-label={t.delete} onClick={() => remove(s)}>
               ✕
             </button>
           )}
         </div>
       ))}
-      <button onClick={() => onChange([...rows, Array.from({ length: cells }, () => "-")])}>+ {t.step}</button>
+      <button disabled={!canAdd} onClick={append}>+ {t.step}</button>
+      {!canAdd && <p className="hint">{t.stepSync.limit.replace("{n}", String(limit))}</p>}
     </div>
   );
 }

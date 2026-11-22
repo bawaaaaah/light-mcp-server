@@ -1423,6 +1423,18 @@ input.swatch {
   column-gap: 3px;
   margin: 2px 0;
 }
+.sync-step-navigation { margin-block: 0.45rem; }
+.path-step-sync > input[type="checkbox"] { flex: none; min-width: 0; }
+.look-editor .step-row.active-color-step {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+.look-editor .step-row .step-number { width: 100%; min-width: 0; padding-inline: 0.2em; }
+@media (pointer: coarse) {
+  .steps-editor:has(.step-number) { --step-index-width: 44px; }
+  .steps-editor .step-number, .sync-step-navigation button { min-height: 44px; }
+}
+.look-editor .step-row .step-number[aria-pressed="true"] { color: var(--accent); }
 .look-editor .step-row .cell {
   width: 100%;
   cursor: pointer;
