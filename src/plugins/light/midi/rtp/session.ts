@@ -12,7 +12,7 @@
 import { createSocket, type Socket } from "node:dgram";
 import { EventEmitter } from "node:events";
 import { randomInt } from "node:crypto";
-import { PROTOCOL_VERSION, decodeControl, decodeRtpMidi, encodeControl, encodeRtpMidi, isControlPacket } from "./applemidi.js";
+import { PROTOCOL_VERSION, decodeControl, decodeRtpMidi, encodeControl, encodeRtpMidi, isControlPacket, rtpMidiBatches } from "./applemidi.js";
 
 export interface Peer {
   name: string;
@@ -119,9 +119,12 @@ export class RtpMidiSession extends EventEmitter {
 
   send(messages: number[][]): void {
     if (this.peers.size === 0 || messages.length === 0) return;
-    this.sequence = (this.sequence + 1) & 0xffff;
-    const packet = encodeRtpMidi({ sequence: this.sequence, timestamp: Number(now100us() & 0xffffffffn), ssrc: this.ssrc, messages });
-    for (const peer of this.peers.values()) this.data.send(packet, peer.dataPort, peer.address);
+    const timestamp = Number(now100us() & 0xffffffffn);
+    for (const batch of rtpMidiBatches(messages)) {
+      this.sequence = (this.sequence + 1) & 0xffff;
+      const packet = encodeRtpMidi({ sequence: this.sequence, timestamp, ssrc: this.ssrc, messages: batch });
+      for (const peer of this.peers.values()) this.data.send(packet, peer.dataPort, peer.address);
+    }
   }
 
   private onControl(msg: Buffer, address: string, port: number, via: "control" | "data"): void {

@@ -6,7 +6,8 @@ import { MidiProfileSchema, registerMidiCommands, type MidiProfile, type PortLos
 import type { CommandRegistry } from "../commands/registry.js";
 import type { DmxEngine } from "../engine/dmx-engine.js";
 import { MidiHub, type HubMessage, type MidiSource } from "../midi/hub.js";
-import { argText, MappingSchema, type Mapping, type MappingOutput, type MidiMapper, type ReleaseCause } from "../midi/mapping.js";
+import { argText, ccFeedbackKey, MappingSchema, type Mapping, type MappingOutput, type MidiMapper, type ReleaseCause } from "../midi/mapping.js";
+import { positionAxisOf } from "../midi/position-axis.js";
 import type { MidiMessage } from "../midi/parse.js";
 import type { OutputRouter } from "../output/output-router.js";
 import type { ShowRuntime } from "../show/runtime.js";
@@ -19,6 +20,7 @@ import type { ConfigCell, ConfigSection, LightConfig } from "../light-config.js"
 import { frozenFor } from "../show/motion-summary.js";
 
 const MIDI_JOURNAL_SIZE = 300;
+const POSITION_FEEDBACK_INTERVAL_MS = 40;
 
 /** How many closed browser connections are remembered, to refuse their late requests. */
 const CLOSED_CLIENTS_KEPT = 256;
@@ -85,6 +87,12 @@ export class MidiWiring {
   /** True while a profile change closes inputs: their releases are journalled as the profile's. */
   private closingForProfile = false;
 
+  private positionFeedbackMappings: readonly Mapping[] | undefined;
+  private positionFeedbackTargets: Mapping[] = [];
+  private positionFeedbackGeneration: number | undefined;
+  private readonly sentPositions = new Map<string, number>();
+  private nextPositionFeedback = -Infinity;
+
   constructor(private readonly deps: MidiWiringDeps) {
     const { commands, show, mapper, config, publish } = deps;
     const mappings = show.collection("mappings", MappingSchema);
@@ -92,6 +100,7 @@ export class MidiWiring {
     mapper.setMappings(mappings.list());
     const hub = new MidiHub(activeMidiProfile(config.get()), deps.midiNative === null ? { native: null } : {});
     this.hub = hub;
+    deps.engine.onFrame((now) => this.syncPositionFeedback(now));
     hub.on("message", (m: HubMessage) => this.onMessage(m));
     hub.on("ports", () => publish("midi", { status: hub.status() }));
     hub.on("warning", (w: string) => publish("midi", { warning: w }));
@@ -205,9 +214,67 @@ export class MidiWiring {
     if (this.clockTimer) clearInterval(this.clockTimer);
   }
 
+  /** Coalesces position changes from published DMX frames, never from incoming MIDI. */
+  private syncPositionFeedback(now: number): void {
+    const { engine, router, runtime, mapper, show } = this.deps;
+    const generation = !router.isStandby() && !show.quarantined ? this.hub.feedbackGeneration : undefined;
+    const mappings = mapper.list();
+    const mappingsChanged = mappings !== this.positionFeedbackMappings;
+    if (mappingsChanged) {
+      this.positionFeedbackMappings = mappings;
+      const used = new Map<number, number>();
+      for (const mapping of mappings) {
+        const key = ccFeedbackKey(mapping);
+        if (key !== undefined) used.set(key, (used.get(key) ?? 0) + 1);
+      }
+      // A show loaded from disk or restored can contain colliding destinations despite the editor's validation.
+      this.positionFeedbackTargets = mappings.filter((mapping) => {
+        const key = ccFeedbackKey(mapping);
+        return mapping.feedback === "position-cc" && key !== undefined && used.get(key) === 1;
+      });
+    }
+    if (generation !== this.positionFeedbackGeneration || mappingsChanged) {
+      this.positionFeedbackGeneration = generation;
+      this.sentPositions.clear();
+      this.nextPositionFeedback = -Infinity;
+    }
+    if (generation === undefined || now < this.nextPositionFeedback) return;
+    this.nextPositionFeedback = now + POSITION_FEEDBACK_INTERVAL_MS;
+    const messages: number[][] = [];
+    for (const mapping of this.positionFeedbackTargets) {
+      const axis = positionAxisOf(mapping);
+      if (!axis || runtime.venue.absent.has(axis.target)) {
+        this.sentPositions.delete(mapping.id);
+        continue;
+      }
+      const fixture = runtime.venue.resolve(axis.target);
+      if ("error" in fixture) {
+        this.sentPositions.delete(mapping.id);
+        continue;
+      }
+      const { universe, address } = fixture.patch;
+      const buffer = engine.output.buffers[universe - 1];
+      if (!buffer || !engine.hasRendered(universe)) {
+        this.sentPositions.delete(mapping.id);
+        continue;
+      }
+      const position = runtime.venue.readPosition(fixture, (offset) => buffer[address - 1 + offset])[axis.action];
+      if (position === undefined) {
+        this.sentPositions.delete(mapping.id);
+        continue;
+      }
+      const value = Math.round(position * 127);
+      if (this.sentPositions.get(mapping.id) === value) continue;
+      this.sentPositions.set(mapping.id, value);
+      messages.push([0xb0 | (mapping.input.channel - 1), mapping.input.number, value]);
+    }
+    this.hub.sendFeedback(messages);
+  }
+
   /** Sends MIDI feedback for state changes (all of it with `full`); silent on standby, where QLC+ holds the controllers. */
   syncFeedback(full = false): void {
     const { router, mapper, runtime } = this.deps;
+    if (full) this.positionFeedbackMappings = undefined;
     if (router.isStandby()) return;
     const out: number[][] = [];
     for (const m of mapper.list()) {

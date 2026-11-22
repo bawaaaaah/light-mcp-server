@@ -4,7 +4,7 @@
 import { z } from "zod";
 import { ANSWERING_ORIGINS, CommandError, type CommandRegistry } from "./registry.js";
 import type { MidiHub, HubMessage } from "../midi/hub.js";
-import { MappingSchema, OS2L_PORT, type Mapping, type MidiMapper } from "../midi/mapping.js";
+import { ccFeedbackKey, MappingSchema, OS2L_PORT, type Mapping, type MidiMapper } from "../midi/mapping.js";
 import type { Collection } from "../data/store.js";
 import type { TempoClock } from "../timing/tempo.js";
 import { oscRoutes } from "../osc/server.js";
@@ -313,6 +313,18 @@ export function registerMidiCommands(reg: CommandRegistry, s: MidiServices): voi
     run: ({ mapping }, ctx) => {
       if ([mapping.on, mapping.off].some((call) => call?.command === "position.set") && !ctx.can("commands:position")) {
         throw new CommandError("forbidden", say("droit requis : commands:position", "right required: commands:position"));
+      }
+      const feedback = ccFeedbackKey(mapping);
+      if (feedback !== undefined) {
+        const conflict = s.mappings.list().find((other) => other.id !== mapping.id &&
+          (mapping.feedback === "position-cc" || other.feedback === "position-cc") && ccFeedbackKey(other) === feedback);
+        if (conflict) {
+          const name = conflict.label || conflict.id;
+          throw new CommandError("invalid", say(
+            `Le retour CC ${mapping.input.number} sur le canal ${mapping.input.channel} est déjà utilisé par « ${name} ».`,
+            `CC ${mapping.input.number} feedback on channel ${mapping.input.channel} is already used by “${name}”.`,
+          ));
+        }
       }
       const saved = s.mappings.put(mapping);
       reloadMappings();

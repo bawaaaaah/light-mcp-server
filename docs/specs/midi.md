@@ -42,7 +42,7 @@ Un mapping associe une **entrée** (type note/CC/PC/pitch bend/aftertouch/NRPN, 
 ### Pad XY d’une lyre (T9)
 Dans **Lieu**, sélectionner une lyre puis ouvrir **Pan MIDI** ou **Tilt MIDI** sous son pad. **Apprendre** attend un CC sur une entrée surveillée et ignore les notes, Program Change, pitch bend et commandes OS2L. Le mapping appris garde le nom exact du port, le canal et le numéro reçus. Le filtre par sous-chaîne reste disponible dans les mappings existants. Il est stocké dans le show et se retrouve dans **MIDI**, où il se modifie comme les autres mappings. Enregistrement réservé aux rôles qui ont `midi:configure` et `commands:position`. Un changement de show invalide l’éditeur et bloque un enregistrement encore en transit. Les mappings de position avec réglages personnalisés se modifient via `midi.mapping.put`.
 
-Chaque CC fixe la position logique d'un seul axe (`position.set`, `fixtures: [id]`, `levelArg: pan` ou `tilt`). La course absolue englobe 0 dès le premier message. L’autre axe continue à suivre sa propre couche. Le verrou dur refuse le geste et les règles s’appliquent à la sortie. Les encodeurs relatifs et le retour MIDI de la position après la garde restent à faire.
+Chaque CC fixe la position logique d'un seul axe (`position.set`, `fixtures: [id]`, `levelArg: pan` ou `tilt`). La course absolue englobe 0 dès le premier message. L’autre axe continue à suivre sa propre couche. Le verrou dur refuse le geste et les règles s’appliquent à la sortie. Les encodeurs relatifs restent à faire. Le retour **Position envoyée (CC)** est optionnel, voir « Retour MIDI ».
 
 ### Modes de déclenchement
 > Règle commune : **une note on à vélocité 0 vaut une note off.**
@@ -90,6 +90,7 @@ Une note qui « ne marche pas » se lit, au lieu de se deviner (l'utilisateur so
 - Chaque mapping peut renvoyer son état : une note on dont la vélocité égale le niveau (ou vaut 127/0), une note off, ou un CC miroir. Le profil traduit l'état en couleur ou clignotement de LED.
 - Le retour est émis à **chaque changement d'état, quelle que soit l'origine** : UI, MIDI, OSC, MCP, timeline.
 - **Port de sortie distinct obligatoire.** Le serveur **refuse** un port de sortie identique à une entrée surveillée et **détecte les boucles**. QLC+ renvoyait l'état sur le bus d'entrée, et ses Toggle basculaient tout seuls.
+- **Position envoyée (CC), T9**. Sur un mapping absolu Pan ou Tilt d’une seule lyre, choisir ce retour dans l’éditeur (`feedback: "position-cc"`). La position logique est décodée depuis la dernière trame DMX rendue, après la garde et les règles, en tenant compte des canaux fins, des inversions et de l’échange des axes. Elle part sur le même canal et numéro de CC via la sortie de retour du profil actif. Le retour envoie les changements arrondis de 0 à 127, au plus 25 fois par seconde, et resynchronise la valeur après une modification des mappings, une reconnexion de la sortie ou une reprise hors veille. Une lyre absente ou un axe dont la trame est indisponible n’émet aucun retour. Ce couple canal et numéro est réservé à un seul retour CC dans le show, même si ses entrées MIDI sont distinctes. Les retours RTP-MIDI sont répartis en plusieurs paquets quand nécessaire.
 - La page MIDI contient un **testeur de feedback** : allumer chaque LED et tester les couleurs.
 
 ## Horloge et position

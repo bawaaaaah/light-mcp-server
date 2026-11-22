@@ -21,7 +21,7 @@ interface PositionAxisMapping {
 export function positionAxisOf(m: PositionAxisMapping): { action: PositionAxis; target: string } | undefined {
   if (m.on.command !== "position.set" || !isPositionAxis(m.levelArg) || m.input.type !== "cc" ||
     m.input.port?.toLowerCase() === OS2L_PORT.toLowerCase() || m.mode !== "trigger" || (m.threshold ?? 0) !== 0 || m.off ||
-    m.feedback !== "none" || m.pickup || m.ignoreRepeats !== undefined) return;
+    (m.feedback !== "none" && m.feedback !== "position-cc") || m.pickup || m.ignoreRepeats !== undefined) return;
   const { inMin = 0, inMax = 127, outMin = 0, outMax = 1, curve = "linear" } = m.scale ?? {};
   if (inMin !== 0 || inMax !== 127 || outMin !== 0 || outMax !== 1 || curve !== "linear") return;
   const { fixtures } = m.on.args;

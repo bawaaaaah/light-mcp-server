@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import { createSocket } from "node:dgram";
-import { decodeControl, decodeRtpMidi, encodeControl, encodeRtpMidi } from "../../../src/plugins/light/midi/rtp/applemidi.js";
+import { decodeControl, decodeRtpMidi, encodeControl, encodeRtpMidi, rtpMidiBatches } from "../../../src/plugins/light/midi/rtp/applemidi.js";
 import { RtpMidiSession } from "../../../src/plugins/light/midi/rtp/session.js";
 
 describe("AppleMIDI codec", () => {
@@ -21,6 +21,24 @@ describe("AppleMIDI codec", () => {
     const many = Array.from({ length: 10 }, (_, i) => [0xb0, i, i * 10]);
     const long = { sequence: 2, timestamp: 200, ssrc: 9, messages: many };
     expect(decodeRtpMidi(encodeRtpMidi(long))).to.deep.equal(long);
+  });
+
+  it("packetizes 1025 feedback CCs below the UDP budget and decodes every command in order", () => {
+    const messages = Array.from({ length: 1025 }, (_, index) => [0xb0 | (index >> 7), index % 128, (index * 5) % 128]);
+    const header = { sequence: 1, timestamp: 10, ssrc: 9 };
+    expect(() => encodeRtpMidi({ ...header, messages })).to.throw(RangeError);
+    const packets = Array.from(rtpMidiBatches(messages), (batch, index) => encodeRtpMidi({
+      ...header, sequence: (0xfffe + index) & 0xffff, messages: batch,
+    }));
+    expect(packets).to.have.length(4);
+    const decoded = packets.map((packet) => {
+      expect(packet.length).to.be.at.most(1200);
+      const decodedPacket = decodeRtpMidi(packet);
+      expect(decodedPacket).not.to.be.null;
+      return decodedPacket!;
+    });
+    expect(decoded.map((packet) => packet.sequence)).to.deep.equal([0xfffe, 0xffff, 0, 1]);
+    expect(decoded.flatMap((packet) => packet.messages)).to.deep.equal(messages);
   });
 
   it("decodes running status and a program change", () => {

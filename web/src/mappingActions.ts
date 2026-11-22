@@ -35,7 +35,7 @@ export interface MappingDraft {
   pickup?: boolean;
   /** The raw range mapped to a level (midi/mapping.ts `scale`): a wheel's range reads `inMin` (`wheelRangeOf`). */
   scale?: { inMin?: number; inMax?: number; outMin?: number; outMax?: number; curve?: "linear" | "log" | "exp" };
-  feedback: "none" | "note" | "cc";
+  feedback: "none" | "note" | "cc" | "position-cc";
 }
 /** A CC or a pitch bend answers every value above its threshold, like a fader (midi/mapping.ts); a note or a program change is a press. */
 export const answersEveryValue = (type: MidiType): boolean => type === "cc" || type === "pitchbend";
@@ -129,7 +129,7 @@ export function build(m: MappingDraft, action: Action, target: string, colourGro
 }
 
 function buildAction(m: MappingDraft, action: Action, target: string, colourGroup?: string): MappingDraft {
-  const base = { ...m, off: undefined, levelArg: undefined, threshold: m.threshold ?? 0 };
+  const base = { ...m, feedback: m.feedback === "position-cc" ? "none" as const : m.feedback, off: undefined, levelArg: undefined, threshold: m.threshold ?? 0 };
   switch (action) {
     case "look":
       return { ...base, on: { command: "look.go", args: { id: target } }, off: m.mode === "trigger" ? undefined : { command: "look.stop", args: { id: target } } };
@@ -155,7 +155,7 @@ function buildAction(m: MappingDraft, action: Action, target: string, colourGrou
       return {
         ...base, input: { ...m.input, type: "cc", ...(m.input.port?.toLowerCase() === OS2L_PORT.toLowerCase() ? { port: undefined, exactPort: undefined } : {}) },
         mode: "trigger", threshold: 0, on: { command: "position.set", args: { fixtures: [target] } },
-        levelArg: action, feedback: "none", scale: undefined, pickup: false,
+        levelArg: action, feedback: m.feedback === "position-cc" ? m.feedback : "none", scale: undefined, pickup: false,
       };
     case "position":
       return { ...base, mode: "trigger", on: { command: "position.preset.go", args: { id: target } } };

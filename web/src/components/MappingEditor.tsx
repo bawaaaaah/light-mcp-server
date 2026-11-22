@@ -57,6 +57,7 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
     setKept({ ...kept, number });
   };
   const bendHintId = useId();
+  const positionFeedbackHintId = useId();
   const rangeHintId = useId();
   const bendLevelId = useId();
   const repeatsHintId = useId();
@@ -93,7 +94,7 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
       // for a pitch bend's wheel)
       .then((r) => {
         if (positionAxis) {
-          setM({ ...m, input: { ...r.input, exactPort: true }, feedback: "none" });
+          setM({ ...m, input: { ...r.input, exactPort: true } });
           return;
         }
         // the type first (a pad after a wheel gets its threshold and feedback back), then what was heard
@@ -334,16 +335,21 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
             <span>{t.labelText}</span>
             <input placeholder={t.optional} value={m.label} onChange={(e) => setM({ ...m, label: e.target.value })} />
           </label>
-          {!positionAxis && (
-            <label className="field">
-              <span>{t.feedbackLabel}</span>
-              <select value={m.feedback} onChange={(e) => setM({ ...m, feedback: e.target.value as MappingDraft["feedback"] })}>
+          <label className={positionAxis ? "field wide" : "field"}>
+            <span>{t.feedbackLabel}</span>
+            {positionAxis ? (
+              <select aria-describedby={positionFeedbackHintId} value={m.feedback === "position-cc" ? m.feedback : "none"} onChange={(e) => setM({ ...m, feedback: e.target.value === "position-cc" ? "position-cc" : "none" })}>
+                <option value="none">—</option>
+                <option value="position-cc">{t.positionMidi.feedback}</option>
+              </select>
+            ) : (
+              <select value={m.feedback === "position-cc" ? "none" : m.feedback} onChange={(e) => setM({ ...m, feedback: e.target.value as MappingDraft["feedback"] })}>
                 <option value="note">note</option>
                 <option value="cc">CC</option>
                 <option value="none">—</option>
               </select>
-            </label>
-          )}
+            )}
+          </label>
           {/* a pitch bend's hidden number is where its feedback goes: shown once a feedback is chosen */}
           {bend && m.feedback !== "none" && (
             <label className="field">
@@ -352,6 +358,7 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
             </label>
           )}
         </div>
+        {positionAxis && <p className="hint" id={positionFeedbackHintId}>{t.positionMidi.feedbackHint}</p>}
       </fieldset>
       <EditorActions onSave={save} saveDisabled={learning} alert={positionAxis} onClose={onClose} onDelete={initial.id ? () => void cmd("midi.mapping.delete", { id: initial.id }, axisScoped ? scope : undefined).then(onClose, (e: Error) => setError(e.message)) : undefined} error={error} onDismissError={() => setError("")} />
     </section>

@@ -138,6 +138,26 @@ describe("MIDI hub", () => {
     expect(f.state.sent).to.deep.equal([{ port: "LED Out", bytes: [0x90, 36, 127] }]);
   });
 
+  it("changes the feedback generation when a destination is disconnected, reopened or reconfigured", async () => {
+    const f = fakeNative();
+    const config = { inputs: ["usb"], feedbackOutput: "led", rtp: { enabled: false, port: 0, name: "t" } };
+    const hub = new MidiHub(config, { native: f.native });
+    hub.scan();
+    const first = hub.feedbackGeneration;
+    expect(first).to.be.a("number");
+    hub.scan();
+    expect(hub.feedbackGeneration).to.equal(first);
+    f.state.outputs.pop();
+    hub.scan();
+    expect(hub.feedbackGeneration).to.equal(undefined);
+    f.state.outputs.push("LED Out");
+    hub.scan();
+    const reopened = hub.feedbackGeneration;
+    expect(reopened).to.be.a("number").and.not.equal(first);
+    await hub.setConfig(config);
+    expect(hub.feedbackGeneration).to.be.a("number").and.not.equal(reopened);
+  });
+
   it("sends the MIDI clock to its own output, never to a watched input", () => {
     const f = fakeNative();
     const hub = new MidiHub({ inputs: ["iac"], feedbackOutput: "LED", clockOutput: "USB Pad", rtp: { enabled: false, port: 0, name: "t" } }, { native: f.native });

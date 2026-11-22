@@ -116,6 +116,30 @@ export interface RtpMidiPacket {
   messages: number[][];
 }
 
+/** UDP payload budget. Leaves room below the IPv6 minimum MTU (1280 bytes). */
+const RTP_PAYLOAD_BUDGET = 1200;
+const RTP_HEADER_BYTES = 12;
+const MAX_COMMAND_HEADER_BYTES = 2;
+const MAX_COMMAND_BYTES = 0xfff;
+
+/** Batches on message boundaries, including the zero delta byte between each pair. */
+export function* rtpMidiBatches(messages: readonly number[][]): Generator<number[][]> {
+  const budget = RTP_PAYLOAD_BUDGET - RTP_HEADER_BYTES - MAX_COMMAND_HEADER_BYTES;
+  let batch: number[][] = [];
+  let bytes = 0;
+  for (const message of messages) {
+    if (message.length > MAX_COMMAND_BYTES) throw new RangeError("RTP-MIDI command exceeds the 12-bit length");
+    if (batch.length > 0 && bytes + 1 + message.length > budget) {
+      yield batch;
+      batch = [];
+      bytes = 0;
+    }
+    bytes += message.length + (batch.length > 0 ? 1 : 0);
+    batch.push(message);
+  }
+  if (batch.length > 0) yield batch;
+}
+
 /** Encodes an RTP packet with a command list (no journal, delta time 0 between messages). */
 export function encodeRtpMidi(p: RtpMidiPacket): Buffer {
   const list: number[] = [];
@@ -123,6 +147,7 @@ export function encodeRtpMidi(p: RtpMidiPacket): Buffer {
     if (i > 0) writeDelta(list, 0);
     list.push(...msg);
   });
+  if (list.length > MAX_COMMAND_BYTES) throw new RangeError("RTP-MIDI commands exceed the 12-bit length");
   const longHeader = list.length > 15;
   const header = longHeader ? [0x80 | ((list.length >> 8) & 0x0f), list.length & 0xff] : [list.length & 0x0f];
   const buf = Buffer.alloc(12 + header.length + list.length);

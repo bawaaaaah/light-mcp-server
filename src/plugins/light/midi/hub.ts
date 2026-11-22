@@ -99,6 +99,7 @@ export class MidiHub extends EventEmitter {
   readonly localError: string | undefined;
   private readonly openInputs = new Map<string, NativeInput>();
   private feedbackPort: { name: string; out: NativeOutput } | undefined;
+  private feedbackRevision = 0;
   private clockPort: { name: string; out: NativeOutput } | undefined;
   private knownInputs: string[] = [];
   private knownOutputs: string[] = [];
@@ -171,6 +172,7 @@ export class MidiHub extends EventEmitter {
     const session = (r: HubConfig["rtp"]) => JSON.stringify({ ...r, connect: undefined });
     const rtpChanged = session(config.rtp) !== session(this.config.rtp);
     this.config = config;
+    this.feedbackRevision++;
     for (const [name, input] of this.openInputs) {
       if (!this.isWatched(name)) {
         release(input);
@@ -202,8 +204,12 @@ export class MidiHub extends EventEmitter {
         const peer = session.listPeers().find((p) => p.ssrc === ssrc);
         this.dispatch("rtp", `RTP · ${peer?.name ?? "session"}`, bytes);
       });
-      session.on("peer", () => this.emit("ports"));
+      session.on("peer", () => {
+        this.feedbackRevision++;
+        this.emit("ports");
+      });
       session.on("peerLeft", (peer?: { name?: string }) => {
+        this.feedbackRevision++;
         this.emit("inputClosed", `RTP · ${peer?.name ?? "session"}`, "rtp");
         this.emit("ports");
       });
@@ -320,7 +326,14 @@ export class MidiHub extends EventEmitter {
       input.openPort(index);
       this.openInputs.set(name, input);
     });
-    if (!this.feedbackPort) this.feedbackPort = this.openOutput(outputs, this.config.feedbackOutput, "retour MIDI");
+    if (this.feedbackPort && !outputs.includes(this.feedbackPort.name)) {
+      release(this.feedbackPort.out);
+      this.feedbackPort = undefined;
+    }
+    if (!this.feedbackPort) {
+      this.feedbackPort = this.openOutput(outputs, this.config.feedbackOutput, "retour MIDI");
+      if (this.feedbackPort) this.feedbackRevision++;
+    }
     if (!this.clockPort) this.clockPort = this.openOutput(outputs, this.config.clockOutput, "horloge MIDI");
     if (changed) this.emit("ports", { appeared });
   }
@@ -359,6 +372,12 @@ export class MidiHub extends EventEmitter {
     const ts = performance.now();
     this.activity.set(port, Date.now());
     this.emit("message", { source, port, bytes, msg: parseMidi(bytes), ts, ...(client ? { client } : {}) } satisfies HubMessage);
+  }
+
+  /** Changes when a feedback destination is reopened, reconfigured or has a new RTP peer. */
+  get feedbackGeneration(): number | undefined {
+    const ready = this.config.feedbackOutput === "rtp" ? this.rtp?.listPeers().length : this.feedbackPort;
+    return ready ? this.feedbackRevision : undefined;
   }
 
   sendFeedback(messages: number[][]): void {

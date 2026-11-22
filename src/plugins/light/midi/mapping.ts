@@ -82,11 +82,20 @@ export const MappingSchema = z.object({
    * press. A real new press, after a pause or another value, or from another controller, goes.
    */
   ignoreRepeats: z.boolean().optional(),
-  feedback: z.enum(["none", "note", "cc"]).default("note"),
+  feedback: z.enum(["none", "note", "cc", "position-cc"]).default("note"),
   danger: z.boolean().default(false),
   notes: z.string().optional(),
+}).refine((mapping) => mapping.feedback !== "position-cc" || positionAxisOf(mapping) !== undefined, {
+  path: ["feedback"],
+  message: "Position feedback requires an absolute pan or tilt CC for one fixture",
 });
 export type Mapping = z.infer<typeof MappingSchema>;
+
+/** CC feedback shares the active profile's output regardless of the mapping's input port. */
+export function ccFeedbackKey(mapping: Mapping): number | undefined {
+  if (mapping.feedback === "cc" || mapping.feedback === "position-cc") return (mapping.input.channel - 1) * 128 + mapping.input.number;
+  return undefined;
+}
 
 /** Two mappings with the same key answer the same MIDI message. */
 export function mappingInputKey(m: { input: { type: string; channel: number; number?: number; port?: string } }): string {
@@ -283,7 +292,7 @@ export class MidiMapper {
   }
 
   private feedbackFor(m: Mapping, s: MappingState): number[][] {
-    if (m.feedback === "none") return [];
+    if (m.feedback === "none" || m.feedback === "position-cc") return [];
     const value = Math.round((s.active ? (m.levelArg ? s.level : 1) : 0) * 127);
     const ch = m.input.channel - 1;
     if (m.feedback === "cc") return [[0xb0 | ch, m.input.number, value]];

@@ -8,7 +8,7 @@ async function desk<T>(page: Page, name: string, data: unknown = {}): Promise<T>
 }
 
 for (const { width, height } of [{ width: 1400, height: 900 }, { width: 390, height: 844 }]) {
-  test(`the pad learns both MIDI axes at ${width} px`, async ({ page }) => {
+  test(`the pad learns both MIDI axes at ${width} px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height });
     await page.goto("/#token=ui-test-token");
     await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
@@ -67,9 +67,18 @@ for (const { width, height } of [{ width: 1400, height: 900 }, { width: 390, hei
       await expect(editor.getByLabel("Cible")).toHaveValue("spot");
       await expect(editor.getByLabel("N° du CC")).toHaveValue("21");
       await editor.getByLabel("N° du CC").fill("22");
+      await expect(editor.getByRole("combobox", { name: "Retour", exact: true })).toHaveValue("none");
+      await editor.getByRole("combobox", { name: "Retour", exact: true }).selectOption("position-cc");
+      await expect(editor.getByRole("combobox", { name: "Retour", exact: true })).toHaveAccessibleDescription(/position DMX/);
+      await editor.getByRole("combobox", { name: "Retour", exact: true }).scrollIntoViewIfNeeded();
+      await page.screenshot({ path: info.outputPath(`midi-position-feedback-${width}.png`) });
       await editor.getByRole("button", { name: "Enregistrer" }).click();
       await expect(editor).toBeHidden();
-      expect((await mappings()).find((m) => m.levelArg === "tilt")?.input.number).toBe(22);
+      expect((await mappings()).find((m) => m.levelArg === "tilt")).toMatchObject({
+        input: { number: 22 }, feedback: "position-cc",
+      });
+      await page.getByRole("button", { name: "Modifier Lyre · Tilt MIDI" }).click();
+      await expect(editor.getByRole("combobox", { name: "Retour", exact: true })).toHaveValue("position-cc");
     } finally {
       for (const mapping of await mappings()) {
         if (mapping.label.startsWith("Lyre · ") && mapping.on.command === "position.set") {
