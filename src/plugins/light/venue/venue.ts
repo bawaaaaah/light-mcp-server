@@ -151,6 +151,11 @@ export function headFrameOf(r: ResolvedFixture): HeadFrame {
 }
 
 /** A placed moving head's geometry for aiming and reading back where it points (aim.ts). */
+/** Physical channel carrying a logical axis after the fixture's pan/tilt swap. */
+export function positionChannel(r: ResolvedFixture, axis: keyof Position): CoarseFine | undefined {
+  return r[r.patch.orientation?.swapPanTilt ? (axis === "pan" ? "tilt" : "pan") : axis];
+}
+
 export function aimSetupOf(r: ResolvedFixture): AimSetup | undefined {
   const { position, orientation } = r.patch;
   if (!position) return undefined;
@@ -1112,9 +1117,8 @@ export class Venue {
       if (!ch || coarse === undefined) return undefined;
       return ch.fine !== undefined ? (coarse * 256 + (byteAt(ch.fine) ?? 0)) / 65535 : coarse / 255;
     };
-    let [pan, tilt] = [read(r.pan), read(r.tilt)];
+    let [pan, tilt] = [read(positionChannel(r, "pan")), read(positionChannel(r, "tilt"))];
     const o = r.patch.orientation;
-    if (o?.swapPanTilt) [pan, tilt] = [tilt, pan];
     if (o?.invertPan && pan !== undefined) pan = 1 - pan;
     if (o?.invertTilt && tilt !== undefined) tilt = 1 - tilt;
     return { ...(pan === undefined ? {} : { pan }), ...(tilt === undefined ? {} : { tilt }) };

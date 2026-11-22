@@ -1779,6 +1779,10 @@ export class ShowRuntime {
     this.motion.setPosition(fixtures, p, how);
   }
 
+  nudgePosition(fixture: string, axis: keyof Position, delta: number, published: number | undefined): boolean {
+    return this.motion.nudgePosition(fixture, axis, delta, published);
+  }
+
   /** Releases manual positions (all when no fixture is given): the layer below takes the heads, gliding; returns the released fixtures. */
   releasePositions(fixtures?: string[]): string[] {
     return this.motion.releasePositions(fixtures);

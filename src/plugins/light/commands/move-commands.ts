@@ -7,7 +7,9 @@ import { CommandError, type CommandRegistry, type Origin } from "./registry.js";
 import type { ShowRuntime } from "../show/runtime.js";
 import { boundPosition, calibrate, correctionOf, type CalibrationSample } from "../venue/aim.js";
 import type { Position } from "../engine/move.js";
-import { aimSetupOf } from "../venue/venue.js";
+import type { DmxEngine } from "../engine/dmx-engine.js";
+import { publishedPosition } from "../show/position-output.js";
+import { aimSetupOf, positionChannel } from "../venue/venue.js";
 import { expectedMiss, DRAWN_MARK_SIGMA } from "../venue/placement-uncertainty.js";
 import { isHung } from "../venue/orientation.js";
 import { zoneAimPoint } from "../venue/stage.js";
@@ -40,7 +42,7 @@ const ARRIVED = 1.5 / 255;
  * not run), so a command that reads what was really sent sees the commands just before it: a mark recorded right after
  * a pad gesture.
  */
-export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, nextFrame: () => Promise<boolean> = () => Promise.resolve(true), sharedCalibration?: SharedCalibrationOptions): void {
+export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, engine: DmxEngine, nextFrame: () => Promise<boolean> = () => Promise.resolve(true), sharedCalibration?: SharedCalibrationOptions): void {
   const targets = (t: z.infer<typeof Target>): string[] => {
     const heads = new Set(show.movingHeads());
     if (t.group && !show.groups.get(t.group)) throw new Error(say(`groupe inconnu : ${t.group}`, `unknown group: ${t.group}`));
@@ -111,6 +113,35 @@ export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, ne
       const { ids, refused } = unlocked(targets(t));
       show.setPosition(ids, { ...(pan !== undefined ? { pan } : {}), ...(tilt !== undefined ? { tilt } : {}) });
       return { fixtures: ids, ...refusedOf(refused) };
+    },
+  });
+  reg.register({
+    name: "position.nudge",
+    title: "Déplacement relatif d’une lyre",
+    titleEn: "Nudge a moving head",
+    hints: "",
+    changes: ["motion"],
+    description:
+      "Moves exactly one axis of one moving head by a signed fraction of its travel. Starts from the manual request for that axis, else the last rendered position after the rules. Each nudge accumulates against the manual request, even before the next frame. Clamps to 0..1. Zero does not claim the axis. A hard lock refuses the change.",
+    right: "commands:position",
+    profiles: ["live", "design", "setup"],
+    schema: z.object({ fixtures: z.tuple([z.string().min(1)]), pan: z.number().optional(), tilt: z.number().optional() })
+      .refine(({ pan, tilt }) => (pan === undefined) !== (tilt === undefined), { message: "Choose exactly one axis" }),
+    dry: ({ pan, tilt }) => (pan ?? tilt) === 0,
+    run: ({ fixtures: [fixture], pan, tilt }) => {
+      const axis = pan === undefined ? "tilt" : "pan";
+      const delta = pan ?? tilt ?? 0;
+      if (delta === 0) return { fixtures: [] };
+      if (!unlocked(targets({ fixtures: [fixture] })).ids.length) {
+        throw new CommandError("failed", say("la lyre n’est pas installée", "the moving head is not installed"));
+      }
+      const r = show.venue.resolve(fixture);
+      if ("error" in r || !positionChannel(r, axis)) throw new CommandError("failed", say("axe indisponible sur cette lyre", "axis unavailable on this moving head"));
+      const sent = publishedPosition(show.venue, engine, r)[axis];
+      if (!show.nudgePosition(fixture, axis, delta, sent)) {
+        throw new CommandError("failed", say("aucune position rendue pour cet axe", "no rendered position for this axis"));
+      }
+      return { fixtures: [fixture] };
     },
   });
   /** Moving heads only: a rest position of anything else would never be read. */

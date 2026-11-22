@@ -8,6 +8,7 @@ Chaque ligne est une décision **validée par l'utilisateur**. En cas de contrad
 | 2026-11-22 | Retour MIDI de position (T9) | Le retour optionnel d’un axe pan ou tilt suit la position logique décodée depuis la sortie DMX du moteur. Il réutilise le canal et le numéro de CC du mapping et la sortie de retour du profil. | [MIDI](specs/midi.md#retour-midi-feedback) |
 | 2026-11-22 | Fondus de programmes DMX | Le lieu peut déclarer des plages inclusives sans fondu pour un canal du mode. Quand un fondu de looks atteint ou traverse une plage, le canal saute directement entre les valeurs demandées. | [moteur](specs/engine-effects-timing.md) |
 | 2026-11-22 | Pad XY et MIDI (T9) | Le premier lot apprend séparément deux CC absolus et garde leur port. Chaque CC contrôle un seul axe de la lyre via la commande du pad. Les encodeurs relatifs restent ouverts. | [MIDI](specs/midi.md#pad-xy-dune-lyre-t9) |
+| 2026-11-22 | Encodeurs MIDI (T9) | La convention relative se choisit par axe de lyre fixe. Un cran vaut 1/1080 de la course par défaut. Le premier déplacement prend la consigne manuelle de l’axe ou sa dernière position rendue. | [MIDI](specs/midi.md#pad-xy-dune-lyre-t9) |
 | 2026-10-12 | Architecture | Calquée sur wing-mcp-server : Node ≥ 22.6, TypeScript ESM, `src/core` générique + plugin `light`, front Vite + React | [architecture](architecture.md) |
 | 2026-10-12 | MCP | Dès la v1, HTTP `/mcp` + stdio | [mcp](specs/mcp.md) |
 | 2026-10-12 | Sortie | Art-Net 4 avec découverte ArtPoll, plus sACN E1.31 | [output](specs/output-artnet-sacn.md) |

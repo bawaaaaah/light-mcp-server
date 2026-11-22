@@ -9,6 +9,8 @@ import type { Collection } from "../data/store.js";
 import type { TempoClock } from "../timing/tempo.js";
 import { oscRoutes } from "../osc/server.js";
 import { DEFAULT_WEB_MIDI_RELAY, MAX_BATCH, WEB_MIDI_RELAY_BOUNDS, type WebMidiRelayPolicy } from "../midi/relay-limits.js";
+import { CC_SCOPES } from "../midi/relative-cc.js";
+import { isPositionControl } from "../midi/position-axis.js";
 import { say } from "../../../core/lang.js";
 import type { LoopDelayStats } from "../../../core/loop-delay.js";
 
@@ -73,6 +75,7 @@ export interface MidiServices {
   setWebMidiRelay: (patch: Partial<WebMidiRelayPolicy>) => Promise<WebMidiRelayPolicy>;
   /** Web MIDI requests (batches) dropped past their rate since the server started. */
   webMidiDropped: () => number;
+  showSession: () => string;
   /** Whether a browser's live connection is still open (not yet said closed). */
   clientOpen: (client: string) => boolean;
   setPortLoss: (next: PortLoss) => Promise<void>;
@@ -311,7 +314,7 @@ export function registerMidiCommands(reg: CommandRegistry, s: MidiServices): voi
     profiles: ["setup", "design"],
     schema: z.object({ mapping: MappingSchema }),
     run: ({ mapping }, ctx) => {
-      if ([mapping.on, mapping.off].some((call) => call?.command === "position.set") && !ctx.can("commands:position")) {
+      if ([mapping.on, mapping.off].some((call) => isPositionControl(call?.command)) && !ctx.can("commands:position")) {
         throw new CommandError("forbidden", say("droit requis : commands:position", "right required: commands:position"));
       }
       const feedback = ccFeedbackKey(mapping);
@@ -397,7 +400,10 @@ export function registerMidiCommands(reg: CommandRegistry, s: MidiServices): voi
         port: z.string().default("Web MIDI").describe("The input's name, the same in every browser (« Web MIDI · Pad »); a batch message's default."),
         bytes: MidiBytes.optional().describe("One MIDI message, as received (status byte first)."),
         messages: z
-          .array(z.object({ port: z.string().optional(), bytes: MidiBytes }))
+          .array(z.object({ port: z.string().optional(), bytes: MidiBytes, ccScope: z.enum(CC_SCOPES).optional(), showSession: z.string().min(1).optional() })
+            .refine(({ ccScope, showSession, bytes }) => (!ccScope && !showSession) || (bytes.length === 3 && ((bytes[0] ?? 0) & 0xf0) === 0xb0), {
+              path: ["bytes"], message: "CC scope and show generation apply only to a three-byte control change",
+            }))
           .min(1)
           .max(MAX_BATCH)
           .optional()
@@ -407,8 +413,17 @@ export function registerMidiCommands(reg: CommandRegistry, s: MidiServices): voi
     run: ({ port, bytes, messages }, ctx) => {
       // a connection already closed: its inputs were let go, a late message must not hold again
       if (ctx.connection && !s.clientOpen(ctx.connection)) throw new Error(say("connexion fermée : ce relais Web MIDI n'existe plus", "connection closed: this Web MIDI relay is gone"));
-      for (const m of messages ?? [{ port, bytes: bytes! }]) s.hub.dispatch("web", m.port ?? port, m.bytes, ctx.connection);
-      return { ok: true, applied: messages?.length ?? 1 };
+      let applied = 0;
+      let stale = 0;
+      for (const m of messages ?? [{ port, bytes: bytes!, ccScope: undefined, showSession: undefined }]) {
+        if (m.showSession !== undefined && m.showSession !== s.showSession()) {
+          stale++;
+          continue;
+        }
+        s.hub.dispatch("web", m.port ?? port, m.bytes, ctx.connection, m.ccScope);
+        applied++;
+      }
+      return { ok: true, applied, ...(stale ? { stale } : {}) };
     },
   });
 

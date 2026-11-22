@@ -1,5 +1,5 @@
 import { matchesMidiPort } from "../../../src/plugins/light/midi/input-port.js";
-import { useEffect, useId, useState, useSyncExternalStore, type ReactElement } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
 import { cmd } from "../api";
 import { useT } from "../i18n-context";
 import { control } from "../ws";
@@ -191,8 +191,10 @@ const WEB_MIDI_FORBIDDEN_PAUSE_MS = 1000;
  * connection (`relayOver`), every input of the page in one batch per configurable window (`MidiBatcher`). One tab per browser
  * relays (a Web Lock): another waits, and says so.
  */
-function useWebMidi(enabled: boolean): { inputs: string[]; error: string; waiting: boolean; paused: boolean; stopped: boolean } {
+function useWebMidi(enabled: boolean, showSession: string | undefined): { inputs: string[]; error: string; waiting: boolean; paused: boolean; stopped: boolean } {
   const t = useT();
+  const currentSession = useRef(showSession);
+  useLayoutEffect(() => { currentSession.current = showSession; }, [showSession]);
   const [inputs, setInputs] = useState<string[]>([]);
   /** A refusal said: cleared once a message is accepted again; shown beside the inputs, never instead of them. */
   const [error, setError] = useState("");
@@ -241,6 +243,8 @@ function useWebMidi(enabled: boolean): { inputs: string[]; error: string; waitin
       (fn, ms) => setTimeout(fn, ms),
       (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
       webMidiPolicy.get()?.batchWindowMs,
+      undefined,
+      true, // keep any CC detents until the server can match them to relative axes
     );
     const offPolicy = webMidiPolicy.subscribe(() => {
       const policy = webMidiPolicy.get();
@@ -266,7 +270,7 @@ function useWebMidi(enabled: boolean): { inputs: string[]; error: string; waitin
           if (performance.now() < pauseUntil) return;
           const data = e.data;
           if (!data || data.length === 0 || data[0] === 0xf8 || data[0] === 0xfe) return; // clock/active sensing stay local
-          batcher.push(webMidiPort(name), Array.from(data).slice(0, 3));
+          batcher.push(webMidiPort(name), Array.from(data).slice(0, 3), currentSession.current);
         };
       });
       closed(relayed.filter((n) => !names.includes(n)));
@@ -343,7 +347,7 @@ interface AbleSetStatus {
   lastMatch?: { song: string; section: string; found: boolean };
 }
 
-export function MidiPage(): ReactElement {
+export function MidiPage({ showSession }: { showSession?: string }): ReactElement {
   const t = useT();
   // the colour presets a mapping may name (T41): one deleted since is marked
   const { presets: colourPresets, loaded: colourLoaded } = useColourPresets();
@@ -417,7 +421,7 @@ export function MidiPage(): ReactElement {
     saveProfile({ inputs: on ? [...inputs, name] : inputs.filter((p) => !name.toLowerCase().includes(p.toLowerCase())) });
   };
   const webPolicy = useWebMidiPolicy();
-  const web = useWebMidi(webMidi && webPolicy !== undefined);
+  const web = useWebMidi(webMidi && webPolicy !== undefined && showSession !== undefined, showSession);
   /** A message and what it did: the mappings it matched, each command, and the time it took when long. */
   useEffect(() => {
     const load = () => void cmd<Status>("midi.status").then(setStatus).catch(() => undefined);

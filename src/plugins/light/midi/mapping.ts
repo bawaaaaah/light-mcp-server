@@ -36,6 +36,7 @@ import { z } from "zod";
 import { matchesMidiPort } from "./input-port.js";
 import type { MidiMessage } from "./parse.js";
 import { positionAxisOf } from "./position-axis.js";
+import { CC_ENCODINGS, DEFAULT_RELATIVE_STEP, isRelativeCc, relativeCcDelta, type CcScope } from "./relative-cc.js";
 
 export { OS2L_PORT } from "./input-port.js";
 
@@ -52,6 +53,7 @@ export const MappingSchema = z.object({
     /** Substring of the source/port name; absent = any watched input. */
     port: z.string().optional(),
     exactPort: z.boolean().optional(),
+    encoding: z.enum(CC_ENCODINGS).optional(),
     type: z.enum(["note", "cc", "programchange", "pitchbend"]),
     channel: z.number().int().min(1).max(16),
     number: z.number().int().min(0).max(127).default(0),
@@ -71,6 +73,7 @@ export const MappingSchema = z.object({
       outMin: z.number().min(0).max(1).default(0),
       outMax: z.number().min(0).max(1).default(1),
       curve: z.enum(["linear", "log", "exp"]).default("linear"),
+      step: z.number().positive().max(1).optional(),
     })
     .prefault({}),
   followAftertouch: z.boolean().default(false),
@@ -85,9 +88,12 @@ export const MappingSchema = z.object({
   feedback: z.enum(["none", "note", "cc", "position-cc"]).default("note"),
   danger: z.boolean().default(false),
   notes: z.string().optional(),
+}).refine((mapping) => !isRelativeCc(mapping.input.encoding) || positionAxisOf(mapping) !== undefined, {
+  path: ["input", "encoding"],
+  message: "Relative CC requires a single pan or tilt axis and position.nudge",
 }).refine((mapping) => mapping.feedback !== "position-cc" || positionAxisOf(mapping) !== undefined, {
   path: ["feedback"],
-  message: "Position feedback requires an absolute pan or tilt CC for one fixture",
+  message: "Position feedback requires a pan or tilt CC for one fixture",
 });
 export type Mapping = z.infer<typeof MappingSchema>;
 
@@ -300,7 +306,7 @@ export class MidiMapper {
   }
 
   /** `client`: who relays the input (a browser's connection, for Web MIDI), so two relaying one port name stay apart. */
-  handle(msg: MidiMessage, port?: string, client?: string): MappingOutput {
+  handle(msg: MidiMessage, port?: string, client?: string, ccScope?: CcScope): MappingOutput {
     const out: MappingOutput = { calls: [], feedback: [], matched: [] };
     // the transport restarted on this port (Live's play, a locate): the value it sends next is a new push
     if (msg.type === "start" || msg.type === "continue" || msg.type === "songposition") {
@@ -308,8 +314,16 @@ export class MidiMapper {
       return out;
     }
     for (const m of this.mappings) {
+      const encoding = m.input.encoding;
+      const relative = isRelativeCc(encoding);
+      if (ccScope && relative !== (ccScope === "relative")) continue;
       if (!this.matches(m, msg, port)) continue;
       out.matched.push({ id: m.id, label: m.label, mode: m.mode });
+      if (msg.type === "cc" && relative && m.levelArg) {
+        const steps = relativeCcDelta(encoding, msg.value);
+        if (steps) out.calls.push({ command: m.on.command, args: { ...m.on.args, [m.levelArg]: steps * (m.scale.step ?? DEFAULT_RELATIVE_STEP) } });
+        continue;
+      }
       const s = this.st(m.id);
       const before = { active: s.active, level: s.level };
       // a note in « toggle » is a latch: each note on above the threshold flips it

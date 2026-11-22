@@ -17,6 +17,7 @@
 import { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
 import { say } from "../../../core/lang.js";
+import type { CcScope } from "./relative-cc.js";
 import { parseMidi, type MidiMessage } from "./parse.js";
 import { RtpMidiSession } from "./rtp/session.js";
 import { advertise, browse, localHost, type FoundService } from "../../../core/mdns.js";
@@ -28,6 +29,7 @@ export interface HubMessage {
   port: string;
   /** Who relays it: a browser's connection, for Web MIDI (its port name stays the same in every browser). */
   client?: string;
+  ccScope?: CcScope;
   bytes: number[];
   msg: MidiMessage;
   ts: number;
@@ -368,10 +370,10 @@ export class MidiHub extends EventEmitter {
   }
 
   /** Entry point for every source, including Web MIDI relayed by browsers. */
-  dispatch(source: MidiSource, port: string, bytes: number[], client?: string): void {
+  dispatch(source: MidiSource, port: string, bytes: number[], client?: string, ccScope?: CcScope): void {
     const ts = performance.now();
     this.activity.set(port, Date.now());
-    this.emit("message", { source, port, bytes, msg: parseMidi(bytes), ts, ...(client ? { client } : {}) } satisfies HubMessage);
+    this.emit("message", { source, port, bytes, msg: parseMidi(bytes), ts, ...(client ? { client } : {}), ...(ccScope ? { ccScope } : {}) } satisfies HubMessage);
   }
 
   /** Changes when a feedback destination is reopened, reconfigured or has a new RTP peer. */

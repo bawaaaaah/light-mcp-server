@@ -13,6 +13,8 @@
   gap: 0.5em;
 }
 @media (max-width: 600px), (pointer: coarse) {
+  .position-response select,
+  .position-response input,
   .position-midi button {
     min-height: 44px;
   }

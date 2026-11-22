@@ -1,3 +1,5 @@
+import { CC_ENCODINGS, isRelativeCc, type CcEncoding } from "../../../src/plugins/light/midi/relative-cc.js";
+import { isPositionControl } from "../../../src/plugins/light/midi/position-axis.js";
 /**
  * MIDI mapping editor (docs/specs/midi.md): input (note, CC, program change, pitch bend; channel, number) with
  * « Apprendre » (the next message received), mode, and the action — start a look, a DCA level,
@@ -28,7 +30,7 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
   const generation = useShowGeneration();
   const [enteredGeneration] = useState(openedGeneration ?? generation);
   const scope = enteredGeneration ? { showGeneration: enteredGeneration } : undefined;
-  const customPosition = initial.on.command === "position.set" && !positionAxisOf(initial);
+  const customPosition = isPositionControl(initial.on.command) && !positionAxisOf(initial);
   const [m, setM] = useState<MappingDraft>(initial);
   const [{ action, target }, setAction] = useState(actionOf(initial));
   const [looks, setLooks] = useState<Named[]>([]);
@@ -40,6 +42,9 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
   const [positions, setPositions] = useState<Named[]>([]);
   const [heads, setHeads] = useState<Named[]>([]);
   const positionAxis = isPositionAxis(action);
+  const encoding = m.input.encoding ?? "absolute";
+  const relative = positionAxis && isRelativeCc(encoding);
+  const [stepPercent, setStepPercent] = useState(() => initial.scale?.step === undefined ? "" : String(initial.scale.step * 100));
   // If an existing axis is converted into another action, it still belongs to the show where it was opened.
   const axisScoped = positionAxis || Boolean(positionAxisOf(initial));
   const stale = axisScoped && (!scope || enteredGeneration !== generation);
@@ -94,7 +99,7 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
       // for a pitch bend's wheel)
       .then((r) => {
         if (positionAxis) {
-          setM({ ...m, input: { ...r.input, exactPort: true } });
+          setM({ ...m, input: { ...r.input, exactPort: true, encoding: m.input.encoding } });
           return;
         }
         // the type first (a pad after a wheel gets its threshold and feedback back), then what was heard
@@ -111,7 +116,10 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
     // a freeze without a group is every head: its target is optional
     if ((targets.length || positionAxis) && !target && action !== "freeze") return setError(t.targetRequired);
     const label = m.label || targets.find((x) => x.id === target)?.name || t.mappingActions[action];
-    const built = build({ ...m, label }, action, target, colourGroup);
+    const step = relative && stepPercent ? Number(stepPercent) / 100 : undefined;
+    if (step !== undefined && !(step > 0 && step <= 1)) return setError(t.positionMidi.stepError);
+    const draft = relative ? { ...m, scale: { step } } : m;
+    const built = build({ ...draft, label }, action, target, colourGroup);
     // a wheel to a level follows the whole wheel from 0: a threshold (an older mapping's 64) would jump at the centre
     const full = bend && isLevelAction(action) ? { ...withWheelRange(built, range), threshold: 0 } : built;
     const id = initial.id || uniqueId(slug(`${m.input.type}-${m.input.number}-${label}`, "mapping"), existing);
@@ -205,13 +213,36 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
             {learning && !positionAxis ? t.learning : t.learn}
           </button>
         </div>
-        {positionAxis && <p className="hint" role="status">{learning ? t.positionMidi.listening : t.positionMidi.hint}</p>}
+        {positionAxis && <p className="hint" role="status">{learning ? t.positionMidi.listening : relative ? t.positionMidi.relativeHint : t.positionMidi.hint}</p>}
         {bend && (
           <p className="hint" id={bendHintId}>
             {t.pitchbendHint}
           </p>
         )}
       </fieldset>
+      {positionAxis && (
+        <fieldset className="mapping-group position-response" disabled={learning}>
+          <legend>{t.positionMidi.response}</legend>
+          <div className="mapping-grid">
+            <label className="field wide">
+              <span>{t.positionMidi.encoding}</span>
+              <select value={encoding} onChange={(e) => {
+                setM({ ...m, input: { ...m.input, encoding: e.target.value as CcEncoding } });
+                setError("");
+              }}>
+                {CC_ENCODINGS.map((item) => <option key={item} value={item}>{t.positionMidi.encodings[item]}</option>)}
+              </select>
+            </label>
+            {relative && (
+              <label className="field">
+                <span>{t.positionMidi.step}</span>
+                <input aria-describedby={bendLevelId} type="number" min={0} max={100} step="any" value={stepPercent} onChange={(e) => setStepPercent(e.target.value)} />
+              </label>
+            )}
+          </div>
+          {relative && <p className="hint" id={bendLevelId}>{t.positionMidi.stepHint}</p>}
+        </fieldset>
+      )}
       {!positionAxis && (
         <fieldset className="mapping-group" disabled={learning}>
           <legend>{t.midiPlaySection}</legend>

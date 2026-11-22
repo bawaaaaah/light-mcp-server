@@ -10,6 +10,7 @@ import { argText, ccFeedbackKey, MappingSchema, type Mapping, type MappingOutput
 import { positionAxisOf } from "../midi/position-axis.js";
 import type { MidiMessage } from "../midi/parse.js";
 import type { OutputRouter } from "../output/output-router.js";
+import { publishedPosition } from "../show/position-output.js";
 import type { ShowRuntime } from "../show/runtime.js";
 import { ClockOut } from "../timing/clock-out.js";
 import type { TempoClock } from "../timing/tempo.js";
@@ -64,6 +65,7 @@ export interface MidiWiringDeps {
   publish: (type: string, payload: unknown) => void;
   /** The plugin's state, published when a Program Change selects a rule program. */
   state: () => unknown;
+  showSession: () => string;
 }
 
 /**
@@ -140,6 +142,7 @@ export class MidiWiring {
       portLoss: () => this.portLoss(),
       clientOpen: (client) => !this.closedClients.has(client),
       webMidiDropped: () => this.droppedTotal,
+      showSession: deps.showSession,
       setPortLoss: async (portLoss) => {
         config.put({ ...config.get(), portLoss });
         await config.save();
@@ -252,13 +255,7 @@ export class MidiWiring {
         this.sentPositions.delete(mapping.id);
         continue;
       }
-      const { universe, address } = fixture.patch;
-      const buffer = engine.output.buffers[universe - 1];
-      if (!buffer || !engine.hasRendered(universe)) {
-        this.sentPositions.delete(mapping.id);
-        continue;
-      }
-      const position = runtime.venue.readPosition(fixture, (offset) => buffer[address - 1 + offset])[axis.action];
+      const position = publishedPosition(runtime.venue, engine, fixture)[axis.action];
       if (position === undefined) {
         this.sentPositions.delete(mapping.id);
         continue;
@@ -326,7 +323,8 @@ export class MidiWiring {
         publish("state", this.deps.state());
       }
     }
-    const out = mapper.handle(m.msg, m.port, m.client);
+    const out = mapper.handle(m.msg, m.port, m.client, m.ccScope);
+    if (m.ccScope === "relative" && out.matched.length === 0) return;
     this.record({ at: Date.now(), port: m.port, source: m.source, msg: m.msg, matched: out.matched, calls: [], ms: 0 }, this.run(out, m.source === "os2l" ? "os2l" : "midi"), started);
   }
 }

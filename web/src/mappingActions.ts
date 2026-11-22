@@ -5,6 +5,7 @@
  */
 import { plain } from "./plain.js";
 import { OS2L_PORT } from "../../src/plugins/light/midi/input-port.js";
+import { isRelativeCc, type CcEncoding } from "../../src/plugins/light/midi/relative-cc.js";
 import { isPositionAxis, positionAxisOf } from "../../src/plugins/light/midi/position-axis.js";
 export { POSITION_AXES, isPositionAxis, positionAxisOf, type PositionAxis } from "../../src/plugins/light/midi/position-axis.js";
 
@@ -23,7 +24,7 @@ export interface LearntInput {
 export interface MappingDraft {
   id: string;
   label: string;
-  input: { type: MidiType; channel: number; number: number; port?: string; exactPort?: boolean };
+  input: { type: MidiType; channel: number; number: number; port?: string; exactPort?: boolean; encoding?: CcEncoding };
   mode: "trigger" | "latch" | "momentary" | "toggle";
   /** Raw value a CC (or a note's velocity) must exceed to answer (0..126); 0 = immediate. */
   threshold?: number;
@@ -34,7 +35,7 @@ export interface MappingDraft {
   levelArg?: string;
   pickup?: boolean;
   /** The raw range mapped to a level (midi/mapping.ts `scale`): a wheel's range reads `inMin` (`wheelRangeOf`). */
-  scale?: { inMin?: number; inMax?: number; outMin?: number; outMax?: number; curve?: "linear" | "log" | "exp" };
+  scale?: { inMin?: number; inMax?: number; outMin?: number; outMax?: number; curve?: "linear" | "log" | "exp"; step?: number };
   feedback: "none" | "note" | "cc" | "position-cc";
 }
 /** A CC or a pitch bend answers every value above its threshold, like a fader (midi/mapping.ts); a note or a program change is a press. */
@@ -122,7 +123,11 @@ export const ignoreRepeatsApplies = (m: MappingDraft): boolean => m.input.type =
 
 /** The mapping built for an action; « ignore repeats » kept only where it applies (its mode, type and action). */
 export function build(m: MappingDraft, action: Action, target: string, colourGroup?: string): MappingDraft {
-  const built = buildAction(m, action, target, colourGroup);
+  const draft = !isPositionAxis(action) && (m.input.encoding !== undefined || m.feedback === "position-cc") ? {
+    ...m, input: { ...m.input, encoding: undefined }, scale: m.scale && { ...m.scale, step: undefined },
+    feedback: m.feedback === "position-cc" ? "none" as const : m.feedback,
+  } : m;
+  const built = buildAction(draft, action, target, colourGroup);
   if (ignoreRepeatsApplies(built) || built.ignoreRepeats === undefined) return built;
   const { ignoreRepeats: _dropped, ...rest } = built;
   return rest;
@@ -151,12 +156,14 @@ function buildAction(m: MappingDraft, action: Action, target: string, colourGrou
     case "snapshot":
       return { ...base, mode: "trigger", on: { command: "snapshot.recall", args: { id: target } } };
     case "pan":
-    case "tilt":
+    case "tilt": {
+      const relative = isRelativeCc(m.input.encoding);
       return {
         ...base, input: { ...m.input, type: "cc", ...(m.input.port?.toLowerCase() === OS2L_PORT.toLowerCase() ? { port: undefined, exactPort: undefined } : {}) },
-        mode: "trigger", threshold: 0, on: { command: "position.set", args: { fixtures: [target] } },
-        levelArg: action, feedback: m.feedback === "position-cc" ? m.feedback : "none", scale: undefined, pickup: false,
+        mode: "trigger", threshold: 0, on: { command: relative ? "position.nudge" : "position.set", args: { fixtures: [target] } },
+        levelArg: action, feedback: m.feedback === "position-cc" ? m.feedback : "none", scale: relative && m.scale?.step !== undefined ? { step: m.scale.step } : undefined, pickup: false,
       };
+    }
     case "position":
       return { ...base, mode: "trigger", on: { command: "position.preset.go", args: { id: target } } };
     case "colour": {

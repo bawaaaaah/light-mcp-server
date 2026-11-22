@@ -415,7 +415,7 @@ export function App(): ReactElement | null {
         {shown === "venue" && <VenuePage />}
         {shown === "library" && <LibraryPage />}
         {shown === "console" && <ConsolePage />}
-        {shown === "midi" && <MidiPage />}
+        {shown === "midi" && <MidiPage showSession={output?.midiShowSession} />}
         {shown === "osc" && <OscPage />}
         {shown === "import" && <ImportPage />}
         {shown === "notes" && <NotesPage />}

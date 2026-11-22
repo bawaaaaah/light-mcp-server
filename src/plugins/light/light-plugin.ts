@@ -240,14 +240,14 @@ export class LightPlugin implements McpPlugin {
       otherShows: () => showsOnVenueOrThrow(dataRoot, this.config.venue, this.config.show).map(({ id, settings }) => showFolder(dataRoot, id, settings.name || id)),
       place: () => ({ show: this.config.show, venue: this.config.venue }),
     });
-    registerMoveCommands(this.commands, this.runtime, () => this.nextFrame(), {
+    registerMoveCommands(this.commands, this.runtime, this.engine, () => this.nextFrame(), {
       dataRoot, place: () => ({ venue: this.config.venue, show: this.config.show }), sharedWith: otherShowsSharing, proposals: showApi,
     });
     registerTargetCommands(this.commands, this.runtime);
     registerTracksCommands(this.commands, this.runtime, dataRoot);
 
     // MIDI: the show's mappings, the hub, the midi.* commands
-    this.midi = new MidiWiring({ commands: this.commands, engine: this.engine, router: this.router, runtime: this.runtime, show: this.show, mapper: this.mapper, tempo: this.tempo, loopDelay: this.loopDelay, config: config.section("midi"), configureWebMidi: (patch) => config.configureWebMidi(patch), ...(opts.midiNative === null ? { midiNative: null } : {}), publish, state: () => this.state() });
+    this.midi = new MidiWiring({ commands: this.commands, engine: this.engine, router: this.router, runtime: this.runtime, show: this.show, mapper: this.mapper, tempo: this.tempo, loopDelay: this.loopDelay, config: config.section("midi"), configureWebMidi: (patch) => config.configureWebMidi(patch), ...(opts.midiNative === null ? { midiNative: null } : {}), publish, state: () => this.state(), showSession: () => this.midiShowSession });
     this.hub = this.midi.hub;
     const mappings = this.midi.mappings;
     registerSelftestCommands(this.commands, this.engine, this.runtime, () => mappings.list(), () => this.tempo.state().bpm);
@@ -337,6 +337,7 @@ export class LightPlugin implements McpPlugin {
         this.gamepadTargetChanges++;
         this.showGeneration = randomUUID();
       }
+      if (name === "panic") this.midiShowSession = randomUUID();
       beforeChange?.(name, changes);
     };
 
@@ -393,11 +394,13 @@ export class LightPlugin implements McpPlugin {
   }
 
   private showGeneration = randomUUID();
+  private midiShowSession = randomUUID();
   private gamepadTargetChanges = 0;
 
   /** Re-reads the show and venue folders (archive restored, show reset or opened) and tells every screen. */
   private reloadFromDisk(): void {
     this.showGeneration = randomUUID();
+    this.midiShowSession = randomUUID();
     this.show.reloadAll();
     this.migrateLoaded();
     this.venue.reload(); // an archive restored may hold model overrides under an old key
@@ -521,11 +524,12 @@ export class LightPlugin implements McpPlugin {
     this.opts.eventBus.publish({ pluginId: this.id, type, payload, timestamp: Date.now() });
   }
 
-  state(): { show: { id: string; name: string }; showGeneration: string; blackout: boolean; universes: number; discovery: string; standby: boolean; foreignSources: string[]; foreignLocal: string[]; program: string | null; parked: number; panicUndo: boolean; liveAi: boolean; grandMaster: number; grandMasterSmoothed: boolean; motionLock: MotionLockSummary; movingHeads: { total: number; frozen: number; hard: number } } {
+  state(): { show: { id: string; name: string }; showGeneration: string; midiShowSession: string; blackout: boolean; universes: number; discovery: string; standby: boolean; foreignSources: string[]; foreignLocal: string[]; program: string | null; parked: number; panicUndo: boolean; liveAi: boolean; grandMaster: number; grandMasterSmoothed: boolean; motionLock: MotionLockSummary; movingHeads: { total: number; frozen: number; hard: number } } {
     this.show.assertAvailable();
     return {
       show: { id: this.config.show, name: this.runtime?.settings.name ?? this.config.show },
       showGeneration: this.showGeneration,
+      midiShowSession: this.midiShowSession,
       program: this.runtime?.activeProgram ?? null,
       blackout: this.engine.isBlackout(),
       universes: this.config.universes,

@@ -17,12 +17,15 @@
  * go again a few windows at most, then stops for good (`stop`: no window, a late 429 ignored). Pure of the browser: the
  * clock is given.
  */
+import type { CcScope } from "../../src/plugins/light/midi/relative-cc.js";
 import { DEFAULT_WEB_MIDI_RELAY, MAX_BATCH } from "../../src/plugins/light/midi/relay-limits.js";
 
 /** One MIDI message of an input. */
 export interface RelayedMessage {
   port: string;
   bytes: number[];
+  ccScope?: CcScope;
+  showSession?: string;
 }
 /** What one request carries. */
 export interface RelayBatch {
@@ -30,6 +33,8 @@ export interface RelayBatch {
 }
 
 /** The message types sent by window: CC, pitch bend, channel and poly aftertouch. */
+const isCc = (bytes: number[]): boolean => bytes.length === 3 && ((bytes[0] ?? 0) & 0xf0) === 0xb0;
+
 const continuous = (status: number): boolean => {
   const kind = status & 0xf0;
   return kind === 0xb0 || kind === 0xe0 || kind === 0xd0 || kind === 0xa0;
@@ -63,9 +68,12 @@ interface Arrived {
   seq: number;
   message: RelayedMessage;
 }
+const scoped = (a: Arrived, ccScope: CcScope): Arrived => ({ ...a, message: { ...a.message, ccScope } });
+
 interface Control {
   /** The order of the last value of it that went. */
   sentSeq: number;
+  relativeSentSeq: number;
   /** This window's turns (where the control changed direction) and its last value, not sent yet. */
   turns: Arrived[];
   last: Arrived | undefined;
@@ -77,6 +85,7 @@ export class MidiBatcher {
   private readonly controls = new Map<string, Control>();
   /** Notes, program changes, transport: waiting for the batch they go in. */
   private discrete: Arrived[] = [];
+  private relative: Arrived[] = [];
   /** Per discrete key, the order of the last message of it that went. */
   private readonly keySent = new Map<string, number>();
   /** Per input, the order of the last message of it that went (a transport message is stale after any newer one). */
@@ -101,6 +110,7 @@ export class MidiBatcher {
     private readonly cancel: (handle: unknown) => void,
     private everyMs = DEFAULT_WEB_MIDI_RELAY.batchWindowMs,
     private readonly now: () => number = () => performance.now(),
+    private readonly preserveRelative = false,
   ) {}
 
   /** Resize the open window from its first send, keeping pending messages and retries in order. */
@@ -113,9 +123,9 @@ export class MidiBatcher {
   }
 
   /** A message received from one of the page's inputs. */
-  push(port: string, bytes: number[]): void {
+  push(port: string, bytes: number[], showSession?: string): void {
     if (this.stopped || this.ending) return; // the page filters empty messages out
-    const arrived: Arrived = { seq: ++this.seq, message: { port, bytes } };
+    const arrived: Arrived = { seq: ++this.seq, message: { port, bytes, ...(showSession && isCc(bytes) ? { showSession } : {}) } };
     if (!continuous(bytes[0]!)) {
       // a note: at once, with what waits; the window goes on for the controls
       this.discrete.push(arrived);
@@ -125,7 +135,14 @@ export class MidiBatcher {
     }
     const key = controlOf(arrived.message);
     let c = this.controls.get(key);
-    if (!c) this.controls.set(key, (c = { sentSeq: 0, turns: [], last: undefined, dir: 0 }));
+    if (!c) this.controls.set(key, (c = { sentSeq: 0, relativeSentSeq: 0, turns: [], last: undefined, dir: 0 }));
+    if (this.preserveRelative && isCc(bytes)) this.relative.push(arrived);
+    // A new show generation has its own first value, even halfway through a window.
+    if (c.last && c.last.message.showSession !== arrived.message.showSession) {
+      c.turns.push(c.last);
+      c.last = undefined;
+      c.dir = 0;
+    }
     // within the window only: its first value always goes (never compared with what went before)
     const dir = c.last ? Math.sign(valueOf(bytes) - valueOf(c.last.message.bytes)) : 0;
     if (c.last && dir === 0) return; // the same value again within the window: merged
@@ -146,6 +163,7 @@ export class MidiBatcher {
     this.timer = undefined;
     this.discardedThrough = this.seq;
     this.discrete.length = 0;
+    this.relative.length = 0;
     this.controls.clear();
     this.checkEnd();
   }
@@ -182,6 +200,7 @@ export class MidiBatcher {
   forgetPort(port: string): void {
     this.forgotten.set(port, this.seq);
     this.discrete = this.discrete.filter((a) => a.message.port !== port);
+    this.relative = this.relative.filter((a) => a.message.port !== port);
     for (const c of this.controls.values()) {
       if (c.last?.message.port !== port) continue;
       c.turns = [];
@@ -221,6 +240,13 @@ export class MidiBatcher {
       c.turns = [];
       c.last = undefined; // its direction starts again with its next value (no turn without a value before it)
     }
+    if (this.relative.length) {
+      const both = new Set(out.filter((a) => !a.message.ccScope).map((a) => a.seq));
+      for (const a of this.relative) {
+        if (!both.has(a.seq)) out.push(scoped(a, "relative"));
+      }
+      this.relative = [];
+    }
     return out;
   }
 
@@ -229,6 +255,10 @@ export class MidiBatcher {
     const arrived = this.take().sort((a, b) => a.seq - b.seq);
     if (!arrived.length) return false;
     for (const a of arrived) {
+      if (this.preserveRelative && isCc(a.message.bytes) && a.message.ccScope !== "absolute") {
+        const control = this.controls.get(controlOf(a.message));
+        if (control) control.relativeSentSeq = Math.max(control.relativeSentSeq, a.seq);
+      }
       if (!continuous(a.message.bytes[0]!)) this.keySent.set(keyOf(a.message), a.seq);
       this.portSent.set(a.message.port, Math.max(this.portSent.get(a.message.port) ?? 0, a.seq));
     }
@@ -268,15 +298,29 @@ export class MidiBatcher {
     // an input unplugged: nothing of it from before is sent again (what it sent once plugged in again, yes)
     arrived = arrived.filter((a) => a.seq > Math.max(this.discardedThrough, this.forgotten.get(a.message.port) ?? 0));
     const latest = new Map<string, Arrived>();
-    for (const a of arrived) if (continuous(a.message.bytes[0]!)) latest.set(controlOf(a.message), a);
+    const relativeLatest = new Map<string, number>();
+    for (const a of arrived) {
+      if (!continuous(a.message.bytes[0]!)) continue;
+      const key = controlOf(a.message);
+      if (a.message.ccScope !== "relative") latest.set(key, a);
+      if (this.preserveRelative && isCc(a.message.bytes) && a.message.ccScope !== "absolute") relativeLatest.set(key, a.seq);
+    }
     let again = false;
     for (const [key, a] of latest) {
       const c = this.controls.get(key)!;
       if (c.sentSeq > a.seq || c.last) continue; // a newer value went, or waits: this one is stale
-      c.last = a; // its last value, sent at the next window even though it went (it was not applied)
+      c.last = this.preserveRelative && isCc(a.message.bytes) ? scoped(a, "absolute") : a; // its last value, sent at the next window even though it went (it was not applied)
       again = true;
     }
     for (const a of arrived) {
+      if (this.preserveRelative && isCc(a.message.bytes) && a.message.ccScope !== "absolute") {
+        const controlKey = controlOf(a.message);
+        // Replay the entire refused run, but never move older detents after a newer one went.
+        if ((this.controls.get(controlKey)?.relativeSentSeq ?? 0) <= (relativeLatest.get(controlKey) ?? 0)) {
+          this.relative.push(a);
+          again = true;
+        }
+      }
       if (continuous(a.message.bytes[0]!)) continue;
       const key = keyOf(a.message);
       // a newer message of its key (a note off after its note on) went: this one would come after it (one that waits
@@ -296,6 +340,6 @@ export class MidiBatcher {
    * and a Start dropped together both go again: the Start is not stale after its own batch's note.
    */
   private waits(port: string): boolean {
-    return [...this.controls.values()].some((c) => c.last?.message.port === port);
+    return this.relative.some((a) => a.message.port === port) || [...this.controls.values()].some((c) => c.last?.message.port === port);
   }
 }

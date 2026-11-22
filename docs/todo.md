@@ -217,7 +217,8 @@ Revue de la structure après T43 à T51 (commit 7f341c1) : jscpd 0,05 % de ligne
 ### T9 — Mappage MIDI du pad de contrôle X/Y des lyres
 - **Premier lot** : depuis le panneau d’une lyre dans **Lieu**, **Pan MIDI** et **Tilt MIDI** ouvrent l’éditeur de mappings sur l’axe et la lyre choisis. Chaque axe a son CC absolu, de 0 à 127. Le mapping est éditable dans la page MIDI. L’axe opposé, le verrou dur et les règles de mouvement sont respectés.
 - **Retour en simulation** : l’option **Position envoyée (CC)** renvoie la position logique lue dans la trame DMX après les règles et la garde, vers la sortie MIDI du profil.
-- **Reste** : encodeurs relatifs et essai sur le matériel.
+- **Encodeurs relatifs en simulation.** Le mapping d’un axe propose le complément à deux, le décalage autour de 64 ou le bit de signe et une course réglable par cran. Le lot Web MIDI conserve les crans répétés.
+- **Reste** : essai sur le matériel.
 
 ### T10 — Manette (gamepad) pour les lyres
 - **Placée en phase 6, vers la fin** (décision du 2026-11-07).

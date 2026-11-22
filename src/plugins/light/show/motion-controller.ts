@@ -441,6 +441,14 @@ export class MotionController {
     }
   }
 
+  /** Take over one axis from its manual request, or the last rendered position if the axis was unclaimed. */
+  nudgePosition(fixture: string, axis: Axis, delta: number, published: number | undefined): boolean {
+    const from = this.manualAxes(fixture)?.[axis] ?? published;
+    if (from === undefined) return false;
+    this.setPosition([fixture], { [axis]: Math.min(1, Math.max(0, from + delta)) });
+    return true;
+  }
+
   /**
    * The axes not `given` that the head's manual claim still glides on the last frame (a recall on its way): the claim
    * that glides them keeps them (`ManualPosition.trail`). A trail already there keeps those of its axes not given.

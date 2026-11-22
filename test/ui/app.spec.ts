@@ -7192,6 +7192,84 @@ async function playWebMidi(page: Page, messages: number[][]): Promise<void> {
   }, messages);
 }
 
+test("Web MIDI: show edits keep the port and absolute releases while encoder detents stay in the active session", async ({ page }) => {
+  const play = await fakeWebMidi(page);
+  const port = "Web MIDI · Pad";
+  const heldMapping = "relative-trial-flash";
+  const encoderMapping = "relative-trial-encoder";
+  let sendRelease: (() => void) | undefined;
+  let closed = 0;
+  const generations: string[] = [];
+  await page.routeWebSocket(/\/api\/ws/, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((wire) => {
+      const request = JSON.parse(String(wire)) as { t: string; path?: string; body?: { messages?: { bytes: number[]; showSession?: string }[] } };
+      if (request.t === "req" && request.path?.endsWith("/midi.web.closed")) closed++;
+      if (request.t === "req" && request.path?.endsWith("/midi.in")) {
+        for (const event of request.body?.messages ?? []) {
+          if (event.bytes[1] === 17 && event.showSession) generations.push(event.showSession);
+          if (event.bytes[1] === 15 && event.bytes[2] === 0) {
+            sendRelease = () => server.send(wire);
+            return;
+          }
+        }
+      }
+      server.send(wire);
+    });
+  });
+  await login(page);
+  await page.locator("nav.pages").getByRole("button", { name: "MIDI", exact: true }).click();
+  const relay = page.getByRole("checkbox", { name: /MIDI de ce navigateur/ });
+  const state = async () => {
+    const response = await page.request.get("/api/plugins/light/state", { headers: { authorization: "Bearer ui-test-token" } });
+    return (await response.json()) as { blackout: boolean; showGeneration: string; midiShowSession: string };
+  };
+  await api(page, "midi.mapping.put", { mapping: {
+    id: heldMapping, input: { type: "cc", channel: 3, number: 15, port },
+    mode: "momentary", on: { command: "blackout", args: { on: true } }, off: { command: "blackout", args: { on: false } }, feedback: "none",
+  } });
+  try {
+    await relay.check();
+    await expect(page.locator(".midi .bar span[role=status]").first()).toHaveText("Pad");
+    await play([0xb2, 15, 127]);
+    await expect.poll(async () => (await state()).blackout).toBe(true);
+    await play([0xb2, 15, 0]);
+    await expect.poll(() => Boolean(sendRelease)).toBe(true);
+    const armed = await state();
+    await api(page, "fader.put", { fader: { id: heldMapping, name: "T9 test fader", channels: [{ fixture: "bar-0", offset: 0 }], level: 0 } });
+    const next = await state();
+    expect(next.showGeneration).not.toBe(armed.showGeneration);
+    expect(next.midiShowSession).toBe(armed.midiShowSession);
+    expect(next.blackout).toBe(true);
+    expect(closed).toBe(0);
+    sendRelease?.();
+    await expect.poll(async () => (await state()).blackout).toBe(false);
+
+    // The relay was already open when this mapping was created.
+    await api(page, "midi.mapping.put", { mapping: {
+      id: encoderMapping, input: { type: "cc", channel: 3, number: 17, port, exactPort: true, encoding: "relative-offset" },
+      on: { command: "position.nudge", args: { fixtures: ["spot"] } }, levelArg: "pan", scale: { step: 0.02 }, feedback: "none",
+    } });
+    await expect(async () => {
+      await play([0xb2, 17, 64]);
+      await expect.poll(() => generations.at(-1), { timeout: 300 }).toBe(next.midiShowSession);
+    }).toPass();
+    await api(page, "position.set", { fixtures: ["spot"], pan: 0.3 });
+    await playWebMidi(page, [[0xb2, 17, 65], [0xb2, 17, 65], [0xb2, 17, 65]]);
+    await expect.poll(async () =>
+      ((await api(page, "position.list", { fixtures: ["spot"] })) as { manual: { pan: number } }[])[0]?.manual.pan,
+    ).toBeCloseTo(0.36);
+    expect(closed).toBe(0);
+  } finally {
+    await relay.uncheck();
+    await api(page, "blackout", { on: false });
+    await api(page, "position.release", { fixtures: ["spot"] });
+    await api(page, "midi.mapping.delete", { id: encoderMapping });
+    await api(page, "midi.mapping.delete", { id: heldMapping });
+    await api(page, "fader.delete", { id: heldMapping, force: true });
+  }
+});
+
 test("Web MIDI: the first connection never says « paused », even while it is on its way", async ({ page }) => {
   await fakeWebMidi(page);
   await login(page);

@@ -81,7 +81,7 @@ describe("Web MIDI batches: one request per 15 ms window for the whole page", ()
   const PAD = "Web MIDI · Pad";
   const KEYS = "Web MIDI · Keys";
   /** A clock run by hand, a millisecond at a time; the server's answer to each batch decided by `answer`. */
-  const harness = (answer: (batch: RelayBatch, n: number) => "ok" | "dropped" | { later: number } = () => "ok") => {
+  const harness = (answer: (batch: RelayBatch, n: number) => "ok" | "dropped" | { later: number } = () => "ok", preserveRelative = false) => {
     const sent: { at: number; batch: RelayBatch }[] = [];
     const timers: { fn: () => void; at: number; cancelled: boolean }[] = [];
     let now = 0;
@@ -101,6 +101,7 @@ describe("Web MIDI batches: one request per 15 ms window for the whole page", ()
       (h) => void ((h as { cancelled: boolean }).cancelled = true),
       undefined,
       () => now,
+      preserveRelative,
     );
     const advance = (ms: number) => {
       for (let i = 0; i < ms; i++) {
@@ -116,6 +117,46 @@ describe("Web MIDI batches: one request per 15 ms window for the whole page", ()
     const messages = () => sent.flatMap((s) => s.batch.messages);
     return { b, sent, advance, messages, now: () => now };
   };
+
+  it("lets the server decide how to route every CC, without an input catalogue", () => {
+    const h = harness(undefined, true);
+    for (const raw of [65, 65, 65, 67, 68]) h.b.push(PAD, [0xb0, 17, raw]);
+    h.advance(15);
+    const messages = h.messages();
+    expect(messages.filter((m) => m.ccScope !== "absolute").map((m) => m.bytes[2])).to.deep.equal([65, 65, 65, 67, 68]);
+    expect(messages.filter((m) => m.ccScope !== "relative").map((m) => m.bytes[2])).to.deep.equal([65, 65, 68]);
+    expect(h.sent.map((batch) => batch.at)).to.deep.equal([0, 15]);
+  });
+
+  it("keeps each CC's original show generation through grouping and a refused replay", () => {
+    const h = harness((_batch, n) => n === 2 ? "dropped" : "ok", true);
+    h.b.push(PAD, [0xb0, 17, 65], "first");
+    h.b.push(PAD, [0xb0, 17, 65], "first");
+    h.b.push(PAD, [0xb0, 17, 65], "second");
+    h.advance(30);
+    const sent = h.sent[1]?.batch.messages ?? [];
+    const replay = h.sent[2]?.batch.messages ?? [];
+    expect(sent.filter((m) => m.ccScope !== "absolute").map((m) => m.showSession)).to.deep.equal(["first", "second"]);
+    expect(replay.filter((m) => m.ccScope === "relative").map((m) => m.showSession)).to.deep.equal(["first", "second"]);
+    expect(replay.filter((m) => m.ccScope === "absolute").map((m) => m.showSession)).to.deep.equal(["second"]);
+  });
+
+  it("replays every relative detent of a refused batch and only the last absolute value", () => {
+    const h = harness((_batch, n) => n === 2 ? "dropped" : "ok", true);
+    for (const raw of [65, 65, 65, 67, 68]) h.b.push(PAD, [0xb0, 17, raw]);
+    h.advance(30);
+    const retry = h.sent[2]?.batch.messages ?? [];
+    expect(retry.filter((m) => m.ccScope === "relative").map((m) => m.bytes[2])).to.deep.equal([65, 65, 67, 68]);
+    expect(retry.filter((m) => m.ccScope === "absolute").map((m) => m.bytes[2])).to.deep.equal([68]);
+  });
+
+  it("does not replay refused detents after newer detents went", () => {
+    const h = harness((_batch, n) => n === 1 ? { later: 18 } : "ok", true);
+    h.b.push(PAD, [0xb0, 17, 65]);
+    h.b.push(PAD, [0xb0, 17, 63]);
+    h.advance(45);
+    expect(h.messages().map((m) => m.bytes[2])).to.deep.equal([65, 63]);
+  });
 
   it("resizes an open window without dropping its pending values or restarting its clock", () => {
     const h = harness();
