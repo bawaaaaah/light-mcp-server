@@ -31,7 +31,7 @@ export function fixtureRollbackContext(ctx: CommandContext, before: PatchedFixtu
 }
 
 export function registerVenueCommands(common: ShowCommandScope): void {
-  const { reg, engine, show, standby, venue, keepFrozenFlips, removable, sharedWithOrRefuse } = common;
+  const { reg, engine, show, standby, venue, keepFrozenFlips, removable, sharedWith, sharedWithOrRefuse } = common;
   // ---- venue
   reg.register({
     name: "venue.library",
@@ -189,15 +189,22 @@ export function registerVenueCommands(common: ShowCommandScope): void {
     titleEn: "Patch a fixture",
     hints: "DI",
     changes: ["patch", "motion"],
-    description: "Creates or updates a patched fixture (manufacturer/model/mode from the library, universe, 1-based address, role, tags, position). A universe beyond the output's is refused (unless the fixture is already there); `warning` says what is patched anyway: channels shared with another fixture, a fixture ending past channel 512 (its last channels are dropped), a missing definition, absent for this show.",
+    description: "Creates or updates a patched fixture (manufacturer/model/mode from the library, universe, 1-based address, role, tags, position). A universe beyond the output's is refused (unless the fixture is already there); `warning` says what is patched anyway: channels shared with another fixture, a fixture ending past channel 512 (its last channels are dropped), a missing definition, absent for this show. Changing the address or universe on a shared venue requires shared: all, or use venue.fixture.move for a reviewed move or a copy.",
     right: "show:write",
     profiles: ["setup"],
-    schema: z.object({ fixture: FixtureEditSchema }),
-    run: ({ fixture }, ctx: FixtureRollbackContext) => {
+    schema: z.object({ fixture: FixtureEditSchema, shared: z.literal("all").optional() }),
+    run: ({ fixture, shared }, ctx: FixtureRollbackContext) => {
       // a universe the output does not have: its light would go nowhere. A fixture already there (an
       // older patch, a smaller config) can still be edited where it is.
       const before = venue.fixtures.get(fixture.id);
       if (before) keepFrozenFlips(fixture.id, before.orientation, fixture.orientation);
+      if (before && (fixture.universe !== before.universe || fixture.address !== before.address) && !shared && !ctx[rollbackFixture]) {
+        const others = sharedWith();
+        if (others.length) throw new CommandError("invalid", say(
+          `Ce lieu est partagé avec ${others.join(", ")}. Choisir une portée avec venue.fixture.move.`,
+          `This venue is shared with ${others.join(", ")}. Choose a scope with venue.fixture.move.`,
+        ), { shared: others });
+      }
       if (fixture.universe > engine.output.count && fixture.universe !== before?.universe)
         throw new CommandError("invalid", say(`univers ${fixture.universe} hors de 1..${engine.output.count} (les univers de la sortie, Réglages)`, `universe ${fixture.universe} out of 1..${engine.output.count} (the output's universes, Settings)`));
       // ticked tracks (T5) named as venue.tracks.put accepts them

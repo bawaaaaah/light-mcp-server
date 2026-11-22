@@ -1,5 +1,7 @@
-import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
-import { cmd } from "../api";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
+import { ApiError, cmd } from "../api";
+import { useShowGeneration } from "../app-context";
+import type { PatchMoveResult, PatchMoveScope } from "../../../src/plugins/light/commands/fixture-patch-move";
 import { useT } from "../i18n-context";
 import { isHex, SWATCHES } from "../color";
 import { useFloatingMenu, useMenuFocus } from "./menu";
@@ -34,12 +36,6 @@ export interface MarkedFixture {
   orientation?: { invertPan?: boolean; invertTilt?: boolean };
 }
 
-/** Strips what venue.fixture.list adds to a patched fixture, to write the rest back whole. */
-function patched(listed: Record<string, unknown>): Record<string, unknown> {
-  const { absent: _absent, movable: _movable, channels: _channels, facing: _facing, physicalMode: _physicalMode, reset: _reset, ...stored } = listed;
-  return stored;
-}
-
 /**
  * Why a new place in the patch cannot be taken, in words; empty when it can. `universes`: how many the
  * output has (a fixture already beyond them may stay there); `channels`: the fixture's footprint.
@@ -63,7 +59,7 @@ export function placeIssue(universe: string, address: string, current: { univers
  * Right-click (or a long press, or Shift+F10 on a focused row) on a patched fixture: its name, a colour
  * to tell it at a glance (venue.fixture.mark), the pan/tilt inversions of a moving head
  * (venue.fixture.orient), its place in the patch (universe and address, checked here first, then
- * written whole with venue.fixture.put after re-reading it), and, apart, its deletion (`onDelete`,
+ * planned and applied by venue.fixture.move), and, apart, its deletion (`onDelete`,
  * the page's confirmation). Every change is saved at once; the colour is never sent to the fixture.
  * `overlaps`: the sentences naming the other fixture sharing its DMX channels. `onGone`: the fixture
  * was deleted meanwhile. Focus stays inside while it is open and goes back where it was on close.
@@ -89,6 +85,7 @@ export function FixtureMenu({
   onClose: () => void;
 }): ReactElement {
   const t = useT();
+  const generation = useShowGeneration();
   const { box, style } = useFloatingMenu(at, onClose, undefined, true, { fitVisualViewport: true });
   // Tab stays inside; the focus goes back to the row or the plan's fixture on close
   const trap = useMenuFocus(box);
@@ -100,8 +97,20 @@ export function FixtureMenu({
   const ownLock: LockLevel = lockView?.lock.heads[fixture.id] ?? "off";
   const [error, setError] = useState("");
   const [warning, setWarning] = useState("");
-  const [universe, setUniverse] = useState(String(fixture.universe));
-  const [address, setAddress] = useState(String(fixture.address));
+  const [movePlan, setMovePlan] = useState<(PatchMoveResult & { generation?: string }) | null>(null);
+  const [moving, setMoving] = useState(false);
+  const [moveNote, setMoveNote] = useState("");
+  const copyMoveButton = useRef<HTMLButtonElement>(null);
+  const moveButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (movePlan) copyMoveButton.current?.focus(); }, [movePlan]);
+  const [place, setPlace] = useState({ generation, universe: String(fixture.universe), address: String(fixture.address) });
+  const currentEdit = generation !== undefined && place.generation === generation;
+  const universe = currentEdit ? place.universe : String(fixture.universe);
+  const address = currentEdit ? place.address : String(fixture.address);
+  const editPlace = (field: "universe" | "address", value: string) => {
+    setPlace({ generation, universe, address, [field]: value });
+    setMovePlan(null);
+  };
   const moved = Number(universe) !== fixture.universe || Number(address) !== fixture.address;
   const issue = placeIssue(universe, address, fixture, t, universes, fixture.channels);
   const problem = issue?.message ?? "";
@@ -115,20 +124,43 @@ export function FixtureMenu({
     setError("");
     void cmd("venue.fixture.orient", { id: fixture.id, [axis]: next }).then(onSaved, (e: Error) => setError(e.message));
   };
-  /** Re-reads the whole fixture (the list may have moved on since the menu opened), then writes it back with the new place. */
-  const move = async () => {
-    if (!moved || problem) return;
+  const move = async (shared?: PatchMoveScope) => {
+    if (!generation || !currentEdit || !moved || problem || moving) return;
     setError("");
     setWarning("");
+    setMoveNote("");
+    setMoving(true);
     try {
-      const fresh = (await cmd<Record<string, unknown>[]>("venue.fixture.list")).find((x) => x.id === fixture.id);
-      if (!fresh) return onGone();
-      const r = await cmd<{ warning?: string }>("venue.fixture.put", { fixture: { ...patched(fresh), universe: Number(universe), address: Number(address) } });
-      setWarning(r.warning ?? "");
+      const scope = { showGeneration: generation };
+      const args = { id: fixture.id, universe: Number(universe), address: Number(address) };
+      if (shared && movePlan?.generation !== generation) {
+        setMovePlan(null);
+        return;
+      }
+      const plan = shared ? movePlan : await cmd<PatchMoveResult>("venue.fixture.move", { ...args, dryRun: true }, scope);
+      if (plan?.gone) return onGone();
+      if (!plan) return;
+      if (plan.sharedWith.length && !shared) {
+        setMovePlan({ ...plan, generation });
+        return;
+      }
+      const revision = shared === "copy" ? plan.copyRevision : plan.revision;
+      const result = await cmd<PatchMoveResult>("venue.fixture.move", { ...args, revision, ...(shared ? { shared } : {}) }, scope);
+      if (result.gone) return onGone();
+      setMovePlan(null);
+      setWarning(result.warnings.join(" ; "));
+      if (result.detached) setMoveNote(t.fixtureMode.doneCopy);
       onSaved();
     } catch (e) {
+      if (e instanceof ApiError && e.detail?.plan) setMovePlan(null);
       setError((e as Error).message);
+    } finally {
+      setMoving(false);
     }
+  };
+  const cancelMove = () => {
+    setMovePlan(null);
+    requestAnimationFrame(() => moveButton.current?.focus());
   };
   const remove = () => {
     setError("");
@@ -256,13 +288,13 @@ export function FixtureMenu({
         <div className="row">
           <label>
             <span>{t.universe}</span>
-            <input type="number" min={1} max={universes} step={1} value={universe} aria-invalid={issue?.field === "universe"} aria-describedby={issue?.field === "universe" ? placeHint : undefined} onChange={(e) => setUniverse(e.target.value)} onKeyDown={onPlaceKey} />
+            <input type="number" min={1} max={universes} step={1} value={universe} aria-invalid={issue?.field === "universe"} aria-describedby={issue?.field === "universe" ? placeHint : undefined} disabled={moving} onChange={(e) => editPlace("universe", e.target.value)} onKeyDown={onPlaceKey} />
           </label>
           <label>
             <span>{t.address}</span>
-            <input type="number" min={1} max={512} step={1} value={address} aria-invalid={issue?.field === "address"} aria-describedby={issue?.field === "address" ? placeHint : undefined} onChange={(e) => setAddress(e.target.value)} onKeyDown={onPlaceKey} />
+            <input type="number" min={1} max={512} step={1} value={address} aria-invalid={issue?.field === "address"} aria-describedby={issue?.field === "address" ? placeHint : undefined} disabled={moving} onChange={(e) => editPlace("address", e.target.value)} onKeyDown={onPlaceKey} />
           </label>
-          <button disabled={!moved || Boolean(problem)} aria-describedby={problem ? placeHint : undefined} onClick={() => void move()}>
+          <button ref={moveButton} disabled={!currentEdit || !moved || Boolean(problem) || moving} aria-describedby={problem ? placeHint : undefined} onClick={() => void move()}>
             {t.fixtureMoveDo}
           </button>
         </div>
@@ -271,6 +303,19 @@ export function FixtureMenu({
             {problem}
           </small>
         )}
+        {movePlan && movePlan.generation === generation && (
+          <div className="mode-plan" role="region" aria-label={t.fixtureMoveScope}>
+            <small className="warn">{t.fixtureMoveShared.replace("{list}", movePlan.sharedWith.join(", "))}</small>
+            {movePlan.warnings.map((message) => <small className="warn" key={message}>{message}</small>)}
+            <small className="hint">{t.fixtureMoveCopy.replace("{stopped}", movePlan.stopped.length ? ` (${movePlan.stopped.join(", ")})` : "")}</small>
+            <div className="mode-actions">
+              <button ref={copyMoveButton} disabled={moving} onClick={() => void move("copy")}>{t.fixtureMode.sharedCopy}</button>
+              <button disabled={moving} onClick={() => void move("all")}>{t.fixtureMode.sharedAll}</button>
+              <button className="ghost" disabled={moving} onClick={cancelMove}>{t.fixtureMode.cancel}</button>
+            </div>
+          </div>
+        )}
+        {moveNote && <small role="status">{moveNote}</small>}
         {warning && <small className="warn">{warning}</small>}
       </fieldset>
       <DmxModeSection fixture={fixture} onSaved={onSaved} />

@@ -145,6 +145,20 @@ export class ConfigCell {
     return this.enqueue(async () => { await this.store()?.set(this.persisted()); });
   }
 
+  /** A staged venue switch must be durable before the runtime leaves its active show. */
+  saveShowTarget(target: Pick<LightConfig, "show" | "venue">, activate: () => void): Promise<void> {
+    return this.enqueue(async () => {
+      const store = this.store();
+      try {
+        await store?.set({ ...this.persisted(), ...target });
+        activate();
+      } catch (error) {
+        await store?.set(this.persisted());
+        throw error;
+      }
+    });
+  }
+
   /** Keep the live policy until the write succeeds. Other saves see the result in queue order. */
   configureWebMidi(patch: Partial<WebMidiRelayPolicy>): Promise<WebMidiRelayPolicy> {
     return this.enqueue(async () => {

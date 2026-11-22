@@ -9,7 +9,7 @@ import path from "node:path";
 import { z } from "zod";
 import { withArchivePacker, readArchive, type ArchiveManifest, type RestorePreview, type RestoreResult } from "../data/archive.js";
 import { definitionDirsFor, FixturePolicySchema, type FixturePolicy } from "../data/archive-fixtures.js";
-import { ID_RE, slugify, stableStringify } from "../data/store.js";
+import { FolderStore, ID_RE, slugify } from "../data/store.js";
 import { settingsOn, showsOnVenue, type ShowSettings } from "../data/show-folders.js";
 import { withDefinitionLocks } from "../venue/definition-lock.js";
 import { PatchedFixtureSchema, type PatchedFixture } from "../venue/venue.js";
@@ -23,7 +23,7 @@ export interface FileServices {
   dataRoot: string;
   current(): { show: string; venue: string };
   /** Switches the running show (and its venue). */
-  open(id: string): Promise<void>;
+  open(id: string, beforeStagedActivation?: () => void): Promise<void>;
   /** Writes pending live values, so a copy or an archive has them. */
   flush(): void;
   /** Re-reads the current show and venue from disk (after a reset or a restore). */
@@ -110,7 +110,17 @@ export function runAutoBackup(s: FileServices, changedSince: boolean, now = new 
   });
 }
 
-export function registerFileCommands(reg: CommandRegistry, s: FileServices): void {
+export interface VenueDetachment {
+  show: string;
+  venue: string;
+  from?: string;
+  detached: boolean;
+  sharedWith: string[];
+}
+
+export type CopyOpenVenue = (prepare: (root: string) => void, beforeActivation: () => void) => Promise<VenueDetachment>;
+
+export function registerFileCommands(reg: CommandRegistry, s: FileServices): CopyOpenVenue {
   const showsDir = path.join(s.dataRoot, "shows");
   const sharedDefinitions = [path.join(s.dataRoot, "fixtures")];
   const venuesDir = path.join(s.dataRoot, "venues");
@@ -125,7 +135,7 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): voi
   const settingsOf = (id: string) => settingsOn(s.dataRoot, id);
   const writeSettings = (id: string, patch: Record<string, unknown>) => {
     mkdirSync(showDir(id), { recursive: true });
-    writeFileSync(path.join(showDir(id), "show.json"), stableStringify({ ...settingsOf(id), ...patch }));
+    new FolderStore(showDir(id)).writeManifest("show.json", { ...settingsOf(id), ...patch });
   };
   const known = (id: string) => {
     if (!ID_RE.test(id) || !existsSync(showDir(id))) throw new Error(say(`show inconnu : ${id}`, `unknown show: ${id}`));
@@ -141,10 +151,19 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): voi
     return path.join(backupsDir, file);
   };
 
+  const preparingVenues = new Set<string>();
+  const requirePublishedVenue = (id: string) => {
+    if (preparingVenues.has(id)) throw new CommandError("failed", say(
+      "Une copie de ce lieu est en cours. Réessayez.",
+      "A copy of this venue is in progress. Try again.",
+    ));
+  };
   /** Venue folders, and the shows that play on each. */
-  const venueIds = () => (existsSync(venuesDir) ? readdirSync(venuesDir).filter((id) => ID_RE.test(id) && statSync(path.join(venuesDir, id)).isDirectory()) : []);
+  const venueIds = () => (existsSync(venuesDir) ? readdirSync(venuesDir)
+    .filter((id) => ID_RE.test(id) && !preparingVenues.has(id) && statSync(path.join(venuesDir, id)).isDirectory()) : []);
   const showsOn = (venueId: string, except?: string) => showsOnVenueOrThrow(s.dataRoot, venueId, except).map((x) => x.id);
   const knownVenue = (id: string) => {
+    requirePublishedVenue(id);
     if (!ID_RE.test(id) || !existsSync(path.join(venuesDir, id))) throw new Error(say(`lieu inconnu : ${id}`, `unknown venue: ${id}`));
   };
   /** The venue a show.json names, refused when it is not an id (a hand-edited or restored file must not reach outside data/venues). */
@@ -172,10 +191,10 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): voi
       });
   };
   /** Points a show at a venue; the open show is reopened on it. */
-  const attach = async (showId: string, venueId: string) => {
+  const attach = async (showId: string, venueId: string, beforeStagedActivation?: () => void) => {
     s.flush();
     writeSettings(showId, { venue: venueId });
-    if (showId === s.current().show) await s.open(showId);
+    if (showId === s.current().show) await s.open(showId, beforeStagedActivation);
   };
 
   reg.register({
@@ -220,11 +239,12 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): voi
     run: ({ name, from, venue, open, qxw }) => withDefinitionLocks(sharedDefinitions, !from && venue !== "copy", async () => {
       if (qxw && (from || !open)) throw new Error(say("un workspace QLC+ s'importe dans un show neuf, ouvert aussitôt", "a QLC+ workspace is imported into a new show, opened at once"));
       if (from) known(from);
+      const baseVenue = from ? venueOf(from) : s.current().venue;
+      if (venue !== "new") requirePublishedVenue(baseVenue);
       s.flush();
       const id = freeId(name, showsDir);
       if (from) cpSync(showDir(from), showDir(id), { recursive: true });
       else mkdirSync(showDir(id), { recursive: true });
-      const baseVenue = from ? venueOf(from) : s.current().venue;
       let venueId = baseVenue;
       if (venue !== "current") {
         venueId = freeId(id, venuesDir);
@@ -251,6 +271,7 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): voi
     schema: z.object({ id: z.string() }),
     run: async ({ id }) => {
       known(id);
+      requirePublishedVenue(venueOf(id));
       await s.open(id);
       return { id, name: settingsOf(id).name, venue: settingsOf(id).venue };
     },
@@ -299,12 +320,39 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): voi
       known(target);
       knownVenue(venue);
       const was = settingsOf(target).venue;
+      requirePublishedVenue(was);
       await attach(target, venue);
       const here = new Set(fixturesOfVenue(venue).map((f) => f.id));
       // the absent ids it keeps: those this venue has are dark for this show from now on
       return { show: target, venue, was, sharedWith: showsOn(venue, target), absent: settingsOf(target).absentFixtures.filter((i) => here.has(i)) };
     },
   });
+
+  const detach = async (target: string, prepare?: (root: string) => void, beforeActivation?: () => void): Promise<VenueDetachment> => {
+    known(target);
+    const from = venueOf(target);
+    const others = showsOn(from, target);
+    if (!others.length) return { show: target, venue: from, detached: false, sharedWith: [] };
+    return withDefinitionLocks(sharedDefinitions, false, async () => {
+      s.flush();
+      const copy = freeId(target, venuesDir);
+      const root = path.join(venuesDir, copy);
+      preparingVenues.add(copy);
+      try {
+        copyVenue(from, copy);
+        prepare?.(root);
+        await attach(target, copy, beforeActivation);
+        return { show: target, venue: copy, from, detached: true, sharedWith: others };
+      } catch (error) {
+        // The source patch remains untouched. Reattach only if the show still names this copy.
+        if (venueOf(target) === copy) await attach(target, from);
+        if (!showsOn(copy).length) rmSync(root, { recursive: true, force: true });
+        throw error;
+      } finally {
+        preparingVenues.delete(copy);
+      }
+    });
+  };
 
   reg.register({
     name: "show.venue.detach",
@@ -316,20 +364,7 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): voi
     right: "show:write",
     profiles: ["setup"],
     schema: z.object({ show: z.string().optional() }),
-    run: async ({ show }) => {
-      const target = show ?? s.current().show;
-      known(target);
-      const from = venueOf(target);
-      const others = showsOn(from, target);
-      if (!others.length) return { show: target, venue: from, detached: false, sharedWith: [] };
-      return withDefinitionLocks(sharedDefinitions, false, async () => {
-        s.flush();
-        const copy = freeId(target, venuesDir);
-        copyVenue(from, copy);
-        await attach(target, copy);
-        return { show: target, venue: copy, from, detached: true, sharedWith: others };
-      });
-    },
+    run: ({ show }) => detach(show ?? s.current().show),
   });
 
   reg.register({
@@ -514,6 +549,7 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): voi
       return dryRun ? s.preview(bytes, fixtures) : s.restore(bytes, fixtures, keepMachine);
     },
   });
+  return (prepare, beforeActivation) => detach(s.current().show, prepare, beforeActivation);
 }
 
 /** For the download route: the path of a backup file, or undefined. */

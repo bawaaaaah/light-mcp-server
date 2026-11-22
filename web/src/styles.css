@@ -4852,7 +4852,8 @@ fieldset.checklist .checklist-search {
 .fixture-mode-preview .mode-preview-error button {
   min-height: 44px;
 }
-.dmx-mode .mode-plan {
+.dmx-mode .mode-plan,
+.fixture-place .mode-plan {
   display: grid;
   gap: 0.3em;
   margin-top: 0.4em;

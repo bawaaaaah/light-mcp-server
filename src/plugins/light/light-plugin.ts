@@ -33,6 +33,7 @@ import { registerTargetCommands } from "./commands/target-commands.js";
 import { registerInstallCommands } from "./commands/install-commands.js";
 import { registerInstallRoutes } from "./commands/install-routes.js";
 import { settingsOn } from "./data/show-folders.js";
+import { registerFixturePatchMove } from "./commands/fixture-patch-move.js";
 import { backupPath, registerFileCommands, sharedWith, showsOnVenueOrThrow, type FileServices } from "./commands/file-commands.js";
 import { registerFixtureModeCommands, showFolder } from "./commands/fixture-mode-commands.js";
 import { ActivityLog, commandNotice } from "./activity.js";
@@ -285,7 +286,7 @@ export class LightPlugin implements McpPlugin {
     this.files = {
       dataRoot,
       current: () => ({ show: this.config.show, venue: this.config.venue }),
-      open: (id) => this.openShow(id),
+      open: (id, beforeStagedActivation) => this.openShow(id, beforeStagedActivation),
       flush: () => {
         this.runtime.flushHeld(); // where a locked head is held, before a copy, an archive or a rename re-reads the show
         this.show.flushLive();
@@ -301,7 +302,10 @@ export class LightPlugin implements McpPlugin {
       importQxw: (xml) => this.commands.invoke("import.qxw", { xml, apply: true, force: true }, { origin: "ui", can: () => true }),
       showExtra: () => this.showExtra(),
     };
-    registerFileCommands(this.commands, this.files);
+    const copyOpenVenue = registerFileCommands(this.commands, this.files);
+    registerFixturePatchMove(this.commands, this.engine, this.runtime, {
+      current: () => this.files.current(), sharedWith: otherShowsSharing, copyOpenVenue,
+    });
     registerInstallCommands(this.commands, {
       dataRoot, current: () => this.files.current(), flush: () => this.files.flush(), machine: () => this.getInstallMachine(),
       reload: async (affected) => {
@@ -404,7 +408,7 @@ export class LightPlugin implements McpPlugin {
   }
 
   /** Opens another show and its venue, in place: everything live stops, every screen follows. */
-  async openShow(id: string): Promise<void> {
+  async openShow(id: string, beforeStagedActivation?: () => void): Promise<void> {
     this.show.assertAvailable();
     const showRoot = path.join(this.dataRoot, "shows", id);
     const settingsFile = path.join(showRoot, "show.json");
@@ -413,18 +417,35 @@ export class LightPlugin implements McpPlugin {
     if (!ID_RE.test(venue)) throw new Error(say(`lieu invalide dans le show ${id} : ${venue}`, `invalid venue in show ${id}: ${venue}`));
     // the open show again is a no-op, unless its venue changed (show.venue.set / detach): then it follows
     if (id === this.config.show && venue === this.config.venue) return;
-    // where the locked heads are frozen goes to the show they were frozen in, before it is left (T26)
-    this.runtime.flushHeld();
-    this.saveLive();
-    this.runtime.resetLive();
-    this.engine.setBlackout(false);
-    this.show.retarget(showRoot, path.join(this.dataRoot, "backups", "shows", id));
-    if (venue !== this.config.venue) this.venue.retarget(path.join(this.dataRoot, "venues", venue), path.join(this.dataRoot, "backups", "venues", venue), this.definitionDirs(venue));
-    this.configCell.put({ ...this.config, show: id, venue });
-    if (this.songs) Object.assign(this.songs.state, { setlist: undefined, song: undefined, section: undefined });
-    // from the retarget to here, nothing awaits: no frame can write the old show's settings into the new folder
-    this.reloadFromDisk();
-    this.recallStartup(); // the opened show's own startup snapshot
+    const activate = () => {
+      // where the locked heads are frozen goes to the show they were frozen in, before it is left (T26)
+      this.runtime.flushHeld();
+      this.saveLive();
+      this.runtime.resetLive();
+      this.engine.setBlackout(false);
+      this.show.retarget(showRoot, path.join(this.dataRoot, "backups", "shows", id));
+      if (venue !== this.config.venue) this.venue.retarget(path.join(this.dataRoot, "venues", venue), path.join(this.dataRoot, "backups", "venues", venue), this.definitionDirs(venue));
+      this.configCell.put({ ...this.config, show: id, venue });
+      if (this.songs) Object.assign(this.songs.state, { setlist: undefined, song: undefined, section: undefined });
+      // from the retarget to here, nothing awaits: no frame can write the old show's settings into the new folder
+      this.reloadFromDisk();
+      this.recallStartup(); // the opened show's own startup snapshot
+    };
+    if (beforeStagedActivation) {
+      const source = this.files.current();
+      await this.configCell.saveShowTarget({ show: id, venue }, () => {
+        const current = this.files.current();
+        const attached = ShowSettingsSchema.parse(JSON.parse(readFileSync(settingsFile, "utf8"))).venue;
+        if (current.show !== source.show || current.venue !== source.venue || attached !== venue) throw new CommandError("invalid", say(
+          "Le show ou le lieu ouvert a changé. Demandez un nouveau plan.",
+          "The open show or venue changed. Request a new plan.",
+        ));
+        beforeStagedActivation();
+        activate();
+      });
+      return;
+    }
+    activate();
     await this.configCell.save();
   }
 
