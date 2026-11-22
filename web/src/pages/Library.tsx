@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
 import { useMe, useShowSession } from "../app-context";
 import { useT } from "../i18n-context";
 import { can, cmd } from "../api";
@@ -98,8 +98,12 @@ export function LibraryPage(): ReactElement {
   const l = t.libraryPage;
   const me = useMe();
   const showSession = useShowSession();
+  const activeSession = useRef(showSession);
+  // A save can finish after changing the venue. Read the active session when it asks to refresh.
+  useLayoutEffect(() => { activeSession.current = showSession; }, [showSession]);
   const [rowsSession, setRowsSession] = useState<string>();
   const readRequest = useRef(0);
+  const focusAfterRefresh = useRef(false);
   const [rows, setRows] = useState<LibraryRow[]>([]);
   const [aliases, setAliases] = useState<AliasRow[]>([]);
   const [trash, setTrash] = useState<TrashRow[]>([]);
@@ -115,15 +119,18 @@ export function LibraryPage(): ReactElement {
   const [opening, setOpening] = useState(false);
   const [fileError, setFileError] = useState("");
 
+  /** Bumped when a dialog closes, or the refreshed results from its mutation are drawn. */
+  const [focusBack, setFocusBack] = useState(0);
   const refresh = useCallback(async () => {
+    const requestSession = activeSession.current;
     const request = ++readRequest.current;
-    if (!showSession) return;
-    const scope = { showSession };
+    if (!requestSession) return;
+    const scope = { showSession: requestSession };
     try {
       const [list, tr, d] = await Promise.all([cmd<{ definitions: LibraryRow[]; aliases: AliasRow[] }>("library.list", {}, scope), cmd<TrashRow[]>("library.trash", {}, scope), cmd<Duplicates>("library.duplicates", {}, scope)]);
       if (request !== readRequest.current) return;
       setRows(list.definitions);
-      setRowsSession(showSession);
+      setRowsSession(requestSession);
       setAliases(list.aliases);
       setTrash(tr);
       setDups(d);
@@ -131,11 +138,16 @@ export function LibraryPage(): ReactElement {
       setLoadError("");
     } catch (error) {
       if (request === readRequest.current) setLoadError((error as Error).message);
+    } finally {
+      if (request === readRequest.current && focusAfterRefresh.current) {
+        focusAfterRefresh.current = false;
+        setFocusBack((n) => n + 1);
+      }
     }
-  }, [showSession]);
-  useEffect(() => void refresh(), [refresh]);
+  }, []);
+  useEffect(() => void refresh(), [refresh, showSession]);
   // a definition added, replaced or merged elsewhere (the Import page, another screen, an AI client): read again
-  useDomainEvents(["definitions", "patch", "show"], () => void refresh(), showSession);
+  useDomainEvents(["definitions", "patch", "show"], () => void refresh());
   const byId = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
   const manufacturers = useMemo(() => [...new Set(rows.map((r) => r.manufacturer))].sort((a, b) => a.localeCompare(b)), [rows]);
   const types = useMemo(() => [...new Set(rows.map((r) => r.type).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [rows]);
@@ -181,8 +193,6 @@ export function LibraryPage(): ReactElement {
     openerSection.current = el.closest("section");
     setDialog(d);
   };
-  /** Bumped when a dialog closed, once the lists it changed are drawn again: the effect below gives the keyboard back. */
-  const [focusBack, setFocusBack] = useState(0);
   const openFile = async (file: File, from: HTMLElement) => {
     setOpening(true);
     setFileError("");
@@ -204,7 +214,8 @@ export function LibraryPage(): ReactElement {
     setDialog(null);
     setNotice(message);
     // the focus once the lists are drawn again: the button the action took away (a restored entry) is gone by then
-    void refresh().then(() => setFocusBack((n) => n + 1));
+    focusAfterRefresh.current = true;
+    void refresh();
   };
   // after the dialog's own clean-up: the row's ⋯ or the button that opened it (still there), else its section's title
   useEffect(() => {

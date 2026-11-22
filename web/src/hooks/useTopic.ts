@@ -15,7 +15,7 @@ export function useTopic<T>(topic: string, initial: T): T {
  * changed while it was down (a server restart, a tablet's Wi-Fi) or before it first connected was not heard, so the page
  * reads it again.
  */
-export function useDomainEvents(domains: readonly Domain[] | "any", fn: () => void, scope?: string): void {
+export function useDomainEvents(domains: readonly Domain[] | "any", fn: () => void): void {
   useEffect(
     () => {
       const offEvents = control.subscribe("light:command", (d) => {
@@ -29,6 +29,6 @@ export function useDomainEvents(domains: readonly Domain[] | "any", fn: () => vo
       };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [domains === "any" ? domains : domains.join(","), scope],
+    [domains === "any" ? domains : domains.join(",")],
   );
 }

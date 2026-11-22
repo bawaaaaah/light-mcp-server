@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
 import { can, cmd, lightState } from "../api";
 import { useMe, useNav, useShowSession } from "../app-context";
 import { useT } from "../i18n-context";
@@ -81,6 +81,9 @@ export function VenuePage(): ReactElement {
   const nav = useNav();
   const me = useMe();
   const showSession = useShowSession();
+  const activeSession = useRef(showSession);
+  // A save can finish after changing the venue. Read the active session when it asks to refresh.
+  useLayoutEffect(() => { activeSession.current = showSession; }, [showSession]);
   const [fixturesSession, setFixturesSession] = useState<string>();
   const currentSession = fixturesSession === showSession ? fixturesSession : undefined;
   const canWrite = me !== null && can(me, "show:write");
@@ -156,12 +159,13 @@ export function VenuePage(): ReactElement {
 
   const fixtureRead = useRef(0);
   const refresh = useCallback(() => {
+    const requestSession = activeSession.current;
     const request = ++fixtureRead.current;
-    if (showSession) {
-      void cmd<Fixture[]>("venue.fixture.list", {}, { showSession }).then((list) => {
+    if (requestSession) {
+      void cmd<Fixture[]>("venue.fixture.list", {}, { showSession: requestSession }).then((list) => {
         if (request !== fixtureRead.current) return;
         setFixtures(list);
-        setFixturesSession(showSession);
+        setFixturesSession(requestSession);
       }, (e: Error) => {
         if (request === fixtureRead.current) setError(e.message);
       });
@@ -178,7 +182,7 @@ export function VenuePage(): ReactElement {
     void cmd<Zone[]>("stage.zone.list").then(setZones).catch(() => undefined);
     void cmd<VenueRow[]>("venue.list").then(setVenueRows).catch((e: Error) => setError(e.message));
     void cmd<ShowRow[]>("show.list").then(setShowRows).catch(() => undefined);
-  }, [showSession]);
+  }, []);
   const libraryRead = useRef(0);
   const loadLibrary = useCallback(() => {
     const request = ++libraryRead.current;
@@ -189,8 +193,8 @@ export function VenuePage(): ReactElement {
   useEffect(() => {
     refresh();
     loadLibrary();
-  }, [refresh, loadLibrary]);
-  useDomainEvents(["patch", "canvases", "zones", "show", "shows", "definitions", "machine"], refresh, showSession);
+  }, [refresh, loadLibrary, showSession]);
+  useDomainEvents(["patch", "canvases", "zones", "show", "shows", "definitions", "machine"], refresh);
   useDomainEvents(["definitions", "show"], loadLibrary);
   const run = (name: string, args: unknown) => cmd(name, args).catch((e: Error) => setError(e.message));
   /** The open venue's row (venue.list), and the other shows that play on it. */
