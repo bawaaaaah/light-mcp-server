@@ -108,7 +108,7 @@ test("creates a 16-bit fixture, inspects its DMX modes, previews, saves and rest
   await editor.getByText("Liaisons entre canaux", { exact: true }).click();
   await editor.getByRole("combobox", { name: "Canal à relier" }).selectOption({ label: "2 · Pan fin" });
   await editor.getByRole("combobox", { name: "Agit sur", exact: true }).selectOption({ label: "1 · Pan" });
-  await editor.getByText("Têtes", { exact: true }).click();
+  await editor.getByText("Têtes et zones", { exact: true }).click();
   await editor.getByRole("button", { name: "Ajouter une tête" }).click();
   const prepare = editor.getByRole("button", { name: "Vérifier avant d’enregistrer" });
   await expect(prepare).toBeDisabled();
@@ -830,5 +830,133 @@ test("edits inclusive no-fade ranges for the selected fixture mode", async ({ pa
     await command(request, "venue.fixture.fadeRanges.put", {
       fixture: "spot", correctionTarget: { fixture: "spot", version, settingsVersion }, rules: baseline,
     });
+  }
+});
+
+test("edits the effective shared definition from Library and the patched mode from Venue", async ({ page, request }) => {
+  const model = "Barre couleur";
+  const filename = "test-editor-colour.qxf";
+  const shared = `shared/${filename}`;
+  const source = { kind: "library", id: shared, action: "copy" };
+  const xml = `<FixtureDefinition><Manufacturer>${manufacturer}</Manufacturer><Model>${model}</Model><Type>LED Bar (Pixels)</Type>
+    <Channel Name="Emitter A"><Group>Nothing</Group></Channel><Channel Name="Emitter B"><Group>Nothing</Group></Channel><Channel Name="Emitter C"><Group>Nothing</Group></Channel>
+    <Mode Name="Short"><Channel Number="0">Emitter A</Channel></Mode>
+    <Mode Name="Pixels"><Channel Number="0">Emitter A</Channel><Channel Number="1">Emitter B</Channel><Channel Number="2">Emitter C</Channel></Mode>
+    </FixtureDefinition>`;
+  await command(request, "fixture.definition.add", { name: filename, xml });
+  await command(request, "venue.fixture.put", { fixture: { id: fixedId, name: "Barre test éditeur", manufacturer, model, mode: "Pixels", universe: 2, address: 101 } });
+  try {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await openLibrary(page);
+    const fromLibrary = page.getByRole("button", { name: `Modifier la définition de ${manufacturer} ${model}`, exact: true });
+    await fromLibrary.click();
+    await expect(page.getByRole("dialog", { name: "Modifier la définition", exact: true })).toContainText("Les shows de ce lieu utiliseront cette copie.");
+    await page.getByRole("button", { name: "Annuler", exact: true }).click();
+    await expect(fromLibrary).toBeFocused();
+    const fixture = async () => (await command<{ id: string; definition: { id: string; mode: string } }[]>(request, "venue.fixture.list"))
+      .find(({ id }) => id === fixedId)?.definition;
+    expect(await fixture()).toMatchObject({ id: shared, mode: "Pixels" });
+    await snap(page.locator(".library-page"), "desktop-edit-definition");
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "Lieu", exact: true }).click();
+    await page.getByRole("button", { name: "Modifier la définition de Barre test éditeur", exact: true }).click();
+    await page.getByRole("button", { name: "Créer la copie et modifier", exact: true }).click();
+    const editor = editorOf(page);
+    await expect(editor.getByRole("tab", { name: "Modes" })).toHaveAttribute("aria-selected", "true");
+    await expect(editor.getByRole("textbox", { name: "Nom du mode" })).toHaveValue("Pixels");
+    await snap(editor, "phone-patched-definition");
+    expect(await fixture()).toMatchObject({ id: `venue/${filename}`, mode: "Pixels" });
+
+    await editor.getByRole("tab", { name: "Canaux" }).click();
+    for (const [position, component] of ["Red", "Green", "Blue"].entries()) {
+      await editor.getByRole("combobox", { name: "Canal", exact: true }).selectOption({ label: `${position + 1} · Emitter ${"ABC"[position]}` });
+      await editor.getByRole("combobox", { name: "Couleur de la LED" }).selectOption(component);
+    }
+    await snap(editor, "phone-led-component");
+    await editor.getByRole("tab", { name: "Modes" }).click();
+    await editor.getByText("Têtes et zones", { exact: true }).click();
+    await editor.getByRole("button", { name: "Ajouter une tête" }).click();
+    const head = editor.getByRole("group", { name: "Tête 1" });
+    for (const [position, name] of ["A", "B", "C"].entries()) {
+      await head.getByRole("checkbox", { name: `${position + 1} · Emitter ${name}` }).check();
+    }
+    await editor.getByRole("button", { name: "Vérifier avant d’enregistrer" }).click();
+    await editor.getByRole("button", { name: "Enregistrer la définition" }).click();
+    await expect(editor.getByRole("status").filter({ hasText: "Définition enregistrée." })).toBeVisible();
+    const channels = await command<{ id: string; channels: { color?: string }[] }[]>(request, "venue.fixture.channels");
+    expect(channels.find(({ id }) => id === fixedId)?.channels.map(({ color }) => color)).toEqual(["red", "green", "blue"]);
+    const saved = await command<{ xml: string }>(request, "library.get", { id: `venue/${filename}` });
+    expect(parseQxf(saved.xml).modes[1]?.heads).toEqual([[0, 1, 2]]);
+    const original = await command<{ draft: QxfDraft }>(request, "library.edit.open", { source });
+    expect(original.draft.channels.map(({ group }) => group)).toEqual(["Nothing", "Nothing", "Nothing"]);
+  } finally {
+    await command(request, "venue.fixture.delete", { id: fixedId });
+    await command(request, "library.delete", { id: shared });
+  }
+});
+
+test("keeps an in-flight definition copy and old library rows bound to their original venue", async ({ page, request }) => {
+  const open = (await command<{ id: string; active: boolean }[]>(request, "venue.list")).find(({ active }) => active);
+  if (!open) throw new Error("Expected an active venue");
+  const other = await command<{ id: string; venue: string }>(request, "show.create", { name: "Show test copie définition", venue: "new", open: false });
+  let releaseCopy!: () => void;
+  let copyWritten!: () => void;
+  let releaseRows!: () => void;
+  const copyReady = new Promise<void>((resolve) => { copyWritten = resolve; });
+  const copyHeld = new Promise<void>((resolve) => { releaseCopy = resolve; });
+  const rowsHeld = new Promise<void>((resolve) => { releaseRows = resolve; });
+  let holdRows = false;
+  let editorOpened = 0;
+  let originalSession: string | undefined;
+  page.on("request", (call) => {
+    if (call.url().endsWith("/commands/library.edit.open")) editorOpened++;
+  });
+  try {
+    await openLibrary(page);
+    const edit = page.getByRole("button", { name: "Modifier la définition de Test Spot 7", exact: true });
+    await edit.click();
+    await page.route("**/commands/library.list", async (route) => {
+      if (holdRows) await rowsHeld;
+      await route.continue();
+    });
+    await page.route("**/commands/library.duplicate", async (route) => {
+      originalSession = route.request().headers()["x-light-show-session"];
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      copyWritten();
+      await copyHeld;
+      await route.fulfill({ response });
+    }, { times: 1 });
+
+    const copyResponse = page.waitForResponse("**/commands/library.duplicate");
+    await page.getByRole("button", { name: "Créer la copie et modifier", exact: true }).click();
+    await copyReady;
+    holdRows = true;
+    await command(request, "show.venue.set", { venue: other.venue });
+    if (!originalSession) throw new Error("Expected the copy to carry its original show session");
+    const staleCopy = await request.post("/api/plugins/light/commands/library.duplicate", {
+      headers: { authorization: "Bearer ui-test-token", "x-light-show-session": originalSession },
+      data: { id: "shared/spot.qxf", sameName: true, requireEffective: true },
+    });
+    expect(staleCopy.status()).toBe(409);
+    const warning = page.getByRole("dialog", { name: "Modifier la définition", exact: true });
+    await expect(warning.getByRole("alert")).toContainText("Le show ou le lieu ouvert a changé.");
+    releaseCopy();
+    await copyResponse;
+    await warning.getByRole("button", { name: "Fermer", exact: true }).click();
+    expect(editorOpened).toBe(0);
+    await expect(editorOf(page)).toHaveCount(0);
+    await expect(edit).toBeDisabled();
+    releaseRows();
+    await expect(edit).toBeEnabled();
+    const library = await command<{ definitions: { id: string }[] }>(request, "library.list");
+    expect(library.definitions.some(({ id }) => id === "venue/spot.qxf")).toBe(false);
+  } finally {
+    releaseRows();
+    releaseCopy();
+    await command(request, "show.venue.set", { venue: open.id });
+    await command(request, "library.delete", { id: "venue/spot.qxf" });
+    await command(request, "show.delete", { id: other.id });
   }
 });

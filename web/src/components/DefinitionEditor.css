@@ -563,3 +563,8 @@
     min-height: 44px;
   }
 }
+
+.qxf-editor .qxf-emitter {
+  max-width: 25rem;
+  margin-bottom: 0.65rem;
+}

@@ -2998,6 +2998,18 @@ table.rules td {
 .library-page .folder-chip.venue {
   color: var(--accent);
 }
+.fixture-definition-action {
+  display: block;
+  margin-top: 0.2rem;
+  padding-inline: 0.45rem;
+  text-align: start;
+  white-space: normal;
+}
+@media (pointer: coarse) {
+  .fixture-definition-action {
+    min-height: 44px;
+  }
+}
 .library-page .row-actions {
   min-width: 2.4em;
   color: var(--text);

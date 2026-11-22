@@ -13,3 +13,7 @@ export const useMe = (): Role | null => useContext(Me);
 /** Identity of the active show session for requests prepared on an earlier screen. */
 export const ShowGeneration = createContext<string | undefined>(undefined);
 export const useShowGeneration = (): string | undefined => useContext(ShowGeneration);
+
+/** Stable during edits. Changes when the server reloads the active show or venue. */
+export const ShowSession = createContext<string | undefined>(undefined);
+export const useShowSession = (): string | undefined => useContext(ShowSession);

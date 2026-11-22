@@ -5,10 +5,11 @@ import { invalidPhysicalValue, isPhysicalInteger, isSlotColour, moveDraftRow, ph
 import { useT } from "../i18n-context";
 import { capabilityTags } from "../../../src/plugins/light/venue/qxf-capabilities";
 import { uniqueId } from "../util";
-import { capabilityPresets, channelGroups, channelPresets, colours } from "../qxf-editor-options";
+import { capabilityPresets, channelGroups, channelPresets, colours, ledComponents } from "../qxf-editor-options";
 
 const optical = ["panMax", "tiltMax", "beamAngleMin", "beamAngle"] as const;
 const mechanical = ["width", "height", "depth", "weight", "power"] as const;
+const fineLedPresets = new Set(["Red", "Green", "Blue", "White"]);
 
 export type NewId = (stem: string) => string;
 const optional = (value: string): string | undefined => value === "" ? undefined : value;
@@ -179,6 +180,12 @@ export function ChannelFields({ draft, original, images, uploadGobo, active, set
   const inModes = channel ? draft.modes.filter((mode) => mode.channels.some((slot) => slot.channel === channel.id)) : [];
   const unused = rows.filter((item) => !draft.modes.some((mode) => mode.channels.some((slot) => slot.channel === item.id)));
   const issues = channel ? rangeIssues(channel) : undefined;
+  const emitterHint = useId();
+  const emitter = channel && ledComponents.find((component) =>
+    channel.preset === `Intensity${component}` ||
+    (fineLedPresets.has(component) && channel.preset === `Intensity${component}Fine`) ||
+    (!channel.preset && channel.group === "Intensity" && channel.colour === component),
+  );
   return (
     <section className="qxf-workspace" aria-label={t.channels}>
       <aside className="qxf-workspace-list">
@@ -206,6 +213,21 @@ export function ChannelFields({ draft, original, images, uploadGobo, active, set
                 setActive((rows[index + 1] ?? rows[index - 1])?.id ?? "");
               }} />
           </div>
+          <label className="field qxf-emitter">
+            <span>{t.emitter}</span>
+            <select value={emitter ?? ""} aria-describedby={emitterHint} onChange={(event) => {
+              const component = ledComponents.find((item) => item === event.target.value);
+              if (!component) return;
+              const fine = channel.byte === 1 || channel.preset?.endsWith("Fine") === true;
+              const finePreset = fine && fineLedPresets.has(component);
+              update({ ...channel, group: "Intensity", byte: fine ? 1 : channel.byte,
+                preset: `Intensity${component}${finePreset ? "Fine" : ""}`, colour: component });
+            }}>
+              <option value="" disabled>{t.emitterCustom}</option>
+              {ledComponents.map((component) => <option key={component} value={component}>{t.emitters[component]}</option>)}
+            </select>
+            <small id={emitterHint} className="hint">{t.emitterHelp}</small>
+          </label>
           <div className="qxf-fields">
             <div ref={mountedName}>
               <DraftText label={t.channelName} value={channel.name} onChange={(value) => update({ ...channel, name: value })} />
@@ -343,6 +365,39 @@ function ModeLayoutFields({ mode, channels, physical, images, newId, onChange }:
   };
   return (
     <>
+      {slots.length > 0 && (
+        <details className="qxf-subsection qxf-disclosure">
+          <summary>{t.heads}{mode.heads.length > 0 ? ` (${mode.heads.length})` : ""}</summary>
+          <p className="hint">{t.headHelp}</p>
+          <div className="qxf-heads">
+            {mode.heads.map((head, index) => {
+              const label = `${t.head} ${index + 1}`;
+              const empty = !head.channels.length;
+              const errorId = `${headsId}-${index}`;
+              return (
+                <fieldset key={head.id} tabIndex={-1} data-qxf-head={head.id}
+                  aria-invalid={empty || undefined} aria-describedby={empty ? errorId : undefined}>
+                  <legend>{label}</legend>
+                  {empty && <p className="error qxf-field-error" id={errorId}>{t.emptyHead}</p>}
+                  <div className="qxf-head-choices">
+                    {slots.map(({ id }) => (
+                      <label className="inline" key={id}>
+                        <input type="checkbox" checked={head.channels.includes(id)} onChange={(event) => {
+                          const next = event.target.checked ? head.channels.concat(id) : head.channels.filter((slot) => slot !== id);
+                          onChange({ ...mode, heads: replaceDraftRow(mode.heads, { ...head, channels: next }) });
+                        }} />
+                        {slotName(id)}
+                      </label>
+                    ))}
+                  </div>
+                  <RowActions label={label} onRemove={() => onChange({ ...mode, heads: mode.heads.filter(({ id }) => id !== head.id) })} />
+                </fieldset>
+              );
+            })}
+          </div>
+          <button type="button" onClick={() => onChange({ ...mode, heads: mode.heads.concat({ id: newId("head"), channels: [] }) })}>{t.addHead}</button>
+        </details>
+      )}
       <section className="qxf-subsection" aria-label={t.modeOrder}>
         <h3>{t.modeOrder}</h3>
         {!slots.length && <p className="hint">{t.noSlots}</p>}
@@ -397,39 +452,6 @@ function ModeLayoutFields({ mode, channels, physical, images, newId, onChange }:
               </select>
             </label>
           </div>
-        </details>
-      )}
-      {slots.length > 0 && (
-        <details className="qxf-subsection qxf-disclosure">
-          <summary>{t.heads}{mode.heads.length > 0 ? ` (${mode.heads.length})` : ""}</summary>
-          <p className="hint">{t.headHelp}</p>
-          <div className="qxf-heads">
-            {mode.heads.map((head, index) => {
-              const label = `${t.head} ${index + 1}`;
-              const empty = !head.channels.length;
-              const errorId = `${headsId}-${index}`;
-              return (
-                <fieldset key={head.id} tabIndex={-1} data-qxf-head={head.id}
-                  aria-invalid={empty || undefined} aria-describedby={empty ? errorId : undefined}>
-                  <legend>{label}</legend>
-                  {empty && <p className="error qxf-field-error" id={errorId}>{t.emptyHead}</p>}
-                  <div className="qxf-head-choices">
-                    {slots.map(({ id }) => (
-                      <label className="inline" key={id}>
-                        <input type="checkbox" checked={head.channels.includes(id)} onChange={(event) => {
-                          const next = event.target.checked ? head.channels.concat(id) : head.channels.filter((slot) => slot !== id);
-                          onChange({ ...mode, heads: replaceDraftRow(mode.heads, { ...head, channels: next }) });
-                        }} />
-                        {slotName(id)}
-                      </label>
-                    ))}
-                  </div>
-                  <RowActions label={label} onRemove={() => onChange({ ...mode, heads: mode.heads.filter(({ id }) => id !== head.id) })} />
-                </fieldset>
-              );
-            })}
-          </div>
-          <button type="button" onClick={() => onChange({ ...mode, heads: mode.heads.concat({ id: newId("head"), channels: [] }) })}>{t.addHead}</button>
         </details>
       )}
       <details className="qxf-subsection qxf-disclosure">

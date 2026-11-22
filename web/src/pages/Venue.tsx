@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
 import { can, cmd, lightState } from "../api";
-import { useMe, useNav } from "../app-context";
+import { useMe, useNav, useShowSession } from "../app-context";
 import { useT } from "../i18n-context";
 import { useDomainEvents } from "../hooks/useTopic";
 import { useMotionLock } from "../hooks/useMotionLock";
@@ -11,6 +11,7 @@ import { Calibration } from "../components/Calibration";
 import { SharedSights } from "../components/SharedSights";
 import { RulesPanel } from "../components/RulesPanel";
 import { FixtureMenu, type MarkedFixture } from "../components/FixtureMenu";
+import { EditFixtureDefinition, type FixtureDefinitionTarget } from "../components/EditFixtureDefinition";
 import { FixtureModePreview } from "../components/FixtureModePreview";
 import { PhysicalModeDialog, PhysicalModeStatus, type PhysicalModeFixture, type PhysicalModeReview } from "../components/PhysicalMode";
 import { hasQxfFile, QxfExport } from "../components/QxfExport";
@@ -37,6 +38,7 @@ interface Fixture extends PhysicalModeFixture, Pick<MarkedFixture, "reset"> {
   /** Patched under a model that is an alias (T20b): the definition and mode it really plays. */
   resolvesAs?: { manufacturer: string; model: string; mode: string };
   mode: string;
+  definition?: FixtureDefinitionTarget;
   role?: string;
   target?: string;
   mount?: string;
@@ -78,12 +80,16 @@ export function VenuePage(): ReactElement {
   const t = useT();
   const nav = useNav();
   const me = useMe();
+  const showSession = useShowSession();
+  const [fixturesSession, setFixturesSession] = useState<string>();
+  const currentSession = fixturesSession === showSession ? fixturesSession : undefined;
   const canWrite = me !== null && can(me, "show:write");
   const [surveyOpened, setSurveyOpened] = useState(false);
   const lockView = useMotionLock();
   const [library, setLibrary] = useState<Def[]>([]);
   const [fixtures, setFixtures] = useState<Fixture[]>([]);
   const [physicalReview, setPhysicalReview] = useState<PhysicalModeReview | null>(null);
+  const [definitionTarget, setDefinitionTarget] = useState<{ target: FixtureDefinitionTarget; showSession: string }>();
   const patchHeading = useRef<HTMLHeadingElement>(null);
   const [canvases, setCanvases] = useState<Canvas[]>([]);
   const [zones, setZones] = useState<Zone[]>([]);
@@ -151,11 +157,15 @@ export function VenuePage(): ReactElement {
   const fixtureRead = useRef(0);
   const refresh = useCallback(() => {
     const request = ++fixtureRead.current;
-    void cmd<Fixture[]>("venue.fixture.list").then((list) => {
-      if (request === fixtureRead.current) setFixtures(list);
-    }, (e: Error) => {
-      if (request === fixtureRead.current) setError(e.message);
-    });
+    if (showSession) {
+      void cmd<Fixture[]>("venue.fixture.list", {}, { showSession }).then((list) => {
+        if (request !== fixtureRead.current) return;
+        setFixtures(list);
+        setFixturesSession(showSession);
+      }, (e: Error) => {
+        if (request === fixtureRead.current) setError(e.message);
+      });
+    }
     void cmd<{ overlaps: { a: string; b: string; message: string }[]; missingDefinitions: { id: string }[] }>("venue.patch.check")
       .then(({ overlaps: list, missingDefinitions }) => {
         setUndefinedFixtures(new Set(missingDefinitions.map((m) => m.id)));
@@ -168,7 +178,7 @@ export function VenuePage(): ReactElement {
     void cmd<Zone[]>("stage.zone.list").then(setZones).catch(() => undefined);
     void cmd<VenueRow[]>("venue.list").then(setVenueRows).catch((e: Error) => setError(e.message));
     void cmd<ShowRow[]>("show.list").then(setShowRows).catch(() => undefined);
-  }, []);
+  }, [showSession]);
   const libraryRead = useRef(0);
   const loadLibrary = useCallback(() => {
     const request = ++libraryRead.current;
@@ -180,7 +190,7 @@ export function VenuePage(): ReactElement {
     refresh();
     loadLibrary();
   }, [refresh, loadLibrary]);
-  useDomainEvents(["patch", "canvases", "zones", "show", "shows", "definitions", "machine"], refresh);
+  useDomainEvents(["patch", "canvases", "zones", "show", "shows", "definitions", "machine"], refresh, showSession);
   useDomainEvents(["definitions", "show"], loadLibrary);
   const run = (name: string, args: unknown) => cmd(name, args).catch((e: Error) => setError(e.message));
   /** The open venue's row (venue.list), and the other shows that play on it. */
@@ -329,6 +339,16 @@ export function VenuePage(): ReactElement {
                       </span>
                     )}
                     <PhysicalModeStatus fixture={f} canWrite={canWrite} onOpen={setPhysicalReview} />
+                    {canWrite && f.definition && (
+                      <button type="button" className="ghost fixture-definition-action" aria-haspopup="dialog"
+                        aria-label={t.definitionEditor.editDefinitionOf.replace("{name}", () => f.name)}
+                        disabled={!currentSession}
+                        onClick={() => {
+                          if (f.definition && currentSession) setDefinitionTarget({ target: f.definition, showSession: currentSession });
+                        }}>
+                        {t.definitionEditor.editDefinition}
+                      </button>
+                    )}
                   </td>
                   <td className="nowrap" title={overlaps[f.id]?.join("\n")}>
                     U{f.universe}.{f.address}
@@ -347,6 +367,9 @@ export function VenuePage(): ReactElement {
               ))}
             </tbody>
           </table>
+          {definitionTarget && (
+            <EditFixtureDefinition {...definitionTarget} onClose={() => setDefinitionTarget(undefined)} onSaved={refresh} />
+          )}
           {physicalReview && (
             <PhysicalModeDialog
               review={physicalReview}

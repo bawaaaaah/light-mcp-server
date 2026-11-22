@@ -53,8 +53,10 @@ const commandOf = (change: Change) => change.kind === "save" ? "library.edit" : 
 const sections = ["identity", "channels", "modes", "physical", "audition", "corrections", "history"] as const;
 type Section = (typeof sections)[number];
 
-export function DefinitionEditor({ initialSource, onClose, onSaved }: {
+export function DefinitionEditor({ initialSource, initialMode, showSession, onClose, onSaved }: {
   initialSource: QxfEditSource;
+  initialMode?: string;
+  showSession?: string;
   onClose: () => void;
   onSaved: () => void;
 }): ReactElement {
@@ -65,7 +67,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
   const [opened, setOpened] = useState<EditableDefinition>();
   const [draft, setDraft] = useState<QxfDraft>();
   const [uploadedImages, setUploadedImages] = useState<GoboReference[]>([]);
-  const [tab, setTab] = useState<Section>("identity");
+  const [tab, setTab] = useState<Section>(initialMode ? "modes" : "identity");
   const [attempt, setAttempt] = useState(0);
   const [activeChannel, setActiveChannel] = useState("");
   const [activeMode, setActiveMode] = useState("");
@@ -103,16 +105,17 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
 
   useEffect(() => {
     let disposed = false;
-    void cmd<EditableDefinition>("library.edit.open", { source }).then(
+    void cmd<EditableDefinition>("library.edit.open", { source }, showSession ? { showSession } : undefined).then(
       (next) => {
         if (disposed) return;
         setOpened(next);
         setDraft(next.draft);
+        if (initialMode) setActiveMode((current) => current || next.draft.modes.find(({ name }) => name === initialMode)?.id || "");
       },
       (cause: Error) => { if (!disposed) setError(cause.message); },
     );
     return () => { disposed = true; };
-  }, [source, attempt]);
+  }, [source, attempt, initialMode, showSession]);
 
   const sourceChanged = useCallback(() => {
     setStale("source");
@@ -137,7 +140,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
   const verifyVersion = async () => {
     // The server uses one refusal for a changed source or changed review. Compare the current
     // source independently, keeping both the user's draft and the version it was based on.
-    const current = await cmd<EditableDefinition>("library.edit.open", { source }).catch(() => undefined);
+    const current = await cmd<EditableDefinition>("library.edit.open", { source }, showSession ? { showSession } : undefined).catch(() => undefined);
     if (!current) {
       setStale("unknown");
       setError(t.staleUnknown);
@@ -177,7 +180,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
   }, reportError);
   const preview = (change: Change) => void run(async () => {
     const requestPlan = async (reviewOptions: MigrationOptions) => {
-      const next = await cmd<DefinitionPlan>(commandOf(change), { ...change.args, ...reviewOptions, dryRun: true });
+      const next = await cmd<DefinitionPlan>(commandOf(change), { ...change.args, ...reviewOptions, dryRun: true }, showSession ? { showSession } : undefined);
       if (review && next.sourceVersion !== review.plan.sourceVersion) {
         sourceChanged();
         window.requestAnimationFrame(() => errorBox.current?.focus());
@@ -205,7 +208,7 @@ export function DefinitionEditor({ initialSource, onClose, onSaved }: {
   const commit = () => {
     if (!review || stale || migrationPending || review.plan.blockers.length) return;
     void run(async () => {
-      const changed = await cmd<DefinitionPlan>(commandOf(review.change), { ...review.change.args, ...review.change.migrationOptions, token: review.plan.token });
+      const changed = await cmd<DefinitionPlan>(commandOf(review.change), { ...review.change.args, ...review.change.migrationOptions, token: review.plan.token }, showSession ? { showSession } : undefined);
       setStatus({
         message: changed.unchanged ? t.unchanged : review.change.kind === "restore" ? t.restored : t.saved,
         label: `${changed.manufacturer} ${changed.model}`,

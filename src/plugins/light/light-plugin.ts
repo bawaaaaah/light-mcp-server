@@ -394,11 +394,13 @@ export class LightPlugin implements McpPlugin {
   }
 
   private showGeneration = randomUUID();
+  private showSession = randomUUID();
   private midiShowSession = randomUUID();
   private gamepadTargetChanges = 0;
 
   /** Re-reads the show and venue folders (archive restored, show reset or opened) and tells every screen. */
   private reloadFromDisk(): void {
+    this.showSession = randomUUID();
     this.showGeneration = randomUUID();
     this.midiShowSession = randomUUID();
     this.show.reloadAll();
@@ -524,11 +526,12 @@ export class LightPlugin implements McpPlugin {
     this.opts.eventBus.publish({ pluginId: this.id, type, payload, timestamp: Date.now() });
   }
 
-  state(): { show: { id: string; name: string }; showGeneration: string; midiShowSession: string; blackout: boolean; universes: number; discovery: string; standby: boolean; foreignSources: string[]; foreignLocal: string[]; program: string | null; parked: number; panicUndo: boolean; liveAi: boolean; grandMaster: number; grandMasterSmoothed: boolean; motionLock: MotionLockSummary; movingHeads: { total: number; frozen: number; hard: number } } {
+  state(): { show: { id: string; name: string }; showGeneration: string; showSession: string; midiShowSession: string; blackout: boolean; universes: number; discovery: string; standby: boolean; foreignSources: string[]; foreignLocal: string[]; program: string | null; parked: number; panicUndo: boolean; liveAi: boolean; grandMaster: number; grandMasterSmoothed: boolean; motionLock: MotionLockSummary; movingHeads: { total: number; frozen: number; hard: number } } {
     this.show.assertAvailable();
     return {
       show: { id: this.config.show, name: this.runtime?.settings.name ?? this.config.show },
       showGeneration: this.showGeneration,
+      showSession: this.showSession,
       midiShowSession: this.midiShowSession,
       program: this.runtime?.activeProgram ?? null,
       blackout: this.engine.isBlackout(),
@@ -848,6 +851,11 @@ export class LightPlugin implements McpPlugin {
         const generation = req.get("x-light-show-generation");
         if (generation !== undefined && (this.gamepadTargetChanges > 0 || generation !== this.showGeneration)) {
           res.status(409).json({ ok: false, error: say("Le pilotage doit être réactivé.", "Control needs to be enabled again.") });
+          return;
+        }
+        const session = req.get("x-light-show-session");
+        if (session !== undefined && session !== this.showSession) {
+          res.status(409).json({ ok: false, error: say("Le show ou le lieu ouvert a changé.", "The active show or venue has changed.") });
           return;
         }
         // the CLI says so (activity log); anything else over HTTP is the interface or a script

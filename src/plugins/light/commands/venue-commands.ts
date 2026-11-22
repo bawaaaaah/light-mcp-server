@@ -2,6 +2,7 @@
  * The venue's fixtures: library, patch, presence, channels, orientation, marks, arrangement, DMX explanation, patch check, reset, grouping and delete.
  * Part of the show commands (show-commands.ts registers them all, with the scope they share: show-command-scope.ts).
  */
+import path from "node:path";
 import { z } from "zod";
 import { readGuardedEntity } from "../data/guarded-entity.js";
 import { ANSWERING_ORIGINS, CommandError, type CommandContext } from "./registry.js";
@@ -12,6 +13,7 @@ import { stopsOutsideTravel } from "../venue/stops-check.js";
 import { channelModes } from "../venue/channel-modes.js";
 import { modeChannels, modePreview, namedRanges } from "../venue/channel-list.js";
 import { aliasOf } from "../venue/aliases.js";
+import { folderOf, libraryId } from "../venue/library.js";
 import { fixtureNameKey } from "../venue/names.js";
 import { sameNameMessage, sameSignatureMessage } from "../venue/definition-duplicates.js";
 import { GroupSchema } from "../show/model.js";
@@ -86,13 +88,14 @@ export function registerVenueCommands(common: ShowCommandScope): void {
     name: "venue.fixture.list",
     title: "Patch",
     titleEn: "Patch",
-    description: "Patched fixtures of the venue (address, mode, role, position, orientation; facing names the orientation when it is one of venue.fixture.orient's; movable says the fixture carries pan or tilt channels: the invert switches live on these only; resolvesAs the manufacturer, model and mode it really plays when its model is an alias of another (library.merge); channels its DMX footprint, the channel count of its mode, missing when its definition or mode is not found; physicalMode reports the operator’s observation, ordered mode signature and next free address; reset gives the Reset ranges and confirmation signature for a present fixture).",
+    description: "Patched fixtures of the venue (address, mode, role, position, orientation; facing names the orientation when it is one of venue.fixture.orient's; movable says the fixture carries pan or tilt channels: the invert switches live on these only; resolvesAs the manufacturer, model and mode it really plays when its model is an alias of another (library.merge); channels its DMX footprint, the channel count of its mode, missing when its definition or mode is not found; definition gives the effective editable .qxf library ID, folder and mode when available; physicalMode reports the operator’s observation, ordered mode signature and next free address; reset gives the Reset ranges and confirmation signature for a present fixture).",
     right: "dashboards:view",
     readOnly: true,
     profiles: ["setup", "design"],
     schema: z.object({}),
     run: () => {
       const physicalModes = venue.physicalModes();
+      const dirs = { venue: venue.libraryDirs[0] ?? "", shared: venue.libraryDirs[1] ?? "" };
       return venue.fixtures.list().map((f) => {
         const r = venue.resolve(f.id);
         const facing = facingOf(f.orientation);
@@ -101,7 +104,14 @@ export function registerVenueCommands(common: ShowCommandScope): void {
         const aliased = !("error" in r) && (!sameName(r.def.manufacturer, f.manufacturer) || !sameName(r.def.model, f.model));
         const absent = venue.absent.has(f.id);
         const reset = absent || "error" in r ? undefined : show.resetPreview(r);
-        return { ...base, ...(reset ? { reset } : {}), physicalMode: physicalModes.get(f.id)!, ...(absent ? { absent: true } : {}), ...("error" in r ? {} : { channels: r.mode.channels.length, ...(r.pan || r.tilt ? { movable: true } : {}) }), ...(aliased ? { resolvesAs: { manufacturer: r.def.manufacturer, model: r.def.model, mode: r.mode.name } } : {}), ...(facing ? { facing } : {}) };
+        const source = venue.definitionFileFor(f.manufacturer, f.model);
+        const folder = source && folderOf(dirs, source.path);
+        const definition = source && folder ? {
+          id: libraryId(folder, path.basename(source.path)), folder,
+          manufacturer: source.def.manufacturer, model: source.def.model,
+          mode: "error" in r ? venue.definitionModeFor(f).mode?.name : r.mode.name,
+        } : undefined;
+        return { ...base, ...(definition ? { definition } : {}), ...(reset ? { reset } : {}), physicalMode: physicalModes.get(f.id)!, ...(absent ? { absent: true } : {}), ...("error" in r ? {} : { channels: r.mode.channels.length, ...(r.pan || r.tilt ? { movable: true } : {}) }), ...(aliased ? { resolvesAs: { manufacturer: r.def.manufacturer, model: r.def.model, mode: r.mode.name } } : {}), ...(facing ? { facing } : {}) };
       });
     },
   });

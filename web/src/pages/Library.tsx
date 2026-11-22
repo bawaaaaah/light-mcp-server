@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
-import { useMe } from "../app-context";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
+import { useMe, useShowSession } from "../app-context";
 import { useT } from "../i18n-context";
 import { can, cmd } from "../api";
 import { Modal } from "../components/Modal";
+import { EditFixtureDefinition, type FixtureDefinitionTarget } from "../components/EditFixtureDefinition";
 import { DefinitionEditor } from "../components/DefinitionEditor";
 import { SearchPicker } from "../components/SearchPicker";
 import { fileBase64 } from "../file-base64";
@@ -56,6 +57,7 @@ interface Duplicates {
 }
 type Dialog =
   | { kind: "definition"; source: QxfEditSource }
+  | { kind: "edit-definition"; target: FixtureDefinitionTarget; showSession: string }
   | { kind: "definition-template" }
   | { kind: "delete"; row: LibraryRow }
   | { kind: "duplicate"; row: LibraryRow }
@@ -95,6 +97,9 @@ export function LibraryPage(): ReactElement {
   const t = useT();
   const l = t.libraryPage;
   const me = useMe();
+  const showSession = useShowSession();
+  const [rowsSession, setRowsSession] = useState<string>();
+  const readRequest = useRef(0);
   const [rows, setRows] = useState<LibraryRow[]>([]);
   const [aliases, setAliases] = useState<AliasRow[]>([]);
   const [trash, setTrash] = useState<TrashRow[]>([]);
@@ -110,21 +115,27 @@ export function LibraryPage(): ReactElement {
   const [opening, setOpening] = useState(false);
   const [fileError, setFileError] = useState("");
 
-  const refresh = () =>
-    Promise.all([cmd<{ definitions: LibraryRow[]; aliases: AliasRow[] }>("library.list"), cmd<TrashRow[]>("library.trash"), cmd<Duplicates>("library.duplicates")]).then(
-      ([list, tr, d]) => {
-        setRows(list.definitions);
-        setAliases(list.aliases);
-        setTrash(tr);
-        setDups(d);
-        setLoaded(true);
-        setLoadError("");
-      },
-      (e: Error) => setLoadError(e.message),
-    );
-  useEffect(() => void refresh(), []);
+  const refresh = useCallback(async () => {
+    const request = ++readRequest.current;
+    if (!showSession) return;
+    const scope = { showSession };
+    try {
+      const [list, tr, d] = await Promise.all([cmd<{ definitions: LibraryRow[]; aliases: AliasRow[] }>("library.list", {}, scope), cmd<TrashRow[]>("library.trash", {}, scope), cmd<Duplicates>("library.duplicates", {}, scope)]);
+      if (request !== readRequest.current) return;
+      setRows(list.definitions);
+      setRowsSession(showSession);
+      setAliases(list.aliases);
+      setTrash(tr);
+      setDups(d);
+      setLoaded(true);
+      setLoadError("");
+    } catch (error) {
+      if (request === readRequest.current) setLoadError((error as Error).message);
+    }
+  }, [showSession]);
+  useEffect(() => void refresh(), [refresh]);
   // a definition added, replaced or merged elsewhere (the Import page, another screen, an AI client): read again
-  useDomainEvents(["definitions", "patch", "show"], () => void refresh());
+  useDomainEvents(["definitions", "patch", "show"], () => void refresh(), showSession);
   const byId = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
   const manufacturers = useMemo(() => [...new Set(rows.map((r) => r.manufacturer))].sort((a, b) => a.localeCompare(b)), [rows]);
   const types = useMemo(() => [...new Set(rows.map((r) => r.type).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [rows]);
@@ -213,7 +224,8 @@ export function LibraryPage(): ReactElement {
     const timer = window.setTimeout(() => setNotice(""), 8000);
     return () => window.clearTimeout(timer);
   }, [notice]);
-  const menuRow = menu ? byId.get(menu.id) : undefined;
+  const currentSession = rowsSession === showSession ? rowsSession : undefined;
+  const menuRow = menu && currentSession ? byId.get(menu.id) : undefined;
   const mayEmpty = me ? can(me, "show:admin") : false;
   const editor = t.definitionEditor;
   const mayEdit = me ? can(me, "show:write") : false;
@@ -308,6 +320,16 @@ export function LibraryPage(): ReactElement {
                       <span className="model">{r.model}</span>
                       <span className="maker">{r.manufacturer}</span>
                       <Chips row={r} l={l} />
+                      {mayEdit && r.winner && !r.aliasedTo && r.folder !== "builtin" && (
+                        <button type="button" className="ghost fixture-definition-action" aria-haspopup="dialog"
+                          aria-label={fill(editor.editDefinitionOf, { name: named(r) })} disabled={!currentSession}
+                          onClick={(event) => {
+                            const { id, folder, manufacturer, model } = r;
+                            if (folder !== "builtin" && currentSession) openFrom(event.currentTarget, { kind: "edit-definition", target: { id, folder, manufacturer, model }, showSession: currentSession });
+                          }}>
+                          {editor.editDefinition}
+                        </button>
+                      )}
                     </th>
                     <td>{r.manufacturer}</td>
                     <td>{r.type}</td>
@@ -456,12 +478,13 @@ export function LibraryPage(): ReactElement {
       <p className="library-toast" role="status" hidden={!notice}>
         {notice}
       </p>
-      {menu && menuRow && (
+      {menu && menuRow && currentSession && (
         <RowMenu
           row={menuRow}
           at={menu}
           l={l}
           mayEdit={mayEdit}
+          showSession={currentSession}
           onClose={() => setMenu(null)}
           onPick={(d) => {
             lastRow.current = menu.id;
@@ -479,6 +502,9 @@ export function LibraryPage(): ReactElement {
         />
       )}
       {dialog?.kind === "definition" && <DefinitionEditor initialSource={dialog.source} onClose={closeDialog} onSaved={() => void refresh()} />}
+      {dialog?.kind === "edit-definition" && (
+        <EditFixtureDefinition target={dialog.target} showSession={dialog.showSession} onClose={closeDialog} onSaved={() => void refresh()} />
+      )}
       {dialog?.kind === "definition-template" && (
         <DefinitionTemplate rows={rows} onClose={closeDialog} onPick={(source) => setDialog({ kind: "definition", source })} />
       )}
@@ -511,7 +537,7 @@ function Chips({ row, l }: { row: LibraryRow; l: L }): ReactElement {
 }
 
 /** Right-click, a long press, the row's ⋯ button or Shift+F10: what can be done with one definition. */
-function RowMenu({ row, at, l, mayEdit, onClose, onPick }: { row: LibraryRow; at: { x: number; y: number }; l: L; mayEdit: boolean; onClose: () => void; onPick: (d: Dialog) => void }): ReactElement {
+function RowMenu({ row, at, l, mayEdit, onClose, onPick, showSession }: { row: LibraryRow; showSession: string; at: { x: number; y: number }; l: L; mayEdit: boolean; onClose: () => void; onPick: (d: Dialog) => void }): ReactElement {
   const t = useT().definitionEditor;
   const { box, style } = useFloatingMenu(at, onClose);
   const trap = useMenuFocus(box);
@@ -541,7 +567,7 @@ function RowMenu({ row, at, l, mayEdit, onClose, onPick }: { row: LibraryRow; at
       <button onClick={() => onPick({ kind: "duplicate", row })}>
         <span aria-hidden="true">⧉</span> {l.duplicate}
       </button>
-      {mayEdit && row.folder === "venue" && <button onClick={() => onPick({ kind: "definition", source: { kind: "library", id: row.id, action: "edit" } })}>{t.edit}</button>}
+      {mayEdit && row.folder === "venue" && <button onClick={() => onPick({ kind: "edit-definition", target: { ...row, folder: "venue" }, showSession })}>{t.edit}</button>}
       {mayEdit && <button onClick={() => onPick({ kind: "definition", source: { kind: "library", id: row.id, action: "copy" } })}>{t.editCopy}</button>}
       {!row.aliasedTo && (
         <button onClick={() => onPick({ kind: "alias", row })}>

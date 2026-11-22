@@ -9,9 +9,13 @@ export const channelGroups = [
   "Intensity", "Pan", "Tilt", "Colour", "Gobo", "Shutter", "Beam", "Prism", "Speed", "Effect", "Maintenance", "Nothing",
 ] as const;
 
+export const ledComponents = [
+  "Red", "Green", "Blue", "White", "Amber", "UV", "Cyan", "Magenta", "Yellow", "Lime", "WarmWhite", "ColdWhite",
+] as const;
+
 export const channelPresets = [
   "IntensityMasterDimmer", "IntensityMasterDimmerFine", "IntensityDimmer", "IntensityDimmerFine",
-  "IntensityRed", "IntensityGreen", "IntensityBlue", "IntensityWhite", "IntensityAmber", "IntensityUV",
+  ...ledComponents.map((component) => `Intensity${component}`),
   "PositionPan", "PositionPanFine", "PositionTilt", "PositionTiltFine", "SpeedPanTiltSlowFast", "SpeedPanTiltFastSlow",
   "ColorWheel", "ColorWheelFine", "ColorMacro", "GoboWheel", "GoboIndex", "GoboIndexFine",
   "ShutterStrobeSlowFast", "ShutterStrobeFastSlow", "BeamFocusNearFar", "BeamFocusFarNear", "BeamFocusFine",

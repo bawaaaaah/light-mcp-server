@@ -593,17 +593,20 @@ export function registerLibraryCommands(reg: CommandRegistry, s: LibraryServices
     hints: "",
     changes: ["definitions"],
     description:
-      "Copies a library definition (id) into this venue's own folder (folder: shared for data/fixtures), as a new model: model (default « <model> (copie) »), manufacturer (default the same); the text is retouched on <Manufacturer> and <Model> only, in the file's own encoding (UTF-8, or Latin-1 byte for byte); this venue's corrections of the model are copied under the new name when it has none (copiedOverrides). sameName: true keeps the names instead — a byte-for-byte copy for this venue, which then wins over the shared definition of that model (its fixtures, takesOver, use the copy); only from a shared file. The original is untouched.",
+      "Copies a library definition (id) into this venue's own folder (folder: shared for data/fixtures), as a new model: model (default « <model> (copie) »), manufacturer (default the same); the text is retouched on <Manufacturer> and <Model> only, in the file's own encoding (UTF-8, or Latin-1 byte for byte); this venue's corrections of the model are copied under the new name when it has none (copiedOverrides). sameName: true keeps the names instead — a byte-for-byte copy for this venue, which then wins over the shared definition of that model (its fixtures, takesOver, use the copy); only from a shared file. The original is untouched. requireEffective: true refuses a copy under the same name unless its source is this venue’s effective definition.",
     right: "show:write",
     profiles: ["setup"],
-    schema: z.object({ id: IdSchema, model: z.string().trim().min(1).max(120).optional(), manufacturer: z.string().trim().min(1).max(120).optional(), sameName: z.boolean().default(false), folder: z.enum(["venue", "shared"]).default("venue") }),
-    run: ({ id, model, manufacturer, sameName: keepNames, folder }) => withDefinitionLocks(venue.libraryDirs, false, () => {
+    schema: z.object({ id: IdSchema, model: z.string().trim().min(1).max(120).optional(), manufacturer: z.string().trim().min(1).max(120).optional(), sameName: z.boolean().default(false), requireEffective: z.boolean().default(false), folder: z.enum(["venue", "shared"]).default("venue") }),
+    run: ({ id, model, manufacturer, sameName: keepNames, requireEffective, folder }) => withDefinitionLocks(venue.libraryDirs, false, () => {
       const f = fileById(venue, id);
       const dirs = dirsOf(venue);
       if (keepNames) {
         if (f.folder === "venue" || folder === "shared") throw new Error(say("une copie sous le même nom ne se fait que d'une définition partagée vers ce lieu", "a copy under the same name is only made from a shared definition into this venue"));
         const own = filesOf(venue).find((o) => o.folder === "venue" && sameModel(o.def, f.def));
         if (own) throw new Error(say(`ce lieu a déjà sa copie de ${f.def.manufacturer} ${f.def.model} : ${own.id}`, `this venue already has its copy of ${f.def.manufacturer} ${f.def.model}: ${own.id}`));
+        if (requireEffective && venue.definitionFileFor(f.def.manufacturer, f.def.model)?.path !== f.path) {
+          throw new CommandError("failed", say("Ce fichier n’est plus la définition utilisée. Actualisez la bibliothèque.", "This file is no longer the effective definition. Refresh the library."));
+        }
         const takesOver = usageByFile(venue).get(path.resolve(f.path)) ?? [];
         const copy = freeFileName(dirs.venue, f.file);
         copyDefinition(f.path, path.join(dirs.venue, copy)); // byte for byte, whatever the encoding
