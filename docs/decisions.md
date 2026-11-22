@@ -4,6 +4,7 @@ Chaque ligne est une décision **validée par l'utilisateur**. En cas de contrad
 
 | Date | Sujet | Décision | Spec |
 |---|---|---|---|
+| 2026-11-22 | Réutilisation d’une couleur de look | La pipette et la liste des couleurs utilisées chargent le pinceau à partir des pas du look, avec la valeur RVBW exacte. Le prélèvement seul laisse les pas intacts. | [interface](specs/ui-dashboards.md) |
 | 2026-11-22 | Repérage depuis l’éditeur de canevas | Un geste augmente brièvement la lumière fixe d’un projecteur compatible. Le rendu suit ensuite le show en cours. Le repérage conserve la position et les réglages de l’appareil et respecte le Blackout, la veille et les protections de sortie. | [lieu](specs/venue-fixtures-stage.md#canevas-et-rendu-concept-central-v1) |
 | 2026-11-22 | Attaque d’un chenillard sur la roue (T18) | Entre deux couleurs allumées dans un même look, la roue demande la teinte du pas précédent puis celle du pas entrant à mi-attaque. Le gradateur et les émetteurs RGB gardent l’interpolation. | [lieu](specs/venue-fixtures-stage.md), [moteur](specs/engine-effects-timing.md) |
 | 2026-11-22 | Retour MIDI de position (T9) | Le retour optionnel d’un axe pan ou tilt suit la position logique décodée depuis la sortie DMX du moteur. Il réutilise le canal et le numéro de CC du mapping et la sortie de retour du profil. | [MIDI](specs/midi.md#retour-midi-feedback) |

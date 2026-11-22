@@ -5,6 +5,7 @@
  */
 import type { ReactElement } from "react";
 import { useT } from "../i18n-context";
+import { splitColorToken } from "../color";
 import { plain } from "../util";
 import { useColourPresets } from "../hooks/useColourPresets";
 import { ColourPresetPicker } from "./ColourFavorites";
@@ -30,14 +31,8 @@ type Values = Record<string, unknown>;
 const COLOR_KEYS = new Set(["color", "base", "flash"]);
 const FALLBACK_COLORS = ["#ff0000", "#0000ff", "#00ff00", "#ffffff", "#ff8000", "#ff00ff"];
 
-/** "#ff960f+w40" → { hex: "#ff960f", suffix: "+w40" } */
-const splitColor = (v: string) => {
-  const m = /^(#[0-9a-f]{6})(.*)$/i.exec(v);
-  return m ? { hex: m[1]!.toLowerCase(), suffix: m[2]! } : { hex: "#ffffff", suffix: "" };
-};
-
 export function ColorInput({ value, onChange, title }: { value: string; onChange: (v: string) => void; title?: string }): ReactElement {
-  const { hex, suffix } = splitColor(value);
+  const { hex, suffix } = splitColorToken(value) ?? { hex: "#ffffff", suffix: "" };
   return <input type="color" className="swatch" title={title ?? value} value={hex} onChange={(e) => onChange(e.target.value + suffix)} />;
 }
 

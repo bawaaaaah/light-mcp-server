@@ -107,7 +107,7 @@ export function SearchPicker<T extends SearchItem>({ title, items, onPick, disab
  * otherwise land after every fader, off screen): the focus goes in when it opens, Escape or a click
  * elsewhere closes it; the panel gives the focus back to the button.
  */
-export function FloatingSearchPicker({ anchor, title, items, onPick, onClose }: { anchor: HTMLButtonElement; title: string; items: SearchItem[]; onPick: (i: SearchItem) => void; onClose: () => void }): ReactElement {
+export function FloatingSearchPicker({ anchor, title, items, onPick, onClose, searchLabel }: { anchor: HTMLButtonElement; title: string; items: SearchItem[]; searchLabel?: string; onPick: (i: SearchItem) => void; onClose: () => void }): ReactElement {
   const t = useT();
   const [rect, setRect] = useState(() => anchor.getBoundingClientRect());
   useLayoutEffect(() => {
@@ -133,7 +133,7 @@ export function FloatingSearchPicker({ anchor, title, items, onPick, onClose }: 
   const { box, style } = useFloatingMenu({ x: rect.left, y: rect.bottom + 4 }, onClose, rect.top - 4);
   return (
     <div ref={box} className="widget-menu mode-menu" role="dialog" aria-label={title} style={style} onKeyDown={(e) => trapMenuTab(box.current, e)}>
-      <SearchPicker title={title} heading={false} focusOnOpen searchLabel={t.fixtureMode.search} items={items} onPick={onPick} />
+      <SearchPicker title={title} heading={false} focusOnOpen searchLabel={searchLabel ?? t.fixtureMode.search} items={items} onPick={onPick} />
     </div>
   );
 }

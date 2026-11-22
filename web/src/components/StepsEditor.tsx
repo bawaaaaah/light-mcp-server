@@ -4,10 +4,12 @@
  * shown in `order` (the stage's, from jardin to cour) on the look editor's grid, a separator where
  * a new fixture begins; painting one paints its own cell of the canvas.
  */
-import { useState, type ReactElement } from "react";
+import { useId, useState, type ReactElement } from "react";
+import { splitColorToken } from "../color";
 import { moveStop } from "../path-edit";
 import { useT } from "../i18n-context";
 import { PresetColorInput } from "./SchemaFields";
+import { FloatingSearchPicker } from "./SearchPicker";
 import type { Block } from "../canvas-blocks";
 
 /** The fixture behind each run of cells, on the same grid as the squares (the look editor's). */
@@ -46,8 +48,16 @@ export function StepsEditor({ steps, cells, blocks = [], order, selected, onSele
   const t = useT();
   const [brush, setBrush] = useState("#ff0000");
   const [mode, setMode] = useState<"color" | "off" | "free">("color");
+  const [picking, setPicking] = useState(false);
+  const [usedColorsAnchor, setUsedColorsAnchor] = useState<HTMLButtonElement>();
+  const pickHint = useId();
+  const modeGroup = useId();
   const value = mode === "color" ? brush : mode === "off" ? "-" : "";
   const rows = steps.map((r) => Array.from({ length: cells }, (_, k) => r[k] ?? ""));
+  const usedColors = [...new Set(rows.flat())].flatMap((token) => {
+    const color = splitColorToken(token);
+    return color ? [{ key: token, label: token, color: color.hex, current: mode === "color" && token === brush }] : [];
+  });
   const shown = order ?? Array.from({ length: cells }, (_, k) => k);
   const indexes = rows.map((_, index) => index);
   const canAdd = limit === undefined || rows.length < limit;
@@ -75,20 +85,53 @@ export function StepsEditor({ steps, cells, blocks = [], order, selected, onSele
     onChange(rows.map((r, i) => (i === s ? r.map((c, j) => (j === k ? value : c)) : r)));
   };
 
+  const chooseColor = (color: string): void => {
+    setBrush(color);
+    setMode("color");
+    setPicking(false);
+  };
+  const closeUsedColors = (): void => {
+    setUsedColorsAnchor(undefined);
+    usedColorsAnchor?.focus({ preventScroll: true });
+  };
+  const chooseMode = (next: typeof mode): void => {
+    setMode(next);
+    setPicking(false);
+  };
+
   return (
-    <div className="steps-editor">
-      <div className="row">
+    <div className="steps-editor" onKeyDown={(e) => {
+      if (e.key === "Escape" && picking) {
+        e.stopPropagation();
+        setPicking(false);
+      }
+    }}>
+      <div className="row step-brush">
+        <input type="radio" name={modeGroup} aria-label={t.colours.color} checked={mode === "color"} onChange={() => chooseMode("color")} />
+        <PresetColorInput field={t.colours.color} value={brush} onChange={chooseColor} />
+        <button type="button" className="step-eyedropper" aria-pressed={picking}
+          aria-describedby={picking ? pickHint : undefined} disabled={usedColors.length === 0}
+          onClick={() => setPicking(!picking)}>{t.stepEyedropper}</button>
+        <button type="button" aria-haspopup="dialog" aria-expanded={Boolean(usedColorsAnchor)}
+          disabled={usedColors.length === 0} onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            setPicking(false);
+            if (usedColorsAnchor) closeUsedColors();
+            else setUsedColorsAnchor(e.currentTarget);
+          }}>{t.stepUsedColors}</button>
+        {usedColorsAnchor && <FloatingSearchPicker anchor={usedColorsAnchor} title={t.stepUsedColors} searchLabel={t.search}
+          items={usedColors} onClose={closeUsedColors} onPick={(item) => {
+            chooseColor(item.key);
+            closeUsedColors();
+          }} />}
         <label className="row">
-          <input type="radio" checked={mode === "color"} onChange={() => setMode("color")} />
-          <PresetColorInput field={t.colours.color} value={brush} onChange={(c) => (setBrush(c), setMode("color"))} />
+          <input type="radio" name={modeGroup} checked={mode === "off"} onChange={() => chooseMode("off")} /> {t.off}
         </label>
         <label className="row">
-          <input type="radio" checked={mode === "off"} onChange={() => setMode("off")} /> {t.off}
-        </label>
-        <label className="row">
-          <input type="radio" checked={mode === "free"} onChange={() => setMode("free")} /> {t.untouched}
+          <input type="radio" name={modeGroup} checked={mode === "free"} onChange={() => chooseMode("free")} /> {t.untouched}
         </label>
       </div>
+      <div id={pickHint} className="hint" role="status">{picking ? t.stepEyedropperHint : ""}</div>
       {selected !== undefined && (
         <div className="row sync-step-navigation">
           <strong>{t.stepSync.selected.replace("{n}", String(selected + 1))}</strong>
@@ -103,13 +146,17 @@ export function StepsEditor({ steps, cells, blocks = [], order, selected, onSele
             aria-label={t.stepSync.select.replace("{n}", String(s + 1))} onClick={() => onSelect(s)}>{s + 1}</button> : <small>{s + 1}</small>}
           {shown.map((k, i) => {
             const c = r[k]!;
+            const color = splitColorToken(c);
             return (
               <span
                 key={k}
                 className={`${c === "" ? "cell free" : "cell"}${starts.has(i) ? " block-start" : ""}`}
-                style={{ background: c === "-" ? "#000" : c === "" ? undefined : c.slice(0, 7) }}
-                onPointerDown={() => paint(s, k)}
-                onPointerEnter={(e) => e.buttons && paint(s, k)}
+                style={{ background: c === "-" ? "#000" : color?.hex }}
+                title={color ? c : undefined}
+                data-pickable={picking && Boolean(color)}
+                onPointerDown={() => { if (!picking) paint(s, k); }}
+                onPointerEnter={(e) => { if (!picking && e.buttons) paint(s, k); }}
+                onClick={picking && color ? () => chooseColor(c) : undefined}
               />
             );
           })}

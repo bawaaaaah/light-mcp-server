@@ -31,3 +31,9 @@ export function textOn(hex: string): string {
 }
 
 export const isHex = (c: string | undefined): c is string => Boolean(c && /^#[0-9a-f]{6}$/i.test(c));
+
+/** Split an authored RGBW token for display, while callers can keep the original token. */
+export function splitColorToken(value: string): { hex: string; suffix: string } | undefined {
+  const match = /^#?([0-9a-f]{6})(\+w\d{1,3})?$/i.exec(value.trim());
+  if (match) return { hex: "#" + match[1]!.toLowerCase(), suffix: match[2] ?? "" };
+}
