@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
-import { ApiError, cmd } from "../api";
+import { ApiError, can, cmd } from "../api";
+import { useMe } from "../app-context";
 import { useT } from "../i18n-context";
 import { useDomainEvents } from "../hooks/useTopic";
 import { Modal } from "./Modal";
 import { Versions } from "./Versions";
 import { canvasBlocks, type CanvasRender } from "../canvas-blocks";
-import { addOrder, cellsInFrame, cellTargets, EditHistory, gapAt, isNoMove, isRun, pickCells, pickedAfterMove, shiftOps, shownIn } from "../canvas-edit-view";
+import { addFixtureOps, addOrder, cellsInFrame, cellTargets, EditHistory, gapAt, isNoMove, isRun, pickCells, pickedAfterMove, shiftOps, shownIn } from "../canvas-edit-view";
 import { wrappedFocus } from "../focus-trap";
 import { labelOf } from "../util";
 
@@ -27,6 +28,16 @@ export interface EditorFixture {
   universe: number;
   address: number;
   position?: { x: number; y: number; z: number };
+}
+interface CanvasFixtureHead {
+  head: number;
+  accent: boolean;
+  channels: { color?: string }[];
+}
+type FixtureHeads = "loading" | "error" | CanvasFixtureHead[];
+interface AddFixture {
+  id: string;
+  head?: number | "all";
 }
 interface AffectedLook {
   id: string;
@@ -54,6 +65,7 @@ interface Got {
   canvas: CanvasData;
   revision: string;
   warnings?: string[];
+  accentHeads?: { fixture: string; head: number; rgb: boolean }[];
 }
 interface EditAnswer extends Got {
   impact: Impact;
@@ -113,7 +125,10 @@ const DROP_MARGIN = 24;
 export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: EditorFixture[]; onClose: () => void }): ReactElement {
   const t = useT();
   const tc = t.canvasEditor;
+  const me = useMe();
+  const mayIdentify = Boolean(me && can(me, "commands:trigger"));
   const [canvas, setCanvasState] = useState<CanvasData | null>(null);
+  const [accentHeads, setAccentHeads] = useState<NonNullable<Got["accentHeads"]>>([]);
   const canvasRef = useRef<CanvasData | null>(null);
   const revision = useRef<string | undefined>(undefined);
   const [selection, setSelectionState] = useState<number[]>([]);
@@ -185,6 +200,7 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
       revision.current = r.revision;
       canvasRef.current = r.canvas;
       setCanvasState(r.canvas);
+      if (r.accentHeads) setAccentHeads(r.accentHeads);
       setWarnings(r.warnings ?? []);
       setSelection(selectionRef.current.filter((i) => i < r.canvas.cells));
       setFocusCell((f) => Math.min(f, r.canvas.cells - 1));
@@ -207,14 +223,14 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
     }
     reloadWanted.current = false;
     const at = writes.current;
-    void cmd<Got>("venue.canvas.get", { id }).then((r) => {
+    void cmd<Got>("venue.canvas.get", { id, accentHeads: true }).then((r) => {
       if (at !== writes.current || waiting.current > 0) reloadWanted.current = true; // a write went out meanwhile: read after it
       else show(r, false);
     }, failed);
   }, [id, show, failed]);
   useEffect(() => reload(), [reload]);
   // another device, the AI or « Versions » changed it: read again (our own edits come back the same way, with our revision)
-  useDomainEvents(["canvases", "show"], reload);
+  useDomainEvents(["canvases", "show", "patch", "definitions"], reload);
 
   /** Queues a gesture: they are sent one at a time, each reading the canvas the previous one left. A question open holds them back, and says so. */
   const chain = useRef<Promise<void>>(Promise.resolve());
@@ -245,7 +261,7 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
     if (e instanceof ApiError && e.detail?.stale) {
       setError(tc.stale);
       history.current.clear();
-      show(await cmd<Got>("venue.canvas.get", { id }), true);
+      show(await cmd<Got>("venue.canvas.get", { id, accentHeads: true }), true);
     } else throw e;
   };
   /** Sends one gesture. A refusal that names looks opens the question; `after` runs once it is written. */
@@ -330,9 +346,78 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
   const picked = useMemo(() => new Set(selection), [selection]);
   const present = useMemo(() => new Set(cells.flatMap((c) => c.map((x) => x.fixture))), [cells]);
   const nameOf = useCallback((fid: string) => byId.get(fid)?.name ?? fid, [byId]);
+  const [fixtureHeads, setFixtureHeads] = useState<ReadonlyMap<string, FixtureHeads>>(new Map());
+  const headRequests = useRef(new Map<string, symbol>());
+  const fetchHeads = useCallback((fid: string, retry = false) => {
+    if (headRequests.current.has(fid) && !retry) return;
+    const request = Symbol();
+    headRequests.current.set(fid, request);
+    const save = (heads: FixtureHeads) => {
+      if (headRequests.current.get(fid) === request) setFixtureHeads((old) => new Map(old).set(fid, heads));
+    };
+    save("loading");
+    void cmd<{ heads: CanvasFixtureHead[] }>("venue.fixture.heads", { fixture: fid }).then(
+      (v) => save(v.heads.filter((h) => h.head >= 0)),
+      () => save("error"),
+    );
+  }, []);
+  const [identify, setIdentify] = useState<{
+    fixture: string;
+    from: "add" | "cells";
+  } & ({ phase: "pending" } | { phase: "started"; durationMs: number } | { phase: "error"; message: string }) | null>(null);
+  useEffect(() => {
+    if (identify?.phase !== "started") return;
+    const timer = window.setTimeout(() => setIdentify(null), identify.durationMs);
+    return () => window.clearTimeout(timer);
+  }, [identify]);
+  const identifyFixture = (fixture: string, from: "add" | "cells") => {
+    setIdentify({ fixture, from, phase: "pending" });
+    void cmd<{ durationMs: number }>("venue.fixture.identify", { id: fixture }).then(
+      ({ durationMs }) => {
+        setIdentify({ fixture, from, phase: "started", durationMs });
+        say(tc.identifyStarted.replace("{name}", () => nameOf(fixture)));
+      },
+      (e: Error) => setIdentify({ fixture, from, phase: "error", message: e.message }),
+    );
+  };
+  const identifyButton = (fid: string, from: "add" | "cells") => {
+    if (!mayIdentify) return null;
+    const here = identify?.fixture === fid && identify.from === from ? identify : null;
+    const active = here?.phase === "pending" || here?.phase === "started";
+    return (
+      <span className="canvas-identify">
+        <button
+          className="ghost"
+          title={tc.identifyHelp}
+          aria-label={tc.identifyNamed.replace("{name}", () => nameOf(fid))}
+          aria-busy={here?.phase === "pending"}
+          disabled={asked || identify?.phase === "pending" || identify?.phase === "started"}
+          onClick={() => identifyFixture(fid, from)}
+        >
+          {active ? tc.identifying : tc.identify}
+        </button>
+        {here?.phase === "error" && <small className="error" role="alert">{here.message}</small>}
+      </span>
+    );
+  };
+  const headLabel = (head: number, accent?: "rgb" | "other", zoned = false) => {
+    if (head < 0) return tc.whole;
+    const number = `${zoned && !accent ? tc.zone : tc.head} ${head + 1}`;
+    return accent ? `${accent === "rgb" ? tc.haloRgb : tc.accent} · ${number}` : number;
+  };
+  const headAccent = (info?: CanvasFixtureHead) => {
+    if (!info?.accent) return undefined;
+    return ["red", "green", "blue"].every((c) => info.channels.some((channel) => channel.color === c)) ? "rgb" : "other";
+  };
+  const targetHeadLabel = (fid: string, head: number) => {
+    const heads = fixtureHeads.get(fid);
+    if (Array.isArray(heads)) return headLabel(head, headAccent(heads.find((h) => h.head === head)), heads.some((h) => h.accent));
+    const saved = accentHeads.find((h) => h.fixture === fid && h.head === head);
+    return headLabel(head, saved ? saved.rgb ? "rgb" : "other" : undefined);
+  };
   const cellLabel = (i: number) => {
     const targets = cells[i] ?? [];
-    const what = targets.length ? targets.map((x) => `${nameOf(x.fixture)} · ${x.head < 0 ? tc.whole : `${tc.head} ${x.head + 1}`}`).join(" + ") : tc.nothing;
+    const what = targets.length ? targets.map((x) => `${nameOf(x.fixture)} · ${targetHeadLabel(x.fixture, x.head)}`).join(" + ") : tc.nothing;
     return `${tc.cell} ${i + 1}${t.colon} ${what}`;
   };
 
@@ -635,31 +720,44 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
   }, [asked]);
 
   // ---- adding fixtures
-  const [chosen, setChosen] = useState<string[]>([]);
+  const [chosen, setChosen] = useState<AddFixture[]>([]);
   const [manualOrder, setManualOrder] = useState(false);
   const [addAt, setAddAt] = useState<"end" | "before">("end");
   const addBefore = addAt === "before" && selection.length > 0; // without a selection there is no « before »
   const choose = (fid: string, on: boolean) => {
-    const next = on ? [...chosen, fid] : chosen.filter((x) => x !== fid);
-    // the default order (stage left to right when placed, else the patch) until it is changed by hand
-    setChosen(manualOrder ? next : addOrder(next.flatMap((x) => byId.get(x) ?? [])).map((f) => f.id));
+    const next = on ? chosen.concat({ id: fid }) : chosen.filter((f) => f.id !== fid);
+    const entries = new Map(next.map((entry) => [entry.id, entry]));
+    setChosen(manualOrder ? next : addOrder(next.flatMap((entry) => byId.get(entry.id) ?? [])).flatMap((f) => entries.get(f.id) ?? []));
     if (!next.length) setManualOrder(false);
   };
   const shift = (k: number, by: -1 | 1) => {
-    const next = [...chosen];
-    const [x] = next.splice(k, 1);
-    next.splice(k + by, 0, x!);
+    const next = chosen.slice();
+    const [f] = next.splice(k, 1);
+    if (!f) return;
+    next.splice(k + by, 0, f);
     setChosen(next);
     setManualOrder(true);
   };
+  const duplicatesTarget = chosen.some((f) => {
+    const heads = fixtureHeads.get(f.id);
+    const selected = typeof f.head === "number"
+      ? [f.head]
+      : Array.isArray(heads) ? heads.filter((h) => f.head === "all" || !h.accent).map((h) => h.head) : undefined;
+    return cells.some((cell) => cell.some((target) => target.fixture === f.id && (target.head === -1 || selected?.includes(target.head))));
+  });
   const add = () => {
     if (!chosen.length) return;
-    const list = chosen;
     queued(async () => {
       const c = canvasRef.current;
       if (!c) return;
       const at = addBefore ? selectionRef.current[0] : undefined;
-      await edit([{ op: "add", fixtures: list, ...(at !== undefined ? { at } : {}) }], {}, (r) => {
+      const ops = addFixtureOps(chosen.map(({ id: fixture, head }) => {
+        const available = fixtureHeads.get(fixture);
+        const heads = head === "all" && Array.isArray(available) ? available.map((h) => h.head)
+          : typeof head === "number" ? [head] : undefined;
+        return heads ? { fixture, heads } : { fixture };
+      }), at);
+      await edit(ops, {}, (r) => {
         const added = r.canvas.cells - c.cells;
         const from = at ?? c.cells;
         setSelection(Array.from({ length: added }, (_, k) => from + k));
@@ -672,16 +770,19 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
   };
 
   // ---- aim the picked cells at something else (the count does not change: no look shifts)
-  const [retarget, setRetarget] = useState<{ fixture: string; head: number; heads: { head: number; accent: boolean }[] } | null>(null);
-  const headsAsked = useRef(0);
-  const loadHeads = (fid: string) => {
-    const at = ++headsAsked.current; // a slower answer for a fixture chosen before must not replace this one
-    setRetarget({ fixture: fid, head: -1, heads: [] });
-    void cmd<{ heads: { head: number; accent: boolean }[] }>("venue.fixture.heads", { fixture: fid }).then(
-      (v) => at === headsAsked.current && setRetarget({ fixture: fid, head: -1, heads: v.heads.filter((h) => h.head >= 0) }),
-      () => undefined,
-    );
-  };
+  const [retarget, setRetarget] = useState<{ fixture: string; head: number } | null>(null);
+  const retargetHeads = retarget ? fixtureHeads.get(retarget.fixture) : undefined;
+  const retargetFixture = retarget?.fixture;
+  useEffect(() => {
+    for (const { id: fid } of chosen) fetchHeads(fid);
+    if (retargetFixture) fetchHeads(retargetFixture);
+  }, [chosen, retargetFixture, fetchHeads]);
+  useDomainEvents(["patch", "definitions", "show"], () => {
+    headRequests.current.clear();
+    setFixtureHeads(new Map());
+    setChosen((old) => old.map(({ id: fid }) => ({ id: fid })));
+    setRetarget(null);
+  });
   const aimAt = () => {
     if (!retarget) return;
     const targets = [{ fixture: retarget.fixture, head: retarget.head }];
@@ -707,7 +808,7 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
   }, [previewId, canvas]);
   const painted = previewSteps[previewStep];
 
-  const head = (
+  const header = (
     <header className="row canvas-editor-head">
       <h2>
         {tc.title} {canvas && <small className="hint">({canvas.cells} {tc.cells.toLowerCase()})</small>}
@@ -731,7 +832,7 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
     return (
       <Modal label={canvas ? `${tc.title} · ${canvas.name}` : tc.title}>
         <div className="canvas-editor" ref={box} onKeyDown={onKey}>
-          {head}
+          {header}
           {gone ? (
             <p className="error" role="alert">
               {tc.gone}
@@ -785,11 +886,82 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
   const atStart = !selection.length || selection[0] === 0;
   const atEnd = !selection.length || selection[selection.length - 1] === cellCount - 1;
   const manyTargets = selection.some((i) => (cells[i]?.length ?? 0) > 1);
+  const selectedFixtures = new Set(selection.flatMap((i) => (cells[i] ?? []).map((target) => target.fixture)));
+  const identifySelected = selectedFixtures.size === 1 ? selectedFixtures.values().next().value : undefined;
 
   return (
     <Modal label={`${tc.title} · ${canvas.name}`}>
       <div className="canvas-editor" ref={box} onKeyDown={onKey} aria-busy={busy}>
-        {head}
+        {header}
+        <details className="canvas-add">
+          <summary className="canvas-add-summary">{tc.add}</summary>
+          <p className="hint">{tc.addHelp}</p>
+          <div className="canvas-add-cols">
+            <ul className="canvas-add-list">
+              {[...fixtures]
+                .sort((a, b) => a.universe - b.universe || a.address - b.address)
+                .map((f) => (
+                  <li key={f.id}>
+                    <label className="row">
+                      <input type="checkbox" checked={chosen.some((entry) => entry.id === f.id)} onChange={(e) => choose(f.id, e.target.checked)} />
+                      {f.color && <span className="swatch-dot" style={{ background: f.color }} aria-hidden />}
+                      {f.name}
+                      {present.has(f.id) && <small className="hint">({tc.already})</small>}
+                    </label>
+                  </li>
+                ))}
+            </ul>
+            {chosen.length > 0 && (
+              <ol className="canvas-add-order">
+                {chosen.map(({ id: fid, head }, k) => {
+                  const name = nameOf(fid);
+                  const heads = fixtureHeads.get(fid);
+                  const hasAccent = Array.isArray(heads) && heads.some((h) => h.accent);
+                  return (
+                    <li key={fid} className="canvas-add-target">
+                      <div className="row">
+                        <span>{name}</span>
+                        <button className="ghost" aria-label={`${tc.earlier} ${name}`} disabled={k === 0} onClick={() => shift(k, -1)}>↑</button>
+                        <button className="ghost" aria-label={`${tc.later} ${name}`} disabled={k === chosen.length - 1} onClick={() => shift(k, 1)}>↓</button>
+                      </div>
+                      {heads === "loading" && <small className="hint" role="status">{tc.loadingHeads}</small>}
+                      {heads === "error" && (
+                        <button className="ghost" onClick={() => fetchHeads(fid, true)}>{tc.retryHeads}</button>
+                      )}
+                      {Array.isArray(heads) && heads.length > 1 && (
+                        <select aria-label={`${tc.headsFor} ${name}`} value={head ?? ""} onChange={(e) => {
+                          const choice = e.target.value;
+                          const chosenHead = choice === "all" ? choice : Number(choice);
+                          setChosen((now) => now.map((entry) => entry.id !== fid ? entry : choice === "" ? { id: fid } : { id: fid, head: chosenHead }));
+                        }}>
+                          <option value="">{tc.fullHeads}</option>
+                          {hasAccent && <option value="all">{tc.fullHeadsAndHalo}</option>}
+                          {heads.map((h) => <option key={h.head} value={h.head}>{headLabel(h.head, headAccent(h), hasAccent)}</option>)}
+                        </select>
+                      )}
+                      {identifyButton(fid, "add")}
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </div>
+          {duplicatesTarget && <p className="hint canvas-warning">⚠ {tc.addTwice}</p>}
+          <div className="row">
+            <label className="field">
+              <span>{tc.addAt}</span>
+              <select aria-label={tc.addAt} value={addBefore ? "before" : "end"} onChange={(e) => setAddAt(e.target.value as "end" | "before")}>
+                <option value="end">{tc.atEnd}</option>
+                <option value="before" disabled={!selection.length}>
+                  {tc.beforePicked}
+                </option>
+              </select>
+            </label>
+            <button className="primary" disabled={!chosen.length || busy || asked} onClick={add}>
+              {tc.addButton} ({chosen.length})
+            </button>
+          </div>
+        </details>
         <div className="editor canvas-meta">
           <label className="field">
             <span>{tc.name}</span>
@@ -878,6 +1050,7 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
           <span className="hint" aria-live="polite">
             {selection.length} {tc.picked}
           </span>
+          {identifySelected && byId.has(identifySelected) && identifyButton(identifySelected, "cells")}
           <span className="spacer" />
           <button disabled={atStart || asked} aria-label={tc.moveLeft} title={`${tc.moveLeft} (Alt+←)`} onClick={() => nudge(-1)}>
             ◀
@@ -1038,61 +1211,14 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
             </div>
           </section>
         )}
-        <details className="canvas-add">
-          <summary>{tc.add}</summary>
-          <p className="hint">{tc.addHelp}</p>
-          <div className="canvas-add-cols">
-            <ul className="canvas-add-list">
-              {[...fixtures]
-                .sort((a, b) => a.universe - b.universe || a.address - b.address)
-                .map((f) => (
-                  <li key={f.id}>
-                    <label className="row">
-                      <input type="checkbox" checked={chosen.includes(f.id)} onChange={(e) => choose(f.id, e.target.checked)} />
-                      {f.color && <span className="swatch-dot" style={{ background: f.color }} aria-hidden />}
-                      {f.name}
-                      {present.has(f.id) && <small className="hint">({tc.already})</small>}
-                    </label>
-                  </li>
-                ))}
-            </ul>
-            {chosen.length > 0 && (
-              <ol className="canvas-add-order">
-                {chosen.map((fid, k) => (
-                  <li key={fid}>
-                    {nameOf(fid)}{" "}
-                    <button className="ghost" aria-label={`${tc.earlier} ${nameOf(fid)}`} disabled={k === 0} onClick={() => shift(k, -1)}>
-                      ↑
-                    </button>
-                    <button className="ghost" aria-label={`${tc.later} ${nameOf(fid)}`} disabled={k === chosen.length - 1} onClick={() => shift(k, 1)}>
-                      ↓
-                    </button>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </div>
-          {chosen.some((f) => present.has(f)) && <p className="hint canvas-warning">⚠ {tc.addTwice}</p>}
-          <div className="row">
-            <label className="field">
-              <span>{tc.addAt}</span>
-              <select aria-label={tc.addAt} value={addBefore ? "before" : "end"} onChange={(e) => setAddAt(e.target.value as "end" | "before")}>
-                <option value="end">{tc.atEnd}</option>
-                <option value="before" disabled={!selection.length}>
-                  {tc.beforePicked}
-                </option>
-              </select>
-            </label>
-            <button className="primary" disabled={!chosen.length || asked} onClick={add}>
-              {tc.addButton} ({chosen.length})
-            </button>
-          </div>
-        </details>
         <details className="canvas-retarget" onToggle={(e) => !e.currentTarget.open && setRetarget(null)}>
           <summary>{tc.retarget}</summary>
           <p className="hint">{tc.retargetHelp}</p>
           <div className="row">
-            <select aria-label={tc.retarget} value={retarget?.fixture ?? ""} onChange={(e) => (e.target.value ? loadHeads(e.target.value) : setRetarget(null))}>
+            <select aria-label={tc.retarget} value={retarget?.fixture ?? ""} onChange={(e) => {
+              const fixture = e.target.value;
+              setRetarget(fixture ? { fixture, head: -1 } : null);
+            }}>
               <option value="">—</option>
               {fixtures.map((f) => (
                 <option key={f.id} value={f.id}>
@@ -1103,14 +1229,14 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
             {retarget && (
               <select aria-label={tc.head} value={retarget.head} onChange={(e) => setRetarget({ ...retarget, head: Number(e.target.value) })}>
                 <option value={-1}>{tc.whole}</option>
-                {retarget.heads.map((h) => (
+                {Array.isArray(retargetHeads) && retargetHeads.map((h) => (
                   <option key={h.head} value={h.head}>
-                    {tc.head} {h.head + 1}
-                    {h.accent ? ` (${tc.accent})` : ""}
+                    {headLabel(h.head, headAccent(h))}
                   </option>
                 ))}
               </select>
             )}
+            {retarget && retargetHeads === "error" && <button className="ghost" onClick={() => fetchHeads(retarget.fixture, true)}>{tc.retryHeads}</button>}
             <button disabled={!retarget || !selection.length || asked} onClick={aimAt}>
               {tc.retargetButton} ({selection.length})
             </button>

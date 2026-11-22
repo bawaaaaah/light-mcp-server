@@ -5241,6 +5241,20 @@ fieldset.checklist .checklist-search {
   background: transparent;
   outline: 1px solid var(--line);
 }
+.canvas-add-summary {
+  width: fit-content;
+  max-width: 100%;
+  padding: 0.55em 0.75em;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  color: var(--accent);
+  cursor: pointer;
+  font-weight: 600;
+}
+.canvas-add-summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .canvas-add-cols {
   display: flex;
   flex-wrap: wrap;
@@ -5252,10 +5266,36 @@ fieldset.checklist .checklist-search {
   margin: 0.3em 0;
   max-height: 14em;
   overflow-y: auto;
-  min-width: 14em;
+  min-width: min(14em, 100%);
 }
 .canvas-add-order {
   margin: 0.3em 0;
+  padding-inline-start: 1.5em;
+  min-width: 0;
+  max-width: 100%;
+}
+.canvas-add-target {
+  margin-bottom: 0.5em;
+}
+.canvas-add-target select {
+  max-width: 100%;
+}
+.canvas-identify {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.4em;
+}
+.canvas-add-target .canvas-identify {
+  margin-inline-start: 0.35em;
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .canvas-add-list label {
+    min-height: 44px;
+  }
+  .canvas-add-summary, .canvas-identify button {
+    min-height: 44px;
+  }
 }
 .canvas-editor details {
   margin: 0.6em 0;

@@ -161,16 +161,31 @@ export function registerCanvasCommands(common: ShowCommandScope, { checkLook }: 
     name: "venue.canvas.get",
     title: "Canevas",
     titleEn: "Canvas",
-    description: "One canvas and its revision (to give back to venue.canvas.edit or venue.canvas.put, which refuse a canvas changed since).",
+    description: "One canvas and its revision (to give back to venue.canvas.edit or venue.canvas.put, which refuse a canvas changed since). With accentHeads, includes the explicit halo targets and whether they have RGB emitters.",
     right: "dashboards:view",
     readOnly: true,
     profiles: ["setup", "design"],
-    schema: idSchema,
-    run: ({ id: i }) => {
+    schema: idSchema.extend({ accentHeads: z.boolean().optional() }),
+    run: ({ id: i, accentHeads }) => {
       const canvas = venue.canvases.get(i);
       if (!canvas) throw unknownCanvas(i);
       const warnings = warningsOf(canvas);
-      return { canvas, revision: revisionOf(canvas), ...(warnings.length ? { warnings } : {}) };
+      const accents = [];
+      if (accentHeads) {
+        const seen = new Map<string, Set<number>>();
+        for (const { targets } of canvas.render) for (const { fixture, head } of targets) {
+          const resolved = venue.resolve(fixture);
+          if ("error" in resolved || !resolved.accent.has(head)) continue;
+          const heads = seen.get(fixture) ?? new Set<number>();
+          if (heads.has(head)) continue;
+          heads.add(head);
+          seen.set(fixture, heads);
+          const components = resolved.heads.get(head);
+          const rgb = components?.red !== undefined && components.green !== undefined && components.blue !== undefined;
+          accents.push({ fixture, head, rgb });
+        }
+      }
+      return { canvas, revision: revisionOf(canvas), ...(warnings.length ? { warnings } : {}), ...(accentHeads ? { accentHeads: accents } : {}) };
     },
   });
   reg.register({

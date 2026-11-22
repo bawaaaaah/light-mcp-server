@@ -2947,6 +2947,86 @@ test("canvas editor: pick with click, Ctrl and Shift or a frame, remove at once,
   expect(errors).toEqual([]);
 });
 
+test("canvas editor: add a wash and its RGB halo separately, preview the colours, and render distinct DMX", async ({ page }) => {
+  const errors = watchErrors(page);
+  const fixture = "canvas-wash";
+  const look = "canvas-wash-colors";
+  const identifications: unknown[] = [];
+  await page.route("**/commands/venue.fixture.identify", (route) => {
+    identifications.push(route.request().postDataJSON());
+    return route.fulfill({ json: { result: { durationMs: 1000 } } });
+  });
+  await login(page);
+  await api(page, "venue.fixture.put", { fixture: { id: fixture, name: "Wash zones", manufacturer: "Test", model: "Wash Zones", mode: "18 Channel", universe: 2, address: 200 } });
+  await api(page, "venue.canvas.put", { canvas: editableCanvas, force: true });
+  try {
+    const dialog = await openCanvasEditor(page);
+    await dialog.getByText("Ajouter des projecteurs").click();
+    const wash = dialog.locator(".canvas-add-list").getByRole("checkbox", { name: /Wash zones/ });
+    const headChoice = dialog.getByLabel("Têtes à ajouter pour Wash zones");
+    const add = dialog.getByRole("button", { name: "Ajouter (1)" });
+    await wash.check();
+    await expect(headChoice).toHaveValue("");
+    await expect(headChoice.getByRole("option", { name: "Toutes les zones principales" })).toHaveCount(1);
+    await expect(headChoice.getByRole("option", { name: /^Zone [123]$/ })).toHaveCount(3);
+    await add.click();
+    await expect.poll(() => canvasHeads(page)).toEqual(["bar-0:0", "bar-0:1", "bar-0:2", "bar-0:3", "canvas-wash:0", "canvas-wash:1", "canvas-wash:2"]);
+
+    await wash.check();
+    await headChoice.selectOption({ label: "Halo RGB · tête 4" });
+    await expect(headChoice).toHaveValue("3");
+    expect(identifications).toEqual([]);
+    await page.screenshot({ path: "test-results/canvas-add-halo-desktop.png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await headChoice.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: "test-results/canvas-add-halo-phone.png" });
+    await dialog.locator(".canvas-add").getByRole("button", { name: "Repérer Wash zones sur scène" }).click();
+    await expect.poll(() => identifications).toEqual([{ id: fixture }]);
+    await expect(dialog.getByText("Repérage de Wash zones lancé.")).toBeAttached();
+    await add.click();
+    const halo = dialog.getByRole("listbox").getByRole("option", { name: /Cellule 8.*Halo RGB/ });
+    await expect(halo).toHaveAttribute("aria-selected", "true");
+    await dialog.getByRole("toolbar").getByRole("button", { name: "Repérer Wash zones sur scène" }).click();
+    await expect.poll(() => identifications).toEqual([{ id: fixture }, { id: fixture }]);
+    await expect.poll(async () => (await canvasHeads(page)).slice(4)).toEqual(["canvas-wash:0", "canvas-wash:1", "canvas-wash:2", "canvas-wash:3"]);
+
+    // Both additions can also be done together and make one undo entry.
+    const undo = dialog.getByRole("button", { name: "Annuler", exact: true }).first();
+    await undo.click();
+    await expect.poll(async () => (await canvasHeads(page)).length).toBe(7);
+    await undo.click();
+    await expect.poll(async () => (await canvasHeads(page)).length).toBe(4);
+    await wash.check();
+    await headChoice.selectOption({ label: "Zones principales et halo" });
+    await add.click();
+    await expect.poll(async () => (await canvasHeads(page)).slice(4)).toEqual(["canvas-wash:0", "canvas-wash:1", "canvas-wash:2", "canvas-wash:3"]);
+
+    await api(page, "look.put", { look: { id: look, name: "Zone et halo", canvas: "test-edit", timing: { entryFade: 0 }, technique: { kind: "pas", steps: [["#000000", "#000000", "#000000", "#000000", "#ff0000", "#ff0000", "#ff0000", "#0000ff"]] } } });
+    await dialog.getByRole("button", { name: "Fermer" }).click();
+    await page.getByRole("button", { name: "Éditer Canevas éditable" }).click();
+    await expect(halo).toBeVisible();
+    await dialog.getByLabel("Aperçu d'un look").selectOption(look);
+    const cells = dialog.getByRole("listbox").getByRole("option");
+    await expect(cells.nth(4)).toHaveCSS("background-color", "rgb(255, 0, 0)");
+    await expect(cells.nth(7)).toHaveCSS("background-color", "rgb(0, 0, 255)");
+
+    // Playback is exercised on the test server's loopback-only output.
+    await api(page, "look.go", { id: look });
+    await expect.poll(async () => {
+      const values = await dmx(page, 2);
+      const start = 199;
+      return [2, 6, 10, 14].map((offset) => values.slice(start + offset, start + offset + 3));
+    }).toEqual([[255, 0, 0], [255, 0, 0], [255, 0, 0], [0, 0, 255]]);
+    await dialog.getByRole("button", { name: "Fermer" }).click();
+  } finally {
+    await api(page, "look.stop", { id: look });
+    await api(page, "look.delete", { id: look });
+    await api(page, "venue.canvas.delete", { id: "test-edit", force: true });
+    await api(page, "venue.fixture.delete", { id: fixture });
+  }
+  expect(errors).toEqual([]);
+});
+
 test("canvas editor: keyboard alone picks and moves; a drag moves; a look of exact steps is asked about, adapted, and undone with its steps", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);

@@ -66,6 +66,15 @@ describe("heads: deduced from the channel names, and the accent head", () => {
     expect([declared.deduced, declared.heads.size, declared.accent.size]).to.deep.equal([false, 4, 0]);
   });
 
+  it("deduces a single main zone separately from the RGB halo in a reduced mode", () => {
+    const def = wash();
+    const extended = def.modes[0]!;
+    const reduced = { ...extended, channels: extended.channels.slice(0, 6).concat(extended.channels.slice(14)) };
+    const result = headsOf(def, reduced);
+    expect([...result.heads.entries()]).to.deep.equal([[0, ZONE(1)], [1, { red: 6, green: 7, blue: 8 }]]);
+    expect([...result.accent]).to.deep.equal([1]);
+  });
+
   it("reports colours repeated out of any head when the names cannot be told apart", () => {
     const blob = parseQxf(BLOB);
     const h = headsOf(blob, blob.modes[0]!);

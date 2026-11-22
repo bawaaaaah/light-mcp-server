@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { addOrder, cellsInFrame, cellTargets, EditHistory, gapAt, isNoMove, isRun, movedOrder, pickCells, pickedAfterMove, runsOf, shiftOps, shownIn } from "../web/src/canvas-edit-view.js";
+import { addFixtureOps, addOrder, cellsInFrame, cellTargets, EditHistory, gapAt, isNoMove, isRun, movedOrder, pickCells, pickedAfterMove, runsOf, shiftOps, shownIn } from "../web/src/canvas-edit-view.js";
 
 describe("canvas editor view (web, pure)", () => {
   it("reads each cell's targets as the server does", () => {
@@ -56,6 +56,22 @@ describe("canvas editor view (web, pure)", () => {
     const c = { id: "c", universe: 2, address: 1 };
     expect(addOrder([a, b]).map((f) => f.id)).to.deep.equal(["b", "a"]);
     expect(addOrder([c, a, b]).map((f) => f.id)).to.deep.equal(["b", "a", "c"]);
+  });
+
+  it("adds a large group in one operation and keeps distinct head selections in fixture order", () => {
+    const choices = Array.from({ length: 201 }, (_, i) => ({ fixture: `fixture-${i}` }));
+    expect(addFixtureOps(choices)).to.deep.equal([{ op: "add", fixtures: choices.map(({ fixture }) => fixture) }]);
+    const mixed = [{ fixture: "a" }, { fixture: "b", heads: [3] }, { fixture: "c", heads: [3] }, { fixture: "d", heads: [0, 1] }];
+    expect(addFixtureOps(mixed)).to.deep.equal([
+      { op: "add", fixtures: ["a"] },
+      { op: "add", fixtures: ["b", "c"], heads: [3] },
+      { op: "add", fixtures: ["d"], heads: [0, 1] },
+    ]);
+    expect(addFixtureOps(mixed, 0)).to.deep.equal([
+      { op: "add", fixtures: ["d"], heads: [0, 1], at: 0 },
+      { op: "add", fixtures: ["b", "c"], heads: [3], at: 0 },
+      { op: "add", fixtures: ["a"], at: 0 },
+    ]);
   });
 
   it("undoes and redoes steps, a new change forgetting the redo, 100 steps at most", () => {

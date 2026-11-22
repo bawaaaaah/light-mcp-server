@@ -88,6 +88,25 @@ export function addOrder<F extends { id: string; universe: number; address: numb
   return [...fixtures].sort((a, b) => (placed ? a.position!.x - b.position!.x : 0) || a.universe - b.universe || a.address - b.address);
 }
 
+/** Packs adjacent fixtures with the same head choice so a large add can use one operation. */
+export function addFixtureOps(
+  choices: readonly { fixture: string; heads?: number[] }[],
+  at?: number,
+): { op: "add"; fixtures: string[]; heads?: number[]; at?: number }[] {
+  const groups: { key: string | undefined; heads: number[] | undefined; fixtures: string[] }[] = [];
+  for (const { fixture, heads } of choices) {
+    const key = heads?.join(",");
+    const last = groups.at(-1);
+    if (last && last.key === key) last.fixtures.push(fixture);
+    else groups.push({ key, heads, fixtures: [fixture] });
+  }
+  // Insert groups in reverse order when they all go into the same gap.
+  if (at !== undefined) groups.reverse();
+  return groups.map(({ fixtures, heads }) => ({
+    op: "add", fixtures, ...(heads ? { heads } : {}), ...(at === undefined ? {} : { at }),
+  }));
+}
+
 /** The runs of consecutive cells in a selection (in canvas order): [first, last] each. */
 export function runsOf(cells: readonly number[]): [number, number][] {
   const sorted = [...new Set(cells)].sort((a, b) => a - b);
