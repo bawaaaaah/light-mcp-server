@@ -2790,6 +2790,7 @@ const fr = {
     dragging: "case(s)",
     announceRemoved: "case(s) retirée(s)",
     announceMoved: "case(s) déplacée(s)",
+    announceMovedTarget: "Cellule {from} → {to} · {target}",
     announceAdded: "case(s) ajoutée(s)",
   },
 };
@@ -5573,6 +5574,7 @@ const en: typeof fr = {
     dragging: "square(s)",
     announceRemoved: "square(s) removed",
     announceMoved: "square(s) moved",
+    announceMovedTarget: "Cell {from} → {to} · {target}",
     announceAdded: "square(s) added",
   },
 };

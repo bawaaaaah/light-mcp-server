@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import { ApiError, can, cmd } from "../api";
+import type { CanvasTargetDetails } from "../../../src/plugins/light/commands/canvas-commands";
 import { useMe } from "../app-context";
 import { useT } from "../i18n-context";
 import { useDomainEvents } from "../hooks/useTopic";
 import { Modal } from "./Modal";
 import { Versions } from "./Versions";
 import { canvasBlocks, type CanvasRender } from "../canvas-blocks";
-import { addFixtureOps, addOrder, cellsInFrame, cellTargets, EditHistory, gapAt, isNoMove, isRun, pickCells, pickedAfterMove, shiftOps, shownIn } from "../canvas-edit-view";
+import { addFixtureOps, addOrder, cellsInFrame, cellTargets, type CellTarget, EditHistory, gapAt, isNoMove, isRun, pickCells, pickedAfterMove, shiftOps, shownIn } from "../canvas-edit-view";
 import { wrappedFocus } from "../focus-trap";
 import { labelOf } from "../util";
 
@@ -65,7 +66,7 @@ interface Got {
   canvas: CanvasData;
   revision: string;
   warnings?: string[];
-  accentHeads?: { fixture: string; head: number; rgb: boolean }[];
+  targetDetails?: CanvasTargetDetails[];
 }
 interface EditAnswer extends Got {
   impact: Impact;
@@ -128,7 +129,7 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
   const me = useMe();
   const mayIdentify = Boolean(me && can(me, "commands:trigger"));
   const [canvas, setCanvasState] = useState<CanvasData | null>(null);
-  const [accentHeads, setAccentHeads] = useState<NonNullable<Got["accentHeads"]>>([]);
+  const [targetDetails, setTargetDetails] = useState<CanvasTargetDetails[]>([]);
   const canvasRef = useRef<CanvasData | null>(null);
   const revision = useRef<string | undefined>(undefined);
   const [selection, setSelectionState] = useState<number[]>([]);
@@ -146,8 +147,8 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
   const [warnings, setWarnings] = useState<string[]>([]);
   /** Looks whose generated pattern changed with the last gesture: said, never asked. */
   const [notice, setNotice] = useState("");
-  const [status, setStatus] = useState({ text: "", n: 0 });
-  const say = useCallback((text: string) => setStatus((s) => ({ text, n: s.n + 1 })), []);
+  const [status, setStatus] = useState({ text: "", n: 0, visible: false });
+  const say = useCallback((text: string, visible = false) => setStatus((s) => ({ text, n: s.n + 1, visible })), []);
   const [busy, setBusy] = useState(false);
   const [gone, setGoneState] = useState(false);
   const goneRef = useRef(false);
@@ -200,7 +201,7 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
       revision.current = r.revision;
       canvasRef.current = r.canvas;
       setCanvasState(r.canvas);
-      if (r.accentHeads) setAccentHeads(r.accentHeads);
+      if (r.targetDetails) setTargetDetails(r.targetDetails);
       setWarnings(r.warnings ?? []);
       setSelection(selectionRef.current.filter((i) => i < r.canvas.cells));
       setFocusCell((f) => Math.min(f, r.canvas.cells - 1));
@@ -215,18 +216,27 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
     },
     [setGone],
   );
-  const reload = useCallback((): void => {
+  const reads = useRef(0);
+  const reload = useCallback(function reloadCanvas(): void {
     if (goneRef.current) return;
     if (waiting.current > 0) {
       reloadWanted.current = true; // read once the gestures on their way are answered
       return;
     }
     reloadWanted.current = false;
+    const read = ++reads.current;
     const at = writes.current;
-    void cmd<Got>("venue.canvas.get", { id, accentHeads: true }).then((r) => {
-      if (at !== writes.current || waiting.current > 0) reloadWanted.current = true; // a write went out meanwhile: read after it
-      else show(r, false);
-    }, failed);
+    const current = () => {
+      if (read !== reads.current || goneRef.current) return false;
+      if (at === writes.current && waiting.current === 0) return true;
+      if (waiting.current > 0) reloadWanted.current = true;
+      else reloadCanvas(); // a write finished while this request was in flight
+      return false;
+    };
+    void cmd<Got>("venue.canvas.get", { id, targetDetails: true }).then(
+      (canvasRead) => { if (current()) show(canvasRead, false); },
+      (e: unknown) => { if (current()) failed(e); },
+    );
   }, [id, show, failed]);
   useEffect(() => reload(), [reload]);
   // another device, the AI or « Versions » changed it: read again (our own edits come back the same way, with our revision)
@@ -261,7 +271,7 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
     if (e instanceof ApiError && e.detail?.stale) {
       setError(tc.stale);
       history.current.clear();
-      show(await cmd<Got>("venue.canvas.get", { id, accentHeads: true }), true);
+      show(await cmd<Got>("venue.canvas.get", { id, targetDetails: true }), true);
     } else throw e;
   };
   /** Sends one gesture. A refusal that names looks opens the question; `after` runs once it is written. */
@@ -409,16 +419,48 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
     if (!info?.accent) return undefined;
     return ["red", "green", "blue"].every((c) => info.channels.some((channel) => channel.color === c)) ? "rgb" : "other";
   };
-  const targetHeadLabel = (fid: string, head: number) => {
-    const heads = fixtureHeads.get(fid);
-    if (Array.isArray(heads)) return headLabel(head, headAccent(heads.find((h) => h.head === head)), heads.some((h) => h.accent));
-    const saved = accentHeads.find((h) => h.fixture === fid && h.head === head);
-    return headLabel(head, saved ? saved.rgb ? "rgb" : "other" : undefined);
+  const detailsByTarget = useMemo(() => {
+    const out = new Map<string, Map<number, CanvasTargetDetails>>();
+    for (const details of targetDetails) {
+      const heads = out.get(details.fixture) ?? new Map<number, CanvasTargetDetails>();
+      heads.set(details.head, details);
+      out.set(details.fixture, heads);
+    }
+    return out;
+  }, [targetDetails]);
+  const targetInfo = ({ fixture, head }: CellTarget) => {
+    const details = detailsByTarget.get(fixture)?.get(head);
+    const loadedHeads = fixtureHeads.get(fixture);
+    const found = Array.isArray(loadedHeads) ? loadedHeads.find((h) => h.head === head) : undefined;
+    const savedKind = details?.kind;
+    const accent = found ? headAccent(found) : savedKind === "rgb-halo" ? "rgb" : savedKind === "halo" ? "other" : undefined;
+    const zone = savedKind === "zone" || (Array.isArray(loadedHeads) && loadedHeads.some((h) => h.accent));
+    return { fixture: nameOf(fixture), head: headLabel(head, accent, zone), dmx: details?.ranges.length ? details : undefined };
   };
-  const cellLabel = (i: number) => {
-    const targets = cells[i] ?? [];
-    const what = targets.length ? targets.map((x) => `${nameOf(x.fixture)} · ${targetHeadLabel(x.fixture, x.head)}`).join(" + ") : tc.nothing;
-    return `${tc.cell} ${i + 1}${t.colon} ${what}`;
+  const dmxLabel = ({ universe, ranges }: CanvasTargetDetails, compact = false) => {
+    const start = ranges[0]?.[0];
+    const end = ranges.at(-1)?.[1];
+    const channels = compact && ranges.length > 1
+      ? `${start}…${end}`
+      : ranges.map(([first, last]) => first === last ? String(first) : `${first}–${last}`).join(", ");
+    return `U${universe} · ${channels}`;
+  };
+  const describeTargets = (targets: readonly CellTarget[]) => targets.length
+    ? targets.map((target) => {
+      const info = targetInfo(target);
+      return `${info.fixture} · ${info.head}${info.dmx ? ` · DMX ${dmxLabel(info.dmx)}` : ""}`;
+    }).join(" + ")
+    : tc.nothing;
+  const cellLabel = (i: number) => `${tc.cell} ${i + 1}${t.colon} ${describeTargets(cells[i] ?? [])}`;
+  const announceMove = (before: CanvasData, from: number[], to: number[]) => {
+    const previous = from[0];
+    const next = to[0];
+    if (from.length === 1 && previous !== undefined && next !== undefined) {
+      const moved = before.render.flatMap(({ from: start, to: end, targets }) => previous >= start && previous <= end ? targets : []);
+      say(tc.announceMovedTarget
+        .replace("{from}", String(previous + 1)).replace("{to}", String(next + 1))
+        .replace("{target}", () => describeTargets(moved)), true);
+    } else say(`${from.length} ${tc.announceMoved}`, true);
   };
 
   /** The square to focus once redrawn — when the keyboard was on the squares (or nowhere): a gesture made from a button leaves the focus on it, to press it again. */
@@ -450,7 +492,7 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
         const now = pickedAfterMove(n, list, to);
         setSelection(now);
         focusLater(now[0] ?? 0);
-        say(`${list.length} ${tc.announceMoved}`);
+        announceMove(c, list, now);
       });
     });
   /** One place earlier or later, by the keyboard or the buttons: every picked square moves, a selection in several pieces keeps its gaps. */
@@ -458,14 +500,15 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
     queued(async () => {
       const c = canvasRef.current;
       const list = selectionRef.current;
-      const ops = c ? shiftOps(c.cells, list, by) : [];
+      if (!c) return;
+      const ops = shiftOps(c.cells, list, by);
       if (!ops.length) return;
       const focused = wantFocus.current ?? focusCell;
       await edit(ops, {}, () => {
         const now = list.map((i) => i + by);
         setSelection(now);
         focusLater(list.includes(focused) ? focused + by : now[0]!);
-        say(`${list.length} ${tc.announceMoved}`);
+        announceMove(c, list, now);
       });
     });
   const duplicate = () =>
@@ -850,8 +893,11 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
 
   const cellCount = canvas.cells;
   const cellOf = (i: number) => {
-    const owner = cells[i]?.[0]?.fixture;
-    const colour = painted ? (painted[i] ?? undefined) : owner ? byId.get(owner)?.color : undefined;
+    const targets = cells[i] ?? [];
+    const first = targets[0];
+    const info = first ? targetInfo(first) : undefined;
+    const colour = painted ? (painted[i] ?? undefined) : first ? byId.get(first.fixture)?.color : undefined;
+    const label = cellLabel(i);
     const isPicked = picked.has(i);
     const carried = drag?.cells.includes(i);
     return (
@@ -862,8 +908,8 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
           role="option"
           data-cell={i}
           aria-selected={isPicked}
-          aria-label={cellLabel(i)}
-          title={cellLabel(i)}
+          aria-label={label}
+          title={label}
           tabIndex={i === focusCell ? 0 : -1}
           className={["canvas-cell", isPicked ? "picked" : "", carried ? "carried" : "", cells[i]?.length ? "" : "empty", painted ? "painted" : ""].filter(Boolean).join(" ")}
           style={colour ? { background: colour } : undefined}
@@ -871,7 +917,15 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
           onClick={(e) => !afterDrag.current && click(i, e)}
           onFocus={() => setFocusCell(i)}
         >
-          {i + 1}
+          <span className="canvas-cell-index" aria-hidden="true">{i + 1}</span>
+          <span className="canvas-cell-target" aria-hidden="true">
+            <span className="canvas-cell-owner">
+              <span>{info?.fixture ?? tc.nothing}</span>
+              {targets.length > 1 && <small>+{targets.length - 1}</small>}
+            </span>
+            {info && <span className="canvas-cell-head">{info.head}</span>}
+            {info?.dmx && <span className="canvas-cell-dmx">{dmxLabel(info.dmx, true)}</span>}
+          </span>
         </button>
         {drag?.gap === cellCount && i === cellCount - 1 && <span className="canvas-gap after" aria-hidden />}
       </span>
@@ -1115,10 +1169,10 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
           ))}
         </div>
         {frame && <div className="canvas-frame" aria-hidden style={{ left: Math.min(frame.x1, frame.x2), top: Math.min(frame.y1, frame.y2), width: Math.abs(frame.x2 - frame.x1), height: Math.abs(frame.y2 - frame.y1) }} />}
-        <div ref={ghost} className="drag-ghost" hidden={!drag} aria-hidden>
-          {drag?.gap === null ? tc.dropToCancel : `${drag?.cells.length} ${tc.dragging}`}
+        <div ref={ghost} className="drag-ghost canvas-drag-ghost" hidden={!drag} aria-hidden>
+          {drag?.gap === null ? tc.dropToCancel : drag?.cells.length === 1 ? cellLabel(drag.cells[0]!) : `${drag?.cells.length} ${tc.dragging}`}
         </div>
-        <p key={status.n} className="sr-only" role="status" aria-live="polite">
+        <p key={status.n} className={status.visible ? "hint canvas-feedback" : "sr-only"} role="status" aria-live="polite">
           {status.text}
         </p>
         {notice && <p className="hint canvas-notice">{notice}</p>}

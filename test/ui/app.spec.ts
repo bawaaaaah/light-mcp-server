@@ -3001,6 +3001,26 @@ test("canvas editor: add a wash and its RGB halo separately, preview the colours
     await add.click();
     await expect.poll(async () => (await canvasHeads(page)).slice(4)).toEqual(["canvas-wash:0", "canvas-wash:1", "canvas-wash:2", "canvas-wash:3"]);
 
+    // The moved halo keeps its DMX address as its position changes.
+    await expect(halo.getByText("U2 · 214–216")).toBeVisible();
+    await dialog.getByText("Ajouter des projecteurs", { exact: true }).click();
+    await halo.click();
+    await page.keyboard.press("Alt+ArrowLeft");
+    const movedHalo = dialog.getByRole("option", { name: /Cellule 7.*Wash zones.*Halo RGB.*U2 · 214–216/ });
+    await expect(movedHalo).toHaveAttribute("aria-selected", "true");
+    await expect(movedHalo).toContainText("U2 · 214–216");
+    await expect(dialog.getByRole("option", { name: /Cellule 8.*Wash zones.*Zone 3.*U2 · 210–213/ })).toBeVisible();
+    await expect(dialog.getByRole("status").filter({ hasText: "Cellule 8 → 7 · Wash zones" })).toContainText("Halo RGB");
+    const canvasStrip = dialog.getByRole("listbox");
+    expect(await canvasStrip.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await movedHalo.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: "test-results/canvas-cell-targets-phone.png" });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await movedHalo.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: "test-results/canvas-cell-targets-desktop.png" });
+    await undo.click();
+    await expect(halo).toBeVisible();
+
     await api(page, "look.put", { look: { id: look, name: "Zone et halo", canvas: "test-edit", timing: { entryFade: 0 }, technique: { kind: "pas", steps: [["#000000", "#000000", "#000000", "#000000", "#ff0000", "#ff0000", "#ff0000", "#0000ff"]] } } });
     await dialog.getByRole("button", { name: "Fermer" }).click();
     await page.getByRole("button", { name: "Éditer Canevas éditable" }).click();

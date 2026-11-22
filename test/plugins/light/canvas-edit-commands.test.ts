@@ -1,11 +1,12 @@
 import { expect } from "chai";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
 import type { CommandError} from "../../../src/plugins/light/commands/registry.js";
 import { systemContext } from "../../../src/plugins/light/commands/registry.js";
+import type { CanvasTargetDetails } from "../../../src/plugins/light/commands/canvas-commands.js";
 
 /**
  * venue.canvas.edit, the checks of venue.canvas.put and the canvases' versions (T13). The synthetic
@@ -29,10 +30,12 @@ describe("canvas commands: edit, checked put, versions", () => {
   type Edit = { canvas: { cells: number }; revision: string; impact: { shifted: boolean; looksAffected: { id: string; reason: string }[] }; adaptable: { id: string; rows: number; before: string[][]; after: string[][] }[]; adapted: string[]; warnings?: string[] };
 
   let cfg: Record<string, unknown>;
+  let fixturesDir: string;
   beforeEach(async () => {
     const dataRoot = join(mkdtempSync(join(tmpdir(), "light-canvas-edit-")), "data");
-    mkdirSync(join(dataRoot, "fixtures"), { recursive: true });
-    copyFileSync(new URL("../../fixtures/bar4.qxf", import.meta.url), join(dataRoot, "fixtures", "bar4.qxf"));
+    fixturesDir = join(dataRoot, "fixtures");
+    mkdirSync(fixturesDir, { recursive: true });
+    copyFileSync(new URL("../../fixtures/bar4.qxf", import.meta.url), join(fixturesDir, "bar4.qxf"));
     cfg = { discovery: false, output: { routes: [] }, osc: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } };
     plugin = new LightPlugin({ eventBus: new EventBus(), config: { get: () => cfg, set: async (c) => void (cfg = c as Record<string, unknown>) }, dataRoot, midiNative: null });
     await run("import.qxw", { xml: readFileSync(new URL("../../fixtures/synthetic.qxw", import.meta.url), "utf8"), apply: true });
@@ -51,6 +54,33 @@ describe("canvas commands: edit, checked put, versions", () => {
     const same = (await run("venue.canvas.edit", { id: "qlc", ops: [], dryRun: true })) as Edit;
     expect(same.revision).to.match(/^[0-9a-f]{12}$/);
     expect(same.impact).to.deep.include({ shifted: false, looksAffected: [] });
+  });
+
+  it("gives exact patched addresses for whole and sparse heads, without inventing missing channels", async () => {
+    const split = readFileSync(join(fixturesDir, "bar4.qxf"), "utf8")
+      .replace("<Model>Bar 4</Model>", "<Model>Split Bar</Model>")
+      .replace(' <Mode Name="15 Channel">', ' <Channel Name="R1 Fine"><Group Byte="1">Colour</Group></Channel>\n <Mode Name="15 Channel">')
+      .replace("  <Head><Channel>3", '  <Channel Number="15">R1 Fine</Channel>\n  <Head><Channel>3')
+      .replace('<Channel Number="4">G1</Channel>', '<Channel Number="4">R2</Channel>')
+      .replace('<Channel Number="6">R2</Channel>', '<Channel Number="6">G1</Channel>')
+      .replace("<Head><Channel>3</Channel><Channel>4</Channel><Channel>5</Channel></Head>", "<Head><Channel>3</Channel><Channel>6</Channel><Channel>5</Channel><Channel>15</Channel></Head>")
+      .replace("<Head><Channel>6</Channel><Channel>7</Channel><Channel>8</Channel></Head>", "<Head><Channel>4</Channel><Channel>7</Channel><Channel>8</Channel></Head>");
+    writeFileSync(join(fixturesDir, "split-bar.qxf"), split);
+    plugin.runtime.venue.refreshDefinitions();
+    await run("venue.fixture.put", { fixture: { id: "split", name: "Split Bar", manufacturer: "Test", model: "Split Bar", mode: "15 Channel", universe: 1, address: 100 } });
+    await run("venue.fixture.put", { fixture: { id: "edge", name: "Edge Bar", manufacturer: "Test", model: "Split Bar", mode: "15 Channel", universe: 1, address: 509 } });
+    await run("venue.canvas.put", { canvas: { id: "details", name: "Details", cells: 3, render: [
+      { from: 0, to: 0, targets: [{ fixture: "split", head: 0 }, { fixture: "split", head: -1 }] },
+      { from: 1, to: 1, targets: [{ fixture: "split", head: 0 }, { fixture: "split", head: 99 }, { fixture: "missing", head: -1 }] },
+      { from: 2, to: 2, targets: [{ fixture: "edge", head: -1 }, { fixture: "edge", head: 0 }, { fixture: "edge", head: 1 }] },
+    ] } });
+    const { targetDetails } = (await run("venue.canvas.get", { id: "details", targetDetails: true })) as { targetDetails: CanvasTargetDetails[] };
+    expect(targetDetails).to.deep.equal([
+      { fixture: "split", head: 0, kind: "head", universe: 1, ranges: [[103, 103], [105, 106], [115, 115]] },
+      { fixture: "split", head: -1, kind: "head", universe: 1, ranges: [[100, 115]] },
+      { fixture: "edge", head: -1, kind: "head", universe: 1, ranges: [[509, 512]] },
+      { fixture: "edge", head: 0, kind: "head", universe: 1, ranges: [[512, 512]] },
+    ]);
   });
 
   it("refuses an edit that shifts looks of exact steps, naming them; force writes it and « Vérifier le show » says it", async () => {

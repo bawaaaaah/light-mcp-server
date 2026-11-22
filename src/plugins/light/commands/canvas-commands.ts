@@ -13,6 +13,15 @@ import { say } from "../../../core/lang.js";
 import type { ShowCommandScope } from "./show-command-scope.js";
 import type { LookCommands } from "./look-commands.js";
 
+/** Physical target details for the canvas editor. Ranges are inclusive, with one-based DMX addresses. */
+export interface CanvasTargetDetails {
+  fixture: string;
+  head: number;
+  kind: "head" | "zone" | "halo" | "rgb-halo";
+  universe: number;
+  ranges: [number, number][];
+}
+
 /** How a canvas write is let through: `force` whatever it breaks, `shared` knowing the venue's other shows are not checked. */
 export interface Passes {
   force: boolean;
@@ -161,31 +170,53 @@ export function registerCanvasCommands(common: ShowCommandScope, { checkLook }: 
     name: "venue.canvas.get",
     title: "Canevas",
     titleEn: "Canvas",
-    description: "One canvas and its revision (to give back to venue.canvas.edit or venue.canvas.put, which refuse a canvas changed since). With accentHeads, includes the explicit halo targets and whether they have RGB emitters.",
+    description: "One canvas and its revision (to give back to venue.canvas.edit or venue.canvas.put, which refuse a canvas changed since). With targetDetails, also gives the exact DMX addresses of each resolved target, as inclusive ranges.",
     right: "dashboards:view",
     readOnly: true,
     profiles: ["setup", "design"],
-    schema: idSchema.extend({ accentHeads: z.boolean().optional() }),
-    run: ({ id: i, accentHeads }) => {
+    schema: idSchema.extend({ targetDetails: z.boolean().optional() }),
+    run: ({ id: i, targetDetails }) => {
       const canvas = venue.canvases.get(i);
       if (!canvas) throw unknownCanvas(i);
       const warnings = warningsOf(canvas);
-      const accents = [];
-      if (accentHeads) {
+      const details: CanvasTargetDetails[] = [];
+      if (targetDetails) {
         const seen = new Map<string, Set<number>>();
         for (const { targets } of canvas.render) for (const { fixture, head } of targets) {
-          const resolved = venue.resolve(fixture);
-          if ("error" in resolved || !resolved.accent.has(head)) continue;
           const heads = seen.get(fixture) ?? new Set<number>();
           if (heads.has(head)) continue;
           heads.add(head);
           seen.set(fixture, heads);
-          const components = resolved.heads.get(head);
-          const rgb = components?.red !== undefined && components.green !== undefined && components.blue !== undefined;
-          accents.push({ fixture, head, rgb });
+          const patch = venue.fixtures.get(fixture);
+          if (!patch) continue;
+          const resolved = venue.resolve(fixture);
+          if ("error" in resolved) continue;
+          const ranges: CanvasTargetDetails["ranges"] = [];
+          let kind: CanvasTargetDetails["kind"] = "head";
+          if (head < 0) {
+            const end = Math.min(512, patch.address + resolved.mode.channels.length - 1);
+            if (end >= patch.address) ranges.push([patch.address, end]);
+          } else {
+            const components = resolved.heads.get(head);
+            if (!components) continue;
+            const assigned = resolved.mode.heads[head] ?? Object.values(components);
+            const offsets = Array.from(new Set(assigned.filter((offset) => resolved.mode.channels[offset] !== undefined))).sort((a, b) => a - b);
+            for (const offset of offsets) {
+              const address = patch.address + offset;
+              if (address > 512) break;
+              const last = ranges.at(-1);
+              if (last && last[1] === address - 1) last[1] = address;
+              else ranges.push([address, address]);
+            }
+            if (resolved.accent.has(head)) {
+              const rgb = components.red !== undefined && components.green !== undefined && components.blue !== undefined;
+              kind = rgb ? "rgb-halo" : "halo";
+            } else if (resolved.accent.size) kind = "zone";
+          }
+          if (ranges.length) details.push({ fixture, head, kind, universe: patch.universe, ranges });
         }
       }
-      return { canvas, revision: revisionOf(canvas), ...(warnings.length ? { warnings } : {}), ...(accentHeads ? { accentHeads: accents } : {}) };
+      return { canvas, revision: revisionOf(canvas), ...(warnings.length ? { warnings } : {}), ...(targetDetails ? { targetDetails: details } : {}) };
     },
   });
   reg.register({
