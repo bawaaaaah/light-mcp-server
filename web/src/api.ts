@@ -251,21 +251,32 @@ export async function wsTicket(): Promise<string> {
 
 export type VenueCorrectionCommand = <T = unknown>(name: string, args: object) => Promise<T>;
 
-export async function cmd<T = unknown>(name: string, args: unknown = {}, scope?: { showGeneration?: string; showSession?: string; signal?: AbortSignal }): Promise<T> {
-  const r = await json<{ ok: boolean; result: T }>(
-    await fetch(`/api/plugins/light/commands/${name}`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-        ...(scope?.showGeneration ? { "x-light-show-generation": scope.showGeneration } : {}),
-        ...(scope?.showSession ? { "x-light-show-session": scope.showSession } : {}),
-      },
-      body: JSON.stringify(args),
-      ...(scope ? { signal: scope.signal } : {}),
-    }),
-  );
-  return r.result;
+type CommandScope = { showGeneration?: string; showSession?: string; signal?: AbortSignal };
+
+function commandRequest(name: string, args: unknown, scope?: CommandScope): Promise<Response> {
+  return fetch(`/api/plugins/light/commands/${name}`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+      ...(scope?.showGeneration ? { "x-light-show-generation": scope.showGeneration } : {}),
+      ...(scope?.showSession ? { "x-light-show-session": scope.showSession } : {}),
+    },
+    body: JSON.stringify(args),
+    signal: scope?.signal,
+  });
+}
+
+export async function cmd<T = unknown>(name: string, args: unknown = {}, scope?: CommandScope): Promise<T> {
+  const { result } = await json<{ result: T }>(await commandRequest(name, args, scope));
+  return result;
+}
+
+/** Synchronous reads can follow a venue switch without issuing a stale write precondition. */
+export async function readInShow<T>(name: string): Promise<{ result: T; showSession: string | null }> {
+  const response = await commandRequest(name, {});
+  const { result } = await json<{ result: T }>(response);
+  return { result, showSession: response.headers.get("x-light-show-session") };
 }
 
 export type MotionLockLevel = "off" | "soft" | "hard";

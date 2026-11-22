@@ -858,6 +858,8 @@ export class LightPlugin implements McpPlugin {
           res.status(409).json({ ok: false, error: say("Le show ou le lieu ouvert a changé.", "The active show or venue has changed.") });
           return;
         }
+        // The synchronous library and patch reads belong to the active session at dispatch.
+        res.setHeader("x-light-show-session", this.showSession);
         // the CLI says so (activity log); anything else over HTTP is the interface or a script
         const origin = req.get("x-light-origin") === "cli" ? "cli" : "ui";
         // the live connection it came over, if any: read from the transport, never from the request

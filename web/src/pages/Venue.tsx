@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
-import { can, cmd, lightState } from "../api";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
+import { can, cmd, lightState, readInShow } from "../api";
 import { useMe, useNav, useShowSession } from "../app-context";
 import { useT } from "../i18n-context";
 import { useDomainEvents } from "../hooks/useTopic";
@@ -81,10 +81,7 @@ export function VenuePage(): ReactElement {
   const nav = useNav();
   const me = useMe();
   const showSession = useShowSession();
-  const activeSession = useRef(showSession);
-  // A save can finish after changing the venue. Read the active session when it asks to refresh.
-  useLayoutEffect(() => { activeSession.current = showSession; }, [showSession]);
-  const [fixturesSession, setFixturesSession] = useState<string>();
+  const [fixturesSession, setFixturesSession] = useState<string | null>(null);
   const currentSession = fixturesSession === showSession ? fixturesSession : undefined;
   const canWrite = me !== null && can(me, "show:write");
   const [surveyOpened, setSurveyOpened] = useState(false);
@@ -159,17 +156,14 @@ export function VenuePage(): ReactElement {
 
   const fixtureRead = useRef(0);
   const refresh = useCallback(() => {
-    const requestSession = activeSession.current;
     const request = ++fixtureRead.current;
-    if (requestSession) {
-      void cmd<Fixture[]>("venue.fixture.list", {}, { showSession: requestSession }).then((list) => {
-        if (request !== fixtureRead.current) return;
-        setFixtures(list);
-        setFixturesSession(requestSession);
-      }, (e: Error) => {
-        if (request === fixtureRead.current) setError(e.message);
-      });
-    }
+    void readInShow<Fixture[]>("venue.fixture.list").then(({ result, showSession: session }) => {
+      if (request !== fixtureRead.current) return;
+      setFixtures(result);
+      setFixturesSession(session);
+    }, (e: Error) => {
+      if (request === fixtureRead.current) setError(e.message);
+    });
     void cmd<{ overlaps: { a: string; b: string; message: string }[]; missingDefinitions: { id: string }[] }>("venue.patch.check")
       .then(({ overlaps: list, missingDefinitions }) => {
         setUndefinedFixtures(new Set(missingDefinitions.map((m) => m.id)));

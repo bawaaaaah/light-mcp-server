@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
 import { useMe, useShowSession } from "../app-context";
 import { useT } from "../i18n-context";
-import { can, cmd } from "../api";
+import { can, cmd, readInShow } from "../api";
 import { Modal } from "../components/Modal";
 import { EditFixtureDefinition, type FixtureDefinitionTarget } from "../components/EditFixtureDefinition";
 import { DefinitionEditor } from "../components/DefinitionEditor";
@@ -98,10 +98,7 @@ export function LibraryPage(): ReactElement {
   const l = t.libraryPage;
   const me = useMe();
   const showSession = useShowSession();
-  const activeSession = useRef(showSession);
-  // A save can finish after changing the venue. Read the active session when it asks to refresh.
-  useLayoutEffect(() => { activeSession.current = showSession; }, [showSession]);
-  const [rowsSession, setRowsSession] = useState<string>();
+  const [rowsSession, setRowsSession] = useState<string | null>(null);
   const readRequest = useRef(0);
   const focusAfterRefresh = useRef(false);
   const [rows, setRows] = useState<LibraryRow[]>([]);
@@ -122,18 +119,19 @@ export function LibraryPage(): ReactElement {
   /** Bumped when a dialog closes, or the refreshed results from its mutation are drawn. */
   const [focusBack, setFocusBack] = useState(0);
   const refresh = useCallback(async () => {
-    const requestSession = activeSession.current;
     const request = ++readRequest.current;
-    if (!requestSession) return;
-    const scope = { showSession: requestSession };
     try {
-      const [list, tr, d] = await Promise.all([cmd<{ definitions: LibraryRow[]; aliases: AliasRow[] }>("library.list", {}, scope), cmd<TrashRow[]>("library.trash", {}, scope), cmd<Duplicates>("library.duplicates", {}, scope)]);
-      if (request !== readRequest.current) return;
-      setRows(list.definitions);
-      setRowsSession(requestSession);
-      setAliases(list.aliases);
-      setTrash(tr);
-      setDups(d);
+      const [list, trashResult, duplicates] = await Promise.all([
+        readInShow<{ definitions: LibraryRow[]; aliases: AliasRow[] }>("library.list"),
+        readInShow<TrashRow[]>("library.trash"),
+        readInShow<Duplicates>("library.duplicates"),
+      ]);
+      if (request !== readRequest.current || list.showSession !== trashResult.showSession || list.showSession !== duplicates.showSession) return;
+      setRows(list.result.definitions);
+      setRowsSession(list.showSession);
+      setAliases(list.result.aliases);
+      setTrash(trashResult.result);
+      setDups(duplicates.result);
       setLoaded(true);
       setLoadError("");
     } catch (error) {
