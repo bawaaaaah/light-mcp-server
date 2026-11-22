@@ -14,6 +14,7 @@
  */
 import { z } from "zod";
 import { say } from "../../../core/lang.js";
+import { hexToColor } from "../engine/techniques.js";
 import { CellTargetSchema, type Canvas } from "./venue.js";
 
 export type CellTarget = { fixture: string; head: number };
@@ -286,6 +287,50 @@ export const fits = (rows: readonly (readonly string[])[], cells: number): boole
 /** A look's exact steps following their cells: each column goes where its cell went; a removed cell's column goes, an added cell is left untouched (""), a duplicate copies its source. */
 export function adaptSteps(rows: readonly (readonly string[])[], origin: readonly (number | null)[], fill = ""): string[][] {
   return rows.map((row) => origin.map((o) => (o === null ? fill : (row[o] ?? fill))));
+}
+
+/** Sparse additions to a row preview, indexed by the cell's position after the edit. */
+export type InferredColor = [cell: number, color: string];
+
+export function colorContinuity(origin: readonly (number | null)[]) {
+  const spans: { left: number; right: number }[] = [];
+  for (let cell = 1; cell < origin.length - 1; cell++) {
+    if (origin[cell] !== null || origin[cell - 1] === null) continue;
+    const left = cell - 1;
+    while (origin[cell] === null) cell++;
+    if (cell < origin.length) spans.push({ left, right: cell });
+  }
+
+  if (!spans.length) return undefined;
+
+  return (row: readonly string[]): InferredColor[] => {
+    const colors: InferredColor[] = [];
+    for (const { left, right } of spans) {
+      const a = explicitColor(row[left]);
+      const b = explicitColor(row[right]);
+      if (!a || !b) continue;
+      for (let cell = left + 1; cell < right; cell++) {
+        const ratio = (cell - left) / (right - left);
+        const blend = (from = 0, to = 0) => Math.round((from + (to - from) * ratio) * 255);
+        const rgb = [blend(a.red, b.red), blend(a.green, b.green), blend(a.blue, b.blue)]
+          .map((value) => value.toString(16).padStart(2, "0")).join("");
+        const white = a.white === undefined && b.white === undefined ? "" : `+w${blend(a.white, b.white)}`;
+        colors.push([cell, `#${rgb}${white}`]);
+      }
+    }
+    return colors;
+  };
+}
+
+/** Off, untouched and unsupported stored tokens provide no interpolation anchor. */
+function explicitColor(token: string | undefined) {
+  if (!token || token === "-") return undefined;
+  try {
+    const color = hexToColor(token);
+    return (color.white ?? 0) <= 1 ? color : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

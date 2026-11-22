@@ -5263,6 +5263,13 @@ fieldset.checklist .checklist-search {
 .canvas-impact {
   scroll-margin: 1em;
 }
+.canvas-impact-option {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 0.4em;
+  min-height: 2.75rem;
+}
 /* before above after, each as wide as the window at most: the squares shrink rather than run off a phone */
 .steps-compare {
   display: grid;

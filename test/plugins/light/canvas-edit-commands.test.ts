@@ -112,6 +112,50 @@ describe("canvas commands: edit, checked put, versions", () => {
     expect(((await run("history.list", { collection: "looks", id: "checker" })) as unknown[]).length).to.be.greaterThan(0);
   });
 
+  it("previews optional colour continuity, writes only to new cells and restores the exact steps on undo", async () => {
+    const id = "continuity";
+    const original = [
+      ["#000000+w40", "#ff0000+w100", "", "#0000ff", "-", "#ffffff", "#666666", "#999999"],
+    ];
+    await run("look.put", { look: { id, name: "Continuity", canvas: "qlc", technique: { kind: "pas", steps: original } } });
+    const args = { id: "qlc", ops: [
+      { op: "add", fixtures: ["bar-0"], heads: [0], at: 0 },
+      { op: "add", fixtures: ["bar-0"], heads: [1, 2], at: 2 },
+      { op: "add", fixtures: ["bar-0"], heads: [3], at: 6 },
+      { op: "add", fixtures: ["bar-1"], heads: [0], at: 9 },
+      { op: "duplicate", cells: [12] },
+    ] };
+    const beforeCanvas = canvas();
+    const offered = await refusal(run("venue.canvas.edit", args));
+    const available = (offered.detail as Pick<Edit, "adaptable">).adaptable.find((a) => a.id === id)!;
+    expect(available.after[0]).to.deep.equal(["", "#000000+w40", "", "", "#ff0000+w100", "", "", "#0000ff", "-", "", "#ffffff", "#666666", "#999999", "#999999"]);
+    expect(available).to.deep.include({ inferredColors: [[[2, "#550000+w60"], [3, "#aa0000+w80"]]] });
+    const preview = (await run("venue.canvas.edit", { ...args, dryRun: true, adapt: true, inferColors: true })) as Edit;
+    const expected = ["", "#000000+w40", "#550000+w60", "#aa0000+w80", "#ff0000+w100", "", "", "#0000ff", "-", "", "#ffffff", "#666666", "#999999", "#999999"];
+    expect(preview.adaptable.find((a) => a.id === id)?.after).to.deep.equal([expected]);
+    expect(rowsOf(id)).to.deep.equal(original);
+    const done = (await run("venue.canvas.edit", { ...args, adapt: true, inferColors: true })) as Edit & { steps: Record<string, { before: string[][] | string[] }> };
+    expect(done.adaptable).to.deep.equal(preview.adaptable);
+    expect(rowsOf(id)).to.deep.equal([expected]);
+    await run("venue.canvas.put", { canvas: beforeCanvas, revision: done.revision, steps: Object.fromEntries(Object.entries(done.steps).map(([key, rows]) => [key, rows.before])) });
+    expect(canvas()).to.deep.equal(beforeCanvas);
+    expect(rowsOf(id)).to.deep.equal(original);
+  });
+
+  it("offers continuity beyond the previewed rows only when the new cells have two colour anchors", async () => {
+    const id = "late-colour";
+    const blank = Array<string>(8).fill("");
+    const steps = [...Array<string[]>(8).fill(blank), ["#ff0000", "#0000ff", ...blank.slice(2)]];
+    await run("look.put", { look: { id, name: "Late colour", canvas: "qlc", technique: { kind: "pas", steps } } });
+    const previewAt = async (at: number) => {
+      const result = await run("venue.canvas.edit", { id: "qlc", ops: [{ op: "add", fixtures: ["bar-0"], heads: [0], at }], dryRun: true }) as Edit;
+      return result.adaptable.find((a) => a.id === id);
+    };
+    expect(await previewAt(8)).not.to.have.property("inferredColors");
+    expect(await previewAt(2)).not.to.have.property("inferredColors");
+    expect(await previewAt(1)).to.deep.include({ inferredColors: Array<unknown[]>(8).fill([]) });
+  });
+
   it("property: an edit without force never leaves a look of exact steps out of line", async () => {
     const tries: unknown[][] = [[{ op: "remove", cells: [3] }], [{ op: "add", fixtures: ["bar-0"], heads: [1] }], [{ op: "move", cells: [0, 4], to: 8 }], [{ op: "duplicate", cells: [2] }], [{ op: "reverse", from: 2, to: 5 }], [{ op: "retarget", cells: [0], targets: [{ fixture: "bar-1", head: 0 }] }], [{ op: "set", name: "Mur" }]];
     for (const ops of tries) {

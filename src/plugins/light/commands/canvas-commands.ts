@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { CommandError } from "./registry.js";
 import { CanvasSchema, type Canvas } from "../venue/venue.js";
-import { adaptLook, applyOps, CanvasOpSchema, canvasProblems, fits, impactMessage, impactOf, paintedRows, putMoves, rowsOfTechnique, withRows, type AffectedLook, type CanvasOp, type EditContext, type Impact, type LookRows } from "../venue/canvas-edit.js";
+import { adaptLook, applyOps, CanvasOpSchema, canvasProblems, colorContinuity, fits, impactMessage, impactOf, paintedRows, putMoves, rowsOfTechnique, withRows, type AffectedLook, type CanvasOp, type EditContext, type Impact, type InferredColor, type LookRows } from "../venue/canvas-edit.js";
 import type { Look } from "../show/model.js";
 import { stableStringify } from "../data/store.js";
 import { say } from "../../../core/lang.js";
@@ -35,6 +35,7 @@ export interface AdaptableLook {
   rows: number;
   before: string[][];
   after: string[][];
+  inferredColors?: InferredColor[][];
   stored: { before: LookRows; after: LookRows };
 }
 
@@ -42,7 +43,7 @@ export interface AdaptableLook {
 export interface CanvasCommands {
   checkCanvasPut: (canvas: Canvas, rows: ReadonlyMap<string, LookRows>, pass: Passes, how?: "put" | "restore") => void;
   looksOn: (canvasId: string) => Look[];
-  planEdit: (current: Canvas, ops: CanvasOp[]) => { canvas: Canvas; impact: Impact; broken: AffectedLook[]; adaptable: AdaptableLook[] };
+  planEdit: (current: Canvas, ops: CanvasOp[], inferColors?: boolean) => { canvas: Canvas; impact: Impact; broken: AffectedLook[]; adaptable: AdaptableLook[] };
   putCanvas: (value: unknown, opts: Passes & { steps?: Record<string, LookRows>; revision?: string | undefined; how?: "put" | "restore" }) => Promise<Canvas & { warnings?: string[] | undefined; revision: string }>;
   refuseUnlessPassed: (name: string, impact: Impact, broken: AffectedLook[], pass: Passes, how: "edit" | "put" | "restore", adaptable?: { id: string }[]) => void;
   revisionOf: (canvas: Canvas) => string;
@@ -91,17 +92,36 @@ export function registerCanvasCommands(common: ShowCommandScope, { checkLook }: 
     throw new CommandError("invalid", impactMessage(name, broken, others, how, new Set(can.map((a) => a.id))), { impact, broken: broken.map((l) => l.id), shared: others, adaptable: can });
   };
   /** What an edit would do: the canvas, its impact, the looks it breaks and how their rows would follow. */
-  const planEdit = (current: Canvas, ops: CanvasOp[]) => {
+  const planEdit = (current: Canvas, ops: CanvasOp[], inferColors = false) => {
     const edited = applyOps(current, ops, canvasCtx);
     const canvas = venue.canvases.parse(edited.canvas);
     const impact = impactOf(current, canvas, { origin: edited.origin }, looksOn(current.id));
     const broken = impact.looksAffected.filter((l) => l.reason === "steps");
+    const infer = colorContinuity(edited.origin);
     const adaptable = broken.flatMap((a) => {
       const look = show.looks.get(a.id);
       const before = look && rowsOfTechnique(look.technique);
       const after = look && adaptLook(look, current, edited.origin);
       if (!look || !before || !after) return [];
-      return [{ id: a.id, name: a.name, rows: before.length, before: paintedRows(look, before.slice(0, PREVIEW_ROWS) as LookRows), after: paintedRows(look, after.slice(0, PREVIEW_ROWS) as LookRows), stored: { before, after } }];
+      const exactSteps = look.technique.kind === "pas" ? after as string[][] : undefined;
+      let inferredColors: InferredColor[][] | undefined;
+      if (infer && exactSteps) {
+        if (inferColors) {
+          for (const row of exactSteps) for (const [cell, color] of infer(row)) row[cell] = color;
+        } else {
+          const preview = exactSteps.slice(0, PREVIEW_ROWS).map(infer);
+          if (preview.some((row) => row.length > 0) || exactSteps.slice(PREVIEW_ROWS).some((row) => infer(row).length > 0)) {
+            inferredColors = preview;
+          }
+        }
+      }
+      return [{
+        id: a.id, name: a.name, rows: before.length,
+        before: paintedRows(look, before.slice(0, PREVIEW_ROWS) as LookRows),
+        after: paintedRows(look, after.slice(0, PREVIEW_ROWS) as LookRows),
+        ...(inferredColors ? { inferredColors } : {}),
+        stored: { before, after },
+      }];
     });
     return { canvas, impact, broken, adaptable };
   };
@@ -239,7 +259,7 @@ export function registerCanvasCommands(common: ShowCommandScope, { checkLook }: 
     hints: "",
     changes: ["canvases", "looks"],
     description:
-      "Edits a canvas cell by cell, all operations at once or none: add (fixtures, one cell per full head as venue.canvas.auto, or the heads named, at a position), remove (cells), move (cells, contiguous or not, into the gap before cell `to`), reverse (from..to), duplicate (cells), retarget (cells → other fixture heads, the count unchanged), set (name, topology, columns, notes). Cells are 0-based, read as the previous operations left them; the ranges are written back compacted. impact: cell count before and after, whether cells moved (shifted), and the looks on the canvas it affects: reason steps for a look read cell by cell (technique pas, or a mask as long as the canvas) whose columns no longer line up — refused unless adapt (their columns follow their cells: a removed cell's column goes, an added cell is left untouched; adaptable shows the first rows before and after; the looks and the canvas are written together, all or nothing; steps gives the rows of each adapted look before and after) or force — and reason cells for a generated pattern that changes proportion (it still plays). On a venue shared with other shows, moving cells is refused unless shared (or force). dryRun: what it would do, nothing written. revision: the one an earlier answer (or venue.canvas.get) gave; refused if the canvas changed since.",
+      "Edits a canvas cell by cell, all operations at once or none: add (fixtures, one cell per full head as venue.canvas.auto, or the heads named, at a position), remove (cells), move (cells, contiguous or not, into the gap before cell `to`), reverse (from..to), duplicate (cells), retarget (cells → other fixture heads, the count unchanged), set (name, topology, columns, notes). Cells are 0-based, read as the previous operations left them; the ranges are written back compacted. impact: cell count before and after, whether cells moved (shifted), and the looks on the canvas it affects: reason steps for a look read cell by cell (technique pas, or a mask as long as the canvas) whose columns no longer line up — refused unless adapt (their columns follow their cells: a removed cell's column goes, an added cell is left untouched unless inferColors interpolates it between two existing explicit colours in an exact step; adaptable shows the first rows before and after; the looks and the canvas are written together, all or nothing; steps gives the rows of each adapted look before and after) or force — and reason cells for a generated pattern that changes proportion (it still plays). On a venue shared with other shows, moving cells is refused unless shared (or force). dryRun: what it would do, nothing written. revision: the one an earlier answer (or venue.canvas.get) gave; refused if the canvas changed since.",
     right: "show:write",
     profiles: ["setup", "design"],
     schema: z.object({
@@ -248,15 +268,16 @@ export function registerCanvasCommands(common: ShowCommandScope, { checkLook }: 
       dryRun: z.boolean().default(false),
       force: z.boolean().default(false).describe("write even if looks of exact steps no longer line up with the cells, or the venue is shared"),
       shared: sharedFlag,
+      inferColors: z.boolean().optional().describe("suggest colours for added cells in exact steps between two existing explicit colours, and apply them when adapting"),
       adapt: z.union([z.boolean(), z.array(z.string())]).default(false).describe("adapt the steps of the looks of exact steps it breaks (true: all of them; or their ids)"),
       revision: z.string().optional(),
     }),
     dry: (args) => args.dryRun,
-    run: ({ id: i, ops, dryRun, force, shared, adapt, revision }) => {
+    run: ({ id: i, ops, dryRun, force, shared, adapt, inferColors, revision }) => {
       const current = venue.canvases.get(i);
       if (!current) throw unknownCanvas(i);
       sameRevision(i, current, revision);
-      const { canvas, impact, broken, adaptable: plan } = planEdit(current, ops);
+      const { canvas, impact, broken, adaptable: plan } = planEdit(current, ops, inferColors);
       const chosen = plan.filter((a) => adapt === true || (Array.isArray(adapt) && adapt.includes(a.id)));
       const adapted = chosen.map((a) => a.id);
       const adaptable = plan.map(({ stored: _s, ...a }) => a);

@@ -3047,6 +3047,50 @@ test("canvas editor: add a wash and its RGB halo separately, preview the colours
   expect(errors).toEqual([]);
 });
 
+test("canvas editor: optional colour continuity previews the new cell and writes the same colour", async ({ page }) => {
+  await login(page);
+  await api(page, "venue.canvas.put", { canvas: editableCanvas, force: true });
+  const id = "canvas-continuity";
+  const steps = [["#ff0000", "#0000ff", "#00ff00", "#ffffff"]];
+  await api(page, "look.put", { look: { id, name: "Dégradé", canvas: "test-edit", technique: { kind: "pas", steps } } });
+  const getSteps = async () => ((await api(page, "look.get", { id })) as { technique: { steps: string[][] } }).technique.steps;
+  try {
+    const dialog = await openCanvasEditor(page);
+    await dialog.getByRole("listbox").getByRole("option").nth(1).click();
+    await dialog.getByText("Ajouter des projecteurs").click();
+    const fixture = ((await api(page, "venue.fixture.list")) as { id: string; name: string }[]).find((f) => f.id === "bar-1")!.name;
+    await dialog.locator(".canvas-add-list").getByLabel(fixture, { exact: true }).check();
+    await dialog.getByLabel(`Têtes à ajouter pour ${fixture}`).selectOption("0");
+    await dialog.getByLabel("Où", { exact: true }).selectOption("before");
+    await dialog.getByRole("button", { name: "Ajouter (1)" }).click();
+    const impact = dialog.getByRole("alertdialog", { name: "Des looks sont touchés" });
+    const option = impact.getByRole("checkbox", { name: "Prolonger les couleurs dans les nouvelles cases" });
+    const inserted = impact.locator(".mini-row").last().locator("span").nth(1);
+    await expect(option).not.toBeChecked();
+    await expect(inserted).toHaveClass("untouched");
+    await option.check();
+    await expect(inserted).toHaveAttribute("title", "#800080");
+    await expect(inserted).toHaveCSS("background-color", "rgb(128, 0, 128)");
+    await impact.screenshot({ path: "test-results/canvas-color-continuity-desktop.png" });
+    await page.setViewportSize({ width: 375, height: 812 });
+    await impact.scrollIntoViewIfNeeded();
+    await expect(impact).toBeInViewport({ ratio: 0.9 });
+    await impact.screenshot({ path: "test-results/canvas-color-continuity-phone.png" });
+    await option.uncheck();
+    await expect(inserted).toHaveClass("untouched");
+    await option.check();
+    await impact.getByRole("button", { name: "Adapter les pas", exact: true }).click();
+    await expect(impact).toHaveCount(0);
+    await expect.poll(getSteps).toEqual([["#ff0000", "#800080", "#0000ff", "#00ff00", "#ffffff"]]);
+    await dialog.getByRole("button", { name: "Annuler", exact: true }).first().click();
+    await expect.poll(getSteps).toEqual(steps);
+    await dialog.getByRole("button", { name: "Fermer", exact: true }).click();
+  } finally {
+    await api(page, "look.delete", { id, force: true });
+    await api(page, "venue.canvas.delete", { id: "test-edit", force: true });
+  }
+});
+
 test("canvas editor: keyboard alone picks and moves; a drag moves; a look of exact steps is asked about, adapted, and undone with its steps", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);

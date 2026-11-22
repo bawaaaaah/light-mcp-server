@@ -5,6 +5,7 @@ import { useMe } from "../app-context";
 import { useT } from "../i18n-context";
 import { useDomainEvents } from "../hooks/useTopic";
 import { Modal } from "./Modal";
+import { screenHex } from "./ColourFavorites";
 import { Versions } from "./Versions";
 import { canvasBlocks, type CanvasRender } from "../canvas-blocks";
 import { addFixtureOps, addOrder, cellsInFrame, cellTargets, type CellTarget, EditHistory, gapAt, isNoMove, isRun, pickCells, pickedAfterMove, shiftOps, shownIn } from "../canvas-edit-view";
@@ -52,6 +53,7 @@ interface Adaptable {
   rows: number;
   before: string[][];
   after: string[][];
+  inferredColors?: [cell: number, color: string][][];
 }
 /** A look's rows as its technique stores them (steps, masks or patterns): given back as they came. */
 type Rows = string[][] | string[];
@@ -81,7 +83,7 @@ interface Refusal {
   adaptable: Adaptable[];
 }
 type Op = Record<string, unknown> & { op: string };
-type How = { adapt?: true; force?: true };
+type How = { adapt?: true; force?: true; inferColors?: true };
 /** A question open in the window: what was refused, and how to go on. */
 interface Ask {
   refusal: Refusal;
@@ -152,9 +154,11 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
   const [busy, setBusy] = useState(false);
   const [gone, setGoneState] = useState(false);
   const goneRef = useRef(false);
+  const [inferColors, setInferColors] = useState(false);
   const [ask, setAskState] = useState<Ask | null>(null);
   const askRef = useRef<Ask | null>(null);
   const setAsk = useCallback((a: Ask | null) => {
+    setInferColors(false);
     askRef.current = a;
     setAskState(a);
   }, []);
@@ -282,7 +286,7 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
     setNotice("");
     writes.current++;
     try {
-      const r = await cmd<EditAnswer>("venue.canvas.edit", { id, ops, revision: revision.current, ...passes(how), ...(how.adapt || alwaysAdaptRef.current ? { adapt: true } : {}) });
+      const r = await cmd<EditAnswer>("venue.canvas.edit", { id, ops, revision: revision.current, ...passes(how), ...(how.inferColors ? { inferColors: true } : {}), ...(how.adapt || alwaysAdaptRef.current ? { adapt: true } : {}) });
       const rows = Object.entries(r.steps ?? {});
       history.current.push({ before, after: r.canvas, rowsBefore: Object.fromEntries(rows.map(([k, v]) => [k, v.before])), rowsAfter: Object.fromEntries(rows.map(([k, v]) => [k, v.after])) });
       show(r, true);
@@ -292,7 +296,7 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
     } catch (e) {
       const refusal = refusalOf(e);
       // an attempt that adapted keeps adapting: forcing the looks that cannot follow must not shift those that can
-      if (refusal && !how.force) setAsk({ refusal, canAdapt: true, go: (h) => queued(() => edit(ops, how.adapt ? { ...h, adapt: true } : h, after)) });
+      if (refusal && !how.force) setAsk({ refusal, canAdapt: true, go: (h) => queued(() => edit(ops, { ...how, ...h }, after)) });
       else await staleOr(e);
     }
   };
@@ -342,7 +346,7 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
     if (how === "adapt" && rememberAdapt) setAlwaysAdapt(true);
     setAsk(null);
     wantFocus.current = focusCell;
-    a.go(how === "adapt" ? { adapt: true } : how === "force" ? { force: true } : {});
+    a.go(how === "adapt" ? { adapt: true, ...(inferColors ? { inferColors: true } : {}) } : how === "force" ? { force: true } : {});
   };
   const cancelAsk = () => {
     setAsk(null);
@@ -935,6 +939,7 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
   const refused = ask?.refusal;
   const brokenLooks = refused ? refused.impact.looksAffected.filter((l) => l.reason === "steps" && refused.broken.includes(l.id)) : [];
   const adaptable = ask?.canAdapt ? (refused?.adaptable ?? []) : [];
+  const canInferColors = adaptable.some((a) => a.inferredColors);
   const notAdaptable = brokenLooks.filter((l) => !adaptable.some((a) => a.id === l.id));
   const canReverse = selection.length === 0 || isRun(selection);
   const atStart = !selection.length || selection[0] === 0;
@@ -1197,13 +1202,17 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
                           <div key={k}>
                             <small className="hint">{tc[k]}</small>
                             <div className="mini-steps">
-                              {a[k].map((row, y) => (
-                                <div key={y} className="mini-row">
-                                  {row.map((c, x) => (
-                                    <span key={x} className={c === "" ? "untouched" : undefined} style={c && c !== "-" ? { background: c.slice(0, 7) } : undefined} />
-                                  ))}
-                                </div>
-                              ))}
+                              {a[k].map((row, y) => {
+                                const suggested = k === "after" && inferColors ? new Map(a.inferredColors?.[y]) : undefined;
+                                return (
+                                  <div key={y} className="mini-row">
+                                    {row.map((stored, x) => {
+                                      const c = suggested?.get(x) ?? stored;
+                                      return <span key={x} className={c === "" ? "untouched" : undefined} title={c} style={c && c !== "-" ? { background: screenHex(c) } : undefined} />;
+                                    })}
+                                  </div>
+                                );
+                              })}
                             </div>
                           </div>
                         ))}
@@ -1236,12 +1245,18 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
                   {tc.impactShared} {refused.shared.join(", ")}. {tc.sharedOnce}
                 </p>
               )}
-              {adaptable.length > 0 && <p className="hint">{tc.adaptHelp}</p>}
+              {adaptable.length > 0 && <p className="hint">{inferColors ? tc.inferColorsHelp : tc.adaptHelp}</p>}
             </div>
+            {canInferColors && (
+              <label className="canvas-impact-option">
+                <input type="checkbox" checked={inferColors} onChange={(e) => setInferColors(e.target.checked)} />
+                <span>{tc.inferColors}</span>
+              </label>
+            )}
             {adaptable.length > 0 && (
-              <label className="row">
+              <label className="canvas-impact-option">
                 <input type="checkbox" checked={rememberAdapt} onChange={(e) => setRememberAdapt(e.target.checked)} />
-                {tc.adaptAlways}
+                <span>{tc.adaptAlways}</span>
               </label>
             )}
             <div className="row">
