@@ -7,3 +7,13 @@
   border-style: dashed;
   cursor: default;
 }
+
+.position-midi {
+  flex-wrap: wrap;
+  gap: 0.5em;
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .position-midi button {
+    min-height: 44px;
+  }
+}

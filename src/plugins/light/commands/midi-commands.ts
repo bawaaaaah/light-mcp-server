@@ -2,9 +2,9 @@
  * MIDI, tempo and OSC commands: inputs and profiles, mappings and learn, Web MIDI relay, tempo.
  */
 import { z } from "zod";
-import { ANSWERING_ORIGINS, type CommandRegistry } from "./registry.js";
+import { ANSWERING_ORIGINS, CommandError, type CommandRegistry } from "./registry.js";
 import type { MidiHub, HubMessage } from "../midi/hub.js";
-import { MappingSchema, type Mapping, type MidiMapper } from "../midi/mapping.js";
+import { MappingSchema, OS2L_PORT, type Mapping, type MidiMapper } from "../midi/mapping.js";
 import type { Collection } from "../data/store.js";
 import type { TempoClock } from "../timing/tempo.js";
 import { oscRoutes } from "../osc/server.js";
@@ -310,7 +310,10 @@ export function registerMidiCommands(reg: CommandRegistry, s: MidiServices): voi
     right: "midi:configure",
     profiles: ["setup", "design"],
     schema: z.object({ mapping: MappingSchema }),
-    run: ({ mapping }) => {
+    run: ({ mapping }, ctx) => {
+      if ([mapping.on, mapping.off].some((call) => call?.command === "position.set") && !ctx.can("commands:position")) {
+        throw new CommandError("forbidden", say("droit requis : commands:position", "right required: commands:position"));
+      }
       const saved = s.mappings.put(mapping);
       reloadMappings();
       return saved;
@@ -339,12 +342,12 @@ export function registerMidiCommands(reg: CommandRegistry, s: MidiServices): voi
     title: "Apprendre une entrée MIDI",
     titleEn: "Learn a MIDI input",
     hints: "O",
-    description: "Waits for the next note, CC, program change or pitch bend on the watched inputs and returns it as a mapping input (learn mode); a pitch bend has no number (0: it is the channel's wheel).",
+    description: "Waits for the next note, CC, program change or pitch bend on the watched inputs and returns it as a mapping input (learn mode); a pitch bend has no number (0: it is the channel's wheel). Set inputType to cc to learn only controller CCs, skipping numbered OS2L commands.",
     right: "midi:configure",
     readOnly: true,
     profiles: ["setup"],
-    schema: z.object({ timeoutMs: z.number().int().min(500).max(60000).default(10000) }),
-    run: ({ timeoutMs }) =>
+    schema: z.object({ timeoutMs: z.number().int().min(500).max(60000).default(10000), inputType: z.literal("cc").optional() }),
+    run: ({ timeoutMs, inputType }) =>
       new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
           s.hub.off("message", handler);
@@ -352,6 +355,7 @@ export function registerMidiCommands(reg: CommandRegistry, s: MidiServices): voi
         }, timeoutMs);
         const handler = (m: HubMessage) => {
           const msg = m.msg;
+          if (inputType === "cc" && (msg.type !== "cc" || m.port === OS2L_PORT)) return;
           let input: Mapping["input"] | undefined;
           if (msg.type === "noteon") input = { type: "note", channel: msg.channel, number: msg.note, port: m.port };
           else if (msg.type === "cc") input = { type: "cc", channel: msg.channel, number: msg.controller, port: m.port };

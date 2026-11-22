@@ -7,7 +7,7 @@ import { DashboardsPage } from "./pages/Dashboards";
 import { newerBuild } from "./freshness";
 import { LockToastHost, MotionLockButton } from "./components/MotionLockButton";
 import { I18n } from "./i18n-context";
-import { Me, Nav, type Page } from "./app-context";
+import { Me, Nav, ShowGeneration, type Page } from "./app-context";
 // The Live loads first (a tablet on stage needs nothing else); every other page comes on demand.
 const ConsolePage = lazy(() => import("./pages/Console").then((m) => ({ default: m.ConsolePage })));
 const MidiPage = lazy(() => import("./pages/Midi").then((m) => ({ default: m.MidiPage })));
@@ -316,6 +316,7 @@ export function App(): ReactElement | null {
     <I18n.Provider value={t}>
       <Nav.Provider value={(p) => allowed(p) && setPage(p)}>
       <Me.Provider value={role}>
+      <ShowGeneration.Provider value={output?.showGeneration}>
       <div className="app" ref={keepChromeTop}>
       <aside className="sidebar">
         <div className="brand">{t.appName}</div>
@@ -427,6 +428,7 @@ export function App(): ReactElement | null {
       </main>
       </div>
       </div>
+      </ShowGeneration.Provider>
       </Me.Provider>
       </Nav.Provider>
     </I18n.Provider>

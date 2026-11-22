@@ -4,6 +4,9 @@
  * tested without a browser.
  */
 import { plain } from "./plain.js";
+import { OS2L_PORT } from "../../src/plugins/light/midi/input-port.js";
+import { isPositionAxis, positionAxisOf } from "../../src/plugins/light/midi/position-axis.js";
+export { POSITION_AXES, isPositionAxis, positionAxisOf, type PositionAxis } from "../../src/plugins/light/midi/position-axis.js";
 
 /** The input types a mapping answers (midi/mapping.ts `MappingSchema`). */
 export const MIDI_TYPES = ["note", "cc", "programchange", "pitchbend"] as const;
@@ -20,7 +23,7 @@ export interface LearntInput {
 export interface MappingDraft {
   id: string;
   label: string;
-  input: { type: MidiType; channel: number; number: number; port?: string };
+  input: { type: MidiType; channel: number; number: number; port?: string; exactPort?: boolean };
   mode: "trigger" | "latch" | "momentary" | "toggle";
   /** Raw value a CC (or a note's velocity) must exceed to answer (0..126); 0 = immediate. */
   threshold?: number;
@@ -29,6 +32,7 @@ export interface MappingDraft {
   on: { command: string; args: Record<string, unknown> };
   off?: { command: string; args: Record<string, unknown> };
   levelArg?: string;
+  pickup?: boolean;
   /** The raw range mapped to a level (midi/mapping.ts `scale`): a wheel's range reads `inMin` (`wheelRangeOf`). */
   scale?: { inMin?: number; inMax?: number; outMin?: number; outMax?: number; curve?: "linear" | "log" | "exp" };
   feedback: "none" | "note" | "cc";
@@ -50,7 +54,7 @@ export interface KeptInput {
 export const keptOf = (m: MappingDraft): KeptInput => ({ number: m.input.number, threshold: m.threshold ?? 0, feedback: m.feedback, inMin: m.scale?.inMin ?? 0 });
 
 /** Actions whose control is a level (its value scaled, `levelArg`), not a button. */
-export const isLevelAction = (action: Action): boolean => action === "dca" || action === "fader" || action === "grandmaster";
+export const isLevelAction = (action: Action): boolean => action === "dca" || action === "fader" || action === "grandmaster" || isPositionAxis(action);
 
 /**
  * A pitch bend's threshold for an action: a button answers above the wheel's rest (else the wheel at rest is engaged: a
@@ -82,8 +86,9 @@ export function wheelRangeOf(m: MappingDraft): WheelRange {
 export const withWheelRange = (m: MappingDraft, range: WheelRange): MappingDraft => (range === "custom" ? m : { ...m, scale: { ...m.scale, inMin: range === "upper" ? PITCHBEND_REST : 0 } });
 
 /** Actions offered; the editor builds the on/off commands and the level argument from them. */
-export const ACTIONS = ["look", "dca", "grandmaster", "fader", "flash", "section", "program", "snapshot", "song.next", "song.prev", "setlist.next", "setlist.prev", "look.stopall", "tempo.tap", "panic", "blackout", "freeze", "position", "colour"] as const;
+export const ACTIONS = ["look", "dca", "grandmaster", "fader", "flash", "section", "program", "snapshot", "song.next", "song.prev", "setlist.next", "setlist.prev", "look.stopall", "tempo.tap", "panic", "blackout", "freeze", "position", "pan", "tilt", "colour"] as const;
 export type Action = (typeof ACTIONS)[number];
+
 /** Target meaning « no program » (program.select with id null). */
 export const NO_PROGRAM = "-";
 
@@ -95,6 +100,8 @@ export function actionOf(m: MappingDraft): { action: Action; target: string } {
   if (m.on.command === "grandmaster.set") return { action: "grandmaster", target: "" };
   if (m.on.command === "group.flash") return { action: "flash", target: id };
   if (m.on.command === "snapshot.recall") return { action: "snapshot", target: plain(m.on.args.id) };
+  const axis = positionAxisOf(m);
+  if (axis) return axis;
   // a named position (T32): a recall, nothing to switch off
   if (m.on.command === "position.preset.go") return { action: "position", target: plain(m.on.args.id) };
   // a saved colour applied by hand (T41): to a group's fixtures, or every fixture (the group is read by colourGroupOf)
@@ -143,6 +150,13 @@ function buildAction(m: MappingDraft, action: Action, target: string, colourGrou
       return { ...base, mode: "trigger", on: { command: "program.select", args: { id: target === NO_PROGRAM ? null : target } } };
     case "snapshot":
       return { ...base, mode: "trigger", on: { command: "snapshot.recall", args: { id: target } } };
+    case "pan":
+    case "tilt":
+      return {
+        ...base, input: { ...m.input, type: "cc", ...(m.input.port?.toLowerCase() === OS2L_PORT.toLowerCase() ? { port: undefined, exactPort: undefined } : {}) },
+        mode: "trigger", threshold: 0, on: { command: "position.set", args: { fixtures: [target] } },
+        levelArg: action, feedback: "none", scale: undefined, pickup: false,
+      };
     case "position":
       return { ...base, mode: "trigger", on: { command: "position.preset.go", args: { id: target } } };
     case "colour": {

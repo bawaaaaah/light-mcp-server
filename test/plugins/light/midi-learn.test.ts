@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
-import { systemContext } from "../../../src/plugins/light/commands/registry.js";
+import { CommandError, systemContext } from "../../../src/plugins/light/commands/registry.js";
 
 describe("midi.learn: the next message as a mapping input", () => {
   const plugin = (): LightPlugin => {
@@ -31,4 +31,26 @@ describe("midi.learn: the next message as a mapping input", () => {
     expect(await learn([0xb1, 7, 64])).to.deep.equal({ input: { type: "cc", channel: 2, number: 7, port: "Web MIDI · test" } });
     expect(await learn([0xc0, 5])).to.deep.equal({ input: { type: "programchange", channel: 1, number: 5, port: "Web MIDI · test" } });
   });
+  it("can wait for a controller CC and ignore notes and OS2L commands", async () => {
+    const p = plugin();
+    const run = (name: string, args: unknown) => p.commands.invoke(name, args, systemContext());
+    const learnt = run("midi.learn", { timeoutMs: 2000, inputType: "cc" });
+    await run("midi.in", { port: "Web MIDI · test", bytes: [0x90, 50, 100] });
+    p.hub.dispatch("os2l", "OS2L", [0xb0, 71, 127]);
+    await run("midi.in", { port: "Web MIDI · test", bytes: [0xb1, 17, 0] });
+    expect(await learnt).to.deep.equal({ input: { type: "cc", channel: 2, number: 17, port: "Web MIDI · test" } });
+  });
+
+  it("requires the movement right to save a MIDI action that sets a position", async () => {
+    const p = plugin();
+    const mapping = { id: "pan", input: { type: "cc", channel: 1, number: 7 }, on: { command: "position.set", args: { fixtures: ["spot"] } }, levelArg: "pan" };
+    try {
+      await p.commands.invoke("midi.mapping.put", { mapping }, { origin: "ui", can: (right) => right === "midi:configure" });
+      expect.fail("expected the movement right to be required");
+    } catch (e) {
+      expect(e).to.be.instanceOf(CommandError);
+      expect(e).to.have.property("code", "forbidden");
+    }
+  });
+
 });

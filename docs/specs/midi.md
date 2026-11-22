@@ -39,6 +39,11 @@ Un mapping associe une **entrée** (type note/CC/PC/pitch bend/aftertouch/NRPN, 
   - **Panic neutre**, **Blackout**, freeze ;
   - attribut du programmer.
 
+### Pad XY d’une lyre (T9)
+Dans **Lieu**, sélectionner une lyre puis ouvrir **Pan MIDI** ou **Tilt MIDI** sous son pad. **Apprendre** attend un CC sur une entrée surveillée et ignore les notes, Program Change, pitch bend et commandes OS2L. Le mapping appris garde le nom exact du port, le canal et le numéro reçus. Le filtre par sous-chaîne reste disponible dans les mappings existants. Il est stocké dans le show et se retrouve dans **MIDI**, où il se modifie comme les autres mappings. Enregistrement réservé aux rôles qui ont `midi:configure` et `commands:position`. Un changement de show invalide l’éditeur et bloque un enregistrement encore en transit. Les mappings de position avec réglages personnalisés se modifient via `midi.mapping.put`.
+
+Chaque CC fixe la position logique d'un seul axe (`position.set`, `fixtures: [id]`, `levelArg: pan` ou `tilt`). La course absolue englobe 0 dès le premier message. L’autre axe continue à suivre sa propre couche. Le verrou dur refuse le geste et les règles s’appliquent à la sortie. Les encodeurs relatifs et le retour MIDI de la position après la garde restent à faire.
+
 ### Modes de déclenchement
 > Règle commune : **une note on à vélocité 0 vaut une note off.**
 

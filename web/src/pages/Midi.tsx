@@ -1,3 +1,4 @@
+import { matchesMidiPort } from "../../../src/plugins/light/midi/input-port.js";
 import { useEffect, useId, useState, useSyncExternalStore, type ReactElement } from "react";
 import { cmd } from "../api";
 import { useT } from "../i18n-context";
@@ -40,8 +41,7 @@ type HeardInput = LearntInput;
 function playedBy(m: Mapping, heard: HeardInput): boolean {
   if (m.input.type !== heard.type || m.input.channel !== heard.channel) return false;
   if (heard.type !== "pitchbend" && m.input.number !== heard.number) return false; // a pitch bend has no number: the server mapper ignores it
-  if (m.input.port && heard.port && !heard.port.toLowerCase().includes(m.input.port.toLowerCase())) return false;
-  return heard.port !== "OS2L" || m.input.port?.toLowerCase() === "os2l";
+  return matchesMidiPort(m.input, heard.port);
 }
 
 interface RtpSession {

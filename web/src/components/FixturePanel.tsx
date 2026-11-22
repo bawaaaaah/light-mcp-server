@@ -21,6 +21,7 @@ import { FaderTrack } from "./FaderTrack";
 import { FloatingSearchPicker } from "./SearchPicker";
 import type { SearchItem } from "../search-picker";
 import { XyPad } from "./XyPad";
+import { FixtureMidiAxes } from "./FixtureMidiAxes";
 import { FixturePositions } from "./FixturePositions";
 import { useMotionHeads } from "../hooks/useMotionHeads";
 import { openManualCalibration } from "../calibrationLink";
@@ -330,6 +331,7 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
               {may("commands:position") ? (
                 <>
                   <XyPad fixture={fixture.id} label={fixture.name} onError={onError} restControls showZones />
+                  {may("midi:configure") && <FixtureMidiAxes fixture={fixture} onError={onError} />}
                   <FixturePositions fixture={fixture} canSave={may("show:write")} />
                   {may("show:write") && <button type="button" className="ghost panel-calibrate" title={t.manualCal.openHelp} onClick={() => openManualCalibration(fixture.id)}>{t.manualCal.open}<span aria-hidden="true"> →</span></button>}
                 </>

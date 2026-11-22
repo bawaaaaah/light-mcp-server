@@ -251,7 +251,7 @@ export async function wsTicket(): Promise<string> {
 
 export type VenueCorrectionCommand = <T = unknown>(name: string, args: object) => Promise<T>;
 
-export async function cmd<T = unknown>(name: string, args: unknown = {}, scope?: { showGeneration: string; signal: AbortSignal }): Promise<T> {
+export async function cmd<T = unknown>(name: string, args: unknown = {}, scope?: { showGeneration: string; signal?: AbortSignal }): Promise<T> {
   const r = await json<{ ok: boolean; result: T }>(
     await fetch(`/api/plugins/light/commands/${name}`, {
       method: "POST",

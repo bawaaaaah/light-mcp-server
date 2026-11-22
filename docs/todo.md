@@ -215,7 +215,8 @@ Revue de la structure après T43 à T51 (commit 7f341c1) : jscpd 0,05 % de ligne
 - ◐ La calibration guidée existe (à valider sur une vraie lyre). Ajouter la voie **manuelle** : corriger offsets et sens, plages utiles pan/tilt, par saisie et au pad XY, avec la lyre qui bouge en direct ; enregistrer par appareil.
 
 ### T9 — Mappage MIDI du pad de contrôle X/Y des lyres
-- Faire apprendre/mapper deux CC (ou un couple) sur le pad XY de la lyre sélectionnée ; mode relatif/absolu ; retour MIDI de la position.
+- **Premier lot** : depuis le panneau d’une lyre dans **Lieu**, **Pan MIDI** et **Tilt MIDI** ouvrent l’éditeur de mappings sur l’axe et la lyre choisis. Chaque axe a son CC absolu, de 0 à 127. Le mapping est éditable dans la page MIDI. L’axe opposé, le verrou dur et les règles de mouvement sont respectés.
+- **Reste** : encodeurs relatifs, retour MIDI de la position envoyée après les règles et la garde, essai sur le matériel.
 
 ### T10 — Manette (gamepad) pour les lyres
 - **Placée en phase 6, vers la fin** (décision du 2026-11-07).

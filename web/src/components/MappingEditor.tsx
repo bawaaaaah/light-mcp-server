@@ -5,9 +5,10 @@
  */
 import { useEffect, useId, useState, type ReactElement } from "react";
 import { cmd } from "../api";
+import { useShowGeneration } from "../app-context";
 import { useT } from "../i18n-context";
 import { slug, uniqueId } from "../util";
-import { ACTIONS, MIDI_TYPES, NO_PROGRAM, answersEveryValue, bendThreshold, build, ignoreRepeatsApplies, isLevelAction, wheelRangeOf, withWheelRange, type WheelRange, actionOf, colourGroupOf, keptOf, newMapping, withInputType, type Action, type KeptInput, type LearntInput, type MappingDraft, type MidiType } from "../mappingActions";
+import { ACTIONS, MIDI_TYPES, NO_PROGRAM, answersEveryValue, bendThreshold, build, ignoreRepeatsApplies, isLevelAction, isPositionAxis, wheelRangeOf, withWheelRange, type WheelRange, actionOf, colourGroupOf, keptOf, newMapping, positionAxisOf, withInputType, type Action, type KeptInput, type LearntInput, type MappingDraft, type MidiType } from "../mappingActions";
 import { useColourPresets } from "../hooks/useColourPresets";
 import { EditorActions } from "./EditorActions";
 import { fill } from "../intentions";
@@ -22,8 +23,12 @@ interface Named {
   sections?: { id: string; name: string }[];
 }
 
-export function MappingEditor({ initial, existing, onClose }: { initial: MappingDraft; existing: string[]; onClose: () => void }): ReactElement {
+export function MappingEditor({ initial, existing, onClose, openedGeneration }: { initial: MappingDraft; existing: string[]; onClose: () => void; openedGeneration?: string }): ReactElement {
   const t = useT();
+  const generation = useShowGeneration();
+  const [enteredGeneration] = useState(openedGeneration ?? generation);
+  const scope = enteredGeneration ? { showGeneration: enteredGeneration } : undefined;
+  const customPosition = initial.on.command === "position.set" && !positionAxisOf(initial);
   const [m, setM] = useState<MappingDraft>(initial);
   const [{ action, target }, setAction] = useState(actionOf(initial));
   const [looks, setLooks] = useState<Named[]>([]);
@@ -33,6 +38,11 @@ export function MappingEditor({ initial, existing, onClose }: { initial: Mapping
   const [programs, setPrograms] = useState<Named[]>([]);
   const [snapshots, setSnapshots] = useState<Named[]>([]);
   const [positions, setPositions] = useState<Named[]>([]);
+  const [heads, setHeads] = useState<Named[]>([]);
+  const positionAxis = isPositionAxis(action);
+  // If an existing axis is converted into another action, it still belongs to the show where it was opened.
+  const axisScoped = positionAxis || Boolean(positionAxisOf(initial));
+  const stale = axisScoped && (!scope || enteredGeneration !== generation);
   // a saved colour (T41) and the group it colours ("" = every fixture)
   const { presets: colours, loaded: coloursLoaded } = useColourPresets();
   const [colourGroup, setColourGroup] = useState(() => colourGroupOf(initial));
@@ -65,14 +75,27 @@ export function MappingEditor({ initial, existing, onClose }: { initial: Mapping
     void cmd<Named[]>("position.preset.list").then(setPositions, () => undefined);
   }, []);
 
+  useEffect(() => {
+    if (!positionAxis || !enteredGeneration || enteredGeneration !== generation) return;
+    void cmd<(Named & { movable?: boolean; absent?: boolean })[]>("venue.fixture.list", {}, { showGeneration: enteredGeneration })
+      .then((rows) => setHeads(rows.filter((row) => row.movable && !row.absent)))
+      .catch((e: Error) => setError(e.message));
+  }, [enteredGeneration, generation, positionAxis]);
+
   const targets: Named[] =
-    action === "look" ? looks : action === "dca" || action === "flash" || action === "freeze" ? groups : action === "fader" ? faders : action === "program" ? [...programs, { id: NO_PROGRAM, name: t.noProgram }] : action === "snapshot" ? snapshots : action === "position" ? positions : action === "colour" ? colours.map((c) => ({ id: c.id, name: `${c.name} (${c.origin === "personal" ? t.colours.originPersonal : t.colours.originShow})` })) : action === "section" ? songs.flatMap((s) => (s.sections ?? []).map((x) => ({ id: `${s.id}/${x.id}`, name: `${s.title ?? s.name} · ${x.name}` }))) : [];
+    action === "look" ? looks : action === "dca" || action === "flash" || action === "freeze" ? groups : action === "fader" ? faders : action === "program" ? [...programs, { id: NO_PROGRAM, name: t.noProgram }] : action === "snapshot" ? snapshots : action === "position" ? positions : positionAxis ? heads : action === "colour" ? colours.map((c) => ({ id: c.id, name: `${c.name} (${c.origin === "personal" ? t.colours.originPersonal : t.colours.originShow})` })) : action === "section" ? songs.flatMap((s) => (s.sections ?? []).map((x) => ({ id: `${s.id}/${x.id}`, name: `${s.title ?? s.name} · ${x.name}` }))) : [];
   const learn = () => {
+    if (stale) return;
     setLearning(true);
-    void cmd<{ input: LearntInput }>("midi.learn", { timeoutMs: 15000 })
+    setError("");
+    void cmd<{ input: LearntInput }>("midi.learn", { timeoutMs: 15000, ...(positionAxis ? { inputType: "cc" } : {}) }, axisScoped ? scope : undefined)
       // learnt from any controller; a DJ's command (OS2L) keeps its port: only it plays that mapping, no LED to light (nor
       // for a pitch bend's wheel)
       .then((r) => {
+        if (positionAxis) {
+          setM({ ...m, input: { ...r.input, exactPort: true }, feedback: "none" });
+          return;
+        }
         // the type first (a pad after a wheel gets its threshold and feedback back), then what was heard
         const k = keptNow();
         setKept(k);
@@ -83,20 +106,22 @@ export function MappingEditor({ initial, existing, onClose }: { initial: Mapping
       .finally(() => setLearning(false));
   };
   const save = () => {
+    if (stale) return;
     // a freeze without a group is every head: its target is optional
-    if (targets.length && !target && action !== "freeze") return setError(t.targetRequired);
+    if ((targets.length || positionAxis) && !target && action !== "freeze") return setError(t.targetRequired);
     const label = m.label || targets.find((x) => x.id === target)?.name || t.mappingActions[action];
     const built = build({ ...m, label }, action, target, colourGroup);
     // a wheel to a level follows the whole wheel from 0: a threshold (an older mapping's 64) would jump at the centre
     const full = bend && isLevelAction(action) ? { ...withWheelRange(built, range), threshold: 0 } : built;
     const id = initial.id || uniqueId(slug(`${m.input.type}-${m.input.number}-${label}`, "mapping"), existing);
-    void cmd("midi.mapping.put", { mapping: { ...full, id } })
+    void cmd("midi.mapping.put", { mapping: { ...full, id } }, axisScoped ? scope : undefined)
       .then(onClose)
       .catch((e: Error) => setError(e.message));
   };
 
-  const dj = m.input.port === "OS2L";
-  const bend = !dj && m.input.type === "pitchbend";
+  const dj = !positionAxis && m.input.port === "OS2L";
+  const port = m.input.port !== "OS2L" ? m.input.port : undefined;
+  const bend = !positionAxis && !dj && m.input.type === "pitchbend";
   /** A wheel to a level: it follows the wheel from 0, with no threshold. */
   const bendLevel = bend && isLevelAction(action);
   const setType = (type: MidiType) => {
@@ -107,6 +132,10 @@ export function MappingEditor({ initial, existing, onClose }: { initial: Mapping
   /** Another action: a wheel's threshold follows it (a button above the rest, a level from 0). */
   const chooseAction = (next: Action) => {
     setAction({ action: next, target: "" });
+    if (isPositionAxis(next)) {
+      setM(withInputType(m, "cc", next, keptNow()));
+      return;
+    }
     if (!bend) return;
     // a button's threshold put aside while a level (from 0) is chosen, and given back with a button again
     if (!isLevelAction(action) && isLevelAction(next)) setButtonThreshold(m.threshold);
@@ -115,37 +144,49 @@ export function MappingEditor({ initial, existing, onClose }: { initial: Mapping
   // a level action plays its own way, a CC included (its value is the level: a toggle would flicker);
   // a flash too, except from a CC, where a button may still toggle or hold it
   // a named position is recalled at each press (T32): always « Déclencher »
-  const modeLocked = action === "dca" || action === "fader" || action === "grandmaster" || (action === "flash" && !answersEveryValue(m.input.type)) || action === "position" || action === "colour";
+  const modeLocked = isLevelAction(action) || (action === "flash" && !answersEveryValue(m.input.type)) || action === "position" || action === "colour";
+  if (customPosition || stale) {
+    return (
+      <section className="mapping-editor look-editor">
+        <h2>{initial.id ? `${t.editLook} · ${initial.label}` : t.newMapping}</h2>
+        <p role="status">{customPosition ? t.positionMidi.custom : t.positionMidi.stale}</p>
+        <button className="ghost" onClick={onClose}>{t.close}</button>
+      </section>
+    );
+  }
   return (
     <section className="mapping-editor look-editor">
       <h2>{initial.id ? `${t.editLook} · ${initial.label}` : t.newMapping}</h2>
-      <fieldset className="mapping-group">
+      <fieldset className="mapping-group" disabled={learning}>
         <legend>{t.midiInputSection}</legend>
         <div className="mapping-grid">
           {/* a controller (any watched input), or the DJ's numbered commands (OS2L), which only it plays */}
-          <label className="field">
+          <label className={positionAxis ? "field wide" : "field"}>
             <span>{t.mappingSource}</span>
             <select
               aria-label={t.mappingSource}
-              value={dj ? "os2l" : ""}
-              onChange={(e) => setM(e.target.value === "os2l" ? { ...m, input: { ...m.input, port: "OS2L", type: "cc", channel: 1 }, feedback: "none" } : { ...m, input: { ...m.input, port: undefined } })}
+              value={dj ? "os2l" : port ? "named" : ""}
+              onChange={(e) => setM(e.target.value === "os2l" ? { ...m, input: { ...m.input, port: "OS2L", exactPort: undefined, type: "cc", channel: 1 }, feedback: "none" } : { ...m, input: { ...m.input, port: e.target.value === "named" ? port : undefined, exactPort: e.target.value === "named" ? m.input.exactPort : undefined } })}
             >
               <option value="">{t.sourceController}</option>
-              <option value="os2l">DJ (OS2L)</option>
+              {port && <option value="named">{port}</option>}
+              {!positionAxis && <option value="os2l">DJ (OS2L)</option>}
             </select>
           </label>
           {!dj && (
             <>
-              <label className="field">
-                <span>{t.midiType}</span>
-                <select value={m.input.type} onChange={(e) => setType(e.target.value as MidiType)} aria-describedby={bend ? bendHintId : undefined}>
-                  {MIDI_TYPES.map((x) => (
-                    <option key={x} value={x}>
-                      {t.midiTypes[x]}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {!positionAxis && (
+                <label className="field">
+                  <span>{t.midiType}</span>
+                  <select value={m.input.type} onChange={(e) => setType(e.target.value as MidiType)} aria-describedby={bend ? bendHintId : undefined}>
+                    {MIDI_TYPES.map((x) => (
+                      <option key={x} value={x}>
+                        {t.midiTypes[x]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label className="field">
                 <span>{t.midiChannel}</span>
                 <input type="number" min={1} max={16} value={m.input.channel} onChange={(e) => setM({ ...m, input: { ...m.input, channel: Number(e.target.value) } })} />
@@ -155,72 +196,75 @@ export function MappingEditor({ initial, existing, onClose }: { initial: Mapping
           {/* a pitch bend is the channel's wheel: it has no number */}
           {!bend && (
             <label className="field">
-              <span>{dj ? t.djCommandNumber : t.midiNumber}</span>
+              <span>{dj ? t.djCommandNumber : positionAxis ? t.positionMidi.number : t.midiNumber}</span>
               <input type="number" min={0} max={127} value={m.input.number} onChange={(e) => setNumber(Number(e.target.value))} />
             </label>
           )}
           <button className="learn" onClick={learn} disabled={learning}>
-            {learning ? t.learning : t.learn}
+            {learning && !positionAxis ? t.learning : t.learn}
           </button>
         </div>
+        {positionAxis && <p className="hint" role="status">{learning ? t.positionMidi.listening : t.positionMidi.hint}</p>}
         {bend && (
           <p className="hint" id={bendHintId}>
             {t.pitchbendHint}
           </p>
         )}
       </fieldset>
-      <fieldset className="mapping-group">
-        <legend>{t.midiPlaySection}</legend>
-        <div className="mapping-grid">
-          <label className="field wide">
-            <span>{t.mode}</span>
-            <select value={action === "position" || action === "colour" ? "trigger" : m.mode} onChange={(e) => setM({ ...m, mode: e.target.value as MappingDraft["mode"] })} disabled={modeLocked}>
-              {(["trigger", "latch", "momentary", "toggle"] as const).map((x) => (
-                <option key={x} value={x}>
-                  {t.modes[x]}
-                </option>
-              ))}
-            </select>
-          </label>
-          {/* a CC's value or a note's velocity; a program change has none */}
-          {m.input.type !== "programchange" && (
-            <label className="field" title={t.thresholdHelp}>
-              <span>{t.threshold}</span>
-              {/* a wheel to a level is saved with no threshold: shown as it will be, not to be typed */}
-              <input
-                type="number"
-                min={0}
-                max={126}
-                step={1}
-                value={bendLevel ? 0 : (m.threshold ?? 0)}
-                readOnly={bendLevel}
-                aria-describedby={bendLevel ? bendLevelId : undefined}
-                onChange={(e) => setM({ ...m, threshold: Math.min(126, Math.max(0, Math.round(Number(e.target.value)) || 0)) })}
-              />
+      {!positionAxis && (
+        <fieldset className="mapping-group" disabled={learning}>
+          <legend>{t.midiPlaySection}</legend>
+          <div className="mapping-grid">
+            <label className="field wide">
+              <span>{t.mode}</span>
+              <select value={action === "position" || action === "colour" ? "trigger" : m.mode} onChange={(e) => setM({ ...m, mode: e.target.value as MappingDraft["mode"] })} disabled={modeLocked}>
+                {(["trigger", "latch", "momentary", "toggle"] as const).map((x) => (
+                  <option key={x} value={x}>
+                    {t.modes[x]}
+                  </option>
+                ))}
+              </select>
             </label>
+            {/* a CC's value or a note's velocity; a program change has none */}
+            {m.input.type !== "programchange" && (
+              <label className="field" title={t.thresholdHelp}>
+                <span>{t.threshold}</span>
+                {/* a wheel to a level is saved with no threshold: shown as it will be, not to be typed */}
+                <input
+                  type="number"
+                  min={0}
+                  max={126}
+                  step={1}
+                  value={bendLevel ? 0 : (m.threshold ?? 0)}
+                  readOnly={bendLevel}
+                  aria-describedby={bendLevel ? bendLevelId : undefined}
+                  onChange={(e) => setM({ ...m, threshold: Math.min(126, Math.max(0, Math.round(Number(e.target.value)) || 0)) })}
+                />
+              </label>
+            )}
+          </div>
+          {bendLevel && (
+            <p className="hint" id={bendLevelId}>
+              {t.wheelLevelThreshold}
+            </p>
           )}
-        </div>
-        {bendLevel && (
-          <p className="hint" id={bendLevelId}>
-            {t.wheelLevelThreshold}
-          </p>
-        )}
-        {/* what the chosen mode does, so the choice reads without the docs; a level action follows its control */}
-        <p className="hint">{action === "position" ? t.positions.modeLockedHint : action === "colour" ? t.colours.modeHint : modeLocked ? t.modeLockedHint : action === "freeze" && m.mode === "trigger" ? t.motionLock.midiTriggerHint : t.modeHints[m.mode]}</p>
-        {m.input.type !== "programchange" && <p className="hint">{t.thresholdHelp}</p>}
-        {/* a CC button in « toggle » or « trigger »: one press its controller (or Live) sends twice can count once */}
-        {ignoreRepeatsApplies(build(m, action, target, colourGroup)) && (
-          <>
-            <label className="row">
-              <input type="checkbox" checked={m.ignoreRepeats ?? false} aria-describedby={repeatsHintId} onChange={(e) => setM({ ...m, ignoreRepeats: e.target.checked || undefined })} /> {t.ignoreRepeats}
-            </label>
-            <small className="hint" id={repeatsHintId}>
-              {t.ignoreRepeatsHelp}
-            </small>
-          </>
-        )}
-      </fieldset>
-      <fieldset className="mapping-group">
+          {/* what the chosen mode does, so the choice reads without the docs; a level action follows its control */}
+          <p className="hint">{action === "position" ? t.positions.modeLockedHint : action === "colour" ? t.colours.modeHint : modeLocked ? t.modeLockedHint : action === "freeze" && m.mode === "trigger" ? t.motionLock.midiTriggerHint : t.modeHints[m.mode]}</p>
+          {m.input.type !== "programchange" && <p className="hint">{t.thresholdHelp}</p>}
+          {/* a CC button in « toggle » or « trigger »: one press its controller (or Live) sends twice can count once */}
+          {ignoreRepeatsApplies(build(m, action, target, colourGroup)) && (
+            <>
+              <label className="row">
+                <input type="checkbox" checked={m.ignoreRepeats ?? false} aria-describedby={repeatsHintId} onChange={(e) => setM({ ...m, ignoreRepeats: e.target.checked || undefined })} /> {t.ignoreRepeats}
+              </label>
+              <small className="hint" id={repeatsHintId}>
+                {t.ignoreRepeatsHelp}
+              </small>
+            </>
+          )}
+        </fieldset>
+      )}
+      <fieldset className="mapping-group" disabled={learning}>
         <legend>{t.midiDoSection}</legend>
         <div className="mapping-grid">
           <label className="field wide">
@@ -233,11 +277,12 @@ export function MappingEditor({ initial, existing, onClose }: { initial: Mapping
               ))}
             </select>
           </label>
-          {targets.length > 0 && (
+          {(positionAxis || targets.length > 0) && (
             <label className="field wide">
               <span>{t.target}</span>
               <select aria-label={t.target} value={target} onChange={(e) => setAction({ action, target: e.target.value })}>
                 <option value="">{action === "freeze" ? t.motionLock.allHeads : "—"}</option>
+                {positionAxis && target && !heads.some((h) => h.id === target) && <option value={target}>{target}</option>}
                 {targets.map((x) => (
                   <option key={x.id} value={x.id}>
                     {x.name}
@@ -282,21 +327,23 @@ export function MappingEditor({ initial, existing, onClose }: { initial: Mapping
           </p>
         )}
       </fieldset>
-      <fieldset className="mapping-group">
-        <legend>{t.midiMoreSection}</legend>
+      <fieldset className="mapping-group" disabled={learning}>
+        <legend>{positionAxis ? t.settings : t.midiMoreSection}</legend>
         <div className="mapping-grid">
           <label className="field wide">
             <span>{t.labelText}</span>
             <input placeholder={t.optional} value={m.label} onChange={(e) => setM({ ...m, label: e.target.value })} />
           </label>
-          <label className="field">
-            <span>{t.feedbackLabel}</span>
-            <select value={m.feedback} onChange={(e) => setM({ ...m, feedback: e.target.value as MappingDraft["feedback"] })}>
-              <option value="note">note</option>
-              <option value="cc">CC</option>
-              <option value="none">—</option>
-            </select>
-          </label>
+          {!positionAxis && (
+            <label className="field">
+              <span>{t.feedbackLabel}</span>
+              <select value={m.feedback} onChange={(e) => setM({ ...m, feedback: e.target.value as MappingDraft["feedback"] })}>
+                <option value="note">note</option>
+                <option value="cc">CC</option>
+                <option value="none">—</option>
+              </select>
+            </label>
+          )}
           {/* a pitch bend's hidden number is where its feedback goes: shown once a feedback is chosen */}
           {bend && m.feedback !== "none" && (
             <label className="field">
@@ -306,7 +353,7 @@ export function MappingEditor({ initial, existing, onClose }: { initial: Mapping
           )}
         </div>
       </fieldset>
-      <EditorActions onSave={save} onClose={onClose} onDelete={initial.id ? () => void cmd("midi.mapping.delete", { id: initial.id }).then(onClose) : undefined} error={error} onDismissError={() => setError("")} />
+      <EditorActions onSave={save} saveDisabled={learning} alert={positionAxis} onClose={onClose} onDelete={initial.id ? () => void cmd("midi.mapping.delete", { id: initial.id }, axisScoped ? scope : undefined).then(onClose, (e: Error) => setError(e.message)) : undefined} error={error} onDismissError={() => setError("")} />
     </section>
   );
 }

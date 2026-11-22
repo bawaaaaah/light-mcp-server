@@ -33,10 +33,11 @@
  */
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import { matchesMidiPort } from "./input-port.js";
 import type { MidiMessage } from "./parse.js";
+import { positionAxisOf } from "./position-axis.js";
 
-/** The virtual port of the DJ's numbered commands (OS2L `cmd` n → CC n, its 0..1 value → 0..127). */
-export const OS2L_PORT = "OS2L";
+export { OS2L_PORT } from "./input-port.js";
 
 export const CommandCallSchema = z.object({ command: z.string(), args: z.record(z.string(), z.unknown()).prefault({}) });
 export type CommandCall = z.infer<typeof CommandCallSchema>;
@@ -50,6 +51,7 @@ export const MappingSchema = z.object({
   input: z.object({
     /** Substring of the source/port name; absent = any watched input. */
     port: z.string().optional(),
+    exactPort: z.boolean().optional(),
     type: z.enum(["note", "cc", "programchange", "pitchbend"]),
     channel: z.number().int().min(1).max(16),
     number: z.number().int().min(0).max(127).default(0),
@@ -184,6 +186,7 @@ export class MidiMapper {
         isWheelButton(now) &&
         now.input.channel === old.input.channel &&
         (now.input.port ?? "") === (old.input.port ?? "") &&
+        now.input.exactPort === old.input.exactPort &&
         now.levelArg === old.levelArg &&
         isDeepStrictEqual([now.on, now.off], [old.on, old.off]); // another action: the old one released
       if (same) continue;
@@ -264,9 +267,7 @@ export class MidiMapper {
   }
 
   private matches(m: Mapping, msg: MidiMessage, port?: string): boolean {
-    if (m.input.port && port && !port.toLowerCase().includes(m.input.port.toLowerCase())) return false;
-    // the DJ's commands (OS2L, as CCs on that port) answer only mappings made for them
-    if (port === OS2L_PORT && m.input.port?.toLowerCase() !== OS2L_PORT.toLowerCase()) return false;
+    if (!matchesMidiPort(m.input, port)) return false;
     switch (m.input.type) {
       case "note":
         return (
@@ -386,10 +387,12 @@ export class MidiMapper {
             break;
           }
           case "trigger": {
+            // An absolute position axis owns its full range: its first CC may already be at the lower stop.
+            const positionAtZero = raw === 0 && positionAxisOf(m) !== undefined;
             // trigger « Déclencher »: above the threshold the CC answers with its level, straight away,
             // and never latches; crossing below it releases the action once (exclusive group for
             // button-like actions, the level itself for level actions: a released fader rests)
-            if (engaged) {
+            if (engaged || positionAtZero) {
               s.active = true;
               s.level = level;
               out.calls.push(withLevel(m.on, m.levelArg, level));
