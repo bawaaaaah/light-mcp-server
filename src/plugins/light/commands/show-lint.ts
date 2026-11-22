@@ -9,7 +9,7 @@ import type { ShowRuntime } from "../show/runtime.js";
 import type { Collection } from "../data/store.js";
 import { mappingInputKey, type Mapping } from "../midi/mapping.js";
 import type { Song } from "../songs/songs.js";
-import type { Look } from "../show/model.js";
+import { colorStepSyncIssue, type Look } from "../show/model.js";
 import { deltaE, LOW_CONTRAST } from "../knowledge/knowledge.js";
 import { AMBIANCE, duplicateLabels, embeddedIntentions, originWord, refKey, resolveIntention, strictHint, type IntentionEntry, type ResolvedIntention } from "../knowledge/intentions.js";
 import { intentionUsesByKey } from "../show/references.js";
@@ -67,6 +67,8 @@ export function registerShowLint(reg: CommandRegistry, { runtime, songs, mapping
         err("looks", say(`fichier de look ignoré, illisible : ${loadError}`, `look file left out, unreadable: ${loadError}`));
       }
       for (const l of looks) {
+        const syncIssue = colorStepSyncIssue(l);
+        if (syncIssue) err(`look ${l.id}`, syncIssue);
         if (!l.danger) {
           for (const child of subLookDescendants(looksById, l)) {
             if (child.danger) warn(`look ${l.id}`, say(`démarre le sous-look « ${child.name} » marqué dangereux`, `starts sub-look “${child.name}” marked dangerous`));

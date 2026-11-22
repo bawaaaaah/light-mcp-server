@@ -2330,10 +2330,10 @@ export class ShowRuntime {
     const painted = this.touchesTracks(pass, look.canvas) ? this.atFull(pass, look, player) : undefined;
     const excluded = painted ? this.excludedFrom(look) : new Set<string>();
     const raw = new Map<string, Map<number, number>>();
-    look.channels?.targets.forEach((t, k) => {
+    if (row) look.channels?.targets.forEach((t, k) => {
       const verbatim = trackFixtures.get(t.fixture);
       if (!verbatim || verbatim(t.offset)) return;
-      raw.set(t.fixture, (raw.get(t.fixture) ?? new Map<number, number>()).set(t.offset, row?.[k] ?? 0));
+      raw.set(t.fixture, (raw.get(t.fixture) ?? new Map<number, number>()).set(t.offset, row[k] ?? 0));
     });
     const included = doses.isIncluded(look.id);
     for (const f of trackFixtures.keys()) {
@@ -2364,7 +2364,9 @@ export class ShowRuntime {
    */
   private rawOf(pass: ComposePass, look: Look, player: LookPlayer, weight: number, sheet: string, tracks?: { sheet: string; leaving?: { weight: number; rank: number; sheet?: string } }): void {
     const { now, beats, doses, lookChannels, trackFixtures } = pass;
-    const row = look.channels ? (look.channels.steps[player.rawStep(now, beats, look.channels.steps.length)] ?? []) : undefined;
+    const channels = look.channels;
+    const step = channels ? player.rawStep(now, beats, channels.steps.length, channels.syncColorSteps) : undefined;
+    const row = channels && step !== undefined ? (channels.steps[step] ?? []) : undefined;
     if (trackFixtures.size) {
       const left = tracks?.leaving;
       if (left && left.weight > 0) this.layerOf(pass, look, player, left.weight, left.sheet ?? tracks.sheet, row, left.rank);

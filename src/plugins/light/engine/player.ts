@@ -204,12 +204,14 @@ export class LookPlayer {
   }
 
   /**
-   * Step of a raw-channel sequence of `count` steps at this time: the same step as the colours when
-   * the counts match (same order), else a plain loop on the look's clock.
+   * Step of a raw-channel sequence on the colour clock. An explicit option selects the colour's step
+   * or a simple loop. A legacy table uses the colour's step when the counts match.
    */
-  rawStep(nowMs: number, beats: number, count: number): number {
+  rawStep(nowMs: number, beats: number, count: number, syncColorSteps?: boolean): number | undefined {
+    const matches = count === this.steps.length;
+    if (syncColorSteps && !matches) return undefined;
     const i = Math.floor(Math.max(0, this.position(nowMs, beats)));
-    return count === this.steps.length ? this.stepAt(i) : i % count;
+    return (syncColorSteps ?? matches) ? this.stepAt(i) : i % count;
   }
 
   /**

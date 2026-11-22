@@ -37,6 +37,8 @@ export interface PathHead {
 export interface PathCheckInput {
   path: Pick<Path, "order" | "stops">;
   heads: readonly PathHead[];
+  /** A zero-weight colour step can never be played, even as the first stop. */
+  skipZeroWeightStops?: boolean;
   /** Seconds a trip lasts: `every × travel` (0: a cut). */
   travelSeconds: number;
   /** The closed no-aim zones (those the look does not open). */
@@ -147,7 +149,9 @@ export function checkPath(input: PathCheckInput): PathWarning[] {
   /** How a stop is said at the start of a sentence: « l'arrêt 2 (zone « X ») », or « la zone « X » » for a zone look. */
   const stopSaid = (i: number): string => (input.zoneLook ? say(`la ${stopName(i)}`, `the ${stopName(i)}`) : say(`l'arrêt ${i + 1} (${stopName(i)})`, `stop ${i + 1} (${stopName(i)})`));
   // stops nobody, or not every head, can reach: the cause head by head
-  path.stops.forEach((_, i) => {
+  const skipped = (stop: Path["stops"][number]) => input.skipZeroWeightStops && stop.weight === 0;
+  path.stops.forEach((stop, i) => {
+    if (skipped(stop)) return;
     const failing = heads.filter((h) => h.stops[i] && !placed(h.stops[i]!));
     if (!failing.length) return;
     const why = failing.map((h) => `${h.name} : ${(h.stops[i] as { error: string }).error}`).join(" ; ");
@@ -161,7 +165,8 @@ export function checkPath(input: PathCheckInput): PathWarning[] {
       out.push({ kind: "nowhere", stops: [i], heads: failing.map((h) => h.id), message: say(`${where} n'est ${input.zoneLook ? "atteinte" : "atteint"} par aucune lyre — ${why} : ${holds}${when}`, `${where} is reached by no head — ${whyEn}: ${holds}${when}`) });
     else out.push({ kind: "unreachable", stops: [i], heads: failing.map((h) => h.id), message: say(`${where} est hors d'atteinte — ${why} : ${holds}${when}`, `${where} is out of reach — ${whyEn}: ${holds}${when}`) });
   });
-  path.stops.forEach((_, i) => {
+  path.stops.forEach((stop, i) => {
+    if (skipped(stop)) return;
     const clipped = heads.filter((head) => head.stops[i] && "limited" in head.stops[i]!);
     if (!clipped.length) return;
     const names = clipped.map((head) => head.name).join(", ");
@@ -207,7 +212,8 @@ export function checkPath(input: PathCheckInput): PathWarning[] {
   for (const h of heads) {
     if (!h.setup) continue;
     const onStop = new Map<number, Zone[]>();
-    path.stops.forEach((_, i) => {
+    path.stops.forEach((stop, i) => {
+      if (skipped(stop)) return;
       const p = h.stops[i];
       if (!p || !placed(p)) return;
       const zones = zonesAt(h, p, boxes);

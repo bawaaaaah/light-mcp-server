@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FolderStore } from "../../../src/plugins/light/data/store.js";
 import type { Position } from "../../../src/plugins/light/engine/move.js";
-import { PositionPresetSchema } from "../../../src/plugins/light/show/model.js";
+import { LookSchema, PositionPresetSchema } from "../../../src/plugins/light/show/model.js";
 import { usesOf } from "../../../src/plugins/light/show/references.js";
 import { ShowRuntime } from "../../../src/plugins/light/show/runtime.js";
 import { speedLimits } from "../../../src/plugins/light/rules/rules.js";
@@ -160,6 +160,79 @@ describe("zones and paths in the engine (T28)", () => {
     expect(frame.spot16.pan).to.be.closeTo(also.pan, 0.001);
     expect(frame.spot8.pan).to.be.closeTo(0.5, 0.005);
     expect(t.show.motionStatus().get("spot8")!.pan.error).to.match(/aucune position X\/Y pour cette lyre/);
+  });
+
+  for (const order of ["loop", "pingpong", "random", "weighted"] as const) {
+    it(`plays the same colour, X/Y stop and raw row in ${order} order`, () => {
+      const t = setup();
+      for (const [id, address] of [["colors", 30], ["raw", 40]] as const) {
+        t.venue.fixtures.put({ id, name: id, manufacturer: "Test", model: "Par RGB", mode: "3 Channel", universe: 1, address });
+      }
+      const canvas = t.venue.canvases.get("lyres")!;
+      t.venue.canvases.put({ ...canvas, render: [...canvas.render, { from: 0, to: 0, targets: [{ fixture: "colors", head: -1 }] }] });
+      const stops = Array.from({ length: 9 }, (_, i) => ({ axes: { common: { pan: (i + 1) / 10, tilt: 0.5 } } }));
+      const colorSteps = stops.map((_, i) => [`#${(64 + i).toString(16)}0000`, ""]);
+      const weights = order === "weighted" ? [0, 0, 0, 0, 1, 0, 0, 0, 1] : undefined;
+      t.show.looks.put(LookSchema.parse({
+        id: "sync", name: "Synced", canvas: "lyres", technique: { kind: "pas", steps: colorSteps },
+        timing: { every: { seconds: 1 }, order, weights },
+        move: { every: { seconds: 20 }, fade: { seconds: 0 }, at: { path: { syncColorSteps: true, stops, order: "loop", travel: 0.5, heads: "decales" } } },
+        channels: { syncColorSteps: true, targets: [{ fixture: "raw", offset: 0 }], steps: stops.map((_, i) => [100 + i]) },
+      }));
+      t.show.go("sync");
+      const played = new Set<number>();
+      const frames = t.run(20000);
+      for (let index = 0; index < 20; index++) {
+        const frame = frames[(index * 1000 + 800) / 20]!;
+        const actual = frame.buf[29]! - 64;
+        expect(actual).to.be.within(0, 8);
+        played.add(actual);
+        expect(frame.buf[39]).to.equal(100 + actual);
+        for (const head of HEADS) expect(frame[head].pan, head).to.be.closeTo(stops[actual]!.axes.common.pan, 0.005);
+      }
+      if (order === "weighted") expect([...played].sort()).to.deep.equal([4, 8]);
+    });
+  }
+
+  it("an explicit raw opt-out loops colour-sized rows independently, including raw pan, while absent keeps legacy sync", () => {
+    const play = (syncColorSteps?: boolean) => {
+      const t = setup();
+      t.show.saveSettings({ moveFade: { seconds: 0 } });
+      const steps = [[50, 150], [100, 175], [150, 200]];
+      t.show.looks.put(LookSchema.parse({
+        id: "raw", name: "Raw", canvas: "lyres", technique: { kind: "pas", steps: [["#ff0000", ""], ["#00ff00", ""], ["#0000ff", ""]] },
+        timing: { order: "pingpong", every: { seconds: 1 } },
+        channels: { syncColorSteps, targets: [{ fixture: "spot8", offset: 0 }, { fixture: "spot8", offset: 2 }], steps },
+      }));
+      t.show.go("raw");
+      const frames = t.run(4800);
+      return Array.from({ length: 5 }, (_, i) => {
+        const frame = frames[(i * 1000 + 800) / 20]!;
+        return [frame.buf[10], frame.buf[12]];
+      });
+    };
+    const synced = [[50, 150], [100, 175], [150, 200], [100, 175], [50, 150]];
+    expect(play()).to.deep.equal(synced);
+    expect(play(true)).to.deep.equal(synced);
+    expect(play(false)).to.deep.equal([[50, 150], [100, 175], [150, 200], [50, 150], [100, 175]]);
+  });
+
+  it("checks synced path transitions using the colour weights and rhythm", () => {
+    const t = setup();
+    const stops = [
+      { axes: { common: { pan: 0.25, tilt: 0.5 } } },
+      { axes: { fixtures: { spot16: { pan: 0.5, tilt: 0.5 } } } },
+      { axes: { common: { pan: 0.75, tilt: 0.5 } } },
+    ];
+    t.show.rules.put({ id: "limit", name: "Limit", level: "show", scope: { fixture: "spot16" }, target: {}, maxDegPerSecond: 100, locked: false } as never);
+    const look = LookSchema.parse({
+      id: "sync", name: "Synced", canvas: "lyres", technique: { kind: "pas", steps: [[""], [""], [""]] },
+      timing: { order: "weighted", weights: [1, 0, 1], every: { seconds: 1 } },
+      move: { every: { seconds: 30 }, at: { path: { syncColorSteps: true, stops, order: "pingpong", travel: 0.5 } } },
+    });
+    const report = t.show.pathReport(look)!;
+    expect(report.warnings.map((warning) => [warning.kind, warning.stops])).to.deep.equal([["speed", [0, 2]]]);
+    expect(report.stops[1]!.heads[1]).to.have.property("error");
   });
 
   it("the same look replays the same bytes (random order, deterministic), and another order draws differently", () => {

@@ -17,7 +17,7 @@ import { aimSetupOf, type AttributeFrame, type ResolvedFixture, type Venue } fro
 import { checkPath, type PathHead, type PathWarning } from "../venue/path-check.js";
 import { speedLimits, type Rule } from "../rules/rules.js";
 import { zoneAimPoint, type Zone } from "../venue/stage.js";
-import { pathPosition, pathSequence, pathStep, sequenceKey, stopOffset, type Path, type PathStop, type StopPosition } from "../engine/path.js";
+import { colorPathOrder, pathPosition, pathSequence, pathStep, sequenceKey, stopOffset, type Path, type PathStop, type StopPosition } from "../engine/path.js";
 import type { Look, PositionPreset, ShowSettings, Snapshot, Target } from "./model.js";
 import { basisOf, legacyBasisOf, type HeadNow } from "./position-presets.js";
 import { beyondStops } from "../venue/stops-check.js";
@@ -794,14 +794,16 @@ export class MotionController {
             const zoneGone = zone ? undefined : say(`look « ${look.name} » : zone inconnue : ${this.goneName("zone", zoneId)}`, `look “${look.name}”: unknown zone: ${this.goneName("zone", zoneId)}`);
             if (zoneGone) errors.push(zoneGone);
             if (moved.length) claims.push({ ...own, heads: moved, base: zone ? { kind: "point", ...zoneAimPoint(zone, look.move.at?.height) } : { kind: "hold", reason: zoneGone! }, ...(zone ? { shape: { move: look.move, cycles: player.position(now, beats, look.move.every) } } : {}) });
-          } else if (path) claims.push(...this.pathClaims(look, path, player.position(now, beats, look.move.every), own, moved));
+          } else if (path) claims.push(...this.pathClaims(look, path, player, now, beats, own, moved));
           else if (moved.length) claims.push({ ...own, heads: moved, ...(target ? { base: { kind: "point" as const, ...this.targetPoint(target) } } : {}), shape: { move: look.move, cycles: player.position(now, beats, look.move.every) } });
         } catch (err) {
           errors.push((err as Error).message);
         }
       }
       if (!look.channels) return;
-      const row = look.channels.steps[player.rawStep(now, beats, look.channels.steps.length)] ?? [];
+      const step = player.rawStep(now, beats, look.channels.steps.length, look.channels.syncColorSteps);
+      if (step === undefined) return;
+      const row = look.channels.steps[step] ?? [];
       const changing = this.changingTargetsOf(look.channels);
       const bytes = new Map<string, Map<number, number>>();
       const stepping = new Set<string>();
@@ -844,16 +846,16 @@ export class MotionController {
    * base). A step one of whose two stops the head cannot reach (out of reach, no stage position, a zone, position or
    * target gone) holds the head where it is for that step (R14, never the layer below) and says why.
    */
-  private pathClaims(look: Look, path: Path, cycles: number, own: Pick<MotionClaim, "owner" | "layer" | "order" | "fade">, moved: readonly string[]): MotionClaim[] {
-    let sequences = this.pathSequences.get(path);
-    if (!sequences) this.pathSequences.set(path, (sequences = new Map<number, (i: number) => number>()));
-    const seed = seedOf(look.id);
+  private pathClaims(look: Look, path: Path, player: LookPlayer, now: number, beats: number, own: Pick<MotionClaim, "owner" | "layer" | "order" | "fade">, moved: readonly string[]): MotionClaim[] {
+    if (path.syncColorSteps && path.stops.length !== player.steps.length) {
+      const reason = say("le parcours synchronisé doit avoir un arrêt par pas de couleur", "the synced path needs one stop per colour step");
+      return [{ ...own, heads: moved, base: { kind: "hold", reason } }];
+    }
+    const cycles = player.position(now, beats, path.syncColorSteps ? undefined : look.move?.every);
+    const sharedStep = path.syncColorSteps ? pathStep(path, (index) => player.stepAt(index), cycles) : undefined;
     const claims: MotionClaim[] = [];
     moved.forEach((head, index) => {
-      const key = sequenceKey(path, index);
-      let seq = sequences.get(key);
-      if (!seq) sequences.set(key, (seq = pathSequence(path, seed, index)));
-      const step = pathStep(path, seq, cycles, stopOffset(path, look.move ?? {}, index, moved.length));
+      const step = sharedStep ?? this.independentPathStep(look, path, cycles, index, moved.length);
       const a = this.pathStopAt(path.stops[step.from]!, head);
       const b = step.to === step.from ? a : this.pathStopAt(path.stops[step.to]!, head);
       const bad = "error" in a ? { stop: step.from, error: a.error } : "error" in b ? { stop: step.to, error: b.error } : undefined;
@@ -867,6 +869,15 @@ export class MotionController {
       claims.push({ ...own, heads: [head], base: { kind: "fixed", pan: p.pan, tilt: p.tilt }, animated: true });
     });
     return claims;
+  }
+
+  private independentPathStep(look: Look, path: Path, cycles: number, index: number, count: number): ReturnType<typeof pathStep> {
+    let sequences = this.pathSequences.get(path);
+    if (!sequences) this.pathSequences.set(path, (sequences = new Map<number, (i: number) => number>()));
+    const key = sequenceKey(path, index);
+    let sequence = sequences.get(key);
+    if (!sequence) sequences.set(key, (sequence = pathSequence(path, seedOf(look.id), index)));
+    return pathStep(path, sequence, cycles, stopOffset(path, look.move ?? {}, index, count));
   }
 
   /**
@@ -959,11 +970,13 @@ export class MotionController {
       const limits = speedLimits(rules, r, zoneById);
       return { id, name: r.patch.name, panMax: r.panMax, tiltMax: r.tiltMax, setup: aimSetupOf(r), stops, speed: { pan: limits.pan?.degPerSecond, tilt: limits.tilt?.degPerSecond } };
     });
-    const every = look.move.every;
+    const order = path.syncColorSteps ? colorPathOrder(path, look.timing) : path;
+    const every = path.syncColorSteps ? look.timing.every : look.move.every;
     const bpm = "beats" in every ? this.bpmNow() : undefined;
     const stepSeconds = "beats" in every ? (every.beats * 60) / bpm! : every.seconds;
     const warnings = checkPath({
-      path,
+      path: order,
+      ...(path.syncColorSteps && order.order === "weighted" ? { skipZeroWeightStops: true } : {}),
       heads,
       travelSeconds: stepSeconds * path.travel,
       // a zone this look opens (allowLooks) does not darken it

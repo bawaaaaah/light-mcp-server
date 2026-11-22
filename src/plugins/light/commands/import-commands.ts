@@ -193,7 +193,7 @@ export function registerImportCommands(reg: CommandRegistry, s: ImportServices):
     hints: "I",
     changes: ["looks"],
     description:
-      "Rebuilds imported looks (exact steps) into editable parametric techniques (plat, damier, palette, creux, masques) when the recognised technique allows it and the re-rendered result matches the original (fidelity ≥ minFidelity). Dry run unless save is true; the previous version is kept in the backups.",
+      "Rebuilds imported looks (exact steps) into editable parametric techniques (plat, damier, palette, creux, masques) when the recognised technique allows it and the re-rendered result matches the original (fidelity ≥ minFidelity). Looks with a path or raw channels synced to exact colour steps are skipped with a reason. Dry run unless save is true; the previous version is kept in the backups.",
     right: "show:write",
     profiles: ["design"],
     schema: z.object({ id: z.string().optional(), minFidelity: z.number().min(0).max(1).default(0.9), save: z.boolean().default(false) }),
@@ -201,6 +201,18 @@ export function registerImportCommands(reg: CommandRegistry, s: ImportServices):
       const looks = s.runtime.looks.list().filter((l) => l.technique.kind === "pas" && (!id || l.id === id));
       const results = looks.map((l) => {
         const recognised = (l.tags.find((t) => t.startsWith("technique:")) ?? "").slice("technique:".length);
+        if (l.move?.at?.path?.syncColorSteps || l.channels?.syncColorSteps) return {
+          id: l.id,
+          name: l.name,
+          recognised,
+          fidelity: 0,
+          mirror: false,
+          accepted: false,
+          reason: say(
+            "le parcours ou les canaux bruts sont synchronisés sur les pas exacts de ce look",
+            "the path or raw channels are synced to this look’s exact colour steps",
+          ),
+        };
         const steps = (l.technique as { steps: string[][] }).steps;
         const a = rebuild(steps, recognised, false);
         const b = rebuild(steps, recognised, true);

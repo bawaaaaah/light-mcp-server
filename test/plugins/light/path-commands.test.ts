@@ -71,6 +71,49 @@ describe("zones and paths through the commands (T28)", () => {
     expect((await lintOf("p")).some((issue) => /position X\/Y du projecteur spot, absent du patch/.test(issue.message))).to.equal(true);
   });
 
+  it("verifies the synced tables against the authored colour steps", async () => {
+    const move = { at: { path: { stops, syncColorSteps: true } } };
+    const base = look(move);
+    expect(await refusal("look.put", { look: base })).to.match(/nécessite la technique/);
+    const channels = { syncColorSteps: true, targets: [{ fixture: "spot", offset: 5 }], steps: [[1]] };
+    const sync = { ...base, technique: { kind: "pas", steps: [["#000000"], ["#ffffff"]] } };
+    expect(await refusal("look.put", { look: { ...sync, move: { ...move, shape: "cercle" } } })).to.match(/nécessite la forme/);
+    expect(await refusal("look.put", { look: { ...sync, move: { at: { path: { stops: stops.slice(0, 1), syncColorSteps: true } } } } })).to.match(/1 arrêt.*2 pas/);
+    expect(await refusal("look.put", { look: { ...sync, channels } })).to.match(/1 ligne.*2 pas/);
+    await run("look.put", { look: { ...sync, channels: { ...channels, steps: [[1], [2]] } } });
+    const back = (await run("look.get", { id: "p" })) as { move: { at: { path: unknown } }; channels: unknown };
+    expect(back.move.at.path).to.have.property("syncColorSteps", true);
+    expect(back.channels).to.have.property("syncColorSteps", true);
+    // The mismatched row count still works when the explicit option is absent.
+    await run("look.put", { look: { ...sync, channels: { targets: channels.targets, steps: channels.steps } } });
+  });
+
+  it("look.rebuild skips synced looks in preview and bulk save while rebuilding eligible looks", async () => {
+    const draft = {
+      ...look({ at: { path: { stops: stops.slice(0, 1) } } }),
+      tags: ["technique:plat"],
+      technique: { kind: "pas", steps: [["#ff0000"]] },
+    };
+    const channels = { targets: [{ fixture: "spot", offset: 5 }], steps: [[1]] };
+    await run("look.put", { look: { ...draft, id: "path-sync", move: { at: { path: { stops: stops.slice(0, 1), syncColorSteps: true } } } } });
+    await run("look.put", { look: { ...draft, id: "raw-sync", channels: { ...channels, syncColorSteps: true } } });
+    await run("look.put", { look: { ...draft, id: "rebuild-me", channels: { ...channels, syncColorSteps: false } } });
+
+    for (const save of [false, true]) {
+      const report = (await run("look.rebuild", { save })) as {
+        saved: boolean; rebuilt: number; total: number; results: { id: string; accepted: boolean; reason: string }[];
+      };
+      expect(report).to.include({ saved: save, rebuilt: 1, total: 3 });
+      for (const id of ["path-sync", "raw-sync"]) {
+        const result = report.results.find((row) => row.id === id);
+        expect(result?.accepted).to.equal(false);
+        expect(result?.reason).to.match(/synchronisés sur les pas exacts/);
+        expect(plugin.runtime.looks.get(id)?.technique.kind).to.equal("pas");
+      }
+      expect(plugin.runtime.looks.get("rebuild-me")?.technique.kind).to.equal(save ? "plat" : "pas");
+    }
+  });
+
   it("look.put and look.preview say a trip crossing a no-aim zone; the preview gives each stop for each head", async () => {
     await run("stage.zone.put", { zone: { id: "pupitre", name: "Pupitre", polygon: [[-1, 3], [1, 3], [1, 4], [-1, 4]], noAim: true } });
     const saved = (await run("look.put", { look: look({ at: { path: { stops } } }) })) as { warnings?: string[] };

@@ -29,6 +29,8 @@ export const LookChannelsSchema = z.object({
   targets: z.array(z.object({ fixture: z.string(), offset: z.number().int().min(0).max(511) })).min(1),
   /** One row per step, one value (0-255) per target. */
   steps: z.array(z.array(z.number().int().min(0).max(255))).min(1),
+  /** Require one raw-channel row per authored colour step. */
+  syncColorSteps: z.boolean().optional(),
 });
 export type LookChannels = z.infer<typeof LookChannelsSchema>;
 
@@ -83,6 +85,32 @@ export const LookSchema = z.object({
   notes: z.string().optional(),
 });
 export type Look = z.infer<typeof LookSchema>;
+
+/** A synced table uses the indexes of the authored colour rows one-to-one. */
+export function colorStepSyncIssue(look: Pick<Look, "move" | "channels" | "technique">): string | undefined {
+  const path = look.move?.at?.path;
+  const motion = path?.syncColorSteps === true;
+  const channels = look.channels?.syncColorSteps === true;
+  if (!motion && !channels) return undefined;
+  if (look.technique.kind !== "pas") return say(
+    "la synchronisation nécessite la technique « Pas de couleur »",
+    "sync requires the colour steps technique",
+  );
+  const count = look.technique.steps.length;
+  if (motion && look.move?.shape !== "fixe") return say(
+    "la synchronisation du parcours nécessite la forme « Fixe »",
+    "path sync requires the fixed shape",
+  );
+  if (motion && path.stops.length !== count) return say(
+    `parcours synchronisé : ${path.stops.length} arrêt(s) pour ${count} pas de couleur, prévoir un arrêt par pas`,
+    `synced path: ${path.stops.length} stop(s) for ${count} colour steps, provide one stop per step`,
+  );
+  if (channels && look.channels && look.channels.steps.length !== count) return say(
+    `canaux bruts synchronisés : ${look.channels.steps.length} ligne(s) pour ${count} pas de couleur, prévoir une ligne par pas`,
+    `synced raw channels: ${look.channels.steps.length} row(s) for ${count} colour steps, provide one row per step`,
+  );
+  return undefined;
+}
 
 /**
  * Fader smoothing (docs/specs/groups-masters.md, « Lissage »): the level sent glides to the level

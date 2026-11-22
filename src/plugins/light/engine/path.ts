@@ -10,7 +10,7 @@
  */
 import { z } from "zod";
 import { say } from "../../../core/lang.js";
-import { stepSequence } from "./player.js";
+import { stepSequence, type Timing } from "./player.js";
 import { shuffled } from "./techniques.js";
 import { PositionSchema, type Position } from "./position.js";
 
@@ -53,6 +53,8 @@ export const PathSchema = z
   .object({
     stops: z.array(PathStopSchema).min(1).max(PATH_MAX_STOPS),
     order: z.enum(["loop", "pingpong", "random", "weighted"]).default("loop"),
+    /** Use the colour player's clock and played step indexes. */
+    syncColorSteps: z.boolean().optional(),
     /** Part of each step spent travelling (0..1, default 0.5); the rest, resting on the stop. 0 = a cut, 1 = always moving. */
     travel: z.number().min(0).max(1).default(0.5),
     /**
@@ -63,10 +65,23 @@ export const PathSchema = z
     heads: z.enum(["ensemble", "decales", "chacune"]).default("ensemble"),
   })
   // weighted, every weight 0 would leave the heads on one stop for ever: refused
-  .refine((p) => p.order !== "weighted" || p.stops.some((s) => (s.weight ?? 1) > 0), {
+  .refine((p) => p.syncColorSteps || p.order !== "weighted" || p.stops.some((s) => (s.weight ?? 1) > 0), {
     error: () => say("ordre pondéré : au moins un arrêt doit avoir un poids supérieur à 0", "weighted order: at least one stop must weigh more than 0"),
   });
 export type Path = z.infer<typeof PathSchema>;
+
+/**
+ * The sequence checked for a colour-synced path. Align with stepSequence: a mismatched weight list acts as random,
+ * and a complete list of zeros picks the last step every time.
+ */
+export function colorPathOrder(path: Path, timing: Pick<Timing, "order" | "weights">): Pick<Path, "order" | "stops"> {
+  if (timing.order !== "weighted") return { order: timing.order, stops: path.stops };
+  const weights = timing.weights;
+  if (weights?.length !== path.stops.length) return { order: "random", stops: path.stops };
+  const allZero = weights.every((weight) => weight === 0);
+  const stops = path.stops.map((stop, index) => ({ ...stop, weight: allZero ? Number(index === weights.length - 1) : weights[index] }));
+  return { order: "weighted", stops };
+}
 
 /**
  * Two seeds mixed (murmur3 finaliser, as the Move FX `aleatoire` mixes a cycle and a head): neighbouring inputs give
