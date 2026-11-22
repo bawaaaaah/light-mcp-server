@@ -9,6 +9,7 @@
 import { z } from "zod";
 import { extractWhite, rng, type CellState, type Step } from "./techniques.js";
 import { AUTO_WHITE, retainAutoWhite, type Color } from "../venue/frame-merge.js";
+import { wheelColorIsBlack } from "../venue/color-wheel.js";
 import type { ColorComponent } from "../venue/qxf-import.js";
 
 /** A duration in beats (follows the tempo) or in seconds (fixed). */
@@ -54,12 +55,12 @@ export function mixColor(a: Color, b: Color, t: number): Color {
   return out;
 }
 
-function mixStep(a: Step, b: Step, t: number): Step {
+function mixStep(a: Step, b: Step, t: number, combine = mixColor): Step {
   return b.map((cb, k) => {
     const ca = a[k];
     if (!cb) return ca ?? null;
     if (!ca) return cb;
-    return mixColor(ca, cb, t);
+    return combine(ca, cb, t);
   });
 }
 
@@ -221,16 +222,37 @@ export class LookPlayer {
     return ease(Math.min(1, Math.max(0, (nowMs - this.entryTime) / 1000 / this.entrySeconds)));
   }
 
-  /** The look's colours at this time without its entry fade: what it shows once risen (a colour wheel pre-positions on it). */
+  /** The fraction of a running step attack, or undefined while the current step is held. */
+  private attackProgress(position: number, index: number): number | undefined {
+    const attack = this.timing.attack;
+    const fraction = position - index;
+    if (this.steps.length <= 1 || attack === 0 || index === 0 || fraction >= attack) return undefined;
+    return fraction / attack;
+  }
+
+  /** The look's colours at this time without its entry fade. */
   state(nowMs: number, beats: number, rgbw = false): Step {
     const steps = rgbw ? (this.rgbwSteps ?? this.steps) : this.steps;
-    const pos = Math.max(0, this.position(nowMs, beats));
-    const i = Math.floor(pos);
-    const frac = pos - i;
-    const cur = steps[this.stepAt(i)]!;
-    if (steps.length === 1 || this.timing.attack === 0 || i === 0) return cur;
-    const prev = steps[this.stepAt(i - 1)]!;
-    return frac >= this.timing.attack ? cur : mixStep(prev, cur, ease(frac / this.timing.attack));
+    const position = Math.max(0, this.position(nowMs, beats));
+    const index = Math.floor(position);
+    const current = steps[this.stepAt(index)]!;
+    const progress = this.attackProgress(position, index);
+    return progress === undefined ? current : mixStep(steps[this.stepAt(index - 1)]!, current, ease(progress));
+  }
+
+  /** During a step attack, a lamp wheel switches between the authored hues at halfway. */
+  wheelAttackState(nowMs: number, beats: number): Step | undefined {
+    const position = Math.max(0, this.position(nowMs, beats));
+    const index = Math.floor(position);
+    const progress = this.attackProgress(position, index);
+    if (progress === undefined) return undefined;
+    const previous = this.steps[this.stepAt(index - 1)]!;
+    const current = this.steps[this.stepAt(index)]!;
+    return mixStep(previous, current, ease(progress), (from, to, weight) => {
+      // A fade to or from black has only one hue. Keep its existing light threshold.
+      if (wheelColorIsBlack(from) || wheelColorIsBlack(to)) return mixColor(from, to, weight);
+      return progress < 0.5 ? from : to;
+    });
   }
 
   render(nowMs: number, beats: number, rgbw = false): Step {

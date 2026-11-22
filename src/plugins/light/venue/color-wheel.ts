@@ -153,6 +153,9 @@ function fullHex(c: Color): string {
 
 const levelOf = (c: Color): number => Math.max(0, ...Object.values(c).map((v) => v ?? 0));
 
+/** A painted colour too dim to ask for a wheel slot. */
+export const wheelColorIsBlack = (color: Color): boolean => levelOf(color) <= BLACK;
+
 /** What a slot is chosen by: its colour and those it answers to. */
 const refsOf = (s: WheelSlot): Lab[] => [s.color, ...(s.answers ?? [])].map(hueOf).filter((x): x is Lab => x !== undefined);
 
@@ -228,7 +231,7 @@ export function pickSlot(slots: readonly WheelSlot[], ask: readonly Color[], pre
 export function askOf(heads: ReadonlyMap<number, Color>): Color[] {
   const top = Math.max(0, ...[...heads.values()].map(levelOf));
   if (top <= BLACK) return [];
-  const lit = [...heads].filter(([, c]) => levelOf(c) > BLACK && levelOf(c) >= DARK * top).sort(([a], [b]) => a - b);
+  const lit = [...heads].filter(([, c]) => !wheelColorIsBlack(c) && levelOf(c) >= DARK * top).sort(([a], [b]) => a - b);
   const distinct: { color: Color; hue: Lab }[] = [];
   for (const [, color] of lit) {
     const hue = hueOf(color);
@@ -298,7 +301,7 @@ export function wheelFrame(wheel: Wheel, paints: readonly LookPaint[], fallback:
   const counting = at.merge === "last" ? paints.filter((p) => p.sheet === sheet) : paints;
   const levels = new Map(counting.map((p) => [p, paintedLevel(p)]));
   const top = counting.reduce<LookPaint | undefined>((x, y) => (!x || levels.get(y)! >= levels.get(x)! ? y : x), undefined);
-  const ask = top ? askOf(top.hues ?? top.heads) : fallback && levelOf(fallback) > BLACK ? [fallback] : [];
+  const ask = top ? askOf(top.hues ?? top.heads) : fallback && !wheelColorIsBlack(fallback) ? [fallback] : [];
   const pick = pickSlot(wheel.slots, ask, held?.slot, opts) ?? (held ? heldPick(wheel, held.slot) : undefined);
   const changedAt = held && pick && pick.slot.min !== held.slot ? at.now : held?.changedAt;
   let dim = 1;

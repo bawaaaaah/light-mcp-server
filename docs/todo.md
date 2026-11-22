@@ -348,7 +348,7 @@ Constats, relevés dans le code ([venue.ts](../src/plugins/light/venue/venue.ts)
 - **Patch du show de test** : seul le Spot a une position et une orientation ; le Wash et le Fog n'en ont pas, donc ni faisceau juste ni aperçu fiable.
 
 ### T18 — Roue de couleurs : association automatique à la plus proche
-- **Partie a faite et revue (2026-11-11)** : case choisie par teinte (OKLab), seuils de neutre, milieu de case, hystérésis, correspondance corrigeable par modèle et par appareil, roue qui suit la couleur qui gagne, pré-positionnement, changement « au noir » (`changeMs`), cases doubles seulement pour deux couleurs. Spec [venue-fixtures-stage](specs/venue-fixtures-stage.md), décisions du 2026-11-11. Reste : voir « Restes » ci-dessous. **T18b** (changement de roue en plein fondu / au noir) : déjà codé, à câbler par T5.
+- **Partie a faite et revue (2026-11-11)** : case choisie par teinte (OKLab), seuils de neutre, milieu de case, hystérésis, correspondance corrigeable par modèle et par appareil, roue qui suit la couleur qui gagne, pré-positionnement, changement « au noir » (`changeMs`), cases doubles seulement pour deux couleurs. Spec [venue-fixtures-stage](specs/venue-fixtures-stage.md), décisions du 2026-11-11. Reste : voir « Restes » ci-dessous. **T18b** : le changement à mi-fondu ou au noir passe par `wheelFrame`, y compris sur les appareils dont les pistes T5 sont activées. Le chenillard dans un même look change de case à mi-attaque depuis le 2026-11-22.
 - ◐ Existe déjà : `nearestSlot` choisit la case de la roue la plus proche d'une couleur peinte (distance sur la chromaticité, l'intensité va au gradateur).
 - **À améliorer** :
   - **Ignorer les doubles couleurs** (`ColorDoubleMacro`) : seule la première moitié est lue aujourd'hui, ce qui fausse le choix (« Rouge + Vert » compte comme un rouge). Soit les exclure, soit les mélanger ; proposer aussi « autoriser les doubles » en option.
@@ -533,14 +533,15 @@ Questions en attente de l'utilisateur : voir `docs/plans/00-questions-en-attente
 - Confirmer les origines autorisées du reset volontaire (`ui`, `cli`, `mcp` + `confirm`).
 
 À corriger ou trancher :
-- Un chenillard avec attaque entre deux couleurs **dans un même look** fait passer la roue par Magenta.
 - En « dernier », un look **indépendant** qui entre sur un autre saute encore (sujet moteur général, lié au T5).
-- Égalité en « highest » sur la roue : quelle couleur gagne ?
 - Halo peint explicitement ou halo suivi d'un look plus tardif : lequel l'emporte ?
 - Les canaux couleur à plages de fonction ne sont plus peints : les plafonner à la plage d'intensité plutôt ?
 - Le Blackout met à zéro les canaux de contrôle (lampe éteinte sur une décharge) ; correction proposée : garder les canaux de maintenance et de contrôle.
 - ~~Des tests figent le port 8799 en dur~~ : fait, `UI_PORT=<port> npm run test:ui` lance la suite sur un autre port. Sa sortie Art-Net a son port à elle, `UI_ARTNET_PORT` (16455 par défaut), distinct du 16454 des tests unitaires et de bout en bout ; les tests RTP-MIDI du hub (155xx-156xx) ne croisent plus ceux de bout en bout (15304/15306).
-- Un composant `ScopeRadios` partagé entre `FixtureHeads` et `WheelEditor`.
+À jour dans le code :
+- Un chenillard entre deux couleurs dans un même look change de case à mi-attaque, sans passage par le magenta (test de régression T18).
+- À niveau peint égal en « highest », la dernière peinture l’emporte (`paintedBy`), donc le dernier lancé entre deux looks actifs.
+- `FixtureHeads` et `WheelEditor` partagent `ScopeRadio` depuis T47.
 
 ## Du plus simple au plus dur (estimation du 2026-11-08)
 | # | Item | Pourquoi |

@@ -203,6 +203,8 @@ interface ComposePass {
   readonly ranks: Map<TrackLayer, number>;
   /** What each look paints at full (atFull), once per player and frame. */
   readonly full: Map<LookPlayer, FrameColors>;
+  /** Wheel hues during step attacks, painted once per player and frame. */
+  readonly wheelAttack: Map<LookPlayer, FrameColors | null>;
   /** Colour maps painted at fade 1 and masters 1: already at full, no second paint needed. */
   readonly full1: WeakSet<FrameColors>;
 }
@@ -2154,7 +2156,7 @@ export class ShowRuntime {
       trackFixtures.set(f.id, verbatimOffsets(r));
       trackColours.set(f.id, new Set([...r.heads.values()].flatMap((c) => Object.values(c))));
     }
-    return { now, beats, frame: emptyFrame(), errors: [], doses, lookChannels, trackFixtures, trackColours, reachesTracks: new Map(), ranks: new Map(), full: new Map(), full1: new WeakSet() };
+    return { now, beats, frame: emptyFrame(), errors: [], doses, lookChannels, trackFixtures, trackColours, reachesTracks: new Map(), ranks: new Map(), full: new Map(), wheelAttack: new Map(), full1: new WeakSet() };
   }
 
   /** The looks fading out on exit, first: under every other. */
@@ -2388,7 +2390,11 @@ export class ShowRuntime {
       const byLook = frame.painted.get(f) ?? new Map<string, number>();
       frame.painted.set(f, byLook.set(look.id, Math.max(byLook.get(look.id) ?? 0, Math.max(0, weight))));
       // a lamp's colour wheel follows one look: which look paints what, on which sheet, and its colour at full
-      if (this.venue.hasWheel(f)) frame.paintedBy.set(f, [...(frame.paintedBy.get(f) ?? []), { look: look.id, sheet, heads, hues: pass.full1.has(colors) && weight >= 1 ? heads : (this.atFull(pass, look, player).get(f) ?? heads) }]);
+      if (this.venue.hasWheel(f)) {
+        const attack = this.wheelAttackOf(pass, look, player);
+        const hues = attack?.get(f) ?? (pass.full1.has(colors) && weight >= 1 ? heads : (this.atFull(pass, look, player).get(f) ?? heads));
+        frame.paintedBy.set(f, [...(frame.paintedBy.get(f) ?? []), { look: look.id, sheet, heads, hues }]);
+      }
     }
     return colors;
   }
@@ -2407,9 +2413,20 @@ export class ShowRuntime {
     return sheet.colors;
   }
 
+  /** During an attack, only a lamp wheel reads the discrete hues. */
+  private wheelAttackOf(pass: ComposePass, look: Look, player: LookPlayer): FrameColors | null {
+    let hues = pass.wheelAttack.get(player);
+    if (hues === undefined) {
+      const step = player.wheelAttackState(pass.now, pass.beats);
+      hues = step ? this.paintLook(look.canvas, step) : null;
+      pass.wheelAttack.set(player, hues);
+    }
+    return hues;
+  }
+
   /**
    * What a look paints at full, before its fades and its masters: a colour wheel pre-positions on it while the light is
-   * still dark. Painted once per look and frame (`ComposePass.full`), and only for a look that reaches a wheel.
+   * still dark. Painted once per look and frame (`ComposePass.full`) for fixtures with tracks or a wheel.
    */
   private atFull(pass: ComposePass, look: Look, player: LookPlayer): FrameColors {
     let own = pass.full.get(player);

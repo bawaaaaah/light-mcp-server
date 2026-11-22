@@ -390,6 +390,45 @@ describe("moving heads", () => {
         expect(frames[turn - 1]!.dimmer).to.be.above(120); // the lamp dips to half (its level is that of the mixed colour), never to black
       });
 
+      it("a chase attack cuts the wheel at mid-attack while the lamp keeps its interpolated level", () => {
+        const t = spot();
+        copyFileSync(new URL("../../fixtures/par-rgb.qxf", import.meta.url), join(t.defs, "par-rgb.qxf"));
+        t.venue.refreshDefinitions();
+        t.venue.fixtures.put({ id: "rgb", name: "RGB", manufacturer: "Test", model: "Par RGB", mode: "3 Channel", universe: 1, address: 40 });
+        t.venue.canvases.put({ id: "seule", name: "Seule", topology: "line", cells: 1, render: [{ from: 0, to: 0, targets: [{ fixture: "roue", head: -1 }, { fixture: "rgb", head: -1 }] }] });
+        t.show.looks.put({
+          id: "chase", name: "Chase", canvas: "seule",
+          technique: { kind: "pas", steps: [["#ff0000"], ["#0000ff"]] },
+          timing: { every: { seconds: 1 }, attack: 0.5 },
+        });
+        t.show.go("chase");
+        const first = t.sample(10, 125);
+        expect(Array.from(t.dmx().slice(39, 42))).to.deep.equal([128, 0, 128]); // RGB midway through the same attack
+        const frames = first.concat(t.sample(7, 125));
+        expect(wheels(frames)).to.deep.equal([RED, BLUE]);
+        expect(frames[9]!.wheel).to.equal(RED); // 125 ms into the 500 ms attack
+        expect(frames[10]).to.deep.equal({ wheel: BLUE, dimmer: 128 }); // 250 ms into the attack
+        expect(frames[12]).to.deep.equal({ wheel: BLUE, dimmer: 255 }); // attack finished
+        expect(frames[16]!.wheel).to.equal(BLUE); // the loop starts its attack back to red
+      });
+
+      it("selects the rising hue before mid-attack when the preceding step is below the wheel's black threshold", () => {
+        const t = spot();
+        t.venue.canvases.put({ id: "seule", name: "Seule", topology: "line", cells: 2, render: [{ from: 1, to: 1, targets: [{ fixture: "roue", head: -1 }] }] });
+        t.show.looks.put({
+          id: "chase", name: "Chase", canvas: "seule",
+          technique: { kind: "masques", colors: ["#ff0000", "#0000ff"], block: 1, masks: ["--", "-#"], floor: 0.001 },
+          timing: { every: { seconds: 1 }, attack: 1 },
+        });
+        t.show.go("a");
+        expect(t.dmx()[31]).to.equal(RED);
+        t.show.go("chase");
+        const frames = t.sample(12, 125);
+        expect(frames[8]).to.deep.equal({ wheel: RED, dimmer: 0 }); // the blue floor is still below the threshold
+        expect(frames[10]).to.deep.equal({ wheel: BLUE, dimmer: 40 }); // 250 ms into the attack
+        expect(frames[11]).to.deep.equal({ wheel: BLUE, dimmer: 81 }); // 375 ms into the attack
+      });
+
       it("a look started over another (« last »): the wheel follows the colour that wins, from the first frame, in the dark", () => {
         const t = spot();
         t.show.go("a");
