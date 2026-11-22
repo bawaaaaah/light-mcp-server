@@ -56,7 +56,7 @@ export function SubLookEditor({ id, links, bpm, section, onChange, onNewMovement
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [picking, setPicking] = useState(false);
-  const [open, setOpen] = useState(links.length > 0);
+  const [open, setOpen] = useState(true);
   const read = useCallback(() => {
     void Promise.all([cmd<Candidate[]>("look.list", { brief: true }), cmd<ExclusiveLookGroup[]>("group.list")]).then(([looks, nextGroups]) => {
       setCandidates(looks);

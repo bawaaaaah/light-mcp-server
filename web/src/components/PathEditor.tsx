@@ -18,6 +18,8 @@ import { placeLabels, textWidth } from "../plan-tools";
 import { SegmentedRadio } from "./SegmentedRadio";
 import { moveStop, typedNumber } from "../path-edit";
 import type { PositionRow } from "../hooks/usePositions";
+import { PathAxesPad } from "./PathAxesPad";
+import type { Position } from "../hooks/useMotionHeads";
 import type { TargetRow } from "../hooks/useTargets";
 
 type Pt = [number, number];
@@ -28,7 +30,12 @@ export interface PathZone {
   noAim?: boolean;
   aim?: { color?: string; height?: number; point?: Pt };
 }
+interface AxesDraft {
+  common?: Position;
+  fixtures?: Record<string, Position>;
+}
 export interface PathStopDraft {
+  axes?: AxesDraft;
   zone?: string;
   point?: { x: number; y: number; z: number };
   position?: string;
@@ -59,6 +66,7 @@ export const NEW_PATH: PathDraft = { stops: [], order: "loop", travel: 0.5, head
 /** Up to this many zones, buttons; beyond, a list with a search. */
 const ZONE_BUTTONS = 8;
 const ORDERS: PathOrder[] = ["loop", "pingpong", "random", "weighted"];
+const AXES_CENTER: Position = { pan: 0.5, tilt: 0.5 };
 const HEAD_MODES: PathHeads[] = ["ensemble", "decales", "chacune"];
 const drawnOrder = (order: PathOrder) => order === "random" || order === "weighted";
 /** The bounds of a stop's fields (the server's schema): what is typed beyond is brought back, never refused in English. */
@@ -148,6 +156,8 @@ export function PathWarnings({ report }: { report: PathReport | undefined }): Re
 /** The editor of a look's path: its stops, their order, the travel and the heads, with the plan and the warnings. */
 export function PathEditor({
   path,
+  axesOnly = false,
+  assignedHeads,
   onChange,
   zones,
   positions,
@@ -159,6 +169,8 @@ export function PathEditor({
   onMove,
 }: {
   path: PathDraft;
+  axesOnly?: boolean;
+  assignedHeads: readonly { id: string; name: string }[];
   onChange: (path: PathDraft) => void;
   zones: readonly PathZone[];
   positions: readonly PositionRow[];
@@ -174,6 +186,10 @@ export function PathEditor({
   const t = useT();
   const p = t.paths;
   const id = useId();
+  const [editingAxes, setEditingAxes] = useState<number | null>(() => {
+    const first = axesOnly ? path.stops.findIndex((stop) => stop.axes) : -1;
+    return first >= 0 ? first : null;
+  });
   const [adding, setAdding] = useState<"point" | "position" | "target" | null>(null);
   // the point as typed: « -3 » or « 1, » stays as typed until it is added (converted then, refused when not a number)
   const [point, setPoint] = useState({ x: "0", y: "2", z: "0" });
@@ -204,6 +220,7 @@ export function PathEditor({
       const x = targets.find((r) => r.id === s.target);
       return x ? p.stopTarget.replace("{name}", () => x.name) : p.targetGoneStop.replace("{name}", () => lastName("target", s.target!, gone));
     }
+    if (s.axes) return p.stopAxes;
     if (s.point)
       return p.stopPoint
         .replace("{x}", () => round(s.point!.x))
@@ -223,7 +240,7 @@ export function PathEditor({
     return undefined;
   };
   /** A stop that names something still there but has no place on the floor: a pan/tilt named position. */
-  const offPlan = (s: PathStopDraft): boolean => s.position !== undefined && positions.some((x) => x.id === s.position) && !spotOf(s);
+  const offPlan = (s: PathStopDraft): boolean => s.axes !== undefined || (s.position !== undefined && positions.some((x) => x.id === s.position) && !spotOf(s));
 
   const set = (patch: Partial<PathDraft>) => onChange({ ...path, ...patch });
   const add = (stop: PathStopDraft) => {
@@ -235,6 +252,13 @@ export function PathEditor({
   const move = (from: number, to: number, focus = true) => {
     if (to < 0 || to >= path.stops.length) return;
     set({ stops: moveStop(path.stops, from, to) });
+    setEditingAxes((index) => {
+      if (index === null) return null;
+      if (index === from) return to;
+      if (from < index && index <= to) return index - 1;
+      if (to <= index && index < from) return index + 1;
+      return index;
+    });
     setSaid(p.moved.replace("{from}", String(from + 1)).replace("{to}", String(to + 1)));
     // the focus follows the stop moved by the keyboard or a finger (its button in its new row); at the first or last
     // row that button is disabled: the other one of the row, never the page's body
@@ -247,6 +271,11 @@ export function PathEditor({
   const remove = (i: number) => {
     const left = path.stops.length - 1;
     set({ stops: path.stops.filter((_, k) => k !== i) });
+    setEditingAxes((index) => {
+      if (index === null) return null;
+      if (index === i) return null;
+      return index > i ? index - 1 : index;
+    });
     setSaid(p.removed.replace("{n}", String(i + 1)));
     // the focus on the ✕ of the row before (the first row's when it was the first), or the list's heading once empty
     requestAnimationFrame(() => (left > 0 ? rowButton(Math.max(0, i - 1), ".path-stop-remove") : heading.current)?.focus());
@@ -282,14 +311,25 @@ export function PathEditor({
     if (!failing.length) return undefined;
     return failing.length === row.heads.length ? p.nowhere : p.unreachable.replace("{names}", () => failing.map((h) => headName(h.id)).join(", "));
   };
+  const axes = editingAxes === null ? undefined : path.stops[editingAxes]?.axes;
+  const editAxes = (next: AxesDraft): void => {
+    if (editingAxes !== null) patchStop(editingAxes, { axes: next });
+  };
+  const addAxes = (): void => {
+    const index = path.stops.length;
+    const common = path.stops[index - 1]?.axes?.common ?? AXES_CENTER;
+    add({ axes: { common } });
+    setEditingAxes(index);
+  };
   const headsMode = (m: PathHeads) => m === "chacune" && !drawnOrder(path.order);
 
   return (
     <div className="path-editor" data-testid="path-editor">
-      <p className="hint">{p.shapeFixed}</p>
-      <ZoneButtons zones={zones} adding onPick={(z) => add({ zone: z.id })} />
+      {!axesOnly && <p className="hint">{p.shapeFixed}</p>}
+      {!axesOnly && <ZoneButtons zones={zones} adding onPick={(z) => add({ zone: z.id })} />}
       <div className="row path-add">
-        {(["point", "position", "target"] as const).map((k) => (
+        <button type="button" disabled={path.stops.length >= 32} onClick={addAxes}>{p.addAxes}</button>
+        {!axesOnly && (["point", "position", "target"] as const).map((k) => (
           <button key={k} type="button" aria-expanded={adding === k} aria-controls={`${id}-${k}`} data-testid={`path-add-${k}`} className={adding === k ? "on" : undefined} onClick={() => setAdding((a) => (a === k ? null : k))}>
             {k === "point" ? p.addPoint : k === "position" ? p.addPosition : p.addTarget}
           </button>
@@ -341,7 +381,7 @@ export function PathEditor({
       </h4>
       {path.stops.length === 0 ? (
         <p className="hint" data-testid="path-stops-none">
-          {p.stopsNone}
+          {axesOnly ? p.axesNone : p.stopsNone}
         </p>
       ) : (
         <ol className="path-stops" ref={list} aria-labelledby={`${id}-stops`} data-testid="path-stops">
@@ -351,7 +391,7 @@ export function PathEditor({
             return (
               <li
                 key={i}
-                className={`path-stop${over === i ? " over" : ""}`}
+                className={`path-stop${s.axes ? " path-stop-axes" : ""}${over === i ? " over" : ""}`}
                 data-testid="path-stop"
                 draggable
                 onDragStart={onDragStart(i)}
@@ -367,8 +407,13 @@ export function PathEditor({
                   {n}
                 </span>
                 <span className="path-stop-name">
-                  <span>{stopName(s, i)}</span>
-                  {offPlan(s) && <small className="hint path-stop-offplan">{p.noPlace}</small>}
+                  {s.axes ? (
+                    <button type="button" className="path-stop-edit" aria-pressed={editingAxes === i}
+                      aria-label={p.editAxes.replace("{n}", String(n))} onClick={() => setEditingAxes(i)}>
+                      {stopName(s, i)}
+                    </button>
+                  ) : <span>{stopName(s, i)}</span>}
+                  {!axesOnly && offPlan(s) && <small className="hint path-stop-offplan">{p.noPlace}</small>}
                   {cut && (
                     <small className="path-stop-cut">
                       <span aria-hidden="true">⚠ </span>
@@ -421,6 +466,15 @@ export function PathEditor({
           })}
         </ol>
       )}
+      {axes && editingAxes !== null && (
+        <AxesStopEditor
+          key={editingAxes}
+          label={p.editAxes.replace("{n}", String(editingAxes + 1))}
+          axes={axes}
+          heads={assignedHeads}
+          onChange={editAxes}
+        />
+      )}
       {allWeightsZero(path) && (
         <p className="error" role="alert">
           {p.weightsZero}
@@ -430,7 +484,7 @@ export function PathEditor({
         {said}
       </p>
 
-      <div className="fields path-settings">
+      {(!axesOnly || path.stops.length > 1) && <div className="fields path-settings">
         <label className="field">
           <span>{p.order}</span>
           <select value={path.order} data-testid="path-order" onChange={(e) => set({ order: e.target.value as PathOrder })}>
@@ -476,18 +530,62 @@ export function PathEditor({
             </label>
           </div>
         )}
-      </div>
+      </div>}
 
-      <PathPlan
+      {!axesOnly && <PathPlan
         path={path}
         zones={zones}
         fixtures={fixtures}
         spots={path.stops.map(spotOf)}
         onAddZone={(z) => add({ zone: z })}
         onAddPoint={(xy) => add({ point: { x: Math.round(xy.x * 100) / 100, y: Math.round(xy.y * 100) / 100, z: typedNumber(point.z) ?? 0 } })}
-      />
+      />}
       <PathWarnings report={report} />
     </div>
+  );
+}
+
+function AxesStopEditor({ label, axes, heads, onChange }: {
+  label: string;
+  axes: AxesDraft;
+  heads: readonly { id: string; name: string }[];
+  onChange: (axes: AxesDraft) => void;
+}): ReactElement {
+  const p = useT().paths;
+  const [fixture, setFixture] = useState("");
+  const selected = heads.some((head) => head.id === fixture) ? fixture : "";
+  const overrides = axes.fixtures;
+  const own = selected && overrides && Object.hasOwn(overrides, selected) ? overrides[selected] : undefined;
+  const current = own ?? axes.common ?? AXES_CENTER;
+  const commonFrom = (fixtures: readonly string[]): void => {
+    const kept = Object.fromEntries(Object.entries(overrides ?? {}).filter(([id]) => !fixtures.includes(id)));
+    onChange({ common: axes.common ?? current, ...(Object.keys(kept).length ? { fixtures: kept } : {}) });
+  };
+  const assignedOverrides = overrides ? heads.filter(({ id }) => Object.hasOwn(overrides, id)).map(({ id }) => id) : [];
+
+  return (
+    <fieldset className="path-axes-editor">
+      <legend>{label}</legend>
+      <label className="field">
+        <span>{p.axesScope}</span>
+        <select value={selected} onChange={(event) => setFixture(event.currentTarget.value)}>
+          <option value="">{p.axesCommon}</option>
+          {heads.map((head) => (
+            <option key={head.id} value={head.id}>{head.name}{overrides && Object.hasOwn(overrides, head.id) ? ` · ${p.axesOverride}` : ""}</option>
+          ))}
+        </select>
+      </label>
+      {selected && own && axes.common
+        ? <button type="button" onClick={() => commonFrom([selected])}>{p.axesUseCommon}</button>
+        : !selected && assignedOverrides.length > 0
+          ? <button type="button" onClick={() => commonFrom(assignedOverrides)}>{p.axesApplyAll}</button>
+          : null}
+      <PathAxesPad label={p.axesPad} point={current} onChange={(point) => onChange(selected
+        ? { ...axes, fixtures: { ...overrides, [selected]: point } }
+        : { ...axes, common: point })}
+      />
+      <p className="hint">{p.axesHelp}</p>
+    </fieldset>
   );
 }
 

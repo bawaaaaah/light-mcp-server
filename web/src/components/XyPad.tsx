@@ -16,6 +16,7 @@ import { aimMisses, estimatedMiss, type AimReply } from "../aim-feedback";
 import { placeLabels, textWidth } from "../plan-tools";
 import { useZoneProjection } from "../hooks/useZoneProjection";
 import { fromView, toView, WHOLE_PAD, zoneStateTexts, zoneUnder, zonesView, type PadView, type ProjectedZone } from "../pad-zones";
+import { padCoordinate as clamp, padPoint } from "../xy-pad-input";
 import { textOn } from "../color";
 import { showLockToast } from "./MotionLockButton";
 import type { AxisLayer } from "../../../src/plugins/light/engine/motion";
@@ -89,7 +90,6 @@ const cloneTarget = (target: MotionTarget): MotionTarget => ({
   ...(target.fixtures ? { fixtures: [...target.fixtures] } : {}),
   ...(target.group ? { group: target.group } : {}),
 });
-const clamp = (value: number): number => Math.max(0, Math.min(1, Math.round(value * 1000) / 1000));
 const samePoint = (a: Position | null, b: Position | null): boolean =>
   a !== null && b !== null && Math.abs(a.pan - b.pan) <= POINT_TOLERANCE && Math.abs(a.tilt - b.tilt) <= POINT_TOLERANCE;
 const topLayer = (h: MotionHead): MotionLayer => {
@@ -347,7 +347,7 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
   const fromEvent = (event: React.PointerEvent): Position => {
     // Layout may change during a gesture; the pad's geometry at pointerdown remains the gesture's reference.
     const rect = dragRect.current ?? pad.current!.getBoundingClientRect();
-    const [x, y] = [(event.clientX - rect.left) / rect.width, 1 - (event.clientY - rect.top) / rect.height];
+    const [x, y] = padPoint(rect, event.clientX, event.clientY);
     if (span) return padToLogical(span, x, y);
     const [pan, tilt] = fromView(zoomView ?? WHOLE_PAD, x, y);
     return { pan: clamp(pan), tilt: clamp(tilt) };

@@ -6232,6 +6232,26 @@ fieldset.group-lock legend {
   border-radius: 8px;
   background: var(--panel);
 }
+.path-axes-editor {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.65rem;
+}
+.path-axes-editor > button { justify-self: start; }
+.path-axes-editor legend { padding-inline: 0.3rem; font-weight: 600; }
+.path-axes-editor .field { max-width: 26rem; }
+.path-axes-editor .field > select { width: 100%; }
+.path-stop-axes .path-stop-name { flex-basis: 5em; }
+.path-axes-editor .hint { margin: 0; }
+.path-axes-pad { max-width: 26rem; }
+.path-axes-pad .pad { min-height: 10rem; }
+.path-stop-edit[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+@media (pointer: coarse) {
+  .path-axes-editor :is(button, select), .path-add button, .path-stop .path-stop-edit { min-height: 44px; }
+}
 .path-stop.over {
   border-color: var(--accent);
   border-style: dashed;

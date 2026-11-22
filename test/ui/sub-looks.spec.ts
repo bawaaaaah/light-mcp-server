@@ -50,7 +50,7 @@ for (const [device, viewport] of [["desktop", { width: 1400, height: 960 }], ["p
         await page.getByRole("button", { name: `Modifier ${parent.name}` }).click();
         const section = page.locator(".sub-look-editor");
         await expect(section.locator("summary")).toBeVisible();
-        await section.locator("summary").click();
+        await expect(section.getByRole("button", { name: /Ajouter un sous-look/ })).toBeVisible();
         const add = section.getByRole("button", { name: /Ajouter un sous-look/ });
         await add.click();
         const search = section.getByRole("searchbox", { name: "Rechercher un sous-look" });

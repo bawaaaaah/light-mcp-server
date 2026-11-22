@@ -403,8 +403,8 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
    * The centre of the shape: its pan/tilt, a target or a named position — « Cible » or « Position nommée » chosen
    * before one is picked (none is written until then).
    */
-  const [aim, setAim] = useState<"center" | "target" | "position" | "zone" | "path">(() =>
-    initial.move?.at?.target ? "target" : initial.move?.at?.position ? "position" : initial.move?.at?.zone ? "zone" : initial.move?.at?.path ? "path" : "center",
+  const [aim, setAim] = useState<"center" | "target" | "position" | "zone" | "path" | "axes">(() =>
+    initial.move?.at?.target ? "target" : initial.move?.at?.position ? "position" : initial.move?.at?.zone ? "zone" : initial.move?.at?.path ? (initial.move.at.path.stops.every((stop) => stop.axes) ? "axes" : "path") : "center",
   );
   /** The venue's zones (T28): the « Zone » buttons, the stops of a path and its plan. */
   const [zones, setZones] = useState<PathZone[]>([]);
@@ -414,6 +414,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   const pathPicker = useRef<HTMLDivElement | null>(null);
   /** The path being edited, kept while another centre is tried (back to « Parcours », it comes back). */
   const lastPath = useRef<PathDraft | undefined>(initial.move?.at?.path);
+  const usingPath = aim === "path" || aim === "axes";
   const lastZone = useRef(initial.move?.at?.zone);
   /** What look.put said about a saved path (T28): shown before closing, the operator closes. */
   const [savedWarnings, setSavedWarnings] = useState<string[] | null>(null);
@@ -457,16 +458,20 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   };
   /** The shape the move had before « Parcours » set it to « fixe » (review 2): given back when another base is chosen. */
   const shapeBeforePath = useRef<string | undefined>(undefined);
-  const aimAlongPath = (): void => {
-    setAim("path");
-    if (look.move?.at?.path) return;
-    // a path keeps the « fixe » shape: the heads go from stop to stop (engine/path.ts); the shape is remembered
+  const aimAlongPath = (mode: "path" | "axes"): void => {
+    if (aim === mode) return;
+    setAim(mode);
     if (look.move && look.move.shape !== "fixe") shapeBeforePath.current = look.move.shape;
-    setMove({ shape: "fixe", at: { path: lastPath.current ?? NEW_PATH } });
+    const previous = look.move?.at?.path ?? lastPath.current ?? NEW_PATH;
+    const path = mode === "axes" && !previous.stops.length
+      ? { ...previous, stops: [{ axes: { common: look.move?.center ?? MOVE.center } }] }
+      : previous;
+    lastPath.current = path;
+    setMove({ shape: "fixe", at: { path } });
   };
-  /** Leaving « Parcours » for another base: the shape it had before comes back (a keyboard pass through it loses nothing). */
+  /** Return the previous shape when leaving both path-based modes. */
   const leavingPath = (choose: () => void) => (): void => {
-    if (aim === "path" && shapeBeforePath.current !== undefined) {
+    if (usingPath && shapeBeforePath.current !== undefined) {
       setMove({ shape: shapeBeforePath.current });
       shapeBeforePath.current = undefined;
     }
@@ -507,6 +512,20 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   const id = savedId ?? (isNew ? uniqueId(slug(look.name, "look"), existing) : look.id);
   const draft = useMemo(() => ({ ...look, id: id || "look" }), [look, id]);
   const canvas = canvases.find((c) => c.id === look.canvas);
+  const movementGroup = look.move?.group;
+  const [groupHeads, setGroupHeads] = useState<{ group: string; heads: Named[] }>();
+  useEffect(() => {
+    if (!usingPath || !movementGroup) return;
+    let current = true;
+    void cmd<Named[]>("position.list", { group: movementGroup }).then(
+      (selected) => { if (current) setGroupHeads({ group: movementGroup, heads: selected }); },
+      () => { if (current) setGroupHeads({ group: movementGroup, heads: [] }); },
+    );
+    return () => { current = false; };
+  }, [usingPath, movementGroup]);
+  const assignedHeads = movementGroup
+    ? (groupHeads?.group === movementGroup ? groupHeads.heads : [])
+    : heads.filter((head) => canvas?.render?.some((range) => range.targets.some((target) => target.fixture === head.id)));
   const cells = canvas?.cells ?? 8;
   const blocks = useMemo(() => canvasBlocks(cells, canvas?.render ?? [], fixtures), [cells, canvas, fixtures]);
   // the cells as the stage shows them (from jardin to cour), or as the canvas numbers them
@@ -550,8 +569,9 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
     { mode: "center", icon: "", label: t.targets.aimCenter, choose: leavingPath(() => (setAim("center"), setMove({ at: undefined }))) },
     { mode: "target", icon: "◎", label: t.targets.aimTarget, choose: leavingPath(aimAtTarget) },
     { mode: "position", icon: "⌖", label: t.positions.aimPosition, choose: leavingPath(aimAtPosition) },
+    { mode: "axes", icon: "", label: t.paths.aimAxes, choose: () => aimAlongPath("axes") },
     { mode: "zone", icon: "▣", label: t.paths.aimZone, choose: leavingPath(aimAtZone) },
-    { mode: "path", icon: "⤳", label: t.paths.aimPath, choose: aimAlongPath },
+    { mode: "path", icon: "⤳", label: t.paths.aimPath, choose: () => aimAlongPath("path") },
   ];
 
   const save = async (andPlay = false) => {
@@ -582,12 +602,12 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
       zonePicker.current?.querySelector<HTMLElement>('input[type="search"], button')?.focus();
       return;
     }
-    if (look.move && aim === "path" && look.move.at?.path && allWeightsZero(look.move.at.path)) {
+    if (look.move && usingPath && look.move.at?.path && allWeightsZero(look.move.at.path)) {
       // weighted with every weight at 0: refused by the server; the path editor already says it (its alert), the focus there
       pathPicker.current?.querySelector<HTMLElement>(".path-stop-weight")?.focus();
       return;
     }
-    if (look.move && look.move.enabled !== false && aim === "path" && !look.move.at?.path?.stops.length) {
+    if (look.move && look.move.enabled !== false && usingPath && !look.move.at?.path?.stops.length) {
       setError(t.paths.pickFirst);
       pathPicker.current?.querySelector<HTMLElement>('input[type="search"], button')?.focus();
       return;
@@ -616,6 +636,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   return (
     <section className="look-editor" style={grid}>
       <h2>{isNew ? t.newLook : `${t.editLook} · ${initial.name}`}</h2>
+      {!movementShortcut && <SubLookEditor id={draft.id} links={look.subLooks ?? []} bpm={tempo?.bpm ?? 120} section={subLookSection} onChange={(links) => set({ subLooks: links.length ? links : undefined })} onNewMovement={() => setMovementChild({ ...newLook(look.canvas), technique: { kind: "aucune" }, move: { ...MOVE, at: { path: { ...NEW_PATH, stops: [{ axes: { common: MOVE.center } }] } } } })} />}
       {preview && (
         <div className="cells-view">
           <div className="row cells-tools">
@@ -772,7 +793,6 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
           <input type="number" min={0} max={30} step={0.1} value={look.timing.exitFade} onChange={(e) => setTiming({ exitFade: Number(e.target.value) })} />
         </label>
       </div>
-      {!movementShortcut && <SubLookEditor id={draft.id} links={look.subLooks ?? []} bpm={tempo?.bpm ?? 120} section={subLookSection} onChange={(links) => set({ subLooks: links.length ? links : undefined })} onNewMovement={() => setMovementChild({ ...newLook(look.canvas), technique: { kind: "aucune" }, move: MOVE })} />}
 
       {(hasHeads || look.move) && (
         <>
@@ -797,7 +817,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
               </label>
               <label className="field">
                 <span>{t.shape}</span>
-                <select value={aim === "path" ? "fixe" : look.move.shape} disabled={aim === "path"} title={aim === "path" ? t.paths.shapeFixed : undefined} onChange={(e) => setMove({ shape: e.target.value })}>
+                <select value={usingPath ? "fixe" : look.move.shape} disabled={usingPath} title={usingPath ? t.paths.shapeFixed : undefined} onChange={(e) => setMove({ shape: e.target.value })}>
                   {["fixe", "cercle", "huit", "pan", "tilt", "tapis", "aleatoire"].map((s) => (
                     <option key={s} value={s}>
                       {labelOf(t.moveShapes, s)}
@@ -902,13 +922,26 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
                   <small className="hint">{t.paths.zoneHelp}</small>
                 </div>
               )}
-              {aim === "path" && look.move.at?.path && (
+              <label className="field">
+                <span>{t.group}</span>
+                <select value={look.move.group ?? ""} onChange={(e) => setMove({ group: e.target.value || undefined })}>
+                  <option value="">{t.canvasHeads}</option>
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {usingPath && look.move.at?.path && (
                 <div className="field move-aim-target move-path" ref={pathPicker}>
-                  <label className="field" title={t.paths.stepHelp}>
-                    <span>{t.paths.step}</span>
-                    <EveryInput value={look.move.every} onChange={(every) => setMove({ every })} />
-                  </label>
-                  <PathEditor path={look.move.at.path} onChange={setPath} zones={zones} positions={positions} targets={targets} fixtures={fixtures} report={preview?.path} heads={heads} move={look.move} onMove={(patch) => setMove(patch)} />
+                  {(aim !== "axes" || look.move.at.path.stops.length > 1) && (
+                    <label className="field" title={t.paths.stepHelp}>
+                      <span>{t.paths.step}</span>
+                      <EveryInput value={look.move.every} onChange={(every) => setMove({ every })} />
+                    </label>
+                  )}
+                  <PathEditor key={aim} axesOnly={aim === "axes"} assignedHeads={assignedHeads} path={look.move.at.path} onChange={setPath} zones={zones} positions={positions} targets={targets} fixtures={fixtures} report={preview?.path} heads={heads} move={look.move} onMove={(patch) => setMove(patch)} />
                 </div>
               )}
               {aim === "center" &&
@@ -921,7 +954,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
                   </label>
                 ))}
               {look.move.shape !== "fixe" &&
-                aim !== "path" &&
+                !usingPath &&
                 (["pan", "tilt"] as const).map((axis) => (
                   <label key={axis} className="field">
                     <span>
@@ -930,7 +963,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
                     <input type="range" min={0} max={0.5} step={0.01} value={look.move!.size[axis]} onChange={(e) => setMove({ size: { ...look.move!.size, [axis]: Number(e.target.value) } })} />
                   </label>
                 ))}
-              {look.move.shape !== "fixe" && aim !== "path" && (
+              {look.move.shape !== "fixe" && !usingPath && (
                 <>
                   <label className="field">
                     <span>{t.cycle}</span>
@@ -954,23 +987,12 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
                   </label>
                 </>
               )}
-              {aim !== "path" && (
+              {!usingPath && (
               <label className="field">
                 <span>{t.fan}</span>
                 <input type="range" min={-0.5} max={0.5} step={0.01} value={look.move.fan} onChange={(e) => setMove({ fan: Number(e.target.value) })} />
               </label>
               )}
-              <label className="field">
-                <span>{t.group}</span>
-                <select value={look.move.group ?? ""} onChange={(e) => setMove({ group: e.target.value || undefined })}>
-                  <option value="">{t.canvasHeads}</option>
-                  {groups.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
             </div>
           )}
         </>
