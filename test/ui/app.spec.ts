@@ -4571,10 +4571,11 @@ test("T56 venue: names a gobo slot and compares an aliased model with its effect
   const xml = readFileSync(new URL("../fixtures/mode-preview.qxf", import.meta.url), "utf8");
   const added = await api(page, "fixture.definition.add", { name: filename, xml });
   expect(added).toMatchObject({ file: filename, folder: "shared" });
+  const library = page.locator("section", { has: page.getByRole("heading", { name: "Ajouter un appareil" }) });
+  const definition = library.getByRole("combobox", { name: "Définition" });
   try {
     await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
-    const library = page.locator("section", { has: page.getByRole("heading", { name: "Ajouter un appareil" }) });
-    await library.getByRole("combobox", { name: "Définition" }).selectOption("Test|Preview Fixture");
+    await definition.selectOption("Test|Preview Fixture");
     await library.getByRole("spinbutton", { name: "Univers" }).fill("2");
     await library.getByRole("spinbutton", { name: "Adresse DMX" }).fill("506");
     const modes = library.getByRole("region", { name: "Mode", exact: true });
@@ -4594,8 +4595,16 @@ test("T56 venue: names a gobo slot and compares an aliased model with its effect
     await expect(channels).toHaveCount(0);
   } finally {
     if (!page.isClosed()) {
-      await api(page, "library.unalias", { id: "test_previewfixture" });
-      await api(page, "library.delete", { id: `shared/${filename}` });
+      try {
+        if (await definition.isVisible()) {
+          // Unmount the preview before its selected definition disappears during cleanup.
+          await definition.selectOption("");
+          await expect(library.locator(".fixture-mode-preview")).toHaveCount(0);
+        }
+      } finally {
+        await api(page, "library.unalias", { id: "test_previewfixture" });
+        await api(page, "library.delete", { id: `shared/${filename}` });
+      }
     }
   }
   expect(errors).toEqual([]);
