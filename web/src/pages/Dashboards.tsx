@@ -41,7 +41,7 @@ const FAILURES_TOGETHER_MS = 150;
 /** What changes the target pads' plan and the zone chips: the fixtures, the zones (T24, T27). */
 const TARGET_STAGE_CHANGES = PROJECTION_CHANGES;
 
-export function DashboardsPage({ role, gamepadGeneration }: { role: Role; gamepadGeneration?: string }): ReactElement {
+export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role: Role; gamepadGeneration?: string; gamepadShow?: string }): ReactElement {
   const t = useT();
   /** A control whose command the role may not run is shown, greyed, rather than refused on use. */
   const may = (right: string) => can(role, right);
@@ -632,7 +632,7 @@ export function DashboardsPage({ role, gamepadGeneration }: { role: Role; gamepa
             onBlur={(e) => !e.currentTarget.contains(document.activeElement) && (alertFocused.current = false)}
           />
         )}
-        {!edit && gamepadGeneration && may("commands:position") && <LiveGamepad key={gamepadGeneration} role={role} generation={gamepadGeneration} />}
+        {!edit && gamepadGeneration && gamepadShow && may("commands:position") && <LiveGamepad key={gamepadShow} role={role} generation={gamepadGeneration} show={gamepadShow} />}
       </section>
 
       {edit && dash && (

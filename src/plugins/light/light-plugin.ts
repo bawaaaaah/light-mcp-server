@@ -62,6 +62,7 @@ import { LiveSnapshotFile } from "./data/live-snapshot.js";
 import { openApiDocument } from "./commands/openapi.js";
 import { getPackageVersion } from "../../core/version.js";
 import { argsShape, CommandError, CommandRegistry, commandTitle, type CommandContext, type CommandDef, type Origin } from "./commands/registry.js";
+import { invalidatesGamepad } from "./commands/domains.js";
 import { toolHints } from "./commands/tool-hints.js";
 import { realClock, type TickerClock } from "./engine/ticker.js";
 import { DmxAudition } from "./engine/dmx-audition.js";
@@ -177,6 +178,11 @@ export class LightPlugin implements McpPlugin {
       this.publish("state", this.state());
     };
     this.commands.onCommand((e) => {
+      if (invalidatesGamepad(e.name, e.changes) && --this.gamepadTargetChanges === 0) {
+        // Publish a fresh generation even after a refusal. Any generation observed during an async change is stale.
+        this.showGeneration = randomUUID();
+        this.publish("state", this.state());
+      }
       this.publish("command", commandNotice(e));
       // a lock command refused (a MIDI press on a hard lock, decision V1) flipped its mapping all the same: put it back
       if (e.ok || e.name.startsWith("motion.")) this.syncMidiFeedback();
@@ -320,11 +326,14 @@ export class LightPlugin implements McpPlugin {
       },
     });
 
-    // Invalidate delayed hands-on requests before Panic can release their claims.
+    // Invalidate delayed hands-on requests before a target changes or Panic releases claims.
     const beforeChange = this.commands.onBeforeChange;
     this.commands.onBeforeChange = (name, changes) => {
+      if (invalidatesGamepad(name, changes)) {
+        this.gamepadTargetChanges++;
+        this.showGeneration = randomUUID();
+      }
       beforeChange?.(name, changes);
-      if (name === "panic") this.showGeneration = randomUUID();
     };
 
     // the activity log, read back from the last run, then recording every command
@@ -380,6 +389,7 @@ export class LightPlugin implements McpPlugin {
   }
 
   private showGeneration = randomUUID();
+  private gamepadTargetChanges = 0;
 
   /** Re-reads the show and venue folders (archive restored, show reset or opened) and tells every screen. */
   private reloadFromDisk(): void {
@@ -811,7 +821,7 @@ export class LightPlugin implements McpPlugin {
       try {
         // A continuous gesture may outlive the show it was armed on. The guarded commands run synchronously.
         const generation = req.get("x-light-show-generation");
-        if (generation !== undefined && generation !== this.showGeneration) {
+        if (generation !== undefined && (this.gamepadTargetChanges > 0 || generation !== this.showGeneration)) {
           res.status(409).json({ ok: false, error: say("Le pilotage doit être réactivé.", "Control needs to be enabled again.") });
           return;
         }

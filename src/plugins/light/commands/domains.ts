@@ -65,3 +65,9 @@ export type Domain = (typeof DOMAINS)[number];
 
 /** Whether an event's changed domains meet those a screen shows. */
 export const changesAny = (changes: readonly Domain[] | undefined, domains: readonly Domain[]): boolean => changes !== undefined && changes.some((d) => domains.includes(d));
+
+/** Changes that can invalidate a live gamepad's selected targets. Level changes keep their binding. */
+export function invalidatesGamepad(name: string, changes: readonly Domain[] | undefined): boolean {
+  return changesAny(changes, ["show", "patch", "definitions", "looks"]) || name === "panic" ||
+    name === "fader.put" || name === "fader.delete";
+}

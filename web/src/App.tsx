@@ -408,7 +408,7 @@ export function App(): ReactElement | null {
       <main>
         <PageGuard key={shown} failed={t.pageFailed} reload={t.reload}>
         <Suspense fallback={<p className="hint page-loading" role="status">{t.loading}</p>}>
-        {shown === "live" && <DashboardsPage role={role} gamepadGeneration={output?.showGeneration} />}
+        {shown === "live" && <DashboardsPage role={role} gamepadGeneration={output?.showGeneration} gamepadShow={output?.show?.id} />}
         {shown === "songs" && <SongsPage />}
         {shown === "show" && <ShowPage />}
         {shown === "venue" && <VenuePage />}

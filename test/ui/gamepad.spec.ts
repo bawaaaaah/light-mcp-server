@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page, type Request } from "@playwright/test";
 
 const headers = { authorization: "Bearer ui-test-token" };
 const zoomHead = "t10-gamepad-opens";
@@ -84,7 +84,7 @@ async function driver(page: Page, token = "ui-test-token") {
   const reads = () => page.evaluate(() => (globalThis as GamepadWindow).controller.reads);
   const start = page.getByRole("button", { name: "Activer", exact: true });
   const active = page.getByText("Manette active", { exact: true });
-  const writes = () => calls.filter(({ name }) => name !== "position.list" && name !== "fader.list");
+  const writes = () => calls.filter(({ name }) => !["position.list", "fader.list", "look.list"].includes(name));
   return { left, right, tick, reads, start, active, writes, calls };
 }
 
@@ -251,14 +251,14 @@ test("T10: a level-only operator discovers a fader created after their first pul
     await tick({ buttons: [0, 0, 0, 0, 0, 0, 0.4, 0] });
     await lookup;
     await page.waitForTimeout(150);
-    expect(calls.filter(({ name }) => name === "fader.list")).toHaveLength(1);
+    expect(calls.filter(({ name, args }) => name === "fader.list" && !args.patchedOnly)).toHaveLength(1);
     expect(writes()).toEqual([]);
     const fader = await command<TestFader>(request, "fader.channel", { fixture: zoomHead, offset: 2 });
     await tick({ buttons: Array<number>(17).fill(0) });
     await page.waitForTimeout(70);
     await tick({ buttons: [0, 0, 0, 0, 0, 0, 0.8, 0] });
     await expect.poll(() => writes().some(({ name, args }) => name === "fader.level" && args.id === fader.id)).toBe(true);
-    expect(calls.filter(({ name }) => name === "fader.list")).toHaveLength(2);
+    expect(calls.filter(({ name, args }) => name === "fader.list" && !args.patchedOnly)).toHaveLength(2);
     await page.getByRole("button", { name: "Arrêter", exact: true }).click();
   } finally {
     await request.delete(`/api/auth/users/${user}`, { headers });
@@ -297,5 +297,155 @@ test("T10: zoom fader creation checks level rights again before applying its ini
   } finally {
     await request.delete(`/api/auth/users/${user}`, { headers });
     await request.delete(`/api/auth/roles/${role}`, { headers });
+  }
+});
+
+test("T10 scenes save and edit mappings, arm on neutral, and disarm on selection", async ({ page, request }, info) => {
+  const id = "t10-scene-fader";
+  await command(request, "fader.put", { fader: { id, name: "Course de test", channels: [{ fixture: zoomHead, offset: 2 }], level: 0.25 } });
+  const panel = page.getByRole("region", { name: "Manette" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  try {
+    const { start, active, tick, writes } = await driver(page);
+    const scene = page.getByLabel("Scène de manette");
+    await page.getByRole("button", { name: "Nouvelle scène" }).click();
+    await page.getByLabel("Nom de la scène").fill("Démonstration");
+    await page.getByLabel("Gâchette gauche").selectOption(`fader/${id}`);
+    await page.getByLabel("Gâchette droite").selectOption("off");
+    await page.getByLabel("A / ×").selectOption("checker");
+    await panel.screenshot({ path: info.outputPath("gamepad-scene-editor-mobile.png") });
+    await page.getByLabel("Y / △").scrollIntoViewIfNeeded();
+    await panel.screenshot({ path: info.outputPath("gamepad-scene-mapping-mobile.png") });
+    await page.getByRole("button", { name: "Enregistrer la scène" }).click();
+    await expect(scene.locator("option:checked")).toHaveText("Démonstration");
+    await page.setViewportSize({ width: 1260, height: 820 });
+    await panel.screenshot({ path: info.outputPath("gamepad-scene-live.png") });
+
+    const held = [1, 0, 0, 0, 0, 0, 0.6, 0];
+    await tick({ buttons: held });
+    await start.click();
+    await expect(panel.getByText(/Recentrez les sticks/)).toBeVisible();
+    expect(writes()).toEqual([]);
+    await tick({ buttons: Array<number>(17).fill(0) });
+    await expect(active).toBeVisible();
+    expect(writes()).toEqual([]);
+
+    await tick({ buttons: held });
+    await expect.poll(() => writes().filter(({ name }) => name === "look.go").length).toBe(1);
+    expect(writes()).toContainEqual({ name: "look.go", args: { id: "checker" } });
+    expect(writes()).toContainEqual({ name: "fader.level", args: { id, level: 148 / 255, patchedOnly: true } });
+    await tick({ buttons: [1, 0, 0, 0, 0, 0, 0, 0] });
+    await expect.poll(() => writes().filter(({ name }) => name === "fader.level").length).toBe(2);
+    expect(writes()).toContainEqual({ name: "fader.level", args: { id, level: 0, patchedOnly: true } });
+    expect(writes().filter(({ name }) => name === "look.go")).toHaveLength(1);
+
+    const refused = await request.post("/api/plugins/light/commands/fader.put", {
+      headers, data: { fader: { id, name: "Cible refusée", channels: [{ fixture: "missing-for-t10", offset: 0 }], level: 0 } },
+    });
+    expect(refused.status()).toBe(422);
+    await expect(start).toBeEnabled();
+    await tick({ buttons: Array<number>(17).fill(0) });
+    await start.click();
+    await expect(active).toBeVisible();
+
+    await scene.selectOption("");
+    await expect(start).toBeVisible();
+    await page.reload();
+    await page.getByRole("button", { name: "Manette", exact: true }).click();
+    await scene.selectOption({ label: "Démonstration" });
+    await expect(page.getByLabel("Stick gauche")).toHaveValue(zoomHead);
+    await page.getByRole("button", { name: "Modifier la scène" }).click();
+    await expect(page.getByLabel("Gâchette gauche")).toHaveValue(`fader/${id}`);
+    await expect(page.getByLabel("A / ×")).toHaveValue("checker");
+    await page.getByLabel("Nom de la scène").fill("Démonstration bis");
+    await page.getByRole("button", { name: "Enregistrer la scène" }).click();
+    await expect(scene.locator("option:checked")).toHaveText("Démonstration bis");
+    await page.getByRole("button", { name: "Modifier la scène" }).click();
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "Supprimer la scène" }).click();
+    await expect(scene.locator("option")).toHaveCount(1);
+  } finally {
+    await command(request, "look.stop", { id: "checker" });
+    await command(request, "fader.delete", { id });
+  }
+});
+
+test("T10 scenes reject delayed look and fader writes after a binding edit", async ({ request }) => {
+  const id = "t10-delayed-scene-fader";
+  try {
+    await command(request, "fader.put", { fader: { id, name: "Course à modifier", channels: [{ fixture: zoomHead, offset: 2 }], level: 0.2 } });
+    const state = await request.get("/api/plugins/light/state", { headers });
+    const { showGeneration } = (await state.json()) as { showGeneration: string };
+    await command(request, "fader.put", { fader: { id, name: "Course modifiée", channels: [{ fixture: reverseHead, offset: 2 }], level: 0.3 } });
+    const scoped = { ...headers, "x-light-show-generation": showGeneration };
+    for (const [name, data] of [["fader.level", { id, level: 0.9, patchedOnly: true }], ["look.go", { id: "checker" }]] as const) {
+      const delayed = await request.post(`/api/plugins/light/commands/${name}`, { headers: scoped, data });
+      expect(delayed.status()).toBe(409);
+    }
+    const faders = await command<TestFader[]>(request, "fader.list");
+    expect(faders.find((fader) => fader.id === id)?.level).toBe(0.3);
+  } finally {
+    await command(request, "fader.delete", { id });
+  }
+});
+
+test("T10 scenes preserve two presses of the same button while a movement read is delayed", async ({ page }) => {
+  const { start, active, tick, reads, writes } = await driver(page);
+  await page.getByRole("button", { name: "Nouvelle scène" }).click();
+  await page.getByLabel("Nom de la scène").fill("Deux appuis");
+  await page.getByLabel("A / ×").selectOption("checker");
+  await page.getByRole("button", { name: "Enregistrer la scène" }).click();
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => { release = resolve; });
+  const movementRead = (request: Request) => request.url().endsWith("/position.list") &&
+    Boolean((request.postDataJSON() as { fixtures?: unknown } | null)?.fixtures);
+  await page.route("**/commands/position.list", async (route) => {
+    if (movementRead(route.request())) await delayed;
+    await route.continue().catch(() => undefined);
+  });
+  await start.click();
+  await expect(active).toBeVisible();
+  const moving = page.waitForRequest(movementRead);
+  await tick({ axes: [1, 0, 0, 0] });
+  await moving;
+
+  try {
+    for (const button of [1, 0, 1, 0]) {
+      const before = await reads();
+      await tick({ axes: [0, 0, 0, 0], buttons: [button, 0, 0, 0, 0, 0, 0, 0] });
+      await expect.poll(reads).toBeGreaterThan(before + 1);
+    }
+    expect(writes()).toEqual([]);
+  } finally {
+    release();
+  }
+  await expect.poll(() => writes().filter(({ name }) => name === "look.go").length).toBe(2);
+  await page.getByRole("button", { name: "Arrêter", exact: true }).click();
+});
+
+test("T10 scenes cannot share a zoom channel across triggers, including after a bumper press", async ({ page, request }) => {
+  const id = "t10-multi-channel-trigger";
+  await command(request, "fader.put", { fader: { id, name: "Deux canaux de test", channels: [{ fixture: zoomHead, offset: 2 }, { fixture: reverseHead, offset: 1 }], range: { min: 20, max: 80 }, level: 0.25 } });
+  try {
+    const { left, start, active, tick, reads, writes } = await driver(page);
+    await page.getByRole("button", { name: "Nouvelle scène" }).click();
+    await page.getByLabel("Nom de la scène").fill("Zoom distinct");
+    await page.getByLabel("Gâchette droite").selectOption(`fader/${id}`);
+    await expect(page.getByText(/piloteraient le même canal de zoom/)).toBeVisible();
+    const save = page.getByRole("button", { name: "Enregistrer la scène" });
+    await expect(save).toBeDisabled();
+    await left.selectOption("spot");
+    await save.click();
+    await start.click();
+    await expect(active).toBeVisible();
+    const before = await reads();
+    await tick({ buttons: [0, 0, 0, 0, 1, 0, 0.7, 0.7] });
+    await expect.poll(reads).toBeGreaterThan(before + 1);
+    await expect(left).toHaveValue("spot");
+    await expect.poll(() => writes().some(({ name, args }) => name === "fader.level" && args.id === id)).toBe(true);
+    expect(writes().some(({ name, args }) => name === "fader.channel" && args.fixture === zoomHead)).toBe(false);
+    await page.getByRole("button", { name: "Arrêter", exact: true }).click();
+  } finally {
+    await command(request, "fader.delete", { id });
   }
 });
