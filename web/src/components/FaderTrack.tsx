@@ -39,9 +39,11 @@ export function RangeLadder({ ranges, value, label }: { ranges: readonly NamedRa
  *  Shared by the dashboard's faders (widgets/GroupFader.tsx, ChannelFader.tsx, GrandMaster.tsx) and the fixture panel (FixturePanel.tsx). With `ranges`
  *  (a channel cut into functions, T6) the ranges around its value show on its left and the range input names
  *  the one it is in; `travel` is the fader's own range of DMX values (the whole travel by default). */
-export function FaderTrack({ label, value, sent, disabled, interactive, onChange, children, ranges, travel, rangesLabel, ladder = true, valueText, keyStep = 0.001, pageStep }: {
+export function FaderTrack({ label, value, displayValue = value, sent, disabled, interactive, onChange, children, ranges, travel, rangesLabel, ladder = true, valueText, keyStep = 0.001, pageStep }: {
   label: string;
   value: number;
+  /** Effective level shown on the track when another layer holds the output. */
+  displayValue?: number;
   sent?: number;
   disabled: boolean;
   interactive: boolean;
@@ -75,7 +77,7 @@ export function FaderTrack({ label, value, sent, disabled, interactive, onChange
     pointer.current = null;
     if (track.current?.hasPointerCapture(e.pointerId)) track.current.releasePointerCapture(e.pointerId);
   };
-  const dmx = ranges?.length ? dmxOf(value, travel) : undefined;
+  const dmx = ranges?.length ? dmxOf(displayValue, travel) : undefined;
   const inRange = dmx === undefined ? undefined : rangeAt(ranges!, dmx);
   const body = (
     <div
@@ -106,7 +108,7 @@ export function FaderTrack({ label, value, sent, disabled, interactive, onChange
         aria-orientation="vertical"
         aria-valuetext={dmx === undefined ? valueText : `${dmx}${inRange?.name ? ` — ${inRange.name}` : ""}`}
         disabled={disabled}
-        value={Math.round(value * 1000)}
+        value={Math.round(displayValue * 1000)}
         onChange={(e) => onChange(Number(e.currentTarget.value) / 1000)}
         onKeyDown={(e) => {
           const delta = e.key === "ArrowUp" || e.key === "ArrowRight" ? 1 : e.key === "ArrowDown" || e.key === "ArrowLeft" ? -1 : 0;
@@ -117,10 +119,10 @@ export function FaderTrack({ label, value, sent, disabled, interactive, onChange
         }}
       />
       <span className="fader-rail" aria-hidden />
-      <span className="level-bar" aria-hidden style={{ height: `${value * 100}%` }} />
+      <span className="level-bar" aria-hidden style={{ height: `${displayValue * 100}%` }} />
       {children}
       <GhostBar level={sent} />
-      <span className="fader-thumb" aria-hidden style={{ bottom: `${value * 100}%` }} />
+      <span className="fader-thumb" aria-hidden style={{ bottom: `${displayValue * 100}%` }} />
     </div>
   );
   if (dmx === undefined || !ladder) return body;

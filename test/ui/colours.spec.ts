@@ -321,3 +321,113 @@ test("colour presets: applied by hand from a fixture's panel, the Live widget an
   }
   expect(errors).toEqual([]);
 });
+
+test("a manually held wheel fader displays the sent slot and gives back its commanded level (T41)", async ({ page }) => {
+  const errors = watchErrors(page);
+  await login(page);
+  const id = "t41-wheel";
+  const offset = 4;
+  const universe = 2;
+  const level = 0.1;
+  await asDesk(page, "venue.canvas.put", { canvas: { id, name: "T41 wheel", topology: "line", cells: 1, render: [{ from: 0, to: 0, targets: [{ fixture: "spot", head: -1 }] }] } });
+  await asDesk(page, "look.put", { look: { id, name: "T41 red", canvas: id, technique: { kind: "plat", color: "#ff0000" } } });
+  await asDesk(page, "fader.put", { fader: { id, name: "T41 wheel", channels: [{ fixture: "spot", offset }], level } });
+  await asDesk(page, "colour.preset.put", { preset: { name: "Bleu roue T41", color: "#0000ff" }, favorite: true });
+  try {
+    await asDesk(page, "look.go", { id, fade: 0 });
+    await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+    await page.locator('.stage-plan g.fixture[data-fixture="spot"]').press("Enter");
+    const panel = page.locator(".fixture-panel");
+    const fader = panel.locator(".fader", { has: page.getByRole("slider", { name: /Color Wheel$/ }) });
+    const slider = fader.getByRole("slider");
+    const current = fader.locator('li[aria-current="true"]');
+    const sent = async () => ((await asDesk(page, "dmx.explain", { universe, channel: 1 + offset })) as { value: number }).value;
+    await expect(fader.getByRole("button", { name: /Color Wheel : Red/ })).toBeVisible();
+    await expect(slider).toHaveAttribute("aria-valuetext", "26 — Red");
+    await expect(fader.locator(".value")).toHaveText("10%");
+    const before = await faders(page);
+    const controls = panel.locator(".panel-colours");
+    await controls.getByRole("button", { name: "Appliquer Bleu roue T41" }).click();
+    await expect(fader.locator(".wheel-held")).toBeVisible();
+    await expect(fader.getByRole("button", { name: /Color Wheel : Blue/ })).toBeVisible();
+    const blue = await sent();
+    expect(blue).toBeGreaterThanOrEqual(48);
+    expect(blue).toBeLessThanOrEqual(63);
+    await expect(slider).toHaveAttribute("aria-valuetext", `${blue} — Blue`);
+    await expect(current).toContainText("Blue");
+    await expect(current.locator("small")).toHaveText(String(blue));
+    await expect(fader.locator(".value")).toHaveText(`${Math.round(blue / 255 * 100)}%`);
+    await fader.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: "test-results/t41-held-wheel.png" });
+    expect(await faders(page)).toEqual(before);
+
+    await controls.getByRole("button", { name: "Rendre la couleur" }).click();
+    await expect(fader.locator(".wheel-held")).toHaveCount(0);
+    await expect(fader.getByRole("button", { name: /Color Wheel : Red/ })).toBeVisible();
+    await expect(slider).toHaveAttribute("aria-valuetext", "26 — Red");
+    await expect(current).toContainText("Red");
+    await expect(fader.locator(".value")).toHaveText("10%");
+    expect(await faders(page)).toEqual(before);
+
+    await asDesk(page, "fader.delete", { id, force: true });
+    const withoutFader = await faders(page);
+    expect(withoutFader.some((f) => f.id === id)).toBe(false);
+    await panel.getByRole("button", { name: "Ranger le panneau Lyre" }).click();
+    await asDesk(page, "colour.apply", { color: "#0000ff", fixtures: ["spot"], fade: 0 });
+    await expect.poll(sent).toBe(blue);
+    await page.locator('.stage-plan g.fixture[data-fixture="spot"]').press("Enter");
+    await expect(slider).toHaveAttribute("aria-valuetext", `${blue} — Blue`);
+
+    await controls.getByRole("button", { name: "Rendre la couleur" }).click();
+    await expect(fader.locator(".wheel-held")).toHaveCount(0);
+    await expect(fader.getByRole("button", { name: /Color Wheel : Red/ })).toBeVisible();
+    const red = await sent();
+    await expect(slider).toHaveAttribute("aria-valuetext", `${red} — Red`);
+    await expect(current).toContainText("Red");
+    await expect(fader.locator(".value")).toHaveText(`${Math.round(red / 255 * 100)}%`);
+    expect(await faders(page)).toEqual(withoutFader);
+  } finally {
+    await asDesk(page, "colour.release", { fixtures: ["spot"], fade: 0 });
+    const preset = (await listed(page)).presets.find((p) => p.name === "Bleu roue T41");
+    if (preset) await asDesk(page, "colour.preset.delete", { id: preset.id });
+    await asDesk(page, "look.stop", { id, fade: 0 });
+    await asDesk(page, "look.delete", { id, force: true });
+    await asDesk(page, "fader.delete", { id, force: true });
+    await asDesk(page, "venue.canvas.delete", { id, force: true });
+  }
+  expect(errors).toEqual([]);
+});
+
+test("the Show colours can be managed by touch on a landscape tablet (T41)", async ({ browser, baseURL }) => {
+  const ctx = await browser.newContext({ baseURL, viewport: { width: 1180, height: 820 }, hasTouch: true });
+  const page = await ctx.newPage();
+  const errors = watchErrors(page);
+  await login(page);
+  const { done } = await setUp(page);
+  try {
+    await asDesk(page, "colour.preset.put", { preset: { name: "Rouge tablette T41", color: "#ff0000" }, favorite: true });
+    await asDesk(page, "colour.preset.put", { preset: { name: "Vert tablette T41", color: "#00ff00" }, scope: "personal", favorite: true });
+    await page.locator("nav.pages").getByRole("button", { name: "Show" }).tap();
+    const section = page.locator("section.colours");
+    await section.scrollIntoViewIfNeeded();
+    const favourite = section.getByRole("button", { name: "Monter Vert tablette T41 dans les favoris" });
+    const box = await favourite.boundingBox();
+    expect(box?.width).toBeGreaterThanOrEqual(44);
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+    await favourite.tap();
+    const list = section.locator(".colour-favorites-order");
+    await expect(list.locator(".colour-row").first()).toContainText("Vert tablette T41");
+    for (const button of await section.locator(".colour-row button").all()) {
+      const bounds = await button.boundingBox();
+      expect(bounds?.width).toBeGreaterThanOrEqual(44);
+      expect(bounds?.height).toBeGreaterThanOrEqual(44);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await list.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: "test-results/t41-show-tablet.png" });
+  } finally {
+    await done();
+    await ctx.close();
+  }
+  expect(errors).toEqual([]);
+});

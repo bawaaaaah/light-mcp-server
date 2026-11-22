@@ -74,14 +74,15 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
   const [channels, setChannels] = useState<ChannelRow[]>([]);
   const [faders, setFaders] = useState<FaderRow[]>([]);
   const [patch, setPatch] = useState<{ universe: number; address: number } | null>(null);
-  /** Level shown for each channel (its fader's, or the channel's value before its fader exists). */
+  /** The panel’s levels before the channels have their own faders. */
   const [levels, setLevels] = useState<Record<number, number>>({});
   /** Channels whose fader is being created (the gesture's level rides along until it is saved). */
   const working = useRef(new Map<number, { pending?: number }>());
+  const [creating, setCreating] = useState<ReadonlySet<number>>(() => new Set());
   /** Channel values read once (a channel shown before its fader exists starts at what the fixture has). */
   const explained = useRef(new Set<string>());
-  /** The fixture's universe as it goes out (light:dmx): the mode in force is read there, a look that wins shows (T6). */
-  const [out, setOut] = useState<Uint8Array | null>(null);
+  /** A DMX frame for the active universe and watched slots. */
+  const [out, setOut] = useState<{ universe: number; slots: string; values: Uint8Array } | null>(null);
   /** The channel whose mode list is open, by offset. */
   const [picking, setPicking] = useState<{ offset: number; anchor: HTMLButtonElement } | null>(null);
   /** Each channel's mode button, by offset: the focus goes back there when its list closes. */
@@ -111,30 +112,29 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
   // The shared motion store follows positions itself; this read concerns the light faders and patch.
   useDomainEvents(["patch", "faders", "playback", "colours", "settings", "show"], read);
   const glide = useTopic<Glide>("light:glide", { faders: {} });
-  // one universe followed, only while a channel has modes to show; left when the panel goes (a tablet keeps no stream)
-  const followsModes = channels.some((c) => c.modes?.length);
+  // Follow the channels whose mode or colour-wheel position is shown. Only their byte changes redraw the panel.
   const universe = patch?.universe;
-  /** The DMX slots of the channels with modes: the panel renders again only when one of them changes (not 25 times a second). */
-  const watched = patch ? channels.filter((c) => c.modes?.length).map((c) => patch.address - 1 + c.offset) : [];
-  const watchedKey = watched.join(",");
-  const lastSeen = useRef("");
+  const watchedKey = patch ? channels
+    .filter((c) => c.modes?.length || c.attribute === "colorWheel")
+    .map((c) => patch.address - 1 + c.offset)
+    .join(",") : "";
   useEffect(() => {
-    if (!followsModes || universe === undefined) return;
+    if (!watchedKey || universe === undefined) return;
     const slots = watchedKey.split(",").map(Number);
-    lastSeen.current = "";
+    let lastSeen = "";
     return stream.subscribe(
       "light:dmx",
       (d) => {
         const mine = (d as { universes: [number, Uint8Array][] }).universes.find(([u]) => u === universe);
         if (!mine) return;
         const seen = slots.map((i) => mine[1][i] ?? 0).join(",");
-        if (seen === lastSeen.current) return;
-        lastSeen.current = seen;
-        setOut(new Uint8Array(mine[1]));
+        if (seen === lastSeen) return;
+        lastSeen = seen;
+        setOut({ universe, slots: watchedKey, values: mine[1] });
       },
       { universes: [universe] },
     );
-  }, [followsModes, universe, watchedKey]);
+  }, [universe, watchedKey]);
 
   /** The channel faders that drive one channel of this fixture over its whole travel, by channel offset (as fader.channel finds them). */
   const byOffset = new Map<number, FaderRow>();
@@ -155,7 +155,9 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
       if (byOffset.has(c.offset) || explained.current.has(key)) continue;
       explained.current.add(key);
       void cmd<{ value: number }>("dmx.explain", { universe: patch.universe, channel: patch.address + c.offset })
-        .then((e) => setLevels((l) => ({ ...l, [c.offset]: Math.round(((e.value ?? 0) / 255) * 1000) / 1000 })))
+        .then((e) => {
+          if (!working.current.has(c.offset)) setLevels((l) => ({ ...l, [c.offset]: Math.round(((e.value ?? 0) / 255) * 1000) / 1000 }));
+        })
         .catch(() => undefined);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -185,6 +187,7 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
     }
     const wait: { pending?: number } = { pending: level };
     working.current.set(c.offset, wait);
+    setCreating((offsets) => new Set(offsets).add(c.offset));
     void (async () => {
       // the server finds or creates the fader of exactly this channel (docs/specs/venue-fixtures-stage.md, « Lyres »)
       const name = `${t.panelFaderPrefix} ${fixture.name} · ${c.name}`;
@@ -198,11 +201,18 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
       }
     })()
       .catch((e: Error) => onError(e.message))
-      .finally(() => void working.current.delete(c.offset));
+      .finally(() => {
+        working.current.delete(c.offset);
+        setCreating((offsets) => {
+          const rest = new Set(offsets);
+          rest.delete(c.offset);
+          return rest;
+        });
+      });
   };
 
   /** What goes out on a channel now (light:dmx), once the stream has spoken. */
-  const outOf = (c: ChannelRow) => (out && patch ? out[patch.address - 1 + c.offset] : undefined);
+  const outOf = (c: ChannelRow) => (out && patch && out.universe === patch.universe && out.slots === watchedKey ? out.values[patch.address - 1 + c.offset] : undefined);
   /** The mode and variant a value is in, by their ranges. */
   const modeOf = (c: ChannelRow, value: number | undefined) => {
     if (value === undefined) return undefined;
@@ -262,14 +272,21 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
 
   const faderRow = (c: ChannelRow) => {
     const f = byOffset.get(c.offset);
-    const level = f ? f.level : levels[c.offset] ?? 0;
-    const now = c.modes?.length ? modeOf(c, outOf(c)) : undefined;
+    const actual = outOf(c);
+    const wheel = c.attribute === "colorWheel";
+    const wheelHeld = wheel && Boolean(heldColour);
+    const outputLevel = wheel && actual !== undefined ? actual / 255 : undefined;
+    // A wheel without its own fader follows the output, including when a held colour is released.
+    const channelLevel = creating.has(c.offset) ? levels[c.offset] : outputLevel ?? levels[c.offset];
+    const level = f?.level ?? channelLevel ?? 0;
+    const shownLevel = wheelHeld ? outputLevel ?? level : level;
+    const now = c.modes?.length ? modeOf(c, actual) : undefined;
     const shown = now ? (now.mode.variants.length > 1 ? now.variant.name : now.mode.name) : t.fixtureMode.between;
     return (
       <div key={c.offset} className="fader" style={c.color ? ({ "--wc": c.color } as CSSProperties) : undefined}>
         {c.modes?.length
           ? (() => {
-              const text = t.fixtureMode.pick.replace("{channel}", c.name).replace("{mode}", outOf(c) === undefined ? "…" : shown);
+              const text = t.fixtureMode.pick.replace("{channel}", c.name).replace("{mode}", actual === undefined ? "…" : shown);
               return (
                 <button
                   type="button"
@@ -291,16 +308,18 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
         <FaderTrack
           label={`${t.channelFader} ${c.name}`}
           value={level}
-          sent={f ? glide.faders[f.id] : undefined}
+          displayValue={shownLevel}
+          sent={!wheelHeld && f ? glide.faders[f.id] : undefined}
+          valueText={wheelHeld && actual !== undefined ? String(actual) : undefined}
           disabled={false}
           interactive={true}
           onChange={(v) => setChannelLevel(c, v)}
           ranges={c.ranges}
           rangesLabel={t.fixtureMode.ranges.replace("{channel}", c.name)}
         />
-        <span className="value">{Math.round(level * 100)}%</span>
+        <span className="value">{Math.round(shownLevel * 100)}%</span>
         <label title={c.name}>{c.name}</label>
-        {heldColour && c.attribute === "colorWheel" && <small className="hint wheel-held">{t.colours.wheelHeld}</small>}
+        {wheelHeld && <small className="hint wheel-held">{t.colours.wheelHeld}</small>}
       </div>
     );
   };
