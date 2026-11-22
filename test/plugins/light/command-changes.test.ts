@@ -371,7 +371,14 @@ describe("what a command changes, measured (T45)", () => {
       const modes = (await run("venue.fixture.list")) as { id: string; physicalMode: { signature: string } }[];
       return { id: "spot", signature: modes.find(f => f.id === "spot")!.physicalMode.signature };
     }],
-    ["venue.fixture.mode", { id: "spot", mode: "Basic", force: true }],
+    ["venue.fixture.move", async () => {
+      const destination = { id: "spot", universe: 1, address: 110 };
+      const { revision } = await run("venue.fixture.move", { ...destination, dryRun: true }) as { revision: string };
+      return { ...destination, revision, shared: "all" };
+    }, async () => {
+      ids.moveNeighbor = (await run("show.create", { name: "Show voisin", venue: "current", open: false }) as { id: string }).id;
+    }],
+    ["venue.fixture.mode", { id: "spot", mode: "Basic", force: true }, () => run("show.delete", { id: ids.moveNeighbor })],
     // a fixture not installed, held in a named position: its line in the settings and the position go with it
     ["venue.fixture.delete", { id: "h1", force: true }, async () => (await run("position.preset.save", { fixtures: ["h1"], id: "pos-h1", name: "Tête" }), run("venue.fixture.presence", { fixtures: ["h1"], present: false }))],
     ["backup.create", { label: "essai" }],
@@ -431,6 +438,7 @@ describe("what a command changes, measured (T45)", () => {
         const given = typeof args === "function" ? await (args as () => unknown)() : args;
         const changed = await measure(name, given);
         if (name === "midi.web.configure") expect(changed, name).to.deep.equal(["machine"]);
+        if (name === "venue.fixture.move") expect(changed, name).to.include("patch");
         if (name.startsWith("calibration.shared.")) {
           const expected = name.endsWith(".solve") ? ["patch", "proposals"] : name.endsWith(".aim") ? ["motion"] : ["calibration"];
           expect(changed, name).to.include.members(expected);
