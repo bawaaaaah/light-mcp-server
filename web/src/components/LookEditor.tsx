@@ -529,7 +529,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   const cells = canvas?.cells ?? 8;
   const blocks = useMemo(() => canvasBlocks(cells, canvas?.render ?? [], fixtures), [cells, canvas, fixtures]);
   // the cells as the stage shows them (from jardin to cour), or as the canvas numbers them
-  const [byStage, setByStage] = useState(true);
+  const [byStage, setByStage] = useState(false);
   const shown = useMemo(() => {
     if (!byStage) return { order: Array.from({ length: cells }, (_, k) => k), blocks };
     return stageOrder(blocks, new Map(fixtures.filter((f) => f.position).map((f) => [f.id, f.position!.x])));
