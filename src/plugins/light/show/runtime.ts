@@ -11,6 +11,7 @@
  * show/colour-layer.ts, each reading the runtime through a narrow host interface. The public methods of both stay on
  * ShowRuntime as one-line delegates.
  */
+import { IDENTIFY_MS, identificationVisible, identifyLight, isolatedLight, isSteadyLight, paintIdentification, type IdentifyLight } from "./fixture-identify.js";
 import { ModeDependencies, isDependencyEdit } from "../venue/mode-dependencies.js";
 import { createHash } from "node:crypto";
 import { isPhysicalModeObservation } from "../venue/physical-mode.js";
@@ -31,7 +32,7 @@ import { emptyFrame, type AttributeFrame, type Canvas, type ResolvedFixture, typ
 import { AUTO_WHITE, addWeighted, mergeColors, rawLevelApplies, settle, splitByShown, weighted, wholeColorAt, type Color, type FrameColors, type RawWrite, type WeightedColors } from "../venue/frame-merge.js";
 import { slotHex } from "../venue/color-wheel.js";
 import type { PathWarning } from "../venue/path-check.js";
-import { applyHolds, applyRules, applySpeeds, applySteady, RuleProgramSchema, RuleSchema, rulesInForce, type Clamp, type Rule, type RuleProgram } from "../rules/rules.js";
+import { applyHolds, applyRules, applySpeeds, applySteady, ruleApplies, RuleProgramSchema, RuleSchema, rulesInForce, type Clamp, type Rule, type RuleProgram } from "../rules/rules.js";
 import { holdAtRest, isBuiltinRule, RESET_RULE_ID, RESET_WINDOW_MS, resetChannels, resetProtectionRule, type ResetChannel } from "../rules/reset-protection.js";
 import { affectedGroups, proposeTypeGrouping, type ExistingGroup, type TypeGrouping } from "../venue/grouping.js";
 import { beamCrosses, ZoneSchema, zoneOf, type Zone } from "../venue/stage.js";
@@ -337,6 +338,13 @@ export class ShowRuntime {
   consoleSlots: () => ReadonlyMap<number, ReadonlySet<number>> = () => new Map();
   /** The output router instance and routing configuration checked when a browser confirms a Reset. */
   resetRoutingIdentity: () => string = () => "";
+  private identification?: {
+    light: IdentifyLight;
+    until: number;
+    caller: { origin: string; role?: string };
+    current: () => boolean;
+    cancelled: boolean;
+  };
   /** The slot each colour wheel holds (venue.toDmx): kept from frame to frame, a slot changes only for one clearly closer (color-wheel.ts). */
   private readonly wheels = new Map<string, WheelChoice>();
   lastErrors: string[] = [];
@@ -1261,6 +1269,7 @@ export class ShowRuntime {
     this.motion.resetLive();
     this.activeProgram = undefined;
     this.resets.clear();
+    this.identification = undefined;
     this.atRest.clear();
   }
 
@@ -1971,6 +1980,97 @@ export class ShowRuntime {
   }
 
   /** Renders the playing looks into DMX buffers. */
+  identifyFixture(id: string, buffer: Uint8Array | undefined, caller: { origin: string; role?: string }, current: () => boolean): void {
+    const now = this.now();
+    if (this.identification && now < this.identification.until) {
+      throw new Error(say("Un repérage vient d’être demandé.", "A fixture identification was just requested."));
+    }
+    const fixture = this.venue.resolve(id);
+    const light = "error" in fixture ? undefined : identifyLight(fixture);
+    if (!light || this.venue.absent.has(id) || !buffer || !isolatedLight(this.venue, light) ||
+      this.resetting(id) || this.identificationParked(light)) {
+      throw new Error(say("Cet appareil ne permet pas le repérage dans le patch actuel.", "This fixture cannot be identified in the current patch."));
+    }
+    if (!isSteadyLight(light, buffer)) {
+      throw new Error(say("L’appareil doit déjà être en lumière fixe, avec le shutter ouvert.", "The fixture must already be set to steady light, with its shutter open."));
+    }
+    const candidate = this.identificationFrame(light, buffer, caller, this.rulesInForce());
+    if (!candidate) {
+      throw new Error(say("Les masters ou les règles du show empêchent le repérage.", "The show’s masters or rules prevent identification."));
+    }
+    if (!identificationVisible(light, buffer, candidate.preview)) {
+      throw new Error(say("Le repérage n’ajouterait pas de lumière à cet appareil.", "Identification would not add light to this fixture."));
+    }
+    this.identification = { light, until: now + IDENTIFY_MS, caller, current, cancelled: false };
+  }
+
+  private identificationParked(light: IdentifyLight): boolean {
+    const { universe, address } = light.fixture.patch;
+    const parked = this.consoleSlots().get(universe);
+    return Boolean(parked && Array.from(parked).some(index => index >= address - 1 && index < address - 1 + light.fixture.mode.channels.length));
+  }
+
+  private identificationFrame(light: IdentifyLight, buffer: Uint8Array, caller: { origin: string; role?: string }, rules: Rule[]): { candidate: Uint8Array; preview: Uint8Array } | undefined {
+    const fixture = light.fixture;
+    const controls = light.steadiness.map(({ offset }) => offset);
+    const offsets = light.light.concat(light.colours, controls);
+    const zoneOfFixture = this.zoneLookup();
+    const callerRules = this.callerRules(caller);
+    const offsetsMatch = (rule: Rule, targets: number[]) => targets.some(offset => {
+      const channel = fixture.def.channels.get(fixture.mode.channels[offset] ?? "");
+      return channel && ruleApplies(rule, fixture, channel, zoneOfFixture);
+    });
+    if (callerRules.some(rule => offsetsMatch(rule, offsets)) ||
+      rules.some(rule => rule.steadySeconds !== undefined && offsetsMatch(rule, offsets) ||
+        rule.hold !== undefined && offsetsMatch(rule, controls))) {
+      return undefined;
+    }
+    const candidate = Uint8Array.from(buffer);
+    if (!paintIdentification(light, candidate, this.intensityOf(fixture.patch.id))) {
+      return undefined;
+    }
+    const review = Uint8Array.from(candidate);
+    const ordinary = rules.filter(rule => !isBuiltinRule(rule.id));
+    const clamps = applyRules(ordinary, fixture, review, zoneOfFixture);
+    applyRules(ordinary.filter(rule => rule.locked), fixture, review, zoneOfFixture);
+    const noAim = fixture.pan || fixture.tilt ? this.closedNoAim() : [];
+    const position = fixture.patch.position;
+    if ((noAim.length && (!position || noAim.some(zone => beamCrosses(position, this.venue.pointingOf(fixture, review), zone)))) ||
+      !isSteadyLight(light, review) ||
+      clamps.some(clamp => ordinary.some(rule => rule.id === clamp.rule && rule.onViolation !== "clamp"))) {
+      return undefined;
+    }
+    return { candidate, preview: review };
+  }
+
+  private renderIdentification(buffers: Uint8Array[], now: number, rules: Rule[]): void {
+    const active = this.identification;
+    if (!active) {
+      return;
+    }
+    if (now >= active.until) {
+      this.identification = undefined;
+      return;
+    }
+    if (active.cancelled) {
+      return;
+    }
+    const { light, caller } = active;
+    const { id, universe } = light.fixture.patch;
+    const buffer = buffers[universe - 1];
+    if (!buffer || !active.current() || this.venue.absent.has(id) || this.venue.resolve(id) !== light.fixture ||
+      !isolatedLight(this.venue, light) || this.resetting(id, now) || this.identificationParked(light) || !isSteadyLight(light, buffer)) {
+      active.cancelled = true;
+      return;
+    }
+    const candidate = this.identificationFrame(light, buffer, caller, rules);
+    if (!candidate) {
+      active.cancelled = true;
+      return;
+    }
+    buffer.set(candidate.candidate);
+  }
+
   render(buffers: Uint8Array[], auditionBeforeRules?: () => void): void {
     this.store.assertAvailable();
     this.motion.withHeads(() => {
@@ -1982,9 +2082,15 @@ export class ShowRuntime {
       this.colours.prune(now);
       const run = this.motion.run(tempo.bpm ?? FALLBACK_BPM);
       const errors = this.motion.frame(run, () => this.compose(buffers, now, tempo.beats, this.wheels, run, true));
-      auditionBeforeRules?.();
+      const rules = this.rulesInForce();
+      if (auditionBeforeRules) {
+        auditionBeforeRules();
+        if (this.identification) this.identification.cancelled = true;
+      } else {
+        this.renderIdentification(buffers, now, rules);
+      }
       // Rules mask: last stage of the show's output.
-      this.lastClamps = this.mask(buffers, this.rulesInForce());
+      this.lastClamps = this.mask(buffers, rules);
       this.lastErrors = errors;
       // what the heads were really sent (the guard reads it again after the console and its own limits)
       this.motion.noteSent(buffers);

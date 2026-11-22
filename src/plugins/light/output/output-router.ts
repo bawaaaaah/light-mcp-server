@@ -122,6 +122,9 @@ export class OutputRouter {
   private resumePermit?: ResumePermit;
   private outputStopped = false;
   private routeRevision = 0;
+
+  /** Changes on route and standby transitions, even when a change is reversed between frames. */
+  get safetyRevision(): number { return this.routeRevision; }
   private routeConfigurationRevision = 0;
   /** Reset previews expire when routing changes or this output router is replaced. */
   get resetRoutingIdentity(): string { return `${this.cid.toString("hex")}:${this.routeConfigurationRevision}`; }

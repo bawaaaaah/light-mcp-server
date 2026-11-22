@@ -300,6 +300,7 @@ describe("what a command changes, measured (T45)", () => {
     ["blackout", { on: false }],
     ["dmx.set", { universe: 1, channel: 1, value: 200 }],
     ["dmx.release", { universe: 1, channels: [1] }],
+    ["venue.fixture.identify", { id: "h1" }],
     ["fixture.reset", { id: "h1", confirm: true }],
     ["fixture.channel.mode", { fixture: "h1", channel: "Control", mode: "No function" }],
     ["output.standby", { on: true }],

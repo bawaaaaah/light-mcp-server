@@ -232,6 +232,7 @@ export class LightPlugin implements McpPlugin {
     const showApi = registerShowCommands(this.commands, this.engine, this.runtime, {
       sharedWith: otherShowsSharing,
       standby: () => this.router.isStandby(),
+      outputSafetyRevision: () => this.router.safetyRevision,
       ...showIntentionHooks(() => this.intentions, () => ({ songs: this.songs?.songs.list() ?? [], looks: this.runtime.looks.list() })),
     });
     // a fixture's DMX mode, and a channel's working mode (T6); a mode changed « for every show » rewrites their folders

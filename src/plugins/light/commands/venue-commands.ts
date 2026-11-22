@@ -17,6 +17,7 @@ import { folderOf, libraryId } from "../venue/library.js";
 import { fixtureNameKey } from "../venue/names.js";
 import { sameNameMessage, sameSignatureMessage } from "../venue/definition-duplicates.js";
 import { GroupSchema } from "../show/model.js";
+import { IDENTIFY_MS } from "../show/fixture-identify.js";
 import { RESET_ORIGINS, RESET_WINDOW_MS } from "../rules/reset-protection.js";
 import { TYPE_TAGS } from "../venue/grouping.js";
 import { FACING_NAMES, facingOf, orientTo, wrapYaw } from "../venue/orientation.js";
@@ -33,7 +34,7 @@ export function fixtureRollbackContext(ctx: CommandContext, before: PatchedFixtu
 }
 
 export function registerVenueCommands(common: ShowCommandScope): void {
-  const { reg, engine, show, standby, venue, keepFrozenFlips, removable, sharedWith, sharedWithOrRefuse } = common;
+  const { reg, engine, show, standby, outputSafetyRevision, venue, keepFrozenFlips, removable, sharedWith, sharedWithOrRefuse } = common;
   // ---- venue
   reg.register({
     name: "venue.library",
@@ -389,6 +390,29 @@ export function registerVenueCommands(common: ShowCommandScope): void {
         duplicateDefinitions: { sameName: dup.sameName.map((g) => ({ ...g, message: sameNameMessage(g) })), sameSignature: dup.sameSignature.map((g) => ({ ...g, message: sameSignatureMessage(g) })) },
         info: venue.patchNotes(),
       };
+    },
+  });
+  reg.register({
+    name: "venue.fixture.identify",
+    title: "Repérer le projecteur",
+    titleEn: "Identify the fixture",
+    description: "Briefly raises the supported fixture’s steady light without changing its position or playing looks.",
+    hints: "",
+    changes: ["output"],
+    right: "commands:trigger",
+    origins: ["ui", "cli"],
+    schema: z.object({ id: z.string().min(1) }).strict(),
+    run: ({ id }, context) => {
+      if (engine.isBlackout() || standby()) {
+        throw new CommandError("failed", say("Le repérage est indisponible pendant le Blackout ou la veille de la sortie.", "Identification is unavailable during blackout or output standby."));
+      }
+      const fixture = venue.fixtures.get(id);
+      const revision = engine.safetyRevision;
+      const routing = outputSafetyRevision();
+      const buffer = fixture && engine.output.buffers[fixture.universe - 1];
+      show.identifyFixture(id, buffer, context, () => !engine.isBlackout() && !standby() &&
+        engine.safetyRevision === revision && outputSafetyRevision() === routing);
+      return { durationMs: IDENTIFY_MS };
     },
   });
   reg.register({
