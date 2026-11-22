@@ -34,6 +34,12 @@ Le travail continue avec un autre modèle. Branche de travail : `fix/t2-look-res
 - puis `git merge --ff-only`, `git push`, suppression du worktree et de la branche ;
 - deux suites UI en même temps : `npm run build -w web` une fois, puis `UI_SKIP_BUILD=1` et des ports différents pour chacune.
 
+## Revue d’ergonomie de l’interface — à planifier plus tard
+
+- Parcourir l’application sur ordinateur, tablette et téléphone avec des scénarios concrets de préparation et de régie. Couvrir au moins Lieu, Bibliothèque, canevas, Show, Live, MIDI et Réglages.
+- Vérifier où l’on s’attend à trouver chaque action, si son libellé annonce son effet, et si l’interface confirme clairement la sélection, l’écriture, l’annulation et le changement de contexte. Inclure la navigation tactile et clavier.
+- Relever les points de friction avec des captures et les étapes pour les reproduire, puis convenir des corrections prioritaires avant de les lancer.
+
 ## 🔴 Nettoyage du code (prioritaire, demandé le 2026-11-16)
 
 Issu de la cartographie du code du 2026-11-16 (jscpd 4.0.5 : 0,89 % de lignes dupliquées, 534 sur 60 110, en 31 blocs). Chaque chantier ne change **aucun comportement** : suite complète verte avant et après, un lot par chantier, avec la boucle de revue habituelle. T43 à T47 peuvent partir tout de suite ; T48 et T49 attendent l'intégration de T20b et T28, qui touchent les mêmes fichiers.
