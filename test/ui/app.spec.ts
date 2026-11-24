@@ -5667,7 +5667,7 @@ test("look editor: create with a live preview, then paint steps", async ({ page 
     await page.getByRole("button", { name: "Modifier Mon damier" }).click();
     await editor.getByLabel("Technique").selectOption("pas");
     await expect(editor.locator(".steps-editor .step-row .cell")).toHaveCount(8);
-    // above the steps, the fixture behind each run of cells, each name right over its first square
+    // above the steps, the fixture behind each run of cells, each name right over its first square (the editor has one block row: the narrow selector only states it)
     const blocks = editor.locator(".steps-editor .step-blocks .block");
     await expect(blocks).toHaveText(["Bar 0", "Bar 1"]);
     const firstRow = editor.locator(".steps-editor .step-row:not(.step-blocks)").first().locator(".cell");
@@ -5699,7 +5699,7 @@ test("look editor: create with a live preview, then paint steps", async ({ page 
     await api(page, "look.stopall");
     await api(page, "look.delete", { id: "mon-damier" });
     // the api helper ignores the HTTP status: read the list back to be sure it is gone
-    expect(((await api(page, "look.list")) as { id: string }[]).some((l) => l.id === "mon-damier")).toBe(false);
+    expect.soft(((await api(page, "look.list")) as { id: string }[]).some((l) => l.id === "mon-damier")).toBe(false);
   }
   expect(errors).toEqual([]);
 });
@@ -5891,10 +5891,9 @@ test("look editor: in a window, cells in the canvas's order by default, the stag
     // cell 4 was painted: it lights Bar 1's first head on the plan, and no other head of either bar
     const heads = (id: string) => editor.locator(`.stage-plan g.fixture[data-fixture="${id}"] > g > rect:not(.selection):not(.strobe-outline):not(.bar-outline)`);
     const fills = (id: string) => heads(id).evaluateAll((rs) => rs.map((r) => r.getAttribute("fill") ?? ""));
-    const dark = (f: string) => ["#000000", "rgb(0, 0, 0)"].includes(f);
-    await expect.poll(async () => (await fills("bar-1")).map((f) => !dark(f)).indexOf(true)).toBe(0);
-    expect((await fills("bar-1")).slice(1).every(dark)).toBe(true);
-    expect((await fills("bar-0")).every(dark)).toBe(true);
+    const dark = (f: string) => f === "#000000";
+    await expect.poll(async () => (await fills("bar-1")).map(dark)).toEqual([false, true, true, true]);
+    expect((await fills("bar-0")).map(dark)).toEqual([true, true, true, true]);
     await page.screenshot({ path: "test-results/look-editor-stage.png", fullPage: true });
     await editor.getByRole("button", { name: "Fermer" }).click();
     await expect(editor).toHaveCount(0);
@@ -6371,11 +6370,18 @@ test("storyboard of a song, shown and downloadable", async ({ page }) => {
 test("live 2D stage preview follows the output", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  // the test places the bars, drops the unplaced spot on the stage and draws two zones: put all back as found, or the specs that follow find them placed
+  // the test places the bars, drops the unplaced spot on the stage and draws two zones. Start clean (a run cut by the timeout has no page left to clean up in):
+  // no fixture placed, no zone of its own. The finally puts it all back as found.
+  await api(page, "look.stopall");
+  for (const f of (await api(page, "venue.fixture.list")) as { id: string; position?: object }[]) {
+    const { position: _gone, ...unplaced } = f;
+    if (f.position) await api(page, "venue.fixture.put", { fixture: unplaced });
+  }
+  for (const id of ["scene", "pupitre"]) await api(page, "stage.zone.delete", { id });
   const fixturesBefore = (await api(page, "venue.fixture.list")) as { id: string; position?: object }[];
   const zonesBefore = new Set(((await api(page, "stage.zone.list")) as { id: string }[]).map((z) => z.id));
+  let strobe: { universe: number; channels: number[] } | undefined;
   try {
-    await api(page, "look.stopall");
     await page.locator("nav.pages button", { hasText: "Lieu" }).click();
     const plan = page.locator(".stage-plan svg");
     await expect(plan).toBeVisible();
@@ -6402,11 +6408,12 @@ test("live 2D stage preview follows the output", async ({ page }) => {
     const patch = ((await api(page, "venue.fixture.list")) as { id: string; universe: number; address: number }[]).find((f) => f.id === "bar-0")!;
     const strobeOffset = ((await api(page, "venue.fixture.channels")) as { id: string; channels: { offset: number; attribute: string }[] }[]).find((f) => f.id === "bar-0")!.channels.find((c) => c.attribute === "strobe")!.offset;
     const strobeChannel = patch.address + strobeOffset;
+    strobe = { universe: patch.universe, channels: [strobeChannel] };
     await expect(plan.locator(".strobe-mark")).toHaveCount(0);
     await api(page, "dmx.set", { universe: patch.universe, channel: strobeChannel, value: 200 });
     await expect(plan.locator('g.fixture[data-fixture="bar-0"] .strobe-mark')).toBeVisible();
     await page.screenshot({ path: "test-results/stage-preview-strobe.png", fullPage: true });
-    await api(page, "dmx.release", { universe: patch.universe, channels: [strobeChannel] });
+    await api(page, "dmx.release", strobe); // again in the finally, if this line is not reached
     await expect(plan.locator(".strobe-mark")).toHaveCount(0);
     // a modelled stage: zones and positions
     await api(page, "stage.zone.put", { zone: { id: "scene", name: "Scène", type: "stage", polygon: [[-4, 0], [4, 0], [4, 5], [-4, 5]] } });
@@ -6439,7 +6446,6 @@ test("live 2D stage preview follows the output", async ({ page }) => {
     await page.getByLabel("Viser avec les lyres").check();
     await plan.click({ position: { x: 300, y: 60 } }); // the head, now placed, aims at the clicked spot
     await expect.poll(async () => ((await api(page, "position.list")) as { id: string; manual: unknown }[]).find((h) => h.id === "spot")?.manual).not.toBeNull();
-    await api(page, "position.release");
     // front view: heights; dragging a bar up raises it
     await page.getByRole("button", { name: "Face", exact: true }).click();
     await expect(page.locator(".stage-plan .hint")).toContainText("hauteurs");
@@ -6457,14 +6463,16 @@ test("live 2D stage preview follows the output", async ({ page }) => {
     await page.screenshot({ path: "test-results/stage-front.png", fullPage: true });
     await page.getByLabel("Placer les projecteurs").uncheck();
     await page.getByRole("button", { name: "Dessus", exact: true }).click();
-    await api(page, "look.stopall");
   } finally {
+    await api(page, "look.stopall");
+    await api(page, "position.release");
+    if (strobe) await api(page, "dmx.release", strobe);
     for (const f of fixturesBefore) await api(page, "venue.fixture.put", { fixture: f });
     for (const id of ["scene", "pupitre"]) if (!zonesBefore.has(id)) await api(page, "stage.zone.delete", { id });
     // the api helper ignores the HTTP status: read both back
     const back = (await api(page, "venue.fixture.list")) as { id: string; position?: object }[];
-    expect(back.map((f) => [f.id, f.position])).toEqual(fixturesBefore.map((f) => [f.id, f.position]));
-    expect(((await api(page, "stage.zone.list")) as { id: string }[]).map((z) => z.id).sort()).toEqual([...zonesBefore].sort());
+    expect.soft(back.map((f) => [f.id, f.position])).toEqual(fixturesBefore.map((f) => [f.id, f.position]));
+    expect.soft(((await api(page, "stage.zone.list")) as { id: string }[]).map((z) => z.id).sort()).toEqual([...zonesBefore].sort());
   }
   expect(errors).toEqual([]);
 });
@@ -6574,38 +6582,44 @@ test("restoring a backup shows the differences first", async ({ page }) => {
 test("guided calibration of a moving head", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
+  await api(page, "stage.zone.delete", { id: "marque" }); // left by a run cut by the timeout: start clean
   const spot = ((await api(page, "venue.fixture.list")) as { id: string }[]).find((f) => f.id === "spot")!;
   await api(page, "venue.fixture.put", { fixture: { ...spot, position: { x: 0, y: 2, z: 5 }, mount: "hung" } });
-  await api(page, "stage.zone.put", { zone: { id: "marque", name: "Marque", type: "stage", polygon: [[-3, 0], [-2, 0], [-2, 1], [-3, 1]] } });
-  await page.locator("nav.pages button", { hasText: "Lieu" }).click();
-  await page.getByText("Calibrer les lyres").click();
-  const box = page.locator(".calibration");
-  await box.getByLabel("Repère").selectOption("marque");
-  const pad = box.locator(".xy .pad");
-  await pad.scrollIntoViewIfNeeded(); // below the fold on the Lieu page: a click by coordinates would miss it
-  const r = (await pad.boundingBox())!;
-  await page.mouse.click(r.x + r.width * 0.3, r.y + r.height * 0.4);
-  await box.getByRole("button", { name: /Enregistrer ce repère/ }).click();
-  await expect(box.getByRole("button", { name: /Enregistrer ce repère/ })).toContainText("(1)");
-  await box.getByLabel("Repère").selectOption("");
-  await box.getByLabel("x (m)").fill("3");
-  await box.getByLabel("y (m)").fill("4");
-  // the point fields opened above the pad: it moved, measure it again
-  const r2 = (await pad.boundingBox())!;
-  await page.mouse.click(r2.x + r2.width * 0.75, r2.y + r2.height * 0.2);
-  // the mark is the position really sent: wait for the gesture to reach the head
-  await expect.poll(async () => Math.round((((await api(page, "position.list")) as { id: string; sent: { pan: number } | null }[]).find((h) => h.id === "spot")?.sent?.pan ?? 0) * 100)).toBe(75);
-  await box.getByRole("button", { name: /Enregistrer ce repère/ }).click();
-  await expect(box.getByRole("button", { name: /Enregistrer ce repère/ })).toContainText("(2)");
-  await box.getByRole("button", { name: "Calculer" }).click();
-  await expect(box.locator(".report")).toContainText("yaw");
-  await page.screenshot({ path: "test-results/calibration.png", fullPage: true });
-  page.once("dialog", (d) => void d.accept()); // random aiming: a large error, confirmation asked
-  await box.getByRole("button", { name: "Appliquer" }).click();
-  await expect.poll(async () => ((await api(page, "venue.fixture.list")) as { id: string; orientation?: { yaw: number } }[]).find((f) => f.id === "spot")?.orientation).toBeTruthy();
-  // the tests after this one find the head as it was: its orientation solved here comes from a random aiming
-  await api(page, "venue.fixture.put", { fixture: spot });
-  await api(page, "position.release", { fixtures: ["spot"] });
+  try {
+    await api(page, "stage.zone.put", { zone: { id: "marque", name: "Marque", type: "stage", polygon: [[-3, 0], [-2, 0], [-2, 1], [-3, 1]] } });
+    await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+    await page.getByText("Calibrer les lyres").click();
+    const box = page.locator(".calibration");
+    await box.getByLabel("Repère").selectOption("marque");
+    const pad = box.locator(".xy .pad");
+    await pad.scrollIntoViewIfNeeded(); // below the fold on the Lieu page: a click by coordinates would miss it
+    const r = (await pad.boundingBox())!;
+    await page.mouse.click(r.x + r.width * 0.3, r.y + r.height * 0.4);
+    await box.getByRole("button", { name: /Enregistrer ce repère/ }).click();
+    await expect(box.getByRole("button", { name: /Enregistrer ce repère/ })).toContainText("(1)");
+    await box.getByLabel("Repère").selectOption("");
+    await box.getByLabel("x (m)").fill("3");
+    await box.getByLabel("y (m)").fill("4");
+    // the point fields opened above the pad: it moved, measure it again
+    const r2 = (await pad.boundingBox())!;
+    await page.mouse.click(r2.x + r2.width * 0.75, r2.y + r2.height * 0.2);
+    // the mark is the position really sent: wait for the gesture to reach the head
+    await expect.poll(async () => Math.round((((await api(page, "position.list")) as { id: string; sent: { pan: number } | null }[]).find((h) => h.id === "spot")?.sent?.pan ?? 0) * 100)).toBe(75);
+    await box.getByRole("button", { name: /Enregistrer ce repère/ }).click();
+    await expect(box.getByRole("button", { name: /Enregistrer ce repère/ })).toContainText("(2)");
+    await box.getByRole("button", { name: "Calculer" }).click();
+    await expect(box.locator(".report")).toContainText("yaw");
+    await page.screenshot({ path: "test-results/calibration.png", fullPage: true });
+    page.once("dialog", (d) => void d.accept()); // random aiming: a large error, confirmation asked
+    await box.getByRole("button", { name: "Appliquer" }).click();
+    await expect.poll(async () => ((await api(page, "venue.fixture.list")) as { id: string; orientation?: { yaw: number } }[]).find((f) => f.id === "spot")?.orientation).toBeTruthy();
+  } finally {
+    // the tests after this one find the head as it was (its orientation solved here comes from a random aiming) and no zone left
+    await api(page, "venue.fixture.put", { fixture: spot });
+    await api(page, "position.release", { fixtures: ["spot"] });
+    await api(page, "stage.zone.delete", { id: "marque" });
+    expect.soft(((await api(page, "stage.zone.list")) as { id: string }[]).some((z) => z.id === "marque")).toBe(false);
+  }
   expect(errors).toEqual([]);
 });
 
