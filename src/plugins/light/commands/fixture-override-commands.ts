@@ -61,7 +61,7 @@ export function registerFixtureOverrideCommands(common: ShowCommandScope): void 
     if ("error" in r) throw new Error(r.error);
     const key = keyOrUndefined(f);
     const model = key ? venue.models.get(key)?.overrides.heads : undefined;
-    const channel = (offset: number) => ({ offset, name: r.mode.channels[offset]!, color: r.def.channels.get(r.mode.channels[offset]!)?.color });
+    const channel = (offset: number) => ({ offset, name: r.mode.channels[offset]!, color: r.def.channels.get(r.mode.channels[offset]!)?.color, ...(r.colourCeil.has(offset) ? { ceiling: r.colourCeil.get(offset)! } : {}) });
     const list = (found: { heads: ReadonlyMap<number, Partial<Record<string, number>>>; accent: ReadonlySet<number> }) =>
       [...found.heads].map(([head, comps]) => ({ head, accent: found.accent.has(head), channels: Object.values(comps).flatMap((o) => (o === undefined ? [] : [o])).sort((a, b) => a - b).map(channel) }));
     const ofModel = headsOf(r.def, r.mode, model);

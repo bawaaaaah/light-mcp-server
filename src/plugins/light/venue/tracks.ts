@@ -79,6 +79,8 @@ export interface TrackFixture {
   mode: FixtureMode;
   heads: ReadonlyMap<number, Partial<Record<ColorComponent, number>>>;
   accent: ReadonlySet<number>;
+  /** Colour channel offset → highest value a painted colour may write there (a colour channel cut into functions). */
+  colourCeil?: ReadonlyMap<number, number> | undefined;
   follow: boolean;
   dimmers: readonly number[];
   pan?: CoarseFine | undefined;
@@ -297,7 +299,7 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
    * already gives that look 1 on the channel it holds. A look lighting it by its raw dimmer only, or a lamp (its dimmer is
    * its painted level), has its dimmer dosed.
    */
-  const byColour = new Map(layers.map((l) => [l, (l.colors?.size ?? 0) > 0 || [...l.raw.keys()].some((o) => colourOf.has(o))]));
+  const byColour = new Map(layers.map((l) => [l, (l.colors?.size ?? 0) > 0 || [...l.raw.keys()].some((o) => colourOf.has(o) && !r.colourCeil?.has(o))]));
   const bodyLevel = (l: TrackLayer): number | undefined => {
     const body = [...(l.colors ?? [])].filter(([h]) => !r.accent.has(h));
     if (!body.length) return undefined;
@@ -323,7 +325,7 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
       let v = raw;
       if (v === undefined) {
         const c = l.colors?.get(colour.head) ?? (r.accent.has(colour.head) && !r.follow ? undefined : wholeColorAt(l.colors?.get(-1), colour.head));
-        if (c) v = (c[colour.comp] ?? 0) * 255;
+        if (c) v = (c[colour.comp] ?? 0) * (r.colourCeil?.get(o) ?? 255); // painted: never past the ceiling, whatever the layer's level
       }
       return v === undefined ? undefined : v * levelAt(l, o);
     }

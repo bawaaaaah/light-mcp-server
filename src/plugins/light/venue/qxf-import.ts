@@ -170,8 +170,8 @@ const MACHINE_PART = /\b(fan|pump|blower|heater|valve|fluid|mist|output|jet|shot
  * selects a mode: at full it would put a bar in its sound mode.
  *
  * Its counterpart for colour channels is `colourCeiling` (heads.ts): a laser, or a colour channel whose range from 0
- * is a function, is no colour; any other is painted, capped below its functions. Two rules on purpose: this one, applied to a colour channel, would reject valid
- * colours cut into several plain ranges.
+ * is a function, is no colour; any other is painted, capped below its functions. Two rules on purpose: this one,
+ * applied to a colour channel, would reject valid colours cut into several plain ranges.
  */
 const isLevel = (caps: { name: string; preset?: string }[]) =>
   caps.length <= 1 || caps.every((c) => /^Intensity/.test(c.preset ?? "") || /intensit|dimm|level|bright|fade|0\s*[-–]\s*100|%|^(off|blackout|closed?|no function|transparent|0)$/i.test(c.name.trim()));

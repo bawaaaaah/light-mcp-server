@@ -537,6 +537,19 @@ export function registerShowLint(reg: CommandRegistry, { runtime, songs, mapping
           warn(`fader ${f.id}`, say(`à 0, il éteint ${darkened.length} projecteur(s) (${darkened.slice(0, 4).join(", ")}${darkened.length > 4 ? "…" : ""}) tant qu'on ne le monte pas`, `at 0 it darkens ${darkened.length} fixture(s) (${darkened.slice(0, 4).join(", ")}${darkened.length > 4 ? "…" : ""}) until it is raised`));
       }
       for (const l of runtime.looks.list()) if (l.channels) checkChannels(`look ${l.id}`, l.channels.targets);
+      // a raw value, or a fader's range, above the ceiling of a colour channel cut into functions starts that function
+      const ceilingOf = (c: { fixture: string; offset: number }) => {
+        const r = runtime.venue.resolve(c.fixture);
+        return "error" in r ? undefined : r.colourCeil.get(c.offset);
+      };
+      const aboveCeiling = (where: string, c: { fixture: string; offset: number }, top: number, what: string, whatEn: string) => {
+        const ceiling = ceilingOf(c);
+        if (ceiling === undefined || top <= ceiling) return;
+        const name = runtime.venue.fixtures.get(c.fixture)?.name ?? c.fixture;
+        warn(where, say(`${name} · canal ${c.offset + 1} : ${what} ${top} dépasse le plafond ${ceiling} de ce canal de couleur : au-delà, une fonction (strobe, programme…) se lance`, `${name} · channel ${c.offset + 1}: ${whatEn} ${top} is above the ${ceiling} ceiling of this colour channel: beyond it, a function (strobe, program…) starts`));
+      };
+      for (const l of runtime.looks.list()) l.channels?.targets.forEach((t, k) => aboveCeiling(`look ${l.id}`, t, Math.max(0, ...l.channels!.steps.map((row) => row[k] ?? 0)), "la valeur brute", "the raw value"));
+      for (const f of runtime.faders.list()) for (const c of f.channels) aboveCeiling(`fader ${f.id}`, c, f.range?.max ?? 255, "la plage va jusqu'à", "the range goes up to");
       // the intentions a song names: known; one of this machine is copied into the show's archives
       const intentionsNow = stack();
       // one of this machine the show names but the schema refuses: the backups go without it

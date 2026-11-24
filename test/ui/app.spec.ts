@@ -5426,6 +5426,25 @@ test("DMX console: shows live values and parks a channel", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("a colour channel cut into functions says its ceiling in the DMX console and the fixture heads", async ({ page }) => {
+  const errors = watchErrors(page);
+  await login(page);
+  await api(page, "venue.fixture.put", { fixture: { id: "cap-red", name: "Rouge plafonné", manufacturer: "Test", model: "Capped Red", mode: "3 Channel", universe: 1, address: 400 } });
+  try {
+    expect(await api(page, "dmx.explain", { universe: 1, channel: 400 })).toMatchObject({ ceiling: { value: 127, above: "Strobe" } });
+    await page.getByRole("button", { name: "Console DMX" }).click();
+    await page.getByRole("button", { name: "Pourquoi ce canal 400" }).click();
+    await expect(page.getByRole("region", { name: "Pourquoi ce canal 400" })).toContainText("Plafonné à 127 : au-delà, Strobe");
+    // the green beside it is a plain level: nothing to say
+    await page.getByRole("button", { name: "Pourquoi ce canal 401" }).click();
+    await expect(page.getByRole("region", { name: "Pourquoi ce canal 401" })).not.toContainText("Plafonné");
+    expect(await api(page, "venue.fixture.heads", { fixture: "cap-red" })).toMatchObject({ heads: [{ channels: [{ name: "Red", ceiling: 127 }, { name: "Green" }, { name: "Blue" }] }] });
+  } finally {
+    await api(page, "venue.fixture.delete", { id: "cap-red" });
+  }
+  expect(errors).toEqual([]);
+});
+
 test("DMX console: « Pourquoi ce canal » names the zone or the halo and the look painting it", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);

@@ -28,6 +28,7 @@ import { FALLBACK_BPM, type HeadStatus, type LockLevel } from "../engine/motion.
 import type { AimOptions } from "../venue/aim.js";
 import type { ColorComponent, FixtureChannel } from "../venue/qxf-import.js";
 import { motionOffsets, verbatimOffsets, type TrackLayer } from "../venue/tracks.js";
+import { functionAbove } from "../venue/heads.js";
 import { emptyFrame, type AttributeFrame, type Canvas, type ResolvedFixture, type Venue, type WheelChoice } from "../venue/venue.js";
 import { AUTO_WHITE, addWeighted, mergeColors, rawLevelApplies, settle, splitByShown, weighted, wholeColorAt, type Color, type FrameColors, type RawWrite, type WeightedColors } from "../venue/frame-merge.js";
 import { slotHex } from "../venue/color-wheel.js";
@@ -228,6 +229,8 @@ export interface ChannelExplanation {
     factor: number;
     dosesRaw?: true;
   };
+  /** A colour channel cut into functions: looks paint it up to `value` only (the top of its level range), never into `above` (the function that starts past it). */
+  ceiling?: { value: number; above?: string };
   /** Not a light channel (a machine channel, pan/tilt, an offset off the definition): neither the grand master nor any DCA doses it. */
   undosed?: true;
   /** A light channel channel faders hold: the DCAs they are linked to (with the groups above, each once, but those in `intensity`) dose the looks writing it, by `factor`. */
@@ -1500,6 +1503,8 @@ export class ShowRuntime {
     const attribute = name && !("error" in r) ? r.def.channels.get(name)?.attribute : undefined;
     // the colour head the channel drives, when the fixture has several (declared or deduced), and whether it is an accent one
     const head = "error" in r || r.heads.has(-1) ? undefined : this.venue.headOf(r, offset);
+    const cap = "error" in r ? undefined : r.colourCeil.get(offset);
+    const above = cap === undefined || "error" in r ? undefined : functionAbove(r.def.channels.get(name ?? ""), cap);
     // the same rule as the frame's (show/dca.ts), on a snapshot taken now
     const index = this.dcaIndex();
     const doses = this.doses(index);
@@ -1576,6 +1581,7 @@ export class ShowRuntime {
       intensity: { grandMaster: this.settings.grandMaster, grandMasterSent: this.grandMasterLevel(), dcas, factor: this.intensityOf(fixture.id, index), ...(rawDosed ? { dosesRaw: true as const } : {}) },
       ...(viaFaders.length ? { faderDcas: { dcas: viaFaders, factor: index.product(viaFaders.map((d) => d.id)) } } : {}),
       ...(kind === "machine" ? { undosed: true as const } : {}),
+      ...(cap === undefined ? {} : { ceiling: { value: cap, ...(above === undefined ? {} : { above }) } }),
       faders,
       rawLooks: motion ? rawLooks.filter((l) => `look:${l.id}` === motion.owner) : rawLooks,
       ...(motion ? { motion } : {}),

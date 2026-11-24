@@ -40,6 +40,8 @@ interface ChannelRow {
   name: string;
   attribute: string;
   color?: string;
+  /** A colour channel cut into functions: looks paint it up to here only. */
+  ceiling?: number;
   /** A channel cut into functions (venue.fixture.channels): its flat ranges, and the same read as modes (T6). */
   ranges?: NamedRange[];
   modes?: ChannelMode[];
@@ -319,6 +321,7 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
         />
         <span className="value">{Math.round(shownLevel * 100)}%</span>
         <label title={c.name}>{c.name}</label>
+        {c.ceiling !== undefined && <small className="hint channel-ceiling">{t.headCeiling.replace("{value}", String(c.ceiling))}</small>}
         {wheelHeld && <small className="hint wheel-held">{t.colours.wheelHeld}</small>}
       </div>
     );

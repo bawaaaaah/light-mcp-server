@@ -82,22 +82,48 @@ export function partOf(channelName: string): { words: string; number?: number } 
 }
 
 /**
+ * A range that sets a level of the colour (its component's name, a dimmer, an intensity, « off », a percentage or an interval
+ * of values, or no name at all). A positive list: any other range of a channel cut into functions (« Rainbow », « Colour
+ * fade », « Effect »…) is taken for a function, and ends the level range.
+ */
+const LEVEL = /\b(red|green|blue|white|amber|uv|ultra ?violet|lime|warm|cold|cool|rouge|vert|bleu|blanc|ambre|jaune|dimmer|intensity|intensite|level|niveau|off|no function|full)\b|%|\d+\s*[-\u2013~]\s*\d+/;
+/** Words that tell a range from a level even beside a colour name (« Colour fade », « Red blink »). */
+const NOT_LEVEL = /rainbow|fade|effect|blink|wave|twinkle|speed|change|cycle|gradient/;
+const isLevelRange = (name: string): boolean => {
+  const n = plain(name).trim();
+  return n === "" || (!FUNCTION.test(n) && !NOT_LEVEL.test(n) && LEVEL.test(n));
+};
+/** Below this DMX value (under a quarter of the travel) a capped colour is too dim to be worth painting: such a channel is not painted. */
+const MIN_COLOUR_CEILING = 63;
+
+/**
  * The highest DMX value a colour channel may be written without starting a function: 255 for a plain intensity, the top of
  * the level range for a channel cut into functions (« Red » 0-127, « Strobe » 128-255 gives 127). Undefined when no colour
- * can be written: a laser (« Red Laser »: Blackout / On / Strobe slow-fast), or a channel whose range from 0 is a function.
- * Pure: it only reads the channel's ranges.
+ * can be written: a laser (« Red Laser »: Blackout / On / Strobe slow-fast), a channel whose range from 0 is a function,
+ * a ceiling under `MIN_COLOUR_CEILING`, or a subtractive channel (cyan, magenta, yellow) cut into functions: a painted RGB
+ * colour does not drive it. Overlapping ranges take the lowest bound, whatever their order. Pure: it only reads the ranges.
  */
 export function colourCeiling(ch: FixtureChannel | undefined): number | undefined {
   if (!ch?.color || /\blaser/.test(plain(ch.name))) return undefined;
   if (ch.capabilities.length <= 1 || !ch.capabilities.some((c) => FUNCTION.test(plain(c.name)))) return 255;
-  const ranges = [...ch.capabilities].sort((a, b) => a.min - b.min);
-  if (ranges[0]!.min !== 0) return undefined;
-  let ceiling: number | undefined;
-  for (const range of ranges) {
-    if (FUNCTION.test(plain(range.name)) || (ceiling !== undefined && range.min > ceiling + 1)) break;
-    ceiling = Math.max(ceiling ?? 0, range.max);
+  if (/^(cyan|magenta|yellow)$/.test(ch.color.toLowerCase())) return undefined;
+  const ranges = [...ch.capabilities].sort((a, b) => a.min - b.min || a.max - b.max);
+  const levels = ranges.filter((c) => isLevelRange(c.name));
+  // the first range that is no level bounds the level range, even when it overlaps one
+  const firstOther = Math.min(...ranges.filter((c) => !isLevelRange(c.name)).map((c) => c.min));
+  if (levels[0]?.min !== 0) return undefined;
+  let top = 0;
+  for (const range of levels) {
+    if (range.min > top + 1) break;
+    top = Math.max(top, range.max);
   }
-  return ceiling;
+  const ceiling = Math.min(top, firstOther - 1);
+  return ceiling < MIN_COLOUR_CEILING ? undefined : ceiling;
+}
+
+/** The name of the function a capped colour channel starts above its ceiling (« Strobe »), for the messages that show the cap. */
+export function functionAbove(ch: FixtureChannel | undefined, ceiling: number): string | undefined {
+  return [...(ch?.capabilities ?? [])].filter((c) => c.min > ceiling).sort((a, b) => a.min - b.min)[0]?.name;
 }
 
 /**

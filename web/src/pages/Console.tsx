@@ -27,6 +27,8 @@ interface Explain extends Pick<ChannelExplanation, "blockedBy"> {
   paintingLooks?: { id: string; name: string; level?: number }[];
   /** Every DCA covering the fixture, each once: `own` is the factor multiplied; `dosesRaw` on its light channel (a raw write there is dosed). */
   intensity?: { grandMaster: number; dcas: { id: string; name: string; own: number; effective: number }[]; factor: number; dosesRaw?: true };
+  /** A colour channel cut into functions: looks paint it up to `value` only. */
+  ceiling?: { value: number; above?: string };
   /** Not a light channel: neither the grand master nor any DCA doses it. */
   undosed?: true;
   /** The DCAs channel faders link to this light channel: they dose the looks writing it too. */
@@ -152,6 +154,11 @@ function WhyPanel({ why, onClose, onError, onRelease }: { why: Explain; onClose:
                 {t.whyWheelGap} {why.wheel.gap.toFixed(3).replace(".", t.decimalMark)}
               </>
             )}
+          </li>
+        )}
+        {why.ceiling && (
+          <li className="why-ceiling">
+            {(why.ceiling.above ? t.whyCeiling.replace("{above}", why.ceiling.above) : t.whyCeilingPlain).replace("{value}", String(why.ceiling.value))}
           </li>
         )}
         {why.track && <li className="why-track">{why.track === "fade" ? t.whyTrackFade : t.whyTrackJump}</li>}

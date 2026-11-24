@@ -6,7 +6,7 @@ import { ScopeRadio, type SettingScope as Scope } from "./SegmentedRadio";
 interface HeadRow {
   head: number;
   accent: boolean;
-  channels: { name: string }[];
+  channels: { name: string; ceiling?: number }[];
 }
 
 /** What venue.fixture.heads answers. */
@@ -105,7 +105,7 @@ export function FixtureHeads({ fixture, onSaved, command = cmd }: { fixture: str
               <ScopeRadio value={scope} onChange={setScope} />
               {note && <small className="hint">{note}</small>}
               {shown.rows.map((h) => {
-                const names = h.channels.map((c) => c.name).join(", ");
+                const names = h.channels.map((c) => (c.ceiling === undefined ? c.name : `${c.name} (${t.headCeiling.replace("{value}", String(c.ceiling))})`)).join(", ");
                 const locked = h.head === lastFull;
                 return (
                   // keyed by the head's number, which the accent never moves: the focus stays on the head toggled

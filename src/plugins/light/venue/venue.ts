@@ -759,11 +759,14 @@ export class Venue {
         // correction does not touch a mode that declares its own), then the model's correction, the definition, 540°/270°
         const { panMax, tiltMax } = travelOf(def, mode, this.modelTravelOf(patch), patch.overrides?.travel);
         const colourCeil = new Map<number, number>();
-        for (const comps of heads.values())
+        for (const comps of heads.values()) {
           for (const off of Object.values(comps)) {
             const ceiling = colourCeiling(def.channels.get(mode.channels[off] ?? ""));
-            if (ceiling !== undefined && ceiling < 255) colourCeil.set(off, ceiling);
+            if (ceiling !== undefined && ceiling < 255) {
+              colourCeil.set(off, ceiling);
+            }
           }
+        }
         result = { ...(goboWheels.length && { goboWheels }), ...(tracks ? { tracks } : {}), patch, def, mode, heads, accent: found.accent, colourCeil, follow: corrected?.follow ?? true, deducedHeads: found.deduced, escapedColours: found.escaped, dimmers, strobes, pan, tilt, panMax, tiltMax, beamAngle: mode.beamAngle ?? def.beamAngle, beamAngleMin: mode.beamAngleMin ?? def.beamAngleMin, zoom: zoomOf(def, mode), wheel, shutterOpen, lampOnly, levelDimmer };
         if (tracks) tracks.ranges = activeFadeRanges(result, this.modelRecord(patch)?.overrides.fadeRanges, to.mode ?? patch.mode);
       }
@@ -872,7 +875,8 @@ export class Venue {
       // the full heads' colour offsets class a look; an accent head's (a halo) fade by their colours but class none
       const colorOffsets = new Set<number>();
       const accentOffsets = new Set<number>();
-      if (raws) for (const [h, comps] of r.heads) for (const off of Object.values(comps)) (r.accent.has(h) ? accentOffsets : colorOffsets).add(off);
+      // a capped colour channel (cut into functions) is painted only: a look's raw value there is a machine channel's, written as it is
+      if (raws) for (const [h, comps] of r.heads) for (const off of Object.values(comps)) if (!r.colourCeil.has(off)) (r.accent.has(h) ? accentOffsets : colorOffsets).add(off);
       const painted = frame.colors.get(patch.id);
       // The looks on this fixture, each in one class (docs/specs/engine-effects-timing.md, « Fondu des
       // canaux bruts d'un look »): one that paints it or writes one of its colour offsets doses its light
@@ -926,7 +930,10 @@ export class Venue {
         for (const [h, comps] of r.heads) {
           const color = painted.get(h) ?? (r.accent.has(h) && !r.follow ? undefined : wholeColorAt(painted.get(-1), h));
           if (!color) continue;
-          for (const [comp, off] of Object.entries(comps) as [ColorComponent, number][]) write(off, (color[comp] ?? 0) * (r.colourCeil.get(off) ?? 255) * colorScale);
+          for (const [comp, off] of Object.entries(comps) as [ColorComponent, number][]) {
+            const ceiling = r.colourCeil.get(off) ?? 255;
+            write(off, Math.min((color[comp] ?? 0) * ceiling * colorScale, ceiling)); // a hard bound: a colour above 1 never passes it
+          }
         }
       }
       if (raws) {
