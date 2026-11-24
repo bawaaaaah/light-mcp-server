@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { expect, test, type Locator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
+import { expect, request as pwRequest, test, type Locator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
 
 /** The UI test server's port, as playwright.config.ts starts it (UI_PORT, 8799 by default). */
 const PORT = Number(process.env.UI_PORT ?? 8799);
@@ -58,6 +58,34 @@ async function api(page: Page, name: string, args: unknown = {}): Promise<unknow
       await page.waitForLoadState("load");
     }
   }
+}
+
+/** Commands through a request context of its own, with the session token read while the page was alive: it still works when the page is gone (a test cut by the timeout). */
+type Desk = { call: (name: string, args?: unknown) => Promise<unknown>; dispose: () => Promise<void> };
+async function standalone(page: Page): Promise<Desk> {
+  const token = await page.evaluate(() => sessionStorage.getItem("token"));
+  const ctx = await pwRequest.newContext({ baseURL: `http://127.0.0.1:${PORT}`, extraHTTPHeaders: { authorization: `Bearer ${token}` } });
+  return {
+    async call(name, args = {}) {
+      const res = await ctx.post(`/api/plugins/light/commands/${name}`, { data: args });
+      if (!res.ok()) throw new Error(`${name}: HTTP ${res.status()}`); // unlike api(), a refusal is seen
+      return ((await res.json()) as { result: unknown }).result;
+    },
+    dispose: () => ctx.dispose(),
+  };
+}
+
+/** Runs every restoring step in a try of its own, so one failure never stops the others; the failures are reported at the end (soft). */
+async function restoreAll(steps: [string, () => Promise<unknown>][]): Promise<void> {
+  const failed: string[] = [];
+  for (const [label, run] of steps) {
+    try {
+      await run();
+    } catch (err) {
+      failed.push(`${label}: ${String(err).split("\n")[0]}`);
+    }
+  }
+  expect.soft(failed, "restoration steps that failed").toEqual([]);
 }
 
 /** Waits out the launch guard, then launches from the preview sheet and waits for it to close. */
@@ -5639,6 +5667,7 @@ test("XY pad moves the heads and hands them back to the looks", async ({ page })
 test("look editor: create with a live preview, then paint steps", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
+  const desk = await standalone(page);
   await api(page, "look.stopall");
   await api(page, "look.delete", { id: "mon-damier" }); // left by an earlier run that failed half way: start clean
   try {
@@ -5695,11 +5724,13 @@ test("look editor: create with a live preview, then paint steps", async ({ page 
       .poll(async () => ((await api(page, "look.list")) as { id: string; technique: { kind: string } }[]).find((l) => l.id === "mon-damier")!.technique.kind)
       .toBe("damier");
   } finally {
-    // leaves nothing behind (the test runs again as the first time), whatever failed above
-    await api(page, "look.stopall");
-    await api(page, "look.delete", { id: "mon-damier" });
-    // the api helper ignores the HTTP status: read the list back to be sure it is gone
-    expect.soft(((await api(page, "look.list")) as { id: string }[]).some((l) => l.id === "mon-damier")).toBe(false);
+    // leaves nothing behind (the test runs again as the first time), whatever failed above, the page gone or not
+    await restoreAll([
+      ["look.stopall", () => desk.call("look.stopall")],
+      ["look.delete", () => desk.call("look.delete", { id: "mon-damier" })],
+      ["look gone", async () => expect(((await desk.call("look.list")) as { id: string }[]).some((l) => l.id === "mon-damier")).toBe(false)],
+      ["dispose", () => desk.dispose()],
+    ]);
   }
   expect(errors).toEqual([]);
 });
@@ -5857,6 +5888,7 @@ test("machine button: a look with raw channels and no colour", async ({ page }) 
 test("look editor: in a window, cells in the canvas's order by default, the stage's order on demand, the preview played on the stage", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
+  const desk = await standalone(page);
   // Bar 1 on the jardin side of Bar 0
   const list = (await api(page, "venue.fixture.list")) as { id: string; position?: object }[];
   const before = Object.fromEntries(list.map((f) => [f.id, f]));
@@ -5891,15 +5923,22 @@ test("look editor: in a window, cells in the canvas's order by default, the stag
     // cell 4 was painted: it lights Bar 1's first head on the plan, and no other head of either bar
     const heads = (id: string) => editor.locator(`.stage-plan g.fixture[data-fixture="${id}"] > g > rect:not(.selection):not(.strobe-outline):not(.bar-outline)`);
     const fills = (id: string) => heads(id).evaluateAll((rs) => rs.map((r) => r.getAttribute("fill") ?? ""));
-    const dark = (f: string) => f === "#000000";
-    await expect.poll(async () => (await fills("bar-1")).map(dark)).toEqual([false, true, true, true]);
-    expect((await fills("bar-0")).map(dark)).toEqual([true, true, true, true]);
+    const painted = saved[4]!.toLowerCase(); // the colour of cell 4, as saved
+    expect(painted).toMatch(/^#[0-9a-f]{6}$/);
+    expect(painted).not.toBe("#000000");
+    await expect.poll(() => fills("bar-1")).toEqual([painted, "#000000", "#000000", "#000000"]);
+    expect(await fills("bar-0")).toEqual(["#000000", "#000000", "#000000", "#000000"]);
     await page.screenshot({ path: "test-results/look-editor-stage.png", fullPage: true });
     await editor.getByRole("button", { name: "Fermer" }).click();
     await expect(editor).toHaveCount(0);
   } finally {
-    await api(page, "look.delete", { id: "ordre-scene" });
-    for (const id of ["bar-0", "bar-1"]) await api(page, "venue.fixture.put", { fixture: before[id] });
+    await restoreAll([
+      ["look.delete", () => desk.call("look.delete", { id: "ordre-scene" })],
+      ["bar-0", () => desk.call("venue.fixture.put", { fixture: before["bar-0"] })],
+      ["bar-1", () => desk.call("venue.fixture.put", { fixture: before["bar-1"] })],
+      ["fixtures back", async () => expect(((await desk.call("venue.fixture.list")) as { id: string }[]).filter((f) => f.id.startsWith("bar-"))).toEqual(list.filter((f) => f.id.startsWith("bar-")))],
+      ["dispose", () => desk.dispose()],
+    ]);
   }
   expect(errors).toEqual([]);
 });
@@ -6370,27 +6409,32 @@ test("storyboard of a song, shown and downloadable", async ({ page }) => {
 test("live 2D stage preview follows the output", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  // the test places the bars, drops the unplaced spot on the stage and draws two zones. Start clean (a run cut by the timeout has no page left to clean up in):
-  // no fixture placed, no zone of its own. The finally puts it all back as found.
-  await api(page, "look.stopall");
-  for (const f of (await api(page, "venue.fixture.list")) as { id: string; position?: object }[]) {
-    const { position: _gone, ...unplaced } = f;
-    if (f.position) await api(page, "venue.fixture.put", { fixture: unplaced });
-  }
-  for (const id of ["scene", "pupitre"]) await api(page, "stage.zone.delete", { id });
-  const fixturesBefore = (await api(page, "venue.fixture.list")) as { id: string; position?: object }[];
-  const zonesBefore = new Set(((await api(page, "stage.zone.list")) as { id: string }[]).map((z) => z.id));
+  // The test places the bars, drops the unplaced spot on the stage and draws two zones. What it finds is saved first (complete fixtures, complete zones);
+  // then the stage is emptied, as the test needs it, and the finally puts the saved state back, through a client that needs no page.
+  const desk = await standalone(page);
+  type Fx = { id: string; position?: object };
+  type Zone = { id: string };
+  const fixturesBefore = (await desk.call("venue.fixture.list")) as Fx[];
+  const zonesBefore = (await desk.call("stage.zone.list")) as Zone[];
   let strobe: { universe: number; channels: number[] } | undefined;
   try {
+    await api(page, "look.stopall");
+    for (const f of fixturesBefore) {
+      const { position: _gone, ...unplaced } = f;
+      if (f.position) await desk.call("venue.fixture.put", { fixture: unplaced });
+    }
+    for (const own of zonesBefore.filter((x) => ["scene", "pupitre"].includes(x.id))) await desk.call("stage.zone.delete", { id: own.id });
     await page.locator("nav.pages button", { hasText: "Lieu" }).click();
     const plan = page.locator(".stage-plan svg");
     await expect(plan).toBeVisible();
     await expect(plan.locator("g.fixture")).toHaveCount(3);
     await expect(page.locator(".stage-plan .hint")).toContainText("3 projecteur(s) sans position");
-    const bar = plan.locator('g.fixture[data-fixture="bar-0"] rect');
-    await expect(bar.first()).toHaveAttribute("fill", "#000000");
+    // the heads only: the bar's outline has fill "none" whatever the output is
+    const bar = plan.locator('g.fixture[data-fixture="bar-0"] > g > rect:not(.selection):not(.strobe-outline):not(.bar-outline)');
+    const barFills = () => bar.evaluateAll((rs) => rs.map((r) => r.getAttribute("fill")));
+    await expect.poll(barFills).toEqual(["#000000", "#000000", "#000000", "#000000"]);
     await api(page, "look.go", { id: "masks" });
-    await expect.poll(async () => (await bar.evaluateAll((rs) => rs.map((r) => r.getAttribute("fill")))).some((f) => f !== "#000000")).toBe(true); // lit, live
+    await expect.poll(barFills).toEqual(["#ff0000", "#ff0000", "#ff0000", "#ff0000"]); // lit, live: masks is red on every head
     await page.screenshot({ path: "test-results/stage-preview.png", fullPage: true });
     // zoom: the plan grows inside its frame, which scrolls; back to the whole room
     const frame = page.locator(".stage-plan .plan-scroll");
@@ -6444,8 +6488,10 @@ test("live 2D stage preview follows the output", async ({ page }) => {
     await expect(page.locator(".stage-plan .hint")).not.toContainText("sans position");
     await page.getByLabel("Placer les projecteurs").uncheck();
     await page.getByLabel("Viser avec les lyres").check();
+    const spotManual = async () => ((await api(page, "position.list")) as { id: string; manual: unknown }[]).find((h) => h.id === "spot")?.manual;
+    expect(await spotManual()).toBeNull(); // the spot exists and has no aim yet
     await plan.click({ position: { x: 300, y: 60 } }); // the head, now placed, aims at the clicked spot
-    await expect.poll(async () => ((await api(page, "position.list")) as { id: string; manual: unknown }[]).find((h) => h.id === "spot")?.manual).not.toBeNull();
+    await expect.poll(spotManual).toMatchObject({ pan: expect.any(Number), tilt: expect.any(Number) });
     // front view: heights; dragging a bar up raises it
     await page.getByRole("button", { name: "Face", exact: true }).click();
     await expect(page.locator(".stage-plan .hint")).toContainText("hauteurs");
@@ -6464,15 +6510,20 @@ test("live 2D stage preview follows the output", async ({ page }) => {
     await page.getByLabel("Placer les projecteurs").uncheck();
     await page.getByRole("button", { name: "Dessus", exact: true }).click();
   } finally {
-    await api(page, "look.stopall");
-    await api(page, "position.release");
-    if (strobe) await api(page, "dmx.release", strobe);
-    for (const f of fixturesBefore) await api(page, "venue.fixture.put", { fixture: f });
-    for (const id of ["scene", "pupitre"]) if (!zonesBefore.has(id)) await api(page, "stage.zone.delete", { id });
-    // the api helper ignores the HTTP status: read both back
-    const back = (await api(page, "venue.fixture.list")) as { id: string; position?: object }[];
-    expect.soft(back.map((f) => [f.id, f.position])).toEqual(fixturesBefore.map((f) => [f.id, f.position]));
-    expect.soft(((await api(page, "stage.zone.list")) as { id: string }[]).map((z) => z.id).sort()).toEqual([...zonesBefore].sort());
+    await restoreAll([
+      ["look.stopall", () => desk.call("look.stopall")],
+      ["position.release", () => desk.call("position.release")],
+      ["dmx.release", async () => strobe && desk.call("dmx.release", strobe)],
+      ["fixtures", async () => { for (const f of fixturesBefore) await desk.call("venue.fixture.put", { fixture: f }); }],
+      ["extra zones", async () => {
+        const keep = new Set(zonesBefore.map((z) => z.id));
+        for (const z of (await desk.call("stage.zone.list")) as Zone[]) if (!keep.has(z.id)) await desk.call("stage.zone.delete", { id: z.id });
+      }],
+      ["zones", async () => { for (const z of zonesBefore) await desk.call("stage.zone.put", { zone: z }); }],
+      ["fixtures back", async () => expect(await desk.call("venue.fixture.list")).toEqual(fixturesBefore)],
+      ["zones back", async () => expect(await desk.call("stage.zone.list")).toEqual(zonesBefore)],
+      ["dispose", () => desk.dispose()],
+    ]);
   }
   expect(errors).toEqual([]);
 });
@@ -6582,10 +6633,20 @@ test("restoring a backup shows the differences first", async ({ page }) => {
 test("guided calibration of a moving head", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await api(page, "stage.zone.delete", { id: "marque" }); // left by a run cut by the timeout: start clean
-  const spot = ((await api(page, "venue.fixture.list")) as { id: string }[]).find((f) => f.id === "spot")!;
-  await api(page, "venue.fixture.put", { fixture: { ...spot, position: { x: 0, y: 2, z: 5 }, mount: "hung" } });
+  // saved before the first change: the head as it is, its aim, the zones; put back by a client that needs no page
+  const desk = await standalone(page);
+  type Head = { id: string; orientation?: { yaw: number } };
+  const spotBefore = ((await desk.call("venue.fixture.list")) as Head[]).find((f) => f.id === "spot")!;
+  const zonesBefore = (await desk.call("stage.zone.list")) as { id: string }[];
+  const manualOf = async () => ((await desk.call("position.list")) as { id: string; manual: unknown }[]).find((h) => h.id === "spot")?.manual;
+  expect(await manualOf()).toBeNull(); // no aim on the spot to start with: the test's own is the only one
   try {
+    await desk.call("calibration.clear", { fixture: "spot" }); // marks of a run cut half way
+    // a head with no orientation: what shows afterwards comes from « Appliquer »
+    const { orientation: _none, ...bare } = spotBefore;
+    await desk.call("venue.fixture.put", { fixture: { ...bare, position: { x: 0, y: 2, z: 5 }, mount: "hung" } });
+    await desk.call("stage.zone.delete", { id: "marque" }).catch(() => undefined); // none when the show has not one
+    expect(((await desk.call("venue.fixture.list")) as Head[]).find((f) => f.id === "spot")!.orientation).toBeUndefined();
     await api(page, "stage.zone.put", { zone: { id: "marque", name: "Marque", type: "stage", polygon: [[-3, 0], [-2, 0], [-2, 1], [-3, 1]] } });
     await page.locator("nav.pages button", { hasText: "Lieu" }).click();
     await page.getByText("Calibrer les lyres").click();
@@ -6612,13 +6673,26 @@ test("guided calibration of a moving head", async ({ page }) => {
     await page.screenshot({ path: "test-results/calibration.png", fullPage: true });
     page.once("dialog", (d) => void d.accept()); // random aiming: a large error, confirmation asked
     await box.getByRole("button", { name: "Appliquer" }).click();
-    await expect.poll(async () => ((await api(page, "venue.fixture.list")) as { id: string; orientation?: { yaw: number } }[]).find((f) => f.id === "spot")?.orientation).toBeTruthy();
+    const reported = Number(/yaw (-?[\d.]+)°/.exec((await box.locator(".report").textContent()) ?? "")?.[1]);
+    expect(Number.isNaN(reported)).toBe(false);
+    await expect.poll(async () => ((await api(page, "venue.fixture.list")) as Head[]).find((f) => f.id === "spot")?.orientation?.yaw).toBeCloseTo(reported, 1); // the persisted result is the one reported
   } finally {
-    // the tests after this one find the head as it was (its orientation solved here comes from a random aiming) and no zone left
-    await api(page, "venue.fixture.put", { fixture: spot });
-    await api(page, "position.release", { fixtures: ["spot"] });
-    await api(page, "stage.zone.delete", { id: "marque" });
-    expect.soft(((await api(page, "stage.zone.list")) as { id: string }[]).some((z) => z.id === "marque")).toBe(false);
+    // the tests after this one find the head as it was (its orientation solved here comes from a random aiming), without an aim, and no zone of ours
+    await restoreAll([
+      ["spot", () => desk.call("venue.fixture.put", { fixture: spotBefore })],
+      ["position.release", () => desk.call("position.release", { fixtures: ["spot"] })],
+      ["calibration.clear", () => desk.call("calibration.clear", { fixture: "spot" })],
+      ["extra zones", async () => {
+        const keep = new Set(zonesBefore.map((z) => z.id));
+        for (const z of (await desk.call("stage.zone.list")) as { id: string }[]) if (!keep.has(z.id)) await desk.call("stage.zone.delete", { id: z.id });
+      }],
+      ["zones", async () => { for (const z of zonesBefore) await desk.call("stage.zone.put", { zone: z }); }],
+      ["spot back", async () => expect(((await desk.call("venue.fixture.list")) as Head[]).find((f) => f.id === "spot")).toEqual(spotBefore)],
+      ["aim back", async () => expect(await manualOf()).toBeNull()],
+      ["marks back", async () => expect(await desk.call("calibration.list", { fixture: "spot" })).toEqual([])],
+      ["zones back", async () => expect(await desk.call("stage.zone.list")).toEqual(zonesBefore)],
+      ["dispose", () => desk.dispose()],
+    ]);
   }
   expect(errors).toEqual([]);
 });
