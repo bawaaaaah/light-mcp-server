@@ -551,7 +551,7 @@ Questions en attente de l'utilisateur : voir `docs/plans/00-questions-en-attente
 - Confirmer les origines autorisées du reset volontaire (`ui`, `cli`, `mcp` + `confirm`).
 
 À corriger ou trancher :
-- En « dernier », un look **indépendant** qui entre sur un autre saute encore (sujet moteur général, lié au T5).
+- ~~En « dernier », un look **indépendant** qui entre sur un autre saute encore~~ : couvert par T5 (2026-11-24). Sur une piste activée et cochée, l'entrée fond (vérifié en régie le 2026-11-11) ; sur un canal non coché, le saut à l'entrée est le comportement décidé le 2026-11-11 (question 2). Voir la spec moteur, « Pistes fondables ».
 - ~~Halo peint explicitement ou halo suivi d'un look plus tardif~~ : tranché le 2026-11-24, le dernier look lancé gagne (comportement actuel).
 - Les canaux couleur à plages de fonction ne sont plus peints : les plafonner à la plage d'intensité plutôt ?
 - ~~Le Blackout met à zéro les canaux de contrôle~~ : tranché le 2026-11-24, le Blackout reste un noir complet, tous canaux à zéro (comportement actuel).

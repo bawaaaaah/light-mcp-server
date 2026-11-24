@@ -23,6 +23,9 @@ test("shows appended fixtures at the end of the step grid and preview by default
   ];
   await desk(page, "venue.canvas.put", { canvas });
   await desk(page, "look.put", { look });
+  // the canvas's own fixture, placed by this test on the cour side: whatever an earlier test left, the stage's order is known
+  const spot = (await desk<{ id: string; position?: object }[]>(page, "venue.fixture.list")).find((f) => f.id === "spot")!;
+  await desk(page, "venue.fixture.put", { fixture: { ...spot, position: { x: 1, y: 0, z: 2 } } });
   let addedDefinition: string | undefined;
   try {
     const definition = await desk<{ file: string; folder: string; unchanged?: true }>(page, "fixture.definition.add", {
@@ -71,6 +74,7 @@ test("shows appended fixtures at the end of the step grid and preview by default
     await desk(page, "look.delete", { id: look.id });
     await desk(page, "venue.canvas.delete", { id: canvas.id });
     for (const fixture of fixtures) await desk(page, "venue.fixture.delete", { id: fixture.id });
+    await desk(page, "venue.fixture.put", { fixture: spot });
     if (addedDefinition) {
       const { trash } = await desk<{ trash: string }>(page, "library.delete", { id: addedDefinition });
       await desk(page, "library.trash.empty", { ids: [trash] });
