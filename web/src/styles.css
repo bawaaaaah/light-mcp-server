@@ -4344,13 +4344,24 @@ ul.online {
   border-bottom: 1px solid var(--line);
 }
 .note-group .note-text {
+  align-self: start;
+  min-width: 0;
   margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  overflow-wrap: anywhere;
   cursor: text;
   color: var(--muted);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+.note-editor textarea {
+  width: 100%;
+  min-width: 0;
 }
 @media (max-width: 600px) {
   .note-group li {

@@ -12663,3 +12663,38 @@ test("a fixture set not installed through show.settings.set is unticked on the V
   await expect(box).toBeChecked();
   expect(errors).toEqual([]);
 });
+
+test.describe("Show, Songs and Notes review", () => {
+  const open = async (page: Page, name: string) => {
+    await login(page);
+    await page.locator("nav.pages").getByRole("button", { name, exact: true }).click();
+  };
+  const note = async (page: Page) => {
+    await open(page, "Notes");
+    return page.locator(".note-group li").filter({ has: page.locator("strong", { hasText: /^checker$/ }) });
+  };
+
+  test("keyboard editing focuses the note field and restores focus after save", async ({ page }) => {
+    await page.route("**/commands/notes.set", (route) => route.fulfill({ json: { result: { notes: "note de test enregistrée" } } }));
+    const row = await note(page);
+    const button = row.getByRole("button", { name: /^note de test/ });
+    await button.press("Enter");
+    await expect(row.getByRole("textbox")).toBeFocused();
+    await row.getByRole("button", { name: "Enregistrer" }).click();
+    await expect(button).toBeFocused();
+  });
+
+  test("Escape and Cancel discard the note draft and restore focus", async ({ page }) => {
+    const row = await note(page);
+    const button = row.getByRole("button", { name: /^note de test/ });
+    const textbox = row.getByRole("textbox");
+    for (const cancel of [() => textbox.press("Escape"), () => row.getByRole("button", { name: "Annuler" }).click()]) {
+      await button.press("Enter");
+      await expect(textbox).toHaveValue(/^note de test/);
+      await textbox.fill("Brouillon");
+      await cancel();
+      await expect(textbox).toHaveCount(0);
+      await expect(button).toBeFocused();
+    }
+  });
+});
