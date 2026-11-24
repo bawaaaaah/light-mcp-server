@@ -1,9 +1,10 @@
-import type { ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import { useT } from "../i18n-context";
 import { FaderTrack } from "../components/FaderTrack";
 import { applyColour, ColourPresetPicker, releaseColour } from "../components/ColourFavorites";
 import { useColoursApplied } from "../hooks/useColourPresets";
 import { SmoothedMark } from "./marks";
+import { pressHandlers } from "./press";
 import type { WidgetProps } from "./env";
 
 /** A DCA's fader (docs/specs/groups-masters.md): its limits, its effective level, Mute, Flash, and a saved colour (T41). */
@@ -13,6 +14,23 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
   const appliedColours = useColoursApplied();
   const { edit, may, locked, run } = env;
   const g = env.groupById.get(w.target ?? "");
+  // Flash is a held button: on while pressed, off on release wherever the pointer is (pressHandlers, « momentary »)
+  const [flashing, setFlashing] = useState(false);
+  const flash = useRef<{ id: string; on: boolean } | null>(null);
+  const setFlash = (id: string, on: boolean) => {
+    if ((flash.current?.on ?? false) === on) return;
+    flash.current = { id, on };
+    setFlashing(on);
+    void run("group.flash", { id, on });
+  };
+  // the widget leaves while held (edit mode, page change): the DCA must not stay at full
+  useEffect(
+    () => () => {
+      if (flash.current?.on) void run("group.flash", { id: flash.current.id, on: false });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- cleanup only, `run` of the last render is enough
+    [],
+  );
   if (!g) return <div className="fill missing">{w.target}</div>;
   // stop mode: the fader is shown where the DCA really is (on the mark when pushed past it)
   const shown = g.limits?.mode === "scale" ? (g.master?.level ?? 1) : Math.min(g.limits?.max ?? 1, Math.max(g.limits?.min ?? 0, g.master?.level ?? 1));
@@ -51,7 +69,7 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
         <button className={g.master?.mute ? "mute on" : "mute"} title={t.muteHelp} aria-label={`${t.muteHelp} ${w.label ?? g.name}`} {...locked("commands:level")} onClick={() => void run("group.mute", { id: g.id, mute: !g.master?.mute })}>
           M
         </button>
-        <button title={t.flashHelp} aria-label={`${t.flashHelp} ${w.label ?? g.name}`} {...locked("commands:trigger")} onPointerDown={() => void run("group.flash", { id: g.id, on: true })} onPointerUp={() => void run("group.flash", { id: g.id, on: false })}>
+        <button className={flashing ? "flash on" : "flash"} aria-pressed={flashing} title={t.flashHelp} aria-label={`${t.flashHelp} ${w.label ?? g.name}`} {...locked("commands:trigger")} {...pressHandlers(env, "momentary", flashing, () => setFlash(g.id, true), () => setFlash(g.id, false))}>
           F
         </button>
         {/* a saved colour on the group's fixtures (T41) */}

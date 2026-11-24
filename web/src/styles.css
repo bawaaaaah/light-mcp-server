@@ -340,8 +340,10 @@ main {
 .live-gamepad-targets select:disabled {
   opacity: 0.85;
 }
+/* white on #b91c1c: 6.5:1 (the lighter --danger gave the label 3.2:1) */
 .panic {
-  background: var(--danger);
+  background: #b91c1c;
+  color: #fff;
   border: none;
   font-weight: 700;
   padding: 0.8em 1.4em;
@@ -377,7 +379,7 @@ main {
 }
 .look.on {
   background: var(--on);
-  color: #062;
+  color: #031a0c; /* 8.5:1 on --on (#062 gave 3:1) */
   border-color: var(--on);
   font-weight: 600;
 }
@@ -416,6 +418,12 @@ main {
 }
 .mute.on {
   background: var(--danger);
+}
+/* a held Flash: lit while pressed */
+.fader button.flash.on {
+  background: var(--warn);
+  color: #1a1100;
+  border-color: var(--warn);
 }
 .channels {
   display: grid;
@@ -6908,7 +6916,7 @@ button.position-button .position-no-right {
 }
 button.position-button.on {
   background: var(--on);
-  color: #062;
+  color: #031a0c; /* 8.5:1 on --on (#062 gave 3:1) */
   border-color: var(--on);
   font-weight: 600;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--on) 40%, transparent), 0 0 18px color-mix(in srgb, var(--on) 45%, transparent);
