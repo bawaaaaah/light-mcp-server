@@ -37,6 +37,7 @@ export function SongsPage(): ReactElement {
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<SongDraft | null>(null);
   const [editingSetlist, setEditingSetlist] = useState<SetlistDraft | null>(null);
+  const [showAllSongs, setShowAllSongs] = useState(false);
   const state = useTopic<SongState>("light:song", { follow: true });
 
   const refresh = useCallback(() => {
@@ -63,13 +64,30 @@ export function SongsPage(): ReactElement {
   }, []);
 
   const current = setlists.find((s) => s.id === state.setlist);
-  const ordered = current ? current.songs.map((id) => songs.find((s) => s.id === id)).filter((s): s is Song => Boolean(s)) : songs;
+  const ordered = current && !showAllSongs ? current.songs.map((id) => songs.find((s) => s.id === id)).filter((s): s is Song => Boolean(s)) : songs;
 
   return (
     <div className="songs">
       <section className="bar">
-        <select aria-label={t.setlist} value={state.setlist ?? ""} onChange={(e) => e.target.value && void run("setlist.select", { id: e.target.value })}>
-          <option value="">{t.setlist} —</option>
+        <select
+          aria-label={t.setlist}
+          value={showAllSongs ? "" : current?.id ?? ""}
+          onChange={(e) => {
+            const id = e.target.value;
+            if (!id) {
+              setShowAllSongs(true);
+              return;
+            }
+            if (id === current?.id) {
+              setShowAllSongs(false);
+              return;
+            }
+            void cmd("setlist.select", { id })
+              .then(() => setShowAllSongs(false))
+              .catch((failure: Error) => setError(failure.message));
+          }}
+        >
+          <option value="">{t.allSongs}</option>
           {setlists.map((s) => (
             <option key={s.id} value={s.id}>
               {s.name}
@@ -86,9 +104,14 @@ export function SongsPage(): ReactElement {
         <button className="ghost" onClick={() => setEditing(newSong())}>
           + {t.newSong}
         </button>
-        <button className="ghost" onClick={() => setEditingSetlist(current ? { ...current } : { id: "", name: "", songs: [] })}>
-          {current ? `✎ ${t.setlist}` : `+ ${t.newSetlist}`}
+        <button className="ghost" onClick={() => setEditingSetlist({ id: "", name: "", songs: [] })}>
+          + {t.newSetlist}
         </button>
+        {current && (
+          <button className="ghost" onClick={() => setEditingSetlist({ ...current })}>
+            ✎ {t.editSetlist}
+          </button>
+        )}
         <button className="ghost" onClick={() => void cmd<string>("export.cuesheet", state.setlist ? { setlist: state.setlist } : {}).then(setSheet)}>
           {t.cuesheet}
         </button>
@@ -168,7 +191,7 @@ export function SongsPage(): ReactElement {
               ▤
             </button>
             <button
-              className="ghost"
+              className="ghost touch-target"
               aria-label={`${t.edit} ${song.title}`}
               onClick={(e) => {
                 e.stopPropagation();
@@ -200,7 +223,14 @@ export function SongsPage(): ReactElement {
             <a href={board.url} download={`${board.title}.svg`}>
               ⤓ SVG
             </a>{" "}
-            <button className="ghost" onClick={() => setBoard(null)}>
+            <button
+              className="ghost"
+              aria-label={t.closeBoard}
+              onClick={() => {
+                URL.revokeObjectURL(board.url);
+                setBoard(null);
+              }}
+            >
               ✕
             </button>
           </h2>

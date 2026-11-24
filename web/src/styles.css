@@ -648,6 +648,13 @@ button.danger {
   font-size: 0.75rem;
 }
 
+.song .look.on {
+  color: #111;
+}
+.song .look.on .cue {
+  color: inherit;
+}
+
 tr.muted td {
   color: var(--muted);
 }
@@ -1662,7 +1669,17 @@ table.sections th {
   margin-left: -1px;
   background: var(--text);
   opacity: 0.8;
-  pointer-events: none;
+}
+.timeline .cue-mark:focus {
+  z-index: 1;
+  width: 4px;
+  background: var(--accent);
+  outline: 2px solid var(--bg);
+  outline-offset: 0;
+  opacity: 1;
+}
+.timeline-caption {
+  margin: 0.25em 0;
 }
 table.cues select {
   max-width: 14em;
@@ -3644,6 +3661,72 @@ main table {
   input,
   select {
     max-width: 100%;
+  }
+}
+
+@media (pointer: coarse) {
+  button.touch-target {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* Keep each item's controls and details together on a narrow screen. */
+@media (max-width: 600px) {
+  .stacked-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .stacked-table tbody {
+    display: block;
+  }
+  .stacked-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25em 0.5em;
+    padding: 0.45em 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .stacked-table td {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .stacked-table td[data-label],
+  .cues.stacked-table td:first-child {
+    flex-basis: 100%;
+  }
+  .stacked-table td[data-label] {
+    display: grid;
+    grid-template-columns: minmax(0, 7em) minmax(0, 1fr);
+    align-items: center;
+    gap: 0.5em;
+  }
+  .stacked-table td[data-label]::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+  .stacked-table td.empty-field {
+    display: none;
+  }
+  table.sections.stacked-table input:not([type]) {
+    min-width: 0;
+  }
+  .stacked-table:not(.cues) td:nth-child(2),
+  .stacked-table .section-heading > :is(input, select) {
+    flex: 1;
+  }
+  .stacked-table .section-heading,
+  .stacked-table .section-heading > .row {
+    flex-wrap: nowrap;
+  }
+  .stacked-table .section-heading > select {
+    min-width: 0;
   }
 }
 

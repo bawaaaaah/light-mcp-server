@@ -12665,14 +12665,101 @@ test("a fixture set not installed through show.settings.set is unticked on the V
 });
 
 test.describe("Show, Songs and Notes review", () => {
+  const phone = { width: 390, height: 844 };
   const open = async (page: Page, name: string) => {
     await login(page);
     await page.locator("nav.pages").getByRole("button", { name, exact: true }).click();
+  };
+  const editSong = async (page: Page) => {
+    await open(page, "Chants");
+    await page.getByRole("button", { name: "Modifier Chant test" }).click();
+    return page.locator(".song-editor");
   };
   const note = async (page: Page) => {
     await open(page, "Notes");
     return page.locator(".note-group li").filter({ has: page.locator("strong", { hasText: /^checker$/ }) });
   };
+
+  async function publishSongState(page: Page, data: object) {
+    await page.routeWebSocket(/\/api\/ws/, (socket) => {
+      const server = socket.connectToServer();
+      server.onMessage((wire) => {
+        socket.send(wire);
+        if (typeof wire !== "string") return;
+        const message = JSON.parse(wire) as { t: string; topic?: string };
+        if (message.t === "ack" && message.topic === "light:song") {
+          socket.send(JSON.stringify({ t: "evt", topic: message.topic, data }));
+        }
+      });
+    });
+  }
+
+  test("all songs can be shown and a setlist created while another is active", async ({ page }) => {
+    await publishSongState(page, { follow: true, setlist: "trial" });
+    await page.route("**/commands/setlist.list", (route) => route.fulfill({ json: { result: [{ id: "trial", name: "Setlist test", songs: [] }] } }));
+    await open(page, "Chants");
+    const selector = page.getByLabel("Setlist", { exact: true });
+    await expect(selector).toHaveValue("trial");
+    await expect(page.locator("section.song")).toHaveCount(0);
+    await page.getByRole("button", { name: "+ Nouvelle setlist" }).click();
+    await expect(page.locator(".setlist-editor").getByLabel("Nom")).toHaveValue("");
+    await page.locator(".setlist-editor").getByRole("button", { name: "Fermer" }).click();
+    await selector.selectOption({ label: "Tous les chants" });
+    await expect(selector).toHaveValue("");
+    await expect(page.getByRole("heading", { name: /Chant test/ })).toBeVisible();
+  });
+
+  test("the active song cue reaches 4.5 to 1 contrast", async ({ page }) => {
+    await publishSongState(page, { follow: true, song: "chant", section: "intro" });
+    await open(page, "Chants");
+    const cue = page.locator(".song .look.on .cue");
+    await expect(cue).toHaveText("début");
+    const ratio = await cue.evaluate((element) => {
+      const luminance = (color: string) => {
+        const channels = color.match(/\d+/g)!.slice(0, 3).map((v) => Number(v) / 255)
+          .map((v) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+        return channels[0]! * 0.2126 + channels[1]! * 0.7152 + channels[2]! * 0.0722;
+      };
+      const a = luminance(getComputedStyle(element).color);
+      const b = luminance(getComputedStyle(element.parentElement!).backgroundColor);
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    });
+    expect(ratio).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test("song sections and timeline actions fit a phone without horizontal scrolling", async ({ page }) => {
+    await page.setViewportSize(phone);
+    const editor = await editSong(page);
+    await editor.getByRole("button", { name: "+ Action" }).click();
+    for (const table of await editor.locator("table.sections").all()) {
+      expect(await table.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    }
+  });
+
+  test("section controls, fields and the board close button have specific names", async ({ page }) => {
+    const editor = await editSong(page);
+    for (const name of ["Monter la section Intro", "Descendre la section Intro", "Supprimer la section Intro"]) {
+      await expect(editor.getByRole("button", { name })).toBeVisible();
+    }
+    await expect(editor.getByRole("textbox", { name: "Repère · Intro" })).toHaveValue("début");
+    await expect(editor.getByRole("textbox", { name: "Idée · Intro" })).toBeVisible();
+    await editor.getByRole("button", { name: "Fermer" }).click();
+    await page.getByRole("button", { name: "Planche Chant test" }).click();
+    await page.getByRole("button", { name: "Fermer la planche" }).click();
+    await expect(page.locator(".board")).toHaveCount(0);
+  });
+
+  test("a timeline marker exposes the translated action and its position on focus", async ({ page }) => {
+    const editor = await editSong(page);
+    await editor.getByRole("button", { name: "+ Action" }).click();
+    const action = editor.locator("table.cues tbody tr").last();
+    await action.getByRole("spinbutton", { name: /^mesure/i }).fill("3");
+    const marker = editor.locator(".cue-mark").last();
+    await expect(marker).toHaveAttribute("tabindex", "0");
+    await marker.focus();
+    await expect(marker).toBeFocused();
+    await expect(editor.getByText("Flash de groupe · mesure 3.1", { exact: true })).toBeVisible();
+  });
 
   test("keyboard editing focuses the note field and restores focus after save", async ({ page }) => {
     await page.route("**/commands/notes.set", (route) => route.fulfill({ json: { result: { notes: "note de test enregistrée" } } }));

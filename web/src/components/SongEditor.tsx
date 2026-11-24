@@ -10,7 +10,7 @@ import { useDomainEvents } from "../hooks/useTopic";
 import { IntentionOrigins } from "./IntentionOrigins";
 import { cmd } from "../api";
 import { useT } from "../i18n-context";
-import { plain, slug, splitList, uniqueId } from "../util";
+import { labelOf, plain, slug, splitList, uniqueId } from "../util";
 import { TempoFromAudio } from "./TempoFromAudio";
 import { quoted, beforeMark } from "../typography";
 import { EditorActions } from "./EditorActions";
@@ -86,6 +86,7 @@ const optNumber = (v: string) => (v === "" ? undefined : Number(v));
 export function SongEditor({ initial, existing, onClose }: { initial: SongDraft; existing: string[]; onClose: () => void }): ReactElement {
   const t = useT();
   const [song, setSong] = useState<SongDraft>(initial);
+  const [focusedCue, setFocusedCue] = useState<string | null>(null);
   const [looks, setLooks] = useState<Named[]>([]);
   const [palettes, setPalettes] = useState<Named[]>([]);
   const [canvases, setCanvases] = useState<Named[]>([]);
@@ -151,6 +152,9 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
     const last = cues.at(-1);
     set({ cues: [...cues, { id: uniqueId("action", cues.map((c) => c.id)), atBar: last ? last.atBar + 1 : 0, beat: 0, command: "group.flash", args: { id: groups[0]?.id ?? "", on: true } }] });
   };
+  const cueName = (cue: CueDraft) => cue.label?.trim() || labelOf(t.cueCommands, cue.command);
+  const cuePosition = (cue: CueDraft) => `${cueName(cue)} · ${t.bar} ${cue.atBar + 1}.${cue.beat + 1}`;
+  const focusedMarker = cues.find((c) => c.id === focusedCue);
   const spans = placed(song.sections);
   const total = Math.max(1, ...spans.map((p) => p.end), ...cues.map((c) => c.atBar + 1));
 
@@ -218,29 +222,40 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
         </label>
       </div>
 
-      <div className="timeline" aria-label="timeline">
+      <div className="timeline" role="group" aria-label={t.timelinePreview}>
         {song.sections.map((s, i) => (
           <span key={s.id} className={s.look ? "block" : "block empty"} style={{ left: `${(spans[i]!.start / total) * 100}%`, width: `${((spans[i]!.end - spans[i]!.start) / total) * 100}%` }} title={`${s.name} · ${t.bar} ${spans[i]!.start + 1}`}>
             {s.name}
           </span>
         ))}
         {cues.map((c) => (
-          <span key={c.id} className="cue-mark" style={{ left: `${((c.atBar + c.beat / song.beatsPerBar) / total) * 100}%` }} title={`${c.label ?? c.command} · ${t.bar} ${c.atBar + 1}.${c.beat + 1}`} />
+          <span
+            key={c.id}
+            className="cue-mark"
+            role="img"
+            tabIndex={0}
+            style={{ left: `clamp(3px, ${((c.atBar + c.beat / song.beatsPerBar) / total) * 100}%, calc(100% - 3px))` }}
+            aria-label={cuePosition(c)}
+            title={cuePosition(c)}
+            onFocus={() => setFocusedCue(c.id)}
+            onBlur={() => setFocusedCue(null)}
+          />
         ))}
       </div>
 
-      <table className="sections">
+      {focusedMarker && <p className="hint timeline-caption" aria-hidden="true">{cuePosition(focusedMarker)}</p>}
+
+      <table className="sections stacked-table">
         <thead>
           <tr>
             <th />
             <th>{t.name}</th>
-            <th>Look</th>
+            <th>{t.cols.look}</th>
             <th>{t.cue}</th>
             <th>{t.idea}</th>
             <th>{t.bars}</th>
             <th>{t.atBar}</th>
             {programs.length > 0 && <th>{t.programLabel}</th>}
-            <th />
           </tr>
         </thead>
         <tbody>
@@ -250,10 +265,23 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
                 <small>{spans[i]!.start + 1}</small>
               </td>
               <td>
-                <input aria-label={`${t.section} ${i + 1}`} value={s.name} onChange={(e) => setSection(i, { name: e.target.value })} />
+                <div className="row section-heading">
+                  <input aria-label={`${t.section} ${i + 1}`} value={s.name} onChange={(e) => setSection(i, { name: e.target.value })} />
+                  <span className="row">
+                    <button className="ghost touch-target" aria-label={t.sectionUp.replace("{name}", () => s.name || s.id)} disabled={i === 0} onClick={() => move(i, -1)}>
+                      ↑
+                    </button>
+                    <button className="ghost touch-target" aria-label={t.sectionDown.replace("{name}", () => s.name || s.id)} disabled={i === song.sections.length - 1} onClick={() => move(i, 1)}>
+                      ↓
+                    </button>
+                    <button className="ghost touch-target" aria-label={t.sectionDelete.replace("{name}", () => s.name || s.id)} onClick={() => set({ sections: song.sections.filter((_, j) => j !== i) })}>
+                      ✕
+                    </button>
+                  </span>
+                </div>
               </td>
-              <td>
-                <select aria-label={`look ${i + 1}`} value={s.look ?? ""} onChange={(e) => setSection(i, { look: e.target.value || undefined })}>
+              <td data-label={t.cols.look}>
+                <select aria-label={`${t.cols.look} ${i + 1}`} value={s.look ?? ""} onChange={(e) => setSection(i, { look: e.target.value || undefined })}>
                   <option value="">—</option>
                   {looks.map((l) => (
                     <option key={l.id} value={l.id}>
@@ -262,20 +290,20 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
                   ))}
                 </select>
               </td>
-              <td>
-                <input value={s.cue ?? ""} onChange={(e) => setSection(i, { cue: e.target.value || undefined })} />
+              <td data-label={t.cue}>
+                <input aria-label={`${t.cue} · ${s.name || s.id}`} value={s.cue ?? ""} onChange={(e) => setSection(i, { cue: e.target.value || undefined })} />
               </td>
-              <td>
-                <input value={s.idea ?? ""} onChange={(e) => setSection(i, { idea: e.target.value || undefined })} />
+              <td data-label={t.idea}>
+                <input aria-label={`${t.idea} · ${s.name || s.id}`} value={s.idea ?? ""} onChange={(e) => setSection(i, { idea: e.target.value || undefined })} />
               </td>
-              <td>
-                <input type="number" min={0.25} step={1} value={s.bars} onChange={(e) => Number(e.target.value) > 0 && setSection(i, { bars: Number(e.target.value) })} />
+              <td data-label={t.bars}>
+                <input aria-label={`${t.bars} · ${s.name || s.id}`} type="number" min={0.25} step={1} value={s.bars} onChange={(e) => Number(e.target.value) > 0 && setSection(i, { bars: Number(e.target.value) })} />
               </td>
-              <td>
-                <input type="number" min={0} placeholder={t.auto} value={s.atBar ?? ""} onChange={(e) => setSection(i, { atBar: optNumber(e.target.value) })} />
+              <td data-label={t.atBar}>
+                <input aria-label={`${t.atBar} · ${s.name || s.id}`} type="number" min={0} placeholder={t.auto} value={s.atBar ?? ""} onChange={(e) => setSection(i, { atBar: optNumber(e.target.value) })} />
               </td>
               {programs.length > 0 && (
-                <td>
+                <td data-label={t.programLabel}>
                   <select aria-label={`${t.programLabel} ${i + 1}`} value={s.program ?? ""} onChange={(e) => setSection(i, { program: e.target.value || undefined })}>
                     <option value="">—</option>
                     {programs.map((p) => (
@@ -286,19 +314,6 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
                   </select>
                 </td>
               )}
-              <td>
-                <span className="row">
-                  <button className="ghost" disabled={i === 0} onClick={() => move(i, -1)}>
-                    ↑
-                  </button>
-                  <button className="ghost" disabled={i === song.sections.length - 1} onClick={() => move(i, 1)}>
-                    ↓
-                  </button>
-                  <button className="ghost" title={t.delete} onClick={() => set({ sections: song.sections.filter((_, j) => j !== i) })}>
-                    ✕
-                  </button>
-                </span>
-              </td>
             </tr>
           ))}
         </tbody>
@@ -307,16 +322,15 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
 
       <h3>{t.cues}</h3>
       {cues.length > 0 && (
-        <table className="sections cues">
+        <table className="sections cues stacked-table">
           <thead>
             <tr>
+              <th>{t.action}</th>
               <th>{t.barTitle}</th>
               <th>{t.beat}</th>
-              <th>{t.action}</th>
               <th>{t.target}</th>
               <th>{t.value}</th>
               <th>{t.labelText}</th>
-              <th />
             </tr>
           </thead>
           <tbody>
@@ -325,22 +339,27 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
               return (
                 <tr key={c.id}>
                   <td>
+                    <div className="row section-heading">
+                      <select aria-label={`${t.action} ${i + 1}`} value={c.command} onChange={(e) => setCue(i, { command: e.target.value, args: CUE_COMMANDS[e.target.value]?.target === "look" ? { id: looks[0]?.id ?? "" } : CUE_COMMANDS[e.target.value]?.target === "group" ? { id: groups[0]?.id ?? "", ...(e.target.value === "group.level" ? { level: 1 } : e.target.value === "group.mute" ? { mute: true } : { on: true }) } : { on: true } })}>
+                        {Object.keys(CUE_COMMANDS).map((k) => (
+                          <option key={k} value={k}>
+                            {labelOf(t.cueCommands, k)}
+                          </option>
+                        ))}
+                        {!kind && <option value={c.command}>{c.command}</option>}
+                      </select>
+                      <button className="ghost touch-target" aria-label={t.actionDelete.replace("{name}", () => cueName(c))} onClick={() => set({ cues: cues.filter((_, j) => j !== i) })}>
+                        ✕
+                      </button>
+                    </div>
+                  </td>
+                  <td data-label={t.barTitle}>
                     <input type="number" min={1} aria-label={`${t.bar} ${i + 1}`} value={c.atBar + 1} onChange={(e) => Number(e.target.value) >= 1 && setCue(i, { atBar: Number(e.target.value) - 1 })} />
                   </td>
-                  <td>
-                    <input type="number" min={1} max={song.beatsPerBar} step={0.5} value={c.beat + 1} onChange={(e) => Number(e.target.value) >= 1 && setCue(i, { beat: Number(e.target.value) - 1 })} />
+                  <td data-label={t.beat}>
+                    <input aria-label={`${t.beat} ${i + 1}`} type="number" min={1} max={song.beatsPerBar} step={0.5} value={c.beat + 1} onChange={(e) => Number(e.target.value) >= 1 && setCue(i, { beat: Number(e.target.value) - 1 })} />
                   </td>
-                  <td>
-                    <select aria-label={`${t.action} ${i + 1}`} value={c.command} onChange={(e) => setCue(i, { command: e.target.value, args: CUE_COMMANDS[e.target.value]?.target === "look" ? { id: looks[0]?.id ?? "" } : CUE_COMMANDS[e.target.value]?.target === "group" ? { id: groups[0]?.id ?? "", ...(e.target.value === "group.level" ? { level: 1 } : e.target.value === "group.mute" ? { mute: true } : { on: true }) } : { on: true } })}>
-                      {Object.keys(CUE_COMMANDS).map((k) => (
-                        <option key={k} value={k}>
-                          {t.cueCommands[k as keyof typeof t.cueCommands]}
-                        </option>
-                      ))}
-                      {!kind && <option value={c.command}>{c.command}</option>}
-                    </select>
-                  </td>
-                  <td>
+                  <td data-label={t.target} className={!kind || kind.target ? undefined : "empty-field"}>
                     {kind?.target && (
                       <select aria-label={`${t.target} ${i + 1}`} value={plain(c.args.id)} onChange={(e) => setCue(i, { args: { ...c.args, id: e.target.value } })}>
                         {(kind.target === "look" ? looks : groups).map((x) => (
@@ -352,22 +371,17 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
                     )}
                     {!kind && <input aria-label="args" defaultValue={JSON.stringify(c.args)} onBlur={(e) => { try { setCue(i, { args: JSON.parse(e.target.value) as Record<string, unknown> }); } catch { setError("JSON"); } }} />}
                   </td>
-                  <td>
+                  <td data-label={t.value} className={kind?.value ? undefined : "empty-field"}>
                     {kind?.value === "level" && <input type="number" min={0} max={100} step={5} aria-label={`${t.value} ${i + 1}`} value={Math.round(Number(c.args.level ?? 1) * 100)} onChange={(e) => setCue(i, { args: { ...c.args, level: Number(e.target.value) / 100 } })} />}
                     {(kind?.value === "on" || kind?.value === "mute") && (
-                      <select value={plain(c.args[kind.value], "true")} onChange={(e) => setCue(i, { args: { ...c.args, [kind.value!]: e.target.value === "true" } })}>
+                      <select aria-label={`${t.value} ${i + 1}`} value={plain(c.args[kind.value], "true")} onChange={(e) => setCue(i, { args: { ...c.args, [kind.value!]: e.target.value === "true" } })}>
                         <option value="true">{kind.value === "mute" ? t.muteOn : t.on}</option>
                         <option value="false">{kind.value === "mute" ? t.muteOff : t.offAction}</option>
                       </select>
                     )}
                   </td>
-                  <td>
-                    <input value={c.label ?? ""} onChange={(e) => setCue(i, { label: e.target.value || undefined })} />
-                  </td>
-                  <td>
-                    <button className="ghost" title={t.delete} onClick={() => set({ cues: cues.filter((_, j) => j !== i) })}>
-                      ✕
-                    </button>
+                  <td data-label={t.labelText}>
+                    <input aria-label={`${t.labelText} ${i + 1}`} value={c.label ?? ""} onChange={(e) => setCue(i, { label: e.target.value || undefined })} />
                   </td>
                 </tr>
               );
@@ -431,7 +445,7 @@ export function SetlistEditor({ initial, songs, existing, onClose }: { initial: 
 
   return (
     <section className="setlist-editor look-editor">
-      <h2>{isNew ? t.newSetlist : `${t.editLook} · ${initial.name}`}</h2>
+      <h2>{isNew ? t.newSetlist : `${t.editSetlist} · ${initial.name}`}</h2>
       <div className="fields">
         <label className="field">
           <span>{t.name}</span>
