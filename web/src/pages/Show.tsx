@@ -96,6 +96,8 @@ export function ShowPage(): ReactElement {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [snapshotName, setSnapshotName] = useState("");
+  const [recallFeedback, setRecallFeedback] = useState<{ id: string; message: string; failed?: boolean } | null>(null);
+  const [recalling, setRecalling] = useState(false);
   const [lint, setLint] = useState<Lint | null>(null);
   const [intent, setIntent] = useState({ name: "", mood: [] as string[], canvas: "", energy: "" });
   const [knowledge, setKnowledge] = useState<KnowledgeMoods | null>(null);
@@ -304,26 +306,34 @@ export function ShowPage(): ReactElement {
       })
       .join(", ");
   };
-  /**
-   * What a group drives, zeros left out: a DCA of channel faders is not « empty » (it scales them). A
-   * live group says what it follows and the fixtures it gathers now.
-   */
-  const groupSummary = (g: Group) =>
-    [
+  const recall = async (snapshot: Snapshot) => {
+    const name = quoted(t, snapshot.name);
+    if (!confirm(t.snapshotRecallConfirm.replace("{name}", () => name))) return;
+    setRecalling(true);
+    setRecallFeedback(null);
+    try {
+      const { skipped } = await cmd<{ skipped: string[] }>("snapshot.recall", { id: snapshot.id });
+      const message = t.snapshotRecalled.replace("{name}", () => name);
+      const details = skipped.length ? t.snapshotSkipped.replace("{items}", () => skipped.join(", ")) : "";
+      setRecallFeedback({ id: snapshot.id, message: [message, details].filter(Boolean).join(" ") });
+    } catch (e) {
+      setRecallFeedback({ id: snapshot.id, message: (e as Error).message, failed: true });
+    } finally {
+      setRecalling(false);
+    }
+  };
+  /** What a group drives, including its live selector and the channel faders it scales. */
+  const groupSummary = (g: Group) => {
+    const fixtures = g.selector ? (g.fixtureCount ?? 0) : g.members.fixtures.length;
+    const channels = faders.filter((f) => f.dca === g.id).length;
+    return [
       g.selector ? t.groupFollows.replace("{tags}", [g.selector.role, ...(g.selector.tags ?? [])].filter(Boolean).join(" + ")) : "",
-      ...(
-        [
-          [g.members.looks.length, "looks"],
-          [g.selector ? (g.fixtureCount ?? 0) : g.members.fixtures.length, "fixtures"],
-          [g.members.groups.length, t.subGroups.toLowerCase()],
-          [faders.filter((f) => f.dca === g.id).length, t.fadersCount],
-        ] as const
-      )
-        .filter(([n]) => n)
-        .map(([n, what]) => `${n} ${what}`),
-    ]
-      .filter(Boolean)
-      .join(" · ") || "—";
+      g.members.looks.length && `${g.members.looks.length} ${t.looks.toLowerCase()}`,
+      fixtures && t.groupFixtureCount[fixtures === 1 ? "one" : "many"].replace("{count}", String(fixtures)),
+      g.members.groups.length && `${g.members.groups.length} ${t.subGroups.toLowerCase()}`,
+      channels && `${channels} ${t.fadersCount}`,
+    ].filter(Boolean).join(" · ") || "—";
+  };
   /** « ✖ 2 erreurs · ⚠ 4 alertes », or « ✔ Rien à signaler »: a check mark above six warnings misled. */
   const rank = (level: string) => (level === "erreur" ? 0 : level === "info" ? 2 : 1);
   const lintSummary = (l: Lint) => {
@@ -403,18 +413,32 @@ export function ShowPage(): ReactElement {
         {folders.length > 0 && <span className="grip" aria-hidden />}
         {/* the branch of the look flows through its members: the last leg, its folder's own, in accent */}
         {depth > 0 && folderOf(l.tags) && <span className="spine" aria-hidden style={{ "--depth": depth } as CSSProperties} />}
-        <button
-          className={`look ${l.active ? "on" : ""}`}
-          title={t.selectLooks}
-          onClick={(e) => {
-            if (pickClick(l, e) || afterDrag.current) return;
-            void run(l.active ? "look.stop" : "look.go", { id: l.id });
-          }}
-        >
-          {l.swatch && <span className="swatch-dot" style={{ background: l.swatch }} aria-hidden />}
-          {l.name}
-          <SubLookMarks look={l} nameOf={(id) => lookNames.get(id) ?? id} />
-        </button>
+        <div className="row look-heading">
+          <button
+            className={`look ${l.active ? "on" : ""}`}
+            title={t.selectLooks}
+            onClick={(e) => {
+              if (pickClick(l, e) || afterDrag.current) return;
+              void run(l.active ? "look.stop" : "look.go", { id: l.id });
+            }}
+          >
+            {l.swatch && <span className="swatch-dot" style={{ background: l.swatch }} aria-hidden />}
+            {l.name}
+            <SubLookMarks look={l} nameOf={(id) => lookNames.get(id) ?? id} />
+          </button>
+          <button
+            className="ghost touch-target"
+            data-edit-look
+            title={t.edit}
+            aria-label={`${t.edit} ${l.name}`}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey) return; // the click selects, the edit stays at the plain click
+              void cmd<LookDraft>("look.get", { id: l.id }).then(setEditing, (e2: Error) => setError(e2.message)) /* the list is brief: the editor needs the whole look */;
+            }}
+          >
+            ✎
+          </button>
+        </div>
       </td>
       <td>
         {labelOf(t.techniqueNames, l.technique.kind)}
@@ -426,20 +450,6 @@ export function ShowPage(): ReactElement {
       <td>{labelOf(t.orders, l.timing.order)}</td>
       <td>
         <small>{tagsShown(knowledge, withoutFolderTag(l.tags)).join(" · ")}</small>
-      </td>
-      <td>
-        <button
-          className="ghost"
-          data-edit-look
-          title={t.edit}
-          aria-label={`${t.edit} ${l.name}`}
-          onClick={(e) => {
-            if (e.metaKey || e.ctrlKey || e.shiftKey) return; // the click selects, the edit stays at the plain click
-            void cmd<LookDraft>("look.get", { id: l.id }).then(setEditing, (e2: Error) => setError(e2.message)) /* the list is brief: the editor needs the whole look */;
-          }}
-        >
-          ✎
-        </button>
       </td>
     </tr>
   );
@@ -492,8 +502,8 @@ export function ShowPage(): ReactElement {
             pressed.current = { kind: "folder", path: n.path, x: e.clientX, y: e.clientY };
           }}
         >
-          {/* as wide as the whole header (7 columns); a nested header is indented under its parent */}
-          <td colSpan={7}>
+          {/* as wide as the whole header (6 columns); a nested header is indented under its parent */}
+          <td colSpan={6}>
             <button className={depth ? "nested" : undefined} style={depth ? ({ "--depth": depth } as CSSProperties) : undefined} aria-expanded={open} title={open ? t.collapse : t.expand} onClick={() => setFolded((s) => { const next = new Set(s); if (next.has(n.path)) next.delete(n.path); else next.add(n.path); return next; })}>
               {depth > 0 && <span className="rails" aria-hidden />}
               <span className="grip" aria-hidden />
@@ -628,7 +638,7 @@ export function ShowPage(): ReactElement {
           </button>
         </div>
         {snapshots.length === 0 && <p className="hint">{t.noSnapshots}</p>}
-        <table className="listing" hidden={snapshots.length === 0}>
+        <table className="listing snapshot-list" hidden={snapshots.length === 0}>
           <thead><tr><th>{t.cols.snapshot}</th><th>{t.cols.content}</th><th /></tr></thead>
           <tbody>
             {snapshots.map((s) => (
@@ -649,14 +659,19 @@ export function ShowPage(): ReactElement {
                 <td className="hint">
                   {s.looks.length} look(s) · {Object.keys(s.groups).length} DCA · {Object.keys(s.faders).length} fader(s){s.blackout ? " · Blackout" : ""}
                 </td>
-                <td className="row">
-                  <button onClick={() => void run("snapshot.recall", { id: s.id })}>{t.recall}</button>
-                  <button title={t.overwriteHelp} onClick={() => confirm(`${t.overwriteConfirm} ${quoted(t, s.name)}`) && void run("snapshot.save", { id: s.id, name: s.name })}>
-                    {t.overwrite}
-                  </button>
-                  <button className="ghost" onClick={() => confirm(`${t.delete} ${quoted(t, s.name)}${beforeMark(t)}?`) && void run("snapshot.delete", { id: s.id })}>
-                    {t.delete}
-                  </button>
+                <td>
+                  <div className="row snapshot-actions">
+                    <button disabled={recalling} onClick={() => void recall(s)}>{t.recall}</button>
+                    <button title={t.overwriteHelp} onClick={() => confirm(`${t.overwriteConfirm} ${quoted(t, s.name)}`) && void run("snapshot.save", { id: s.id, name: s.name })}>
+                      {t.overwrite}
+                    </button>
+                    <button className="ghost" onClick={() => confirm(`${t.delete} ${quoted(t, s.name)}${beforeMark(t)}?`) && void run("snapshot.delete", { id: s.id })}>
+                      {t.delete}
+                    </button>
+                  </div>
+                  <div role="status" className={recallFeedback?.id === s.id && recallFeedback.failed ? "error" : undefined}>
+                    {recallFeedback?.id === s.id && recallFeedback.message}
+                  </div>
                 </td>
               </tr>
             ))}
@@ -766,8 +781,8 @@ export function ShowPage(): ReactElement {
           </div>
         )}
         {looks.length === 0 ? <p className="hint">{t.noLooks}</p> : shownLooks.length === 0 && <p className="hint">{t.noMatch}</p>}
-        <table className={`${folders.length ? "listing folder-list" : "listing"}${carried ? " grabbing" : ""}`} hidden={shownLooks.length === 0}>
-          <thead><tr><th>{t.cols.look}</th><th>{t.technique}</th><th>{t.timing}</th><th>{t.attack}</th><th>{t.order}</th><th>{t.cols.tags}</th><th /></tr></thead>
+        <table className={`listing look-list${folders.length ? " folder-list" : ""}${carried ? " grabbing" : ""}`} hidden={shownLooks.length === 0}>
+          <thead><tr><th>{t.cols.look}</th><th>{t.technique}</th><th>{t.timing}</th><th>{t.attack}</th><th>{t.order}</th><th>{t.cols.tags}</th></tr></thead>
           <tbody>
             {folders.length === 0
               ? shownLooks.map((l) => lookRow(l))
@@ -808,7 +823,7 @@ export function ShowPage(): ReactElement {
           </button>
         </h2>
         {groups.length === 0 && <p className="hint">{t.noGroups}</p>}
-        <table className="listing" hidden={groups.length === 0}>
+        <table className="listing group-list" hidden={groups.length === 0}>
           <thead><tr><th>{t.cols.group}</th><th>{t.exclusive}</th><th>DCA</th><th>{t.cols.limits}</th><th>{t.cols.content}</th></tr></thead>
           <tbody>
             {groups.map((g) => (
@@ -821,7 +836,7 @@ export function ShowPage(): ReactElement {
                 </td>
                 <td>{g.exclusive ? t.exclusive : ""}</td>
                 <td className="nowrap">{g.master ? `DCA ${Math.round(g.master.level * 100)} % → ${Math.round(g.effectiveLevel * 100)} %` : ""}</td>
-                <td>
+                <td className="group-limits">
                   {g.master && (
                     <span className="row dca-limits">
                       {(["min", "max"] as const).map((k) => (

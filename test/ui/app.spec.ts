@@ -4178,7 +4178,7 @@ test("show check: notes come last, and a type group is created only on a click, 
     await api(page, "group.put", { group: { id: "lyres-tag", name: "Lyres par étiquette", selector: { tags: ["face"] } } });
     await page.reload();
     await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
-    await expect(page.locator("table.listing tr", { hasText: "Lyres par étiquette" })).toContainText("suit face · 1 fixtures");
+    await expect(page.locator("table.listing tr", { hasText: "Lyres par étiquette" })).toContainText("suit face · 1 projecteur");
   } finally {
     for (const id of ["type-lyre", "lyres-face", "lyres-tag", "mes-lyres"]) await api(page, "group.delete", { id, force: true }).catch(() => undefined);
     for (const id of ["head-a", "head-b"]) await api(page, "venue.fixture.delete", { id });
@@ -12759,6 +12759,72 @@ test.describe("Show, Songs and Notes review", () => {
     await marker.focus();
     await expect(marker).toBeFocused();
     await expect(editor.getByText("Flash de groupe · mesure 3.1", { exact: true })).toBeVisible();
+  });
+
+  test.describe("touch layout", () => {
+    test.use({ viewport: phone, isMobile: true, hasTouch: true });
+
+    test("look edit and group limits fit a phone without horizontal scrolling", async ({ page }) => {
+      await open(page, "Show");
+      for (const control of [page.getByRole("button", { name: "Modifier checker" }), page.getByLabel("Limites du DCA Master")]) {
+        await expect(control).toBeVisible();
+        expect(await control.evaluate((el) => {
+          const table = el.closest("table")!;
+          return table.scrollWidth - table.clientWidth;
+        })).toBeLessThanOrEqual(1);
+        const bounds = (await control.boundingBox())!;
+        expect(bounds.x + bounds.width).toBeLessThanOrEqual(phone.width);
+      }
+    });
+
+    test("the reviewed edit and delete buttons meet the 44 pixel touch target", async ({ page }) => {
+      await open(page, "Show");
+      const check = async (button: Locator) => {
+        await expect(button).toBeVisible();
+        const { width, height } = (await button.boundingBox())!;
+        expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+      };
+      await check(page.getByRole("button", { name: "Modifier checker" }));
+      await page.locator("nav.pages").getByRole("button", { name: "Chants", exact: true }).click();
+      const edit = page.getByRole("button", { name: "Modifier Chant test" });
+      await check(edit);
+      await edit.click();
+      await check(page.locator("table.sections tbody tr").first().getByText("✕", { exact: true }));
+    });
+  });
+
+  test("Show counts projectors in French", async ({ page }) => {
+    await open(page, "Show");
+    await expect(page.getByRole("row").filter({ has: page.getByRole("button", { name: "Modifier Master", exact: true }) })).toContainText("2 projecteurs");
+  });
+
+  test("snapshot recall confirms the named replacement and reports its outcome inline", async ({ page }) => {
+    await page.route("**/commands/snapshot.list", (route) => route.fulfill({ json: { result: [{ id: "trial", name: "Instantané test", looks: [], groups: {}, faders: {} }] } }));
+    let recalls = 0;
+    await page.route("**/commands/snapshot.recall", (route) => {
+      recalls++;
+      return recalls === 1
+        ? route.fulfill({ json: { result: { looks: [], skipped: ["absent"] } } })
+        : route.fulfill({ status: 500, json: { error: "Rappel refusé" } });
+    });
+    await open(page, "Show");
+    const row = page.locator(".snapshots tr").filter({ hasText: "Instantané test" });
+    const recall = row.getByRole("button", { name: "Rappeler", exact: true });
+    const confirmRecall = async (accept: boolean) => {
+      const handled = page.waitForEvent("dialog").then(async (dialog) => {
+        const message = dialog.message();
+        await (accept ? dialog.accept() : dialog.dismiss());
+        return message;
+      });
+      await recall.click();
+      expect(await handled).toMatch(/Rappeler «\s*Instantané test\s*».*état courant sera remplacé/s);
+    };
+    await confirmRecall(false);
+    expect(recalls).toBe(0);
+    await confirmRecall(true);
+    await expect(row.getByRole("status")).toContainText(/Instantané test.*absent/s);
+    await confirmRecall(true);
+    await expect(row.getByRole("status")).toContainText("Rappel refusé");
   });
 
   test("keyboard editing focuses the note field and restores focus after save", async ({ page }) => {

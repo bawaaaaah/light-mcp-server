@@ -3673,7 +3673,7 @@ main table {
 
 /* Keep each item's controls and details together on a narrow screen. */
 @media (max-width: 600px) {
-  .stacked-table thead {
+  :is(.stacked-table, .look-list, .group-list, .snapshot-list) thead {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -3681,10 +3681,10 @@ main table {
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  .stacked-table tbody {
+  :is(.stacked-table, .look-list, .group-list, .snapshot-list) tbody {
     display: block;
   }
-  .stacked-table tr {
+  :is(.stacked-table, .look-list, .group-list, .snapshot-list) tr {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -3692,12 +3692,15 @@ main table {
     padding: 0.45em 0;
     border-bottom: 1px solid var(--line);
   }
-  .stacked-table td {
+  :is(.stacked-table, .look-list, .group-list, .snapshot-list) td {
     min-width: 0;
     overflow-wrap: anywhere;
   }
   .stacked-table td[data-label],
-  .cues.stacked-table td:first-child {
+  .cues.stacked-table td:first-child,
+  .look-list td:first-child,
+  .group-list .group-limits,
+  .snapshot-list td:last-child {
     flex-basis: 100%;
   }
   .stacked-table td[data-label] {
@@ -3718,16 +3721,36 @@ main table {
     min-width: 0;
   }
   .stacked-table:not(.cues) td:nth-child(2),
-  .stacked-table .section-heading > :is(input, select) {
+  .stacked-table .section-heading > :is(input, select),
+  .look-heading > .look {
     flex: 1;
   }
   .stacked-table .section-heading,
-  .stacked-table .section-heading > .row {
+  .stacked-table .section-heading > .row,
+  .look-heading {
     flex-wrap: nowrap;
   }
-  .stacked-table .section-heading > select {
+  .stacked-table .section-heading > select,
+  .look-heading > .look {
     min-width: 0;
   }
+  table.listing.look-list .look-heading > .look,
+  .group-list td.nowrap {
+    white-space: normal;
+  }
+  table.listing.folder-list > tbody > tr:not(.group-row) > td:first-child {
+    padding-left: min(25%, calc(0.4em + var(--depth, 0) * 1.4em));
+  }
+  .group-list .group-limits:not(:has(.dca-limits)),
+  .group-list td:empty {
+    display: none;
+  }
+  .group-list .group-limits input {
+    width: 4em;
+  }
+}
+.snapshot-actions {
+  flex-wrap: wrap;
 }
 
 /* Roles and rights (components/RolesPanel.tsx). */
