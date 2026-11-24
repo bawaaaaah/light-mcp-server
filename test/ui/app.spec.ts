@@ -5640,6 +5640,7 @@ test("look editor: create with a live preview, then paint steps", async ({ page 
   const errors = watchErrors(page);
   await login(page);
   await api(page, "look.stopall");
+  await api(page, "look.delete", { id: "mon-damier" }); // left by an earlier run that failed half way: start clean
   await page.locator("nav.pages button", { hasText: "Show" }).click();
   await page.getByRole("button", { name: "+ Nouveau look" }).click();
   const editor = page.locator(".look-editor");
@@ -5864,6 +5865,7 @@ test("look editor: in a window, cells in the canvas's order by default, the stag
     const editor = page.getByRole("dialog", { name: "Ordre scène" }); // over the page, wherever the list was
     // the canvas's order by default (decision of 2026-11-22), the stage's order on demand
     await expect(editor.locator(".cells-view .step-blocks .block")).toHaveText(["Bar 0", "Bar 1"]);
+    await expect(editor.locator(".steps-editor .step-blocks .block")).toHaveText(["Bar 0", "Bar 1"]);
     await editor.getByLabel("dans l'ordre de la scène").check();
     await expect(editor.locator(".cells-view .step-blocks .block")).toHaveText(["Bar 1", "Bar 0"]); // from jardin to cour
     await expect(editor.locator(".steps-editor .step-blocks .block")).toHaveText(["Bar 1", "Bar 0"]);

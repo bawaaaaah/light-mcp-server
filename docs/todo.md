@@ -26,7 +26,7 @@ Le travail continue avec un autre modèle. Branche de travail : `fix/t2-look-res
 
 **Reprise du 2026-11-21** : T19 (images de gobo et de roue), la livraison 2 de T20b (éditeur de définition T39), la confirmation du mode physique de T22, T23, T29, T30, T42, T50 et T56 sont disponibles sur la branche de travail locale. T39 couvre l’essai temporaire Art-Net unicast sur les canaux lumineux continus admissibles et la restauration des pertes enregistrées dont les liaisons sont encore vérifiables.
 
-**Bilan du 2026-11-24** : tout le travail des branches `codex/…` est sur la branche de travail (vérifié commit par commit) ; T15b, T18 et T40 étaient déjà faits, leurs fiches sont à jour. Il ne reste aucune tâche de code ouverte : la suite, ce sont les essais en régie ci-dessous, puis la revue d'ergonomie. Les worktrees `/private/tmp/light-*` laissés par Codex peuvent être supprimés (`git worktree remove`), leur contenu est intégré.
+**Bilan du 2026-11-24** : tout le travail des branches `codex/…` est sur la branche de travail (vérifié commit par commit) ; T15b, T18 et T40 étaient déjà faits, leurs fiches sont à jour. Aucune tâche planifiée n'est ouverte ; restent les quatre points à trancher de la revue du 2026-11-11 (section « Restes de la revue du 2026-11-11 »), T1 après l'essai d'une heure, les essais en régie ci-dessous, puis la revue d'ergonomie. Les worktrees `/private/tmp/light-*` laissés par Codex peuvent être supprimés (`git worktree remove --force`, ils contiennent un `node_modules`), leur contenu est intégré ; ne pas toucher à `.claude/worktrees/agent-ad691a609fe58afcb`, qui a des modifications à lui.
 
 **Essais en régie** : suivre la [checklist des essais restants](tests-mac.md#checklist-des-essais-restants) pour les validations à faire ensemble, dont la réception et le retour DMX sur un récepteur Art-Net unicast (T39).
 
@@ -362,7 +362,7 @@ Constats, relevés dans le code ([venue.ts](../src/plugins/light/venue/venue.ts)
 - **Patch du show de test** : seul le Spot a une position et une orientation ; le Wash et le Fog n'en ont pas, donc ni faisceau juste ni aperçu fiable.
 
 ### T18 — Roue de couleurs : association automatique à la plus proche
-- **État (vérifié le 2026-11-24)** : **fait**. Les points « À améliorer » plus bas sont couverts par la partie a (teinte OKLab, neutre vers la case blanche, milieu de case, hystérésis, correspondance par modèle et par appareil, doubles couleurs seulement pour deux couleurs) et par T41 (la roue affiche la case et l'octet réellement envoyés). Reste l'essai sur la lyre spot à roue (`changeMs`, violet → Magenta).
+- **État (vérifié le 2026-11-24)** : **fait**. Les points « À améliorer » plus bas sont couverts par la partie a (teinte OKLab, neutre vers la case blanche, milieu de case, hystérésis, correspondance par modèle et par appareil, doubles couleurs seulement pour deux couleurs) et par la console DMX, qui montre la case réellement relue, la couleur demandée et l'écart (T41 ajoute la case et l'octet sur le fader de la roue). Reste l'essai sur la lyre spot à roue (`changeMs`, violet → Magenta).
 - **Partie a faite et revue (2026-11-11)** : case choisie par teinte (OKLab), seuils de neutre, milieu de case, hystérésis, correspondance corrigeable par modèle et par appareil, roue qui suit la couleur qui gagne, pré-positionnement, changement « au noir » (`changeMs`), cases doubles seulement pour deux couleurs. Spec [venue-fixtures-stage](specs/venue-fixtures-stage.md), décisions du 2026-11-11. Reste : voir « Restes » ci-dessous. **T18b** : le changement à mi-fondu ou au noir passe par `wheelFrame`, y compris sur les appareils dont les pistes T5 sont activées. Le chenillard dans un même look change de case à mi-attaque depuis le 2026-11-22.
 - ◐ Existe déjà : `nearestSlot` choisit la case de la roue la plus proche d'une couleur peinte (distance sur la chromaticité, l'intensité va au gradateur).
 - **À améliorer** :
@@ -552,9 +552,9 @@ Questions en attente de l'utilisateur : voir `docs/plans/00-questions-en-attente
 
 À corriger ou trancher :
 - En « dernier », un look **indépendant** qui entre sur un autre saute encore (sujet moteur général, lié au T5).
-- Halo peint explicitement ou halo suivi d'un look plus tardif : lequel l'emporte ?
+- ~~Halo peint explicitement ou halo suivi d'un look plus tardif~~ : tranché le 2026-11-24, le dernier look lancé gagne (comportement actuel).
 - Les canaux couleur à plages de fonction ne sont plus peints : les plafonner à la plage d'intensité plutôt ?
-- Le Blackout met à zéro les canaux de contrôle (lampe éteinte sur une décharge) ; correction proposée : garder les canaux de maintenance et de contrôle.
+- ~~Le Blackout met à zéro les canaux de contrôle~~ : tranché le 2026-11-24, le Blackout reste un noir complet, tous canaux à zéro (comportement actuel).
 - ~~Des tests figent le port 8799 en dur~~ : fait, `UI_PORT=<port> npm run test:ui` lance la suite sur un autre port. Sa sortie Art-Net a son port à elle, `UI_ARTNET_PORT` (16455 par défaut), distinct du 16454 des tests unitaires et de bout en bout ; les tests RTP-MIDI du hub (155xx-156xx) ne croisent plus ceux de bout en bout (15304/15306).
 À jour dans le code :
 - Un chenillard entre deux couleurs dans un même look change de case à mi-attaque, sans passage par le magenta (test de régression T18).
