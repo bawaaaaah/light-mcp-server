@@ -906,3 +906,85 @@ describe("heads: a cautious deduction", () => {
     expect(headsOf(def, def.modes[0]!).escaped).to.deep.equal([]);
   });
 });
+
+describe("a capped colour channel under faders, the grand master and the DCAs", () => {
+  async function rig(dimmer: boolean) {
+    const dataRoot = join(mkdtempSync(join(tmpdir(), "light-heads-gm-")), "data");
+    mkdirSync(join(dataRoot, "fixtures"), { recursive: true });
+    writeFileSync(
+      join(dataRoot, "fixtures", "sr.qxf"),
+      `<?xml version="1.0"?><FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition"><Manufacturer>Test</Manufacturer><Model>SR</Model><Type>Color Changer</Type>
+<Channel Name="Red"><Group Byte="0">Intensity</Group><Colour>Red</Colour><Capability Min="0" Max="127">Red</Capability><Capability Min="128" Max="255">Strobe</Capability></Channel><Channel Name="Green" Preset="IntensityGreen"/>${dimmer ? `<Channel Name="Dim" Preset="IntensityDimmer"/>` : ""}
+<Mode Name="M"><Channel Number="0">Red</Channel><Channel Number="1">Green</Channel>${dimmer ? `<Channel Number="2">Dim</Channel>` : ""}</Mode></FixtureDefinition>`,
+    );
+    const cfg = { discovery: false, output: { routes: [] }, osc: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } };
+    const p = new LightPlugin({ eventBus: new EventBus(), config: { get: () => cfg, set: async () => undefined }, dataRoot, midiNative: null });
+    const run = (name: string, args: unknown = {}) => p.commands.invoke(name, args, systemContext());
+    await run("venue.fixture.put", { fixture: { id: "f", name: "F", manufacturer: "Test", model: "SR", mode: "M", universe: 1, address: 1 } });
+    await run("venue.canvas.auto", { id: "c", name: "C", fixtures: ["f"] });
+    const out = () => {
+      const b = [new Uint8Array(512)];
+      p.runtime.render(b);
+      p.runtime.render(b);
+      return [...b[0]!.slice(0, dimmer ? 3 : 2)];
+    };
+    const look = (id: string, steps: number[][], extra: number[] = []) => ({ id, name: id, canvas: "c", technique: { kind: "aucune" }, timing: { every: { beats: 1 }, attack: 0, order: "loop", entryFade: 0 }, channels: { targets: [{ fixture: "f", offset: 0 }, ...extra.map((offset) => ({ fixture: "f", offset }))], steps } });
+    return { run, out, look };
+  }
+
+  it("never doses a function a fader asks, by the grand master or a DCA", async () => {
+    const { run, out } = await rig(false);
+    await run("grandmaster.set", { level: 0.5 });
+    await run("fader.put", { fader: { id: "fn", name: "Fn", channels: [{ fixture: "f", offset: 0 }], level: 1, range: { min: 128, max: 255 } } });
+    expect(out()[0]).to.equal(255);
+    await run("fader.put", { fader: { id: "fn", name: "Fn", channels: [{ fixture: "f", offset: 0 }], level: 0, range: { min: 128, max: 255 } } });
+    expect(out()[0]).to.equal(128);
+    // a colour level on the same channel is dosed as ever
+    await run("fader.put", { fader: { id: "fn", name: "Fn", channels: [{ fixture: "f", offset: 0 }], level: 1, range: { min: 0, max: 127 } } });
+    expect(out()[0]).to.equal(64);
+  });
+
+  it("never doses a function a look writes by the DCA of a fader on the channel", async () => {
+    const { run, out, look } = await rig(false);
+    await run("look.put", { look: look("fnl", [[200]]) });
+    await run("look.go", { id: "fnl" });
+    await run("group.put", { group: { id: "g", name: "G", members: { fixtures: [], looks: [], groups: [] }, master: { level: 0.5, mute: false }, presets: { included: [], excluded: [] } } });
+    await run("fader.put", { fader: { id: "kept", name: "Kept", channels: [{ fixture: "f", offset: 0 }], level: 0, range: { min: 0, max: 127 }, dca: "g" } });
+    expect(out()[0]).to.equal(200);
+    await run("grandmaster.set", { level: 0.5 });
+    expect(out()[0]).to.equal(200);
+    // explain follows: the DCA of the fader does not reach what is sent, which no one doses
+    const e = (await run("dmx.explain", { universe: 1, channel: 1 })) as { faderDcas?: unknown; undosed?: true };
+    expect(e.faderDcas).to.equal(undefined);
+    expect(e.undosed).to.equal(true);
+  });
+
+  it("sends the function a panel mode asks as it is, whatever the grand master", async () => {
+    const { run, out } = await rig(false);
+    await run("fixture.channel.mode", { fixture: "f", channel: "Red", mode: "Strobe" });
+    const full = out()[0];
+    await run("grandmaster.set", { level: 0.5 });
+    expect(full).to.be.at.least(128);
+    expect(out()[0]).to.equal(full);
+  });
+
+  it("counts a capped channel a look writes a function on as no colour in dmx.explain, at the step it is on", async () => {
+    const { run, look } = await rig(true);
+    await run("group.put", { group: { id: "half", name: "Half", members: { fixtures: [], looks: [], groups: [] }, master: { level: 0.5, mute: false }, presets: { included: ["both", "fnfirst"], excluded: [] } } });
+    type Why = { rawLooks: { id: string; level?: number }[] };
+    // red 200 (a function) and the dimmer at 255: the dimmer carries the level, the red does not
+    await run("look.put", { look: look("both", [[200, 255]], [2]) });
+    await run("look.go", { id: "both" });
+    const dim = (await run("dmx.explain", { universe: 1, channel: 3 })) as Why;
+    expect(dim.rawLooks.map((l) => [l.id, l.level])).to.deep.equal([["both", 0.5]]);
+    const red = (await run("dmx.explain", { universe: 1, channel: 1 })) as Why;
+    expect(red.rawLooks.map((l) => [l.id, l.level])).to.deep.equal([["both", undefined]]);
+    await run("look.stop", { id: "both" });
+    // steps 200 then 100: it is on the first, a function, whatever the other
+    await run("look.put", { look: look("fnfirst", [[200], [100]]) });
+    await run("look.go", { id: "fnfirst" });
+    const first = (await run("dmx.explain", { universe: 1, channel: 1 })) as Why & { intensity?: { dosesRaw?: true } };
+    expect(first.rawLooks.map((l) => [l.id, l.level])).to.deep.equal([["fnfirst", undefined]]);
+    expect(first.intensity).to.not.have.property("dosesRaw");
+  });
+});
