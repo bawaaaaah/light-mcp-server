@@ -244,6 +244,9 @@ export function WidgetMenu({
 }): ReactElement {
   const t = useT();
   const { box, style } = useFloatingMenu(at, onClose);
+  // A long press opens this menu under the finger: the click that ends it (no pointerdown inside the menu came before)
+  // is a ghost, not a choice. A keyboard click (detail 0) always counts.
+  const pressedInside = useRef(false);
   const [label, setLabel] = useState(widget.label ?? "");
   const labelRef = useRef<HTMLInputElement>(null);
   const [mappings, setMappings] = useState<MappingDraft[]>([]);
@@ -278,7 +281,19 @@ export function WidgetMenu({
   };
 
   return (
-    <div ref={box} className={wide ? "widget-menu wide" : "widget-menu"} role="dialog" aria-label={t.widgetSettings} style={style} onContextMenu={(e) => e.preventDefault()}>
+    <div ref={box} className={wide ? "widget-menu wide" : "widget-menu"} role="dialog" aria-label={t.widgetSettings}
+      style={style}
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDownCapture={() => (pressedInside.current = true)}
+      onClickCapture={(e) => {
+        if (e.detail === 0 || pressedInside.current) {
+          pressedInside.current = false;
+          return;
+        }
+        e.stopPropagation();
+        e.preventDefault();
+      }}
+    >
       <h3>
         {t.widgetKinds[widget.kind]}
         {widget.label ? ` · ${widget.label}` : ""}
