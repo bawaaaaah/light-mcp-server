@@ -5693,6 +5693,7 @@ test("look editor: create with a live preview, then paint steps", async ({ page 
     .poll(async () => ((await api(page, "look.list")) as { id: string; technique: { kind: string } }[]).find((l) => l.id === "mon-damier")!.technique.kind)
     .toBe("damier");
   await api(page, "look.stopall");
+  await api(page, "look.delete", { id: "mon-damier" }); // leaves nothing behind: the test runs again as the first time
   expect(errors).toEqual([]);
 });
 
@@ -5846,7 +5847,7 @@ test("machine button: a look with raw channels and no colour", async ({ page }) 
   expect(errors).toEqual([]);
 });
 
-test("look editor: in a window, cells in the stage's order, the preview played on the stage", async ({ page }) => {
+test("look editor: in a window, cells in the canvas's order by default, the stage's order on demand, the preview played on the stage", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
   // Bar 1 on the jardin side of Bar 0
@@ -5861,6 +5862,9 @@ test("look editor: in a window, cells in the stage's order, the preview played o
     await page.locator("nav.pages button", { hasText: "Show" }).click();
     await page.getByRole("button", { name: "Modifier Ordre scène" }).click();
     const editor = page.getByRole("dialog", { name: "Ordre scène" }); // over the page, wherever the list was
+    // the canvas's order by default (decision of 2026-11-22), the stage's order on demand
+    await expect(editor.locator(".cells-view .step-blocks .block")).toHaveText(["Bar 0", "Bar 1"]);
+    await editor.getByLabel("dans l'ordre de la scène").check();
     await expect(editor.locator(".cells-view .step-blocks .block")).toHaveText(["Bar 1", "Bar 0"]); // from jardin to cour
     await expect(editor.locator(".steps-editor .step-blocks .block")).toHaveText(["Bar 1", "Bar 0"]);
     await expect(editor.locator(".preview-row .cell.block-start")).toHaveCount(1); // a separator where Bar 0 begins
@@ -5870,9 +5874,9 @@ test("look editor: in a window, cells in the stage's order, the preview played o
     await expect(editor).toHaveCount(0);
     const saved = ((await api(page, "look.get", { id: "ordre-scene" })) as { technique: { steps: string[][] } }).technique.steps[0]!;
     expect(saved.findIndex((c) => c !== "-")).toBe(4);
-    // the canvas's order again, and the preview on the stage plan
+    // opened again: the canvas's order, and the preview on the stage plan
     await page.getByRole("button", { name: "Modifier Ordre scène" }).click();
-    await editor.getByLabel("dans l'ordre de la scène").uncheck();
+    await expect(editor.getByLabel("dans l'ordre de la scène")).not.toBeChecked();
     await expect(editor.locator(".cells-view .step-blocks .block")).toHaveText(["Bar 0", "Bar 1"]);
     await editor.getByRole("button", { name: "Voir sur la scène" }).click();
     await expect(editor.locator(".stage-plan")).toBeVisible();
