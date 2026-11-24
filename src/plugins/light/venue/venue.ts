@@ -24,7 +24,7 @@ import type { RangeArtwork } from "./gobo-reference.js";
 import { findDefinition, findMode, parseLibraryQxf, strobeHz, type FixtureCapability, type FixtureChannel, type ColorComponent, type FixtureDefinition, type FixtureMode } from "./qxf-import.js";
 import type { Position } from "../engine/move.js";
 import { displayHex } from "../engine/display.js";
-import { colourCeiling, hasRgbw, headsOf, runsFunction } from "./heads.js";
+import { aboveCeiling, colourCeiling, hasRgbw, headsOf, runsFunction } from "./heads.js";
 import { aliasedDefinitions, AliasSchema, aliasTarget, type Alias } from "./aliases.js";
 import { findDuplicateDefinitions, type DuplicateReport } from "./definition-duplicates.js";
 import {
@@ -884,7 +884,7 @@ export class Venue {
       if (raws) for (const [h, comps] of r.heads) for (const off of Object.values(comps)) (r.accent.has(h) ? accentOffsets : colorOffsets).add(off);
       // a raw value on a capped colour channel (cut into functions) is told by its value: up to the ceiling a colour level,
       // dosed like any raw colour; above it a function, written as it is like a machine channel's
-      const isFunction = (offset: number, value: number): boolean => value > (r.colourCeil.get(offset) ?? 255);
+      const isFunction = (offset: number, value: number): boolean => aboveCeiling(r.colourCeil, offset, value);
       const painted = frame.colors.get(patch.id);
       // The looks on this fixture, each in one class (docs/specs/engine-effects-timing.md, « Fondu des
       // canaux bruts d'un look »): one that paints it or writes one of its colour offsets doses its light

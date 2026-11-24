@@ -6,12 +6,16 @@
  * one per frame and drops it, dmx.explain builds one on demand — one rule, one code path.
  */
 import type { DcaIndex } from "./dca.js";
+import { aboveCeiling } from "../venue/heads.js";
+import { faderByte } from "./runtime-pure.js";
 import type { ChannelFader, Group } from "./model.js";
 
 /** The light channels of a fixture: its dimmer(s) and the colour components of its heads (accent ones included). */
 export interface LightOffsets {
   dimmers: readonly number[];
   colours: ReadonlySet<number>;
+  /** Colour channels capped below 255 (a colour channel cut into functions): offset → ceiling (`aboveCeiling`). */
+  ceilings: ReadonlyMap<number, number>;
 }
 
 /** A light channel: a dimmer or a colour component. Machine channels (a wheel, a macro, a speed), pan/tilt and offsets off the definition are not. */
@@ -107,9 +111,10 @@ export class Doses {
   }
 
   /** The DCAs dosing what the show sends on a light channel a channel fader holds by « highest » (not a colour fixture's dimmer, which the fader doses itself). */
-  showDcas(fixtureId: string, offset: number): string[] {
+  showDcas(fixtureId: string, offset: number, value?: number): string[] {
     const light = this.light(fixtureId);
     if (!light || !isLight(light, offset) || this.source.dosesDimmer(fixtureId, offset)) return [];
+    if (value !== undefined && aboveCeiling(light.ceilings, offset, value)) return []; // a function the show sends: no DCA doses it
     const linked = this.linked(fixtureId, offset);
     if (!linked.length) return [];
     const covering = this.covering(fixtureId);
@@ -168,6 +173,8 @@ export class Doses {
     const { index } = this.source;
     const own = fader.dca && index.group(fader.dca) ? index.above([fader.dca]) : new Set<string>();
     const light = this.light(fixtureId);
+    // a fader on a capped colour channel asking a function (above the ceiling) is no colour level: nothing doses it
+    if (light && aboveCeiling(light.ceilings, offset, faderByte(travel))) return { doses: false, level: travel, dcas: [], grandMaster: false };
     const covering = this.covering(fixtureId);
     let dcas: string[];
     let grandMaster = false;

@@ -18,6 +18,7 @@
 import type { ColorComponent, FixtureDefinition, FixtureMode } from "./qxf-import.js";
 import type { FadeRangeRule, TrackOverrides } from "./overrides.js";
 import type { WheelFrame } from "./color-wheel.js";
+import { aboveCeiling } from "./heads.js";
 import { rawOver, wholeColorAt, type Color, type CoarseFine, type LooksMerge } from "./frame-merge.js";
 import { say } from "../../../core/lang.js";
 
@@ -277,7 +278,7 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
   for (const [head, comps] of r.heads) for (const [comp, off] of Object.entries(comps) as [ColorComponent, number][]) colourOf.set(off, { head, comp });
   // a raw value above the ceiling of a capped colour channel is a function: that channel is then a machine one (verbatim,
   // never dosed), like the one beside it; up to the ceiling it stays a colour level
-  for (const [o, ceiling] of r.colourCeil) if (layers.some((l) => (l.raw.get(o) ?? 0) > ceiling)) colourOf.delete(o);
+  for (const o of r.colourCeil.keys()) if (layers.some((l) => aboveCeiling(r.colourCeil, o, l.raw.get(o) ?? 0))) colourOf.delete(o);
   const wheelOffset = r.lampOnly && r.wheel && opts.wheel ? r.wheel.offset : undefined;
   const size = r.mode.channels.length;
   // the offsets this path composes: in the fixture's mode, pan/tilt left out (toDmx writes the others verbatim)

@@ -8,7 +8,7 @@
  * .qxf says, so the QLC+ workspace import, the library and the duplicate check read the file as it is.
  * It is cautious: a definition that repeats no colour component, or whose parts do not look like zones
  * of one fixture (more parts than repetitions, a lone colour beside parts that are not alike), stays one colour (-1).
- * A colour channel that is no plain intensity (a laser, a channel cut into functions) is no colour here at all.
+ * A laser, or a colour channel whose range from 0 is a function, is no colour here; one cut into functions after its level range is a colour, capped by `colourCeiling`.
  */
 import type { ColorComponent, FixtureChannel, FixtureDefinition, FixtureMode } from "./qxf-import.js";
 import type { HeadOverrides } from "./overrides.js";
@@ -30,8 +30,8 @@ export interface FixtureHeads {
   /** Colour channels (offsets, coarse) that reach no head although their component is in one: the definition repeats it out of any head. */
   escaped: number[];
   /**
-   * Whether the heads hold a colour channel as the definition reads it, a plain intensity or not (a laser, a colour
-   * channel cut into functions): such a fixture mixes its colour, a painted colour never drives its wheel.
+   * Whether the heads hold a colour channel as the definition reads it, whether a colour can be written on it or not (a laser,
+   * a channel running a function from 0): such a fixture mixes its colour, a painted colour never drives its wheel.
    */
   mixes: boolean;
 }
@@ -127,6 +127,13 @@ export function colourCeiling(ch: FixtureChannel | undefined): number | undefine
   const ceiling = Math.min(top, firstOther - 1);
   return ceiling < MIN_COLOUR_CEILING ? undefined : ceiling;
 }
+
+/**
+ * The one rule that tells a value written on a capped colour channel: above its ceiling it is a function (a strobe, a
+ * program), never a colour level, so nothing doses, fades or caps it; up to the ceiling it is a colour level. `ceilings`:
+ * offset → ceiling, only the capped channels (ResolvedFixture.colourCeil); any other channel has none.
+ */
+export const aboveCeiling = (ceilings: ReadonlyMap<number, number>, offset: number, value: number): boolean => value > (ceilings.get(offset) ?? 255);
 
 /** The name of the function a capped colour channel starts above its ceiling (« Strobe »), for the messages that show the cap. */
 export function functionAbove(ch: FixtureChannel | undefined, ceiling: number): string | undefined {

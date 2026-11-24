@@ -28,7 +28,7 @@ import { FALLBACK_BPM, type HeadStatus, type LockLevel } from "../engine/motion.
 import type { AimOptions } from "../venue/aim.js";
 import type { ColorComponent, FixtureChannel } from "../venue/qxf-import.js";
 import { motionOffsets, verbatimOffsets, type TrackLayer } from "../venue/tracks.js";
-import { functionAbove } from "../venue/heads.js";
+import { aboveCeiling, functionAbove } from "../venue/heads.js";
 import { emptyFrame, type AttributeFrame, type Canvas, type ResolvedFixture, type Venue, type WheelChoice } from "../venue/venue.js";
 import { AUTO_WHITE, addWeighted, mergeColors, rawLevelApplies, settle, splitByShown, weighted, wholeColorAt, type Color, type FrameColors, type RawWrite, type WeightedColors } from "../venue/frame-merge.js";
 import { slotHex } from "../venue/color-wheel.js";
@@ -1426,7 +1426,7 @@ export class ShowRuntime {
     if ("error" in r) return undefined;
     const colours = new Set<number>();
     for (const comps of r.heads.values()) for (const off of Object.values(comps)) colours.add(off);
-    return { dimmers: r.dimmers, colours };
+    return { dimmers: r.dimmers, colours, ceilings: r.colourCeil };
   }
 
   /**
@@ -1532,13 +1532,23 @@ export class ShowRuntime {
     // the looks dosing their light by their colours here (painting the body), as venue.toDmx classes them
     const bodyPainters = raws.length && kind !== "machine" ? new Set(this.paintingLooks(fixture.id, (heads) => this.venue.lightsBody(fixture.id, heads)).map((l) => l.id)) : new Set<string>();
     const functionLooks = new Set<string>();
+    // the value each look writes now on a target, at the step it is on: a value above the ceiling of a capped colour channel is a function
+    const writtenNow = (look: Look, k: number): number | undefined => {
+      const ch = look.channels;
+      const player = this.active.get(look.id)?.player ?? [...this.releasing.values(), ...[...this.crossfades.values()].flatMap((x) => x.outgoing)].find((x) => x.look.id === look.id)?.player;
+      if (!ch || !player) return undefined;
+      const step = player.rawStep(this.now(), this.tempo.state().beats, ch.steps.length, ch.syncColorSteps);
+      return step === undefined ? undefined : (ch.steps[step]?.[k] ?? 0);
+    };
+    const functionAt = (look: Look, k: number, at: number): boolean => !("error" in r) && aboveCeiling(r.colourCeil, at, writtenNow(look, k) ?? 0);
     const rawLooks = raws.map(({ look, leaving: out }) => {
-      const mine = look.channels?.targets.filter((t) => t.fixture === fixture.id) ?? [];
-      const byColour = bodyPainters.has(look.id) || mine.some((t) => bodyColours.has(t.offset));
+      const targets = (look.channels?.targets ?? []).map((t, k) => ({ ...t, k })).filter((t) => t.fixture === fixture.id);
+      const mine = targets;
+      // a capped colour channel the look writes a function on counts as no colour: undosed, like a machine channel
+      const byColour = bodyPainters.has(look.id) || mine.some((t) => bodyColours.has(t.offset) && !functionAt(look, t.k, t.offset));
       const byDimmer = mine.some((t) => light?.dimmers.includes(t.offset));
-      // on a capped colour channel, a look whose every value there is above the ceiling writes a function: undosed, like a machine channel
-      const steps = look.channels?.steps ?? [];
-      const fnOnly = cap !== undefined && mine.some((t) => t.offset === offset) && (look.channels?.targets ?? []).every((t, k) => t.fixture !== fixture.id || t.offset !== offset || steps.every((row) => (row[k] ?? 0) > cap));
+      const here = mine.filter((t) => t.offset === offset);
+      const fnOnly = cap !== undefined && here.length > 0 && here.every((t) => functionAt(look, t.k, offset));
       if (fnOnly) functionLooks.add(look.id);
       // the level is told only where venue.toDmx applies it (rawLevelApplies); on a fixture with tracks, where
       // composeTracks applies it: always on a colour, on the dimmer of a lamp or of a look lighting it by that dimmer only
@@ -1549,7 +1559,7 @@ export class ShowRuntime {
     // a raw dimmer, or a raw colour of a fixture without a dimmer, is light: the intensity doses what a look writes there
     const rawDosed = rawLooks.some((l) => !functionLooks.has(l.id)) && !!light && carriesLight(light, offset);
     // the DCAs a channel fader links to this light channel: they dose the looks writing it too
-    const viaFaders = named(doses.showDcas(fixture.id, offset));
+    const viaFaders = named(doses.showDcas(fixture.id, offset, functionLooks.size ? 255 : undefined));
     const ruleNames = new Map(this.rulesInForce().map((x) => [x.id, x.name]));
     const clamps = this.lastClamps.filter((c) => c.fixture === fixture.id && c.channel === name).map(({ rule, from, to }) => ({ rule, from, to, ...(ruleNames.get(rule) ? { name: ruleNames.get(rule)! } : {}) }));
     // a lamp's colour wheel: the slot held, its real colour, and how far it is from the colour asked
@@ -1577,6 +1587,10 @@ export class ShowRuntime {
     const remaining = until === undefined ? 0 : until - this.now();
     const blockedBy = frame && !("error" in r) && !this.venue.absent.has(fixture.id)
       ? new ModeDependencies(this.venue, r).blocking(offset, frame) : [];
+    // a capped colour channel that only functions reach (looks and faders above the ceiling, nothing painted): undosed
+    const asksFunction = (f: { travel: number }) => aboveCeiling(light?.ceilings ?? new Map(), offset, faderByte(f.travel));
+    // a fader at 0 asks nothing; one asking a colour level makes it a colour channel again
+    const functionOnly = cap !== undefined && painting.length === 0 && functionLooks.size + faders.filter(asksFunction).length > 0 && functionLooks.size === rawLooks.length && faders.every((f) => asksFunction(f) || faderByte(f.travel) === 0);
     return {
       ...(blockedBy.length ? { blockedBy } : {}),
       ...(painting.length ? { paintingLooks: painting } : {}),
@@ -1585,7 +1599,7 @@ export class ShowRuntime {
       fixture: { id: fixture.id, name: fixture.name, offset: offset + 1, channel: name, attribute, definition: !("error" in r), ...(head ? { head: head.head, ...(head.accent ? { accent: true as const } : {}) } : {}) },
       intensity: { grandMaster: this.settings.grandMaster, grandMasterSent: this.grandMasterLevel(), dcas, factor: this.intensityOf(fixture.id, index), ...(rawDosed ? { dosesRaw: true as const } : {}) },
       ...(viaFaders.length ? { faderDcas: { dcas: viaFaders, factor: index.product(viaFaders.map((d) => d.id)) } } : {}),
-      ...(kind === "machine" ? { undosed: true as const } : {}),
+      ...(kind === "machine" || functionOnly ? { undosed: true as const } : {}),
       ...(cap === undefined ? {} : { ceiling: { value: cap, ...(above === undefined ? {} : { above }) } }),
       faders,
       rawLooks: motion ? rawLooks.filter((l) => `look:${l.id}` === motion.owner) : rawLooks,
@@ -2403,7 +2417,7 @@ export class ShowRuntime {
         showDosed.set(buf, done);
         if (!done.has(index)) {
           done.add(index);
-          const k = doses.index.product(doses.showDcas(c.fixture, c.offset));
+          const k = doses.index.product(doses.showDcas(c.fixture, c.offset, buf[index]));
           // a byte is whole: rounded here as toDmx rounds every byte it writes
           if (k !== 1) buf[index] = Math.round(buf[index]! * k);
         }
