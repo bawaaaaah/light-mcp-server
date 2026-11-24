@@ -11,6 +11,7 @@ const fx: ResolvedFixture = {
   mode: def.modes[0]!,
   heads: new Map(),
   accent: new Set(),
+  colourCeil: new Map(),
   follow: true,
   deducedHeads: false,
   escapedColours: [],

@@ -82,17 +82,35 @@ export function partOf(channelName: string): { words: string; number?: number } 
 }
 
 /**
- * A channel's colour component when it is a plain intensity of that colour; undefined for a laser (« Red Laser »:
- * Blackout / On / Strobe slow-fast) or a colour channel cut into functions (a strobe, a sound mode, a fade program):
- * at full, such a channel would run its function. It is then no zone and no colour writes it, a whole-fixture one included.
+ * The highest DMX value a colour channel may be written without starting a function: 255 for a plain intensity, the top of
+ * the level range for a channel cut into functions (« Red » 0-127, « Strobe » 128-255 gives 127). Undefined when no colour
+ * can be written: a laser (« Red Laser »: Blackout / On / Strobe slow-fast), or a channel whose range from 0 is a function.
+ * Pure: it only reads the channel's ranges.
+ */
+export function colourCeiling(ch: FixtureChannel | undefined): number | undefined {
+  if (!ch?.color || /\blaser/.test(plain(ch.name))) return undefined;
+  if (ch.capabilities.length <= 1 || !ch.capabilities.some((c) => FUNCTION.test(plain(c.name)))) return 255;
+  const ranges = [...ch.capabilities].sort((a, b) => a.min - b.min);
+  if (ranges[0]!.min !== 0) return undefined;
+  let ceiling: number | undefined;
+  for (const range of ranges) {
+    if (FUNCTION.test(plain(range.name)) || (ceiling !== undefined && range.min > ceiling + 1)) break;
+    ceiling = Math.max(ceiling ?? 0, range.max);
+  }
+  return ceiling;
+}
+
+/**
+ * A channel's colour component when a colour can be written on it; undefined for a laser or a channel that runs a function
+ * from 0. A colour channel cut into functions (a strobe, a sound mode, a fade program) is painted, but its value is capped
+ * by `colourCeiling` at the top of its level range, so a look never starts the function (decision of 2026-11-24).
  *
  * The same idea as `isLevel` (qxf-import.ts), which demotes an Intensity channel cut into functions to an effect, but
  * not the same rule: `isLevel` wants every range to be a level, and would reject a colour channel whose ranges are
  * named otherwise (« Red 0-100 » beside « Full red »); here only a range that starts a function disqualifies.
  */
 export function plainColour(ch: FixtureChannel | undefined): ColorComponent | undefined {
-  if (!ch?.color || /\blaser/.test(plain(ch.name))) return undefined;
-  return ch.capabilities.length > 1 && ch.capabilities.some((c) => FUNCTION.test(plain(c.name))) ? undefined : ch.color;
+  return colourCeiling(ch) === undefined ? undefined : ch?.color;
 }
 
 /** The first channel of each component, in offset order. */

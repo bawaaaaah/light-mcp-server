@@ -6,7 +6,7 @@ import { EventBus } from "../../../src/core/event-bus.js";
 import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
 import { systemContext } from "../../../src/plugins/light/commands/registry.js";
 import { FolderStore } from "../../../src/plugins/light/data/store.js";
-import { accentProblems, headsOf, partOf } from "../../../src/plugins/light/venue/heads.js";
+import { accentProblems, colourCeiling, headsOf, partOf, plainColour } from "../../../src/plugins/light/venue/heads.js";
 import { parseQxf } from "../../../src/plugins/light/venue/qxf-import.js";
 import { emptyFrame, Venue, type ResolvedFixture } from "../../../src/plugins/light/venue/venue.js";
 import { modelKey } from "../../../src/plugins/light/venue/overrides.js";
@@ -385,7 +385,7 @@ describe("heads: a cautious deduction", () => {
     expect(headNames(qxf("Red halo", [...rgb(""), ...rgb(" 2"), ["Halo Red", "Red"], ["Halo Green", "Green"], ["Halo Blue", "Blue"]]))).to.deep.equal(["0:Red/Green/Blue", "1:Red 2/Green 2/Blue 2", "*2:Halo Red/Halo Green/Halo Blue"]);
   });
 
-  it("never takes a laser or a colour channel cut into functions for a colour: no zone, and no whole-fixture colour writes it", () => {
+  it("never takes a laser or a colour channel running a function from 0 for a colour; one cut into level ranges is kept, capped", () => {
     const laser = (name: string, colour: string) =>
       `<Channel Name="${name}"><Group Byte="0">Intensity</Group><Colour>${colour}</Colour><Capability Min="0" Max="4">Blackout</Capability><Capability Min="5" Max="54">On</Capability><Capability Min="55" Max="255">Strobe slow-fast</Capability></Channel>`;
     const strobing = `<Channel Name="White"><Group Byte="0">Intensity</Group><Colour>White</Colour><Capability Min="0" Max="9">Off</Capability><Capability Min="10" Max="127">Dimmer</Capability><Capability Min="128" Max="255">Sound active</Capability></Channel>`;
@@ -395,13 +395,15 @@ describe("heads: a cautious deduction", () => {
 <Mode Name="M">${["Red Laser", "Green Laser", "White", "Red", "Green", "Blue", "Amber"].map((n, i) => `<Channel Number="${i}">${n}</Channel>`).join("")}</Mode></FixtureDefinition>`;
     const def = parseQxf(xml);
     const h = headsOf(def, def.modes[0]!);
-    // before: « Red Laser / Green Laser » became a second zone; now one colour, the lasers and the strobing white left out
-    expect([...h.heads.entries()]).to.deep.equal([[-1, { red: 3, green: 4, blue: 5, amber: 6 }]]);
+    // before: « Red Laser / Green Laser » became a second zone; now one colour, the lasers left out. The white (Off, Dimmer
+    // 10-127, then a sound mode) joins it, capped at 127 (decision of 2026-11-24)
+    expect([...h.heads.entries()]).to.deep.equal([[-1, { white: 2, red: 3, green: 4, blue: 5, amber: 6 }]]);
+    expect(colourCeiling(def.channels.get("White"))).to.equal(127);
     expect(h.escaped).to.deep.equal([]);
     expect(accentProblems(def, ["Red Laser"]).unknown).to.deep.equal(["Red Laser"]);
   });
 
-  it("keeps a fixture whose colour channels are all cut into functions a colour fixture: not painted, its wheel untouched", () => {
+  it("paints a fixture whose colour channels are all cut into functions, capped at their level range: its wheel untouched", () => {
     // a laser effect with RGB LEDs: each colour channel fades by itself above 127, and a « Color » channel picks the laser's colour
     const cut = (name: string) =>
       `<Channel Name="${name}"><Group Byte="0">Intensity</Group><Colour>${name}</Colour><Capability Min="0" Max="127">${name}</Capability><Capability Min="128" Max="169">Fade in (0~100%)</Capability><Capability Min="170" Max="209">Fade out (100%~0)</Capability><Capability Min="210" Max="255">Alternating fade</Capability></Channel>`;
@@ -411,8 +413,8 @@ describe("heads: a cautious deduction", () => {
     const full = xml(["Color", "Red", "Green", "Blue", "Dimmer"]);
     const def = parseQxf(full);
     const h = headsOf(def, def.modes[0]!);
-    expect([...h.heads.entries()]).to.deep.equal([[-1, {}]]); // no plain colour
-    expect(h.mixes).to.equal(true); // and still colour channels: no lamp
+    expect([...h.heads.entries()]).to.deep.equal([[-1, { red: 1, green: 2, blue: 3 }]]); // painted, capped at 127
+    expect(h.mixes).to.equal(true); // colour channels: no lamp
     const dir = mkdtempSync(join(tmpdir(), "light-heads-laser-"));
     mkdirSync(join(dir, "fixtures"));
     writeFileSync(join(dir, "fixtures", "laser-wash.qxf"), full);
@@ -425,13 +427,13 @@ describe("heads: a cautious deduction", () => {
     frame.colors.set("lw", new Map([[-1, { red: 1 }]]));
     const buf = new Uint8Array(512);
     venue.toDmx(frame, [buf], new Map(), { now: 0, merge: "last" });
-    expect([...buf.slice(0, 5)]).to.deep.equal([0, 0, 0, 0, 255]); // the wheel and the three colours: left to raw channels
+    expect([...buf.slice(0, 5)]).to.deep.equal([0, 127, 0, 0, 255]); // the wheel left to raw channels, red at the top of its level range
     // the same mode without its colour channels is a lamp, and its wheel answers the painted colour
     const lamp = parseQxf(xml(["Color", "Dimmer"]));
     expect(headsOf(lamp, lamp.modes[0]!).mixes).to.equal(false);
   });
 
-  it("doses a fixture whose colour channels all run functions by its dimmer, as a lamp: no full white beam no look doses", () => {
+  it("paints a CMY split into functions, capped at 128 (full saturation), with its dimmer held at full", () => {
     // a moving head whose CMY channels spin past their saturation range, with a dimmer and an open shutter (no wheel)
     const cmy = (name: string) =>
       `<Channel Name="${name}"><Group Byte="0">Intensity</Group><Colour>${name}</Colour><Capability Min="0" Max="0">Open white</Capability><Capability Min="1" Max="128">${name} (0% to 100% saturation)</Capability><Capability Min="129" Max="172">Media scan</Capability><Capability Min="173" Max="255">Forward spin (slow to fast)</Capability></Channel>`;
@@ -444,21 +446,77 @@ describe("heads: a cautious deduction", () => {
     const venue = new Venue(new FolderStore(join(dir, "venue")), [join(dir, "fixtures")]);
     venue.fixtures.put({ id: "beam", name: "Beam", manufacturer: "Test", model: "CMY Beam", mode: "M", universe: 1, address: 1 });
     const r = resolved(venue, "beam");
-    expect([...r.heads.entries()]).to.deep.equal([[-1, {}]]); // no plain colour
-    expect(r.lampOnly).to.equal(false); // colour channels: no lamp, no wheel driven by the painted colour
-    expect(r.levelDimmer).to.equal(true); // but nothing to paint: the dimmer follows the painted level
-    const out = (color?: { red: number; green: number; blue: number }) => {
-      const frame = emptyFrame();
-      if (color) frame.colors.set("beam", new Map([[-1, color]]));
-      const buf = new Uint8Array(512);
-      venue.toDmx(frame, [buf], new Map(), { now: 0, merge: "last" });
-      return { dmx: [...buf.slice(0, 5)], display: venue.displayColors([buf]).beam };
-    };
-    const g = 32 / 255;
-    // before: Dim 255 whatever the looks, CMY 0 and the shutter open: a full white beam, shown black in the preview
-    expect(out({ red: g, green: g, blue: g })).to.deep.equal({ dmx: [32, 0, 0, 0, 0], display: ["#202020"] });
-    expect(out({ red: 0, green: 0, blue: 0 })).to.deep.equal({ dmx: [0, 0, 0, 0, 0], display: ["#000000"] });
-    expect(out()).to.deep.equal({ dmx: [0, 0, 0, 0, 0], display: ["#000000"] });
+    expect([...r.heads.entries()]).to.deep.equal([[-1, { cyan: 2, magenta: 3, yellow: 4 }]]);
+    expect([...r.colourCeil.entries()]).to.deep.equal([[2, 128], [3, 128], [4, 128]]);
+    expect(r.lampOnly).to.equal(false);
+    const frame = emptyFrame();
+    frame.colors.set("beam", new Map([[-1, { cyan: 1, magenta: 1, yellow: 1 }]]));
+    const buf = new Uint8Array(512);
+    venue.toDmx(frame, [buf], new Map(), { now: 0, merge: "last" });
+    expect([buf[2], buf[3], buf[4]]).to.deep.equal([128, 128, 128]); // never into the spin
+  });
+
+  describe("colourCeiling", () => {
+    const channel = (name: string, ranges: [number, number, string][], colour = "Red") =>
+      parseQxf(
+        `<?xml version="1.0"?><FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition"><Manufacturer>Test</Manufacturer><Model>Ceil</Model><Type>Color Changer</Type><Channel Name="${name}"><Group Byte="0">Intensity</Group><Colour>${colour}</Colour>${ranges.map(([min, max, n]) => `<Capability Min="${min}" Max="${max}">${n}</Capability>`).join("")}</Channel><Mode Name="M"><Channel Number="0">${name}</Channel></Mode></FixtureDefinition>`,
+      ).channels.get(name);
+
+    it("is 255 for a channel without a function, whatever its ranges", () => {
+      expect(colourCeiling(channel("Red", [[0, 255, "Red"]]))).to.equal(255);
+      expect(colourCeiling(channel("Red", [[0, 127, "Off"], [128, 255, "On"]]))).to.equal(255);
+      expect(plainColour(channel("Red", [[0, 255, "Red"]]))).to.equal("red");
+      expect(colourCeiling(undefined)).to.equal(undefined);
+    });
+
+    it("stops below the first function: Red 0-127 then Strobe gives 127", () => {
+      const red = channel("Red", [[0, 127, "Red"], [128, 255, "Strobe"]]);
+      expect(colourCeiling(red)).to.equal(127);
+      expect(plainColour(red)).to.equal("red");
+    });
+
+    it("runs through contiguous level ranges: 0-99, 100-199, then a sound mode gives 199", () => {
+      expect(colourCeiling(channel("Red", [[200, 255, "Sound"], [100, 199, "Red full"], [0, 99, "Red"]]))).to.equal(199);
+    });
+
+    it("is undefined when the range from 0 is a function, or when nothing starts at 0", () => {
+      const fn = channel("Red", [[0, 127, "Strobe"], [128, 255, "Red"]]);
+      expect(colourCeiling(fn)).to.equal(undefined);
+      expect(plainColour(fn)).to.equal(undefined);
+      expect(colourCeiling(channel("Red", [[10, 127, "Red"], [128, 255, "Strobe"]]))).to.equal(undefined);
+    });
+
+    it("is undefined for a laser", () => {
+      const laser = channel("Red Laser", [[0, 4, "Blackout"], [5, 54, "On"], [55, 255, "Strobe slow-fast"]]);
+      expect(colourCeiling(laser)).to.equal(undefined);
+      expect(plainColour(laser)).to.equal(undefined);
+      expect(colourCeiling(channel("Red Laser", [[0, 255, "On"]]))).to.equal(undefined);
+    });
+
+    it("writes the ceiling, never more, for a full red look on a Red 0-127 / Strobe 128-255 channel", () => {
+      const xml = `<?xml version="1.0"?><FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition"><Manufacturer>Test</Manufacturer><Model>Strobing Red</Model><Type>Color Changer</Type>
+<Channel Name="Red"><Group Byte="0">Intensity</Group><Colour>Red</Colour><Capability Min="0" Max="127">Red</Capability><Capability Min="128" Max="255">Strobe</Capability></Channel><Channel Name="Green" Preset="IntensityGreen"/>
+<Mode Name="M"><Channel Number="0">Red</Channel><Channel Number="1">Green</Channel></Mode></FixtureDefinition>`;
+      const dir = mkdtempSync(join(tmpdir(), "light-heads-ceil-"));
+      mkdirSync(join(dir, "fixtures"));
+      writeFileSync(join(dir, "fixtures", "strobing-red.qxf"), xml);
+      const venue = new Venue(new FolderStore(join(dir, "venue")), [join(dir, "fixtures")]);
+      venue.fixtures.put({ id: "sr", name: "SR", manufacturer: "Test", model: "Strobing Red", mode: "M", universe: 1, address: 1 });
+      expect([...resolved(venue, "sr").colourCeil.entries()]).to.deep.equal([[0, 127]]);
+      for (const [level, expected] of [[1, 127], [0.5, 64], [0, 0]] as const) {
+        const frame = emptyFrame();
+        frame.colors.set("sr", new Map([[-1, { red: level, green: 1 }]]));
+        const buf = new Uint8Array(512);
+        venue.toDmx(frame, [buf], new Map(), { now: 0, merge: "last" });
+        expect([buf[0], buf[1]]).to.deep.equal([expected, 255]);
+      }
+      // the preview shows that full colour as full red
+      const full = emptyFrame();
+      full.colors.set("sr", new Map([[-1, { red: 1 }]]));
+      const out = new Uint8Array(512);
+      venue.toDmx(full, [out], new Map(), { now: 0, merge: "last" });
+      expect(venue.displayColors([out]).sr).to.deep.equal(["#ff0000"]);
+    });
   });
 
   it("joins a qualified lone channel to the part sharing the most words (« Spot » and « Spot Inner » both prefix it)", () => {
@@ -470,8 +528,8 @@ describe("heads: a cautious deduction", () => {
     expect(names.some((n) => n.includes("White") && n.startsWith("0:Spot - Red"))).to.equal(false);
   });
 
-  it("shows white x dimmer only for subtractive colour channels: an RGB split into functions stays dark at 0", () => {
-    const fn = (name: string) => `<Channel Name="${name}"><Group Byte="0">Intensity</Group><Colour>${name}</Colour><Capability Min="0" Max="0">Open white</Capability><Capability Min="1" Max="128">${name} (0% to 100%)</Capability><Capability Min="129" Max="255">Forward spin (slow to fast)</Capability></Channel>`;
+  it("shows white x dimmer only for subtractive colour channels: an RGB running a function from 0 stays dark at 0", () => {
+    const fn = (name: string) => `<Channel Name="${name}"><Group Byte="0">Intensity</Group><Colour>${name}</Colour><Capability Min="0" Max="0">Open white / auto</Capability><Capability Min="1" Max="128">${name} (0% to 100%)</Capability><Capability Min="129" Max="255">Forward spin (slow to fast)</Capability></Channel>`;
     const defn = (model: string, colours: string[]) => `<?xml version="1.0"?><FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition"><Manufacturer>Test</Manufacturer><Model>${model}</Model><Type>Moving Head</Type><Channel Name="Dim" Preset="IntensityDimmer"/>${colours.map(fn).join("")}
 <Mode Name="M">${["Dim", ...colours].map((n, i) => `<Channel Number="${i}">${n}</Channel>`).join("")}</Mode></FixtureDefinition>`;
     const dir = mkdtempSync(join(tmpdir(), "light-heads-eclipse-"));
@@ -481,7 +539,7 @@ describe("heads: a cautious deduction", () => {
     const venue = new Venue(new FolderStore(join(dir, "venue")), [join(dir, "fixtures")]);
     venue.fixtures.put({ id: "ecl", name: "E", manufacturer: "Test", model: "Eclipse", mode: "M", universe: 1, address: 1 });
     venue.fixtures.put({ id: "cmy", name: "C", manufacturer: "Test", model: "CMY", mode: "M", universe: 1, address: 11 });
-    expect(resolved(venue, "ecl").levelDimmer).to.equal(true);
+    expect(resolved(venue, "ecl").levelDimmer).to.equal(true); // a function from 0: nothing to paint
     const buf = new Uint8Array(512);
     buf[0] = 255; // Eclipse dimmer full, its colour channels at 0: dark
     buf[10] = 255; // CMY dimmer full, 0 = open white

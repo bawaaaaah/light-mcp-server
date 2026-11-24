@@ -24,7 +24,7 @@ import type { RangeArtwork } from "./gobo-reference.js";
 import { findDefinition, findMode, parseLibraryQxf, strobeHz, type FixtureCapability, type FixtureChannel, type ColorComponent, type FixtureDefinition, type FixtureMode } from "./qxf-import.js";
 import type { Position } from "../engine/move.js";
 import { displayHex } from "../engine/display.js";
-import { hasRgbw, headsOf } from "./heads.js";
+import { colourCeiling, hasRgbw, headsOf } from "./heads.js";
 import { aliasedDefinitions, AliasSchema, aliasTarget, type Alias } from "./aliases.js";
 import { findDuplicateDefinitions, type DuplicateReport } from "./definition-duplicates.js";
 import {
@@ -186,6 +186,8 @@ export interface ResolvedFixture {
   heads: Map<number, Partial<Record<ColorComponent, number>>>;
   /** Accent heads (a halo, a ring): they follow the look but are no full visible colour (not in `painted`, the preview, canvas.auto). */
   accent: ReadonlySet<number>;
+  /** Colour channel offset → highest DMX value a colour may write there, for the channels capped below 255 (a colour channel cut into functions: its level range). */
+  colourCeil: ReadonlyMap<number, number>;
   /** An accent head a look leaves unpainted takes the brightest of what that look paints on the full heads, and a whole-fixture colour reaches it (false: neither, it stays dark unless painted). */
   follow: boolean;
   /** Whether the heads were deduced from channel names (the definition declares none). */
@@ -756,7 +758,13 @@ export class Venue {
         // the real travel (T8, decision E3): the fixture's own correction first, then the mode's own travel (a model's
         // correction does not touch a mode that declares its own), then the model's correction, the definition, 540°/270°
         const { panMax, tiltMax } = travelOf(def, mode, this.modelTravelOf(patch), patch.overrides?.travel);
-        result = { ...(goboWheels.length && { goboWheels }), ...(tracks ? { tracks } : {}), patch, def, mode, heads, accent: found.accent, follow: corrected?.follow ?? true, deducedHeads: found.deduced, escapedColours: found.escaped, dimmers, strobes, pan, tilt, panMax, tiltMax, beamAngle: mode.beamAngle ?? def.beamAngle, beamAngleMin: mode.beamAngleMin ?? def.beamAngleMin, zoom: zoomOf(def, mode), wheel, shutterOpen, lampOnly, levelDimmer };
+        const colourCeil = new Map<number, number>();
+        for (const comps of heads.values())
+          for (const off of Object.values(comps)) {
+            const ceiling = colourCeiling(def.channels.get(mode.channels[off] ?? ""));
+            if (ceiling !== undefined && ceiling < 255) colourCeil.set(off, ceiling);
+          }
+        result = { ...(goboWheels.length && { goboWheels }), ...(tracks ? { tracks } : {}), patch, def, mode, heads, accent: found.accent, colourCeil, follow: corrected?.follow ?? true, deducedHeads: found.deduced, escapedColours: found.escaped, dimmers, strobes, pan, tilt, panMax, tiltMax, beamAngle: mode.beamAngle ?? def.beamAngle, beamAngleMin: mode.beamAngleMin ?? def.beamAngleMin, zoom: zoomOf(def, mode), wheel, shutterOpen, lampOnly, levelDimmer };
         if (tracks) tracks.ranges = activeFadeRanges(result, this.modelRecord(patch)?.overrides.fadeRanges, to.mode ?? patch.mode);
       }
     }
@@ -918,7 +926,7 @@ export class Venue {
         for (const [h, comps] of r.heads) {
           const color = painted.get(h) ?? (r.accent.has(h) && !r.follow ? undefined : wholeColorAt(painted.get(-1), h));
           if (!color) continue;
-          for (const [comp, off] of Object.entries(comps) as [ColorComponent, number][]) write(off, (color[comp] ?? 0) * 255 * colorScale);
+          for (const [comp, off] of Object.entries(comps) as [ColorComponent, number][]) write(off, (color[comp] ?? 0) * (r.colourCeil.get(off) ?? 255) * colorScale);
         }
       }
       if (raws) {
@@ -1045,7 +1053,7 @@ export class Venue {
       // the full heads only: an accent head (a halo) is no visible colour of the fixture (venue/heads.ts)
       out[patch.id] = [...r.heads].filter(([h]) => !r.accent.has(h)).map(([, comps]) => {
         const c: Color = {};
-        for (const [comp, offset] of Object.entries(comps) as [ColorComponent, number][]) c[comp] = at(offset) * dimmer;
+        for (const [comp, offset] of Object.entries(comps) as [ColorComponent, number][]) c[comp] = Math.min(1, at(offset) * (255 / (r.colourCeil.get(offset) ?? 255))) * dimmer; // full colour is the top of the level range
         return displayHex(c);
       });
     }
