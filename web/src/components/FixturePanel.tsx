@@ -318,10 +318,13 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
           onChange={(v) => setChannelLevel(c, v)}
           ranges={c.ranges}
           rangesLabel={t.fixtureMode.ranges.replace("{channel}", c.name)}
-        />
+          {...(c.ceiling === undefined ? {} : { describedBy: `ceiling-${fixture.id}-${c.offset}` })}
+        >
+          {c.ceiling !== undefined && <span className="mark cap" aria-hidden style={{ bottom: `${(c.ceiling / 255) * 100}%` }} />}
+        </FaderTrack>
         <span className="value">{Math.round(shownLevel * 100)}%</span>
         <label title={c.name}>{c.name}</label>
-        {c.ceiling !== undefined && <small className="hint channel-ceiling">{t.headCeiling.replace("{value}", String(c.ceiling))}</small>}
+        {c.ceiling !== undefined && <small className="hint channel-ceiling" id={`ceiling-${fixture.id}-${c.offset}`}>{t.headCeiling.replace("{value}", String(c.ceiling))}</small>}
         {wheelHeld && <small className="hint wheel-held">{t.colours.wheelHeld}</small>}
       </div>
     );

@@ -39,7 +39,7 @@ export function RangeLadder({ ranges, value, label }: { ranges: readonly NamedRa
  *  Shared by the dashboard's faders (widgets/GroupFader.tsx, ChannelFader.tsx, GrandMaster.tsx) and the fixture panel (FixturePanel.tsx). With `ranges`
  *  (a channel cut into functions, T6) the ranges around its value show on its left and the range input names
  *  the one it is in; `travel` is the fader's own range of DMX values (the whole travel by default). */
-export function FaderTrack({ label, value, displayValue = value, sent, disabled, interactive, onChange, children, ranges, travel, rangesLabel, ladder = true, valueText, keyStep = 0.001, pageStep }: {
+export function FaderTrack({ label, value, displayValue = value, sent, disabled, interactive, onChange, children, ranges, travel, rangesLabel, ladder = true, valueText, keyStep = 0.001, pageStep, describedBy }: {
   label: string;
   value: number;
   /** Effective level shown on the track when another layer holds the output. */
@@ -60,6 +60,8 @@ export function FaderTrack({ label, value, displayValue = value, sent, disabled,
   keyStep?: number;
   /** How far Page up / Page down move it (0..1): a target's height by 1 m, as on its plan; absent, the browser's own step. */
   pageStep?: number;
+  /** The id of a note that describes this fader (a ceiling the looks are held to). */
+  describedBy?: string;
 }): ReactElement {
   const track = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -105,6 +107,7 @@ export function FaderTrack({ label, value, displayValue = value, sent, disabled,
         max={1000}
         step={1}
         aria-label={label}
+        aria-describedby={describedBy}
         aria-orientation="vertical"
         aria-valuetext={dmx === undefined ? valueText : `${dmx}${inRange?.name ? ` — ${inRange.name}` : ""}`}
         disabled={disabled}

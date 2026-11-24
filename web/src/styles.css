@@ -1948,6 +1948,9 @@ table.cues select {
 .fader .track .mark.max {
   background: var(--danger);
 }
+.fader .track .mark.cap {
+  background: var(--accent);
+}
 .fader .track .mark.min {
   background: var(--warn);
 }

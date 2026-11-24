@@ -28,6 +28,7 @@ import { faderByte, faderTravel } from "../show/runtime-pure.js";
 import { rawMotionAxes } from "../venue/tracks.js";
 import { positionStale } from "../show/position-presets.js";
 import { beyondStops, moveBeyondStops, NARROW_STOP_DEG, narrowStops, stopsOutsideTravel } from "../venue/stops-check.js";
+import { functionAbove } from "../venue/heads.js";
 import { say } from "../../../core/lang.js";
 
 export interface ShowLintDeps {
@@ -537,19 +538,32 @@ export function registerShowLint(reg: CommandRegistry, { runtime, songs, mapping
           warn(`fader ${f.id}`, say(`à 0, il éteint ${darkened.length} projecteur(s) (${darkened.slice(0, 4).join(", ")}${darkened.length > 4 ? "…" : ""}) tant qu'on ne le monte pas`, `at 0 it darkens ${darkened.length} fixture(s) (${darkened.slice(0, 4).join(", ")}${darkened.length > 4 ? "…" : ""}) until it is raised`));
       }
       for (const l of runtime.looks.list()) if (l.channels) checkChannels(`look ${l.id}`, l.channels.targets);
-      // a raw value, or a fader's range, above the ceiling of a colour channel cut into functions starts that function
-      const ceilingOf = (c: { fixture: string; offset: number }) => {
-        const r = runtime.venue.resolve(c.fixture);
-        return "error" in r ? undefined : r.colourCeil.get(c.offset);
+      // a raw value or a fader's range that crosses the ceiling of a colour channel cut into functions reaches the function
+      // above it: one entry per look and per fader. A value wholly above is a function chosen on purpose
+      const crossings = (channels: readonly { fixture: string; offset: number }[], span: (k: number) => { min: number; max: number }, what: (top: number) => string, whatEn: (top: number) => string) => {
+        const fr: string[] = [];
+        const en: string[] = [];
+        channels.forEach((c, k) => {
+          const r = runtime.venue.resolve(c.fixture);
+          const ceiling = "error" in r ? undefined : r.colourCeil.get(c.offset);
+          const { min, max } = span(k);
+          if (ceiling === undefined || "error" in r || min > ceiling || max <= ceiling) return;
+          const fn = functionAbove(r.def.channels.get(r.mode.channels[c.offset] ?? ""), ceiling);
+          const where = `${r.patch.name} · ${r.mode.channels[c.offset] ?? c.offset + 1}`;
+          fr.push(`${where} : ${what(max)}, au-dessus du plafond ${ceiling}${fn ? ` (« ${fn} »)` : ""}`);
+          en.push(`${where}: ${whatEn(max)}, above the ${ceiling} ceiling${fn ? ` (“${fn}”)` : ""}`);
+        });
+        return fr.length ? { fr: fr.join(" ; "), en: en.join("; ") } : undefined;
       };
-      const aboveCeiling = (where: string, c: { fixture: string; offset: number }, top: number, what: string, whatEn: string) => {
-        const ceiling = ceilingOf(c);
-        if (ceiling === undefined || top <= ceiling) return;
-        const name = runtime.venue.fixtures.get(c.fixture)?.name ?? c.fixture;
-        warn(where, say(`${name} · canal ${c.offset + 1} : ${what} ${top} dépasse le plafond ${ceiling} de ce canal de couleur : au-delà, une fonction (strobe, programme…) se lance`, `${name} · channel ${c.offset + 1}: ${whatEn} ${top} is above the ${ceiling} ceiling of this colour channel: beyond it, a function (strobe, program…) starts`));
-      };
-      for (const l of runtime.looks.list()) l.channels?.targets.forEach((t, k) => aboveCeiling(`look ${l.id}`, t, Math.max(0, ...l.channels!.steps.map((row) => row[k] ?? 0)), "la valeur brute", "the raw value"));
-      for (const f of runtime.faders.list()) for (const c of f.channels) aboveCeiling(`fader ${f.id}`, c, f.range?.max ?? 255, "la plage va jusqu'à", "the range goes up to");
+      for (const l of runtime.looks.list()) {
+        const steps = l.channels?.steps ?? [];
+        const found = crossings(l.channels?.targets ?? [], (k) => ({ min: Math.min(...steps.map((row) => row[k] ?? 0)), max: Math.max(...steps.map((row) => row[k] ?? 0)) }), (top) => `la valeur brute monte à ${top}`, (top) => `the raw value goes up to ${top}`);
+        if (found) warn(`look ${l.id}`, say(`${found.fr} : une fonction (strobe, programme…) se lance`, `${found.en}: a function (strobe, program…) starts`));
+      }
+      for (const f of runtime.faders.list()) {
+        const found = crossings(f.channels, () => ({ min: f.range?.min ?? 0, max: f.range?.max ?? 255 }), (top) => `la plage monte à ${top}`, (top) => `the range goes up to ${top}`);
+        if (found) warn(`fader ${f.id}`, say(`${found.fr} : une fonction (strobe, programme…) se lance`, `${found.en}: a function (strobe, program…) starts`));
+      }
       // the intentions a song names: known; one of this machine is copied into the show's archives
       const intentionsNow = stack();
       // one of this machine the show names but the schema refuses: the backups go without it

@@ -80,7 +80,7 @@ export interface TrackFixture {
   heads: ReadonlyMap<number, Partial<Record<ColorComponent, number>>>;
   accent: ReadonlySet<number>;
   /** Colour channel offset → highest value a painted colour may write there (a colour channel cut into functions). */
-  colourCeil?: ReadonlyMap<number, number> | undefined;
+  colourCeil: ReadonlyMap<number, number>;
   follow: boolean;
   dimmers: readonly number[];
   pan?: CoarseFine | undefined;
@@ -275,6 +275,9 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
   const hasDimmer = dimmers.length > 0;
   const colourOf = new Map<number, { head: number; comp: ColorComponent }>();
   for (const [head, comps] of r.heads) for (const [comp, off] of Object.entries(comps) as [ColorComponent, number][]) colourOf.set(off, { head, comp });
+  // a raw value above the ceiling of a capped colour channel is a function: that channel is then a machine one (verbatim,
+  // never dosed), like the one beside it; up to the ceiling it stays a colour level
+  for (const [o, ceiling] of r.colourCeil) if (layers.some((l) => (l.raw.get(o) ?? 0) > ceiling)) colourOf.delete(o);
   const wheelOffset = r.lampOnly && r.wheel && opts.wheel ? r.wheel.offset : undefined;
   const size = r.mode.channels.length;
   // the offsets this path composes: in the fixture's mode, pan/tilt left out (toDmx writes the others verbatim)
@@ -299,7 +302,7 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
    * already gives that look 1 on the channel it holds. A look lighting it by its raw dimmer only, or a lamp (its dimmer is
    * its painted level), has its dimmer dosed.
    */
-  const byColour = new Map(layers.map((l) => [l, (l.colors?.size ?? 0) > 0 || [...l.raw.keys()].some((o) => colourOf.has(o) && !r.colourCeil?.has(o))]));
+  const byColour = new Map(layers.map((l) => [l, (l.colors?.size ?? 0) > 0 || [...l.raw.keys()].some((o) => colourOf.has(o))]));
   const bodyLevel = (l: TrackLayer): number | undefined => {
     const body = [...(l.colors ?? [])].filter(([h]) => !r.accent.has(h));
     if (!body.length) return undefined;
@@ -325,7 +328,7 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
       let v = raw;
       if (v === undefined) {
         const c = l.colors?.get(colour.head) ?? (r.accent.has(colour.head) && !r.follow ? undefined : wholeColorAt(l.colors?.get(-1), colour.head));
-        if (c) v = (c[colour.comp] ?? 0) * (r.colourCeil?.get(o) ?? 255); // painted: never past the ceiling, whatever the layer's level
+        if (c) v = (c[colour.comp] ?? 0) * (r.colourCeil.get(o) ?? 255); // painted: never past the ceiling, whatever the layer's level
       }
       return v === undefined ? undefined : v * levelAt(l, o);
     }
@@ -441,6 +444,7 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
   const dim = opts.wheel?.dim ?? 1;
   for (const d of dimmers) out.set(d, (out.get(d) ?? 0) * opts.intensity * dim);
   if (!hasDimmer) for (const o of colourOf.keys()) out.set(o, (out.get(o) ?? 0) * opts.intensity);
-  for (const [o, v] of out) out.set(o, Math.max(0, Math.min(255, v)));
+  // a colour never passes the ceiling of its channel (its painted part: a function is no colour here)
+  for (const [o, v] of out) out.set(o, Math.max(0, Math.min(colourOf.has(o) ? (r.colourCeil.get(o) ?? 255) : 255, v)));
   return out;
 }

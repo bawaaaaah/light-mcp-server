@@ -78,6 +78,9 @@ export function FixtureHeads({ fixture, onSaved, command = cmd }: { fixture: str
   const lastFull = shown && shown.rows.filter((h) => !h.accent).length === 1 ? shown.rows.find((h) => !h.accent)!.head : undefined;
   const lastFullHint = useId();
   const whole = heads !== null && heads.heads.length === 1 && heads.heads[0]!.head < 0;
+  /** A channel's name with the ceiling the looks are held to, when it has one (a colour channel cut into functions). */
+  const label = (c: { name: string; ceiling?: number }) => (c.ceiling === undefined ? c.name : `${c.name} (${t.headCeiling.replace("{value}", String(c.ceiling))})`);
+  const capped = heads ? heads.heads.flatMap((h) => h.channels).filter((c) => c.ceiling !== undefined) : [];
   const corrected = heads && (scope === "model" ? heads.overrides.model : heads.overrides.fixture) !== undefined;
   /** How many fixtures « this model » reaches, and which correction applies; nothing to say, no line. */
   const note = heads
@@ -99,13 +102,16 @@ export function FixtureHeads({ fixture, onSaved, command = cmd }: { fixture: str
       {open && heads && shown && (
         <>
           {whole ? (
-            <small className="hint">{t.headsWhole}</small>
+            <>
+              <small className="hint">{t.headsWhole}</small>
+              {capped.length > 0 && <small className="hint">{t.headsCapped + capped.map(label).join(", ")}</small>}
+            </>
           ) : (
             <>
               <ScopeRadio value={scope} onChange={setScope} />
               {note && <small className="hint">{note}</small>}
               {shown.rows.map((h) => {
-                const names = h.channels.map((c) => (c.ceiling === undefined ? c.name : `${c.name} (${t.headCeiling.replace("{value}", String(c.ceiling))})`)).join(", ");
+                const names = h.channels.map(label).join(", ");
                 const locked = h.head === lastFull;
                 return (
                   // keyed by the head's number, which the accent never moves: the focus stays on the head toggled
@@ -129,7 +135,7 @@ export function FixtureHeads({ fixture, onSaved, command = cmd }: { fixture: str
                       aria-pressed={h.accent}
                       aria-disabled={locked || undefined}
                       aria-describedby={locked ? lastFullHint : undefined}
-                      aria-label={`${t.headAccentToggle} · ${names}`}
+                      aria-label={`${t.headAccentToggle} · ${h.channels.map((c) => c.name).join(", ")}`}
                       onClick={() => !locked && toggle(h.head)}
                     >
                       {h.accent ? "◉" : "○"} {t.headAccentToggle}

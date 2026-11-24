@@ -6,7 +6,7 @@ import { EventBus } from "../../../src/core/event-bus.js";
 import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
 import { systemContext } from "../../../src/plugins/light/commands/registry.js";
 import { FolderStore } from "../../../src/plugins/light/data/store.js";
-import { accentProblems, colourCeiling, headsOf, partOf, plainColour } from "../../../src/plugins/light/venue/heads.js";
+import { accentProblems, colourCeiling, functionAbove, headsOf, partOf, plainColour } from "../../../src/plugins/light/venue/heads.js";
 import { parseQxf } from "../../../src/plugins/light/venue/qxf-import.js";
 import { emptyFrame, Venue, type ResolvedFixture } from "../../../src/plugins/light/venue/venue.js";
 import { modelKey } from "../../../src/plugins/light/venue/overrides.js";
@@ -270,15 +270,27 @@ describe("heads: commands, canvas, show check and QLC+ import", () => {
     expect(((await run("dmx.explain", { universe: 1, channel: 2 })) as { ceiling?: unknown }).ceiling).to.equal(undefined);
     // a fader running the whole travel, a raw look value above the ceiling: said; within it: not
     await run("fader.put", { fader: { id: "wide", name: "Wide", channels: [{ fixture: "f", offset: 0 }], level: 0 } });
+    await run("fader.put", { fader: { id: "fn", name: "Fn", channels: [{ fixture: "f", offset: 0 }], level: 0, range: { min: 128, max: 255 } } });
     await run("fader.put", { fader: { id: "kept", name: "Kept", channels: [{ fixture: "f", offset: 0 }], level: 0, range: { min: 0, max: 127 } } });
     await run("venue.canvas.auto", { id: "c", name: "C", fixtures: ["f"] });
     const machine = (id: string, value: number) => ({ id, name: id, canvas: "c", technique: { kind: "aucune" }, timing: { every: { beats: 1 }, attack: 0, order: "loop", entryFade: 0 }, channels: { targets: [{ fixture: "f", offset: 0 }], steps: [[value]] } });
-    await run("look.put", { look: machine("strobe", 200) });
+    await run("look.put", { look: { ...machine("strobe", 100), channels: { targets: [{ fixture: "f", offset: 0 }], steps: [[200], [100], [250]] } } });
     await run("look.put", { look: machine("sage", 100) });
+    await run("look.put", { look: machine("function", 200) }); // wholly above: chosen on purpose, nothing said
+    // dmx.explain: a look writing a function there is undosed, one writing a level is dosed like a raw colour
+    type Why = { intensity?: { dosesRaw?: true } };
+    await run("look.go", { id: "function" });
+    expect(((await run("dmx.explain", { universe: 1, channel: 1 })) as Why).intensity).to.not.have.property("dosesRaw");
+    await run("look.stop", { id: "function" });
+    await run("look.go", { id: "sage" });
+    expect(((await run("dmx.explain", { universe: 1, channel: 1 })) as Why).intensity).to.have.property("dosesRaw", true);
+    await run("look.stop", { id: "sage" });
     const lint = (await run("show.lint")) as { issues: { level: string; where: string; message: string }[] };
     const capped = lint.issues.filter((i) => i.message.includes("plafond 127"));
     expect(capped.map((i) => i.where).sort()).to.deep.equal(["fader wide", "look strobe"]);
     expect(capped[0]!.level).to.equal("attention");
+    expect(capped.find((i) => i.where === "fader wide")!.message).to.equal("F · Red : la plage monte à 255, au-dessus du plafond 127 (« Strobe ») : une fonction (strobe, programme…) se lance");
+    expect(capped.find((i) => i.where === "look strobe")!.message).to.equal("F · Red : la valeur brute monte à 250, au-dessus du plafond 127 (« Strobe ») : une fonction (strobe, programme…) se lance");
   });
 
   it("warns in the show check about colours repeated out of any head, once per model", async () => {
@@ -546,6 +558,58 @@ describe("heads: a cautious deduction", () => {
       for (const effect of ["Red blink", "Red rainbow", "Red fade up"]) expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 200, effect], [201, 255, "Strobe"]])), effect).to.equal(127);
     });
 
+    it("doses a raw value up to the ceiling by the grand master like any raw colour, and writes one above it as it is", () => {
+      const layer = (value: number) => [{ look: "a", sheet: "a", weight: 1, raw: new Map([[0, value]]) }];
+      for (const tracks of [undefined, ["Red", "Green"], []] as (string[] | undefined)[]) {
+        const venue = strobing(tracks, false);
+        const raw = (value: number, intensity: number) =>
+          dmx(venue, (f) => {
+            f.intensity.set("f", intensity);
+            if (tracks) f.tracks.set("f", layer(value));
+            else f.raw.set("f", new Map([[0, [{ value, weight: 1, look: "a", sheet: "a" }]]]));
+          }).dmx[0];
+        const tag = tracks ? `tracks ${tracks.join("+") || "none"}` : "no tracks";
+        expect([raw(100, 1), raw(100, 0.5), raw(100, 0)], tag).to.deep.equal([100, 50, 0]);
+        expect([raw(200, 1), raw(200, 0.5), raw(200, 0)], tag).to.deep.equal([200, 200, 200]);
+      }
+    });
+
+    it("lets a raw function value of a capped channel bring the strobe up in the preview", () => {
+      const venue = strobing();
+      const on = (red: number) => {
+        const buf = new Uint8Array(512);
+        buf[0] = red;
+        return Object.keys(venue.strobing([buf]));
+      };
+      expect([on(100), on(127), on(128), on(255)]).to.deep.equal([[], [], ["f"], ["f"]]);
+    });
+
+    it("ends the level range at an effect even when no range holds a function word: « Rainbow » after Red", () => {
+      expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "Rainbow"]]))).to.equal(127);
+      expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "Colour change speed"]]))).to.equal(127);
+    });
+
+    it("keeps every name that says a level, and none of the effects by their root (the 99 cases)", () => {
+      const second = (name: string) => colourCeiling(channel("Red", [[0, 99, "Red"], [100, 199, name], [200, 255, "Strobe"]]));
+      for (const effect of ["Red fading", "Red pulsing", "Red cycling", "Red changing", "Red chasing", "Red twinkling", "Red flicker", "Red breathing", "Red running", "Sweep 0-100%", "Flicker 1-20Hz", "Pattern 1-8", "Audio level", "Red shake"]) expect(second(effect), effect).to.equal(99);
+      for (const level of ["Red 0-100%", "Red full", "Dimmer", "", "0-100%", "Brightness", "Rot", "White"]) expect(second(level), level).to.equal(199);
+      const first = (name: string) => colourCeiling(channel("Red", [[0, 9, name], [10, 127, "Red"], [128, 255, "Strobe"]]));
+      for (const off of ["Blackout", "Black", "Dark", "Closed", "No effect", "Not used", "Unused", "Nothing", "Min", "Off"]) expect(first(off), off).to.equal(127);
+    });
+
+    it("keeps only the names that say a level: an unknown name ends the level range, and a percentage needs its name or nothing else", () => {
+      expect(colourCeiling(channel("Red", [[0, 99, "Red"], [100, 199, "Pink"], [200, 255, "Strobe"]]))).to.equal(99);
+      expect(colourCeiling(channel("Red", [[0, 99, "Red"], [100, 199, "Master 0-100%"], [200, 255, "Strobe"]]))).to.equal(99);
+      expect(colourCeiling(channel("Cyan", [[0, 128, "0-100%"], [129, 255, "Forward spin"]], "cyan"))).to.equal(undefined);
+      expect(colourCeiling(channel("Red", [[0, 128, "0-100%"], [129, 255, "Forward spin"]]))).to.equal(128);
+    });
+
+    it("names the function above the ceiling, never a level that comes back", () => {
+      const red = channel("Red", [[0, 100, "Red"], [110, 200, "Red"], [201, 255, "Strobe"]])!;
+      expect(functionAbove(red, 100)).to.equal("Strobe");
+      expect(functionAbove(channel("Red", [[0, 255, "Red"]]), 100)).to.equal(undefined);
+    });
+
     it("takes the lowest bound of overlapping ranges, whatever their order", () => {
       expect(colourCeiling(channel("Red", [[0, 127, "Red"], [100, 255, "Strobe"]]))).to.equal(99);
       expect(colourCeiling(channel("Red", [[100, 255, "Strobe"], [0, 127, "Red"]]))).to.equal(99);
@@ -572,10 +636,10 @@ describe("heads: a cautious deduction", () => {
     });
 
     // a Red 0-127 / Strobe 128-255 channel beside a plain Green, and a dimmer; tracks as asked
-    const strobing = (tracks?: string[]) => {
+    const strobing = (tracks?: string[], dimmer = true) => {
       const xml = `<?xml version="1.0"?><FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition"><Manufacturer>Test</Manufacturer><Model>SR</Model><Type>Color Changer</Type>
-<Channel Name="Red"><Group Byte="0">Intensity</Group><Colour>Red</Colour><Capability Min="0" Max="127">Red</Capability><Capability Min="128" Max="255">Strobe</Capability></Channel><Channel Name="Green" Preset="IntensityGreen"/><Channel Name="Dim" Preset="IntensityDimmer"/>
-<Mode Name="M"><Channel Number="0">Red</Channel><Channel Number="1">Green</Channel><Channel Number="2">Dim</Channel></Mode></FixtureDefinition>`;
+<Channel Name="Red"><Group Byte="0">Intensity</Group><Colour>Red</Colour><Capability Min="0" Max="127">Red</Capability><Capability Min="128" Max="255">Strobe</Capability></Channel><Channel Name="Green" Preset="IntensityGreen"/>${dimmer ? `<Channel Name="Dim" Preset="IntensityDimmer"/>` : ""}
+<Mode Name="M"><Channel Number="0">Red</Channel><Channel Number="1">Green</Channel>${dimmer ? `<Channel Number="2">Dim</Channel>` : ""}</Mode></FixtureDefinition>`;
       const dir = mkdtempSync(join(tmpdir(), "light-heads-sr-"));
       mkdirSync(join(dir, "fixtures"));
       writeFileSync(join(dir, "fixtures", "sr.qxf"), xml);
@@ -606,6 +670,39 @@ describe("heads: a cautious deduction", () => {
           if (weight === 1) expect(out.dmx[0]).to.equal(127);
         }
       }
+    });
+
+    it("scales the faded tracks' colour to the ceiling, and never past it", () => {
+      const layer = (weight: number, red: number) => [{ look: "a", sheet: "a", weight, colors: new Map([[-1, { red, green: 0 }]]), raw: new Map() }];
+      const venue = strobing([], false);
+      expect(dmx(venue, (f) => f.tracks.set("f", layer(1, 1))).dmx[0]).to.equal(127);
+      expect(dmx(venue, (f) => f.tracks.set("f", layer(1, 0.5))).dmx[0]).to.equal(64);
+      expect(dmx(venue, (f) => f.tracks.set("f", layer(1, 2))).dmx[0]).to.equal(127);
+    });
+
+    it("classes a raw value on a capped halo channel by its value too", () => {
+      const cap = (name: string, colour: string) => `<Channel Name="${name}"><Group Byte="0">Intensity</Group><Colour>${colour}</Colour><Capability Min="0" Max="127">${name}</Capability><Capability Min="128" Max="255">Strobe</Capability></Channel>`;
+      const rgb = (n: string) => ["Red", "Green", "Blue"].map((c) => `<Channel Name="${c} ${n}" Preset="Intensity${c}"/>`).join("");
+      const names = [..."123".split("").flatMap((n) => ["Red", "Green", "Blue"].map((c) => `${c} ${n}`)).slice(0, 6), "Halo Red", "Halo Green", "Halo Blue"];
+      const xml = `<?xml version="1.0"?><FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition"><Manufacturer>Test</Manufacturer><Model>Halo</Model><Type>Color Changer</Type>${rgb("1")}${rgb("2")}${cap("Halo Red", "Red")}${cap("Halo Green", "Green")}${cap("Halo Blue", "Blue")}
+<Mode Name="M">${names.map((n, i) => `<Channel Number="${i}">${n}</Channel>`).join("")}</Mode></FixtureDefinition>`;
+      const dir = mkdtempSync(join(tmpdir(), "light-heads-halo-"));
+      mkdirSync(join(dir, "fixtures"));
+      writeFileSync(join(dir, "fixtures", "halo.qxf"), xml);
+      const venue = new Venue(new FolderStore(join(dir, "venue")), [join(dir, "fixtures")]);
+      venue.fixtures.put({ id: "f", name: "F", manufacturer: "Test", model: "Halo", mode: "M", universe: 1, address: 1 });
+      const r = resolved(venue, "f");
+      expect([...r.accent], "the halo is an accent head").to.deep.equal([2]);
+      expect(r.colourCeil.get(6)).to.equal(127);
+      const raw = (value: number, intensity: number) => {
+        const frame = emptyFrame();
+        frame.intensity.set("f", intensity);
+        frame.raw.set("f", new Map([[6, [{ value, weight: 1, look: "a", sheet: "a" }]]]));
+        const buf = new Uint8Array(512);
+        venue.toDmx(frame, [buf], new Map(), { now: 0, merge: "last" });
+        return buf[6];
+      };
+      expect([raw(100, 0.5), raw(200, 0.5), raw(200, 0)]).to.deep.equal([50, 200, 200]);
     });
 
     it("writes a look's raw value on a capped channel as it is, like a machine channel: no dosing by weight", () => {

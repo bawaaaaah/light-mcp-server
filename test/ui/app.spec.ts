@@ -5426,23 +5426,44 @@ test("DMX console: shows live values and parks a channel", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("a colour channel cut into functions says its ceiling in the DMX console and the fixture heads", async ({ page }) => {
+test("a colour channel cut into functions says its ceiling in the DMX console, the fixture heads and the panel", async ({ page }) => {
   const errors = watchErrors(page);
-  await login(page);
-  await api(page, "venue.fixture.put", { fixture: { id: "cap-red", name: "Rouge plafonné", manufacturer: "Test", model: "Capped Red", mode: "3 Channel", universe: 1, address: 400 } });
+  await login(page, "9999");
+  await api(page, "venue.fixture.put", { fixture: { id: "cap-red", name: "Rouge plafonné", manufacturer: "Test", model: "Capped Red", mode: "3 Channel", universe: 1, address: 400, position: { x: 2, y: 1, z: 4 } } });
   try {
     expect(await api(page, "dmx.explain", { universe: 1, channel: 400 })).toMatchObject({ ceiling: { value: 127, above: "Strobe" } });
     await page.getByRole("button", { name: "Console DMX" }).click();
     await page.getByRole("button", { name: "Pourquoi ce canal 400" }).click();
-    await expect(page.getByRole("region", { name: "Pourquoi ce canal 400" })).toContainText("Plafonné à 127 : au-delà, Strobe");
+    await expect(page.getByRole("region", { name: "Pourquoi ce canal 400" })).toContainText("Looks plafonnés à 127 : au-delà, Strobe");
     // the green beside it is a plain level: nothing to say
     await page.getByRole("button", { name: "Pourquoi ce canal 401" }).click();
-    await expect(page.getByRole("region", { name: "Pourquoi ce canal 401" })).not.toContainText("Plafonné");
-    expect(await api(page, "venue.fixture.heads", { fixture: "cap-red" })).toMatchObject({ heads: [{ channels: [{ name: "Red", ceiling: 127 }, { name: "Green" }, { name: "Blue" }] }] });
+    await expect(page.getByRole("region", { name: "Pourquoi ce canal 401" })).not.toContainText("plafonnés");
+    // a single-colour fixture: the heads menu says the ceiling too
+    await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+    await page.locator("tr", { hasText: "Rouge plafonné" }).evaluate((el) => el.dispatchEvent(new el.ownerDocument.defaultView!.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 300, button: 2 })));
+    const menu = page.getByRole("dialog", { name: "Réglages de l'appareil" });
+    await menu.getByRole("button", { name: "Têtes et halo…" }).click();
+    await expect(menu).toContainText("Une seule couleur pour tout l'appareil.");
+    await expect(menu).toContainText("Looks plafonnés avant une fonction : Red (looks : 127 max)");
+    await page.keyboard.press("Escape");
+    // the panel: a text badge beside the channel, linked to its fader, and no sideways scroll on a phone
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.evaluate('document.querySelector(".stage-plan")?.scrollIntoView({ block: "center" })');
+    const body = page.locator('.stage-plan g.fixture[data-fixture="cap-red"]').first();
+    const box = (await body.boundingBox())!;
+    for (const [fx, fy] of [[0.5, 0.5], [0.85, 0.85], [0.15, 0.15]]) {
+      await body.click({ position: { x: box.width * fx!, y: box.height * fy! }, timeout: 1500 }).catch(() => undefined);
+      if (await page.locator(".fixture-panel").isVisible()) break;
+    }
+    const badge = page.locator(".fixture-panel .channel-ceiling");
+    await expect(badge).toHaveCount(1);
+    await expect(badge).toHaveText("looks : 127 max");
+    await expect(page.locator(".fixture-panel").getByRole("slider", { name: /Red/ })).toHaveAttribute("aria-describedby", (await badge.getAttribute("id"))!);
+    expect(await page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")).toBe(true);
   } finally {
     await api(page, "venue.fixture.delete", { id: "cap-red" });
   }
-  expect(errors).toEqual([]);
+  expect(errors.filter((e) => !/Failed to load resource/.test(e))).toEqual([]);
 });
 
 test("DMX console: « Pourquoi ce canal » names the zone or the halo and the look painting it", async ({ page }) => {

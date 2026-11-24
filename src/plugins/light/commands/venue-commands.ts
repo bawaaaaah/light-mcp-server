@@ -188,7 +188,7 @@ export function registerVenueCommands(common: ShowCommandScope): void {
             : modeChannels(r.def, r.mode).map(({ capabilities, ...channel }) => ({
                 ...channel,
                 // a colour channel cut into functions: looks paint it up to here only
-                ...(r.colourCeil.has(channel.offset) ? { ceiling: r.colourCeil.get(channel.offset)! } : {}),
+                ...venue.ceilingOf(r, channel.offset),
                 // Grouped variants for the live panel, alongside the original ranges.
                 ...(capabilities.length > 1 || capabilities.some((cap) => venue.rangeArtwork.has(cap)) ? { ranges: namedRanges(capabilities, venue.rangeArtwork) } : {}),
                 ...(capabilities.length > 1 ? { modes: channelModes(capabilities) } : {}),

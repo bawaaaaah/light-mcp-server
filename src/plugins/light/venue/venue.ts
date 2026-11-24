@@ -24,7 +24,7 @@ import type { RangeArtwork } from "./gobo-reference.js";
 import { findDefinition, findMode, parseLibraryQxf, strobeHz, type FixtureCapability, type FixtureChannel, type ColorComponent, type FixtureDefinition, type FixtureMode } from "./qxf-import.js";
 import type { Position } from "../engine/move.js";
 import { displayHex } from "../engine/display.js";
-import { colourCeiling, hasRgbw, headsOf } from "./heads.js";
+import { colourCeiling, hasRgbw, headsOf, runsFunction } from "./heads.js";
 import { aliasedDefinitions, AliasSchema, aliasTarget, type Alias } from "./aliases.js";
 import { findDuplicateDefinitions, type DuplicateReport } from "./definition-duplicates.js";
 import {
@@ -680,6 +680,12 @@ export class Venue {
     }
   }
 
+  /** `{ ceiling }` for a colour channel cut into functions (looks paint it up to there), `{}` for any other (commands that list channels). */
+  ceilingOf(r: ResolvedFixture, offset: number): { ceiling?: number } {
+    const ceiling = r.colourCeil.get(offset);
+    return ceiling === undefined ? {} : { ceiling };
+  }
+
   /** The colour head a channel of a resolved fixture belongs to, and whether it is an accent one (dmx.explain). */
   headOf(r: ResolvedFixture, offset: number): { head: number; accent: boolean } | undefined {
     for (const [head, comps] of r.heads) if (Object.values(comps).includes(offset)) return { head, accent: r.accent.has(head) };
@@ -875,8 +881,10 @@ export class Venue {
       // the full heads' colour offsets class a look; an accent head's (a halo) fade by their colours but class none
       const colorOffsets = new Set<number>();
       const accentOffsets = new Set<number>();
-      // a capped colour channel (cut into functions) is painted only: a look's raw value there is a machine channel's, written as it is
-      if (raws) for (const [h, comps] of r.heads) for (const off of Object.values(comps)) if (!r.colourCeil.has(off)) (r.accent.has(h) ? accentOffsets : colorOffsets).add(off);
+      if (raws) for (const [h, comps] of r.heads) for (const off of Object.values(comps)) (r.accent.has(h) ? accentOffsets : colorOffsets).add(off);
+      // a raw value on a capped colour channel (cut into functions) is told by its value: up to the ceiling a colour level,
+      // dosed like any raw colour; above it a function, written as it is like a machine channel's
+      const isFunction = (offset: number, value: number): boolean => value > (r.colourCeil.get(offset) ?? 255);
       const painted = frame.colors.get(patch.id);
       // The looks on this fixture, each in one class (docs/specs/engine-effects-timing.md, « Fondu des
       // canaux bruts d'un look »): one that paints it or writes one of its colour offsets doses its light
@@ -890,9 +898,9 @@ export class Venue {
       const byDimmer = new Set<string>();
       const machines = new Map<string, number>();
       for (const [offset, writes] of raws ?? []) {
-        if (accentOffsets.has(offset)) continue; // an accent head's colour (a halo) neither doses the fixture nor is a machine
         for (const x of writes) {
-          if (colorOffsets.has(offset)) byColour.set(x.look, Math.max(byColour.get(x.look) ?? 0, x.weight));
+          if (accentOffsets.has(offset) && !isFunction(offset, x.value)) continue; // an accent head's colour (a halo) neither doses the fixture nor is a machine
+          if (colorOffsets.has(offset) && !isFunction(offset, x.value)) byColour.set(x.look, Math.max(byColour.get(x.look) ?? 0, x.weight));
           else if (r.dimmers.includes(offset)) byDimmer.add(x.look);
           else if (offset < r.mode.channels.length) machines.set(x.look, Math.max(machines.get(x.look) ?? 0, x.weight)); // off the definition: verbatim, no fade
         }
@@ -961,6 +969,11 @@ export class Venue {
           for (const [offset, writes] of raws) {
             if (placed?.has(offset)) continue;
             const kept = held.get(offset) ?? 0;
+            const functions = writes.filter((x) => isFunction(offset, x.value));
+            if (functions.length) {
+              write(offset, rawValue(functions)); // a function of a capped colour channel: as it is
+              continue;
+            }
             if (r.dimmers.includes(offset)) {
               const dosed = dose(writes, "dimmer", intensity);
               write(offset, rawOver(dosed, heldUnderDimmer(dosed, kept, underOwnDimmer, (look) => byColour.has(look))));
@@ -1081,6 +1094,9 @@ export class Venue {
       r.mode.channels.forEach((name, off) => {
         const ch = r.def.channels.get(name);
         const v = buf[patch.address - 1 + off] ?? 0;
+        // a capped colour channel past its ceiling, in a range that runs a function (a program, a rainbow): it is on, whatever the colour shown
+        const ceiling = r.colourCeil.get(off);
+        if (ceiling !== undefined && v > ceiling && ch?.capabilities.some((c) => v >= c.min && v <= c.max && runsFunction(c.name))) out[patch.id] = out[patch.id] ?? null;
         if (!ch?.capabilities.some((c) => c.tags.includes("strobe") && v >= c.min && v <= c.max)) return;
         const hz = strobeHz(v, ch);
         out[patch.id] = hz === undefined ? (out[patch.id] ?? null) : Math.max(hz, out[patch.id] ?? 0);

@@ -1531,18 +1531,23 @@ export class ShowRuntime {
     ].filter((l, i, all) => all.findIndex((x) => x.look.id === l.look.id) === i);
     // the looks dosing their light by their colours here (painting the body), as venue.toDmx classes them
     const bodyPainters = raws.length && kind !== "machine" ? new Set(this.paintingLooks(fixture.id, (heads) => this.venue.lightsBody(fixture.id, heads)).map((l) => l.id)) : new Set<string>();
+    const functionLooks = new Set<string>();
     const rawLooks = raws.map(({ look, leaving: out }) => {
       const mine = look.channels?.targets.filter((t) => t.fixture === fixture.id) ?? [];
       const byColour = bodyPainters.has(look.id) || mine.some((t) => bodyColours.has(t.offset));
       const byDimmer = mine.some((t) => light?.dimmers.includes(t.offset));
+      // on a capped colour channel, a look whose every value there is above the ceiling writes a function: undosed, like a machine channel
+      const steps = look.channels?.steps ?? [];
+      const fnOnly = cap !== undefined && mine.some((t) => t.offset === offset) && (look.channels?.targets ?? []).every((t, k) => t.fixture !== fixture.id || t.offset !== offset || steps.every((row) => (row[k] ?? 0) > cap));
+      if (fnOnly) functionLooks.add(look.id);
       // the level is told only where venue.toDmx applies it (rawLevelApplies); on a fixture with tracks, where
       // composeTracks applies it: always on a colour, on the dimmer of a lamp or of a look lighting it by that dimmer only
       const applies = !("error" in r) && r.tracks ? kind === "colour" || r.levelDimmer || !byColour : rawLevelApplies(kind, { byColour, byDimmer });
-      const level = kind !== "machine" && applies ? doses.lookLevel(look.id, fixture.id, offset) : 1;
+      const level = kind !== "machine" && applies && !fnOnly ? doses.lookLevel(look.id, fixture.id, offset) : 1;
       return { id: look.id, name: look.name, ...(out ? { leaving: true as const } : {}), ...(level === 1 ? {} : { level }) };
     });
     // a raw dimmer, or a raw colour of a fixture without a dimmer, is light: the intensity doses what a look writes there
-    const rawDosed = rawLooks.length > 0 && !!light && carriesLight(light, offset);
+    const rawDosed = rawLooks.some((l) => !functionLooks.has(l.id)) && !!light && carriesLight(light, offset);
     // the DCAs a channel fader links to this light channel: they dose the looks writing it too
     const viaFaders = named(doses.showDcas(fixture.id, offset));
     const ruleNames = new Map(this.rulesInForce().map((x) => [x.id, x.name]));

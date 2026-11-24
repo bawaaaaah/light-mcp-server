@@ -81,18 +81,26 @@ export function partOf(channelName: string): { words: string; number?: number } 
   return { words, ...(first ? { number: Number(first) } : {}) };
 }
 
+/** Names that say a range is a level of the colour: its component, a dimmer, an intensity, « off »… (a percentage or an interval counts only beside one, or alone). */
+const LEVEL_NAME = /\b(red|green|blue|white|amber|uv|ultra ?violet|lime|warm|cold|cool|rouge|vert|bleu|blanc|ambre|jaune|rot|rojo|azul|blau|grun|gelb|verde|blanco|ambar|dimmer|intensity|intensite|level|niveau|off|full|blackout|black|dark|closed?|min)\b|\b(bright|dimm)/;
+/** Words, by their root, that tell a range is an effect even beside a colour name (« Colour fade », « Red pulsing »). */
+const NOT_LEVEL = /\b(rainbow|effect|blink|wave|speed|gradient|fad|puls|cycl|chang|chas|twinkl|flicker|breath|shak|run|sweep|pattern|audio)/;
+/** A range that says it does nothing (« No effect », « Not used », « Nothing »): a level, whatever the word it negates. */
+const NEUTRAL = /^(no|not|without)\b|\b(unused|nothing)\b/;
+/** Nothing but numbers, a percentage or an interval. */
+const NUMERIC = /^[\d\s%.,\u2013~to-]+$/;
 /**
- * A range that sets a level of the colour (its component's name, a dimmer, an intensity, « off », a percentage or an interval
- * of values, or no name at all). A positive list: any other range of a channel cut into functions (« Rainbow », « Colour
- * fade », « Effect »…) is taken for a function, and ends the level range.
+ * Whether a range of a colour channel sets a level of the colour: a positive list (names above, or no name at all, or only
+ * values); any other range of a channel cut into functions (« Rainbow », « Colour fade », « Effect »…) is taken for a function.
  */
-const LEVEL = /\b(red|green|blue|white|amber|uv|ultra ?violet|lime|warm|cold|cool|rouge|vert|bleu|blanc|ambre|jaune|dimmer|intensity|intensite|level|niveau|off|no function|full)\b|%|\d+\s*[-\u2013~]\s*\d+/;
-/** Words that tell a range from a level even beside a colour name (« Colour fade », « Red blink »). */
-const NOT_LEVEL = /rainbow|fade|effect|blink|wave|twinkle|speed|change|cycle|gradient/;
 const isLevelRange = (name: string): boolean => {
   const n = plain(name).trim();
-  return n === "" || (!FUNCTION.test(n) && !NOT_LEVEL.test(n) && LEVEL.test(n));
+  if (n === "" || NEUTRAL.test(n)) return true;
+  if (FUNCTION.test(n) || NOT_LEVEL.test(n)) return false;
+  return NUMERIC.test(n) || LEVEL_NAME.test(n);
 };
+/** A range that starts a function or an effect (not a level). */
+export const runsFunction = (name: string): boolean => !isLevelRange(name);
 /** Below this DMX value (under a quarter of the travel) a capped colour is too dim to be worth painting: such a channel is not painted. */
 const MIN_COLOUR_CEILING = 63;
 
@@ -105,13 +113,12 @@ const MIN_COLOUR_CEILING = 63;
  */
 export function colourCeiling(ch: FixtureChannel | undefined): number | undefined {
   if (!ch?.color || /\blaser/.test(plain(ch.name))) return undefined;
-  if (ch.capabilities.length <= 1 || !ch.capabilities.some((c) => FUNCTION.test(plain(c.name)))) return 255;
-  if (/^(cyan|magenta|yellow)$/.test(ch.color.toLowerCase())) return undefined;
-  const ranges = [...ch.capabilities].sort((a, b) => a.min - b.min || a.max - b.max);
+  if (ch.capabilities.length <= 1 || !ch.capabilities.some((c) => FUNCTION.test(plain(c.name)) || NOT_LEVEL.test(plain(c.name)))) return 255;
+  if (/^(cyan|magenta|yellow)$/.test(ch.color)) return undefined;
+  const ranges = [...ch.capabilities].sort((a, b) => a.min - b.min);
   const levels = ranges.filter((c) => isLevelRange(c.name));
   // the first range that is no level bounds the level range, even when it overlaps one
-  const firstOther = Math.min(...ranges.filter((c) => !isLevelRange(c.name)).map((c) => c.min));
-  if (levels[0]?.min !== 0) return undefined;
+  const firstOther = Math.min(...ranges.filter((c) => runsFunction(c.name)).map((c) => c.min));
   let top = 0;
   for (const range of levels) {
     if (range.min > top + 1) break;
@@ -123,7 +130,7 @@ export function colourCeiling(ch: FixtureChannel | undefined): number | undefine
 
 /** The name of the function a capped colour channel starts above its ceiling (« Strobe »), for the messages that show the cap. */
 export function functionAbove(ch: FixtureChannel | undefined, ceiling: number): string | undefined {
-  return [...(ch?.capabilities ?? [])].filter((c) => c.min > ceiling).sort((a, b) => a.min - b.min)[0]?.name;
+  return [...(ch?.capabilities ?? [])].filter((c) => c.min > ceiling && runsFunction(c.name)).sort((a, b) => a.min - b.min)[0]?.name;
 }
 
 /**
