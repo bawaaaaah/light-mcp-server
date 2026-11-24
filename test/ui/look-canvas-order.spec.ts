@@ -71,10 +71,10 @@ test("shows appended fixtures at the end of the step grid and preview by default
     }
   } finally {
     await page.goto("about:blank");
+    await desk(page, "venue.fixture.put", { fixture: spot }); // first: whatever fails below, the spot is back as it was
     await desk(page, "look.delete", { id: look.id });
     await desk(page, "venue.canvas.delete", { id: canvas.id });
     for (const fixture of fixtures) await desk(page, "venue.fixture.delete", { id: fixture.id });
-    await desk(page, "venue.fixture.put", { fixture: spot });
     if (addedDefinition) {
       const { trash } = await desk<{ trash: string }>(page, "library.delete", { id: addedDefinition });
       await desk(page, "library.trash.empty", { ids: [trash] });

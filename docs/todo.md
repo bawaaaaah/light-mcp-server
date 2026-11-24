@@ -24,9 +24,11 @@ Le travail continue avec un autre modèle. Branche de travail : `fix/t2-look-res
 - **Corrigé (2026-11-21)** : la barre d’outils du plan de scène revient à la ligne sur tablette. Les deux parcours isolés « tour tablet · admin » et « · regisseur » tiennent dans les 820 px.
 - **Corrigé (2026-11-21)** : le message d’erreur du menu des widgets affiche le curseur standard.
 
+- **À identifier (relevé le 2026-11-24)** : dans la suite UI complète, un test laisse la lyre « spot » placée (x entre -1 et 0) ; `look-canvas-order.spec.ts` la place lui-même pour ne plus en dépendre, mais d'autres specs qui la supposent sans position y restent exposées.
+
 **Reprise du 2026-11-21** : T19 (images de gobo et de roue), la livraison 2 de T20b (éditeur de définition T39), la confirmation du mode physique de T22, T23, T29, T30, T42, T50 et T56 sont disponibles sur la branche de travail locale. T39 couvre l’essai temporaire Art-Net unicast sur les canaux lumineux continus admissibles et la restauration des pertes enregistrées dont les liaisons sont encore vérifiables.
 
-**Bilan du 2026-11-24** : tout le travail des branches `codex/…` est sur la branche de travail (vérifié commit par commit) ; T15b, T18 et T40 étaient déjà faits, leurs fiches sont à jour. Aucune tâche planifiée n'est ouverte ; restent les quatre points à trancher de la revue du 2026-11-11 (section « Restes de la revue du 2026-11-11 »), T1 après l'essai d'une heure, les essais en régie ci-dessous, puis la revue d'ergonomie. Les worktrees `/private/tmp/light-*` laissés par Codex peuvent être supprimés (`git worktree remove --force`, ils contiennent un `node_modules`), leur contenu est intégré ; ne pas toucher à `.claude/worktrees/agent-ad691a609fe58afcb`, qui a des modifications à lui.
+**Bilan du 2026-11-24** : tout le travail des branches `codex/…` est sur la branche de travail (vérifié commit par commit) ; T15b, T18 et T40 étaient déjà faits, leurs fiches sont à jour. Aucune tâche planifiée n'est ouverte ; reste un point de la revue du 2026-11-11, les canaux de couleur à plages de fonction (tranché le 2026-11-24, plafonnés au haut de leur plage de niveau, en cours), T1 après l'essai d'une heure, les essais en régie ci-dessous, puis la revue d'ergonomie. Les worktrees `/private/tmp/light-*` laissés par Codex peuvent être supprimés (`git worktree remove --force`, ils contiennent un `node_modules`), leur contenu est intégré ; ne pas toucher à `.claude/worktrees/agent-ad691a609fe58afcb`, qui a des modifications à lui.
 
 **Essais en régie** : suivre la [checklist des essais restants](tests-mac.md#checklist-des-essais-restants) pour les validations à faire ensemble, dont la réception et le retour DMX sur un récepteur Art-Net unicast (T39).
 
@@ -551,10 +553,10 @@ Questions en attente de l'utilisateur : voir `docs/plans/00-questions-en-attente
 - Confirmer les origines autorisées du reset volontaire (`ui`, `cli`, `mcp` + `confirm`).
 
 À corriger ou trancher :
-- ~~En « dernier », un look **indépendant** qui entre sur un autre saute encore~~ : couvert par T5 (2026-11-24). Sur une piste activée et cochée, l'entrée fond (vérifié en régie le 2026-11-11) ; sur un canal non coché, le saut à l'entrée est le comportement décidé le 2026-11-11 (question 2). Voir la spec moteur, « Pistes fondables ».
+- ~~En « dernier », un look **indépendant** qui entre sur un autre saute encore~~ : relève de T5 (2026-11-24). Sur un appareil dont les pistes fondables sont **activées**, un canal coché fond à l'entrée (verdict mesuré en simulation, essai sur le matériel encore à faire, voir T5) ; un canal non coché saute, comme décidé le 2026-11-11 (question 2). Sans pistes activées, l'état par défaut, l'appareil garde tous ses sauts. Voir la spec moteur, « Pistes fondables ».
 - ~~Halo peint explicitement ou halo suivi d'un look plus tardif~~ : tranché le 2026-11-24, le dernier look lancé gagne (comportement actuel).
 - Les canaux couleur à plages de fonction ne sont plus peints : les plafonner à la plage d'intensité plutôt ?
-- ~~Le Blackout met à zéro les canaux de contrôle~~ : tranché le 2026-11-24, le Blackout reste un noir complet, tous canaux à zéro (comportement actuel).
+- ~~Le Blackout met à zéro les canaux de contrôle~~ : tranché le 2026-11-24, le Blackout met aussi à zéro les canaux de contrôle, de maintenance et de lampe (comportement actuel) ; il garde seulement le pan et le tilt des lyres (décision du 2026-10-14).
 - ~~Des tests figent le port 8799 en dur~~ : fait, `UI_PORT=<port> npm run test:ui` lance la suite sur un autre port. Sa sortie Art-Net a son port à elle, `UI_ARTNET_PORT` (16455 par défaut), distinct du 16454 des tests unitaires et de bout en bout ; les tests RTP-MIDI du hub (155xx-156xx) ne croisent plus ceux de bout en bout (15304/15306).
 À jour dans le code :
 - Un chenillard entre deux couleurs dans un même look change de case à mi-attaque, sans passage par le magenta (test de régression T18).
