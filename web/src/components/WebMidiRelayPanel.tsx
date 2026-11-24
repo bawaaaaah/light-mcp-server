@@ -10,6 +10,7 @@ type Draft = Partial<Record<NumberField, string>> & { stopOnForbidden?: boolean 
 
 export function WebMidiRelayPanel(): ReactElement {
   const t = useT();
+  const range = (field: (typeof fields)[number]) => t.relayRange.replace("{min}", String(WEB_MIDI_RELAY_BOUNDS[field].min)).replace("{max}", String(WEB_MIDI_RELAY_BOUNDS[field].max));
   const policy = useWebMidiPolicy();
   const [draft, setDraft] = useState<Draft>({});
   const [busy, setBusy] = useState(false);
@@ -61,8 +62,9 @@ export function WebMidiRelayPanel(): ReactElement {
             {fields.map((field) => (
               <label className="field" key={field}>
                 <span>{t.webMidiRelay[field]}</span>
-                <input type="number" {...WEB_MIDI_RELAY_BOUNDS[field]} step={1} required disabled={busy}
+                <input type="number" {...WEB_MIDI_RELAY_BOUNDS[field]} step={1} required disabled={busy} aria-describedby={`relay-range-${field}`} onInvalid={(e) => e.currentTarget.setCustomValidity(range(field))} onInput={(e) => e.currentTarget.setCustomValidity("")}
                   value={draft[field] ?? String(policy[field])} onChange={(e) => change(field, Number(e.target.value) === policy[field] ? undefined : e.target.value)} />
+                <small id={`relay-range-${field}`}>{range(field)}</small>
               </label>
             ))}
           </div>

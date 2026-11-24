@@ -64,6 +64,7 @@ export function RolesPanel(): ReactElement {
           {error}
         </p>
       )}
+      <p className="hint roles-scroll">{t.rolesScroll}</p>
       <table className="roles-table">
         <thead>
           <tr>

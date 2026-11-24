@@ -1,0 +1,217 @@
+import { expect, test, type Page } from "@playwright/test";
+
+test.beforeEach(async ({ page }) => {
+  await page.goto("/#token=ui-test-token");
+  await expect(page.locator("header.top")).toBeVisible();
+});
+
+test("mapping editor keeps keyboard focus and restores its opener", async ({ page }) => {
+  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  const opener = page.getByRole("button", { name: "+ Nouveau mapping" });
+  await opener.click();
+  const dialog = page.getByRole("dialog", { name: "Nouveau mapping" });
+  await expect(dialog.getByLabel("Source")).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  await dialog.getByRole("button", { name: "Fermer" }).click();
+  await expect(opener).toBeFocused();
+});
+
+test("invalid Art-Net address is rejected before confirmation", async ({ page }) => {
+  await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+  const row = page.locator(".routes .route", { hasText: "Univers 1" });
+  const address = row.getByRole("spinbutton", { name: "Univers 1 · Art-Net" });
+  await address.fill("32768");
+  await expect(address).toHaveAttribute("aria-invalid", "true");
+  await expect(row.getByText("Saisir une adresse Art-Net entre 0 et 32 767")).toBeVisible();
+  await expect(row.getByRole("button", { name: "Enregistrer" })).toBeDisabled();
+});
+
+test("OSC copy states its scope and reports success", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.locator("nav.pages button", { hasText: "OSC" }).click();
+  await page.getByRole("searchbox").fill("/look");
+  await page.getByRole("button", { name: "Copier toutes les adresses" }).click();
+  await expect(page.getByRole("button", { name: "Table copiée" })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("/look");
+});
+
+async function adminLogin(page: Page): Promise<void> {
+  await page.goto("/");
+  await page.evaluate(() => sessionStorage.clear());
+  await page.reload();
+  await page.locator("form.pin-login select").selectOption("admin");
+  await page.getByPlaceholder(/PIN/).fill("9999");
+  await page.locator("form.pin-login button").click();
+  await expect(page.locator("header.top")).toBeVisible();
+}
+
+async function api(page: Page, name: string, args: unknown = {}): Promise<unknown> {
+  return page.evaluate(
+    async ([n, a]) => {
+      const res = await fetch(`/api/plugins/light/commands/${n}`, { method: "POST", headers: { authorization: `Bearer ${sessionStorage.getItem("token")}`, "content-type": "application/json" }, body: JSON.stringify(a) });
+      return ((await res.json()) as { result: unknown }).result;
+    },
+    [name, args] as const,
+  );
+}
+
+const phone = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+
+test("console: the diagnostic releases the forced channel, and its number is a 44 px target on touch", async ({ browser }) => {
+  const context = await browser.newContext({ ...phone, locale: "fr-FR" });
+  const page = await context.newPage();
+  await adminLogin(page);
+  try {
+    await page.getByRole("button", { name: "Console DMX" }).click();
+    const bar0 = page.getByRole("region", { name: "Bar 0" });
+    const ch10 = bar0.locator(".ch").nth(9);
+    await ch10.locator("input").fill("255");
+    await expect(ch10).toHaveClass(/parked/);
+    const number = ch10.getByRole("button", { name: "Pourquoi ce canal 10" });
+    const box = (await number.boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    await number.click();
+    const why = page.getByRole("region", { name: "Pourquoi ce canal 10" });
+    await why.getByRole("button", { name: "Relâcher ce canal" }).click();
+    await expect(ch10).not.toHaveClass(/parked/);
+    await expect(page.locator("header.top")).not.toContainText("forcé", { timeout: 5000 });
+    // the value under the fader sits on the panel, not on a tint that follows the value
+    await ch10.locator("input").fill("255");
+    expect(await ch10.locator(".val").evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+  } finally {
+    await api(page, "dmx.release", { universe: 1 });
+    await context.close();
+  }
+});
+
+test("midi: deleting a mapping asks first and keeps it when declined", async ({ browser }) => {
+  const context = await browser.newContext({ ...phone, locale: "fr-FR" });
+  const page = await context.newPage();
+  await adminLogin(page);
+  try {
+    await api(page, "midi.mapping.put", { mapping: { id: "del-ask", label: "Suppression test", input: { type: "note", channel: 9, number: 70 }, on: { command: "look.go", args: { id: "hole" } } } });
+    await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+    const edit = page.getByRole("button", { name: /Suppression test/ }).first();
+    await edit.click();
+    const dialog = page.getByRole("dialog");
+    const questions: string[] = [];
+    page.once("dialog", (d) => { questions.push(d.message()); void d.dismiss(); });
+    await dialog.getByRole("button", { name: "Supprimer" }).click();
+    await expect.poll(() => questions.length).toBe(1);
+    expect(questions[0]).toContain("Suppression test");
+    expect(((await api(page, "midi.mapping.list")) as { id: string }[]).some((m) => m.id === "del-ask")).toBe(true);
+    page.once("dialog", (d) => void d.accept());
+    await dialog.getByRole("button", { name: "Supprimer" }).click();
+    await expect.poll(async () => ((await api(page, "midi.mapping.list")) as { id: string }[]).some((m) => m.id === "del-ask")).toBe(false);
+  } finally {
+    await api(page, "midi.mapping.delete", { id: "del-ask" });
+    await context.close();
+  }
+});
+
+test("touch: MIDI actions are 44 px high", async ({ browser }) => {
+  const context = await browser.newContext({ ...phone, locale: "fr-FR" });
+  const page = await context.newPage();
+  await adminLogin(page);
+  try {
+    await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+    const create = page.getByRole("button", { name: "+ Nouveau mapping" });
+    expect((await create.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await create.click();
+    const dialog = page.getByRole("dialog", { name: "Nouveau mapping" });
+    for (const name of ["Enregistrer", "Fermer"]) expect((await dialog.getByRole("button", { name }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  } finally {
+    await context.close();
+  }
+});
+
+test("phone: OSC, users, roles and the connection command never widen the page", async ({ browser }) => {
+  const context = await browser.newContext({ ...phone, locale: "fr-FR" });
+  const page = await context.newPage();
+  await adminLogin(page);
+  try {
+    const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    await page.locator("nav.pages button", { hasText: "OSC" }).click();
+    // an address, its description and its copy button are all inside the screen, with no inner scroll
+    const row = page.locator(".osc tbody tr").first();
+    await expect(row).toBeVisible();
+    for (const cell of await row.locator("td").all()) expect((await cell.boundingBox())!.x + (await cell.boundingBox())!.width).toBeLessThanOrEqual(391);
+    expect(await overflow()).toBeLessThanOrEqual(0);
+
+    await page.locator("nav.pages button", { hasText: "Connexion IA" }).click();
+    await page.getByRole("button", { name: /Claude Code/ }).first().click().catch(() => undefined);
+    const pre = page.locator(".code-block pre").first();
+    await expect(pre).toBeVisible();
+    expect(await pre.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    const copy = page.locator(".code-block .copy").first();
+    const preBox = (await pre.boundingBox())!;
+    const copyBox = (await copy.boundingBox())!;
+    expect(copyBox.y >= preBox.y + preBox.height - 1 || copyBox.x >= preBox.x + preBox.width).toBe(true);
+
+    await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+    await page.getByRole("link", { name: "Utilisateurs" }).click();
+    const users = page.locator(".users-table");
+    await expect(users).toBeVisible();
+    expect(await users.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    expect(await overflow()).toBeLessThanOrEqual(0);
+
+    await page.getByRole("link", { name: "Rôles et droits" }).click();
+    await expect(page.getByText("Faites défiler horizontalement pour voir tous les rôles.")).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
+test("desktop: the roles scroll hint is hidden", async ({ page }) => {
+  await adminLogin(page);
+  await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+  await page.getByRole("link", { name: "Rôles et droits" }).click();
+  await expect(page.locator(".roles-table")).toBeVisible();
+  await expect(page.getByText("Faites défiler horizontalement pour voir tous les rôles.")).toBeHidden();
+});
+
+test("web MIDI relay: the allowed range is shown and a bad value is explained in French", async ({ page }) => {
+  await adminLogin(page);
+  await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+  await page.getByRole("link", { name: "Relais Web MIDI" }).click();
+  const panel = page.locator("#settings-web-midi");
+  const window = panel.getByLabel("Fenêtre de regroupement (ms)");
+  await expect(window).toHaveAccessibleDescription(/entier entre 1 et/);
+  await window.fill("-1");
+  await panel.getByRole("button", { name: "Enregistrer" }).click();
+  expect(await window.evaluate((el: HTMLInputElement) => el.validationMessage)).toMatch(/entier entre 1 et/);
+});
+
+test("account: a PIN of one digit is refused beside its field", async ({ page }) => {
+  await adminLogin(page);
+  await page.locator("nav.pages button", { hasText: "Mon compte" }).click();
+  const pin = page.getByLabel("Nouveau PIN");
+  await pin.fill("1");
+  await page.getByRole("button", { name: "Enregistrer" }).first().click();
+  await expect(pin).toHaveAttribute("aria-invalid", "true");
+  await expect(pin).toHaveAccessibleDescription("PIN : 4 à 8 chiffres");
+  await expect(page.getByRole("alert").filter({ hasText: "PIN : 4 à 8 chiffres" })).toBeVisible();
+});
+
+test("touch: OSC copy and user row buttons are 44 px targets", async ({ browser }) => {
+  const context = await browser.newContext({ ...phone, locale: "fr-FR" });
+  const page = await context.newPage();
+  await adminLogin(page);
+  try {
+    await page.locator("nav.pages button", { hasText: "OSC" }).click();
+    const copy = page.locator(".osc td button").first();
+    await expect(copy).toBeVisible();
+    const box = (await copy.boundingBox())!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+    await page.getByRole("link", { name: "Utilisateurs" }).click();
+    for (const button of await page.locator(".users-table button").all()) {
+      const b = (await button.boundingBox())!;
+      expect(Math.min(b.width, b.height)).toBeGreaterThanOrEqual(44);
+    }
+  } finally {
+    await context.close();
+  }
+});

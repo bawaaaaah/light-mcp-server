@@ -15,6 +15,7 @@ export function OscPage(): ReactElement {
   const [routes, setRoutes] = useState<Route[]>([]);
   const [query, setQuery] = useState("");
   const [copied, setCopied] = useState("");
+  const [tableCopied, setTableCopied] = useState(false);
   useEffect(() => {
     void cmd<Route[]>("osc.table").then(setRoutes).catch(() => undefined);
   }, []);
@@ -22,21 +23,21 @@ export function OscPage(): ReactElement {
     const q = query.toLowerCase();
     return routes.filter((r) => !q || r.address.includes(q) || r.description.toLowerCase().includes(q));
   }, [routes, query]);
-  const copy = (text: string) => {
+  const copy = (text: string, done?: () => void) => {
     void navigator.clipboard?.writeText(text).then(() => {
-      setCopied(text);
-      setTimeout(() => setCopied(""), 1200);
+      (done ?? (() => setCopied(text)))();
+      setTimeout(() => (done ? setTableCopied(false) : setCopied("")), 1200);
     });
   };
   const exportTable = () => {
     const md = [t.oscTableHeader, "|---|---|---|", ...routes.map((r) => `| \`${r.address}\` | ${r.params.join(" ")} | ${r.description} |`)].join("\n");
-    copy(md);
+    copy(md, () => setTableCopied(true));
   };
   return (
     <div className="osc">
       <section className="bar">
         <input className="search" type="search" aria-label={t.search} placeholder={t.search} value={query} onChange={(e) => setQuery(e.target.value)} />
-        <button onClick={exportTable}>{t.copyTable}</button>
+        <button onClick={exportTable}>{tableCopied ? t.tableCopied : t.copyTable}</button>
         <span className="hint">{t.oscHelp}</span>
       </section>
       {routes.length > 0 && shown.length === 0 && <p className="hint">{t.noMatch}</p>}

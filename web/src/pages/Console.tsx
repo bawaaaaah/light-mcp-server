@@ -86,7 +86,7 @@ function WheelColors({ hex }: { hex: string }) {
 }
 
 /** Why a channel has its value, one line per cause, as the console's « why » panel says it. */
-function WhyPanel({ why, onClose, onError }: { why: Explain; onClose: () => void; onError: (message: string) => void }) {
+function WhyPanel({ why, onClose, onError, onRelease }: { why: Explain; onClose: () => void; onError: (message: string) => void; onRelease?: () => void }) {
   const t = useT();
   const f = why.fixture;
   // Escape closes the panel, like the ✕ (a modal open above it keeps its own Escape)
@@ -104,6 +104,7 @@ function WhyPanel({ why, onClose, onError }: { why: Explain; onClose: () => void
           U{why.universe}.{why.channel} = {why.value}
         </strong>
         <span className="grow" />
+        {onRelease && <button onClick={onRelease}>{t.releaseChannel}</button>}
         <button className="ghost" aria-label={t.close} onClick={onClose}>
           ✕
         </button>
@@ -307,6 +308,7 @@ export function ConsolePage(): ReactElement {
     });
   };
   const release = (ch: number) => {
+    pending.current.delete(ch);
     void cmd("dmx.release", { universe, channels: [ch] });
     setParked((p) => {
       const n = { ...p };
@@ -356,9 +358,9 @@ export function ConsolePage(): ReactElement {
           value={isParked ? parked[ch] : v}
           onChange={(e) => park(ch, Number(e.target.value))}
           onDoubleClick={() => release(ch)}
-          title={isParked ? `${t.parked} — ${t.release}: ${t.doubleClick}` : ""}
+          title={isParked ? `${t.parked} — ${t.release}: ${t.doubleClick} · ${t.whyChannel}: ${t.releaseChannel}` : ""}
         />
-        <span className="val" style={{ background: `rgba(255,190,90,${v / 255})` }}>
+        <span className="val">
           {v}
         </span>
         {name && <span className="lbl">{name.channel}</span>}
@@ -405,7 +407,7 @@ export function ConsolePage(): ReactElement {
         )}
       </section>
       {patch !== null && fixtures.length === 0 && <p className="hint">{t.noPatchHere}</p>}
-      {why && why.channel === explained && why.universe === universe && <WhyPanel key={`${why.universe}.${why.channel}`} why={why} onClose={closeWhy} onError={setError} />}
+      {why && why.channel === explained && why.universe === universe && <WhyPanel key={`${why.universe}.${why.channel}`} why={why} onClose={closeWhy} onError={setError} onRelease={parked[why.channel] !== undefined ? () => release(why.channel) : undefined} />}
       {(!why || why.channel !== explained || why.universe !== universe) && <p className="hint">{t.whyChannelHelp}</p>}
       {byFixture ? (
         <div className="channels by-fixture">

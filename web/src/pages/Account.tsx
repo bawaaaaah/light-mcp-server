@@ -16,6 +16,7 @@ export function AccountPage({ role }: { role: Role }): ReactElement {
   const [created, setCreated] = useState<UserRow | null>(null);
   const [draft, setDraft] = useState({ name: "", pin: "" });
   const [pin, setPin] = useState("");
+  const [pinError, setPinError] = useState("");
   const [publicUrl, setPublicUrl] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -105,11 +106,12 @@ export function AccountPage({ role }: { role: Role }): ReactElement {
           <h2>{t.myPin}</h2>
           <p className="hint">{t.myPinHelp}</p>
           <div className="row">
-            <input type="password" inputMode="numeric" aria-label={t.newPin} placeholder={t.newPin} value={pin} onChange={(e) => setPin(e.target.value)} />
-            <button disabled={!pin} onClick={() => act(api("/api/auth/me/pin", "PUT", { pin }).then(() => setPin("")), t.pinSaved)}>
+            <input type="password" inputMode="numeric" aria-label={t.newPin} aria-invalid={!!pinError} aria-describedby={pinError ? "account-pin-error" : undefined} placeholder={t.newPin} value={pin} onChange={(e) => { setPin(e.target.value); setPinError(""); }} />
+            <button disabled={!pin} onClick={() => { if (!/^\d{4,8}$/.test(pin)) { setPinError(t.pinFormatError); return; } act(api("/api/auth/me/pin", "PUT", { pin }).then(() => setPin("")), t.pinSaved); }}>
               {t.save}
             </button>
           </div>
+          {pinError && <p id="account-pin-error" className="error" role="alert">{pinError}</p>}
         </section>
       )}
     </div>
