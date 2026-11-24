@@ -7428,6 +7428,7 @@ test("MIDI mapping: learn a note, assign a look, the note starts it", async ({ p
   await expect.poll(async () => ((await api(page, "look.list")) as { id: string; active: boolean }[]).find((l) => l.id === "hole")?.active).toBe(true);
   await page.screenshot({ path: "test-results/midi-mapping.png", fullPage: true });
   await page.getByRole("button", { name: "Modifier hole" }).click();
+  page.once("dialog", (dialog) => void dialog.accept());
   await page.locator(".mapping-editor").getByRole("button", { name: "Supprimer" }).click();
   await expect(page.locator(".midi table tr", { hasText: "hole" })).toHaveCount(0);
   await api(page, "look.stopall");

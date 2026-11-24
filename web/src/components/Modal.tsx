@@ -23,7 +23,7 @@ export function Modal({ label, className, onClose, children }: { label: string; 
   const pressedBackdrop = useRef(false);
   useEffect(() => {
     const before = document.body.style.overflow;
-    const opener = close.current ? (document.activeElement as HTMLElement | null) : null;
+    const opener = document.activeElement as HTMLElement | null;
     document.body.style.overflow = "hidden";
     // the first field takes the keyboard, as the editor did inline
     box.current?.querySelector<HTMLElement>("input, select, textarea, button")?.focus({ preventScroll: true });
@@ -32,6 +32,10 @@ export function Modal({ label, className, onClose, children }: { label: string; 
     const keys = (e: KeyboardEvent) => {
       // Keys from inside must reach controls such as trees and radio groups before their propagation stops.
       if (e.key !== "Escape" && e.key !== "Tab" && e.target instanceof Node && box.current?.contains(e.target)) return;
+      // an editor without a way out keeps its Escape for its own controls
+      if (e.key === "Escape" && !close.current) return;
+      // a dialog opened inside an editor (a picker) wraps its own Tab
+      if (e.key === "Tab" && !close.current && e.target instanceof Element && e.target.closest('[role="dialog"]') !== box.current) return;
       e.stopPropagation();
       if (e.key === "Escape") {
         close.current?.();
@@ -47,7 +51,7 @@ export function Modal({ label, className, onClose, children }: { label: string; 
         to.focus();
       }
     };
-    if (close.current) document.addEventListener("keydown", keys, true);
+    document.addEventListener("keydown", keys, true);
     return () => {
       document.removeEventListener("keydown", keys, true);
       document.body.style.overflow = before;
