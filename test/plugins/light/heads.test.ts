@@ -278,12 +278,18 @@ describe("heads: commands, canvas, show check and QLC+ import", () => {
     await run("look.put", { look: machine("sage", 100) });
     await run("look.put", { look: machine("function", 200) }); // wholly above: chosen on purpose, nothing said
     // dmx.explain: a look writing a function there is undosed, one writing a level is dosed like a raw colour
-    type Why = { intensity?: { dosesRaw?: true } };
+    type Why = { intensity?: { dosesRaw?: true }; rawLooks: { id: string; level?: number }[] };
+    // both looks sit in a group at 0.5: the level reaches the one writing a colour level, not the one writing a function
+    await run("group.put", { group: { id: "half", name: "Half", members: { fixtures: [], looks: [], groups: [] }, master: { level: 0.5, mute: false }, presets: { included: ["sage", "function"], excluded: [] } } });
     await run("look.go", { id: "function" });
-    expect(((await run("dmx.explain", { universe: 1, channel: 1 })) as Why).intensity).to.not.have.property("dosesRaw");
+    const fn = (await run("dmx.explain", { universe: 1, channel: 1 })) as Why;
+    expect(fn.intensity).to.not.have.property("dosesRaw");
+    expect(fn.rawLooks).to.deep.equal([{ id: "function", name: "function" }].map(({ id }) => ({ id, name: id })));
     await run("look.stop", { id: "function" });
     await run("look.go", { id: "sage" });
-    expect(((await run("dmx.explain", { universe: 1, channel: 1 })) as Why).intensity).to.have.property("dosesRaw", true);
+    const level = (await run("dmx.explain", { universe: 1, channel: 1 })) as Why;
+    expect(level.intensity).to.have.property("dosesRaw", true);
+    expect(level.rawLooks.map((l) => [l.id, l.level])).to.deep.equal([["sage", 0.5]]);
     await run("look.stop", { id: "sage" });
     const lint = (await run("show.lint")) as { issues: { level: string; where: string; message: string }[] };
     const capped = lint.issues.filter((i) => i.message.includes("plafond 127"));
@@ -680,17 +686,32 @@ describe("heads: a cautious deduction", () => {
       expect(dmx(venue, (f) => f.tracks.set("f", layer(1, 2))).dmx[0]).to.equal(127);
     });
 
-    it("classes a raw value on a capped halo channel by its value too", () => {
+    const haloVenue = (dimmer: boolean) => {
       const cap = (name: string, colour: string) => `<Channel Name="${name}"><Group Byte="0">Intensity</Group><Colour>${colour}</Colour><Capability Min="0" Max="127">${name}</Capability><Capability Min="128" Max="255">Strobe</Capability></Channel>`;
       const rgb = (n: string) => ["Red", "Green", "Blue"].map((c) => `<Channel Name="${c} ${n}" Preset="Intensity${c}"/>`).join("");
-      const names = [..."123".split("").flatMap((n) => ["Red", "Green", "Blue"].map((c) => `${c} ${n}`)).slice(0, 6), "Halo Red", "Halo Green", "Halo Blue"];
-      const xml = `<?xml version="1.0"?><FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition"><Manufacturer>Test</Manufacturer><Model>Halo</Model><Type>Color Changer</Type>${rgb("1")}${rgb("2")}${cap("Halo Red", "Red")}${cap("Halo Green", "Green")}${cap("Halo Blue", "Blue")}
+      const names = [..."123".split("").flatMap((n) => ["Red", "Green", "Blue"].map((c) => `${c} ${n}`)).slice(0, 6), "Halo Red", "Halo Green", "Halo Blue", ...(dimmer ? ["Dim"] : [])];
+      const xml = `<?xml version="1.0"?><FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition"><Manufacturer>Test</Manufacturer><Model>Halo</Model><Type>Color Changer</Type>${rgb("1")}${rgb("2")}${cap("Halo Red", "Red")}${cap("Halo Green", "Green")}${cap("Halo Blue", "Blue")}${dimmer ? `<Channel Name="Dim" Preset="IntensityDimmer"/>` : ""}
 <Mode Name="M">${names.map((n, i) => `<Channel Number="${i}">${n}</Channel>`).join("")}</Mode></FixtureDefinition>`;
       const dir = mkdtempSync(join(tmpdir(), "light-heads-halo-"));
       mkdirSync(join(dir, "fixtures"));
       writeFileSync(join(dir, "fixtures", "halo.qxf"), xml);
       const venue = new Venue(new FolderStore(join(dir, "venue")), [join(dir, "fixtures")]);
       venue.fixtures.put({ id: "f", name: "F", manufacturer: "Test", model: "Halo", mode: "M", universe: 1, address: 1 });
+      return venue;
+    };
+
+    it("lets a function written by one track layer win a capped channel: the other layers' paint there is gone", () => {
+      const painted = { look: "a", sheet: "a", weight: 1, colors: new Map([[-1, { red: 1, green: 0 }]]), raw: new Map<number, number>() };
+      const fn = { look: "b", sheet: "b", weight: 1, raw: new Map([[0, 200]]) };
+      for (const tracks of [["Red", "Green"], []]) {
+        const venue = strobing(tracks, false);
+        expect(dmx(venue, (f) => f.tracks.set("f", [painted])).dmx[0], `paint alone, ${tracks.length}`).to.equal(127);
+        expect(dmx(venue, (f) => f.tracks.set("f", [painted, fn])).dmx[0], `with a function, ${tracks.length}`).to.equal(200);
+      }
+    });
+
+    it("classes a raw value on a capped halo channel by its value too", () => {
+      const venue = haloVenue(false);
       const r = resolved(venue, "f");
       expect([...r.accent], "the halo is an accent head").to.deep.equal([2]);
       expect(r.colourCeil.get(6)).to.equal(127);
@@ -703,6 +724,20 @@ describe("heads: a cautious deduction", () => {
         return buf[6];
       };
       expect([raw(100, 0.5), raw(200, 0.5), raw(200, 0)]).to.deep.equal([50, 200, 200]);
+    });
+
+    it("fades the dimmer under a look that writes a function on a capped halo channel, as under a machine look", () => {
+      const venue = haloVenue(true);
+      const dim = (value: number, weight: number) => {
+        const frame = emptyFrame();
+        frame.raw.set("f", new Map([[6, [{ value, weight, look: "a", sheet: "a" }]]]));
+        const buf = new Uint8Array(512);
+        venue.toDmx(frame, [buf], new Map(), { now: 0, merge: "last" });
+        return [buf[6], buf[9]];
+      };
+      expect(dim(200, 1)).to.deep.equal([200, 255]);
+      expect(dim(200, 0.5)).to.deep.equal([200, 128]); // a function: a machine look, its weight doses the dimmer
+      expect(dim(100, 0.5)).to.deep.equal([50, 255]); // a colour level of the halo: dosed by its weight, no machine look
     });
 
     it("writes a look's raw value on a capped channel as it is, like a machine channel: no dosing by weight", () => {
