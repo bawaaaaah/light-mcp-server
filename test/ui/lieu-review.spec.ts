@@ -538,3 +538,25 @@ test("review: a plan opened read only offers no aiming, placing or menu", async 
     }
   }
 });
+
+test("review: a question asked from the definition editor owns the keyboard (Tab stays in it, Escape closes it alone)", async ({ page }) => {
+  await login(page, "9999");
+  await go(page, "Bibliothèque");
+  await page.getByRole("button", { name: "Nouvelle définition", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "Éditeur de définition", exact: true });
+  await editor.getByRole("textbox", { name: "Fabricant", exact: true }).fill("Brouillon");
+  await editor.getByRole("button", { name: "Fermer" }).click();
+  const ask = page.locator(".ask-confirm");
+  await expect(ask).toHaveCount(1);
+  await expect(ask.getByRole("button", { name: "Annuler" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(ask.getByRole("button", { name: "Confirmer" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(ask.getByRole("button", { name: "Annuler" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(ask).toHaveCount(0);
+  await expect(editor).toBeVisible();
+  await editor.getByRole("button", { name: "Fermer" }).click();
+  await page.locator(".ask-confirm").getByRole("button", { name: "Confirmer" }).click();
+  await expect(editor).toHaveCount(0);
+});
