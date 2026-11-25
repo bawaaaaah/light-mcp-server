@@ -173,8 +173,12 @@ export class Doses {
     const { index } = this.source;
     const own = fader.dca && index.group(fader.dca) ? index.above([fader.dca]) : new Set<string>();
     const light = this.light(fixtureId);
-    // a fader on a capped colour channel asking a function (above the ceiling) is no colour level: nothing doses it
-    if (light && aboveCeiling(light.ceilings, offset, faderByte(travel))) return { doses: false, level: travel, dcas: [], grandMaster: false };
+    // a function above the ceiling is no colour level: the grand master and the DCAs of the fixture or of a look do not dose it,
+    // but this fader keeps its own DCA, as on any machine channel
+    if (light && aboveCeiling(light.ceilings, offset, faderByte(travel))) {
+      const kept = [...own];
+      return { doses: false, level: travel * index.product(kept), dcas: kept, grandMaster: false };
+    }
     const covering = this.covering(fixtureId);
     let dcas: string[];
     let grandMaster = false;

@@ -183,7 +183,7 @@ function WhyPanel({ why, onClose, onError, onRelease }: { why: Explain; onClose:
               : t.whyMotionMasked.replace("{who}", motionOwner(t, maskedLayer(m.owner), m.owner, m.name)).replace("{by}", motionOwner(t, why.motion!.layer, why.motion!.owner, why.motion!.name))}
           </li>
         ))}
-        {why.undosed && !why.wheel && <li className="why-undosed">{t.whyUndosed}</li>}
+        {why.undosed && !why.wheel && <li className="why-undosed">{why.ceiling ? t.whyUndosedFunction : t.whyUndosed}</li>}
         {why.intensity && !why.wheel && !why.undosed && (
           <li>
             {t.whyIntensity}{t.colon} {t.grandMasterShort} {pct(why.intensity.grandMaster)}

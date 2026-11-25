@@ -1541,25 +1541,29 @@ export class ShowRuntime {
       return step === undefined ? undefined : (ch.steps[step]?.[k] ?? 0);
     };
     const functionAt = (look: Look, k: number, at: number): boolean => !("error" in r) && aboveCeiling(r.colourCeil, at, writtenNow(look, k) ?? 0);
-    const rawLooks = raws.map(({ look, leaving: out }) => {
+    let rawLooks = raws.map(({ look, leaving: out }) => {
       const targets = (look.channels?.targets ?? []).map((t, k) => ({ ...t, k })).filter((t) => t.fixture === fixture.id);
-      const mine = targets;
       // a capped colour channel the look writes a function on counts as no colour: undosed, like a machine channel
-      const byColour = bodyPainters.has(look.id) || mine.some((t) => bodyColours.has(t.offset) && !functionAt(look, t.k, t.offset));
-      const byDimmer = mine.some((t) => light?.dimmers.includes(t.offset));
-      const here = mine.filter((t) => t.offset === offset);
+      const byColour = bodyPainters.has(look.id) || targets.some((t) => bodyColours.has(t.offset) && !functionAt(look, t.k, t.offset));
+      const byDimmer = targets.some((t) => light?.dimmers.includes(t.offset));
+      const here = targets.filter((t) => t.offset === offset);
       const fnOnly = cap !== undefined && here.length > 0 && here.every((t) => functionAt(look, t.k, offset));
       if (fnOnly) functionLooks.add(look.id);
       // the level is told only where venue.toDmx applies it (rawLevelApplies); on a fixture with tracks, where
       // composeTracks applies it: always on a colour, on the dimmer of a lamp or of a look lighting it by that dimmer only
       const applies = !("error" in r) && r.tracks ? kind === "colour" || r.levelDimmer || !byColour : rawLevelApplies(kind, { byColour, byDimmer });
-      const level = kind !== "machine" && applies && !fnOnly ? doses.lookLevel(look.id, fixture.id, offset) : 1;
+      const level = kind !== "machine" && applies ? doses.lookLevel(look.id, fixture.id, offset) : 1;
       return { id: look.id, name: look.name, ...(out ? { leaving: true as const } : {}), ...(level === 1 ? {} : { level }) };
     });
     // a raw dimmer, or a raw colour of a fixture without a dimmer, is light: the intensity doses what a look writes there
-    const rawDosed = rawLooks.some((l) => !functionLooks.has(l.id)) && !!light && carriesLight(light, offset);
+    // a function reaches a capped colour channel (a look writing one, a fader asking one): it wins the byte and goes out as it is,
+    // dosed by no grand master nor DCA, whatever colour level, painting or fader is beside it
+    const asksFunction = (f: { travel: number }) => aboveCeiling(light?.ceilings ?? new Map(), offset, faderByte(f.travel));
+    const functionReaches = cap !== undefined && (functionLooks.size > 0 || faders.some(asksFunction));
+    if (functionReaches) rawLooks = rawLooks.map((l) => { const { level, ...rest } = l; void level; return rest; });
+    const rawDosed = !functionReaches && rawLooks.length > 0 && !!light && carriesLight(light, offset);
     // the DCAs a channel fader links to this light channel: they dose the looks writing it too
-    const viaFaders = named(doses.showDcas(fixture.id, offset, functionLooks.size ? 255 : undefined));
+    const viaFaders = functionReaches ? [] : named(doses.showDcas(fixture.id, offset));
     const ruleNames = new Map(this.rulesInForce().map((x) => [x.id, x.name]));
     const clamps = this.lastClamps.filter((c) => c.fixture === fixture.id && c.channel === name).map(({ rule, from, to }) => ({ rule, from, to, ...(ruleNames.get(rule) ? { name: ruleNames.get(rule)! } : {}) }));
     // a lamp's colour wheel: the slot held, its real colour, and how far it is from the colour asked
@@ -1588,9 +1592,6 @@ export class ShowRuntime {
     const blockedBy = frame && !("error" in r) && !this.venue.absent.has(fixture.id)
       ? new ModeDependencies(this.venue, r).blocking(offset, frame) : [];
     // a capped colour channel that only functions reach (looks and faders above the ceiling, nothing painted): undosed
-    const asksFunction = (f: { travel: number }) => aboveCeiling(light?.ceilings ?? new Map(), offset, faderByte(f.travel));
-    // a fader at 0 asks nothing; one asking a colour level makes it a colour channel again
-    const functionOnly = cap !== undefined && painting.length === 0 && functionLooks.size + faders.filter(asksFunction).length > 0 && functionLooks.size === rawLooks.length && faders.every((f) => asksFunction(f) || faderByte(f.travel) === 0);
     return {
       ...(blockedBy.length ? { blockedBy } : {}),
       ...(painting.length ? { paintingLooks: painting } : {}),
@@ -1599,7 +1600,7 @@ export class ShowRuntime {
       fixture: { id: fixture.id, name: fixture.name, offset: offset + 1, channel: name, attribute, definition: !("error" in r), ...(head ? { head: head.head, ...(head.accent ? { accent: true as const } : {}) } : {}) },
       intensity: { grandMaster: this.settings.grandMaster, grandMasterSent: this.grandMasterLevel(), dcas, factor: this.intensityOf(fixture.id, index), ...(rawDosed ? { dosesRaw: true as const } : {}) },
       ...(viaFaders.length ? { faderDcas: { dcas: viaFaders, factor: index.product(viaFaders.map((d) => d.id)) } } : {}),
-      ...(kind === "machine" || functionOnly ? { undosed: true as const } : {}),
+      ...(kind === "machine" || functionReaches ? { undosed: true as const } : {}),
       ...(cap === undefined ? {} : { ceiling: { value: cap, ...(above === undefined ? {} : { above }) } }),
       faders,
       rawLooks: motion ? rawLooks.filter((l) => `look:${l.id}` === motion.owner) : rawLooks,
