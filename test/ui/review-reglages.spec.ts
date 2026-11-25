@@ -42,13 +42,20 @@ test("OSC copy states its scope and reports success", async ({ page, context }) 
 
 test("OSC copy: an earlier copy's timer does not clear the table's mark", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.clock.install(); // the marks last 1.2 s: time is ours
   await page.locator("nav.pages button", { hasText: "OSC" }).click();
-  await page.locator(".osc td button").first().click(); // an address: its mark goes after 1.2 s
-  await page.waitForTimeout(700);
-  await page.getByRole("button", { name: "Copier toutes les adresses" }).click();
-  await expect(page.locator(".osc").getByRole("status")).toHaveText("✔ Table copiée");
-  await page.waitForTimeout(800); // past the first copy's timer, before the second's
-  await expect(page.locator(".osc").getByRole("status")).toHaveText("✔ Table copiée", { timeout: 200 });
+  const status = page.locator(".osc").getByRole("status");
+  const first = page.locator(".osc td button").first();
+  await first.click(); // an address: its mark goes at 1.2 s
+  await expect(first).toHaveText("✔"); // the first copy worked: there is a timer to outlive
+  await page.clock.runFor(700);
+  await page.getByRole("button", { name: "Copier toutes les adresses" }).click(); // its mark goes at 1.9 s
+  await expect(status).toHaveText("✔ Table copiée");
+  await expect(first).toHaveText("⧉"); // the address mark was replaced by the table's
+  await page.clock.runFor(600); // 1.3 s: past the first timer, before the second
+  await expect(status).toHaveText("✔ Table copiée");
+  await page.clock.runFor(700); // 2.0 s: past the second
+  await expect(status).toHaveText("");
 });
 
 async function adminLogin(page: Page): Promise<void> {
