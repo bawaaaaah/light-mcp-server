@@ -102,7 +102,11 @@ const isLevelRange = (name: string): boolean => {
 /** Whether a name still names a level once its negations are out (« No dimmer - Strobe » names none; « Green or Fade Time » names green; a percentage is a level). */
 const namesLevel = (name: string): boolean => {
   const n = plain(name).replace(/\b(no|not|without)\s+\w+/g, " ");
-  return LEVEL_NAME.test(n) || n.includes("%");
+  if (LEVEL_NAME.test(n)) return true;
+  if (!n.includes("%")) return false;
+  // a percentage is a level when the name opens on the interval (« 0 - 100% (or FADE TIME…) »), or no function word is left outside the brackets
+  const outside = n.replace(/\([^)]*\)/g, " ");
+  return /^\s*\d/.test(outside) || !(FUNCTION.test(outside) || NOT_LEVEL.test(outside));
 };
 /** Whether a range really launches a function or an effect (a name that is no level and is not a neutral one, nor merely unknown). */
 const launchesFunction = (name: string): boolean => {
