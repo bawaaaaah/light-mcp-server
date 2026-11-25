@@ -3,6 +3,7 @@ import { command } from "./command.js";
 import { aimAt } from "../../src/plugins/light/venue/aim.js";
 import type { SharedCalibrationSession } from "../../src/plugins/light/commands/shared-calibration.js";
 import type { Point3 } from "../../src/plugins/light/venue/target-aim.js";
+import { onceDialog } from "./dialogs.js";
 
 const points = [
   { x: -2, y: 0, z: 0 }, { x: 2.5, y: 1, z: 0 }, { x: 0, y: 4, z: 0 },
@@ -157,13 +158,13 @@ test("surveys a measured mark, records with the fine pad, previews on the plan, 
   try {
     const undo = survey.getByRole("button", { name: "Annuler l’application" });
     let warning = "";
-    page.once("dialog", (dialog) => { warning = dialog.message(); void dialog.dismiss(); });
+    onceDialog(page, (dialog) => { warning = dialog.message(); void dialog.dismiss(); });
     await undo.click();
     await expect.poll(() => warning).toContain("Show voisin");
     await expect(undo).toBeEnabled();
     expect((await command<{ id: string; position: Point3 }[]>(page.request, "venue.fixture.list")).find((head) => head.id === rig[1].id)?.position).toEqual(rig[1].position);
 
-    page.once("dialog", (dialog) => void dialog.accept());
+    onceDialog(page, (dialog) => void dialog.accept());
     await undo.click();
     const notice = survey.getByRole("status").filter({ hasText: "Positions précédentes rétablies." });
     await expect(notice).toBeVisible();

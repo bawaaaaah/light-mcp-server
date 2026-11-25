@@ -131,7 +131,7 @@ function Setup({ heads, zones, busy, onStart, onError }: {
             <button className="primary" type="submit" disabled={!valid || busy} aria-describedby={missing ? "survey-start-state" : undefined}>{busy ? t.pending : t.start}</button>
           </div>
           {/* a disabled button says nothing: what it still lacks is said beside it */}
-          <p id="survey-start-state" className="hint" role="status">{missing}</p>
+          <p id="survey-start-state" className="hint" aria-live="polite">{missing}</p>
         </fieldset>
       )}
     </form>

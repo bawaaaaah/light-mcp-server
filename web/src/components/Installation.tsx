@@ -279,7 +279,7 @@ function InstallationImport({ onClose }: { onClose: () => void }): ReactElement 
         <>
           <div className="field installation-file">
             <span>{t.file}</span>
-            <FilePicker accept=".lightinstall" disabled={busy} onFiles={([next]) => void pick(next!)}>⤒ {t.chooseFile}</FilePicker>
+            <FilePicker accept=".lightinstall" inputLabel={t.file} disabled={busy} onFiles={([next]) => void pick(next!)}>⤒ {t.chooseFile}</FilePicker>
             <code>{file?.name ?? t.noFileChosen}</code>
           </div>
           {source && (

@@ -3,6 +3,7 @@ import type { GoboReference } from "../../src/plugins/light/venue/gobo-reference
 import { MAX_GOBO_IMAGE_BYTES } from "../../src/plugins/light/venue/gobo-limits.js";
 import type { QxfDraft } from "../../src/plugins/light/venue/qxf-draft.js";
 import { trackLibrary, type LibraryScenario } from "./command.js";
+import { onceDialog, onDialog } from "./dialogs.js";
 
 const manufacturer = "Test Artwork";
 const model = "Spot Rosace";
@@ -306,7 +307,7 @@ phoneTest("waits for an artwork attachment before reopening a changed source", a
     await route.fulfill({ response });
   });
   let confirmations = 0;
-  page.on("dialog", async (dialog) => { confirmations++; await dialog.accept(); });
+  onDialog(page, async (dialog) => { confirmations++; await dialog.accept(); });
   const upload = page.waitForRequest("**/library.gobo.put");
   await range.getByRole("button", { name: "Étoile", exact: true }).click();
   await upload;
@@ -353,7 +354,7 @@ test("reports artwork removed with a range or channel and missing artwork in a r
   await expect(removal).toContainText("Image retirée du brouillon.");
   await editor.getByRole("button", { name: "Revenir au brouillon" }).click();
 
-  page.once("dialog", async (dialog) => { await dialog.accept(); });
+  onceDialog(page, async (dialog) => { await dialog.accept(); });
   await editor.getByRole("button", { name: "Retirer Nouvelle roue", exact: true }).click();
   await prepare.click();
   await expect(removal).toContainText("Image retirée du brouillon.");

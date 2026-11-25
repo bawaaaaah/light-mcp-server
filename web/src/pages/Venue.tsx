@@ -582,7 +582,7 @@ export function VenuePage(): ReactElement {
               + {t.addZone}
             </button>
           </div>
-          <p id="zone-add-state" className="hint" role="status">
+          <p id="zone-add-state" className="hint" aria-live="polite">
             {zoneMissing}
           </p>
           </>

@@ -84,7 +84,7 @@ export function AddFixture({ library, fixtures, onPatched, onError }: { library:
           {t.patchIt}
         </button>
       </div>
-      <p id="add-fixture-state" className={clash.length ? "warn add-fixture-clash" : "hint"} role="status">
+      <p id="add-fixture-state" className={clash.length ? "warn add-fixture-clash" : "hint"} aria-live="polite">
         {missing || (clash.length ? t.lieu.overlapNow.replace("{span}", span).replace("{list}", clash.map((f) => f.name).join(", ")) : needName ? t.lieu.needName : "")}
       </p>
       {/* QLC+'s built-in generic dimmer has no file to export */}

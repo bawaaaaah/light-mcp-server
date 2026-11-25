@@ -312,10 +312,11 @@ export function App(): ReactElement | null {
   if (!role) return <Login t={t} onLogin={setRole} initialError={linkError} />;
   const allowed = (p: Page) => !PAGE_RIGHTS[p] || can(role, PAGE_RIGHTS[p]) || (p === "settings" && can(role, "auth:admin"));
   const pages = PAGES.filter(allowed);
-  // a page the role has no right to says so, with the way back (never a silent redirect)
-  const reserved = !allowed(page);
-  const shown: Page | null = reserved ? null : page;
   const home: Page = pages[0] ?? "account";
+  // a page the role has no right to says so, with the way back (never a silent redirect)
+  // the default landing page (Live) a role cannot open falls back to its first page; any other is said reserved
+  const reserved = !allowed(page) && page !== "live";
+  const shown: Page | null = allowed(page) ? page : reserved ? null : home;
   return (
     <I18n.Provider value={t}>
       <Nav.Provider value={(p) => allowed(p) && setPage(p)}>

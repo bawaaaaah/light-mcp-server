@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { onceDialog } from "./dialogs.js";
 
 /**
  * T27, aiming zones drawn on the plan (docs/specs/venue-fixtures-stage.md, « Zones »): a rectangle, an ellipse and a
@@ -151,7 +152,7 @@ test("T27: a rectangle, an ellipse and a polygon drawn with the mouse become zon
     await expect(page.getByRole("dialog", { name: "Nouvelle zone" })).toHaveCount(0);
     await expect(page.locator(".stage-plan .draw-corner")).toHaveCount(4);
     await expect(page.locator(".draw-panel .draw-error")).toContainText("ne peut pas être une zone");
-    await expect(page.locator(".venue > p.error")).toHaveCount(0);
+    await expect(page.locator(".page-message.error")).toHaveCount(0);
     await page.screenshot({ path: "test-results/t27-crossed.png" });
     await page.getByRole("button", { name: "Annuler le dessin" }).click();
     await page.screenshot({ path: "test-results/t27-desktop.png", fullPage: true });
@@ -276,18 +277,18 @@ test("T27: « Viser » aims at an aiming zone's point, Alt at the exact point; a
     // a rule scoped to the zone: deleting it says so, and deletes only on that yes
     await api(page, "rule.put", { where: "show", rule: { id: "t27-rule", name: "T27 règle", scope: { zone: "t27-aim" }, target: { attribute: "intensity" }, max: 200 } });
     let question = "";
-    page.once("dialog", (dialog) => {
+    onceDialog(page, (dialog) => {
       question = dialog.message();
       void dialog.dismiss();
     });
     await page.getByRole("button", { name: "Supprimer T27 visée" }).click();
     await expect.poll(() => question).toContain("règle du show « T27 règle »");
     expect((await zones(page)).some((z) => z.id === "t27-aim")).toBe(true);
-    page.once("dialog", (dialog) => void dialog.accept());
+    onceDialog(page, (dialog) => void dialog.accept());
     await page.getByRole("button", { name: "Supprimer T27 visée" }).click();
     await expect.poll(async () => (await zones(page)).some((z) => z.id === "t27-aim")).toBe(false);
     // what named it is said to name a missing zone now
-    await expect(page.locator(".venue > p.warn", { hasText: "n'existe plus" })).toContainText("règle du show « T27 règle »");
+    await expect(page.locator(".page-message.warning", { hasText: "n'existe plus" })).toContainText("règle du show « T27 règle »");
   } finally {
     await api(page, "rule.delete", { id: "t27-rule" });
     await api(page, "venue.fixture.put", { fixture: spot });

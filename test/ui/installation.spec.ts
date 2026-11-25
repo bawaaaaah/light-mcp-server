@@ -236,7 +236,7 @@ test("focuses Cancel when the only selected installation item becomes identical"
   await apply.press("Enter");
   await expect(verify).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(dialog.getByRole("status").filter({ hasText: "Aucun changement pour cette sélection." })).toBeVisible();
+  await expect(dialog.getByRole("status").filter({ hasText: "Cette archive est identique à ce qui est déjà installé" })).toBeVisible();
   await expect(dialog.getByRole("alert")).toHaveCount(0);
   await expect(output).toHaveAccessibleDescription(/Identique/);
   await expect(output).toBeDisabled();

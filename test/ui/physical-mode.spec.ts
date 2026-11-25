@@ -19,8 +19,11 @@ const modeNote = async (request: APIRequestContext) =>
   (await command<{ info: { unconfirmedModes: UnconfirmedMode[] } }>(request, "venue.patch.check")).info.unconfirmedModes.find(({ id }) => id === fixtureId);
 
 const comparison = (page: Page) => page.getByRole("dialog", { name: "Vérification du mode physique" });
-const unchecked = (page: Page) => page.getByRole("button", { name: `Mode à confirmer · ${fixtureName}`, exact: true });
-const checked = (page: Page) => page.getByRole("button", { name: `Mode confirmé · ${fixtureName}`, exact: true });
+/** The button that opens the check (its name is the action), in the row whose badge says the state. */
+const checkOf = (page: Page, state: "unconfirmed" | "confirmed") =>
+  page.locator("table.listing tbody tr", { has: page.locator(`.physical-mode-state[data-state="${state}"]`) }).getByRole("button", { name: `Vérifier le mode · ${fixtureName}`, exact: true });
+const unchecked = (page: Page) => checkOf(page, "unconfirmed");
+const checked = (page: Page) => checkOf(page, "confirmed");
 
 test("the operator checks the actual mode and explicitly records the comparison from the patch", async ({ page, request }, testInfo) => {
   await command(request, "venue.fixture.put", { fixture });

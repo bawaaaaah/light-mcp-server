@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { onceDialog } from "./dialogs.js";
 
 /**
  * T41, colour presets with favourites (docs/specs/presets-songs-notes.md, « Presets de couleur »): created on the Show
@@ -104,7 +105,7 @@ test("colour presets: the Show page creates them in the show or the library, say
     // taken out of the favourites, then deleted (asked first)
     await section.getByRole("button", { name: "Retirer Orange T41 des favoris" }).first().click();
     await expect.poll(async () => (await listed(page)).favorites.includes(ambre.id)).toBe(false);
-    page.once("dialog", (d) => void d.accept());
+    onceDialog(page, (d) => void d.accept());
     await section.getByRole("button", { name: "Supprimer la couleur Orange T41" }).click();
     await expect.poll(async () => (await listed(page)).presets.some((p) => p.id === ambre.id)).toBe(false);
     // on a phone: finger-sized and nothing spills sideways

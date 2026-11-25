@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, request as pwRequest, test as base, type APIRequestContext, type Dialog, type Locator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
 import { command as runCommand } from "./command.js";
+import { onceDialog, onDialog } from "./dialogs.js";
 
 /** The UI test server's port, as playwright.config.ts starts it (UI_PORT, 8799 by default). */
 const PORT = Number(process.env.UI_PORT ?? 8799);
@@ -250,7 +251,7 @@ test("AI connection page: the token holder gets ready-to-paste snippets, a volun
 
 test("files: a new show opens on every screen, keeps backups, resets, and the first show comes back", async ({ page }) => {
   const errors = watchErrors(page);
-  page.on("dialog", (d) => void d.accept());
+  onDialog(page, (d) => void d.accept());
   await login(page, "9999");
   await page.locator("nav.pages button", { hasText: "Fichiers" }).click();
   const files = page.locator(".files");
@@ -276,7 +277,7 @@ test("files: a new show opens on every screen, keeps backups, resets, and the fi
 
 test("snapshots: save the whole state, choose it as Panic's safe state, Panic brings it back", async ({ page }) => {
   const errors = watchErrors(page);
-  page.on("dialog", (d) => void d.accept());
+  onDialog(page, (d) => void d.accept());
   await login(page);
   await api(page, "look.stopall");
   await api(page, "look.go", { id: "hole" });
@@ -305,7 +306,7 @@ test("snapshots: save the whole state, choose it as Panic's safe state, Panic br
 
 test("users: the administrator adds a user with a PIN and a security key, who then signs in with the key", async ({ page }) => {
   const errors = watchErrors(page);
-  page.on("dialog", (d) => void d.accept());
+  onDialog(page, (d) => void d.accept());
   // a virtual FIDO2 key (Chromium's WebAuthn emulation), on localhost: keys need a hostname, not an IP
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("WebAuthn.enable");
@@ -1096,7 +1097,7 @@ test("roles: a volunteer sees only Live and their account; a right taken away gr
 
 test("my account: signed in with the token, create my administrator account, then add my security key", async ({ page }) => {
   const errors = watchErrors(page);
-  page.on("dialog", (d) => void d.accept());
+  onDialog(page, (d) => void d.accept());
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("WebAuthn.enable");
   await cdp.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", transport: "usb", hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
@@ -1157,11 +1158,11 @@ test("a rule that asks first: pressing a look it would bound asks, and plays on 
   try {
     const active = async () => ((await api(page, "look.list")) as { id: string; active: boolean }[]).find((l) => l.id === "hole")!.active;
     let asked = "";
-    page.once("dialog", (d) => ((asked = d.message()), void d.dismiss()));
+    onceDialog(page, (d) => ((asked = d.message()), void d.dismiss()));
     await page.locator(".dgrid button.look", { hasText: "hole" }).first().click();
     await expect.poll(() => asked).toContain("Rouge demandé");
     expect(await active()).toBe(false); // « Annuler »: not launched
-    page.once("dialog", (d) => void d.accept());
+    onceDialog(page, (d) => void d.accept());
     await page.locator(".dgrid button.look", { hasText: "hole" }).first().click();
     await expect.poll(active).toBe(true);
   } finally {
@@ -1446,7 +1447,7 @@ test("layout editing: several widgets selected (Ctrl/⌘, Shift for a frame) get
 
 test("dashboards: a new one, a look dragged from the palette, undo and redo, a snapshot button, full screen, then deleted", async ({ page }) => {
   const errors = watchErrors(page);
-  page.on("dialog", (d) => void d.accept());
+  onDialog(page, (d) => void d.accept());
   await login(page);
   await api(page, "look.stopall");
   await api(page, "look.go", { id: "breath" });
@@ -1484,7 +1485,7 @@ test("dashboards: a new one, a look dragged from the palette, undo and redo, a s
 
 test("dashboards: a snapshot widget gets its snapshot from the edit panel, as from its menu, and keeps it once deleted", async ({ page }) => {
   const errors = watchErrors(page);
-  page.on("dialog", (d) => void d.accept());
+  onDialog(page, (d) => void d.accept());
   await login(page);
   await api(page, "snapshot.save", { name: "Cible essai" });
   await api(page, "snapshot.save", { name: "Autre essai" });
@@ -3067,13 +3068,13 @@ test("venue: a canvas is deleted from its list after asking, and gone from venue
     await expect(row).toHaveCount(1);
     // the question names the canvas; dismissed, it stays
     let asked = "";
-    page.once("dialog", (d) => ((asked = d.message()), void d.dismiss()));
+    onceDialog(page, (d) => ((asked = d.message()), void d.dismiss()));
     await del.click();
     await expect.poll(() => asked).toContain("Canevas test");
     expect(await listed()).toBe(true);
     await expect(row).toHaveCount(1);
     // accepted: gone from the page and from the venue
-    page.once("dialog", (d) => void d.accept());
+    onceDialog(page, (d) => void d.accept());
     await del.click();
     await expect(row).toHaveCount(0);
     expect(await listed()).toBe(false);
@@ -3959,7 +3960,7 @@ test("show page: a folder header is renamed or disbanded from its menu", async (
     await expect.poll(async () => folderTags(((await api(page, "look.get", { id: "head-b" })) as { tags: string[] }).tags)).toEqual(["dossier:Atelier"]);
     // disband: its looks go back « sans dossier », confirmed like a delete
     await page.locator("tr.group-row[data-folder=Atelier]").click({ button: "right" });
-    page.once("dialog", (d) => void d.accept());
+    onceDialog(page, (d) => void d.accept());
     await menu.getByRole("button", { name: "Dissoudre" }).click();
     await expect(menu).toBeHidden();
     await expect.poll(async () => folderTags(((await api(page, "look.get", { id: "head-a" })) as { tags: string[] }).tags)).toEqual([]);
@@ -4005,7 +4006,7 @@ test("show page: a deleted look comes back from « Récemment supprimés »", as
   await expect(page.locator("button.look", { hasText: "Éphémère" })).toHaveCount(0);
   const bin = page.locator("details.recently-deleted");
   await bin.locator("summary").click();
-  page.once("dialog", (d) => void d.accept());
+  onceDialog(page, (d) => void d.accept());
   await bin.locator("li", { hasText: "Éphémère" }).getByRole("button", { name: "Restaurer" }).click();
   await expect(page.locator("button.look", { hasText: "Éphémère" })).toBeVisible();
   await expect(bin.locator("li", { hasText: "Éphémère" })).toHaveCount(0);
@@ -4045,7 +4046,7 @@ test("settings: a change is undone from its line in the recent activity, after s
   await expect(line).toBeVisible();
   await expect(page.locator("table.activity tr", { hasText: "Niveau de groupe" }).getByRole("button", { name: /Annuler/ })).toHaveCount(0); // a level is state
   let asked = "";
-  page.once("dialog", (d) => ((asked = d.message()), void d.accept()));
+  onceDialog(page, (d) => ((asked = d.message()), void d.accept()));
   await line.getByRole("button", { name: /Annuler cette modification/ }).click();
   await expect.poll(async () => ((await api(page, "look.get", { id: "masks" })) as { name: string }).name).toBe(look.name);
   expect(asked).toContain("« masks »");
@@ -4283,16 +4284,16 @@ test("venue: a shared venue says so, asks before deleting a fixture, and detache
   restore("spare", (d) => d.call("venue.fixture.delete", { id: spareId, force: true }));
   const del = page.locator("#venue-patch tr", { hasText: "Spare" }).getByRole("button", { name: "Supprimer Spare" });
   let asked = "";
-  page.once("dialog", (d) => ((asked = d.message()), void d.dismiss()));
+  onceDialog(page, (d) => ((asked = d.message()), void d.dismiss()));
   await del.click();
   await expect.poll(() => asked).toContain("Show partagé"); // asked after show.references answered
   expect(asked).toContain("Installé pour ce show");
   await expect(page.locator("#venue-patch tr", { hasText: "Spare" })).toHaveCount(1); // dismissed: kept
-  page.once("dialog", (d) => void d.accept());
+  onceDialog(page, (d) => void d.accept());
   await del.click();
   await expect(page.locator("#venue-patch tr", { hasText: "Spare" })).toHaveCount(0);
   // detach: the open show gets its own copy (same show, no reload), its patch kept; the banner goes
-  page.once("dialog", (d) => void d.accept());
+  onceDialog(page, (d) => void d.accept());
   // the answer of show.venue.detach is awaited with the click: the copy stays hidden (preparing) until it is done, venue.list is read only after
   const [detached] = await Promise.all([
     page.waitForResponse((r) => r.url().endsWith("/show.venue.detach") && r.request().method() === "POST", { timeout: 10_000 }),
@@ -4372,19 +4373,19 @@ test("venue: a fixture is deleted from its menu or the ✕ through the same conf
     // from the menu: dismissed, the fixture stays; accepted, it goes, forced after the informed yes
     await page.locator("tr", { hasText: "menu-del" }).click({ button: "right" });
     let asked = "";
-    page.once("dialog", (d) => ((asked = d.message()), void d.dismiss()));
+    onceDialog(page, (d) => ((asked = d.message()), void d.dismiss()));
     await page.getByRole("dialog", { name: "Réglages de l'appareil" }).getByRole("button", { name: "Supprimer", exact: true }).click();
     await expect.poll(() => asked).toContain("fader de canaux « Fader suppression »");
     expect(asked).toContain("encore utilisé");
     await expect(page.locator("tr", { hasText: "menu-del" })).toHaveCount(1);
     await expect(page.getByRole("dialog", { name: "Réglages de l'appareil" })).toHaveCount(1); // cancelled: the menu stays
-    page.once("dialog", (d) => void d.accept());
+    onceDialog(page, (d) => void d.accept());
     await page.getByRole("dialog", { name: "Réglages de l'appareil" }).getByRole("button", { name: "Supprimer", exact: true }).click();
     await expect(page.locator("tr", { hasText: "menu-del" })).toHaveCount(0);
     await expect(page.getByRole("dialog", { name: "Réglages de l'appareil" })).toHaveCount(0);
     // from the ✕: the same question
     asked = "";
-    page.once("dialog", (d) => ((asked = d.message()), void d.accept()));
+    onceDialog(page, (d) => ((asked = d.message()), void d.accept()));
     await page.locator("tr", { hasText: "cross-del" }).getByRole("button", { name: "Supprimer cross-del" }).click();
     await expect(page.locator("tr", { hasText: "cross-del" })).toHaveCount(0);
     expect(asked).toContain("fader de canaux « Fader suppression »");
@@ -4415,7 +4416,7 @@ test("venue: a fixture delete refused because another show cannot be read is off
     await page.locator("tr", { hasText: "unchecked-del" }).click({ button: "right" });
     const asked: string[] = [];
     // first yes (the usual question), then a no to the second: nothing forced, the fixture stays
-    page.once("dialog", (d) => (asked.push(d.message()), void d.accept().then(() => page.once("dialog", (d2) => (asked.push(d2.message()), void d2.dismiss())))));
+    onceDialog(page, (d) => (asked.push(d.message()), void d.accept().then(() => onceDialog(page, (d2) => (asked.push(d2.message()), void d2.dismiss())))));
     await menu.getByRole("button", { name: "Supprimer", exact: true }).click();
     await expect.poll(() => asked.length).toBe(2);
     expect(asked[1]).toContain("« abime » sont illisibles");
@@ -4424,7 +4425,7 @@ test("venue: a fixture delete refused because another show cannot be read is off
     await expect(page.locator("tr", { hasText: "unchecked-del" })).toHaveCount(1);
     expect(sent).toEqual([{ id: "unchecked-del", force: false }]);
     // yes twice: forced
-    page.once("dialog", (d) => void d.accept().then(() => page.once("dialog", (d2) => void d2.accept())));
+    onceDialog(page, (d) => void d.accept().then(() => onceDialog(page, (d2) => void d2.accept())));
     await menu.getByRole("button", { name: "Supprimer", exact: true }).click();
     await expect(page.locator("tr", { hasText: "unchecked-del" })).toHaveCount(0);
     expect(sent.at(-1)).toEqual({ id: "unchecked-del", force: true });
@@ -4690,14 +4691,14 @@ test("venue: the fixture menu checks a move before sending it, opens from the pl
     // a deletion refused by the server is said in the menu
     await page.locator("tr", { hasText: "gone-fx" }).click({ button: "right" });
     await page.route("**/api/plugins/light/commands/venue.fixture.delete", (route) => route.fulfill({ status: 409, json: { error: "refusé pour le test" } }));
-    page.once("dialog", (d) => void d.accept());
+    onceDialog(page, (d) => void d.accept());
     await menu.getByRole("button", { name: "Supprimer", exact: true }).click();
     await expect(menu.getByRole("alert")).toContainText("refusé pour le test");
     await page.unroute("**/api/plugins/light/commands/venue.fixture.delete");
     // deleted meanwhile (another device): said on the page, the menu closed
     await api(page, "venue.fixture.delete", { id: "gone-fx", force: true });
     await expect(menu).toHaveCount(0);
-    await expect(page.locator(".venue > p.error")).toContainText("supprimé entre-temps");
+    await expect(page.locator(".page-message.error")).toContainText("supprimé entre-temps");
   } finally {
     const f = ((await api(page, "venue.fixture.list")) as Record<string, unknown>[]).find((x) => x.id === "bar-1")!;
     await api(page, "venue.fixture.put", { fixture: { ...f, universe: 1, address: 16 } });
@@ -4723,6 +4724,8 @@ test("T56 venue: compares DMX footprints and channel ranges before adding a fixt
     await expect(mode).toHaveCount(0);
     await library.getByRole("searchbox", { name: "Rechercher", exact: true }).fill("Mode Par");
     await model.selectOption("Test|Mode Par");
+    // the address proposed is the first free one: this test reads the spans from address 1
+    await library.getByRole("spinbutton", { name: "Adresse" }).fill("1");
     await expect(six).toContainText("6 canaux · U1.1–6");
     await expect(eight).toContainText("8 canaux · U1.1–8");
     await expect(add).toBeDisabled();
@@ -4889,7 +4892,7 @@ test("venue: the fixture menu changes the DMX mode with its plan, carries channe
     // renamed since: the undo names it and asks before putting the old state back; then one undo takes the whole change back, and says so
     await api(page, "venue.fixture.mark", { id: "mode-par", name: "Par renommé" });
     let changed = "";
-    page.once("dialog", (d) => ((changed = d.message()), void d.accept()));
+    onceDialog(page, (d) => ((changed = d.message()), void d.accept()));
     await section.getByRole("button", { name: "↶ Défaire" }).click();
     await expect.poll(() => changed).toContain("Par renommé");
     await expect.poll(mode).toBe("6 Channel");
@@ -4905,12 +4908,12 @@ test("venue: the fixture menu changes the DMX mode with its plan, carries channe
     const lossy = section.getByRole("region", { name: "Passer en « Pixel »" });
     await expect(lossy.getByRole("alert")).toContainText("Program");
     let asked = "";
-    page.once("dialog", (d) => ((asked = d.message()), void d.dismiss()));
+    onceDialog(page, (d) => ((asked = d.message()), void d.dismiss()));
     await lossy.getByRole("button", { name: "Appliquer" }).click();
     await expect.poll(() => asked).toContain("Programme");
     expect(asked).toContain("Perdu :");
     expect(await mode()).toBe("6 Channel"); // dismissed: nothing written
-    page.once("dialog", (d) => void d.accept());
+    onceDialog(page, (d) => void d.accept());
     await lossy.getByRole("button", { name: "Appliquer" }).click();
     await expect.poll(mode).toBe("Pixel");
     expect(await fader()).toBeUndefined(); // left with no channel: deleted
@@ -5159,11 +5162,11 @@ test("show page: undoing a mode change edited since names what was edited and as
     await expect(undo).toBeVisible();
     await expect(row).toBeVisible();
     let asked = "";
-    page.once("dialog", (d) => ((asked = d.message()), void d.dismiss()));
+    onceDialog(page, (d) => ((asked = d.message()), void d.dismiss()));
     await undo.click();
     await expect.poll(() => asked).toContain("appareil « Par retouché »");
     expect(await mode()).toBe("8 Channel"); // dismissed: nothing undone
-    page.once("dialog", (d) => void d.accept());
+    onceDialog(page, (d) => void d.accept());
     await undo.click();
     await expect.poll(mode).toBe("6 Channel");
   } finally {
@@ -5184,7 +5187,7 @@ test("venue: the menu's undo over a canvas enlarged since asks for each refusal,
     await page.locator("tr", { hasText: "Par à modes" }).click({ button: "right" });
     const section = page.getByRole("dialog", { name: "Réglages de l'appareil" }).locator("fieldset.dmx-mode");
     // to 6 channels: the canvas loses its heads (forced on a yes)
-    page.once("dialog", (d) => void d.accept());
+    onceDialog(page, (d) => void d.accept());
     await section.getByRole("button", { name: /^6 Channel/ }).click();
     await section.getByRole("region", { name: "Passer en « 6 Channel »" }).getByRole("button", { name: "Appliquer" }).click();
     await expect.poll(mode).toBe("6 Channel");
@@ -5192,7 +5195,7 @@ test("venue: the menu's undo over a canvas enlarged since asks for each refusal,
     await api(page, "venue.canvas.put", { canvas: { id: "mode-pix", name: "Pixels essai", topology: "line", cells: 3, render: [] }, force: true });
     await api(page, "look.put", { look: { id: "mode-steps", name: "Pas exacts", canvas: "mode-pix", technique: { kind: "pas", steps: [["#ff0000", "#00ff00", "#0000ff"]] } } });
     // the undo: edited since (one yes), then a canvas whose look no longer lines up (a second yes), then done
-    page.on("dialog", (d) => void (asked.push(d.message()), d.accept()));
+    onDialog(page, (d) => void (asked.push(d.message()), d.accept()));
     await section.getByRole("button", { name: "↶ Défaire" }).click();
     await expect.poll(mode).toBe("Pixel");
     expect(asked).toHaveLength(2);
@@ -5211,7 +5214,7 @@ test("venue: the patch table names its columns", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
   await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
-  await expect(page.locator("#venue-patch thead th")).toHaveText(["", "Nom", "Mode", "Univers", "Rôle", "Présent", "Retirer"]);
+  await expect(page.locator("#venue-patch thead th")).toHaveText(["Dans le nouveau canevas :", "Nom", "Mode", "Univers", "Rôle", "Présent", "Retirer"]);
   expect(errors).toEqual([]);
 });
 
@@ -5629,7 +5632,7 @@ test("DMX console: a Reset channel stays at rest, says why, and « Réinitialise
     const button = why.getByRole("button", { name: "Réinitialiser l'appareil" });
     await expect(button).toHaveClass(/danger/);
     let asked = "";
-    page.once("dialog", (d) => ((asked = d.message()), void d.accept()));
+    onceDialog(page, (d) => ((asked = d.message()), void d.accept()));
     await button.click();
     await expect(why.getByRole("status")).toContainText("Reset envoyé pendant 5 s");
     expect(asked).toContain("Control : Reset all (200–255)"); // the range sent, named
@@ -5677,13 +5680,13 @@ test("venue: the fixture menu confirms reset for the exact fixture and reports t
     await expect(reset).toHaveClass(/danger/);
     await expect(menu).toContainText("pas pendant un chant");
     let asked = "";
-    page.once("dialog", (d) => ((asked = d.message()), void d.dismiss()));
+    onceDialog(page, (d) => ((asked = d.message()), void d.dismiss()));
     await reset.click();
     expect(asked).toContain("Tête reset menu");
     expect(asked).toContain("Control : Reset all (200–255)");
     expect(asked).toContain("Reset pan/tilt (150–199)");
     expect(calls).toEqual([]);
-    page.once("dialog", (d) => void d.accept());
+    onceDialog(page, (d) => void d.accept());
     await reset.click();
     await expect(menu.getByRole("status").filter({ hasText: "Réinitialisation partielle (simulation)" })).toBeVisible();
     await expect(reset).toBeDisabled();
@@ -5709,7 +5712,7 @@ test("DMX console: reset submits the preview signature and reports refusal witho
     await page.getByRole("button", { name: "Console DMX" }).click();
     await page.getByRole("region", { name: "Tête reset console" }).getByRole("button", { name: "Pourquoi ce canal 103" }).click();
     const why = page.getByRole("region", { name: "Pourquoi ce canal 103" });
-    page.once("dialog", (d) => void d.accept());
+    onceDialog(page, (d) => void d.accept());
     await why.getByRole("button", { name: "Réinitialiser l'appareil" }).click();
     await expect(page.getByText("Une réinitialisation de cet appareil est déjà en cours.")).toBeVisible();
     await expect(why.getByRole("status")).toHaveText("");
@@ -6355,7 +6358,7 @@ test("settings: choose a universe's outputs, Art-Net, sACN, DMX USB", async ({ p
   await expect(row.getByRole("checkbox", { name: /127\.0\.0\.2/ })).toBeChecked();
   await row.screenshot({ path: "test-results/settings-route-nodes.png" });
   const asked: string[] = [];
-  page.on("dialog", (d) => (asked.push(d.message()), void d.accept()));
+  onDialog(page, (d) => (asked.push(d.message()), void d.accept()));
   await row.getByRole("button", { name: "Enregistrer" }).click();
   await expect.poll(async () => ((await api(page, "output.status")) as { config: { routes: unknown[] } }).config.routes[1]).toEqual({ universe: 2, artnet: { portAddress: 5, send: "nodes", targets: ["127.0.0.2"] }, sacn: { universe: 2 } });
   expect(asked[0]).toContain("tout de suite");
@@ -6398,7 +6401,7 @@ test("settings: a banner says when an Art-Net route reaches nobody, and offers b
     await route.fulfill({ json: { ok: true, result: {} } }); // the machine config stays as it is
   });
   const asked: string[] = [];
-  page.on("dialog", (d) => (asked.push(d.message()), void d.accept()));
+  onDialog(page, (d) => (asked.push(d.message()), void d.accept()));
   await login(page);
   await page.locator("nav.pages button", { hasText: "Réglages" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Art-Net" })).toHaveCount(2);
@@ -6435,7 +6438,7 @@ test("settings: a banner says when an Art-Net route reaches nobody, and offers b
 
 test("automatic presets light a venue in one click", async ({ page }) => {
   const errors = watchErrors(page);
-  page.on("dialog", (d) => void d.accept());
+  onDialog(page, (d) => void d.accept());
   await login(page);
   await page.locator("nav.pages button", { hasText: "Show" }).click();
   await page.getByRole("button", { name: "★ Presets automatiques" }).click();
@@ -6840,12 +6843,12 @@ test("restoring a backup shows the differences first", async ({ page }) => {
   const input = page.locator('input[type=file][accept*="lightshow"]');
   // identical backup: nothing to restore
   await input.setInputFiles(file);
-  await expect(page.locator(".files .error")).toContainText("identique");
+  await expect(page.locator(".page-message.info")).toContainText("identique");
   // a look renamed since the backup: the dialog lists it, accepting restores it
   const look = (await api(page, "look.get", { id: "hole" })) as { id: string; name: string };
   await api(page, "look.put", { look: { ...look, name: "Renommé" } });
   let message = "";
-  page.once("dialog", (d) => {
+  onceDialog(page, (d) => {
     message = d.message();
     void d.accept();
   });
@@ -6904,7 +6907,7 @@ test("guided calibration of a moving head", async ({ page, desk, restore }) => {
   await box.getByRole("button", { name: "Calculer" }).click();
   await expect(box.locator(".report")).toContainText("yaw");
   await page.screenshot({ path: "test-results/calibration.png", fullPage: true });
-  page.once("dialog", (d) => void d.accept()); // random aiming: a large error, confirmation asked
+  onceDialog(page, (d) => void d.accept()); // random aiming: a large error, confirmation asked
   await box.getByRole("button", { name: "Appliquer" }).click();
   const reported = Number(/yaw (-?[\d.]+)°/.exec((await box.locator(".report").textContent()) ?? "")?.[1]);
   expect(Number.isNaN(reported)).toBe(false);
@@ -7419,7 +7422,7 @@ test("group editor: nested DCAs multiply", async ({ page }) => {
   // a sub-group still in use: the question says where, and « no » keeps it
   await page.getByRole("button", { name: "Modifier LED bar public" }).click();
   let question = "";
-  page.once("dialog", (d) => {
+  onceDialog(page, (d) => {
     question = d.message();
     void d.dismiss();
   });
@@ -7429,7 +7432,7 @@ test("group editor: nested DCAs multiply", async ({ page }) => {
   await page.locator(".group-editor").getByRole("button", { name: "Fermer", exact: true }).click();
   // edit then delete
   await page.getByRole("button", { name: "Modifier Ambiance" }).click();
-  page.once("dialog", (d) => void d.accept());
+  onceDialog(page, (d) => void d.accept());
   await page.locator(".group-editor").getByRole("button", { name: "Supprimer" }).click();
   await expect.poll(async () => ((await api(page, "group.list")) as { id: string }[]).some((g) => g.id === "ambiance")).toBe(false);
   await api(page, "group.delete", { id: "led-bar-public", force: true });
@@ -8452,7 +8455,7 @@ test("channel fader editor: one fader on the same channel of several fixtures", 
   ]);
   await page.getByRole("button", { name: "Modifier Strobes" }).click();
   await expect(page.locator(".fader-editor").getByLabel("Bar 0 · 002:Strobe")).toBeChecked(); // opened on what it drives
-  page.once("dialog", (d) => void d.accept());
+  onceDialog(page, (d) => void d.accept());
   await page.locator(".fader-editor").getByRole("button", { name: "Supprimer" }).click();
   await expect(page.locator("tr", { hasText: "Strobes" })).toHaveCount(0);
   expect(errors).toEqual([]);
@@ -8509,7 +8512,7 @@ test("channel fader editor: a function picked by name narrows the fader to it (T
   await page.locator(".fader-editor").getByLabel("Même canal partout").selectOption("Strobe");
   await page.locator(".fader-editor").getByRole("button", { name: "Cocher partout" }).click();
   await expect(page.locator(".fader-editor .function-picker").getByRole("alert")).toContainText("Bar 0 · Strobe");
-  page.once("dialog", (d) => void d.accept());
+  onceDialog(page, (d) => void d.accept());
   await page.locator(".fader-editor").getByRole("button", { name: "Supprimer" }).click();
   await expect(page.locator("tr", { hasText: "Roue lyre" })).toHaveCount(0);
   expect(errors).toEqual([]);
@@ -8761,7 +8764,7 @@ test("dashboard editor: add a label widget and save", async ({ page }) => {
 
 test("output standby: visible everywhere, then take over", async ({ page }) => {
   const errors = watchErrors(page);
-  page.on("dialog", (d) => void d.accept());
+  onDialog(page, (d) => void d.accept());
   await login(page, "9999");
   await page.locator("nav.pages button", { hasText: "Réglages" }).click();
   await page.getByRole("button", { name: "⏸ Mettre en veille" }).click();
@@ -9061,7 +9064,7 @@ test("venue patch: a lamp's colour wheel is corrected from its menu, for the mod
     await page.screenshot({ path: "test-results/venue-wheel-editor.png" });
     // clearing asks in the menu itself, and gives the focus back to the scope
     let dialogs = 0;
-    page.on("dialog", (d) => (dialogs++, void d.dismiss()));
+    onDialog(page, (d) => (dialogs++, void d.dismiss()));
     await editor.getByRole("button", { name: "Effacer ces réglages" }).click();
     const ask = editor.getByRole("group", { name: "Effacer ces réglages" });
     await expect(ask).toContainText("Effacer les réglages de cet appareil ?");
@@ -9291,7 +9294,7 @@ test("venue: a rectangular zone made from its size, shown on the plan, then dele
   expect(((await api(page, "stage.zone.list")) as { id: string; allowLooks?: string[] }[]).find((z) => z.id === "parvis")!.allowLooks).toEqual(["masks"]);
   await form.scrollIntoViewIfNeeded();
   await page.screenshot({ path: "test-results/zone-editor.png" });
-  page.once("dialog", (d) => void d.accept());
+  onceDialog(page, (d) => void d.accept());
   await page.getByRole("button", { name: "Supprimer Parvis" }).click();
   await expect(page.locator("#venue-patch li", { hasText: "Parvis" })).toHaveCount(0);
   expect(errors).toEqual([]);
@@ -9701,7 +9704,7 @@ test("preview before launch: a confirm rule shows its native dialog after Lancer
     const button = page.locator(".dgrid button.look", { hasText: "hole" }).first();
     const active = async () => ((await api(page, "look.list", { brief: true })) as { id: string; active: boolean }[]).find((l) => l.id === "hole")!.active;
     let asked = "";
-    page.once("dialog", (d) => ((asked = d.message()), void d.accept()));
+    onceDialog(page, (d) => ((asked = d.message()), void d.accept()));
     await button.click();
     await launchFromSheet(page, "hole");
     await expect.poll(() => asked, { timeout: 10000 }).toContain("Rouge demandé"); // the rule's question, after Lancer
@@ -9881,7 +9884,7 @@ test("theme picker: a word inside a theme is still addable, Enter only adds, × 
 test("intentions: create one in the show, use it by intention, rename it, allow a duplicate label, touch up and hide a shipped one (T15, T15b)", async ({ page }) => {
   const errors = watchErrors(page);
   const asked: string[] = [];
-  page.on("dialog", (d) => {
+  onDialog(page, (d) => {
     asked.push(d.message());
     void d.accept();
   });
@@ -10019,7 +10022,7 @@ test("intentions travel in a backup: the restore says what happens to them, and 
     expect(((await api(page, "knowledge.get")) as { moods: Record<string, unknown> }).moods.douceur).toBeUndefined();
     await page.locator("nav.pages button", { hasText: "Fichiers" }).click();
     let message = "";
-    page.once("dialog", (d) => {
+    onceDialog(page, (d) => {
       message = d.message();
       void d.accept();
     });
@@ -10084,7 +10087,7 @@ test("intentions on a phone: the list grows with the page, finger-sized controls
 test("intentions: a show's one goes to the library, the library is managed from Fichiers, a song says where its intentions come from (T15)", async ({ page }) => {
   const errors = watchErrors(page);
   const asked: string[] = [];
-  page.on("dialog", (d) => {
+  onDialog(page, (d) => {
     asked.push(d.message());
     void d.accept();
   });
@@ -10132,7 +10135,7 @@ test("intentions: a show's one goes to the library, the library is managed from 
 
 test("intentions by id: renamed, the song and the look still name it, shown by its label; picked in the song editor (T15b)", async ({ page }) => {
   const errors = watchErrors(page);
-  page.on("dialog", (d) => void d.accept());
+  onDialog(page, (d) => void d.accept());
   await login(page);
   const made = (await api(page, "intention.put", { intention: { label: "Aurore", colors: ["#ffaa66"], energy: "pose" } })) as { intention: { id: string } };
   const id = made.intention.id;
@@ -10173,7 +10176,7 @@ test("intentions by id: renamed, the song and the look still name it, shown by i
 test("restore: an intention made apart on another machine is said, and this machine's can be kept (T15b)", async ({ page }) => {
   const errors = watchErrors(page);
   const asked: string[] = [];
-  page.on("dialog", (d) => {
+  onDialog(page, (d) => {
     asked.push(d.message());
     void d.accept(); // the summary
   });
@@ -10216,7 +10219,7 @@ test("restore: an intention made apart on another machine is said, and this mach
 test("a label shared by the show and the library: the restore keeps the show's own, the song editor pins the one picked (T15b, review)", async ({ page }) => {
   const errors = watchErrors(page);
   const asked: string[] = [];
-  page.on("dialog", (d) => {
+  onDialog(page, (d) => {
     asked.push(d.message());
     void d.accept();
   });
@@ -10290,7 +10293,7 @@ test("the song editor on a phone: the intentions' picker fits, finger-sized (T15
 
 test("a show intention with the same label as a shipped one: choose the shipped one in the song picker and the look editor, reopen, still the shipped one (T15b, review 2)", async ({ page }) => {
   const errors = watchErrors(page);
-  page.on("dialog", (d) => void d.accept());
+  onDialog(page, (d) => void d.accept());
   await login(page);
   const own = ((await api(page, "intention.put", { intention: { label: "Joie", colors: ["#2266aa"], energy: "pose" } })) as { intention: { id: string } }).intention.id;
   const canvas = ((await api(page, "look.get", { id: "checker" })) as { canvas: string }).canvas;
@@ -11851,7 +11854,7 @@ test("venue: « Cibles » creates, edits and deletes a target (asking when a loo
     // followed by a look: the question says so, and the delete is forced on yes
     await asDesk(page, "look.put", { look: { id: "t24-suit", name: "T24 suit", canvas, technique: { kind: "plat", color: "#00ff00" }, move: { shape: "fixe", at: { target: id } } } });
     let asked = "";
-    page.once("dialog", (d) => {
+    onceDialog(page, (d) => {
       asked = d.message();
       void d.accept();
     });
@@ -12241,14 +12244,14 @@ test("named positions: the Show page lists them, a stale one offers recompute, a
     // used by a widget: deleting asks first, naming the use
     await api(page, "dashboard.put", { dashboard: { ...dash, widgets: [...dash.widgets, { id: "t32-w", kind: "position", target: "t32-douche", x: 0, y: 40, w: 2, h: 1 }] } });
     let question = "";
-    page.once("dialog", (d) => {
+    onceDialog(page, (d) => {
       question = d.message();
       void d.dismiss();
     });
     await douche.getByRole("button", { name: "Supprimer Douche bis T32" }).click();
     await expect.poll(() => question).toContain("dashboard « Principal »");
     expect((await listedPositions(page)).some((p) => p.id === "t32-douche")).toBe(true);
-    page.once("dialog", (d) => void d.accept());
+    onceDialog(page, (d) => void d.accept());
     await douche.getByRole("button", { name: "Supprimer Douche bis T32" }).click();
     await expect(douche).toHaveCount(0);
   } finally {

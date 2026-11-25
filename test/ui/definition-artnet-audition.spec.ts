@@ -173,7 +173,7 @@ test("invalidates physical consent after expiry, changes and late replies, and e
   await expect(physical).toHaveCount(0);
   await simulate.click();
   await prepare.click();
-  await expect(physical.getByRole("alert")).toContainText("Commande refusée. (session)");
+  await expect(physical.getByRole("alert")).toHaveText("Commande refusée.");
   await expect(confirm).toHaveCount(0);
   await prepare.click();
   await expect(confirm).toBeVisible();
@@ -183,7 +183,7 @@ test("invalidates physical consent after expiry, changes and late replies, and e
   await expect(confirm).toHaveCount(0);
   await prepare.click();
   await confirm.click();
-  await expect(physical.getByRole("alert")).toContainText("Le patch a changé. (patch)");
+  await expect(physical.getByRole("alert")).toHaveText("Le patch a changé.");
   await expect(prepare).toBeEnabled();
   expect(calls.map(row => row.verb)).toEqual(["prepare", "prepare", "prepare", "prepare", "prepare", "start"]);
   expect(calls.at(-1)?.body).toMatchObject({ value: 24, token: "consent-5" });

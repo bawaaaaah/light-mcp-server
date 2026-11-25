@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { command } from "./command.js";
+import { onceDialog } from "./dialogs.js";
 
 const headers = { authorization: "Bearer ui-test-token" };
 const zoomHead = "t10-gamepad-opens";
@@ -357,7 +358,7 @@ test("T10 scenes save and edit mappings, arm on neutral, and disarm on selection
     await page.getByRole("button", { name: "Enregistrer la scène" }).click();
     await expect(scene.locator("option:checked")).toHaveText("Démonstration bis");
     await page.getByRole("button", { name: "Modifier la scène" }).click();
-    page.once("dialog", (dialog) => dialog.accept());
+    onceDialog(page, (dialog) => dialog.accept());
     await page.getByRole("button", { name: "Supprimer la scène" }).click();
     await expect(scene.locator("option")).toHaveCount(1);
   } finally {

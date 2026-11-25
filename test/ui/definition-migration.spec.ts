@@ -1,6 +1,7 @@
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import type { QxfDraft } from "../../src/plugins/light/venue/qxf-draft.js";
 import { command } from "./command.js";
+import { onceDialog } from "./dialogs.js";
 
 const manufacturer = "Test Migration";
 const model = "Wash report";
@@ -175,18 +176,18 @@ test("maps a renamed mode and keeps the draft when the restoration source change
   const restore = editor.getByRole("button", { name: "Restaurer cette version", exact: true });
   const reload = editor.getByRole("button", { name: "Rouvrir la définition" });
   await writeConcurrentNote(request, "Note avant le premier aperçu");
-  page.once("dialog", async (dialog) => { await dialog.accept(); });
+  onceDialog(page, async (dialog) => { await dialog.accept(); });
   await undo.click();
   await expect(editor.getByRole("alert")).toContainText("La définition d’origine a changé.");
   await expect(inverseMapping).toHaveCount(0);
   await expect(restore).toHaveCount(0);
   await expect(undo).toBeDisabled();
   await expect(notes).toHaveValue("Brouillon local");
-  page.once("dialog", async (dialog) => { await dialog.accept(); });
+  onceDialog(page, async (dialog) => { await dialog.accept(); });
   await reload.click();
   await expect(notes).toHaveValue("Note avant le premier aperçu");
   await notes.fill("Brouillon local");
-  page.once("dialog", async (dialog) => { await dialog.accept(); });
+  onceDialog(page, async (dialog) => { await dialog.accept(); });
   await undo.click();
   await inverseMapping.selectOption("Standard");
   await writeConcurrentNote(request, "Note de l’autre session");
@@ -197,10 +198,10 @@ test("maps a renamed mode and keeps the draft when the restoration source change
   await editor.getByRole("button", { name: "Revenir au brouillon" }).click();
   await expect(notes).toHaveValue("Brouillon local");
   await expect(undo).toBeDisabled();
-  page.once("dialog", async (dialog) => { await dialog.dismiss(); });
+  onceDialog(page, async (dialog) => { await dialog.dismiss(); });
   await reload.click();
   await expect(notes).toHaveValue("Brouillon local");
-  page.once("dialog", async (dialog) => { await dialog.accept(); });
+  onceDialog(page, async (dialog) => { await dialog.accept(); });
   await reload.click();
   await expect(notes).toHaveValue("Note de l’autre session");
   await undo.click();

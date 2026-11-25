@@ -23,7 +23,8 @@ export function useFloatingMenu<E extends HTMLElement = HTMLDivElement>(
   const [, redraw] = useState(0);
   const viewport = fitVisualViewport ? window.visualViewport : null;
   useEffect(() => {
-    const away = (e: PointerEvent) => closeOutside && !box.current?.contains(e.target as Node) && onClose();
+    // a question the menu asked (components/AskConfirm.tsx) is not "outside": answering it must keep the menu
+    const away = (e: PointerEvent) => closeOutside && !box.current?.contains(e.target as Node) && !(e.target as Element).closest?.(".ask-confirm") && onClose();
     const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("pointerdown", away);
     window.addEventListener("keydown", esc);
