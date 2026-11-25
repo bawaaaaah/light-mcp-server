@@ -1547,7 +1547,8 @@ export class ShowRuntime {
       const byColour = bodyPainters.has(look.id) || targets.some((t) => bodyColours.has(t.offset) && !functionAt(look, t.k, t.offset));
       const byDimmer = targets.some((t) => light?.dimmers.includes(t.offset));
       const here = targets.filter((t) => t.offset === offset);
-      const fnOnly = cap !== undefined && here.length > 0 && here.every((t) => functionAt(look, t.k, offset));
+      // as toDmx selects: a function written by any target of the look on this channel wins the byte over its level writes
+      const fnOnly = cap !== undefined && here.some((t) => functionAt(look, t.k, offset));
       if (fnOnly) functionLooks.add(look.id);
       // the level is told only where venue.toDmx applies it (rawLevelApplies); on a fixture with tracks, where
       // composeTracks applies it: always on a colour, on the dimmer of a lamp or of a look lighting it by that dimmer only
