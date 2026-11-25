@@ -6,6 +6,10 @@ Pour reprendre ce chantier avec une IA : voir [plan-agent.md](plan-agent.md).
 Les décisions de conception qui en sortiront vont dans [decisions.md](decisions.md) **et** dans la spec concernée.
 Légende : 🔴 bloquant pour jouer · 🟠 important · 🟡 confort · ⚪ plus tard. « ◐ » = déjà en partie fait.
 
+## 🟠 Convertir les dernières confirmations natives (décision du 2026-11-25)
+
+Une seule fenêtre de confirmation dans toute l'interface : `askConfirm` (`web/src/components/AskConfirm.tsx`). Lieu et Bibliothèque sont faits ; **à convertir dans une tâche à part** (d'autres branches modifient ces pages) les `confirm(` restants : Show (`pages/Show.tsx`), Chants (`SongEditor.tsx`, `FolderMenu.tsx`), Live (`pages/Dashboards.tsx`, `LiveGamepad.tsx`, `ActivityPanel.tsx`), Réglages (`pages/Settings.tsx`, `UsersPanel.tsx`, `RolesPanel.tsx`, `PasskeyTable.tsx`), Connexion IA (`pages/Connect.tsx`). Adapter ensuite les tests qui répondent à `page.once("dialog")` (helpers `onceDialog` / `onDialog` de `test/ui/dialogs.ts`).
+
 ## ▶️ Point de reprise (2026-11-18) — à lire en premier
 
 Le travail continue avec un autre modèle. Branche de travail : `fix/t2-look-restart-mid-fade` (ne **jamais** fusionner dans `main` sans demander : `main` publie automatiquement).

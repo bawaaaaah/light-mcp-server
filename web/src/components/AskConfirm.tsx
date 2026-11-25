@@ -1,6 +1,7 @@
 import "../lieu.css";
 import { createRoot } from "react-dom/client";
 import type { Texts } from "../i18n";
+import { useT } from "../i18n-context";
 import { Modal } from "./Modal";
 
 /**
@@ -31,4 +32,10 @@ export function askConfirm(t: Texts, message: string, options: { yes?: string; d
       </Modal>,
     );
   });
+}
+
+/** `askConfirm` bound to the interface's language, for a component: `const ask = useAsk(); … await ask(message)`. */
+export function useAsk(): (message: string, options?: { yes?: string; danger?: boolean }) => Promise<boolean> {
+  const t = useT();
+  return (message, options) => askConfirm(t, message, options);
 }

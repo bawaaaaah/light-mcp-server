@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactElement } from "react";
+import { askConfirm } from "./AskConfirm";
 import { cmd } from "../api";
 import { estimatedMiss, type AimReply } from "../aim-feedback";
 import { useT } from "../i18n-context";
@@ -473,7 +474,7 @@ export function SharedSights({ fixtures, zones, showName, onApplied }: {
     if (sharedWith.length) {
       const shows = await cmd<Named[]>("show.list").catch(() => []);
       const names = sharedWith.map((id) => shows.find((show) => show.id === id)?.name ?? showName(id));
-      if (!window.confirm(t.shared.replace("{shows}", () => names.join(", ")) + "\n" + t.sharedUndo)) return;
+      if (!(await askConfirm(texts, t.shared.replace("{shows}", () => names.join(", ")) + "\n" + t.sharedUndo))) return;
     }
     await cmd("show.revert", { id: undo.id, shared: sharedWith.length > 0 });
     setUndo(undefined);
@@ -504,7 +505,7 @@ export function SharedSights({ fixtures, zones, showName, onApplied }: {
         {report ? (
           <Setup heads={candidates} zones={zones} busy={busy} onError={setError} onStart={(args, placements) => void run(async () => {
             const shared = placements.length > 0 && report.sharedWith.length > 0;
-            if (shared && !window.confirm(t.shared.replace("{shows}", () => report.sharedWith.map(showName).join(", ")))) return;
+            if (shared && !(await askConfirm(texts, t.shared.replace("{shows}", () => report.sharedWith.map(showName).join(", "))))) return;
             const started = await cmd<SurveyReport>("calibration.shared.start", { ...args, revision: null, draftPlacements: placements, shared });
             focusNewMark.current = true;
             setCurrent(started);
@@ -552,7 +553,7 @@ export function SharedSights({ fixtures, zones, showName, onApplied }: {
   const apply = (preview: Preview, rescalePlan: boolean) => run(async () => {
     if (!resultNow || !preview.applicable || preview.units !== "metres") return;
     const shared = preview.sharedWith.length > 0;
-    if (shared && !rescalePlan && !window.confirm(t.shared.replace("{shows}", () => preview.sharedWith.map(showName).join(", ")) + "\n" + t.sharedConfirm)) return;
+    if (shared && !rescalePlan && !(await askConfirm(texts, t.shared.replace("{shows}", () => preview.sharedWith.map(showName).join(", ")) + "\n" + t.sharedConfirm))) return;
     const reply = await cmd<SolveReply>("calibration.shared.solve", { revision, scale: resultNow.scale, apply: true, preview: preview.preview, shared, ...(rescalePlan ? { rescalePlan } : {}) });
     if (reply.ok && reply.proposal) {
       setUndo({ id: reply.proposal, preview: preview.preview });
@@ -577,7 +578,7 @@ export function SharedSights({ fixtures, zones, showName, onApplied }: {
         <span className="hint">{t.origin}{texts.colon} {customOrigin ? `${origin.x} / ${origin.y} / ${origin.z} m` : t.defaultOrigin}</span>
         <button type="button" className="ghost" disabled={actionDisabled} onClick={reload}>{t.refresh}</button>
         <button type="button" className="ghost" disabled={actionDisabled} onClick={() => {
-          if (window.confirm(t.clearConfirm)) void mutate("clear", { revision });
+          void askConfirm(texts, t.clearConfirm, { danger: true, yes: t.clear }).then((yes) => yes && mutate("clear", { revision }));
         }}>{t.clear}</button>
       </div>
       {report.problem && <p className="error" role="alert">{report.problem}</p>}
@@ -602,7 +603,7 @@ export function SharedSights({ fixtures, zones, showName, onApplied }: {
             {point && <>
               <button type="button" className="ghost" disabled={actionDisabled} onClick={() => edit({ kind: "mark", id: point.id })}>{t.editMark}</button>
               <button type="button" className="ghost" disabled={actionDisabled} onClick={() => {
-                if (window.confirm(t.forgetConfirm.replace("{name}", () => point.label))) void mutate("forget", { revision, point: point.id });
+                void askConfirm(texts, t.forgetConfirm.replace("{name}", () => point.label), { danger: true, yes: t.forgetMark }).then((yes) => yes && mutate("forget", { revision, point: point.id }));
               }}>{t.forgetMark}</button>
             </>}
           </div>

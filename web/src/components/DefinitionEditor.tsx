@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
+import { askConfirm } from "./AskConfirm";
 import type { DefinitionMigrationReport, QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands";
 import type { MigrationRestoreReview } from "../../../src/plugins/light/commands/library-edit-publication";
 import type { Carried } from "../../../src/plugins/light/venue/mode-change";
@@ -121,8 +122,8 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
     setStale("source");
     setError(t.staleSource);
   }, [t.staleSource]);
-  const reloadDraft = () => {
-    if (working.current || (dirty && !window.confirm(t.reloadConfirm))) return;
+  const reloadDraft = async () => {
+    if (working.current || (dirty && !(await askConfirm(texts, t.reloadConfirm)))) return;
     setError("");
     setStatus(undefined);
     setStale(undefined);
@@ -223,8 +224,8 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
       window.requestAnimationFrame(() => body.current?.scrollTo(0, 0));
     });
   };
-  const restore = (previous: string) => {
-    if (!privateFile || !opened || sourceUnverified || (dirty && !window.confirm(t.discard))) return;
+  const restore = async (previous: string) => {
+    if (!privateFile || !opened || sourceUnverified || (dirty && !(await askConfirm(texts, t.discard)))) return;
     preview({ kind: "restore", args: { id: source.id, previous, version: opened.version } });
   };
   const focusTab = (next: Section) => {
@@ -261,8 +262,10 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
         const target = stale === "source" || stale === "unknown" ? errorBox.current : previewButton.current;
         target?.focus();
       });
-    } else if (!dirty || window.confirm(t.discard)) {
+    } else if (!dirty) {
       onClose();
+    } else {
+      void askConfirm(texts, t.discard).then((yes) => yes && onClose());
     }
   };
   const label = draft ? [draft.manufacturer, draft.model].filter(Boolean).join(" ") || t.untitled : status?.label ?? t.untitled;
@@ -329,7 +332,7 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
                   {versions.map(({ stamp, at, label: timeLabel, migration }) => (
                     <li key={stamp}><span><time dateTime={at}>{timeLabel}</time>
                       {migration && <> · {t.migrationVersion}</>}</span>
-                      <button type="button" className="ghost" disabled={sourceUnverified} onClick={() => restore(stamp)}>{t.restoreReview}</button></li>
+                      <button type="button" className="ghost" disabled={sourceUnverified} onClick={() => void restore(stamp)}>{t.restoreReview}</button></li>
                   ))}
                 </ul>
               </>
@@ -338,7 +341,7 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
         ) : !error && !status && <p className="hint" role="status">{texts.loading}</p>}
         {error && <p className={stale ? "warn qxf-errors qxf-stale" : "error qxf-errors"} role="alert" tabIndex={-1} ref={errorBox}>{error}</p>}
         {stale === "unknown" && <button type="button" disabled={busy} onClick={() => void run(verifyVersion)}>{t.verifyVersion}</button>}
-        {((!draft && error) || stale === "source") && <button type="button" aria-disabled={busy || undefined} onClick={reloadDraft}>{t.refreshDraft}</button>}
+        {((!draft && error) || stale === "source") && <button type="button" aria-disabled={busy || undefined} onClick={() => void reloadDraft()}>{t.refreshDraft}</button>}
       </div>
       {(review || tab !== "corrections") && <footer className="qxf-editor-footer">
         {!review && draft && ready && !ready.complete && <p className="hint">{t.required}</p>}
@@ -388,7 +391,7 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
                   await downloadLibraryDefinition(source.id);
                 })}>{texts.qxfExport}</button>
               )}
-              {lastVersion && <button type="button" className="ghost" disabled={busy || !opened || sourceUnverified} onClick={() => restore(lastVersion)}>{t.undoSave}</button>}
+              {lastVersion && <button type="button" className="ghost" disabled={busy || !opened || sourceUnverified} onClick={() => void restore(lastVersion)}>{t.undoSave}</button>}
               {draft && opened && (
                 <button ref={previewButton} className="primary" type="button" disabled={busy || sourceUnverified || !ready?.complete || Boolean(invalid)}
                   onClick={() => preview({ kind: "save", args: { source, version: opened.version, draft } })}>
