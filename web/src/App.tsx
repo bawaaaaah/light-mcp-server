@@ -8,6 +8,7 @@ import { newerBuild } from "./freshness";
 import { ReservedPage } from "./components/ReservedPage";
 import { LockToastHost, MotionLockButton } from "./components/MotionLockButton";
 import { I18n } from "./i18n-context";
+import { useDrawer, useNarrow } from "./nav-drawer";
 import { Me, Nav, ShowGeneration, ShowSession, type Page } from "./app-context";
 // The Live loads first (a tablet on stage needs nothing else); every other page comes on demand.
 const ConsolePage = lazy(() => import("./pages/Console").then((m) => ({ default: m.ConsolePage })));
@@ -240,6 +241,8 @@ export function App(): ReactElement | null {
   const openShow = useRef<string | undefined>(undefined);
   const [page, setPage] = useState<Page>(() => (PAGES.includes(location.hash.slice(1) as Page) ? (location.hash.slice(1) as Page) : "live"));
   const t = TEXTS[lang];
+  const narrow = useNarrow();
+  const drawer = useDrawer(narrow);
 
   useEffect(() => {
     let stop = false;
@@ -287,8 +290,6 @@ export function App(): ReactElement | null {
   }, [role]);
   useEffect(() => {
     location.hash = page;
-    // on a phone the page strip scrolls: keep the open page in sight
-    document.querySelector("nav.pages .tab.active")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [page]);
   // Another show opened (here or on another screen): every page reloads its data.
   useEffect(() => {
@@ -318,15 +319,38 @@ export function App(): ReactElement | null {
   // the default landing page (Live) a role cannot open falls back to its first page; any other is said reserved
   const reserved = !allowed(page) && page !== "live";
   const shown: Page | null = allowed(page) ? page : reserved ? null : home;
+  const go = (p: Page) => {
+    drawer.close();
+    setPage(p);
+  };
+  const signOut = () => {
+    drawer.close();
+    void logout().then(() => setRole(null));
+  };
   return (
     <I18n.Provider value={t}>
       <Nav.Provider value={(p) => allowed(p) && setPage(p)}>
       <Me.Provider value={role}>
       <ShowGeneration.Provider value={output?.showGeneration}>
       <ShowSession.Provider value={output?.showSession}>
-      <div className="app" ref={keepChromeTop}>
-      <aside className="sidebar">
-        <div className="brand">{t.appName}</div>
+      <div className={drawer.open ? "app drawer-open" : "app"} ref={keepChromeTop}>
+      {/* below 1000 px this is the drawer; above, the side bar */}
+      <aside
+        className="sidebar"
+        ref={drawer.panel}
+        id="nav-drawer"
+        {...(narrow ? { role: "dialog", "aria-modal": true, "aria-label": t.navigation } : {})}
+        inert={narrow && !drawer.open}
+        {...drawer.swipe}
+      >
+        <div className="brand">
+          {t.appName}
+          {narrow && (
+            <button className="ghost drawer-close" aria-label={t.closeMenu} onClick={drawer.close}>
+              ✕
+            </button>
+          )}
+        </div>
         <nav className="pages" aria-label={t.navigation}>
           {GROUPS.map(([group, ps]) => {
             const visible = ps.filter(allowed);
@@ -335,7 +359,7 @@ export function App(): ReactElement | null {
               <div className="nav-group" key={group}>
                 <span className="nav-title">{t[group] as string}</span>
                 {visible.map((p) => (
-                  <button key={p} className={p === shown ? "tab active" : "tab"} aria-current={p === shown ? "page" : undefined} onClick={() => setPage(p)}>
+                  <button key={p} className={p === shown ? "tab active" : "tab"} aria-current={p === shown ? "page" : undefined} onClick={() => go(p)}>
                     {t[p] as string}
                   </button>
                 ))}
@@ -343,8 +367,26 @@ export function App(): ReactElement | null {
             );
           })}
         </nav>
+        {narrow && (
+        <div className="drawer-foot">
+          <p className="drawer-who">
+            <strong>{role.user?.name ?? role.name}</strong>
+            {roleLabel(t, role.id, role.role ?? role.name) !== (role.user?.name ?? role.name) && <span className="hint">{roleLabel(t, role.id, role.role ?? role.name)}</span>}
+          </p>
+          <div className="drawer-actions">
+            <select aria-label={t.language} value={lang} onChange={(e) => switchLang(e.target.value as Lang)}>
+              <option value="fr">FR</option>
+              <option value="en">EN</option>
+            </select>
+            <button className="ghost" onClick={signOut}>
+              {t.logout}
+            </button>
+          </div>
+        </div>
+        )}
       </aside>
-      <div className="main-col">
+      {narrow && <div className="drawer-backdrop" aria-hidden="true" onClick={drawer.close} />}
+      <div className="main-col" inert={drawer.open}>
       {lost && (
         <div className="link-lost" role="alert">
           ⚠ {t.linkLost}
@@ -356,6 +398,12 @@ export function App(): ReactElement | null {
         </div>
       )}
       <header className="top">
+        {narrow && (
+          <button ref={drawer.opener} className="ghost menu-button" aria-label={t.openMenu} aria-haspopup="dialog" aria-controls="nav-drawer" aria-expanded={drawer.open} onClick={drawer.toggle}>
+            ☰
+          </button>
+        )}
+        {narrow && <span className="page-title">{t[shown] as string}</span>}
         <div className="status">
           {output?.show && (
             <button className="badge show-name" title={t.openShow} onClick={() => allowed("files") && setPage("files")}>
@@ -395,7 +443,15 @@ export function App(): ReactElement | null {
         </div>
         <div className="right">
           <span className={up ? "dot ok" : "dot ko"} title={up ? t.connected : t.disconnected} />
-          <button className="role ghost" title={`${roleLabel(t, role.id, role.role ?? role.name)} · ${t.account}`} onClick={() => setPage("account")}>
+          {/* Live in one tap from anywhere; on the Live itself it stays, marked, so the bar does not shift between pages */}
+          {narrow && allowed("live") && (
+            <button className={shown === "live" ? "live-button active" : "live-button"} aria-label={t.backToLive} aria-current={shown === "live" ? "page" : undefined} onClick={() => go("live")}>
+              ◉ {t.live}
+            </button>
+          )}
+          {!narrow && (
+            <>
+<button className="role ghost" title={`${roleLabel(t, role.id, role.role ?? role.name)} · ${t.account}`} onClick={() => setPage("account")}>
             {/* a user named after a built-in role (the French label, as created by default) reads in the interface's language */}
             {roleLabel(t, role.id, role.name)}
           </button>
@@ -403,14 +459,11 @@ export function App(): ReactElement | null {
             <option value="fr">FR</option>
             <option value="en">EN</option>
           </select>
-          <button
-            className="ghost"
-            onClick={() => {
-              void logout().then(() => setRole(null));
-            }}
-          >
+          <button className="ghost" onClick={signOut}>
             {t.logout}
           </button>
+            </>
+          )}
         </div>
       </header>
       <main>
