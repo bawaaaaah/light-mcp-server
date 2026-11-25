@@ -21,7 +21,7 @@ export default defineConfig({
   outputDir: "test-results",
   webServer: {
     command: `${skipBuild ? "" : "npm run build -w web && "}npx tsx test/ui/server.ts`,
-    env: { PORT: String(port), UI_ARTNET_PORT: process.env.UI_ARTNET_PORT ?? "16455" },
+    env: { UI_PARENT_PID: String(process.pid), PORT: String(port), UI_ARTNET_PORT: process.env.UI_ARTNET_PORT ?? "16455" },
     url: `http://127.0.0.1:${port}/health`,
     timeout: 120_000,
     reuseExistingServer: false,
