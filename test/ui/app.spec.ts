@@ -90,9 +90,17 @@ async function restoreAll(steps: [string, () => Promise<unknown>][], original?: 
   }
 }
 
-/** Puts the zones back as they were: all of today's removed, the saved ones put again in their order (stage.zone.list keeps the order of insertion). */
+/**
+ * Puts the zones back as they were. stage.zone.delete refuses a zone something uses, so only the zones that were not there are deleted, the saved ones are put again
+ * (in place), and only when their order still differs (stage.zone.list keeps the order of insertion) are they all deleted, by force, and put again in order.
+ */
 async function restoreZones(desk: Desk, saved: { id: string }[]): Promise<void> {
-  for (const z of (await desk.call("stage.zone.list")) as { id: string }[]) await desk.call("stage.zone.delete", { id: z.id });
+  const ids = async () => ((await desk.call("stage.zone.list")) as { id: string }[]).map((z) => z.id);
+  const keep = new Set(saved.map((z) => z.id));
+  for (const id of await ids()) if (!keep.has(id)) await desk.call("stage.zone.delete", { id });
+  for (const z of saved) await desk.call("stage.zone.put", { zone: z });
+  if ((await ids()).join("\n") === saved.map((z) => z.id).join("\n")) return;
+  for (const id of await ids()) await desk.call("stage.zone.delete", { id, force: true });
   for (const z of saved) await desk.call("stage.zone.put", { zone: z });
 }
 
@@ -5951,7 +5959,7 @@ test("look editor: in a window, cells in the canvas's order by default, the stag
     throw err;
   } finally {
     await restoreAll([
-      ["look.delete", async () => ((await desk.call("look.list")) as { id: string }[]).some((l) => l.id === "ordre-scene") && desk.call("look.delete", { id: "ordre-scene" })],
+      ["look.delete", () => desk.call("look.delete", { id: "ordre-scene" })],
       ["fixtures", async () => { for (const id of ["bar-0", "bar-1"]) if (before[id]) await desk.call("venue.fixture.put", { fixture: before[id] }); }],
       ["fixtures back", async () => list && expect(((await desk.call("venue.fixture.list")) as { id: string }[]).filter((f) => f.id.startsWith("bar-"))).toEqual(list.filter((f) => f.id.startsWith("bar-")))],
       ["dispose", () => desk.dispose()],
@@ -6660,6 +6668,10 @@ test("guided calibration of a moving head", async ({ page }) => {
   let zonesBefore: { id: string }[] | undefined;
   const manualOf = async () => ((await desk.call("position.list")) as { id: string; manual: unknown }[]).find((h) => h.id === "spot")?.manual;
   try {
+    // a zone of the show used by a look (the show's own: stage.zone.delete refuses it), found there and to be left there: the restoration must not need to delete it
+    const canvasId = ((await desk.call("venue.canvas.list")) as { id: string }[])[0]!.id;
+    await desk.call("stage.zone.put", { zone: { id: "autre", name: "Autre", type: "stage", polygon: [[1, 0], [2, 0], [2, 1], [1, 1]] } });
+    await desk.call("look.put", { look: { id: "zone-liee", name: "Zone liée", canvas: canvasId, technique: { kind: "plat", color: "#ffffff" }, move: { shape: "cercle", at: { zone: "autre" } } } });
     spotBefore = ((await desk.call("venue.fixture.list")) as Head[]).find((f) => f.id === "spot")!;
     zonesBefore = (await desk.call("stage.zone.list")) as { id: string }[];
     expect(await manualOf()).toBeNull(); // no aim on the spot to start with: the test's own is the only one
@@ -6711,6 +6723,8 @@ test("guided calibration of a moving head", async ({ page }) => {
       ["aim back", async () => expect(await manualOf()).toBeNull()],
       ["marks back", async () => expect(await desk.call("calibration.list", { fixture: "spot" })).toEqual([])],
       ["zones back", async () => zonesBefore && expect(await desk.call("stage.zone.list")).toEqual(zonesBefore)],
+      ["scenario look", () => desk.call("look.delete", { id: "zone-liee", force: true })],
+      ["scenario zone", () => desk.call("stage.zone.delete", { id: "autre" })],
       ["dispose", () => desk.dispose()],
     ], failed);
   }

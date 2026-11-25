@@ -2,6 +2,7 @@ import { expect, test, type APIRequestContext, type Dialog, type Locator, type P
 import type { GoboReference } from "../../src/plugins/light/venue/gobo-reference.js";
 import { MAX_GOBO_IMAGE_BYTES } from "../../src/plugins/light/venue/gobo-limits.js";
 import type { QxfDraft } from "../../src/plugins/light/venue/qxf-draft.js";
+import { command } from "./command.js";
 
 const manufacturer = "Test Artwork";
 const model = "Spot Rosace";
@@ -23,12 +24,6 @@ const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="48" heig
   <path d="M24 3 30 17 45 18 34 28 38 44 24 36 10 44 14 28 3 18 18 17Z" fill="#fff" stroke="#05080c" stroke-width="2"/>
   <circle cx="24" cy="24" r="5" fill="#05080c"/>
 </svg>`);
-
-async function command<T = unknown>(request: APIRequestContext, name: string, data: unknown = {}): Promise<T> {
-  const response = await request.post(`/api/plugins/light/commands/${name}`, { headers: { authorization: "Bearer ui-test-token" }, data });
-  if (!response.ok()) throw new Error(`${name}: ${response.status()} ${await response.text()}`);
-  return ((await response.json()) as { result: T }).result;
-}
 
 const definitions = (request: APIRequestContext) =>
   command<{ definitions: { id: string; manufacturer: string }[] }>(request, "library.list");

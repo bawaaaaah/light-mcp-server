@@ -1,19 +1,14 @@
-import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { FadeRangesView } from "../../src/plugins/light/venue/fade-ranges.js";
 import { parseQxf } from "../../src/plugins/light/venue/qxf-import.js";
 import type { WheelOverrides } from "../../src/plugins/light/venue/overrides.js";
 import type { QxfDraft } from "../../src/plugins/light/venue/qxf-draft.js";
+import { command } from "./command.js";
 
 const manufacturer = "Test Editor";
 const movingModel = "Lyre 16 bits";
 const importModel = "Appareil importé";
 const fixedId = "definition-editor-ui";
-
-async function command<T = unknown>(request: APIRequestContext, name: string, data: unknown = {}): Promise<T> {
-  const response = await request.post(`/api/plugins/light/commands/${name}`, { headers: { authorization: "Bearer ui-test-token" }, data });
-  if (!response.ok()) throw new Error(`${name}: ${response.status()} ${await response.text()}`);
-  return ((await response.json()) as { result: T }).result;
-}
 
 async function openLibrary(page: Page): Promise<void> {
   page.setDefaultTimeout(5000);
