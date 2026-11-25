@@ -151,7 +151,7 @@ async function tooSmall(page: Page, scope: string): Promise<string[]> {
     for (const el of document.querySelectorAll<HTMLElement>(`${root} :is(button, select, input:not([type=hidden]), summary, nav.jump a)`)) {
       const box = el.getBoundingClientRect();
       if (!box.width || !box.height || getComputedStyle(el).visibility === "hidden" || el.closest("[hidden]") || el.closest(".sr-only")) continue;
-      if (box.width < 43 || box.height < 43) small.push(`${el.tagName.toLowerCase()} ${el.getAttribute("aria-label") ?? el.getAttribute("type") ?? el.textContent?.trim().slice(0, 30) ?? ""} in ${el.parentElement?.className ?? ""} ${Math.round(box.width)}x${Math.round(box.height)}`);
+      if (box.width < 43.9 || box.height < 43.9) small.push(`${el.tagName.toLowerCase()} ${el.getAttribute("aria-label") ?? el.getAttribute("type") ?? el.textContent?.trim().slice(0, 30) ?? ""} in ${el.parentElement?.className ?? ""} ${Math.round(box.width)}x${Math.round(box.height)}`);
     }
     return small;
   }, scope);
@@ -198,7 +198,7 @@ test("I5, M10, M15: a deleted appareil comes back from « Récemment supprimés 
     const gone = page.locator("details.recently-deleted", { has: page.locator("summary") }).first();
     await gone.locator("summary").click();
     await expect(gone).toContainText("Lampe test");
-    await gone.getByRole("button", { name: "Restaurer" }).first().click();
+    await gone.locator("li", { hasText: "Relue A" }).getByRole("button", { name: "Restaurer" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Confirmer" }).click();
     await expect(row).toBeVisible();
     expect(native).toBe(0);
@@ -418,3 +418,123 @@ for (const [pin, role] of [["1357", "lecture"], ["5678", "bénévole"]] as const
     }
   });
 }
+
+const bar = (id: string, name: string, address: number) => ({ id, name, manufacturer: "Test", model: "Bar 4", mode: "15 Channel", universe: 2, address });
+const deleteRow = async (page: Page, name: string) => {
+  await page.locator("table.listing tbody tr", { hasText: name }).getByRole("button", { name: `Supprimer ${name}` }).click();
+  await page.getByRole("dialog", { name: /Supprimer/ }).getByRole("button", { name: "Supprimer", exact: true }).click();
+};
+
+test("review: « Récemment supprimés » is read again at each opening, and says what a restore warns of", async ({ page }) => {
+  await login(page);
+  await go(page, "Lieu");
+  const before = await fixtures(page);
+  try {
+    await api(page, "venue.fixture.put", { fixture: bar("rel-a", "Relue A", 300) });
+    await expect(page.locator("table.listing tbody tr", { hasText: "Relue A" })).toBeVisible();
+    const gone = page.locator("details.recently-deleted").first();
+    await gone.locator("summary").click(); // opened once, then closed: a list read now would be stale
+    await expect(gone.getByRole("button", { name: "Restaurer" }).first()).toBeVisible().catch(() => undefined);
+    await gone.locator("summary").click();
+    await deleteRow(page, "Relue A");
+    await expect(page.locator("table.listing tbody tr", { hasText: "Relue A" })).toHaveCount(0);
+    await gone.locator("summary").click();
+    await expect(gone).toContainText("Relue A");
+    // an appareil took its channels meanwhile: the restore says so
+    await api(page, "venue.fixture.put", { fixture: bar("rel-b", "Relue B", 305), create: true });
+    await gone.locator("li", { hasText: "Relue A" }).getByRole("button", { name: "Restaurer" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Confirmer" }).click();
+    await expect(gone.locator(".warn[role=status]")).toBeVisible();
+  } finally {
+    for (const f of await fixtures(page)) if (!before.some((b) => b.id === f.id)) await api(page, "venue.fixture.delete", { id: f.id, force: true });
+  }
+});
+
+test("review: a double click asks once, « Supprimer » is reached by Tab, a click beside keeps the menu, the focus lands on the list title", async ({ page }) => {
+  await login(page);
+  await go(page, "Lieu");
+  const before = await fixtures(page);
+  try {
+    await api(page, "venue.fixture.put", { fixture: bar("dbl", "Double", 320) });
+    const row = page.locator("table.listing tbody tr", { hasText: "Double" });
+    await row.getByRole("button", { name: "Supprimer Double" }).dblclick();
+    const ask = page.locator(".ask-confirm");
+    await expect(ask).toHaveCount(1);
+    await expect(ask.getByRole("button", { name: "Annuler" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(ask.getByRole("button", { name: "Supprimer", exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(ask).toHaveCount(0);
+    // asked from the menu: a click on the backdrop answers no, like Annuler, and the menu stays
+    await row.click({ button: "right" });
+    const menu = page.getByRole("dialog", { name: "Réglages de l'appareil" });
+    await menu.getByRole("button", { name: "Supprimer", exact: true }).click();
+    await expect(ask).toHaveCount(1);
+    await page.waitForTimeout(800); // the backdrop ignores a press right after the question opens
+    await page.mouse.click(4, 4);
+    await expect(ask).toHaveCount(0);
+    await expect(menu).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await deleteRow(page, "Double");
+    await expect(row).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: /^Patch/ })).toBeFocused();
+  } finally {
+    for (const f of await fixtures(page)) if (!before.some((b) => b.id === f.id)) await api(page, "venue.fixture.delete", { id: f.id, force: true });
+  }
+});
+
+test("review: after a patch the next free address is proposed, and an id of « Récemment supprimés » is not taken again", async ({ page }) => {
+  await login(page);
+  await go(page, "Lieu");
+  const before = await fixtures(page);
+  try {
+    await api(page, "venue.fixture.put", { fixture: { ...bar("temoin", "Témoin", 330), universe: 1 } });
+    await api(page, "venue.fixture.delete", { id: "temoin" });
+    await chooseMode(page);
+    const address = adding(page).getByRole("spinbutton", { name: "Adresse DMX" });
+    await address.fill("1");
+    await adding(page).getByRole("textbox", { name: "Nom de l’appareil" }).fill("Temoin");
+    await adding(page).getByRole("button", { name: "Patcher", exact: true }).click();
+    await page.getByRole("dialog", { name: /Cet appareil prendrait/ }).getByRole("button", { name: "Patcher", exact: true }).click();
+    await expect.poll(async () => (await fixtures(page)).some((f) => f.id === "temoin-2")).toBe(true);
+    expect((await fixtures(page)).some((f) => f.id === "temoin")).toBe(false);
+    const now = await fixtures(page);
+    await expect(address).toHaveValue(String(firstFreeAddress(now, 1, 6)!));
+    await expect(adding(page).locator(".add-fixture-clash")).toHaveCount(0);
+  } finally {
+    for (const f of await fixtures(page)) if (!before.some((b) => b.id === f.id)) await api(page, "venue.fixture.delete", { id: f.id, force: true });
+  }
+});
+
+test("review: the message banner never covers the end of Fichiers", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 600 });
+  await login(page, "9999");
+  await go(page, "Fichiers");
+  await page.getByRole("button", { name: "Enregistrer une sauvegarde" }).click();
+  await expect(page.locator(".page-message.info")).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await page.locator(".files").evaluate((el) => (el.closest("main") ?? el).scrollTo?.(0, 1e6));
+  const banner = (await page.locator(".page-message").boundingBox())!;
+  const last = (await page.locator(".files button:visible").last().boundingBox())!;
+  expect(last.y + last.height).toBeLessThanOrEqual(banner.y + 1);
+});
+
+test("review: a plan opened read only offers no aiming, placing or menu", async ({ browser }) => {
+  for (const [pin, expectAim] of [["1357", false], ["5678", false], ["1234", true]] as const) {
+    const context = await browser.newContext({ locale: "fr-FR", viewport: { width: 1280, height: 900 } });
+    const page = await context.newPage();
+    try {
+      await login(page, pin);
+      await go(page, "Lieu");
+      await page.locator("#venue-stage").scrollIntoViewIfNeeded();
+      await expect(page.getByRole("checkbox", { name: /Viser/ })).toHaveCount(expectAim ? 1 : 0);
+      if (pin === "1234") continue;
+      await expect(page.getByRole("checkbox", { name: /Placer les projecteurs|Orienter|Déplacer les zones/ })).toHaveCount(0);
+      await expect(page.getByText(/Clic droit sur une zone/)).toHaveCount(0);
+      await page.locator(".stage-plan [data-fixture]").first().click({ button: "right", force: true });
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
+  }
+});
