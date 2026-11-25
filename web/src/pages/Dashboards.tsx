@@ -29,7 +29,7 @@ import { quoted } from "../typography";
 import { useArm } from "../hooks/useArm";
 import { useKiosk } from "../hooks/useKiosk";
 import { useSongs } from "../hooks/useSongs";
-import { added, clone, colorOf, CORNERS, dragged, dropCell, holdable, holdableOffTrack, settle, SUB, type Dashboard, type Drag, type Handle, type Widget, type WidgetKind } from "../dashboard-layout";
+import { added, clone, colorOf, CORNERS, dragged, dropCell, holdable, holdableOffTrack, restored, settle, SUB, type Dashboard, type Drag, type Handle, type Widget, type WidgetKind } from "../dashboard-layout";
 import { alertLines, cleared, dismissed, dropReads, failed, failuresTogether, latestRead, sentence, started, type ReadList, type ReadRetry, type ReadStates } from "../list-reads";
 import type { ChannelFader, Glide, Group, LightState, Look, Tempo, SongState, WidgetEnv } from "../widgets/env";
 import { WidgetView } from "../widgets/registry";
@@ -207,8 +207,10 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   const [error, setError] = useState("");
   /** The widget removed by « Retirer du dashboard », and where: the removal is said, and the widget can be given back. */
   const [removed, setRemoved] = useState<{ dashboard: string; widget: Widget } | null>(null);
-  /** The pointer or the focus is on the message: its time does not run down under the finger. */
+  /** The pointer is on the message, or the user put the focus on it: its time does not run down under the finger. */
   const [messageHeld, setMessageHeld] = useState(false);
+  /** « Annuler » took the focus by itself: that is not the user holding the message. */
+  const focusGiven = useRef(false);
   const undoButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!removed || messageHeld) return;
@@ -522,7 +524,10 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   const removedShown = Boolean(removed && dash && removed.dashboard === dash.id);
   // the removal said: « Annuler » takes the focus (the menu that had it is gone), so it is one key away
   useEffect(() => {
-    if (removedShown) undoButton.current?.focus();
+    if (!removedShown) return;
+    focusGiven.current = true;
+    undoButton.current?.focus();
+    focusGiven.current = false;
   }, [removedShown]);
   /** Puts back the widget that was removed, and only it: what was changed since stays. The focus follows it. */
   const undoRemove = () => {
@@ -530,7 +535,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     setRemoved(null);
     setMessageHeld(false);
     if (!back || !dash || dash.id !== back.dashboard) return;
-    persist((d) => (d.widgets.some((w) => w.id === back.widget.id) ? d : { ...d, widgets: settle([...d.widgets, back.widget], back.widget.id) }));
+    persist((d) => restored(d, back.widget));
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-widget="${back.widget.id}"] button, [data-widget="${back.widget.id}"] input`)?.focus());
   };
   /** The bar's active tab (or its first button) gets the focus when what had it in the bar goes. */
@@ -641,12 +646,12 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
                 {stagePinned ? `📌 ${t.pinned}` : "📌"}
               </button>
             )}
-            <button className={kiosk ? "ghost exit-kiosk" : "ghost"} title={kiosk ? t.liveWidgets.fullScreenExitHelp : t.fullScreenHelp} aria-label={kiosk ? t.liveWidgets.fullScreenExit : t.fullScreen} onClick={toggleKiosk}>
+            <button className={kiosk ? "ghost exit-kiosk" : "ghost icon"} title={kiosk ? t.liveWidgets.fullScreenExitHelp : t.fullScreenHelp} aria-label={kiosk ? t.liveWidgets.fullScreenExit : t.fullScreen} onClick={toggleKiosk}>
               {kiosk ? `⤡ ${t.liveWidgets.fullScreenExit}` : "⛶"}
             </button>
             {editor && (
               <button
-                className="ghost"
+                className="ghost icon"
                 title={t.editLayoutHelp}
                 aria-label={t.liveWidgets.editLayout}
                 onClick={() => {
@@ -668,7 +673,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
           role="status"
           onMouseEnter={() => setMessageHeld(true)}
           onMouseLeave={() => setMessageHeld(false)}
-          onFocus={() => setMessageHeld(true)}
+          onFocus={() => !focusGiven.current && setMessageHeld(true)}
           onBlur={() => setMessageHeld(false)}
         >
           {(error || removedShown) && (

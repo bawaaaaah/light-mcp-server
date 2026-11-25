@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import { WidgetSchema } from "../src/plugins/light/dashboards/dashboards.js";
-import { added, autoColored, clone, colorOf, confirmable, defaultSize, dragged, dropCell, holdable, holdableOffTrack, KINDS, neutral, pressable, settle, shared, SUB, targetListOf, targetRequired, type Dashboard, type Drag, type Widget, type WidgetKind } from "../web/src/dashboard-layout.js";
+import { added, autoColored, clone, colorOf, confirmable, defaultSize, dragged, dropCell, holdable, holdableOffTrack, KINDS, restored, neutral, pressable, settle, shared, SUB, targetListOf, targetRequired, type Dashboard, type Drag, type Widget, type WidgetKind } from "../web/src/dashboard-layout.js";
 
 const widget = (id: string, x: number, y: number, w = 2, h = 1, more: Partial<Widget> = {}): Widget => ({ id, kind: "look", x, y, w, h, ...more });
 /** A drag of the widget `w`, taken at (100, 100) px, on cells of 50 × 40 px. */
@@ -107,6 +107,17 @@ describe("dashboard layout", () => {
     expect(targetListOf("channel-fader")).to.equal("faders");
     expect(targetListOf("panic")).to.equal(undefined);
     expect(targetListOf("section")).to.equal("sections");
+  });
+
+  it("puts a removed widget back once, where it was, pushing down what has taken its place", () => {
+    const gone = widget("gone", 0, 0, 2, 1);
+    const dash: Dashboard = { id: "d", name: "D", columns: 12, widgets: [widget("other", 0, 0, 2, 1), widget("far", 4, 4, 2, 1)] };
+    const back = restored(dash, gone);
+    expect(back.widgets.map((w) => w.id).sort()).to.deep.equal(["far", "gone", "other"]);
+    expect(back.widgets.find((w) => w.id === "gone")).to.include({ x: 0, y: 0 });
+    expect(back.widgets.find((w) => w.id === "other")!.y).to.equal(1); // it had taken the place: it goes down
+    expect(restored(back, gone)).to.equal(back); // pressed twice: not inserted twice
+    expect(dash.widgets).to.have.length(2); // the dashboard given is not changed
   });
 
   it("says which widgets do nothing without a target, and which faders open their menu off the track", () => {

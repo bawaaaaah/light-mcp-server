@@ -128,6 +128,14 @@ export function dropCell(dx: number, dy: number, cw: number, rh: number, step: n
   return { x: q(dx / cw), y: q(dy / rh) };
 }
 
+/**
+ * A removed widget put back where it was, and nothing else of the dashboard touched (what was changed since stays):
+ * once only (an id already there is left alone), what it lands on goes down.
+ */
+export function restored(d: Dashboard, widget: Widget): Dashboard {
+  return d.widgets.some((w) => w.id === widget.id) ? d : { ...d, widgets: settle([...d.widgets, widget], widget.id) };
+}
+
 /** A new widget: where it is dropped (what is under it goes down), or under the others. */
 export function added(d: Dashboard, kind: WidgetKind, id: string, at?: { x: number; y: number }, target?: string): Widget[] {
   const size = defaultSize(kind);
