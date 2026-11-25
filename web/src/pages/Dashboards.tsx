@@ -151,6 +151,8 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   // a DCA's or a channel fader's whole editor, from the « Advanced » of a widget's menu
   const [editingGroup, setEditingGroup] = useState<GroupDraft | null>(null);
   const [editingFader, setEditingFader] = useState<FaderDraft | null>(null);
+  /** The widget whose menu opened an editor (« Avancé »): the menu is gone by then, so the focus goes back to the widget. */
+  const advancedFrom = useRef<string | null>(null);
   /**
    * A finger has no right button: a long press opens the same menu on a tablet. Not on what one
    * holds or drags anyway (momentary buttons, faders, the XY pad); the click that ends it is eaten.
@@ -896,6 +898,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
           onClose={() => setMenu(null)}
           openedByTouch={menu.touch}
           onAdvanced={(kind, id) => {
+            advancedFrom.current = menu.id; // the widget it was opened from: the focus comes back to it
             setMenu(null);
             const fail = (e: Error) => setError(e.message);
             if (kind === "look") void cmd<LookDraft>("look.get", { id }).then(setEditingLook, fail); // the list is brief: the editor needs the whole look
@@ -912,6 +915,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
         groups={groups}
         faders={faders}
         namedFolders={namedFolders}
+        returnFocus={() => (advancedFrom.current ? document.querySelector<HTMLElement>(`[data-widget="${advancedFrom.current}"] :is(button:not(:disabled), input[type="range"], input, select)`) : null)}
         onClose={(kind) => {
           if (kind === "look") setEditingLook(null);
           else if (kind === "group") setEditingGroup(null);

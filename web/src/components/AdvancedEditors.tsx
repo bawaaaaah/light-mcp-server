@@ -15,7 +15,7 @@ const FaderEditor = lazy(() => import("./FaderEditor").then((m) => ({ default: m
  * the dashboard. `looks`, `groups`, `faders`: the show's, whose ids are taken; `namedFolders`: the folders named ahead,
  * offered with the looks' own like the Show page does.
  */
-export function AdvancedEditors({ look, group, fader, looks, groups, faders, namedFolders, onClose }: {
+export function AdvancedEditors({ look, group, fader, looks, groups, faders, namedFolders, onClose, returnFocus }: {
   look: LookDraft | null;
   group: GroupDraft | null;
   fader: FaderDraft | null;
@@ -24,25 +24,27 @@ export function AdvancedEditors({ look, group, fader, looks, groups, faders, nam
   faders: { id: string }[];
   namedFolders: string[];
   onClose: (kind: AdvancedKind) => void;
+  /** Where the focus goes back to when an editor closes: a stable control of the widget it was opened from. */
+  returnFocus?: () => HTMLElement | null;
 }): ReactElement {
   return (
     <>
       {group && (
-        <Modal label={group.name}>
+        <Modal label={group.name} returnFocus={returnFocus}>
           <Suspense fallback={<p className="hint">…</p>}>
             <GroupEditor key={group.id} initial={group} existing={groups.map((g) => g.id)} onClose={() => onClose("group")} />
           </Suspense>
         </Modal>
       )}
       {fader && (
-        <Modal label={fader.name}>
+        <Modal label={fader.name} returnFocus={returnFocus}>
           <Suspense fallback={<p className="hint">…</p>}>
             <FaderEditor key={fader.id} initial={fader} existing={faders.map((f) => f.id)} onClose={() => onClose("fader")} />
           </Suspense>
         </Modal>
       )}
       {look && (
-        <Modal label={look.name}>
+        <Modal label={look.name} returnFocus={returnFocus}>
           <Suspense fallback={<p className="hint">…</p>}>
             <LookEditor key={look.id} initial={look} existing={looks.map((l) => l.id)} folders={withParents([...foldersOf(looks), ...namedFolders])} onClose={() => onClose("look")} />
           </Suspense>
