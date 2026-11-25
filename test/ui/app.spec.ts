@@ -5699,7 +5699,7 @@ test("look editor: create with a live preview, then paint steps", async ({ page,
     await d.call("look.stopall");
     await d.call("look.delete", { id: own });
   });
-  await api(page, "look.stopall");
+  await desk.call("look.stopall");
   await page.locator("nav.pages button", { hasText: "Show" }).click();
   await page.getByRole("button", { name: "+ Nouveau look" }).click();
   const editor = page.locator(".look-editor");
@@ -5916,11 +5916,11 @@ test("look editor: in a window, cells in the canvas's order by default, the stag
   for (const id of ["bar-0", "bar-1"]) restore(id, (d) => d.call("venue.fixture.put", { fixture: before[id] })); // one step each: a refusal on one never stops the other
   restore("look", (d) => d.call("look.delete", { id: own }));
   // Bar 1 on the jardin side of Bar 0
-  const place = (id: string, x: number) => api(page, "venue.fixture.put", { fixture: { ...before[id], position: { x, y: 1, z: 0.3 } } });
+  const place = (id: string, x: number) => desk.call("venue.fixture.put", { fixture: { ...before[id], position: { x, y: 1, z: 0.3 } } });
   await place("bar-0", 2);
   await place("bar-1", -2);
   const canvas = ((await api(page, "venue.canvas.list")) as { id: string; cells: number }[]).find((c) => c.cells === 8)!;
-  await api(page, "look.put", { look: { id: own, name: "Ordre scène", canvas: canvas.id, technique: { kind: "pas", steps: [Array.from({ length: 8 }, () => "-")] } } });
+  await desk.call("look.put", { look: { id: own, name: "Ordre scène", canvas: canvas.id, technique: { kind: "pas", steps: [Array.from({ length: 8 }, () => "-")] } } });
   await page.locator("nav.pages button", { hasText: "Show" }).click();
   await page.getByRole("button", { name: "Modifier Ordre scène" }).click();
   const editor = page.getByRole("dialog", { name: "Ordre scène" }); // over the page, wherever the list was
@@ -6435,7 +6435,7 @@ test("live 2D stage preview follows the output", async ({ page, desk, restore })
   restore("zones back", async (d) => expect(((await d.call("stage.zone.list")) as { id: string }[]).map((z) => z.id)).toEqual(zoneIds));
   for (const id of [RISER, SCENE]) restore(`zone ${id}`, async (d) => { if (((await d.call("stage.zone.list")) as { id: string }[]).some((z) => z.id === id)) await d.call("stage.zone.delete", { id }); });
   restore("look.stopall", (d) => d.call("look.stopall"));
-  await api(page, "look.stopall");
+  await desk.call("look.stopall");
   for (const f of fixturesBefore) {
     const { position: _gone, ...unplaced } = f; // the stage as the test needs it: nothing placed yet
     if (f.position) await desk.call("venue.fixture.put", { fixture: unplaced });
@@ -6449,7 +6449,7 @@ test("live 2D stage preview follows the output", async ({ page, desk, restore })
   const bar = plan.locator('g.fixture[data-fixture="bar-0"] > g > rect:not(.selection):not(.strobe-outline):not(.bar-outline)');
   const barFills = () => bar.evaluateAll((rs) => rs.map((r) => r.getAttribute("fill")));
   await expect.poll(barFills).toEqual(["#000000", "#000000", "#000000", "#000000"]);
-  await api(page, "look.go", { id: "masks" });
+  await desk.call("look.go", { id: "masks" });
   await expect.poll(barFills).toEqual(["#ff0000", "#ff0000", "#ff0000", "#ff0000"]); // lit, live: masks is red on every head
   await page.screenshot({ path: "test-results/stage-preview.png", fullPage: true });
   // zoom: the plan grows inside its frame, which scrolls; back to the whole room
@@ -6471,17 +6471,17 @@ test("live 2D stage preview follows the output", async ({ page, desk, restore })
   const strobe = { universe: patch.universe, channels: [strobeChannel] };
   await expect(plan.locator(".strobe-mark")).toHaveCount(0);
   restore("strobe", (d) => d.call("dmx.release", { universe: patch.universe, channels: [strobeChannel] }));
-  await api(page, "dmx.set", { universe: patch.universe, channel: strobeChannel, value: 200 });
+  await desk.call("dmx.set", { universe: patch.universe, channel: strobeChannel, value: 200 });
   await expect(plan.locator('g.fixture[data-fixture="bar-0"] .strobe-mark')).toBeVisible();
   await page.screenshot({ path: "test-results/stage-preview-strobe.png", fullPage: true });
-  await api(page, "dmx.release", strobe); // the strobe is also released by its undo, registered before it was set
+  await desk.call("dmx.release", strobe); // the strobe is also released by its undo, registered before it was set
   await expect(plan.locator(".strobe-mark")).toHaveCount(0);
   // a modelled stage: zones and positions
-  await api(page, "stage.zone.put", { zone: { id: SCENE, name: "Scène", type: "stage", polygon: [[-4, 0], [4, 0], [4, 5], [-4, 5]] } });
-  await api(page, "stage.zone.put", { zone: { id: RISER, name: "Pupitre", type: "riser", polygon: [[2.5, 0.5], [3.5, 0.5], [3.5, 1.5], [2.5, 1.5]], protected: true } });
+  await desk.call("stage.zone.put", { zone: { id: SCENE, name: "Scène", type: "stage", polygon: [[-4, 0], [4, 0], [4, 5], [-4, 5]] } });
+  await desk.call("stage.zone.put", { zone: { id: RISER, name: "Pupitre", type: "riser", polygon: [[2.5, 0.5], [3.5, 0.5], [3.5, 1.5], [2.5, 1.5]], protected: true } });
   const fixtures = (await api(page, "venue.fixture.list")) as { id: string }[];
   for (const f of fixtures.filter((x) => x.id.startsWith("bar-"))) {
-    await api(page, "venue.fixture.put", { fixture: { ...f, position: { x: f.id === "bar-0" ? -2 : 2, y: 4.5, z: 0.2 } } });
+    await desk.call("venue.fixture.put", { fixture: { ...f, position: { x: f.id === "bar-0" ? -2 : 2, y: 4.5, z: 0.2 } } });
   }
   await page.reload();
   await expect(page.locator(`.stage-plan svg g.zone[data-zone="${SCENE}"], .stage-plan svg g.zone[data-zone="${RISER}"]`)).toHaveCount(2); // the test's own two
@@ -6657,7 +6657,7 @@ test("guided calibration of a moving head", async ({ page, desk, restore }) => {
   const { orientation: _none, ...bare } = spotBefore;
   await desk.call("venue.fixture.put", { fixture: { ...bare, position: { x: 0, y: 2, z: 5 }, mount: "hung" } });
   expect(((await desk.call("venue.fixture.list")) as Head[]).find((f) => f.id === "spot")!.orientation).toBeUndefined();
-  await api(page, "stage.zone.put", { zone: { id: MARK, name: "Marque", type: "stage", polygon: [[-3, 0], [-2, 0], [-2, 1], [-3, 1]] } });
+  await desk.call("stage.zone.put", { zone: { id: MARK, name: "Marque", type: "stage", polygon: [[-3, 0], [-2, 0], [-2, 1], [-3, 1]] } });
   await page.locator("nav.pages button", { hasText: "Lieu" }).click();
   await page.getByText("Calibrer les lyres").click();
   const box = page.locator(".calibration");
