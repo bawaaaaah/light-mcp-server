@@ -543,6 +543,7 @@ export function registerShowLint(reg: CommandRegistry, { runtime, songs, mapping
       const crossings = (channels: readonly { fixture: string; offset: number }[], span: (k: number) => { min: number; max: number }, what: (top: number) => string, whatEn: (top: number) => string) => {
         const fr: string[] = [];
         const en: string[] = [];
+        let reached = false;
         channels.forEach((c, k) => {
           const r = runtime.venue.resolve(c.fixture);
           const ceiling = "error" in r ? undefined : r.colourCeil.get(c.offset);
@@ -550,20 +551,21 @@ export function registerShowLint(reg: CommandRegistry, { runtime, songs, mapping
           if (ceiling === undefined || "error" in r || min > ceiling || max <= ceiling) return;
           const channel = r.def.channels.get(r.mode.channels[c.offset] ?? "");
           const fn = functionAt(channel, max); // named only when the values reach a function
+          if (fn) reached = true;
           const where = `${r.patch.name} · ${r.mode.channels[c.offset] ?? c.offset + 1}`;
           fr.push(`${where} : ${what(max)}, au-dessus du plafond ${ceiling}${fn ? ` (« ${fn} »)` : ""}`);
           en.push(`${where}: ${whatEn(max)}, above the ${ceiling} ceiling${fn ? ` (“${fn}”)` : ""}`);
         });
-        return fr.length ? { fr: fr.join(" ; "), en: en.join("; ") } : undefined;
+        return fr.length ? { fr: fr.join(" ; "), en: en.join("; "), reached } : undefined;
       };
       for (const l of runtime.looks.list()) {
         const steps = l.channels?.steps ?? [];
         const found = crossings(l.channels?.targets ?? [], (k) => ({ min: Math.min(...steps.map((row) => row[k] ?? 0)), max: Math.max(...steps.map((row) => row[k] ?? 0)) }), (top) => `la valeur brute monte à ${top}`, (top) => `the raw value goes up to ${top}`);
-        if (found) warn(`look ${l.id}`, say(`${found.fr} : une fonction (strobe, programme…) se lance`, `${found.en}: a function (strobe, program…) starts`));
+        if (found) warn(`look ${l.id}`, say(found.reached ? `${found.fr} : une fonction (strobe, programme…) se lance` : found.fr, found.reached ? `${found.en}: a function (strobe, program…) starts` : found.en));
       }
       for (const f of runtime.faders.list()) {
         const found = crossings(f.channels, () => ({ min: f.range?.min ?? 0, max: f.range?.max ?? 255 }), (top) => `la plage monte à ${top}`, (top) => `the range goes up to ${top}`);
-        if (found) warn(`fader ${f.id}`, say(`${found.fr} : une fonction (strobe, programme…) se lance`, `${found.en}: a function (strobe, program…) starts`));
+        if (found) warn(`fader ${f.id}`, say(found.reached ? `${found.fr} : une fonction (strobe, programme…) se lance` : found.fr, found.reached ? `${found.en}: a function (strobe, program…) starts` : found.en));
       }
       // the intentions a song names: known; one of this machine is copied into the show's archives
       const intentionsNow = stack();
