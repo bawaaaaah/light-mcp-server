@@ -28,7 +28,7 @@ import { faderByte, faderTravel } from "../show/runtime-pure.js";
 import { rawMotionAxes } from "../venue/tracks.js";
 import { positionStale } from "../show/position-presets.js";
 import { beyondStops, moveBeyondStops, NARROW_STOP_DEG, narrowStops, stopsOutsideTravel } from "../venue/stops-check.js";
-import { functionAbove, functionAt } from "../venue/heads.js";
+import { functionAt } from "../venue/heads.js";
 import { say } from "../../../core/lang.js";
 
 export interface ShowLintDeps {
@@ -549,7 +549,7 @@ export function registerShowLint(reg: CommandRegistry, { runtime, songs, mapping
           const { min, max } = span(k);
           if (ceiling === undefined || "error" in r || min > ceiling || max <= ceiling) return;
           const channel = r.def.channels.get(r.mode.channels[c.offset] ?? "");
-          const fn = functionAt(channel, max) ?? functionAbove(channel, ceiling);
+          const fn = functionAt(channel, max); // named only when the values reach a function
           const where = `${r.patch.name} · ${r.mode.channels[c.offset] ?? c.offset + 1}`;
           fr.push(`${where} : ${what(max)}, au-dessus du plafond ${ceiling}${fn ? ` (« ${fn} »)` : ""}`);
           en.push(`${where}: ${whatEn(max)}, above the ${ceiling} ceiling${fn ? ` (“${fn}”)` : ""}`);
