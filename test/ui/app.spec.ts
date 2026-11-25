@@ -12714,17 +12714,7 @@ test.describe("Show, Songs and Notes review", () => {
     await open(page, "Chants");
     const cue = page.locator(".song .look.on .cue");
     await expect(cue).toHaveText("début");
-    const ratio = await cue.evaluate((element) => {
-      const luminance = (color: string) => {
-        const channels = color.match(/\d+/g)!.slice(0, 3).map((v) => Number(v) / 255)
-          .map((v) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-        return channels[0]! * 0.2126 + channels[1]! * 0.7152 + channels[2]! * 0.0722;
-      };
-      const a = luminance(getComputedStyle(element).color);
-      const b = luminance(getComputedStyle(element.parentElement!).backgroundColor);
-      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-    });
-    expect(ratio).toBeGreaterThanOrEqual(4.5);
+    expect(await contrastOf(cue)).toBeGreaterThanOrEqual(4.5);
   });
 
   test("song sections and timeline actions fit a phone without horizontal scrolling", async ({ page }) => {
@@ -12890,6 +12880,7 @@ test.describe("Show, Songs and Notes review", () => {
 
             await page.locator("nav.pages").getByRole("button", { name: "Notes", exact: true }).click();
             const row = page.locator(".note-group li").filter({ has: page.locator("strong", { hasText: /^checker$/ }) });
+            await check(row.getByRole("button", { name: /^note de test/ })); // the only way to open a note
             await row.getByRole("button", { name: /^note de test/ }).click();
             await check(row.getByRole("button", { name: "Enregistrer", exact: true }));
             await check(row.getByRole("button", { name: "Annuler", exact: true }));
@@ -13059,11 +13050,34 @@ test.describe("Show, Songs and Notes review", () => {
     expect(await box.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd, el.value.length > 0])).toEqual([await box.evaluate((el: HTMLTextAreaElement) => el.value.length), await box.evaluate((el: HTMLTextAreaElement) => el.value.length), true]);
   });
 
+  test("coming back to Chants shows the stage setlist again", async ({ page }) => {
+    await login(page);
+    const before = (await api(page, "song.state")) as { setlist?: string; song?: string };
+    await api(page, "setlist.put", { setlist: { id: "ui-return", name: "Setlist retour", songs: ["chant"] } });
+    try {
+      await page.locator("nav.pages").getByRole("button", { name: "Chants", exact: true }).click();
+      const selector = page.getByLabel("Setlist", { exact: true });
+      await expect(selector.locator("option[value=ui-return]")).toHaveCount(1);
+      await selector.selectOption("ui-return");
+      await expect(selector).toHaveValue("ui-return");
+      await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+      await page.locator("nav.pages").getByRole("button", { name: "Chants", exact: true }).click();
+      await expect(page.getByLabel("Setlist", { exact: true })).toHaveValue("ui-return");
+      await expect(page.locator("section.song.current")).toHaveCount(1);
+      await page.getByLabel("Setlist", { exact: true }).selectOption({ label: "Tous les chants" });
+      await expect(page.getByText("Setlist en régie : Setlist retour", { exact: true })).toBeVisible();
+    } finally {
+      // no command takes the stage setlist off: put back the one there was, or leave this one (see docs/todo.md)
+      if (before.setlist) await api(page, "setlist.select", { id: before.setlist });
+    }
+  });
+
   test("with all songs shown, the stage setlist the controls act on is named", async ({ page }) => {
     await publishSongState(page, { follow: true, setlist: "trial" });
     await page.route("**/commands/setlist.list", (route) => route.fulfill({ json: { result: [{ id: "trial", name: "Setlist test", songs: ["chant"] }] } }));
     await open(page, "Chants");
     const named = page.getByText("Setlist en régie : Setlist test", { exact: true });
+    await expect(page.getByLabel("Setlist", { exact: true })).toHaveValue("trial"); // the simulated state has arrived
     await expect(named).toHaveCount(0); // the selector says it
     await page.getByLabel("Setlist", { exact: true }).selectOption({ label: "Tous les chants" });
     await expect(named).toBeVisible();
