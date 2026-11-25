@@ -7,6 +7,7 @@ import { EventBus } from "../../../src/core/event-bus.js";
 import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
 import { systemContext } from "../../../src/plugins/light/commands/registry.js";
 import { FolderStore } from "../../../src/plugins/light/data/store.js";
+import { composeTracks } from "../../../src/plugins/light/venue/tracks.js";
 import { accentProblems, colourCeiling, functionAbove, functionAt, headsOf, partOf, plainColour } from "../../../src/plugins/light/venue/heads.js";
 import { parseQxf } from "../../../src/plugins/light/venue/qxf-import.js";
 import { emptyFrame, Venue, type ResolvedFixture } from "../../../src/plugins/light/venue/venue.js";
@@ -321,6 +322,26 @@ describe("heads: commands, canvas, show check and QLC+ import", () => {
     };
     expect(await message("fr")).to.equal("F · Red : la valeur brute monte à 220, au-dessus du plafond 127 (« Sound ») : une fonction (strobe, programme…) se lance");
     expect(await message("en")).to.equal("F · Red: the raw value goes up to 220, above the 127 ceiling (“Sound”): a function (strobe, program…) starts");
+  });
+
+  it("crosses the ceiling without naming a function the look's values never reach", async () => {
+    const dataRoot = join(mkdtempSync(join(tmpdir(), "light-heads-gap-")), "data");
+    mkdirSync(join(dataRoot, "fixtures"), { recursive: true });
+    writeFileSync(
+      join(dataRoot, "fixtures", "gap.qxf"),
+      `<?xml version="1.0"?><FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition"><Manufacturer>Test</Manufacturer><Model>Gap</Model><Type>Color Changer</Type>
+<Channel Name="Red"><Group Byte="0">Intensity</Group><Colour>Red</Colour><Capability Min="0" Max="100">Red</Capability><Capability Min="110" Max="200">Red</Capability><Capability Min="201" Max="255">Strobe</Capability></Channel><Channel Name="Green" Preset="IntensityGreen"/>
+<Mode Name="M"><Channel Number="0">Red</Channel><Channel Number="1">Green</Channel></Mode></FixtureDefinition>`,
+    );
+    const cfg = { discovery: false, output: { routes: [] }, osc: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } };
+    const p = new LightPlugin({ eventBus: new EventBus(), config: { get: () => cfg, set: async () => undefined }, dataRoot, midiNative: null });
+    const run = (name: string, args: unknown = {}) => p.commands.invoke(name, args, systemContext());
+    await run("venue.fixture.put", { fixture: { id: "f", name: "F", manufacturer: "Test", model: "Gap", mode: "M", universe: 1, address: 1 } });
+    await run("venue.canvas.auto", { id: "c", name: "C", fixtures: ["f"] });
+    await run("look.put", { look: { id: "l", name: "l", canvas: "c", technique: { kind: "aucune" }, timing: { every: { beats: 1 }, attack: 0, order: "loop", entryFade: 0 }, channels: { targets: [{ fixture: "f", offset: 0 }], steps: [[80], [150]] } } });
+    const message = async (lang: "fr" | "en") => ((await inLang(lang, () => run("show.lint"))) as { issues: { where: string; message: string }[] }).issues.find((i) => i.where === "look l")!.message;
+    expect(await message("fr")).to.equal("F · Red : la valeur brute monte à 150, au-dessus du plafond 100 : une fonction (strobe, programme…) se lance");
+    expect(await message("en")).to.equal("F · Red: the raw value goes up to 150, above the 100 ceiling: a function (strobe, program…) starts");
   });
 
   it("warns in the show check about colours repeated out of any head, once per model", async () => {
@@ -645,6 +666,9 @@ describe("heads: a cautious deduction", () => {
       expect(colourCeiling(only)).to.equal(undefined);
       expect(plainColour(only)).to.equal(undefined);
       expect(colourCeiling(channel("Red", [[0, 255, "Red"]]))).to.equal(255);
+      // the same predicate for one range as for several: an effect or « No dimmer - Strobe » alone is no colour
+      for (const name of ["Rainbow", "Colour fade", "No dimmer - Strobe", "Sound active"]) expect(colourCeiling(channel("Red", [[0, 255, name]])), name).to.equal(undefined);
+      for (const name of ["Green or Fade Time", "Red 1 / Program color select", "Cyan color fading", "0 - 100% (or FADE TIME when Custom is active)"]) expect(colourCeiling(channel("Red", [[0, 255, name]])), name).to.equal(255);
       expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "No dimmer - Strobe"]]))).to.equal(127);
       expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "No very bright strobe"]]))).to.equal(127);
       // a single range that only mentions a function beside a colour stays a colour, as before
@@ -781,6 +805,58 @@ describe("heads: a cautious deduction", () => {
                   venue.toDmx(frame, [buf], new Map(), { now: 0, merge });
                   expect(buf[0], `${fine ? "16" : "8"} bits, ticked ${fade.length}, ${merge}, ${other} ${painterFirst ? "first" : "second"}, weight ${weight}`).to.equal(200);
                 }
+    });
+
+    it("keeps a layer that writes only another channel out of the jump ranges of a capped channel", () => {
+      const venue = strobing(["Red"], false);
+      const r = resolved(venue, "f");
+      const tracks = { ...r.tracks!, ranges: new Map([[0, [{ offset: 0, min: 10, max: 20 }]]]) };
+      const a = { look: "a", sheet: "s", weight: 1, raw: new Map([[0, 180]]) };
+      const b = { look: "b", sheet: "s", weight: 1, raw: new Map([[0, 220]]) };
+      const green = { look: "c", sheet: "s", weight: 1, raw: new Map([[1, 100]]) };
+      const red = (layers: typeof a[]) => composeTracks(r, tracks, layers as never, { merge: "last", intensity: 1 }).get(0);
+      expect(red([a, b])).to.equal(200);
+      expect(red([a, b, green])).to.equal(red([a, b]));
+      expect(red([green, a, b])).to.equal(red([a, b]));
+    });
+
+    it("classes a look's dimmer by the layers' own values: a function on red elsewhere does not change it, with or without tracks", () => {
+      const level = (look: string, red: number, extra: [number, number][] = []) => ({ look, sheet: look, weight: 1, level: new Map([[0, 0.5], [2, 0.5]]), raw: new Map<number, number>([[0, red], ...extra]) });
+      const dimmerOf = (tracks: boolean, withFunction: boolean) => {
+        const venue = strobing(tracks ? [] : undefined, true);
+        const frame = emptyFrame();
+        const first = level("a", 100, [[2, 200]]);
+        const second = level("b", 200);
+        if (tracks) frame.tracks.set("f", withFunction ? [first, second] : [first]);
+        else {
+          const writes = (l: typeof first) => [...l.raw].map(([offset, value]) => [offset, { value, weight: l.weight, look: l.look, sheet: l.sheet, level: 0.5 }] as const);
+          const byOffset = new Map<number, { value: number; weight: number; look: string; sheet: string; level: number }[]>();
+          for (const l of withFunction ? [first, second] : [first]) for (const [offset, write] of writes(l)) byOffset.set(offset, [...(byOffset.get(offset) ?? []), write]);
+          frame.raw.set("f", byOffset);
+        }
+        const buf = new Uint8Array(512);
+        venue.toDmx(frame, [buf], new Map(), { now: 0, merge: "last" });
+        return [buf[0], buf[2]];
+      };
+      for (const tracks of [false, true]) {
+        expect(dimmerOf(tracks, false)[1], `${tracks ? "tracks" : "no tracks"}, level look alone`).to.equal(200);
+        expect(dimmerOf(tracks, true), `${tracks ? "tracks" : "no tracks"}, with a function on red`).to.deep.equal([200, 200]);
+      }
+    });
+
+    it("lights the fixture by a layer writing a colour level on red, even beside another's function there, as without tracks", () => {
+      const outputs = (tracks: boolean) => {
+        const venue = strobing(tracks ? [] : undefined, true);
+        const frame = emptyFrame();
+        const lvl = { look: "a", sheet: "a", weight: 1, raw: new Map([[0, 100]]) };
+        const fn = { look: "b", sheet: "b", weight: 1, raw: new Map([[0, 200]]) };
+        if (tracks) frame.tracks.set("f", [lvl, fn] as never);
+        else frame.raw.set("f", new Map([[0, [lvl, fn].map((l) => ({ value: l.raw.get(0)!, weight: l.weight, look: l.look, sheet: l.sheet }))]]));
+        const buf = new Uint8Array(512);
+        venue.toDmx(frame, [buf], new Map(), { now: 0, merge: "last" });
+        return [buf[0], buf[2]];
+      };
+      expect(outputs(true)).to.deep.equal(outputs(false));
     });
 
     it("scales the faded tracks' colour to the ceiling, and never past it", () => {
