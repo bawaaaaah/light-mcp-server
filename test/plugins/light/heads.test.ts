@@ -324,7 +324,7 @@ describe("heads: commands, canvas, show check and QLC+ import", () => {
     expect(await message("en")).to.equal("F · Red: the raw value goes up to 220, above the 127 ceiling (“Sound”): a function (strobe, program…) starts");
   });
 
-  it("crosses the ceiling without naming a function the look's values never reach", async () => {
+  it("crosses the ceiling without claiming a function the look's values never reach", async () => {
     const dataRoot = join(mkdtempSync(join(tmpdir(), "light-heads-gap-")), "data");
     mkdirSync(join(dataRoot, "fixtures"), { recursive: true });
     writeFileSync(
@@ -339,9 +339,12 @@ describe("heads: commands, canvas, show check and QLC+ import", () => {
     await run("venue.fixture.put", { fixture: { id: "f", name: "F", manufacturer: "Test", model: "Gap", mode: "M", universe: 1, address: 1 } });
     await run("venue.canvas.auto", { id: "c", name: "C", fixtures: ["f"] });
     await run("look.put", { look: { id: "l", name: "l", canvas: "c", technique: { kind: "aucune" }, timing: { every: { beats: 1 }, attack: 0, order: "loop", entryFade: 0 }, channels: { targets: [{ fixture: "f", offset: 0 }], steps: [[80], [150]] } } });
-    const message = async (lang: "fr" | "en") => ((await inLang(lang, () => run("show.lint"))) as { issues: { where: string; message: string }[] }).issues.find((i) => i.where === "look l")!.message;
-    expect(await message("fr")).to.equal("F · Red : la valeur brute monte à 150, au-dessus du plafond 100 : une fonction (strobe, programme…) se lance");
-    expect(await message("en")).to.equal("F · Red: the raw value goes up to 150, above the 100 ceiling: a function (strobe, program…) starts");
+    await run("fader.put", { fader: { id: "gap", name: "Gap", channels: [{ fixture: "f", offset: 0 }], level: 0, range: { min: 0, max: 150 } } });
+    const message = async (lang: "fr" | "en", where = "look l") => ((await inLang(lang, () => run("show.lint"))) as { issues: { where: string; message: string }[] }).issues.find((i) => i.where === where)!.message;
+    expect(await message("fr", "fader gap")).to.equal("F · Red : la plage monte à 150, au-dessus du plafond 100");
+    expect(await message("en", "fader gap")).to.equal("F · Red: the range goes up to 150, above the 100 ceiling");
+    expect(await message("fr")).to.equal("F · Red : la valeur brute monte à 150, au-dessus du plafond 100");
+    expect(await message("en")).to.equal("F · Red: the raw value goes up to 150, above the 100 ceiling");
   });
 
   it("warns in the show check about colours repeated out of any head, once per model", async () => {
@@ -561,9 +564,9 @@ describe("heads: a cautious deduction", () => {
   });
 
   describe("colourCeiling", () => {
-    const channel = (name: string, ranges: [number, number, string][], colour = "Red") =>
+    const channel = (name: string, ranges: [number, number, string, string?][], colour = "Red") =>
       parseQxf(
-        `<?xml version="1.0"?><FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition"><Manufacturer>Test</Manufacturer><Model>Ceil</Model><Type>Color Changer</Type><Channel Name="${name}"><Group Byte="0">Intensity</Group><Colour>${colour}</Colour>${ranges.map(([min, max, n]) => `<Capability Min="${min}" Max="${max}">${n}</Capability>`).join("")}</Channel><Mode Name="M"><Channel Number="0">${name}</Channel></Mode></FixtureDefinition>`,
+        `<?xml version="1.0"?><FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition"><Manufacturer>Test</Manufacturer><Model>Ceil</Model><Type>Color Changer</Type><Channel Name="${name}"><Group Byte="0">Intensity</Group><Colour>${colour}</Colour>${ranges.map(([min, max, n, preset]) => `<Capability Min="${min}" Max="${max}"${preset ? ` Preset="${preset}"` : ""}>${n}</Capability>`).join("")}</Channel><Mode Name="M"><Channel Number="0">${name}</Channel></Mode></FixtureDefinition>`,
       ).channels.get(name);
 
     it("is 255 for a channel without a function, whatever its ranges", () => {
@@ -694,6 +697,36 @@ describe("heads: a cautious deduction", () => {
       expect(functionAt(red, 130)).to.equal("Strobe");
       expect(functionAt(red, 100)).to.equal(undefined);
       expect(functionAbove(red, 127)).to.equal("Strobe");
+    });
+
+    it("classes a range by its preset too: « 1-20 Hz » with a StrobeSlowToFast preset is a strobe", () => {
+      const red = channel("Red", [[0, 127, "Red"], [128, 255, "1-20 Hz", "StrobeSlowToFast"]])!;
+      expect(colourCeiling(red)).to.equal(127);
+      expect(plainColour(red)).to.equal("red");
+      expect(functionAt(red, 200)).to.equal("1-20 Hz");
+      expect(functionAbove(red, 127)).to.equal("1-20 Hz");
+      // a name that looks like a level does not hide the preset, and a rotation preset or a user tag is a function too
+      expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "Red 1-20 Hz", "StrobeSlowToFast"]]))).to.equal(127);
+      expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "Slow", "RotationClockwiseSlowToFast"]]))).to.equal(127);
+      const tagged = channel("Red", [[0, 127, "Red"], [128, 255, "Mode 2"]])!;
+      expect(colourCeiling(tagged)).to.equal(255);
+      tagged.capabilities[1]!.tags = ["soundActive"];
+      expect(colourCeiling(tagged)).to.equal(127);
+      // the same label without the preset names no function
+      expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "1-20 Hz"]]))).to.equal(255);
+      // a bare function by its preset alone
+      expect(colourCeiling(channel("Red", [[0, 255, "1-20 Hz", "StrobeSlowToFast"]]))).to.equal(undefined);
+    });
+
+    it("needs the level range to start at 0, not at 1", () => {
+      expect(colourCeiling(channel("Red", [[1, 127, "Red"], [128, 255, "Strobe"]]))).to.equal(undefined);
+      expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "Strobe"]]))).to.equal(127);
+    });
+
+    it("finds the function range that holds a value, whatever the order of overlapping ranges", () => {
+      const ranges: [number, number, string][] = [[0, 200, "Red"], [128, 255, "Strobe"]];
+      expect(functionAt(channel("Red", ranges), 150)).to.equal("Strobe");
+      expect(functionAt(channel("Red", [...ranges].reverse()), 150)).to.equal("Strobe");
     });
 
     it("takes the lowest bound of overlapping ranges, whatever their order", () => {
@@ -1275,5 +1308,16 @@ describe("a capped colour channel under faders, the grand master and the DCAs", 
     const e = (await run("dmx.explain", { universe: 1, channel: 1 })) as Why;
     expect(e.undosed).to.equal(undefined);
     expect(e.faderDcas!.dcas.map((d) => d.id)).to.deep.equal(["g"]);
+  });
+
+  it("explains the write the render keeps when a look has two targets on a capped channel", async () => {
+    const { run, out, look } = await rig(false);
+    await run("look.put", { look: look("dup", [[100, 200]], [0]) });
+    await run("look.go", { id: "dup" });
+    expect(out()[0]).to.equal(200);
+    type Why = { undosed?: true; intensity?: { dosesRaw?: true } };
+    const why = (await run("dmx.explain", { universe: 1, channel: 1 })) as Why;
+    expect(why.undosed).to.equal(true);
+    expect(why.intensity).to.not.have.property("dosesRaw");
   });
 });
