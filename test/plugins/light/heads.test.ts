@@ -751,6 +751,38 @@ describe("heads: a cautious deduction", () => {
         }
     });
 
+    it("counts only the layers that write a function on a capped channel: a painting or a look that does not touch it carries nothing there", () => {
+      const venueOf = (fine: boolean, fade: string[]) => {
+        const xml = `<?xml version="1.0"?><FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition"><Manufacturer>Test</Manufacturer><Model>SRP</Model><Type>Color Changer</Type>
+<Channel Name="Red"><Group Byte="0">Intensity</Group><Colour>Red</Colour><Capability Min="0" Max="127">Red</Capability><Capability Min="128" Max="255">Strobe</Capability></Channel>${fine ? `<Channel Name="Red fine"><Group Byte="1">Intensity</Group><Colour>Red</Colour></Channel>` : ""}<Channel Name="Green" Preset="IntensityGreen"/>
+<Mode Name="M"><Channel Number="0">Red</Channel>${fine ? `<Channel Number="1">Red fine</Channel><Channel Number="2">Green</Channel>` : `<Channel Number="1">Green</Channel>`}</Mode></FixtureDefinition>`;
+        const dir = mkdtempSync(join(tmpdir(), "light-heads-srp-"));
+        mkdirSync(join(dir, "fixtures"));
+        writeFileSync(join(dir, "fixtures", "srp.qxf"), xml);
+        const venue = new Venue(new FolderStore(join(dir, "venue")), [join(dir, "fixtures")]);
+        venue.fixtures.put({ id: "f", name: "F", manufacturer: "Test", model: "SRP", mode: "M", universe: 1, address: 1, overrides: { tracks: { enabled: true, fade } } } as never);
+        return venue;
+      };
+      for (const fine of [false, true])
+        for (const fade of [[], ["Red"]])
+          for (const merge of ["last", "highest"] as const)
+            for (const painterFirst of [true, false])
+              for (const other of ["painting", "untouched"] as const)
+                for (const weight of [0.25, 0.51, 0.75, 1]) {
+                  const venue = venueOf(fine, fade);
+                  const second = fine ? new Map([[0, 200], [1, 0]]) : new Map([[0, 200]]);
+                  const fn = { look: "b", sheet: "s", weight, raw: second };
+                  const first = other === "painting"
+                    ? { look: "a", sheet: "s", weight: 1, colors: new Map([[-1, { red: 1, green: 0 }]]), raw: new Map<number, number>() }
+                    : { look: "a", sheet: "s", weight: 1, raw: new Map([[fine ? 2 : 1, 100]]) };
+                  const frame = emptyFrame();
+                  frame.tracks.set("f", painterFirst ? [first, fn] : [fn, first]);
+                  const buf = new Uint8Array(512);
+                  venue.toDmx(frame, [buf], new Map(), { now: 0, merge });
+                  expect(buf[0], `${fine ? "16" : "8"} bits, ticked ${fade.length}, ${merge}, ${other} ${painterFirst ? "first" : "second"}, weight ${weight}`).to.equal(200);
+                }
+    });
+
     it("scales the faded tracks' colour to the ceiling, and never past it", () => {
       const layer = (weight: number, red: number) => [{ look: "a", sheet: "a", weight, colors: new Map([[-1, { red, green: 0 }]]), raw: new Map() }];
       const venue = strobing([], false);
