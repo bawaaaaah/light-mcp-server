@@ -192,7 +192,9 @@ test("web MIDI relay: the allowed range is shown and a bad value is explained in
   await page.getByRole("link", { name: "Relais Web MIDI" }).click();
   const panel = page.locator("#settings-web-midi");
   const window = panel.getByLabel("Fenêtre de regroupement (ms)");
-  await expect(window).toHaveAccessibleDescription(/entier entre 1 et/);
+  // the range is the description only: the name stays the label, so a screen reader does not say it twice
+  await expect(window).toHaveAccessibleName("Fenêtre de regroupement (ms)");
+  await expect(window).toHaveAccessibleDescription("Saisir un entier entre 1 et 250.");
   await window.fill("-1");
   await panel.getByRole("button", { name: "Enregistrer" }).click();
   expect(await window.evaluate((el: HTMLInputElement) => el.validationMessage)).toMatch(/entier entre 1 et/);

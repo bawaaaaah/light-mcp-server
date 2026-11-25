@@ -1,6 +1,7 @@
 import { useState, type ReactElement } from "react";
 import { WEB_MIDI_RELAY_BOUNDS, type WebMidiRelayPolicy } from "../../../src/plugins/light/midi/relay-limits.js";
 import { cmd } from "../api";
+import { fill } from "../intentions";
 import { useT } from "../i18n-context";
 import { useWebMidiPolicy, webMidiPolicy } from "../web-midi-policy";
 
@@ -10,7 +11,7 @@ type Draft = Partial<Record<NumberField, string>> & { stopOnForbidden?: boolean 
 
 export function WebMidiRelayPanel(): ReactElement {
   const t = useT();
-  const range = (field: (typeof fields)[number]) => t.relayRange.replace("{min}", String(WEB_MIDI_RELAY_BOUNDS[field].min)).replace("{max}", String(WEB_MIDI_RELAY_BOUNDS[field].max));
+  const range = (field: NumberField) => fill(t.webMidiRelay.range, WEB_MIDI_RELAY_BOUNDS[field]);
   const policy = useWebMidiPolicy();
   const [draft, setDraft] = useState<Draft>({});
   const [busy, setBusy] = useState(false);
@@ -60,12 +61,14 @@ export function WebMidiRelayPanel(): ReactElement {
         }}>
           <div className="fields">
             {fields.map((field) => (
-              <label className="field" key={field}>
-                <span>{t.webMidiRelay[field]}</span>
-                <input type="number" {...WEB_MIDI_RELAY_BOUNDS[field]} step={1} required disabled={busy} aria-describedby={`relay-range-${field}`} onInvalid={(e) => e.currentTarget.setCustomValidity(range(field))} onInput={(e) => e.currentTarget.setCustomValidity("")}
-                  value={draft[field] ?? String(policy[field])} onChange={(e) => change(field, Number(e.target.value) === policy[field] ? undefined : e.target.value)} />
+              <div key={field}>
+                <label className="field">
+                  <span>{t.webMidiRelay[field]}</span>
+                  <input type="number" {...WEB_MIDI_RELAY_BOUNDS[field]} step={1} required disabled={busy} aria-describedby={`relay-range-${field}`} onInvalid={(e) => e.currentTarget.setCustomValidity(range(field))} onInput={(e) => e.currentTarget.setCustomValidity("")}
+                    value={draft[field] ?? String(policy[field])} onChange={(e) => change(field, Number(e.target.value) === policy[field] ? undefined : e.target.value)} />
+                </label>
                 <small id={`relay-range-${field}`}>{range(field)}</small>
-              </label>
+              </div>
             ))}
           </div>
           <p><label>
