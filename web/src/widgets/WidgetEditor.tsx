@@ -2,7 +2,7 @@ import { useRef, type ReactElement } from "react";
 import { useT } from "../i18n-context";
 import { isHex, SWATCHES } from "../color";
 import { SetSelect, TargetSelect, type ExclusiveSet, type TargetLists, type TargetReadStates } from "../components/WidgetMenu";
-import { autoColored, confirmable, neutral, pressable, shared, type ButtonMode, type Widget } from "../dashboard-layout";
+import { autoColored, confirmable, minHeight, neutral, pressable, shared, type ButtonMode, type Widget } from "../dashboard-layout";
 
 const MODES = ["latch", "momentary", "trigger", "toggle"] as const;
 
@@ -39,7 +39,7 @@ export function WidgetEditor({ w, columns, step, lists, readStates, onRetry, onP
       <button aria-label={t.liveWidgets.moveDown} title={t.liveWidgets.moveDown} onClick={() => onPatch({ y: w.y + step })}>↓</button>
       <button aria-label={t.liveWidgets.narrower} title={t.liveWidgets.narrower} onClick={() => onPatch({ w: Math.max(step, w.w - step) })}>⇠</button>
       <button aria-label={t.liveWidgets.wider} title={t.liveWidgets.wider} onClick={() => onPatch({ w: Math.min(columns, w.w + step) })}>⇢</button>
-      <button aria-label={t.liveWidgets.shorter} title={t.liveWidgets.shorter} onClick={() => onPatch({ h: Math.max(step, w.h - step) })}>⇡</button>
+      <button aria-label={t.liveWidgets.shorter} title={t.liveWidgets.shorter} onClick={() => onPatch({ h: Math.max(step, minHeight(w.kind), w.h - step) })}>⇡</button>
       <button aria-label={t.liveWidgets.taller} title={t.liveWidgets.taller} onClick={() => onPatch({ h: w.h + step })}>⇣</button>
       <span className="hint" role="img" aria-label={t.liveWidgets.place.replace("{x}", String(w.x)).replace("{y}", String(w.y)).replace("{w}", String(w.w)).replace("{h}", String(w.h))}>
         {w.x},{w.y} · {w.w}×{w.h}

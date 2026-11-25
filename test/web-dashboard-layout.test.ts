@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import { WidgetSchema } from "../src/plugins/light/dashboards/dashboards.js";
-import { added, autoColored, clone, colorOf, confirmable, defaultSize, dragged, dropCell, holdable, holdableOffTrack, KINDS, restored, neutral, pressable, settle, shared, SUB, targetListOf, targetRequired, type Dashboard, type Drag, type Widget, type WidgetKind } from "../web/src/dashboard-layout.js";
+import { added, autoColored, clone, colorOf, confirmable, defaultSize, dragged, dropCell, holdable, holdableOffTrack, KINDS, minHeight, minimal, restored, neutral, pressable, settle, shared, SUB, targetListOf, targetRequired, type Dashboard, type Drag, type Widget, type WidgetKind } from "../web/src/dashboard-layout.js";
 
 const widget = (id: string, x: number, y: number, w = 2, h = 1, more: Partial<Widget> = {}): Widget => ({ id, kind: "look", x, y, w, h, ...more });
 /** A drag of the widget `w`, taken at (100, 100) px, on cells of 50 × 40 px. */
@@ -118,6 +118,19 @@ describe("dashboard layout", () => {
     expect(back.widgets.find((w) => w.id === "other")!.y).to.equal(1); // it had taken the place: it goes down
     expect(restored(back, gone)).to.equal(back); // pressed twice: not inserted twice
     expect(dash.widgets).to.have.length(2); // the dashboard given is not changed
+  });
+
+  it("keeps a DCA at least 3 rows: a resize stops there, a shorter saved one is shown at 3, pushing down what follows", () => {
+    expect([minHeight("group-fader"), minHeight("look")]).to.deep.equal([3, 0]);
+    const pulled = { id: "f", mode: "se" as const, x0: 0, y0: 0, w0: 1, h0: 4, px: 0, py: 0, cw: 80, rh: 20, minH: 3 };
+    expect(dragged(pulled, 0, -200, 1, 12).h).to.equal(3); // pulled up to nothing: 3 rows
+    expect(dragged({ ...pulled, minH: undefined }, 0, -200, 1, 12).h).to.equal(1); // any other kind: one step
+    const dash: Dashboard = { id: "d", name: "D", columns: 12, widgets: [widget("f", 0, 0, 1, 2, { kind: "group-fader" }), widget("below", 0, 2, 2, 1)] };
+    const fixed = minimal(dash);
+    expect(fixed.widgets.find((w) => w.id === "f")!.h).to.equal(3);
+    expect(fixed.widgets.find((w) => w.id === "below")!.y).to.equal(3);
+    expect(dash.widgets[0]!.h).to.equal(2); // not changed
+    expect(minimal(fixed)).to.equal(fixed); // nothing to do: the same one
   });
 
   it("says which widgets do nothing without a target, and which faders open their menu off the track", () => {

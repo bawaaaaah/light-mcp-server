@@ -89,6 +89,23 @@ export interface Drag {
   py: number;
   cw: number;
   rh: number;
+  /** The least height a widget of this kind may be resized to, in cells (`minHeight`). */
+  minH?: number;
+}
+
+/** The least height, in cells, a kind of widget can be given: a DCA holds a rail, its level, M, F, the colour dot and its name. */
+export const minHeight = (kind: WidgetKind): number => (kind === "group-fader" ? 3 : 0);
+
+/**
+ * A dashboard with its DCAs at least `minHeight` high (an older one saved shorter), what they now cover pushed down;
+ * the one given is not changed.
+ */
+export function minimal(d: Dashboard): Dashboard {
+  const grown = d.widgets.filter((w) => w.h < minHeight(w.kind));
+  if (!grown.length) return d;
+  let widgets = d.widgets.map((w) => (w.h < minHeight(w.kind) ? { ...w, h: minHeight(w.kind) } : w));
+  for (const w of grown) widgets = settle(widgets, w.id);
+  return { ...d, widgets };
 }
 
 /**
@@ -116,7 +133,7 @@ export function dragged(g: Drag, clientX: number, clientY: number, step: number,
     }
   }
   w = Math.max(step, Math.min(w, columns));
-  h = Math.max(step, h);
+  h = Math.max(step, g.minH ?? 0, h);
   x = Math.max(0, Math.min(x, columns - w));
   y = Math.max(0, y);
   return { x, y, w, h };

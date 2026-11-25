@@ -29,7 +29,7 @@ import { quoted } from "../typography";
 import { useArm } from "../hooks/useArm";
 import { useKiosk } from "../hooks/useKiosk";
 import { useSongs } from "../hooks/useSongs";
-import { added, clone, colorOf, CORNERS, dragged, dropCell, holdable, holdableOffTrack, restored, settle, SUB, type Dashboard, type Drag, type Handle, type Widget, type WidgetKind } from "../dashboard-layout";
+import { added, clone, colorOf, CORNERS, dragged, dropCell, holdable, holdableOffTrack, minHeight, minimal, restored, settle, SUB, type Dashboard, type Drag, type Handle, type Widget, type WidgetKind } from "../dashboard-layout";
 import { alertLines, cleared, dismissed, dropReads, failed, failuresTogether, latestRead, sentence, started, type ReadList, type ReadRetry, type ReadStates } from "../list-reads";
 import type { ChannelFader, Glide, Group, LightState, Look, Tempo, SongState, WidgetEnv } from "../widgets/env";
 import { WidgetView } from "../widgets/registry";
@@ -60,7 +60,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   }, []);
   const editor = may("show:write");
   /** The dashboards this role sees (role.dashboards), all when it names none. */
-  const mine = (list: Dashboard[]) => (role.dashboards?.length ? list.filter((d) => role.dashboards!.includes(d.id)) : list);
+  const mine = (list: Dashboard[]) => (role.dashboards?.length ? list.filter((d) => role.dashboards!.includes(d.id)) : list).map(minimal);
   const [dashboards, setDashboards] = useState<Dashboard[]>([]);
   const [current, setCurrent] = useState(0);
   const [looks, setLooks] = useState<Look[]>([]);
@@ -186,7 +186,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
     const cw = grid.getBoundingClientRect().width / dash.columns;
     const rh = Number.parseFloat(getComputedStyle(grid).gridAutoRows) * SUB;
-    drag.current = { id: w.id, mode, x0: w.x, y0: w.y, w0: w.w, h0: w.h, px: e.clientX, py: e.clientY, cw, rh };
+    drag.current = { id: w.id, mode, x0: w.x, y0: w.y, w0: w.w, h0: w.h, px: e.clientX, py: e.clientY, cw, rh, minH: minHeight(w.kind) };
     remember();
     dragging.current = true;
     setSelected(w.id);
