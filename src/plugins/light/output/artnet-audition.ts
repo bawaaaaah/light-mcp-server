@@ -3,6 +3,7 @@ import { isIPv4, type AddressInfo } from "node:net";
 import type { GuardedDelivery, OutputSink, RestorationResult } from "../engine/dmx-engine.js";
 import type { OutputConfig } from "./output-router.js";
 import { isBroadcast, isNetworkNumber, onSubnet, type Subnet } from "./subnet.js";
+import { MAX_ARTNET_PORT_ADDRESS } from "../../../core/input-limits.js";
 
 export interface ArtNetDatagramSocket {
   address(): AddressInfo;
@@ -32,7 +33,7 @@ export function reviewedUnicastRoutes(config: OutputConfig, subnets: readonly Su
   for (const route of config.routes) {
     const artnet = route.artnet;
     if (!Number.isInteger(route.universe) || route.universe < 1 || routes.has(route.universe) || route.usb || route.sacn || !artnet || artnet.send !== "nodes" ||
-        !Number.isInteger(artnet.portAddress) || artnet.portAddress < 0 || artnet.portAddress > 32767 || !artnet.targets?.length) return;
+        !Number.isInteger(artnet.portAddress) || artnet.portAddress < 0 || artnet.portAddress > MAX_ARTNET_PORT_ADDRESS || !artnet.targets?.length) return;
     const hosts = [...new Set(artnet.targets)];
     for (const host of hosts) {
       const first = Number(host.split(".")[0]);

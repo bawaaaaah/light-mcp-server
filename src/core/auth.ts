@@ -18,6 +18,7 @@ import { BUILT_IN_ROLE_IDS, isBuiltInRoleId } from "./built-in-roles.js";
 import type { ConfigStore } from "./config-store.js";
 import { HttpError } from "./http-errors.js";
 import { say } from "./lang.js";
+import { PIN_RE } from "./input-limits.js";
 
 export type AuthKind = "static" | "session" | "oauth";
 
@@ -65,7 +66,6 @@ export const AuthStateSchema = z.object({
 });
 export type AuthState = z.infer<typeof AuthStateSchema>;
 
-const PIN_RE = /^\d{4,8}$/;
 
 export const DEFAULT_ROLES: Role[] = [
   { id: BUILT_IN_ROLE_IDS.admin, name: "Administrateur du lieu", rights: ["*"] },

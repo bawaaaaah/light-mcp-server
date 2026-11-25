@@ -5,10 +5,11 @@ import type { ScopedConfigStore } from "../../core/config-store.js";
 import { MidiProfileSchema, PortLossSchema, WebMidiRelaySchema } from "./commands/midi-commands.js";
 import type { WebMidiRelayPolicy } from "./midi/relay-limits.js";
 import { portPath } from "./output/dmx-usb.js";
+import { MAX_ARTNET_PORT_ADDRESS } from "../../core/input-limits.js";
 
 const RouteSchema = z.object({
   universe: z.number().int().min(1),
-  artnet: z.object({ portAddress: z.number().int().min(0).max(32767), send: z.enum(["auto", "broadcast", "nodes"]).optional(), targets: z.array(z.string()).optional(), broadcast: z.boolean().optional() }).optional(),
+  artnet: z.object({ portAddress: z.number().int().min(0).max(MAX_ARTNET_PORT_ADDRESS), send: z.enum(["auto", "broadcast", "nodes"]).optional(), targets: z.array(z.string()).optional(), broadcast: z.boolean().optional() }).optional(),
   sacn: z.object({ universe: z.number().int().min(1).max(63999), priority: z.number().int().min(0).max(200).optional(), unicast: z.array(z.string()).optional() }).optional(),
   usb: z.object({ path: z.string().min(1).transform((p) => portPath(p)), kind: z.enum(["open", "pro"]) }).optional(),
 });

@@ -8,6 +8,7 @@ import type { DmxEngine } from "../engine/dmx-engine.js";
 import type { OutputRouter, UniverseRoute } from "../output/output-router.js";
 import { portPath } from "../output/dmx-usb.js";
 import { say } from "../../../core/lang.js";
+import { MAX_ARTNET_PORT_ADDRESS } from "../../../core/input-limits.js";
 
 const universe = z.number().int().min(1).describe("Univers (1..N)");
 const channel = z.number().int().min(1).max(512).describe("Canal DMX (1..512)");
@@ -143,7 +144,7 @@ export function registerCoreCommands(
     schema: z.object({
       universe,
       artnet: z
-        .object({ portAddress: z.number().int().min(0).max(32767), send: z.enum(["auto", "broadcast", "nodes"]).optional(), targets: z.array(z.string().min(1)).optional(), broadcast: z.boolean().nullable().optional() })
+        .object({ portAddress: z.number().int().min(0).max(MAX_ARTNET_PORT_ADDRESS), send: z.enum(["auto", "broadcast", "nodes"]).optional(), targets: z.array(z.string().min(1)).optional(), broadcast: z.boolean().nullable().optional() })
         .nullable()
         .optional(),
       sacn: z.object({ universe: z.number().int().min(1).max(63999), priority: z.number().int().min(0).max(200).optional(), unicast: z.array(z.string().min(1)).optional() }).nullable().optional(),
