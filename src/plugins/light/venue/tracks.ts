@@ -279,11 +279,14 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
   // a raw value above the ceiling of a capped colour channel is a function: that channel is then a machine one (verbatim,
   // never dosed), like the one beside it; up to the ceiling it stays a colour level
   // only the layers writing a function carry it then, as the function filter of toDmx: a colour level written beside it is not carried
+  const colourAll = new Set(colourOf.keys());
   const functionOffsets = new Set<number>();
   for (const o of r.colourCeil.keys()) if (layers.some((l) => aboveCeiling(r.colourCeil, o, l.raw.get(o) ?? 0))) functionOffsets.add(o);
   for (const o of functionOffsets) colourOf.delete(o);
   /** On a channel a function wins, only the layers writing a function count: any other (a colour level, a painting, a look that does not touch it) carries nothing there, not even a rest value. */
   const droppedAt = (l: TrackLayer, o: number): boolean => functionOffsets.has(o) && !aboveCeiling(r.colourCeil, o, l.raw.get(o) ?? 0);
+  /** A layer writes a colour level on a colour channel: by its own value, so a function on it is a machine write, a level a colour write (as toDmx classes it). */
+  const writesColour = (l: TrackLayer, o: number): boolean => colourAll.has(o) && !aboveCeiling(r.colourCeil, o, l.raw.get(o) ?? 0);
   const wheelOffset = r.lampOnly && r.wheel && opts.wheel ? r.wheel.offset : undefined;
   const size = r.mode.channels.length;
   // the offsets this path composes: in the fixture's mode, pan/tilt left out (toDmx writes the others verbatim)
@@ -296,8 +299,7 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
    * fading dimmer it fills, at full, what the lighting layers leave uncovered (below) — it fades in and out like any
    * look, and never raises the dimmer over another look's. A position alone is no layer.
    */
-  const lightChannel = (o: number) => dimmers.includes(o) || colourOf.has(o);
-  const lits = new Map(layers.map((l) => [l, (l.colors?.size ?? 0) > 0 || [...l.raw.keys()].some(lightChannel)]));
+  const lits = new Map(layers.map((l) => [l, (l.colors?.size ?? 0) > 0 || [...l.raw.keys()].some((o) => dimmers.includes(o) || colourOf.has(o))]));
   const lit = (l: TrackLayer) => lits.get(l) ?? false;
   const presents = new Map(layers.map((l) => [l, (l.colors?.size ?? 0) > 0 || [...l.raw.keys()].some(own)]));
   const present = (l: TrackLayer) => presents.get(l) ?? false;
@@ -308,7 +310,7 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
    * already gives that look 1 on the channel it holds. A look lighting it by its raw dimmer only, or a lamp (its dimmer is
    * its painted level), has its dimmer dosed.
    */
-  const byColour = new Map(layers.map((l) => [l, (l.colors?.size ?? 0) > 0 || [...l.raw.keys()].some((o) => colourOf.has(o))]));
+  const byColour = new Map(layers.map((l) => [l, (l.colors?.size ?? 0) > 0 || [...l.raw.keys()].some((o) => writesColour(l, o))]));
   const bodyLevel = (l: TrackLayer): number | undefined => {
     const body = [...(l.colors ?? [])].filter(([h]) => !r.accent.has(h));
     if (!body.length) return undefined;
@@ -392,7 +394,7 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
       const { visible, floor } = visibleCarriers(carried, opts.merge);
       const endpoints = visible.map(c => c.value);
       const sheets = new Set(visible.map(c => c.sheet));
-      if (ordered.some(({ l }) => sheets.has(l.sheet) && present(l) && valueOf(l, o) === undefined)) endpoints.push(rest);
+      if (ordered.some(({ l }) => sheets.has(l.sheet) && present(l) && valueOf(l, o) === undefined && !droppedAt(l, o))) endpoints.push(rest);
       // Light tracks can also blend against a base. Machine tracks normalize out opacity and hold alone.
       if (!isDimmer && !isColour && carried.length === 1) endpoints.push(rest);
       if (isDimmer && machineFill > 0) endpoints.push(255);
