@@ -215,3 +215,43 @@ test("touch: OSC copy and user row buttons are 44 px targets", async ({ browser 
     await context.close();
   }
 });
+
+test("a dialog opened from an editor receives its keys (the X/Y pad moves with the arrows)", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "fr-FR" });
+  const page = await context.newPage();
+  await adminLogin(page);
+  try {
+    await page.locator("nav.pages button", { hasText: "Show" }).first().click();
+    await page.getByRole("button", { name: /^Modifier / }).first().click();
+    const outer = page.locator(".modal").first();
+    await outer.waitFor();
+    const sub = outer.locator("summary", { hasText: "Sous-looks" });
+    await sub.scrollIntoViewIfNeeded();
+    if (!(await outer.getByRole("button", { name: "Nouveau look de mouvement" }).isVisible())) await sub.click();
+    await outer.getByRole("button", { name: "Nouveau look de mouvement" }).click();
+    const inner = page.getByRole("dialog", { name: "Nouveau look de mouvement" });
+    await inner.waitFor();
+    const pad = inner.locator('[role="slider"], [role="application"], .xy-pad [tabindex="0"]').first();
+    await pad.scrollIntoViewIfNeeded();
+    await pad.focus();
+    const read = () => pad.evaluate((el) => `${el.getAttribute("aria-valuenow")}|${el.getAttribute("aria-valuetext")}`);
+    const before = await read();
+    for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowRight");
+    await expect.poll(read).not.toBe(before);
+  } finally {
+    await context.close();
+  }
+});
+
+test("the MIDI editor keeps Tab inside after a press on its backdrop", async ({ page }) => {
+  await adminLogin(page);
+  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await page.getByRole("button", { name: "+ Nouveau mapping" }).click();
+  const dialog = page.getByRole("dialog", { name: "Nouveau mapping" });
+  await expect(dialog).toBeVisible();
+  await page.mouse.click(5, 5); // the backdrop: the focus goes to the page
+  await page.keyboard.press("Shift+Tab");
+  await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press("Tab");
+  await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+});

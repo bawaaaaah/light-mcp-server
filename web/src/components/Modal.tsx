@@ -11,9 +11,10 @@ const FOCUSABLE = "input, select, textarea, button, summary, [href], [tabindex]"
  * editor scrolls in it, the page behind stays put. Closed by the editor's own buttons only: a tap
  * beside it on a tablet must not lose an edit.
  *
- * `onClose` turns it into a quick choice (the preview before a launch): Escape and a press on the
- * backdrop call it, Tab stays inside, and the focus goes back to what opened it. Without it nothing
- * of that applies and an editor behaves as it always did.
+ * Every modal keeps Tab inside it (also when the focus was sent outside by a press on the backdrop)
+ * and gives the focus back to what opened it. `onClose` turns it into a quick choice (the preview
+ * before a launch): Escape and a press on the backdrop call it too. A dialog opened from inside
+ * another (a picker in an editor) owns its keys: the one below stops nothing that comes from it.
  */
 export function Modal({ label, className, onClose, children }: { label: string; /** e.g. « narrow » for a short form */ className?: string; /** a way out that loses nothing */ onClose?: () => void; children: ReactNode }): ReactPortal {
   const box = useRef<HTMLDivElement>(null);
@@ -30,12 +31,13 @@ export function Modal({ label, className, onClose, children }: { label: string; 
     // a quick choice owns the keyboard wherever the focus is (a press on the backdrop sends it to the page): at the document, before
     // the page behind sees a key (the digits switch dashboards there)
     const keys = (e: KeyboardEvent) => {
+      // a dialog opened from this one (a picker in an editor) has its own listener: leave it every key
+      const from = e.target instanceof Element ? e.target.closest('[role="dialog"]') : null;
+      if (from && from !== box.current) return;
       // Keys from inside must reach controls such as trees and radio groups before their propagation stops.
       if (e.key !== "Escape" && e.key !== "Tab" && e.target instanceof Node && box.current?.contains(e.target)) return;
       // an editor without a way out keeps its Escape for its own controls
       if (e.key === "Escape" && !close.current) return;
-      // a dialog opened inside an editor (a picker) wraps its own Tab
-      if (e.key === "Tab" && !close.current && e.target instanceof Element && e.target.closest('[role="dialog"]') !== box.current) return;
       e.stopPropagation();
       if (e.key === "Escape") {
         close.current?.();
