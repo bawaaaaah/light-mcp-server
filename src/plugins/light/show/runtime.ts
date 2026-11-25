@@ -1558,7 +1558,8 @@ export class ShowRuntime {
     // a raw dimmer, or a raw colour of a fixture without a dimmer, is light: the intensity doses what a look writes there
     // a function reaches a capped colour channel (a look writing one, a fader asking one): it wins the byte and goes out as it is,
     // dosed by no grand master nor DCA, whatever colour level, painting or fader is beside it
-    const asksFunction = (f: { travel: number }) => aboveCeiling(light?.ceilings ?? new Map(), offset, faderByte(f.travel));
+    // a fader sends a function when the byte it really sends, after its own DCA, is above the ceiling
+    const asksFunction = (f: { effective: number }) => aboveCeiling(light?.ceilings ?? new Map(), offset, faderByte(f.effective));
     const functionReaches = cap !== undefined && (functionLooks.size > 0 || faders.some(asksFunction));
     if (functionReaches) rawLooks = rawLooks.map((l) => { const { level, ...rest } = l; void level; return rest; });
     const rawDosed = !functionReaches && rawLooks.length > 0 && !!light && carriesLight(light, offset);
@@ -1591,7 +1592,7 @@ export class ShowRuntime {
     const remaining = until === undefined ? 0 : until - this.now();
     const blockedBy = frame && !("error" in r) && !this.venue.absent.has(fixture.id)
       ? new ModeDependencies(this.venue, r).blocking(offset, frame) : [];
-    // a capped colour channel that only functions reach (looks and faders above the ceiling, nothing painted): undosed
+    // `undosed` (with `ceiling`) when a function wins the byte of a capped colour channel: a look writing one, or a fader whose own sent value is above the ceiling
     return {
       ...(blockedBy.length ? { blockedBy } : {}),
       ...(painting.length ? { paintingLooks: painting } : {}),
