@@ -5,7 +5,7 @@ import { useT } from "../i18n-context";
 import { useDomainEvents } from "../hooks/useTopic";
 import { labelOf } from "../util";
 import { folderLabel, folderOf, foldersOf, inTree, withParents, withoutFolderTag } from "../../../src/plugins/light/show/folders.js";
-import { tagNames, tagsShown } from "../intentions";
+import { plural, tagNames, tagsShown } from "../intentions";
 import { pick } from "../selection";
 import { LookEditor, MoveFadeInput, newLook, type LookDraft, type MoveFade } from "../components/LookEditor";
 import { Modal } from "../components/Modal";
@@ -329,9 +329,9 @@ export function ShowPage(): ReactElement {
     const channels = faders.filter((f) => f.dca === g.id).length;
     return [
       g.selector ? t.groupFollows.replace("{tags}", [g.selector.role, ...(g.selector.tags ?? [])].filter(Boolean).join(" + ")) : "",
-      g.members.looks.length && `${g.members.looks.length} ${t.looks.toLowerCase()}`,
-      fixtures && t.groupFixtureCount[fixtures === 1 ? "one" : "many"].replace("{count}", String(fixtures)),
-      g.members.groups.length && `${g.members.groups.length} ${t.subGroups.toLowerCase()}`,
+      g.members.looks.length && plural(g.members.looks.length, t.groupLooksOne, t.groupLooksMany),
+      fixtures && plural(fixtures, t.groupFixturesOne, t.groupFixturesMany),
+      g.members.groups.length && plural(g.members.groups.length, t.groupSubGroupsOne, t.groupSubGroupsMany),
       channels && `${channels} ${t.fadersCount}`,
     ].filter(Boolean).join(" · ") || "—";
   };
