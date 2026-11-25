@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { cmd } from "../api";
 import { useT } from "../i18n-context";
-import { useDomainEvents, useTopic } from "../hooks/useTopic";
+import { useDomainEvents, useTopicState } from "../hooks/useTopic";
 import { newSong, SetlistEditor, SongEditor, type SetlistDraft, type SongDraft } from "../components/SongEditor";
 import { originsOf, type KnowledgeIntentions } from "../intentions";
 
@@ -38,7 +38,7 @@ export function SongsPage(): ReactElement {
   const [editing, setEditing] = useState<SongDraft | null>(null);
   const [editingSetlist, setEditingSetlist] = useState<SetlistDraft | null>(null);
   const [showAllSongs, setShowAllSongs] = useState(false);
-  const state = useTopic<SongState>("light:song", { follow: true });
+  const state = useTopicState<SongState>("light:song", "song.state", { follow: true });
 
   const refresh = useCallback(() => {
     void cmd<Song[]>("song.list").then(setSongs).catch((e: Error) => setError(e.message));
