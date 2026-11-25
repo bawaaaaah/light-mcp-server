@@ -667,6 +667,11 @@ describe("heads: a cautious deduction", () => {
       expect(plainColour(only)).to.equal(undefined);
       expect(colourCeiling(channel("Red", [[0, 255, "Red"]]))).to.equal(255);
       // the same predicate for one range as for several: an effect or « No dimmer - Strobe » alone is no colour
+      expect(colourCeiling(channel("Red", [[0, 255, "Strength 0-100%"]]))).to.equal(255);
+      // a function word only inside brackets does not stop a percentage from being a level; without a percentage it names no level
+      expect(colourCeiling(channel("Red", [[0, 255, "Amount 0-100% (or Strobe)"]]))).to.equal(255);
+      expect(colourCeiling(channel("Red", [[0, 255, "Amount (Strobe)"]]))).to.equal(undefined);
+      for (const name of ["Strobe 0-100%", "Strobe speed 0 - 100%"]) expect(colourCeiling(channel("Red", [[0, 255, name]])), name).to.equal(undefined);
       for (const name of ["Rainbow", "Colour fade", "No dimmer - Strobe", "Sound active"]) expect(colourCeiling(channel("Red", [[0, 255, name]])), name).to.equal(undefined);
       for (const name of ["Green or Fade Time", "Red 1 / Program color select", "Cyan color fading", "0 - 100% (or FADE TIME when Custom is active)"]) expect(colourCeiling(channel("Red", [[0, 255, name]])), name).to.equal(255);
       expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "No dimmer - Strobe"]]))).to.equal(127);
@@ -842,6 +847,23 @@ describe("heads: a cautious deduction", () => {
         expect(dimmerOf(tracks, false)[1], `${tracks ? "tracks" : "no tracks"}, level look alone`).to.equal(200);
         expect(dimmerOf(tracks, true), `${tracks ? "tracks" : "no tracks"}, with a function on red`).to.deep.equal([200, 200]);
       }
+    });
+
+    it("keeps the dimmer carried by a look that writes it, whatever the order of looks writing red level and function", () => {
+      const c = { look: "c", sheet: "c", weight: 1, raw: new Map([[2, 0]]) };
+      const a = { look: "a", sheet: "a", weight: 1, raw: new Map([[0, 100]]) };
+      const b = { look: "b", sheet: "b", weight: 1, raw: new Map([[0, 200]]) };
+      const cases: [typeof c[], number[]][] = [[[c, a], [100, 255]], [[b, c, a], [200, 255]], [[c, a, b], [200, 255]]];
+      for (const fade of [[], ["Dim"], ["Red", "Green", "Dim"]])
+        for (const merge of ["last", "highest"] as const)
+          for (const [layers, expected] of cases) {
+            const venue = strobing(fade, true);
+            const frame = emptyFrame();
+            frame.tracks.set("f", layers as never);
+            const buf = new Uint8Array(512);
+            venue.toDmx(frame, [buf], new Map(), { now: 0, merge });
+            expect([buf[0], buf[2]], `${fade.join("+") || "none"} ${merge} ${layers.map((l) => l.look).join("")}`).to.deep.equal(expected);
+          }
     });
 
     it("lights the fixture by a layer writing a colour level on red, even beside another's function there, as without tracks", () => {
