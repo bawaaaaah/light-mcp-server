@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { openPage } from "./nav.js";
 
 /**
  * T27, lots 4 and 5 (docs/specs/venue-fixtures-stage.md, « Zones » ; docs/specs/ui-dashboards.md): the aiming zones on
@@ -299,7 +300,7 @@ test("T27 lot 4: on a phone, the zone chips are 44 px high and wrap in their cel
 
 /** The panel of the moving head, opened from the venue's plan (a click on its body). */
 async function openSpotPanel(page: Page): Promise<Locator> {
-  await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+  await openPage(page, "Lieu");
   await page.evaluate('document.querySelector(".stage-plan")?.scrollIntoView({ block: "center" })');
   const body = page.locator('.stage-plan g.fixture[data-fixture="spot"]').first();
   const box = (await body.boundingBox())!;
@@ -443,7 +444,7 @@ test("T27 lot 5: the guided calibration's pad shows the aiming zones too (decisi
   await page.setViewportSize({ width: 1400, height: 900 });
   await login(page);
   await withZones(page, async () => {
-    await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+    await openPage(page, "Lieu");
     await page.getByText("Calibrer les lyres").click();
     const box = page.locator(".calibration");
     await box.getByLabel("Lyres").selectOption("spot");

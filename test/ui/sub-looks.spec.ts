@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { openPage } from "./nav.js";
 import type { SubLook } from "../../src/plugins/light/show/model.js";
 
 const captureDir = process.env.UI_T29_CAPTURE_DIR;
@@ -46,7 +47,7 @@ for (const [device, viewport] of [["desktop", { width: 1400, height: 960 }], ["p
       const dashboard = { id: "t29-preview", name: "Sous-looks test", widgets: [parent, alternate, child].map((look, x) => ({ id: `t29-widget-${x}`, kind: "look", x, y: 0, w: 1, h: 1, target: look.id })) };
       await desk(page, "dashboard.put", { dashboard });
       try {
-        await page.locator("nav.pages button", { hasText: "Show" }).click();
+        await openPage(page, "Show");
         await page.getByRole("button", { name: `Modifier ${parent.name}` }).click();
         const section = page.locator(".sub-look-editor");
         await expect(section.locator("summary")).toBeVisible();
@@ -85,7 +86,7 @@ for (const [device, viewport] of [["desktop", { width: 1400, height: 960 }], ["p
         await expect(childRow.locator(".sub-look-conflict")).toBeVisible();
         await childRow.locator("button.look").scrollIntoViewIfNeeded();
         await capture(page, `${device}-reperes-show`);
-        await page.locator("nav.pages button", { hasText: "Live" }).click();
+        await openPage(page, "Live");
         await page.getByRole("button", { name: /Sous-looks test/ }).click();
         const childButton = page.locator(".dgrid button.look", { hasText: child.name });
         await expect(childButton).toContainText("Réglages en conflit");

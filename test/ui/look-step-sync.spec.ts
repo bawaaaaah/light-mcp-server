@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { openPage } from "./nav.js";
 import type { Look } from "../../src/plugins/light/show/model.js";
 
 async function desk<T>(page: Page, name: string, data: unknown = {}): Promise<T> {
@@ -36,7 +37,7 @@ for (const [device, viewport] of [["desktop", { width: 1400, height: 960 }], ["p
         await page.locator("form.pin-login select").selectOption("regisseur");
         await page.getByPlaceholder(/PIN/).fill("1234");
         await page.locator("form.pin-login button").click();
-        await page.locator("nav.pages button", { hasText: "Show" }).click();
+        await openPage(page, "Show");
         const openEditor = () => page.getByRole("button", { name: `Modifier ${look.name}` }).click();
         await openEditor();
         const editor = page.getByRole("dialog", { name: look.name });

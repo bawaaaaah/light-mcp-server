@@ -1,5 +1,6 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { onceDialog } from "./dialogs.js";
+import { openPage } from "./nav.js";
 
 /**
  * T27, aiming zones drawn on the plan (docs/specs/venue-fixtures-stage.md, « Zones »): a rectangle, an ellipse and a
@@ -58,7 +59,7 @@ async function cleanUp(page: Page): Promise<void> {
 }
 
 async function openVenue(page: Page): Promise<void> {
-  await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+  await openPage(page, "Lieu");
   await expect(page.locator(`.stage-plan g.zone[data-zone="${REF.id}"]`)).toHaveCount(1);
 }
 

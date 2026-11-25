@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openPage } from "./nav.js";
 
 test("switching channel mode pickers focuses the new search and returns to its button", async ({ page }) => {
   const ranges = Array.from({ length: 10 }, (_, i) => ({ name: `Motif ${i + 1}`, min: i * 25, max: i === 9 ? 255 : (i + 1) * 25 - 1 }));
@@ -15,7 +16,7 @@ test("switching channel mode pickers focuses the new search and returns to its b
   });
 
   await page.goto("/#token=ui-test-token");
-  await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+  await openPage(page, "Lieu");
   await page.locator('.stage-plan g.fixture[data-fixture="bar-0"]').press("Enter");
   const panel = page.locator(".fixture-panel");
   const a = panel.getByRole("button", { name: /^Roue A : / });

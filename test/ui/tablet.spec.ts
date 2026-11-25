@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openPage } from "./nav.js";
 
 /** Every page on a tablet, portrait and landscape: nothing wider than the screen (no sideways scroll). */
 for (const [label, viewport] of [
@@ -14,7 +15,7 @@ for (const [label, viewport] of [
     await expect(page.locator("header.top")).toBeVisible();
     const wide: string[] = [];
     for (const name of ["Live", "Show", "Lieu", "Bibliothèque", "Chants", "MIDI", "OSC", "Import", "Notes", "Fichiers", "Connexion IA", "Réglages", "Console DMX"]) {
-      await page.locator("nav.pages button", { hasText: name }).first().click();
+      await openPage(page, name);
       await page.waitForTimeout(150);
       const width = await page.evaluate<number>("document.documentElement.scrollWidth");
       if (width > viewport.width) wide.push(`${name}: ${width}px`);

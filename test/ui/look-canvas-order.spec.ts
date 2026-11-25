@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { openPage } from "./nav.js";
 
 async function desk<T>(page: Page, name: string, data: unknown = {}): Promise<T> {
   const response = await page.request.post(`/api/plugins/light/commands/${name}`, { headers: { authorization: "Bearer ui-test-token" }, data });
@@ -41,7 +42,7 @@ test("shows appended fixtures at the end of the step grid and preview by default
     await page.locator("form.pin-login select").selectOption("regisseur");
     await page.getByPlaceholder(/PIN/).fill("1234");
     await page.locator("form.pin-login button").click();
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     await page.getByRole("button", { name: `Modifier ${look.name}` }).click();
     const editor = page.getByRole("dialog", { name: look.name });
     await expect(editor.getByRole("combobox", { name: "Canevas" })).toHaveValue(canvas.id);

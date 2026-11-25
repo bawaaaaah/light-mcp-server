@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openPage } from "./nav.js";
 
 /**
  * A tour of the whole UI for each role, on a computer and a phone: every page a role sees loads
@@ -36,7 +37,7 @@ for (const viewport of VIEWPORTS) {
       const pages = await page.locator("nav.pages button").allTextContents();
       const wide: string[] = [];
       for (const name of pages) {
-        await page.locator("nav.pages button", { hasText: name }).first().click();
+        await openPage(page, name);
         await expect(page.locator("main .page-loading")).toHaveCount(0);
         await page.waitForTimeout(250);
         const width = await page.evaluate<number>("document.documentElement.scrollWidth");
@@ -57,7 +58,7 @@ test("tour in English · admin: every page, nothing wider than the screen", asyn
   await page.locator("header select").selectOption("en");
   const pages = await page.locator("nav.pages button").allTextContents();
   for (const name of pages) {
-    await page.locator("nav.pages button", { hasText: name }).first().click();
+    await openPage(page, name);
     await expect(page.locator("main .page-loading")).toHaveCount(0); // the page itself, not its loading line
     await page.waitForTimeout(250);
     await page.screenshot({ path: `test-results/tour/en-${name.replace(/\s/g, "-")}.png`, fullPage: true });
@@ -83,13 +84,13 @@ test("tour of a new empty show · admin: first-run states, then back to the test
     await expect(page.locator("header.top")).toContainText("Show vide");
     const pages = await page.locator("nav.pages button").allTextContents();
     for (const name of pages) {
-      await page.locator("nav.pages button", { hasText: name }).first().click();
+      await openPage(page, name);
       await expect(page.locator("main .page-loading")).toHaveCount(0);
       await page.waitForTimeout(250);
       await page.screenshot({ path: `test-results/tour/empty-${name.replace(/\s/g, "-")}.png`, fullPage: true });
     }
     // an empty list says so, instead of column names over nothing
-    await page.locator("nav.pages button", { hasText: "Show" }).first().click();
+    await openPage(page, "Show");
     const show = page.locator("main .show");
     await expect(show.getByText(/^Aucun instantané/)).toBeVisible();
     await expect(show.getByText(/^Aucun look\./)).toBeVisible();

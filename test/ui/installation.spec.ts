@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openPage } from "./nav.js";
 import type { InstallPreview } from "../../src/plugins/light/data/install-plan.js";
 import { decodeInstallUpload } from "../../src/plugins/light/data/install-wire.js";
 
@@ -20,7 +21,7 @@ async function files(page: Page, admin: boolean, english = false): Promise<void>
   await page.locator("form.pin-login select").selectOption(admin ? "admin" : "regisseur");
   await page.getByPlaceholder(/PIN/).fill(admin ? "9999" : "1234");
   await page.locator("form.pin-login button").click();
-  await page.locator("nav.pages").getByRole("button", { name: english ? "Files" : "Fichiers", exact: true }).click();
+  await openPage(page, english ? "Files" : "Fichiers", true);
 }
 
 test("installation export and import follow the checked tree and resolve a show conflict as a copy", async ({ page }, testInfo) => {

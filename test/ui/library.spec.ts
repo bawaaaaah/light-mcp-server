@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { trackLibrary, type LibraryScenario } from "./command.js";
+import { openPage } from "./nav.js";
 
 async function signIn(page: Page): Promise<void> {
   await page.goto("/");
@@ -46,7 +47,7 @@ test("library: list and filters, duplicate, forward to another (alias), delete t
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1400, height: 900 });
   await signIn(page);
-  await page.locator("nav.pages button", { hasText: "Bibliothèque" }).click();
+  await openPage(page, "Bibliothèque");
   const table = page.locator("table.library-table");
   await expect(row(page, "Mode Par")).toHaveCount(1);
   // the patched spot is used here; the filter keeps only what this venue uses
@@ -125,7 +126,7 @@ test("library: a definition in use asks before going, and two files of one model
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1400, height: 900 });
   await signIn(page);
-  await page.locator("nav.pages button", { hasText: "Bibliothèque" }).click();
+  await openPage(page, "Bibliothèque");
   // in use: the plan names the fixture, the button waits for « Le faire quand même »
   await page.getByRole("button", { name: "Actions sur Test Spot 7" }).click();
   await page.getByRole("dialog", { name: "Actions sur Test Spot 7" }).getByRole("button", { name: /Supprimer/ }).click();
@@ -165,7 +166,7 @@ for (const [label, viewport, mobile] of [
     await signIn(page);
     // a long model and file name must wrap or scroll inside the table, never widen the page
     await api(page, "library.duplicate", { id: "shared/mode-par.qxf", model: "Projecteur-a-tres-long-nom-sans-espace-pour-le-test" });
-    await page.locator("nav.pages button", { hasText: "Bibliothèque" }).first().click();
+    await openPage(page, "Bibliothèque");
     await expect(row(page, "Mode Par")).toHaveCount(1);
     await expect(page.locator(".library-table .model", { hasText: "Projecteur-a-tres-long" })).toHaveCount(1);
     expect(await page.evaluate<number>("document.documentElement.scrollWidth")).toBeLessThanOrEqual(viewport.width);
@@ -201,7 +202,7 @@ test("library in English", async ({ page }) => {
   await signIn(page);
   await page.evaluate(() => localStorage.setItem("lang", "en"));
   await page.reload();
-  await page.locator("nav.pages button", { hasText: "Library" }).click();
+  await openPage(page, "Library");
   await expect(page.getByRole("heading", { name: /^Library/ })).toBeVisible();
   await expect(page.getByLabel("Used in this venue")).toBeVisible();
   await page.evaluate(() => localStorage.setItem("lang", "fr"));
@@ -210,7 +211,7 @@ test("library in English", async ({ page }) => {
 test("library by keyboard: the menu's arrows, the dialog takes the focus and gives it back to the row's ⋯", async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await signIn(page);
-  await page.locator("nav.pages button", { hasText: "Bibliothèque" }).click();
+  await openPage(page, "Bibliothèque");
   const actions = page.getByRole("button", { name: "Actions sur Test Mode Par", exact: true });
   await actions.focus();
   await page.keyboard.press("Enter");
@@ -232,7 +233,7 @@ test("library by keyboard: the menu's arrows, the dialog takes the focus and giv
 test("library: a Latin-1 .qxf imported from the Import page is kept byte for byte", async ({ page }) => {
   const errors = watchErrors(page);
   await signIn(page);
-  await page.locator("nav.pages button", { hasText: "Import" }).click();
+  await openPage(page, "Import");
   const latin = readFileSync(new URL("../fixtures/latin1-eclat.qxf", import.meta.url));
   await page.locator('input[type=file][accept=".qxf"]').setInputFiles({ name: "eclat-latin1.qxf", mimeType: "text/xml", buffer: latin });
   await expect(page.locator(".added-definitions")).toContainText("✔ eclat-latin1.qxf");
@@ -249,7 +250,7 @@ test("library: a dialog opened from the trash gives the keyboard back to its but
   await signIn(page);
   const copy = (await api(page, "library.duplicate", { id: "shared/mode-par.qxf", model: "Focus Probe" })) as { id: string };
   await api(page, "library.delete", { id: copy.id });
-  await page.locator("nav.pages button", { hasText: "Bibliothèque" }).click();
+  await openPage(page, "Bibliothèque");
   // a row's menu used first: its ⋯ must not take the focus back later
   await page.getByRole("button", { name: "Actions sur Test Mode Par", exact: true }).click();
   await page.getByRole("dialog", { name: "Actions sur Test Mode Par", exact: true }).getByRole("button", { name: /Dupliquer/ }).click();
@@ -290,7 +291,7 @@ test("library by keyboard: a row deleted from its menu gives the focus to the ne
   await api(page, "library.duplicate", { id: "shared/mode-par.qxf", model: "Focus Last" });
   const trashed = (await api(page, "library.duplicate", { id: "shared/mode-par.qxf", model: "Focus Trash" })) as { id: string };
   await api(page, "library.delete", { id: trashed.id }); // something in the trash: its « Vider » button shows
-  await page.locator("nav.pages button", { hasText: "Bibliothèque" }).click();
+  await openPage(page, "Bibliothèque");
   // a dialog of the trash first: its section must not be where a later row action sends the keyboard
   const empty = page.getByRole("button", { name: "Vider la corbeille" });
   await empty.click();
@@ -314,7 +315,7 @@ test("library by keyboard: the last row of a page deleted gives the focus to the
   await signIn(page);
   // more rows than a page (100): the row after the page's last one is not drawn until the list is read again
   for (let n = 0; n < 102; n++) await api(page, "library.duplicate", { id: "shared/mode-par.qxf", model: `Bulk ${String(n).padStart(3, "0")}` });
-  await page.locator("nav.pages button", { hasText: "Bibliothèque" }).click();
+  await openPage(page, "Bibliothèque");
   await page.getByRole("searchbox", { name: "Rechercher" }).fill("bulk");
   const buttons = page.locator("table.library-table button.row-actions");
   await expect(buttons).toHaveCount(100);

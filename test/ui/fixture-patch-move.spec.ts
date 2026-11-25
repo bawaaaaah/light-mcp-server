@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openPage } from "./nav.js";
 import { command } from "./command.js";
 
 for (const { width, height } of [{ width: 1400, height: 900 }, { width: 390, height: 844 }]) {
@@ -11,7 +12,7 @@ for (const { width, height } of [{ width: 1400, height: 900 }, { width: 390, hei
     const position = async () => (await command<{ id: string; address: number }[]>(request, "venue.fixture.list")).find(({ id }) => id === fixture.id)?.address;
     try {
       await page.goto("/#token=ui-test-token");
-      await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+      await openPage(page, "Lieu");
       await page.getByRole("row", { name: /Barre à déplacer/ }).click({ button: "right" });
       const menu = page.getByRole("dialog", { name: "Réglages de l'appareil" });
       const address = menu.getByLabel("Adresse DMX");
@@ -58,7 +59,7 @@ test("a draft move cannot follow the fixture ID into another open show", async (
   const other = await command<{ id: string }>(request, "show.create", { name: "Show distinct", venue: "copy", open: false });
   try {
     await page.goto("/#token=ui-test-token");
-    await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+    await openPage(page, "Lieu");
     await page.getByRole("row", { name: /Barre de test/ }).click({ button: "right" });
     const menu = page.getByRole("dialog", { name: "Réglages de l'appareil" });
     const address = menu.getByLabel("Adresse DMX");

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { onceDialog } from "./dialogs.js";
+import { openPage } from "./nav.js";
 
 /**
  * T41, colour presets with favourites (docs/specs/presets-songs-notes.md, « Presets de couleur »): created on the Show
@@ -64,7 +65,7 @@ test("colour presets: the Show page creates them in the show or the library, say
   await login(page);
   const { done } = await setUp(page);
   try {
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     const section = page.locator("section.colours");
     await section.scrollIntoViewIfNeeded();
     const form = section.getByRole("form", { name: "Nouveau preset de couleur" });
@@ -129,7 +130,7 @@ test("colour presets: the look editor picks a saved colour beside a colour field
   await asDesk(page, "colour.preset.put", { preset: { name: "Rose T41", color: "#ff66aa" }, favorite: true });
   await asDesk(page, "look.put", { look: { id: "t41-plat", name: "T41 plat", canvas, technique: { kind: "plat", color: "#00ff00" } } });
   try {
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     await page.getByRole("button", { name: "Modifier T41 plat" }).click();
     const editor = page.locator(".look-editor");
     const picker = editor.locator(".colour-with-presets").first().getByRole("button");
@@ -164,7 +165,7 @@ test("blanc automatique is a keyboard-accessible look option that persists (T42)
   const { canvas } = (await asDesk(page, "look.get", { id: "checker" })) as { canvas: string };
   await asDesk(page, "look.put", { look: { id, name: "T42 White", canvas, technique: { kind: "plat", color: "#ff8060" } } });
   try {
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     const edit = page.getByRole("button", { name: "Modifier T42 White" });
     await edit.click();
     const editor = page.locator(".look-editor");
@@ -204,7 +205,7 @@ test("explicit and automatic W survive preset editing and replacement (T42)", as
   const automatic = await savePreset("T42 gris", "#808080");
   await asDesk(page, "look.put", { look: { id, name: "T42 Preset", canvas, technique: { kind: "plat", color: "#123456+w0" }, autoWhite: true } });
   try {
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     const section = page.locator("section.colours");
     await section.getByRole("button", { name: "Modifier la couleur T42 explicite" }).click();
     const form = section.getByRole("form", { name: "Modifier la couleur « T42 explicite »" });
@@ -300,7 +301,7 @@ test("colour presets: applied by hand from a fixture's panel, the Live widget an
     // a fixture's panel (Venue page): its colour section applies to that fixture only
     await asDesk(page, "colour.release", { group: "t41-face" });
     await asDesk(page, "venue.fixture.put", { fixture: { ...barPatch, position: { x: 0, y: 1, z: 3 } } });
-    await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+    await openPage(page, "Lieu");
     const body = page.locator(`.stage-plan g.fixture[data-fixture="${bars[0]}"]`).first();
     await body.scrollIntoViewIfNeeded();
     await body.click();
@@ -336,7 +337,7 @@ test("a manually held wheel fader displays the sent slot and gives back its comm
   await asDesk(page, "colour.preset.put", { preset: { name: "Bleu roue T41", color: "#0000ff" }, favorite: true });
   try {
     await asDesk(page, "look.go", { id, fade: 0 });
-    await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+    await openPage(page, "Lieu");
     await page.locator('.stage-plan g.fixture[data-fixture="spot"]').press("Enter");
     const panel = page.locator(".fixture-panel");
     const fader = panel.locator(".fader", { has: page.getByRole("slider", { name: /Color Wheel$/ }) });
@@ -408,7 +409,7 @@ test("the Show colours can be managed by touch on a landscape tablet (T41)", asy
   try {
     await asDesk(page, "colour.preset.put", { preset: { name: "Rouge tablette T41", color: "#ff0000" }, favorite: true });
     await asDesk(page, "colour.preset.put", { preset: { name: "Vert tablette T41", color: "#00ff00" }, scope: "personal", favorite: true });
-    await page.locator("nav.pages").getByRole("button", { name: "Show" }).tap();
+    await openPage(page, "Show");
     const section = page.locator("section.colours");
     await section.scrollIntoViewIfNeeded();
     const favourite = section.getByRole("button", { name: "Monter Vert tablette T41 dans les favoris" });

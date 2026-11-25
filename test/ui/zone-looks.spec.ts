@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
+import { openPage } from "./nav.js";
 
 /**
  * T28 (docs/specs/ui-dashboards.md, « Éditeur d'effets » and « Zones »): looks by zone. In the look editor's move, the
@@ -67,7 +68,7 @@ async function withStage(page: Page, body: () => Promise<void>, lectern = false)
 const savedMove = async (page: Page) => ((await desk(page, "look.get", { id: LOOK })) as { move: { shape: string; at?: { zone?: string; path?: SavedPath } } }).move;
 
 async function openEditor(page: Page): Promise<Locator> {
-  await page.locator("nav.pages button", { hasText: "Show" }).click();
+  await openPage(page, "Show");
   await page.getByRole("button", { name: "Modifier T28 lyres" }).click();
   const editor = page.locator(".look-editor");
   await expect(editor).toBeVisible();
@@ -304,7 +305,7 @@ test("T28 review: a NEW path look saved with warnings and saved again is one loo
     page,
     async () => {
       try {
-        await page.locator("nav.pages button", { hasText: "Show" }).click();
+        await openPage(page, "Show");
         await page.getByRole("button", { name: "+ Nouveau look" }).click();
         const editor = page.locator(".look-editor").last();
         await editor.getByLabel("Nom", { exact: true }).fill("T28 nouveau");
@@ -484,7 +485,7 @@ test("T28 review: a Zones widget on a group without heads says why; a pan/tilt p
       await editor.getByRole("button", { name: /T28 face/ }).click();
       await expect(editor.getByTestId("path-stop").first()).toContainText("pas sur le plan (pan / tilt)");
       await editor.getByRole("button", { name: "Fermer", exact: true }).click();
-      await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+      await openPage(page, "Lieu");
       const del = page.getByRole("button", { name: "Supprimer T28 fond" }).first();
       await del.scrollIntoViewIfNeeded();
       const box = (await del.boundingBox())!;

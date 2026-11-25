@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openPage } from "./nav.js";
 import type { MappingDraft } from "../../web/src/mappingActions.js";
 
 async function desk<T>(page: Page, name: string, data: unknown = {}): Promise<T> {
@@ -11,7 +12,7 @@ for (const { width, height } of [{ width: 1400, height: 900 }, { width: 390, hei
   test(`the pad learns both MIDI axes at ${width} px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height });
     await page.goto("/#token=ui-test-token");
-    await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+    await openPage(page, "Lieu");
     await page.locator('.stage-plan g.fixture[data-fixture="spot"]').press("Enter");
     const panel = page.locator(".fixture-panel");
     const port = "Web MIDI · Test XY";
@@ -60,7 +61,7 @@ for (const { width, height } of [{ width: 1400, height: 900 }, { width: 390, hei
         return journal[0]?.calls.at(-1);
       }).toMatchObject({ command: "position.set", ok: false });
 
-      await page.locator("nav.pages").getByRole("button", { name: "MIDI", exact: true }).click();
+      await openPage(page, "MIDI", true);
       await page.getByRole("button", { name: "Modifier Lyre · Tilt MIDI" }).click();
       const editor = page.getByRole("dialog");
       await expect(editor.getByLabel("Action")).toHaveValue("tilt");
@@ -96,7 +97,7 @@ test("a delayed Pan mapping request cannot write into another show sharing its f
   const current = await page.request.get("/api/plugins/light/state", { headers });
   const { show, showGeneration, midiShowSession } = (await current.json()) as { show: { id: string }; showGeneration: string; midiShowSession: string };
   await page.goto("/#token=ui-test-token");
-  await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+  await openPage(page, "Lieu");
   await page.locator('.stage-plan g.fixture[data-fixture="spot"]').press("Enter");
   await page.locator(".fixture-panel").getByRole("button", { name: "Pan MIDI" }).click();
   const editor = page.getByRole("dialog", { name: "Lyre · Pan MIDI" });
@@ -144,7 +145,7 @@ test("a delayed Pan mapping request cannot write into another show sharing its f
 test("a relative Pan encoder keeps its encoding, step and feedback when learned and reopened", async ({ page }, info) => {
   await page.setViewportSize({ width: 1180, height: 820 });
   await page.goto("/#token=ui-test-token");
-  await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+  await openPage(page, "Lieu");
   await page.locator('.stage-plan g.fixture[data-fixture="spot"]').press("Enter");
   await page.locator(".fixture-panel").getByRole("button", { name: "Pan MIDI" }).click();
   const dialog = page.getByRole("dialog", { name: "Lyre · Pan MIDI" });
@@ -183,7 +184,7 @@ test("a relative Pan encoder keeps its encoding, step and feedback when learned 
     expect(report[0]?.manual.pan).toBeCloseTo(0.37);
     expect(report[0]?.manual.tilt).toBe(0.65);
 
-    await page.locator("nav.pages").getByRole("button", { name: "MIDI", exact: true }).click();
+    await openPage(page, "MIDI", true);
     await page.getByRole("button", { name: "Modifier Lyre · Pan MIDI" }).click();
     const editor = page.getByRole("dialog");
     await expect(editor.getByLabel("Encodage du CC")).toHaveValue("relative-offset");

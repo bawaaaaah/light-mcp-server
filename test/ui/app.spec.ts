@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, request as pwRequest, test as base, type APIRequestContext, type Dialog, type Locator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
+import { openPage } from "./nav.js";
 import { command as runCommand } from "./command.js";
 import { onceDialog, onDialog } from "./dialogs.js";
 
@@ -192,7 +193,7 @@ test("signs in with the token by default, and the menu bar's token link signs in
 test("share link: Settings builds it from a user and a PIN, and it signs in as that user", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page, "9999");
-  await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+  await openPage(page, "Réglages");
   const share = page.locator(".share-link");
   await share.locator("select").selectOption("benevole");
   await share.getByPlaceholder("PIN").fill("5678");
@@ -235,7 +236,7 @@ test("share link: Settings builds it from a user and a PIN, and it signs in as t
 test("AI connection page: the token holder gets ready-to-paste snippets, a volunteer has no such page", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/#token=ui-test-token");
-  await page.locator("nav.pages button", { hasText: "Connexion IA" }).click();
+  await openPage(page, "Connexion IA");
   await expect(page.locator(".connect-fields")).toContainText("/mcp");
   await expect(page.locator(".code-block").first()).toContainText("claude mcp add --transport http light");
   await expect(page.locator(".code-block").first()).not.toContainText("ui-test-token");
@@ -253,7 +254,7 @@ test("files: a new show opens on every screen, keeps backups, resets, and the fi
   const errors = watchErrors(page);
   onDialog(page, (d) => void d.accept());
   await login(page, "9999");
-  await page.locator("nav.pages button", { hasText: "Fichiers" }).click();
+  await openPage(page, "Fichiers");
   const files = page.locator(".files");
   await files.getByPlaceholder("Nom du show", { exact: true }).fill("Essai");
   await files.getByRole("button", { name: "Créer et ouvrir" }).click();
@@ -282,7 +283,7 @@ test("snapshots: save the whole state, choose it as Panic's safe state, Panic br
   await api(page, "look.stopall");
   await api(page, "look.go", { id: "hole" });
   await api(page, "group.level", { id: "master", level: 0.6 });
-  await page.locator("nav.pages button", { hasText: "Show" }).first().click();
+  await openPage(page, "Show");
   const box = page.locator(".snapshots");
   await box.getByPlaceholder("Nom de l'instantané").fill("Accueil");
   await box.getByRole("button", { name: "Enregistrer l'état actuel" }).click();
@@ -313,7 +314,7 @@ test("users: the administrator adds a user with a PIN and a security key, who th
   await cdp.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", transport: "usb", hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
   const origin = `http://localhost:${PORT}`;
   await page.goto(`${origin}/#token=ui-test-token`);
-  await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+  await openPage(page, "Réglages");
   const users = page.locator(".users");
   await users.getByLabel("Nom de l'utilisateur").fill("Régie test");
   await users.getByLabel("Rôle", { exact: true }).selectOption("regisseur");
@@ -339,7 +340,7 @@ test("users: the administrator adds a user with a PIN and a security key, who th
   await page.getByRole("button", { name: "Quitter" }).click();
   await page.goto("about:blank");
   await page.goto(`${origin}/#token=ui-test-token`);
-  await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+  await openPage(page, "Réglages");
   await page.locator(".users-table tr", { hasText: "Régie test" }).getByRole("button", { name: "Supprimer" }).click();
   await expect(page.locator(".users-table")).not.toContainText("Régie test");
   expect(errors.filter((e) => !e.includes("status of 401"))).toEqual([]);
@@ -396,7 +397,7 @@ test("guided import: a .qxf added from the browser, then a QLC+ workspace into a
     const show = await createdShow();
     if (show && (await shows(d)).some((row) => row.active && row.id === show.id)) await d.call("show.open", { id: active.id });
   });
-  await page.locator("nav.pages button", { hasText: "Import" }).click();
+  await openPage(page, "Import");
   const fixture = (name: string) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url));
   // a model the library does not have yet (the server's spot.qxf is « Spot 7 »: the same model would be said already there, T40)
   const spot = fixture("spot.qxf").toString().replace("<Model>Spot 7</Model>", "<Model>Spot T34</Model>");
@@ -500,14 +501,14 @@ test("tempo source: chosen in the MIDI page, and « ↺ MIDI » gives Ableton th
   await login(page);
   const tempo = async () => (await api(page, "tempo.get")) as { bpm: number; source: string };
   const before = await tempo();
-  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await openPage(page, "MIDI");
   await page.getByLabel("Le tempo suit").selectOption("manual");
   await expect.poll(async () => (await tempo()).source).toBe("manual");
   // Ableton plays: its clock arrives, not followed
   await page.evaluate(`window.__clock = setInterval(() => fetch("/api/plugins/light/commands/midi.in", { method: "POST", headers: { authorization: "Bearer " + sessionStorage.getItem("token"), "content-type": "application/json" }, body: JSON.stringify({ port: "Web MIDI · test", bytes: [248] }) }), 20)`);
   try {
     await expect(page.locator("small.hint", { hasText: "horloge reçue" })).toBeVisible();
-    await page.locator("nav.pages button", { hasText: "Live" }).click();
+    await openPage(page, "Live");
     const back = page.getByRole("button", { name: "Ableton joue : suivre à nouveau son horloge MIDI" }); // « ↺ MIDI », or « ↺ » in a narrow Tap
     await expect(back).toBeVisible();
     await back.click();
@@ -1078,7 +1079,7 @@ test("roles: a volunteer sees Live, Lieu and Bibliothèque (to consult) and thei
   await expect(page.getByRole("button", { name: "Modifier la disposition" })).toHaveCount(0); // no layout editing
   await page.getByRole("button", { name: "Quitter" }).click();
   await login(page, "9999");
-  await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+  await openPage(page, "Réglages");
   const panic = page.getByLabel("Bénévole · Panic");
   await expect(panic).toBeChecked();
   await panic.uncheck();
@@ -1089,7 +1090,7 @@ test("roles: a volunteer sees Live, Lieu and Bibliothèque (to consult) and thei
   await expect(page.locator(".dgrid button", { hasText: "Panic neutre" })).toBeDisabled();
   await page.getByRole("button", { name: "Quitter" }).click();
   await login(page, "9999");
-  await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+  await openPage(page, "Réglages");
   await page.getByLabel("Bénévole · Panic").check();
   await expect(page.getByLabel("Bénévole · Panic")).toBeChecked();
   expect(errors.filter((e) => !e.includes("status of 401"))).toEqual([]);
@@ -1113,13 +1114,13 @@ test("my account: signed in with the token, create my administrator account, the
   await page.getByRole("button", { name: "Quitter" }).click();
   await page.getByRole("button", { name: "Entrer avec une clé de sécurité" }).click();
   await expect(page.locator(".role")).toHaveText("Moi");
-  await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+  await openPage(page, "Réglages");
   await expect(page.locator(".users-table tr", { hasText: "Moi" })).toContainText("c'est vous"); // one cannot delete oneself
   // clean up with the token
   await page.getByRole("button", { name: "Quitter" }).click();
   await page.goto("about:blank");
   await page.goto(`http://localhost:${PORT}/#token=ui-test-token`);
-  await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+  await openPage(page, "Réglages");
   await page.locator(".users-table tr", { hasText: "Moi" }).getByRole("button", { name: "Supprimer" }).click();
   await expect(page.locator(".users-table")).not.toContainText("Moi");
   expect(errors.filter((e) => !e.includes("status of 401"))).toEqual([]);
@@ -2660,7 +2661,7 @@ test("dashboards: leaving the Live drops its reads: no retry goes out after it",
   try {
     await login(page);
     await expect.poll(() => tries).toBeGreaterThanOrEqual(1);
-    await page.locator("nav.pages button", { hasText: "Mon compte" }).click(); // the Live leaves before its retries are due
+    await openPage(page, "Mon compte"); // the Live leaves before its retries are due
     const left = tries;
     await page.waitForTimeout(1500); // past the retry's wait (1 s)
     expect(tries).toBe(left);
@@ -2689,7 +2690,7 @@ test("dashboards: a refresh coming after the Live left starts no read", async ({
     expect(other, "an exclusive set to put the look in").toBeTruthy();
     await sets.selectOption(other!);
     await page.keyboard.press("Escape");
-    await page.locator("nav.pages button", { hasText: "Mon compte" }).click(); // the Live leaves; then the answer comes
+    await openPage(page, "Mon compte"); // the Live leaves; then the answer comes
     let reads = 0;
     page.on("request", (r) => /\/commands\/(look|group|fader|snapshot)\.list$/.test(r.url()) && reads++);
     answer();
@@ -2969,19 +2970,19 @@ test("a group list answer that lands late does not rewrite the fader", async ({ 
 test("DCA limits: a max set on the Show page stops the fader on the dashboard", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "Show" }).click();
+  await openPage(page, "Show");
   const max = page.getByLabel("max Master");
   await max.fill("50");
   await max.blur();
   await expect.poll(async () => ((await api(page, "group.list")) as { id: string; limits?: { max?: number } }[]).find((g) => g.id === "master")?.limits?.max).toBe(0.5);
-  await page.locator("nav.pages button", { hasText: "Live" }).click();
+  await openPage(page, "Live");
   await expect(page.locator(".fader .mark.max")).toBeVisible();
   const fader = page.getByLabel("DCA Master");
   await fader.fill("1000"); // pushed to the top…
   await expect(page.locator(".cell .fader .value").first()).toHaveText(/^50%/); // …it stops at the max, and is shown there
   await expect.poll(async () => (await dmx(page))[0]).toBe(128);
   await page.screenshot({ path: "test-results/dca-limits.png", fullPage: true });
-  await page.locator("nav.pages button", { hasText: "Show" }).click();
+  await openPage(page, "Show");
   await page.getByLabel("max Master").fill("");
   await page.getByLabel("max Master").blur();
   await expect.poll(async () => ((await api(page, "group.list")) as { id: string; limits?: { max?: number } }[]).find((g) => g.id === "master")?.limits?.max).toBeUndefined();
@@ -2993,7 +2994,7 @@ test("show page: right-click a look to edit, start, duplicate it, with its previ
   const errors = watchErrors(page);
   await login(page);
   await api(page, "look.stopall");
-  await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+  await openPage(page, "Show", true);
   const row = page.locator("tr", { has: page.locator("button.look", { hasText: "checker" }) });
   await row.locator("td").nth(1).click({ button: "right" });
   const menu = page.getByRole("dialog", { name: "Look" });
@@ -3020,7 +3021,7 @@ test("venue: right-click a zone to edit it, and move zones only once allowed", a
   await api(page, "stage.zone.put", { zone: { id: "test-zone", name: "Zone test", type: "riser", polygon: [[-1, 2], [1, 2], [1, 3], [-1, 3]], floorHeight: 0.4 } });
   const zone = async () => ((await api(page, "stage.zone.list")) as { id: string; name: string; polygon: [number, number][]; floorHeight: number }[]).find((z) => z.id === "test-zone")!;
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+    await openPage(page, "Lieu");
     const shape = page.locator('.stage-plan g.zone[data-zone="test-zone"] polygon').first();
     await shape.scrollIntoViewIfNeeded();
     // not allowed yet: dragging it does nothing
@@ -3062,7 +3063,7 @@ test("venue: a canvas is deleted from its list after asking, and gone from venue
   await api(page, "venue.canvas.put", { canvas: { id: "test-canvas", name: "Canevas test", cells: 2, render: [{ from: 0, to: 1, targets: [{ fixture: "bar-0", head: -1 }] }] } });
   const listed = async () => ((await api(page, "venue.canvas.list")) as { id: string }[]).some((c) => c.id === "test-canvas");
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+    await openPage(page, "Lieu");
     const del = page.getByRole("button", { name: "Supprimer Canevas test" });
     const row = page.locator("li", { has: del });
     await expect(row).toHaveCount(1);
@@ -3087,7 +3088,7 @@ test("venue: a canvas is deleted from its list after asking, and gone from venue
 /** A canvas of bar-0's four heads, one cell each, for the canvas editor's tests. */
 const editableCanvas = { id: "test-edit", name: "Canevas éditable", cells: 4, render: [0, 1, 2, 3].map((h) => ({ from: h, to: h, targets: [{ fixture: "bar-0", head: h }] })) };
 async function openCanvasEditor(page: Page): Promise<Locator> {
-  await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+  await openPage(page, "Lieu");
   await page.getByRole("button", { name: "Éditer Canevas éditable" }).click();
   const dialog = page.getByRole("dialog", { name: /Éditer le canevas · Canevas éditable/ });
   await expect(dialog.getByRole("listbox").getByRole("option")).toHaveCount(4);
@@ -3570,7 +3571,7 @@ test("canvas editor on a phone: the question about the looks shows on screen, ta
 test("show page: between buttons, the last one started covers, or the highest value", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+  await openPage(page, "Show", true);
   const merge = page.getByLabel("Entre les boutons");
   await expect(merge).toHaveValue("last"); // as before, by default
   await merge.selectOption("highest");
@@ -3594,7 +3595,7 @@ test("show page: a long list of looks is searched and filtered by its QLC+ folde
   }));
   for (const look of extra) await api(page, "look.put", { look });
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+    await openPage(page, "Show", true);
     await expect(page.getByRole("heading", { name: /Looks \(11\)/ })).toBeVisible();
     await page.getByLabel("Dossier").selectOption("Machines");
     await expect(page.getByRole("heading", { name: /Looks \(2 \/ 11\)/ })).toBeVisible();
@@ -3621,7 +3622,7 @@ test("show page: looks group by folder, unfolded, and folding hides only its gro
   ];
   for (const l of extra) await api(page, "look.put", { look: l });
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+    await openPage(page, "Show", true);
     // one header per folder, sorted, « sans dossier » last, every group unfolded
     await expect(page.locator("tr.group-row button")).toHaveText(["▾ Chants (2)", "▾ Machines (3)", "▾ Sans dossier (5)"]);
     await expect(page.locator("button.look", { hasText: "Méca 2" })).toBeVisible();
@@ -3659,7 +3660,7 @@ test("show page: a right-click moves a look to another folder", async ({ page })
   ];
   for (const l of extra) await api(page, "look.put", { look: l });
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+    await openPage(page, "Show", true);
     await page.locator("button.look", { hasText: "Méca 0" }).click({ button: "right" });
     const menu = page.getByRole("dialog", { name: "Look", exact: true });
     await expect(menu).toBeVisible();
@@ -3684,7 +3685,7 @@ test("show page: the editor's folder field survives the tags field, and creates 
   const canvas = ((await api(page, "venue.canvas.list")) as { id: string }[])[0]!.id;
   await api(page, "look.put", { look: folderLook("edn-solo", "Soliste", ["dossier:Machines"], canvas) });
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+    await openPage(page, "Show", true);
     await page.getByLabel("Modifier Soliste").click();
     const dialog = page.getByRole("dialog", { name: "Soliste" });
     const folderField = dialog.getByLabel("Dossier", { exact: true });
@@ -3725,7 +3726,7 @@ test("show page: an empty or doubled folder tag counts for nothing, the first fo
   ];
   for (const l of extra) await api(page, "look.put", { look: l });
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+    await openPage(page, "Show", true);
     // the empty tag makes no group and no option; deduped, sorted, « sans dossier » last
     await expect(page.locator("tr.group-row button")).toHaveText(["▾ Chants (1)", "▾ Machines (3)", "▾ Sans dossier (5)"]);
     const folders = await page.getByLabel("Dossier").locator("option").evaluateAll((os) => os.map((o) => (o as unknown as { value: string }).value));
@@ -3762,7 +3763,7 @@ test("show page: picked looks drag together onto a folder header", async ({ page
   ];
   for (const l of extra) await api(page, "look.put", { look: l });
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+    await openPage(page, "Show", true);
     // ⌘/Ctrl picks two looks of the same folder (a click without modifiers launches and selects nothing)
     await page.locator("button.look", { hasText: "Trapeze 0" }).click({ modifiers: ["ControlOrMeta"] });
     await page.locator("button.look", { hasText: "Trapeze 1" }).click({ modifiers: ["ControlOrMeta"] });
@@ -3796,7 +3797,7 @@ test("show page: a look's menu creates a folder and goes straight into it", asyn
   const canvas = ((await api(page, "venue.canvas.list")) as { id: string }[])[0]!.id;
   await api(page, "look.put", { look: folderLook("new-mc", "Méca 0", ["dossier:Machines"], canvas) });
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+    await openPage(page, "Show", true);
     await page.locator("button.look", { hasText: "Méca 0" }).click({ button: "right" });
     const menu = page.getByRole("dialog", { name: "Look", exact: true });
     await menu.getByRole("textbox", { name: "Nouveau dossier…" }).fill("Véranda");
@@ -3819,7 +3820,7 @@ test("show page: the looks bar creates a folder, empty or from the picked looks"
   const extra = [folderLook("bar-a", "Trapeze 0", [], canvas), folderLook("bar-b", "Trapeze 1", [], canvas)];
   for (const l of extra) await api(page, "look.put", { look: l });
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+    await openPage(page, "Show", true);
     // the ✔ stays disabled while the name is empty
     await page.getByRole("button", { name: "📁 Nouveau dossier…" }).click();
     const bar = page.locator(".folder-create");
@@ -3854,7 +3855,7 @@ test("show page: Ctrl+click on a mac selects instead of opening the menu", async
   const canvas = ((await api(page, "venue.canvas.list")) as { id: string }[])[0]!.id;
   await api(page, "look.put", { look: folderLook("mctrl", "Orchidée", [], canvas) });
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+    await openPage(page, "Show", true);
     // Ctrl+click is a right-click for the browser: here it selects, like ⌘ does
     await page.locator("button.look", { hasText: "Orchidée" }).click({ modifiers: ["Control"] });
     await expect(page.getByRole("dialog")).toHaveCount(0); // no look menu opened
@@ -3877,7 +3878,7 @@ test("show page: folders nest by path, from the menu and by dragging a header on
   for (const l of extra) await api(page, "look.put", { look: l });
   await api(page, "show.folder.create", { folder: "Bois" });
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+    await openPage(page, "Show", true);
     // a sub-folder is created from the header's menu, with the parent's name ready before the last segment
     await page.locator("tr.group-row[data-folder=Nid]").click({ button: "right" });
     const menu = page.getByRole("dialog", { name: "Dossier", exact: true });
@@ -3947,7 +3948,7 @@ test("show page: a folder header is renamed or disbanded from its menu", async (
   const extra = [folderLook("head-a", "Méca 0", ["dossier:Machines"], canvas), folderLook("head-b", "Méca 1", ["dossier:Machines"], canvas)];
   for (const l of extra) await api(page, "look.put", { look: l });
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+    await openPage(page, "Show", true);
     const menu = page.getByRole("dialog", { name: "Dossier", exact: true });
     // rename: the tag is rewritten on every look of the folder
     await page.locator("tr.group-row[data-folder=Machines]").click({ button: "right" });
@@ -3980,7 +3981,7 @@ test("show page: a parent folder with no look of its own still has its menu", as
   const deep = folderLook("deep-a", "Profond", ["dossier:Haut/Bas"], canvas);
   await api(page, "look.put", { look: deep });
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+    await openPage(page, "Show", true);
     const menu = page.getByRole("dialog", { name: "Dossier", exact: true });
     // « Haut » only exists as the parent of « Haut/Bas »: its header opens the menu all the same
     await page.locator("tr.group-row[data-folder=Haut]").click({ button: "right" });
@@ -4002,7 +4003,7 @@ test("show page: a deleted look comes back from « Récemment supprimés »", as
   const canvas = ((await api(page, "venue.canvas.list")) as { id: string }[])[0]!.id;
   await api(page, "look.put", { look: { id: "ephemere", name: "Éphémère", canvas, technique: { kind: "plat", color: "#00ff00" }, timing: { every: { beats: 1 }, attack: 0, order: "loop", entryFade: 0 } } });
   await api(page, "look.delete", { id: "ephemere" });
-  await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+  await openPage(page, "Show", true);
   await expect(page.locator("button.look", { hasText: "Éphémère" })).toHaveCount(0);
   const bin = page.locator("details.recently-deleted");
   await bin.locator("summary").click();
@@ -4020,7 +4021,7 @@ test("settings: recent activity says who did what, from where, a dragged fader o
   await page.locator("button.look", { hasText: "hole" }).first().click();
   for (const level of [0.2, 0.4, 0.6]) await api(page, "group.level", { id: "master", level });
   await api(page, "group.level", { id: "master", level: 1 });
-  await page.locator("nav.pages").getByRole("button", { name: "Réglages" }).click();
+  await openPage(page, "Réglages");
   const log = page.locator("table.activity");
   await expect(log.locator("tr", { hasText: "Niveau de groupe" }).first()).toContainText("×4");
   await expect(log.locator("tr", { hasText: "Lancer un look" }).first()).toContainText("Régisseur");
@@ -4041,7 +4042,7 @@ test("settings: a change is undone from its line in the recent activity, after s
   await login(page);
   const look = (await api(page, "look.get", { id: "masks" })) as { name: string };
   await api(page, "look.put", { look: { ...look, name: "Masques bleus" } });
-  await page.locator("nav.pages").getByRole("button", { name: "Réglages" }).click();
+  await openPage(page, "Réglages");
   const line = page.locator("table.activity tr", { hasText: "masks" }).filter({ has: page.getByRole("button", { name: /Annuler cette modification/ }) }).first();
   await expect(line).toBeVisible();
   await expect(page.locator("table.activity tr", { hasText: "Niveau de groupe" }).getByRole("button", { name: /Annuler/ })).toHaveCount(0); // a level is state
@@ -4059,7 +4060,7 @@ test("settings: who is online, this page included", async ({ page, browser }) =>
   const tablet = await other.newPage();
   await login(tablet, "5678"); // a volunteer on a tablet
   await login(page, "9999");
-  await page.locator("nav.pages").getByRole("button", { name: "Réglages" }).click();
+  await openPage(page, "Réglages");
   const online = page.locator("ul.online");
   await expect(online.locator("li", { hasText: "Bénévole" })).toBeVisible();
   await expect(online.locator("li", { hasText: "cette page" })).toContainText("Administrateur");
@@ -4075,7 +4076,7 @@ test("midi page: mappings in number order, and a search past a handful", async (
   for (const n of numbers) await api(page, "midi.mapping.put", { mapping: { id: `sort-${n}`, label: `Tri ${n}`, input: { type: "note", channel: 9, number: n }, on: { command: "look.go", args: { id: "hole" } } } });
   await api(page, "midi.mapping.put", { mapping: { id: "sort-bend", label: "Molette basse", input: { type: "pitchbend", channel: 9, number: 0 }, threshold: 64, on: { command: "look.go", args: { id: "hole" } } } });
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "MIDI" }).click();
+    await openPage(page, "MIDI");
     const rows = page.locator("tr", { hasText: "Tri " });
     await expect(rows).toHaveCount(numbers.length);
     expect(await rows.locator("td:nth-child(3)").allTextContents()).toEqual(["Tri 3", "Tri 4", "Tri 5", "Tri 12", "Tri 29", "Tri 30", "Tri 100"]);
@@ -4097,7 +4098,7 @@ test("a proposal is read on the Show page, applied at once, then taken back", as
   await login(page);
   const look = (await api(page, "look.get", { id: "masks" })) as { name: string };
   const made = (await api(page, "show.propose", { title: "Renommer masks", changes: [{ command: "look.put", args: { look: { ...look, name: "Masques IA" } } }] })) as { id: string };
-  await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+  await openPage(page, "Show", true);
   const card = page.locator(".proposal", { hasText: "Renommer masks" });
   await expect(card).toContainText("name : « masks » → « Masques IA »");
   await card.getByRole("button", { name: "Appliquer" }).click();
@@ -4116,11 +4117,11 @@ test("a proposal is read on the Show page, applied at once, then taken back", as
 test("live AI: switched on from the Show page, said in every page's header, then off", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+  await openPage(page, "Show", true);
   await page.getByLabel("IA en live").click(); // saved, then shown ticked
   await expect(page.getByLabel("IA en live")).toBeChecked();
   await expect(page.locator("header button.badge", { hasText: "IA en live" })).toBeVisible();
-  await page.locator("nav.pages").getByRole("button", { name: "Live" }).click();
+  await openPage(page, "Live");
   await expect(page.locator("header button.badge", { hasText: "IA en live" })).toBeVisible(); // on every page
   await page.locator("header button.badge", { hasText: "IA en live" }).click(); // back to where it is switched
   await page.getByLabel("IA en live").click();
@@ -4134,7 +4135,7 @@ test("show check: a summary first, errors before warnings, and it closes", async
   await login(page);
   await api(page, "venue.fixture.put", { fixture: { id: "overlap", name: "Chevauche", manufacturer: "Test", model: "Bar 4", mode: "15 Channel", universe: 1, address: 5 } });
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+    await openPage(page, "Show", true);
     await page.getByRole("button", { name: "Vérifier le show" }).click();
     const report = page.locator(".lint-report");
     await expect(report.locator("strong")).toContainText(/⚠ \d+ alerte\(s\)/);
@@ -4158,7 +4159,7 @@ test("show check: notes come last, and a type group is created only on a click, 
   await login(page);
   for (const [id, address] of [["head-a", 200], ["head-b", 300]] as const) await api(page, "venue.fixture.put", { fixture: { id, name: id, manufacturer: "Test", model: "Spot 7", mode: "Standard", universe: 2, address } });
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+    await openPage(page, "Show", true);
     await page.getByRole("button", { name: "Vérifier le show" }).click();
     const report = page.locator(".lint-report");
     await expect(report.locator("strong")).toContainText(/ℹ \d+ information\(s\)/);
@@ -4196,7 +4197,7 @@ test("show check: notes come last, and a type group is created only on a click, 
     // the groups table says what a live group follows and gathers, not « — »
     await api(page, "group.put", { group: { id: "lyres-tag", name: "Lyres par étiquette", selector: { tags: ["face"] } } });
     await page.reload();
-    await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+    await openPage(page, "Show", true);
     await expect(page.locator("table.listing tr", { hasText: "Lyres par étiquette" })).toContainText("suit face · 1 projecteur");
   } finally {
     for (const id of ["type-lyre", "lyres-face", "lyres-tag", "mes-lyres"]) await api(page, "group.delete", { id, force: true }).catch(() => undefined);
@@ -4210,7 +4211,7 @@ test("show check: a type group applied while the check fails says why and reads 
   await login(page);
   for (const [id, address] of [["head-c", 200], ["head-d", 300]] as const) await api(page, "venue.fixture.put", { fixture: { id, name: id, manufacturer: "Test", model: "Spot 7", mode: "Standard", universe: 2, address } });
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+    await openPage(page, "Show", true);
     await page.getByRole("button", { name: "Vérifier le show" }).click();
     const proposal = page.locator(".lint-report").getByRole("region", { name: "Groupes par type proposés" });
     const lyres = proposal.locator("li", { has: page.locator("span.name", { hasText: /^Lyres$/ }) });
@@ -4237,7 +4238,7 @@ test("venue: a show whose settings cannot be read is named above the patch", asy
     body.result = body.result.map((r) => ({ ...r, warning: "réglages illisibles (show.json), show laissé hors des lieux : abime (Unexpected token)" }));
     await route.fulfill({ response: res, json: body });
   });
-  await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+  await openPage(page, "Lieu");
   await expect(page.locator(".venue > p.warn[role=status]")).toContainText("abime");
   await page.unroute("**/api/plugins/light/commands/venue.list");
   expect(errors).toEqual([]);
@@ -4248,7 +4249,7 @@ test("venue: the patch reads by address, and fixtures sharing channels are flagg
   await login(page);
   await api(page, "venue.fixture.put", { fixture: { id: "extra", name: "Extra", manufacturer: "Test", model: "Bar 4", mode: "15 Channel", universe: 1, address: 10 } });
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+    await openPage(page, "Lieu");
     const universe1 = page.locator("tr", { hasText: /U1\.\d+/ });
     await expect(universe1.locator("td:nth-child(2)")).toHaveText(["Bar 0", "Extra", "Bar 1"]);
     await expect(page.locator("tr", { hasText: "Extra" }).locator(".badge.conflict")).toContainText("chevauche");
@@ -4269,7 +4270,7 @@ test("venue: a shared venue says so, asks before deleting a fixture, and detache
   const shows = (await call("show.list")) as { id: string; venue: string; active: boolean }[];
   const open = shows.find((s) => s.active)!;
   await login(page);
-  await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+  await openPage(page, "Lieu");
   const banner = page.locator(".venue p.hint", { hasText: "Ce lieu est partagé" });
   await expect(page.locator("#venue-patch tr").first()).toBeVisible();
   await expect(banner).toHaveCount(0);
@@ -4311,7 +4312,7 @@ test("venue: a shared venue says so, asks before deleting a fixture, and detache
 test("venue: right-click a fixture to rename it and give it a marker colour", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+  await openPage(page, "Lieu");
   try {
     await page.locator("tr", { hasText: "Bar 1" }).click({ button: "right" });
     const menu = page.getByRole("dialog", { name: "Réglages de l'appareil" });
@@ -4335,7 +4336,7 @@ test("venue: right-click a fixture to rename it and give it a marker colour", as
 test("venue: moving a fixture from its menu shows the overlap on both fixtures, and clears it once moved back", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+  await openPage(page, "Lieu");
   try {
     await page.locator("tr", { hasText: "Bar 1" }).click({ button: "right" });
     const menu = page.getByRole("dialog", { name: "Réglages de l'appareil" });
@@ -4368,7 +4369,7 @@ test("venue: a fixture is deleted from its menu or the ✕ through the same conf
   await api(page, "venue.fixture.put", { fixture: spare("menu-del", 300) });
   await api(page, "venue.fixture.put", { fixture: spare("cross-del", 400) });
   await api(page, "fader.put", { fader: { id: "del-fader", name: "Fader suppression", channels: [{ fixture: "menu-del", offset: 0 }, { fixture: "cross-del", offset: 0 }], level: 0 } });
-  await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+  await openPage(page, "Lieu");
   try {
     // from the menu: dismissed, the fixture stays; accepted, it goes, forced after the informed yes
     await page.locator("tr", { hasText: "menu-del" }).click({ button: "right" });
@@ -4410,7 +4411,7 @@ test("venue: a fixture delete refused because another show cannot be read is off
     if (args.force) return route.continue();
     await route.fulfill({ status: 400, json: { ok: false, error: "les réglages du show « abime » sont illisibles (show.json). Le supprimer quand même, sans vérifier les autres shows de ce lieu : force: true", detail: { force: true, reason: "les réglages du show « abime » sont illisibles (show.json)" } } });
   });
-  await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+  await openPage(page, "Lieu");
   const menu = page.getByRole("dialog", { name: "Réglages de l'appareil" });
   try {
     await page.locator("tr", { hasText: "unchecked-del" }).click({ button: "right" });
@@ -4443,7 +4444,7 @@ test("venue: the fixture menu shows the zones deduced for a wash and corrects it
   await login(page);
   await api(page, "venue.fixture.put", { fixture: { id: "wash-ui", name: "Wash zones", manufacturer: "Test", model: "Wash Zones", mode: "18 Channel", universe: 2, address: 200 } });
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+    await openPage(page, "Lieu");
     const row = page.locator("tr", { hasText: "Wash zones" });
     // opened low in the window, as a right-click near the bottom of the list would
     await row.evaluate((el) => el.dispatchEvent(new el.ownerDocument.defaultView!.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 760, button: 2 })));
@@ -4537,7 +4538,7 @@ test("venue: export a definition as a .qxf, from the library and from a fixture'
   restore("wash", (d) => d.call("venue.fixture.delete", { id: own })); // registered before the put, whatever happens after it
   await desk.call("venue.fixture.put", { fixture: { id: own, name: "Wash qxf", manufacturer: "Test", model: "Wash Zones", mode: "18 Channel", universe: 2, address: 300 } });
   const original = readFileSync(new URL("../fixtures/wash-zones.qxf", import.meta.url), "utf8");
-  await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+  await openPage(page, "Lieu");
   // the library: pick the model, download its file as it is, under QLC+'s name
   const library = page.locator("section", { has: page.getByRole("heading", { name: /^Bibliothèque/ }) });
   await library.getByRole("searchbox").fill("Wash Zones");
@@ -4580,7 +4581,7 @@ test("venue: the .qxf export report says what does not pass, bounded and fully v
       { width: 390, height: 844 },
     ]) {
       await page.setViewportSize(size);
-      await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+      await openPage(page, "Lieu");
       const row = page.locator("tr", { hasText: "Lyre" }).filter({ has: page.locator("td") }).first();
       await row.click({ button: "right" });
       const menu = page.getByRole("dialog", { name: "Réglages de l'appareil", exact: true });
@@ -4618,7 +4619,7 @@ test("venue: the .qxf export report says what does not pass, bounded and fully v
 test("venue: the fixture menu from the keyboard, focus kept inside and given back, colours as one radio group", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+  await openPage(page, "Lieu");
   try {
     const row = page.locator("tr", { hasText: "Bar 1" });
     await row.focus();
@@ -4655,7 +4656,7 @@ test("venue: the fixture menu checks a move before sending it, opens from the pl
   const errors = watchErrors(page);
   await login(page);
   await api(page, "venue.fixture.put", { fixture: { id: "gone-fx", name: "gone-fx", manufacturer: "Test", model: "Bar 4", mode: "15 Channel", universe: 2, address: 470 } });
-  await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+  await openPage(page, "Lieu");
   try {
     // from the stage plan: the same menu, on a fixture named for assistive technologies
     const onPlan = page.locator("#venue-stage").getByRole("button", { name: "Bar 1", exact: true });
@@ -4711,7 +4712,7 @@ test("T56 venue: compares DMX footprints and channel ranges before adding a fixt
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 375, height: 812 });
   await login(page);
-  await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+  await openPage(page, "Lieu");
   const library = page.locator("section", { has: page.getByRole("heading", { name: "Ajouter un appareil" }) });
   const model = library.getByRole("combobox", { name: "Définition" });
   const mode = library.getByRole("region", { name: "Mode", exact: true });
@@ -4781,7 +4782,7 @@ test("T56 venue: a delayed mode read cannot overwrite a newer selection", async 
     await route.continue();
   });
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+    await openPage(page, "Lieu");
     const library = page.locator("section", { has: page.getByRole("heading", { name: "Ajouter un appareil" }) });
     const model = library.getByRole("combobox", { name: "Définition" });
     await model.selectOption("Test|Mode Par");
@@ -4823,7 +4824,7 @@ test("T56 venue: names a gobo slot and compares an aliased model with its effect
   const library = page.locator("section", { has: page.getByRole("heading", { name: "Ajouter un appareil" }) });
   const definition = library.getByRole("combobox", { name: "Définition" });
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+    await openPage(page, "Lieu");
     await definition.selectOption("Test|Preview Fixture");
     await library.getByRole("spinbutton", { name: "Univers" }).fill("2");
     await library.getByRole("spinbutton", { name: "Adresse DMX" }).fill("506");
@@ -4870,7 +4871,7 @@ test("venue: the fixture menu changes the DMX mode with its plan, carries channe
   const fader = async () => ((await api(page, "fader.list")) as { id: string; channels: { offset: number }[] }[]).find((f) => f.id === "mode-prog");
   const mode = async () => ((await api(page, "venue.fixture.list")) as { id: string; mode: string }[]).find((f) => f.id === "mode-par")?.mode;
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+    await openPage(page, "Lieu");
     await page.locator("tr", { hasText: "Par à modes" }).click({ button: "right" });
     const menu = page.getByRole("dialog", { name: "Réglages de l'appareil" });
     const section = menu.locator("fieldset.dmx-mode");
@@ -4937,7 +4938,7 @@ test("venue: on a shared venue the DMX mode change offers a venue of this show's
   const modeIn = async (venue: string) => ((await call("venue.fixture.list")) as { id: string; mode: string }[]).find((f) => f.id === "mode-par")?.mode + `@${((await call("venue.list")) as { id: string; active: boolean }[]).find((v) => v.active)!.id === venue ? "open" : "other"}`;
   await login(page);
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+    await openPage(page, "Lieu");
     await page.locator("tr", { hasText: "Par à modes" }).click({ button: "right" });
     const section = page.getByRole("dialog", { name: "Réglages de l'appareil" }).locator("fieldset.dmx-mode");
     await section.getByRole("button", { name: /^8 Channel/ }).click();
@@ -4982,7 +4983,7 @@ test("venue plan: the panel sets a channel's working mode by name, reads the one
   await api(page, "look.put", { look: { id: "mode-hold", name: "Tient le programme", canvas, technique: { kind: "plat", color: "#000000" }, channels: { targets: [{ fixture: "mode-par", offset: 4 }], steps: [[230]] } } });
   const program = async () => (await dmx(page, 2))[199 + 4];
   try {
-    await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+    await openPage(page, "Lieu");
     await page.evaluate('document.querySelector(".stage-plan")?.scrollIntoView({ block: "center" })');
     const body = page.locator('.stage-plan g.fixture[data-fixture="mode-par"]').first();
     const box = (await body.boundingBox())!;
@@ -5066,7 +5067,7 @@ test("search picker: the arrows go from the search to the rows, Escape first emp
   await login(page, "9999");
   await api(page, "venue.fixture.put", { fixture: modePar({ position: { x: 2, y: 1, z: 4 } }) });
   try {
-    await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+    await openPage(page, "Lieu");
     await page.evaluate('document.querySelector(".stage-plan")?.scrollIntoView({ block: "center" })');
     const body = page.locator('.stage-plan g.fixture[data-fixture="mode-par"]').first();
     const box = (await body.boundingBox())!;
@@ -5155,7 +5156,7 @@ test("show page: undoing a mode change edited since names what was edited and as
   try {
     await api(page, "venue.fixture.mode", { id: "mode-par", mode: "8 Channel" });
     await api(page, "venue.fixture.mark", { id: "mode-par", name: "Par retouché" });
-    await page.locator("nav.pages").getByRole("button", { name: "Show" }).click();
+    await openPage(page, "Show");
     // earlier tests left reverted proposals of the same title: the applied one is the newest
     const row = page.locator("section.proposals .proposal.applied", { hasText: "Mode DMX de Par à modes" }).first();
     const undo = row.getByRole("button", { name: "↶ Défaire" });
@@ -5183,7 +5184,7 @@ test("venue: the menu's undo over a canvas enlarged since asks for each refusal,
   const mode = async () => ((await api(page, "venue.fixture.list")) as { id: string; mode: string }[]).find((f) => f.id === "mode-par")?.mode;
   const asked: string[] = [];
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+    await openPage(page, "Lieu");
     await page.locator("tr", { hasText: "Par à modes" }).click({ button: "right" });
     const section = page.getByRole("dialog", { name: "Réglages de l'appareil" }).locator("fieldset.dmx-mode");
     // to 6 channels: the canvas loses its heads (forced on a yes)
@@ -5213,7 +5214,7 @@ test("venue: the menu's undo over a canvas enlarged since asks for each refusal,
 test("venue: the patch table names its columns", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+  await openPage(page, "Lieu");
   await expect(page.locator("#venue-patch thead th")).toHaveText(["Dans le nouveau canevas :", "Nom", "Mode", "Univers", "Rôle", "Présent", "Retirer"]);
   expect(errors).toEqual([]);
 });
@@ -5221,7 +5222,7 @@ test("venue: the patch table names its columns", async ({ page }) => {
 test("notes: grouped by kind, one line each, edited in place", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages").getByRole("button", { name: "Notes" }).click();
+  await openPage(page, "Notes");
   const looks = page.locator("details.note-group", { has: page.locator("summary", { hasText: "Looks" }) });
   await expect(looks).toHaveAttribute("open", "");
   const row = looks.locator("li", { hasText: "note de test" });
@@ -5337,9 +5338,9 @@ test("a page whose file an update replaced: the tab reloads once and shows it, n
   await page.route("**/assets/Songs-*.js", (route) => (missing-- > 0 ? route.fulfill({ status: 404, body: "" }) : route.continue()));
   let loads = 0;
   page.on("load", () => loads++);
-  await page.locator("nav.pages button", { hasText: "Chants" }).first().click();
+  await openPage(page, "Chants");
   await expect.poll(() => loads).toBe(1); // reloaded once
-  await page.locator("nav.pages button", { hasText: "Chants" }).first().click();
+  await openPage(page, "Chants");
   await expect(page.locator(".songs")).toBeVisible(); // and the page shows after it
   // really missing: one reload, then the error stays (no loop)
   await page.unroute("**/assets/Songs-*.js");
@@ -5350,7 +5351,7 @@ test("a page whose file an update replaced: the tab reloads once and shows it, n
   await expect(page.getByRole("alert")).toContainText("Cette page n'a pas pu se charger");
   await page.waitForTimeout(1500);
   expect(loads).toBe(2); // ours, and the one reload: no loop
-  await page.locator("nav.pages button", { hasText: "Live" }).first().click(); // the rest still works
+  await openPage(page, "Live"); // the rest still works
   await expect(page.locator(".dgrid")).toBeVisible();
 });
 
@@ -5464,7 +5465,7 @@ test("a colour channel cut into functions says its ceiling in the DMX console, t
     await page.getByRole("button", { name: "Pourquoi ce canal 401" }).click();
     await expect(page.getByRole("region", { name: "Pourquoi ce canal 401" })).not.toContainText("plafonnés");
     // a single-colour fixture: the heads menu says the ceiling too
-    await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+    await openPage(page, "Lieu");
     await page.locator("tr", { hasText: "Rouge plafonné" }).evaluate((el) => el.dispatchEvent(new el.ownerDocument.defaultView!.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 300, button: 2 })));
     const menu = page.getByRole("dialog", { name: "Réglages de l'appareil" });
     await menu.getByRole("button", { name: "Têtes et halo…" }).click();
@@ -5582,7 +5583,7 @@ test("DCA: a raw scene follows its DCA once, a fader's DCA and the grand master,
 test("DCA: the group editor, the fader editor and the raw channels say what a DCA doses (T35)", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "Show" }).click();
+  await openPage(page, "Show");
   await page.getByRole("button", { name: "+ Nouveau groupe" }).click();
   const editor = page.locator(".group-editor");
   await editor.getByLabel("DCA", { exact: true }).check();
@@ -5669,7 +5670,7 @@ test("venue: the fixture menu confirms reset for the exact fixture and reports t
   // Shares the first bar's address: resolving a Console channel would pick the wrong fixture.
   await api(page, "venue.fixture.put", { fixture: { id: "menu-reset-head", name: "Tête reset menu", manufacturer: "Test", model: "Reset Head", mode: "4 Channel", universe: 1, address: 16 } });
   try {
-    await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+    await openPage(page, "Lieu");
     const menu = page.getByRole("dialog", { name: "Réglages de l'appareil" });
     const reset = menu.getByRole("button", { name: "Réinitialiser l'appareil" });
     await page.getByRole("row").filter({ hasText: "Bar 1" }).press("Shift+F10");
@@ -5763,7 +5764,7 @@ test("venue: the fixture menu scrolls inside a narrow visual viewport, including
     const page = await context.newPage();
     const cdp = await context.newCDPSession(page);
     await login(page);
-    await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+    await openPage(page, "Lieu");
     const row = page.getByRole("row").filter({ hasText: "Lyre" });
     const name = row.getByText("Lyre", { exact: true });
     await name.scrollIntoViewIfNeeded();
@@ -5855,17 +5856,17 @@ test("every page loads without errors, in French and English", async ({ page }) 
   const errors = watchErrors(page);
   await login(page, "9999"); // admin: Settings shows the roles
   for (const name of ["Show", "Lieu", "MIDI", "OSC", "Import", "Notes", "Réglages", "Chants", "Console DMX", "Live"]) {
-    await page.locator("nav.pages button", { hasText: name }).first().click();
+    await openPage(page, name);
     await page.waitForTimeout(150);
     await page.screenshot({ path: `test-results/page-${name.replace(/\s/g, "-")}.png`, fullPage: true });
   }
-  await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+  await openPage(page, "Réglages");
   await expect(page.locator(".users-table strong", { hasText: "Régisseur" })).toBeVisible();
-  await page.locator("nav.pages button", { hasText: "Notes" }).click();
+  await openPage(page, "Notes");
   await expect(page.getByText("note de test")).toBeVisible();
-  await page.locator("nav.pages button", { hasText: "Import" }).click();
+  await openPage(page, "Import");
   await expect(page.getByText("Choisir un fichier .qxw")).toBeVisible();
-  await page.locator("nav.pages button", { hasText: "OSC" }).click();
+  await openPage(page, "OSC");
   await expect(page.getByText("/light/panic", { exact: true })).toBeVisible();
   await page.locator("header select").selectOption("en");
   await expect(page.locator("nav.pages button", { hasText: "Settings" })).toBeVisible();
@@ -5899,7 +5900,7 @@ test("look editor: create with a live preview, then paint steps", async ({ page,
   expect(await activeLooks(desk), "looks are playing already: this test would stop them").toEqual([]);
   restore("look", (d) => d.call("look.delete", { id: own })); // registered first, so it runs after the stop below
   restore("look stopped", (d) => d.call("look.stop", { id: own }));
-  await page.locator("nav.pages button", { hasText: "Show" }).click();
+  await openPage(page, "Show");
   await page.getByRole("button", { name: "+ Nouveau look" }).click();
   const editor = page.locator(".look-editor");
   await editor.getByLabel("Nom", { exact: true }).fill("UI-test damier");
@@ -5971,7 +5972,7 @@ test("illustrated raw ranges keep keyboard focus and follow the button while the
     ok: true, result: [{ id: "wheel", name: "Roue", channels: channelNames.map((name, offset) => ({ name, offset, ...(offset === 0 && { ranges }) })) }],
   } }));
   await login(page);
-  await page.locator("nav.pages button", { hasText: "Show" }).click();
+  await openPage(page, "Show");
   await page.getByRole("button", { name: "+ Nouveau look" }).click();
   const editor = page.locator(".look-editor");
   await editor.getByLabel("Technique").selectOption("aucune");
@@ -6078,7 +6079,7 @@ test("machine button: a look with raw channels and no colour", async ({ page }) 
   const errors = watchErrors(page);
   await login(page);
   await api(page, "look.stopall");
-  await page.locator("nav.pages button", { hasText: "Show" }).click();
+  await openPage(page, "Show");
   await page.getByRole("button", { name: "+ Nouveau look" }).click();
   const editor = page.locator(".look-editor");
   await editor.getByLabel("Nom", { exact: true }).fill("Machine");
@@ -6120,7 +6121,7 @@ test("look editor: in a window, cells in the canvas's order by default, the stag
   await place("bar-1", -2);
   const canvas = ((await api(page, "venue.canvas.list")) as { id: string; cells: number }[]).find((c) => c.cells === 8)!;
   await desk.call("look.put", { look: { id: own, name: "Ordre scène", canvas: canvas.id, technique: { kind: "pas", steps: [Array.from({ length: 8 }, () => "-")] } } });
-  await page.locator("nav.pages button", { hasText: "Show" }).click();
+  await openPage(page, "Show");
   await page.getByRole("button", { name: "Modifier Ordre scène" }).click();
   const editor = page.getByRole("dialog", { name: "Ordre scène" }); // over the page, wherever the list was
   // the canvas's order by default (decision of 2026-11-22), the stage's order on demand
@@ -6159,7 +6160,7 @@ test("look editor: in a window, cells in the canvas's order by default, the stag
 test("look editor: random choices, as for the order of the steps", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "Show" }).click();
+  await openPage(page, "Show");
   await page.getByRole("button", { name: "+ Nouveau look" }).click();
   const editor = page.locator(".look-editor");
   await editor.getByLabel("Nom", { exact: true }).fill("Hasard");
@@ -6189,7 +6190,7 @@ test("settings: DJ software connected over OS2L, its tempo and its buttons", asy
   const { connect } = await import("node:net");
   const dj = connect(status.port, "127.0.0.1");
   await new Promise((r) => dj.once("connect", r));
-  await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+  await openPage(page, "Réglages");
   const section = page.locator(".os2l");
   await expect(section).toContainText(`:${status.port}`); // the address to give VirtualDJ
   dj.write(JSON.stringify({ evt: "beat", change: true, pos: 1, bpm: 127, strength: 0.4 }));
@@ -6207,7 +6208,7 @@ test("settings: DJ software connected over OS2L, its tempo and its buttons", asy
 test("AbleSet: followed from the MIDI page, says when it does not answer", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await openPage(page, "MIDI");
   const follow = page.getByLabel("Suivre AbleSet");
   await follow.click();
   await expect(follow).toBeChecked();
@@ -6243,7 +6244,7 @@ test("AbleSet answering: a song is sent there from the Chants page", async ({ pa
   await new Promise<void>((r) => ableset.bind(0, "127.0.0.1", r));
   try {
     await api(page, "ableset.configure", { enabled: true, host: "127.0.0.1", port: ableset.address().port });
-    await page.locator("nav.pages button", { hasText: "Chants" }).click();
+    await openPage(page, "Chants");
     const send = page.getByRole("button", { name: "AbleSet Chant test" });
     await expect(send).toBeVisible({ timeout: 8000 });
     await send.click();
@@ -6259,7 +6260,7 @@ test("AbleSet answering: a song is sent there from the Chants page", async ({ pa
 test("a DJ's numbered command (OS2L) mapped to the grand master, from the MIDI page", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await openPage(page, "MIDI");
   await page.getByRole("button", { name: "+ Nouveau mapping" }).click();
   const editor = page.locator(".mapping-editor");
   await editor.getByLabel("Source").selectOption("os2l");
@@ -6313,7 +6314,7 @@ test("MIDI page: the RTP-MIDI sessions of the network, joined, kept, or by addre
   for (const name of ["midi.rtp.connect", "midi.rtp.keep", "midi.rtp.disconnect"])
     await page.route(`**/api/plugins/light/commands/${name}`, (route) => (sent.push([name, route.request().postDataJSON()]), route.fulfill({ json: { ok: true, result: {} } })));
   await login(page);
-  await page.locator("nav.pages button", { hasText: "MIDI" }).first().click();
+  await openPage(page, "MIDI");
   const panel = page.locator("section.rtp");
   await expect(panel).toContainText("Session de la régie « light-mcp-server » · port 5006");
   await expect(panel).toContainText("le port 5004 est pris");
@@ -6345,7 +6346,7 @@ test("MIDI page: the RTP-MIDI sessions of the network, joined, kept, or by addre
 test("settings: choose a universe's outputs, Art-Net, sACN, DMX USB", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+  await openPage(page, "Réglages");
   const row = page.locator(".routes .route", { hasText: "Univers 2" });
   const artnet = page.getByLabel("Univers 2 · Art-Net");
   await expect(artnet).toHaveValue("1");
@@ -6404,7 +6405,7 @@ test("settings: a banner says when an Art-Net route reaches nobody, and offers b
   const asked: string[] = [];
   onDialog(page, (d) => (asked.push(d.message()), void d.accept()));
   await login(page);
-  await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+  await openPage(page, "Réglages");
   await expect(page.getByRole("status").filter({ hasText: "Art-Net" })).toHaveCount(2);
   const banner = page.locator(".reach", { hasText: "Univers 1" }); // its two reasons in one banner
   await expect(banner).toHaveAttribute("role", "status");
@@ -6441,7 +6442,7 @@ test("automatic presets light a venue in one click", async ({ page }) => {
   const errors = watchErrors(page);
   onDialog(page, (d) => void d.accept());
   await login(page);
-  await page.locator("nav.pages button", { hasText: "Show" }).click();
+  await openPage(page, "Show");
   await page.getByRole("button", { name: "★ Presets automatiques" }).click();
   const auto = page.locator("button.look", { hasText: "Blanc chaud" });
   await expect(auto).toBeVisible();
@@ -6455,7 +6456,7 @@ test("automatic presets light a venue in one click", async ({ page }) => {
 test("song editor: sections, timeline, grid fill, then a setlist", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "Chants" }).click();
+  await openPage(page, "Chants");
   await page.getByRole("button", { name: "+ Nouveau chant" }).click();
   const editor = page.locator(".song-editor");
   await editor.getByLabel("Titre").fill("Mon chant");
@@ -6523,7 +6524,7 @@ test("song editor: the tempo heard in a recording fills the BPM", async ({ page 
   header.write("data", 36);
   header.writeUInt32LE(samples.byteLength, 40);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "Chants" }).click();
+  await openPage(page, "Chants");
   await page.getByRole("button", { name: "+ Nouveau chant" }).click();
   const editor = page.locator(".song-editor");
   await editor.getByLabel("Tempo depuis un fichier audio").setInputFiles({ name: "chant.wav", mimeType: "audio/wav", buffer: Buffer.concat([header, Buffer.from(samples.buffer)]) });
@@ -6571,7 +6572,7 @@ test("song editor: the sections heard in a recording become the song's sections"
   header.write("data", 36);
   header.writeUInt32LE(pcm.length, 40);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "Chants" }).click();
+  await openPage(page, "Chants");
   await page.getByRole("button", { name: "+ Nouveau chant" }).click();
   const editor = page.locator(".song-editor");
   await editor.getByLabel("Tempo depuis un fichier audio").setInputFiles({ name: "chant.wav", mimeType: "audio/wav", buffer: Buffer.concat([header, pcm]) });
@@ -6598,7 +6599,7 @@ test("timeline action: placed in the song editor, fired by ▶ playback", async 
   const songBefore = ((await desk.call("song.list")) as Song[]).find((x) => x.title === "Chant test")!;
   restore("song back", async (d) => expect(((await d.call("song.list")) as Song[]).find((x) => x.id === songBefore.id)).toEqual(songBefore));
   restore("song", (d) => d.call("song.put", { song: songBefore }));
-  await page.locator("nav.pages button", { hasText: "Chants" }).click();
+  await openPage(page, "Chants");
   await page.getByRole("button", { name: "Modifier Chant test" }).click();
   const editor = page.locator(".song-editor");
   await editor.getByRole("button", { name: "+ Action" }).click();
@@ -6621,7 +6622,7 @@ test("timeline action: placed in the song editor, fired by ▶ playback", async 
 test("storyboard of a song, shown and downloadable", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "Chants" }).click();
+  await openPage(page, "Chants");
   await page.getByRole("button", { name: "Planche Chant test" }).click();
   const board = page.locator(".board-view svg");
   await expect(board).toBeVisible();
@@ -6637,7 +6638,7 @@ test("storyboard of a song, shown and downloadable", async ({ page }) => {
 test("storyboard can be closed by its accessible name in English", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("lang", "en"));
   await login(page);
-  await page.locator("nav.pages").getByRole("button", { name: "Songs", exact: true }).click();
+  await openPage(page, "Songs", true);
   await page.getByRole("button", { name: "Storyboard Chant test", exact: true }).click();
   const close = page.getByRole("button", { name: "Close storyboard", exact: true });
   await expect(close).toBeVisible();
@@ -6665,7 +6666,7 @@ test("live 2D stage preview follows the output", async ({ page, desk, restore })
     const { position: _gone, ...unplaced } = f; // the stage as the test needs it: nothing placed yet
     if (f.position) await desk.call("venue.fixture.put", { fixture: unplaced });
   }
-  await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+  await openPage(page, "Lieu");
   const plan = page.locator(".stage-plan svg");
   await expect(plan).toBeVisible();
   await expect(plan.locator("g.fixture")).toHaveCount(3);
@@ -6781,7 +6782,7 @@ test("venue plan: several fixtures chosen, moved together, lined up and spread, 
     await page.mouse.up();
   };
   try {
-    await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+    await openPage(page, "Lieu");
     await page.getByLabel("Placer les projecteurs").check();
     await page.getByLabel("Grille").selectOption("0.5");
     await page.getByLabel("Aligner sur les autres").uncheck();
@@ -6840,7 +6841,7 @@ test("restoring a backup shows the differences first", async ({ page }) => {
     return Array.from(new Uint8Array(await res.arrayBuffer()));
   });
   const file = { name: "show.lightshow", mimeType: "application/zip", buffer: Buffer.from(backup) };
-  await page.locator("nav.pages button", { hasText: "Fichiers" }).click();
+  await openPage(page, "Fichiers");
   const input = page.locator('input[type=file][accept*="lightshow"]');
   // identical backup: nothing to restore
   await input.setInputFiles(file);
@@ -6885,7 +6886,7 @@ test("guided calibration of a moving head", async ({ page, desk, restore }) => {
   await desk.call("venue.fixture.put", { fixture: { ...bare, position: { x: 0, y: 2, z: 5 }, mount: "hung" } });
   expect(((await desk.call("venue.fixture.list")) as Head[]).find((f) => f.id === "spot")!.orientation).toBeUndefined();
   await desk.call("stage.zone.put", { zone: { id: MARK, name: "Marque", type: "stage", polygon: [[-3, 0], [-2, 0], [-2, 1], [-3, 1]] } });
-  await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+  await openPage(page, "Lieu");
   await page.getByText("Calibrer les lyres").click();
   const box = page.locator(".calibration");
   await box.getByLabel("Repère").selectOption(MARK);
@@ -6954,7 +6955,7 @@ async function calRestore(page: Page, spot: CalHead): Promise<void> {
 }
 /** Opens the Lieu page's assistant on its manual tab, confirms the head may move, aims at the mark. */
 async function calOpenManual(page: Page, { confirm = true, aim = true, venue = "Lieu", assistant = "Calibrer les lyres", tab = "Manuelle" } = {}): Promise<Locator> {
-  await page.locator("nav.pages button", { hasText: venue }).click();
+  await openPage(page, venue);
   await page.getByText(assistant).click();
   const box = page.locator(".calibration");
   await box.getByRole("tab", { name: tab }).click();
@@ -7287,7 +7288,7 @@ test("manual calibration: opened from the fixture's panel, frozen hard, touch an
   await login(page);
   const spot = await calSetup(page);
   try {
-    await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+    await openPage(page, "Lieu");
     await page.evaluate('document.querySelector(".stage-plan")?.scrollIntoView({ block: "center" })');
     const body = page.locator('.stage-plan g.fixture[data-fixture="spot"]').first();
     const at = (await body.boundingBox())!;
@@ -7400,7 +7401,7 @@ test("manual calibration in English: field values read back without a thousands 
 test("group editor: nested DCAs multiply", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "Show" }).click();
+  await openPage(page, "Show");
   // a DCA on one bar
   await page.getByRole("button", { name: "+ Nouveau groupe" }).click();
   let editor = page.locator(".group-editor");
@@ -7445,7 +7446,7 @@ test("rules: a type limit, relaxed by the show, seen on the output and explained
   await login(page);
   await api(page, "look.stopall");
   await api(page, "look.go", { id: "masks" });
-  await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+  await openPage(page, "Lieu");
   const panel = page.locator(".rules-panel");
   const form = panel.locator(".rule-form");
   // the engine's Reset protection reads as words, without a conflict badge nor its name twice
@@ -7502,7 +7503,7 @@ test("MIDI mapping: learn a note, assign a look, the note starts it", async ({ p
   const errors = watchErrors(page);
   await login(page);
   await api(page, "look.stopall");
-  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await openPage(page, "MIDI");
   await page.getByRole("button", { name: "+ Nouveau mapping" }).click();
   const editor = page.locator(".mapping-editor");
   await editor.getByRole("button", { name: "Apprendre" }).click();
@@ -7552,7 +7553,7 @@ test("MIDI mapping: a pitch bend written by an AI client opens as one and saves 
   // its feedback goes to note 5: the number it carries, never seen as an input number
   await api(page, "midi.mapping.put", { mapping: { id: "ui-bend", label: "Molette", input: { type: "pitchbend", channel: 3, number: 5 }, threshold: 64, feedback: "note", on: { command: "look.go", args: { id: "hole" } } } });
   try {
-    await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+    await openPage(page, "MIDI");
     await expect(page.locator(".midi table tr", { hasText: "Molette" })).toContainText("pitch bend ch3"); // no number shown
     await page.getByRole("button", { name: "Modifier Molette" }).click();
     const editor = page.locator(".mapping-editor");
@@ -7576,7 +7577,7 @@ test("MIDI mapping: a pitch bend written by an AI client opens as one and saves 
 test("MIDI mapping: choosing pitch bend offers the wheel's rest as threshold, no feedback, and gives the note's number back", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await openPage(page, "MIDI");
   await page.getByRole("button", { name: "+ Nouveau mapping" }).click();
   const editor = page.locator(".mapping-editor");
   const type = editor.getByRole("combobox", { name: "Type", exact: true });
@@ -7627,7 +7628,7 @@ test("MIDI mapping: choosing pitch bend offers the wheel's rest as threshold, no
 test("MIDI mapping: « ignore repeats », offered for a CC in toggle or trigger only, unticked by default, saved and read back", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await openPage(page, "MIDI");
   await page.getByRole("button", { name: "+ Nouveau mapping" }).click();
   const editor = page.locator(".mapping-editor");
   const repeats = editor.getByRole("checkbox", { name: /Ignorer les répétitions/ });
@@ -7670,7 +7671,7 @@ test("MIDI mapping: « ignore repeats », offered for a CC in toggle or trigger 
 test("MIDI mapping: a wheel to a DCA, its upper half by default, then its whole travel, saved and read back", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await openPage(page, "MIDI");
   await page.getByRole("button", { name: "+ Nouveau mapping" }).click();
   const editor = page.locator(".mapping-editor");
   await editor.getByRole("combobox", { name: "Type", exact: true }).selectOption("pitchbend");
@@ -7713,7 +7714,7 @@ test("MIDI mapping: an older wheel to a level, its scale written by hand, keeps 
   const group = ((await api(page, "group.list")) as { id: string }[])[0]!.id;
   await api(page, "midi.mapping.put", { mapping: { id: "ui-old-bend", label: "Vieille molette", input: { type: "pitchbend", channel: 7, number: 0 }, threshold: 64, scale: { inMin: 32 }, on: { command: "group.level", args: { id: group } }, levelArg: "level", feedback: "none" } });
   try {
-    await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+    await openPage(page, "MIDI");
     await page.getByRole("button", { name: "Modifier Vieille molette" }).click();
     const editor = page.locator(".mapping-editor");
     const range = editor.getByRole("combobox", { name: "Course de la molette" });
@@ -7781,7 +7782,7 @@ test("Web MIDI: show edits keep the port and absolute releases while encoder det
     });
   });
   await login(page);
-  await page.locator("nav.pages").getByRole("button", { name: "MIDI", exact: true }).click();
+  await openPage(page, "MIDI", true);
   const relay = page.getByRole("checkbox", { name: /MIDI de ce navigateur/ });
   const state = async () => {
     const response = await page.request.get("/api/plugins/light/state", { headers: { authorization: "Bearer ui-test-token" } });
@@ -7836,7 +7837,7 @@ test("Web MIDI: show edits keep the port and absolute releases while encoder det
 test("Web MIDI: the first connection never says « paused », even while it is on its way", async ({ page }) => {
   await fakeWebMidi(page);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await openPage(page, "MIDI");
   await page.getByRole("checkbox", { name: /MIDI de ce navigateur/ }).check(); // kept: on again at the reload
   await page.reload(); // the MIDI page opens with Web MIDI on, while the live connection is still on its way
   const status = page.locator(".midi .bar span[role=status]").first();
@@ -7867,7 +7868,7 @@ test("Web MIDI: a right missing (403) stops the relay, says how to resume, and l
     });
   });
   await login(page);
-  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await openPage(page, "MIDI");
   const relay = page.getByRole("checkbox", { name: /MIDI de ce navigateur/ });
   await relay.check();
   const status = page.locator(".midi .bar span[role=status]").first();
@@ -7917,7 +7918,7 @@ test("Web MIDI: an administrator saves the relay policy and an open browser appl
   const settingsLink = page.getByRole("button", { name: "Réglages" });
   await settingsLink.click();
   await expect(page.getByRole("heading", { name: "Relais Web MIDI" })).toHaveCount(0);
-  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await openPage(page, "MIDI");
   const relay = page.getByRole("checkbox", { name: /MIDI de ce navigateur/ });
   const status = page.locator(".midi .bar span[role=status]").first();
   const alert = page.locator(".midi .bar [role=alert]");
@@ -8062,7 +8063,7 @@ test("Web MIDI: a batch dropped by the server (429) goes again at the next windo
     });
   });
   await login(page);
-  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await openPage(page, "MIDI");
   await page.getByRole("checkbox", { name: /MIDI de ce navigateur/ }).check();
   await expect(page.locator(".midi .bar span[role=status]").first()).toHaveText("Pad");
   await play([0x90, 42, 100]);
@@ -8092,7 +8093,7 @@ test("Web MIDI: a push dropped late as Web MIDI is switched off goes again befor
     });
   });
   await login(page);
-  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await openPage(page, "MIDI");
   const relay = page.getByRole("checkbox", { name: /MIDI de ce navigateur/ });
   await relay.check();
   await expect(page.locator(".midi .bar span[role=status]").first()).toHaveText("Pad");
@@ -8121,7 +8122,7 @@ test("Web MIDI: an input unplugged while its push is dropped: never sent again a
     });
   });
   await login(page);
-  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await openPage(page, "MIDI");
   const relay = page.getByRole("checkbox", { name: /MIDI de ce navigateur/ });
   await relay.check();
   await expect(page.locator(".midi .bar span[role=status]").first()).toHaveText("Pad");
@@ -8155,7 +8156,7 @@ test("Web MIDI: switched off then on while a request is on its way: the old rela
     });
   });
   await login(page);
-  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await openPage(page, "MIDI");
   const relay = page.getByRole("checkbox", { name: /MIDI de ce navigateur/ });
   await relay.check();
   await expect(page.locator(".midi .bar span[role=status]").first()).toHaveText("Pad");
@@ -8186,17 +8187,17 @@ test("Web MIDI: the MIDI page left while the server drops everything: no request
     });
   });
   await login(page);
-  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await openPage(page, "MIDI");
   const relay = page.getByRole("checkbox", { name: /MIDI de ce navigateur/ });
   await relay.check();
   await expect(page.locator(".midi .bar span[role=status]").first()).toHaveText("Pad");
   await play([0xe0, 0, 127]);
   await expect.poll(() => at.length).toBeGreaterThan(5); // sent again, one window at a time, while the server drops
-  await page.locator("nav.pages button", { hasText: "Live" }).click(); // the MIDI page left
+  await openPage(page, "Live"); // the MIDI page left
   await page.waitForTimeout(1500);
   expect(closedAt).toBeGreaterThan(0);
   expect(at.filter((t) => t > closedAt)).toEqual([]);
-  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await openPage(page, "MIDI");
   await relay.uncheck();
 });
 
@@ -8218,7 +8219,7 @@ test("Web MIDI: an input switched off mid-gesture sends its last value first: a 
     });
   });
   await login(page);
-  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await openPage(page, "MIDI");
   const relay = page.getByRole("checkbox", { name: /MIDI de ce navigateur/ });
   await relay.check();
   await expect(page.locator(".midi .bar span[role=status]").first()).toHaveText("Pad");
@@ -8263,7 +8264,7 @@ test("Web MIDI: a refusal said beside the inputs, cleared once a message passes;
   });
   const play = (bytes: number[]) => page.evaluate((b) => (globalThis as unknown as { fakePad: { onmidimessage: (e: { data: Uint8Array }) => void } }).fakePad.onmidimessage({ data: new Uint8Array(b) }), bytes);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await openPage(page, "MIDI");
   const relay = page.getByRole("checkbox", { name: /MIDI de ce navigateur/ });
   await relay.check();
   const status = page.locator(".midi .bar span[role=status]").first();
@@ -8354,15 +8355,15 @@ test("Web MIDI: a browser's connection closed lets go of what its wheel held, or
 test("MIDI page: a wheel's action when its input goes, released or kept by kind of input", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await openPage(page, "MIDI");
   const web = page.getByRole("combobox", { name: "Web MIDI du navigateur" });
   try {
     await expect(web).toHaveValue("release"); // by default
     // Web MIDI's choice is kept for this browser: the MIDI page left and opened again, still on
     const relay = page.getByRole("checkbox", { name: /MIDI de ce navigateur/ });
     await relay.check();
-    await page.locator("nav.pages button", { hasText: "Live" }).click();
-    await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+    await openPage(page, "Live");
+    await openPage(page, "MIDI");
     await expect(relay).toBeChecked();
     await relay.uncheck();
     await expect(page.getByRole("group", { name: /Entrée perdue/ })).toHaveAccessibleDescription(/seules entrées qu.il ferme/);
@@ -8377,7 +8378,7 @@ test("MIDI page: a wheel's action when its input goes, released or kept by kind 
 test("MIDI mapping: a pitch bend learnt fills the editor as one, and the reverse search finds its mapping", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await openPage(page, "MIDI");
   await page.getByRole("button", { name: "+ Nouveau mapping" }).click();
   const editor = page.locator(".mapping-editor");
   await editor.getByRole("button", { name: "Apprendre" }).click();
@@ -8419,7 +8420,7 @@ test("channel fader: on a dashboard, it drives its channels", async ({ page }) =
   await expect(fader).toBeVisible();
   await fader.fill("1000");
   await expect.poll(async () => (await dmx(page))[2]).toBe(255);
-  await page.locator("nav.pages button", { hasText: "Show" }).click();
+  await openPage(page, "Show");
   await expect(page.locator("section", { hasText: "Faders de canaux" }).locator("tr", { hasText: "Blanc" })).toContainText("100 %");
   await api(page, "fader.delete", { id: "blanc", force: true }); // still on the dashboard
   await expect.poll(async () => (await dmx(page))[2]).toBe(0);
@@ -8429,7 +8430,7 @@ test("channel fader: on a dashboard, it drives its channels", async ({ page }) =
 test("channel fader editor: one fader on the same channel of several fixtures", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "Show" }).click();
+  await openPage(page, "Show");
   await page.getByRole("button", { name: "+ Nouveau fader de canaux" }).click();
   const editor = page.locator(".fader-editor");
   await editor.getByLabel("Nom", { exact: true }).fill("Strobes");
@@ -8465,7 +8466,7 @@ test("channel fader editor: one fader on the same channel of several fixtures", 
 test("channel fader editor: a function picked by name narrows the fader to it (T12)", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "Show" }).click();
+  await openPage(page, "Show");
   await page.getByRole("button", { name: "+ Nouveau fader de canaux" }).click();
   const editor = page.locator(".fader-editor");
   const picker = editor.locator(".function-picker");
@@ -8527,7 +8528,7 @@ test("venue plan: the selected fixture's pad keeps sending after its first gestu
   await api(page, "venue.fixture.put", { fixture: { ...spot, position: { x: 0, y: 1, z: 4 } } });
   const manual = async () => ((await api(page, "position.list")) as { id: string; manual: { pan: number; tilt: number } | null }[]).find((h) => h.id === "spot")?.manual;
   try {
-    await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+    await openPage(page, "Lieu");
     await page.evaluate('document.querySelector(".stage-plan")?.scrollIntoView({ block: "center" })');
     const body = page.locator('.stage-plan g.fixture[data-fixture="spot"] > g').first();
     const box = (await body.boundingBox())!;
@@ -8558,7 +8559,7 @@ test("show page: the Panic fallback goes from a snapshot back to a look, then to
   type S = { safeSnapshot?: string; safeLook?: string };
   const settings = async () => (await api(page, "show.settings")) as S;
   try {
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     const fallback = page.locator("select").filter({ has: page.locator(`option[value="snapshot:${snap.id}"]`) }).first();
     await fallback.selectOption(`snapshot:${snap.id}`);
     await expect.poll(async () => (await settings()).safeSnapshot).toBe(snap.id);
@@ -8580,7 +8581,7 @@ test("show page: the startup snapshot is chosen, badged in the table, then clear
   const snap = (await api(page, "snapshot.save", { name: "Demarrage essai" })) as { id: string };
   const settings = async () => (await api(page, "show.settings")) as { startupSnapshot?: string };
   try {
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     const select = page.getByTestId("startup-snapshot");
     await select.selectOption(snap.id);
     await expect.poll(async () => (await settings()).startupSnapshot).toBe(snap.id);
@@ -8601,7 +8602,7 @@ test("faders on chosen fixtures and channels (found by address), dosing the dimm
   // whatever happens, the next tests find the bars lit: no fader left dosing their dimmers
   try {
     await api(page, "look.stopall");
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     // « Bords »: the first bar's dimmer
     await page.getByRole("button", { name: "+ Nouveau fader de canaux" }).click();
     let editor = page.locator(".fader-editor");
@@ -8658,7 +8659,7 @@ test("rule program: created, holds a rule, activated by hand and by a Program Ch
   await login(page);
   await api(page, "look.stopall");
   await api(page, "look.go", { id: "masks" });
-  await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+  await openPage(page, "Lieu");
   const panel = page.locator(".rules-panel");
   await panel.getByLabel("Nom du programme").fill("Prière");
   await panel.getByLabel("Program Change (#, comme dans Live)").fill("100");
@@ -8689,7 +8690,7 @@ test("rule program triggered by a MIDI note mapping", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
   await api(page, "program.put", { program: { id: "annonces", name: "Annonces" } });
-  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await openPage(page, "MIDI");
   await page.getByRole("button", { name: "+ Nouveau mapping" }).click();
   const editor = page.locator(".mapping-editor");
   await editor.getByLabel("Note / CC").fill("51");
@@ -8711,7 +8712,7 @@ test("song MIDI file downloaded from the songs page", async ({ page }) => {
   const errors = watchErrors(page);
   await captureBlobs(page);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "Chants" }).click();
+  await openPage(page, "Chants");
   // the file is the Blob's, not the finished download's; the event gives the name. Awaited together with the click: an expired wait nobody awaits would be an unhandled rejection
   const [download] = await Promise.all([page.waitForEvent("download", { timeout: 10_000 }), page.getByRole("button", { name: "MIDI Chant test" }).click({ timeout: 5_000 })]);
   expect(download.suggestedFilename()).toBe("Chant test.mid");
@@ -8767,13 +8768,13 @@ test("output standby: visible everywhere, then take over", async ({ page }) => {
   const errors = watchErrors(page);
   onDialog(page, (d) => void d.accept());
   await login(page, "9999");
-  await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+  await openPage(page, "Réglages");
   await page.getByRole("button", { name: "⏸ Mettre en veille" }).click();
   await expect(page.locator("header .badge.standby")).toContainText("Veille");
-  await page.locator("nav.pages button", { hasText: "Live" }).click();
+  await openPage(page, "Live");
   await expect(page.locator("header .badge.standby")).toBeVisible(); // on every page
   await page.screenshot({ path: "test-results/standby.png" });
-  await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+  await openPage(page, "Réglages");
   await page.getByRole("button", { name: "▶ Reprendre la main" }).click();
   await expect(page.locator("header .badge.standby")).toHaveCount(0);
   expect(errors).toEqual([]);
@@ -8786,7 +8787,7 @@ test("self-test with the real-time cadence of every look", async ({ page }) => {
   // its own tempo, whatever the tests before left (a MIDI clock keeps its last tempo)
   const before = (await api(page, "tempo.get")) as { source: string };
   await api(page, "tempo.set", { bpm: 120, source: "manual" });
-  await page.locator("nav.pages button", { hasText: "Import" }).click();
+  await openPage(page, "Import");
   await page.getByLabel("Mesurer aussi la cadence").check();
   await page.getByRole("button", { name: "Lancer l'auto-test" }).click();
   const table = page.locator("table.cadence");
@@ -8802,7 +8803,7 @@ test("self-test with the real-time cadence of every look", async ({ page }) => {
 test("orient a fixture on the live stage: towards a wall, the ceiling, turned by 15° or by dragging", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+  await openPage(page, "Lieu");
   const facing = async () => ((await api(page, "venue.fixture.list")) as { id: string; facing?: string; orientation?: { yaw: number; pitch?: number } }[]).find((f) => f.id === "bar-0")!;
   const placed = await facing();
   if (!("position" in placed)) await api(page, "venue.fixture.put", { fixture: { ...placed, position: { x: -2, y: 4.5, z: 0.2 } } }); // a beam needs a place
@@ -8870,7 +8871,7 @@ test("place the checked fixtures along the front of a zone, turned towards the a
   await login(page);
   const zones = (await api(page, "stage.zone.list")) as { id: string }[];
   if (!zones.some((z) => z.id === "scene")) await api(page, "stage.zone.put", { zone: { id: "scene", name: "Scène", type: "stage", polygon: [[-4, 0], [4, 0], [4, 5], [-4, 5]] } });
-  await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+  await openPage(page, "Lieu");
   const row = (name: string) => page.locator("#venue-patch tr", { hasText: name }).getByRole("checkbox", { name: /canevas/ });
   await row("Bar 1").check(); // checked first: placed first, on the jardin side
   await row("Bar 0").check();
@@ -8893,7 +8894,7 @@ test("live stage in 3D: zones, fixtures and beams drawn, loaded on demand", asyn
   const errors = watchErrors(page);
   await login(page);
   await api(page, "look.go", { id: "masks" });
-  await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+  await openPage(page, "Lieu");
   await page.locator(".stage-plan").getByRole("button", { name: "3D", exact: true }).click();
   const view = page.getByRole("img", { name: "Scène en 3D" });
   await expect(view).toBeVisible({ timeout: 10_000 });
@@ -8929,7 +8930,7 @@ test("venue plan: the selected fixture's panel creates a channel fader at the fi
   await api(page, "venue.fixture.put", { fixture: { ...spot, position: { x: 0, y: 1, z: 4 } } }); // mid-stage: clear of the sticky header once scrolled to
   const ours = async () => ((await api(page, "fader.list")) as Fader[]).filter((f) => f.id.startsWith("panel-spot-"));
   try {
-    await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+    await openPage(page, "Lieu");
     const body = page.locator('.stage-plan g.fixture[data-fixture="spot"] > g').first();
     await body.scrollIntoViewIfNeeded();
     const box = (await body.boundingBox())!;
@@ -8969,7 +8970,7 @@ test("venue patch: a moving head's pan and tilt are inverted from its menu, and 
     return [Boolean(o?.invertPan), Boolean(o?.invertTilt)];
   };
   try {
-    await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+    await openPage(page, "Lieu");
     const row = page.locator("tr", { hasText: "Lyre" }).filter({ has: page.locator("td") }).first();
     await row.click({ button: "right" });
     const menu = page.getByRole("dialog", { name: "Réglages de l'appareil", exact: true });
@@ -8997,7 +8998,7 @@ test("venue patch: a lamp's colour wheel is corrected from its menu, for the mod
   type Wheel = { applies: string; model: Settings; own: Settings };
   const wheel = async () => (await api(page, "venue.wheel.get", { id: "spot" })) as Wheel;
   try {
-    await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+    await openPage(page, "Lieu");
     await page.locator("tr", { hasText: "Lyre" }).filter({ has: page.locator("td") }).first().click({ button: "right" });
     const menu = page.getByRole("dialog", { name: "Réglages de l'appareil", exact: true });
     await menu.getByRole("button", { name: "Roue de couleurs…" }).click();
@@ -9092,7 +9093,7 @@ test("venue patch: fadeable tracks are enabled on a fixture and ticked for its m
   type Tracks = { enabled: boolean; applies: string; own: string[] | null; model: { fade: string[] | null } };
   const tracks = async () => (await api(page, "venue.tracks.get", { fixture: "spot" })) as Tracks;
   try {
-    await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+    await openPage(page, "Lieu");
     const row = page.locator("tr", { hasText: "Lyre" }).filter({ has: page.locator("td") }).first();
     await row.click({ button: "right" });
     const menu = page.getByRole("dialog", { name: "Réglages de l'appareil", exact: true });
@@ -9161,7 +9162,7 @@ test("venue patch: the tracks editor warns of a colour a channel fader holds, an
   // a channel fader on the red of the first one
   await api(page, "fader.put", { fader: { id: "tracks-red", name: "Rouge", channels: [{ fixture: ids[0], offset: 1 }], level: 0 } });
   try {
-    await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+    await openPage(page, "Lieu");
     const row = page.locator("tr", { hasText: "Par pistes A" }).filter({ has: page.locator("td") }).first();
     await row.click({ button: "right" });
     const menu = page.getByRole("dialog", { name: "Réglages de l'appareil", exact: true });
@@ -9271,7 +9272,7 @@ test("DMX console: a colour wheel channel says its slot, the colour asked and th
 test("venue: a rectangular zone made from its size, shown on the plan, then deleted", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+  await openPage(page, "Lieu");
   const form = page.locator(".zone-editor");
   await form.getByLabel("Nom de la zone").fill("Parvis");
   await form.getByLabel("Type de zone").selectOption("floor");
@@ -9740,15 +9741,15 @@ test("accessibility: icon buttons have names, empty lists and searches say so, t
   const outline = await page.evaluate<string>("getComputedStyle(document.activeElement).outlineStyle");
   expect(outline).toBe("solid");
   // OSC: each copy button names the address it copies; a search with no result says so
-  await page.locator("nav.pages").getByRole("button", { name: "OSC" }).click();
+  await openPage(page, "OSC");
   await expect(page.getByRole("button", { name: "Copier l'adresse /light/look/go" })).toBeVisible();
   await page.getByRole("searchbox", { name: "Rechercher" }).fill("zzz-nothing");
   await expect(page.getByText("Rien ne correspond à cette recherche.")).toBeVisible();
   // MIDI: the monitor says it has heard nothing yet
-  await page.locator("nav.pages").getByRole("button", { name: "MIDI" }).click();
+  await openPage(page, "MIDI");
   await expect(page.locator("pre.monitor")).toContainText("Aucun message reçu");
   // Lieu: a fixture's box says what it does (the empty lists of the Show page: the empty-show tour)
-  await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+  await openPage(page, "Lieu");
   await expect(page.getByRole("checkbox", { name: /^Dans le nouveau canevas : / }).first()).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -9756,7 +9757,7 @@ test("accessibility: icon buttons have names, empty lists and searches say so, t
 test("create by intention: search themes, pick two, add a free one, dry run, remove a chip (T14)", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "Show" }).click();
+  await openPage(page, "Show");
   const section = page.locator("section", { has: page.getByRole("heading", { name: "Créer un look par intention" }) });
   const picker = section.locator(".theme-picker");
   const search = picker.getByRole("searchbox", { name: "Chercher une thématique (intimité, fête…)" });
@@ -9804,7 +9805,7 @@ test("a pad's arrow moves the head, not the fixture the plan is turning (Oriente
   const yaw = async () => (await list()).find((f) => f.id === "spot")?.orientation?.yaw ?? 0;
   const manual = async () => ((await api(page, "position.list")) as { id: string; manual: { pan: number; tilt: number } | null }[]).find((h) => h.id === "spot")?.manual;
   try {
-    await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+    await openPage(page, "Lieu");
     await page.getByLabel("Orienter").check();
     const body = page.locator('.stage-plan g.fixture[data-fixture="spot"] > g').first();
     await body.scrollIntoViewIfNeeded();
@@ -9853,7 +9854,7 @@ test("a refused look save stays on screen while the preview keeps refreshing", a
 test("theme picker: a word inside a theme is still addable, Enter only adds, × is a touch target (T14)", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages button", { hasText: "Show" }).click();
+  await openPage(page, "Show");
   const picker = page.locator("section", { has: page.getByRole("heading", { name: "Créer un look par intention" }) }).locator(".theme-picker");
   const search = picker.getByRole("searchbox");
   const chips = picker.locator(".theme-chips .chip");
@@ -9890,7 +9891,7 @@ test("intentions: create one in the show, use it by intention, rename it, allow 
     void d.accept();
   });
   await login(page);
-  await page.locator("nav.pages button", { hasText: "Show" }).click();
+  await openPage(page, "Show");
   const section = page.locator("section.intentions");
   const list = section.getByRole("list", { name: "Intentions connues" });
   const row = (label: string) => list.locator("li", { has: page.locator("strong", { hasText: new RegExp(`^${label}$`) }) });
@@ -10021,7 +10022,7 @@ test("intentions travel in a backup: the restore says what happens to them, and 
     });
     await api(page, "intention.delete", { id: "douceur" });
     expect(((await api(page, "knowledge.get")) as { moods: Record<string, unknown> }).moods.douceur).toBeUndefined();
-    await page.locator("nav.pages button", { hasText: "Fichiers" }).click();
+    await openPage(page, "Fichiers");
     let message = "";
     onceDialog(page, (d) => {
       message = d.message();
@@ -10031,7 +10032,7 @@ test("intentions travel in a backup: the restore says what happens to them, and 
     await expect.poll(async () => ((await api(page, "knowledge.get")) as { moods: Record<string, { origin?: string }> }).moods.douceur?.origin).toBe("show");
     expect(message).toContain("Intentions du show : +1 / ~0 / -0");
     // and it is listed again on the Show page
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     await page.locator("section.intentions").getByRole("searchbox").fill("douceur");
     await expect(page.locator("section.intentions li", { hasText: "Douceur" }).locator(".badge")).toHaveText("ce show");
   } finally {
@@ -10044,7 +10045,7 @@ test("intentions on a phone: the list grows with the page, finger-sized controls
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await login(page);
-  await page.locator("nav.pages button", { hasText: "Show" }).click();
+  await openPage(page, "Show");
   const section = page.locator("section.intentions");
   const list = section.getByRole("list", { name: "Intentions connues" });
   await expect(list).toBeVisible();
@@ -10096,12 +10097,12 @@ test("intentions: a show's one goes to the library, the library is managed from 
   await api(page, "intention.put", { intention: { id: "brume-du-soir", label: "Brume du soir", colors: ["#445566"], energy: "pose" } });
   try {
     // the song editor names its intentions with where each comes from
-    await page.locator("nav.pages button", { hasText: "Chants" }).click();
+    await openPage(page, "Chants");
     await page.getByRole("button", { name: "Modifier Chant test" }).click();
     await expect(page.locator(".song-editor").getByRole("list", { name: "Intentions" })).toContainText("Joie · livrée");
     await page.locator(".song-editor").getByRole("button", { name: "Fermer" }).first().click();
     // a show's intention added to the library: the show's copy goes on the second yes, the show now uses the library's
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     const section = page.locator("section.intentions");
     await section.getByRole("searchbox").fill("brume du soir");
     const row = section.locator("li", { hasText: "Brume du soir" });
@@ -10109,7 +10110,7 @@ test("intentions: a show's one goes to the library, the library is managed from 
     await expect(row.locator(".badge")).toHaveText("personnelle");
     expect(asked).toEqual([expect.stringContaining("Ajouter « Brume du soir » à ta bibliothèque personnelle"), expect.stringContaining("Retirer la copie de ce show")]);
     // the library, whatever show is open: listed in Fichiers, deleted from there
-    await page.locator("nav.pages button", { hasText: "Fichiers" }).click();
+    await openPage(page, "Fichiers");
     const library = page.locator("section.intentions", { has: page.getByRole("heading", { name: "Ma bibliothèque d'intentions" }) });
     const own = library.locator("li", { hasText: "Brume du soir" });
     await expect(own).toBeVisible();
@@ -10148,13 +10149,13 @@ test("intentions by id: renamed, the song and the look still name it, shown by i
     expect(((await api(page, "song.list")) as { id: string; mood: string[] }[]).find((s) => s.id === "t15b-s")!.mood).toEqual([id]);
     // renamed: every place says the new label, nothing is lost
     await api(page, "intention.put", { intention: { id, label: "Aube rose", colors: ["#ffaa66"], energy: "pose" } });
-    await page.locator("nav.pages button", { hasText: "Chants" }).click();
+    await openPage(page, "Chants");
     await expect(page.locator("section.song h2", { hasText: "Essai ids" })).toContainText("Aube rose (ce show)");
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     await expect(page.locator("tr", { hasText: "Essai ids" }).first()).toContainText("ambiance:Aube rose");
     await expect(page.locator("tr", { hasText: "Essai ids" }).first()).not.toContainText(id);
     // the song editor: its intentions as chips by label, a new one picked by name and stored by id
-    await page.locator("nav.pages button", { hasText: "Chants" }).click();
+    await openPage(page, "Chants");
     await page.getByRole("button", { name: "Modifier Essai ids" }).click();
     const editor = page.locator(".song-editor");
     await expect(editor.locator(".theme-chips .chip")).toHaveText([/^Aube rose/]);
@@ -10193,7 +10194,7 @@ test("restore: an intention made apart on another machine is said, and this mach
     // « another machine »: the same intention made again, under another id
     await api(page, "intention.delete", { id: first, scope: "personal", force: true });
     second = ((await api(page, "intention.put", { intention: { label: "Crépuscule", colors: ["#552266"], energy: "pose" }, scope: "personal" })) as { intention: { id: string } }).intention.id;
-    await page.locator("nav.pages button", { hasText: "Fichiers" }).click();
+    await openPage(page, "Fichiers");
     await page.locator('input[type=file][accept*="lightshow"]').setInputFiles({ name: "show.lightshow", mimeType: "application/zip", buffer: Buffer.from(backup) });
     await expect.poll(() => asked.length).toBeGreaterThanOrEqual(1);
     expect(asked[0]).toContain(`« Crépuscule » (${first}) : cette machine en a une de ce libellé (personnelle, ${second}), créée à part`);
@@ -10235,14 +10236,14 @@ test("a label shared by the show and the library: the restore keeps the show's o
     });
     await api(page, "song.delete", { id: "t15b-p" });
     // the show's own « Brise » is no twin of the library's: no question, the song still names it
-    await page.locator("nav.pages button", { hasText: "Fichiers" }).click();
+    await openPage(page, "Fichiers");
     await page.locator('input[type=file][accept*="lightshow"]').setInputFiles({ name: "show.lightshow", mimeType: "application/zip", buffer: Buffer.from(backup) });
     await expect.poll(async () => ((await api(page, "song.list")) as { id: string; mood: string[] }[]).find((s) => s.id === "t15b-p")?.mood).toEqual([own]);
     expect(asked.join("\n")).not.toContain("créée à part");
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(((await api(page, "knowledge.get")) as { moods: Record<string, { origin: string }> }).moods[own]?.origin).toBe("show");
     // the song editor: Enter on the shared label picks nothing, each is offered with where it lives
-    await page.locator("nav.pages button", { hasText: "Chants" }).click();
+    await openPage(page, "Chants");
     await page.getByRole("button", { name: "Modifier Essai brise" }).click();
     const editor = page.locator(".song-editor");
     await expect(editor.getByRole("textbox", { name: "Titre" })).toBeFocused(); // the keyboard goes to it
@@ -10281,7 +10282,7 @@ test("the song editor on a phone: the intentions' picker fits, finger-sized (T15
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await login(page);
-  await page.locator("nav.pages button", { hasText: "Chants" }).click();
+  await openPage(page, "Chants");
   await page.getByRole("button", { name: "Modifier Chant test" }).click();
   const picker = page.locator(".song-editor .theme-picker");
   await expect(picker).toBeVisible();
@@ -10302,7 +10303,7 @@ test("a show intention with the same label as a shipped one: choose the shipped 
     await api(page, "song.put", { song: { id: "t15b-j", title: "Essai joie", mood: [], sections: [] } });
     await api(page, "look.put", { look: { id: "t15b-jl", name: "Essai joie look", canvas, technique: { kind: "plat", color: "#ffffff" }, tags: ["ambiance:joie"] } });
     // the song picker: the shipped « Joie » picked beside the show's
-    await page.locator("nav.pages button", { hasText: "Chants" }).click();
+    await openPage(page, "Chants");
     await page.getByRole("button", { name: "Modifier Essai joie" }).click();
     const editor = page.locator(".song-editor");
     await editor.locator(".theme-picker").getByRole("searchbox").fill("joie");
@@ -10317,7 +10318,7 @@ test("a show intention with the same label as a shipped one: choose the shipped 
     await expect(editor.locator(".theme-list button", { hasText: "ce show" })).toHaveAttribute("aria-pressed", "false");
     await page.keyboard.press("Escape");
     // the look editor: « joie » reads as the show's; « Laquelle » picks the shipped one
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     await page.getByRole("button", { name: "Modifier Essai joie look" }).click();
     const look = page.locator(".look-editor");
     const which = look.getByRole("combobox", { name: "Laquelle « Joie » désigne" });
@@ -10396,7 +10397,7 @@ test("motion settings: the show's default glide accepts decimals, rejects invali
   const errors = watchErrors(page);
   await login(page);
   await page.setViewportSize({ width: 1400, height: 900 });
-  await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+  await openPage(page, "Show", true);
   const mode = page.getByRole("combobox", { name: "Temps de déplacement par défaut", exact: true });
   const settings = async () => ((await api(page, "show.settings")) as { moveFade: { seconds?: number; beats?: number } }).moveFade;
   try {
@@ -10522,7 +10523,7 @@ test("motion settings: the show's default glide accepts decimals, rejects invali
 test("motion settings: a look saves automatic, seconds, beats and cut", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+  await openPage(page, "Show", true);
   await page.getByRole("button", { name: "+ Nouveau look" }).click();
   const editor = page.locator(".look-editor");
   await editor.getByLabel("Nom", { exact: true }).fill("Test mouvement");
@@ -10887,7 +10888,7 @@ test("motion pad: selectors, a sub-group, mixed keyboard offsets and strongest-o
   } finally {
     await api(page, "look.stop", { id: "motion-mixed-look" }).catch(() => undefined);
     await api(page, "position.home", {}).catch(() => undefined);
-    await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click().catch(() => undefined);
+    await openPage(page, "Show", true).catch(() => undefined);
     await api(page, "dashboard.delete", { id: "motion-mixed" }).catch(() => undefined);
     await api(page, "look.delete", { id: "motion-mixed-look", force: true }).catch(() => undefined);
     await api(page, "group.delete", { id: "motion-parent" }).catch(() => undefined);
@@ -10928,7 +10929,7 @@ test("motion fixture panel: set, clear and return to rest, with 44 px controls o
   const head = async () => ((await api(page, "position.list")) as { id: string; sent: { pan: number; tilt: number } | null; rest: { pan: number; tilt: number; set: boolean }; motion: { pan: { layer: string }; tilt: { layer: string } } | null }[]).find((h) => h.id === "spot")!;
   await api(page, "venue.fixture.put", { fixture: { ...spot, position: { x: 0, y: 1, z: 4 } } });
   try {
-    await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+    await openPage(page, "Lieu");
     const body = page.locator('.stage-plan g.fixture[data-fixture="spot"] > g').first();
     const bodyBox = (await body.boundingBox())!;
     for (const [fx, fy] of [[0.85, 0.85], [0.15, 0.85], [0.85, 0.15], [0.15, 0.15]]) {
@@ -11021,7 +11022,7 @@ test("calibration: a real record refusal stays visible and phone controls keep 4
   await api(page, "look.put", { look: { id: "calibration-motion", name: "Calibration mouvement", canvas, technique: { kind: "aucune" }, channels: { targets: [{ fixture: "spot", offset: 0 }], steps: [[40]] } } });
   try {
     await api(page, "look.go", { id: "calibration-motion" });
-    await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+    await openPage(page, "Lieu");
     await page.getByText("Calibrer les lyres").click();
     const calibration = page.locator(".calibration");
     await calibration.getByRole("button", { name: /Enregistrer ce repère/ }).click();
@@ -11205,7 +11206,7 @@ test("motion lock: a pad partly frozen hard moves the free head and names the on
 test("motion lock: the fixture menu freezes one head, the patch shows 🔒, the bar follows", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+  await openPage(page, "Lieu");
   try {
     await page.locator("#venue-patch tr", { hasText: "Lyre" }).click({ button: "right" });
     const menu = page.getByRole("dialog", { name: "Réglages de l'appareil" });
@@ -11241,7 +11242,7 @@ test("motion lock: the group editor freezes and unfreezes the group's heads", as
   await login(page);
   await asDesk(page, "group.put", { group: { id: "t26-lyres", name: "T26 lyres", members: { fixtures: ["spot"], looks: [], groups: [] } } });
   try {
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     await page.getByRole("button", { name: "Modifier T26 lyres" }).click();
     const lock = page.locator(".group-editor").getByTestId("group-lock");
     await expect(lock.getByRole("status")).toHaveText("Lyres figées : 0 sur 1");
@@ -11265,7 +11266,7 @@ test("motion lock: « Ne pas bouger les lyres » keeps the look's move and holds
   await asDesk(page, "group.put", { group: { id: "t26-move", name: "T26 move", members: { fixtures: ["spot"], looks: [], groups: [] } } });
   await asDesk(page, "look.put", { look: { id: "t26-cercle", name: "T26 cercle", canvas, technique: { kind: "plat", color: "#00ff00" }, move: { shape: "cercle", group: "t26-move", size: { pan: 0.2, tilt: 0.2 } } } });
   try {
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     await page.getByRole("button", { name: "Modifier T26 cercle" }).click();
     const editor = page.locator(".look-editor");
     await editor.getByTestId("look-no-move").check();
@@ -11293,7 +11294,7 @@ test("motion lock: a snapshot that carries a lock shows 🔒 on the Show page", 
   const shot = (await asDesk(page, "snapshot.save", { name: "T26 figé" })) as { id: string };
   await asDesk(page, "motion.unfreeze");
   try {
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     const row = page.locator(".snapshots tr", { hasText: "T26 figé" });
     await expect(row.getByTestId("snapshot-lock")).toHaveText("🔒 verrou");
     await expect(page.locator(".snapshots").getByTestId("snapshot-lock")).toHaveCount(1); // the others saved free carry none
@@ -11532,7 +11533,7 @@ test("motion lock: the group editor shows the real state under the global lock (
   await asDesk(page, "group.put", { group: { id: "t26-lyres", name: "T26 lyres", members: { fixtures: ["spot"], looks: [], groups: [] } } });
   try {
     await asDesk(page, "motion.freeze");
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     await page.getByRole("button", { name: "Modifier T26 lyres" }).click();
     const lock = page.locator(".group-editor").getByTestId("group-lock");
     await expect(lock.getByRole("radio", { name: "🔒 Figer les lyres de ce groupe" })).toHaveAttribute("aria-checked", "true");
@@ -11780,7 +11781,7 @@ test("venue: « Cibles » creates, edits and deletes a target (asking when a loo
   await page.setViewportSize({ width: 1400, height: 900 });
   await login(page);
   const canvas = ((await api(page, "look.get", { id: "checker" })) as { canvas: string }).canvas;
-  await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+  await openPage(page, "Lieu");
   const section = page.locator("#venue-targets");
   let id = "";
   try {
@@ -11878,7 +11879,7 @@ test("look editor: the « Cible » centre of the shape picks a target and writes
   await asDesk(page, "target.put", { target: { id: "t24-look", name: "Cible du look", fixtures: ["spot"] } });
   await asDesk(page, "look.put", { look: { id: "t24-cercle", name: "T24 cercle", canvas, technique: { kind: "plat", color: "#00ff00" }, move: { shape: "cercle", size: { pan: 0.1, tilt: 0.1 } } } });
   try {
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     await page.getByRole("button", { name: "Modifier T24 cercle" }).click();
     const editor = page.locator(".look-editor");
     await expect(editor.getByTestId("move-aim-center")).toHaveAttribute("aria-checked", "true");
@@ -11996,7 +11997,7 @@ test("look editor: « Cible » with no target picked refuses to save and takes t
   await asDesk(page, "target.put", { target: { id: "t24-deux", name: "Cible deux", fixtures: ["spot"] } });
   await asDesk(page, "look.put", { look: { id: "t24-fixe", name: "T24 fixe", canvas, technique: { kind: "plat", color: "#00ff00" }, move: { shape: "fixe" } } });
   try {
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     await page.getByRole("button", { name: "Modifier T24 fixe" }).click();
     const editor = page.locator(".look-editor");
     await editor.getByTestId("move-aim-target").click();
@@ -12086,7 +12087,7 @@ async function placedSpot(page: Page): Promise<{ done: () => Promise<void>; move
 }
 /** Opens the selected head's panel on the venue's plan (a click on the head's body, where nothing else covers it). */
 async function spotPanel(page: Page): Promise<Locator> {
-  await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+  await openPage(page, "Lieu");
   const body = page.locator('.stage-plan g.fixture[data-fixture="spot"] > g').first();
   const bodyBox = (await body.boundingBox())!;
   for (const [fx, fy] of [[0.85, 0.85], [0.15, 0.85], [0.85, 0.15], [0.15, 0.15]]) {
@@ -12179,7 +12180,7 @@ test("named positions: the Show page lists them, a stale one offers recompute, a
     await asDesk(page, "position.preset.put", { position: { id: "t32-douche", name: "Douche T32", values: { spot: { pan: 0.5, tilt: 0.8 } } } });
     // the head moved on the stage: both are to review
     await stage.move(0.5);
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     const aimed = page.locator('.position-row[data-position="visee-t32"]');
     const douche = page.locator('.position-row[data-position="t32-douche"]');
     await expect(aimed.getByTestId("position-stale")).toHaveText("⚠ à revoir");
@@ -12338,7 +12339,7 @@ test("look editor: « Position nommée » picks a position, says which heads it 
   await asDesk(page, "position.preset.put", { position: { id: "t32-look-2", name: "Autre T32", values: { spot: { pan: 0.6, tilt: 0.3 } } } });
   await asDesk(page, "look.put", { look: { id: "t32-cercle", name: "T32 cercle", canvas, technique: { kind: "plat", color: "#00ff00" }, move: { shape: "cercle", group: "t32-lyres", size: { pan: 0.1, tilt: 0.1 } } } });
   try {
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     await page.getByRole("button", { name: "Modifier T32 cercle" }).click();
     const editor = page.locator(".look-editor");
     await expect(editor.getByTestId("move-aim-center")).toHaveAttribute("aria-checked", "true");
@@ -12435,7 +12436,7 @@ test("named positions with three heads: « Plusieurs lyres », « rappelée 1/3 
     await asDesk(page, "position.preset.put", { position: { id: "trio-t32", name: "Trio T32", values: { spot: { pan: 0.5, tilt: 0.5 }, "spot-b": { pan: 0.5, tilt: 0.5 }, "spot-c": { pan: 0.5, tilt: 0.5 } } } });
     await asDesk(page, "position.preset.put", { position: { id: "t32-duo", name: "Duo T32", values: { spot: { pan: 0.4, tilt: 0.5 }, "spot-b": { pan: 0.4, tilt: 0.5 } } } });
 
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     const row = page.locator('.position-row[data-position="trio-t32"]');
     await expect(row.locator(".position-line small").first()).toHaveText("3 lyres");
     // one head of three holds it: « rappelée 1/3 », then all of them
@@ -12588,7 +12589,7 @@ test("named positions: a role without the rights sees the button greyed with its
     await stage.move("spot-c", 3);
     await page.evaluate(() => localStorage.setItem("lang", "en"));
     await page.reload();
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     const row = page.locator('.position-row[data-position="t32-r"]');
     await expect(row.locator(".position-line small").first()).toHaveText("3 heads");
     await expect(row.getByTestId("position-stale")).toHaveText("⚠ to review");
@@ -12655,7 +12656,7 @@ test("look editor: a position covering 2 of 3 heads says which; Cible ↔ Positi
     await asDesk(page, "position.preset.put", { position: { id: "t32-autre", name: "Autre T32", values: { spot: { pan: 0.6, tilt: 0.3 } } } });
     await asDesk(page, "target.put", { target: { id: "t32-cible", name: "Cible T32", fixtures: ["spot"], bounds: T24_BOUNDS, point: { x: 0, y: 3, z: 1 } } });
     await asDesk(page, "look.put", { look: { id: "t32-trio-look", name: "T32 trio", canvas, technique: { kind: "plat", color: "#00ff00" }, move: { shape: "cercle", group: "t32-trio", size: { pan: 0.1, tilt: 0.1 } } } });
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     await page.getByRole("button", { name: "Modifier T32 trio" }).click();
     const editor = page.locator(".look-editor");
     await editor.getByTestId("move-aim-position").click();
@@ -12736,7 +12737,7 @@ test("a fixture set not installed through show.settings.set is unticked on the V
   await page.setViewportSize({ width: 1400, height: 900 });
   await login(page);
   const f = ((await asDesk(page, "venue.fixture.list")) as { id: string; name: string }[])[0]!;
-  await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+  await openPage(page, "Lieu");
   const box = page.locator(`input[type=checkbox][aria-label^="Installé"][aria-label$="${f.name}"]`).first();
   await expect(box).toBeChecked();
   try {
@@ -12829,7 +12830,7 @@ test.describe("Show, Songs and Notes review", () => {
     await login(page);
     await api(page, "song.put", { song: { id: "ui-markers", title: "Chant marqueurs", bpm: 100, sections: [{ id: "intro", name: "Intro", look: "checker" }, { id: "refrain", name: "Refrain", look: "palette" }] } });
     try {
-      await page.locator("nav.pages").getByRole("button", { name: "Chants", exact: true }).click();
+      await openPage(page, "Chants", true);
       await page.getByRole("button", { name: "Modifier Chant marqueurs" }).click();
       await body(page.locator(".song-editor"));
     } finally {
@@ -12907,7 +12908,7 @@ test.describe("Show, Songs and Notes review", () => {
           for (const [id, folder] of [["checker", "Essai"], ["palette", "Essai/Sous/Fond"]] as const) {
             await api(page, "look.put", { look: { ...saved.get(id), tags: [...saved.get(id)!.tags, `dossier:${folder}`] } });
           }
-          await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+          await openPage(page, "Show", true);
           await expect(page.locator("table.look-list")).toHaveClass(/folder-list/);
           for (const id of ids) {
             const row = page.getByRole("row").filter({ has: page.getByRole("button", { name: `Modifier ${id}`, exact: true }) });
@@ -12953,17 +12954,17 @@ test.describe("Show, Songs and Notes review", () => {
             expect(Math.min(width, height), what).toBeGreaterThanOrEqual(44);
           };
           try {
-            await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+            await openPage(page, "Show", true);
             for (const name of ["Modifier Master", "Modifier Sections", "Modifier Fader tactile", "Modifier checker"]) await check(page.getByRole("button", { name, exact: true }));
             const snapshot = page.locator(".snapshots tr").filter({ hasText: "Instantané test" });
             for (const button of await snapshot.getByRole("button").all()) await check(button);
 
-            await page.locator("nav.pages").getByRole("button", { name: "Chants", exact: true }).click();
+            await openPage(page, "Chants", true);
             for (const name of ["Lecture Chant test", "MIDI Chant test", "Planche Chant test", "Modifier Chant test"]) await check(page.getByRole("button", { name, exact: true }));
             await page.getByRole("button", { name: "Planche Chant test", exact: true }).click();
             await check(page.getByRole("button", { name: "Fermer la planche", exact: true }));
 
-            await page.locator("nav.pages").getByRole("button", { name: "Notes", exact: true }).click();
+            await openPage(page, "Notes", true);
             const row = page.locator(".note-group li").filter({ has: page.locator("strong", { hasText: /^checker$/ }) });
             await check(row.getByRole("button", { name: /^note de test/ })); // the only way to open a note
             await row.getByRole("button", { name: /^note de test/ }).click();
@@ -12976,7 +12977,7 @@ test.describe("Show, Songs and Notes review", () => {
 
         test("the song title is 44 pixels high to the touch", async ({ page }) => {
           await login(page);
-          await page.locator("nav.pages").getByRole("button", { name: "Chants", exact: true }).click();
+          await openPage(page, "Chants", true);
           const title = page.locator("section.song", { hasText: "Chant test" }).locator("h2 button.song-name").first();
           await title.scrollIntoViewIfNeeded();
           expect((await title.boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -12989,7 +12990,7 @@ test.describe("Show, Songs and Notes review", () => {
             return route.fulfill({ json: { result: { song: "chant" } } });
           });
           await login(page);
-          await page.locator("nav.pages").getByRole("button", { name: "Chants", exact: true }).click();
+          await openPage(page, "Chants", true);
           const header = page.locator("section.song", { hasText: "Chant test" }).locator("h2").first();
           await header.scrollIntoViewIfNeeded();
           const box = (await header.boundingBox())!;
@@ -13053,7 +13054,7 @@ test.describe("Show, Songs and Notes review", () => {
         expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
       };
       await check(page.getByRole("button", { name: "Modifier checker" }));
-      await page.locator("nav.pages").getByRole("button", { name: "Chants", exact: true }).click();
+      await openPage(page, "Chants", true);
       const edit = page.getByRole("button", { name: "Modifier Chant test" });
       await check(edit);
       await edit.click();
@@ -13106,7 +13107,7 @@ test.describe("Show, Songs and Notes review", () => {
     try {
       await api(page, "group.put", { group: { id: "ui-one-leaf", name: "Feuille unique", members: { looks: ["checker"] } } });
       await api(page, "group.put", { group: { id: "ui-one-parent", name: "Parent unique", members: { groups: ["ui-one-leaf"] } } });
-      await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+      await openPage(page, "Show", true);
       const row = (name: string) => page.getByRole("row").filter({ has: page.getByRole("button", { name: `Modifier ${name}`, exact: true }) });
       await expect(row("Feuille unique")).toContainText(/1 look(?!s)/);
       await expect(row("Parent unique")).toContainText(/1 sous-groupe(?!s)/);
@@ -13120,7 +13121,7 @@ test.describe("Show, Songs and Notes review", () => {
     try {
       await api(page, "group.put", { group: { id: "ui-one-fader", name: "Un seul fader", master: { level: 1 }, members: {} } });
       await api(page, "fader.put", { fader: { id: "ui-one-fader-f", name: "Fader seul", channels: [{ fixture: "spot", offset: 0 }], level: 0, dca: "ui-one-fader" } });
-      await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+      await openPage(page, "Show", true);
       const row = page.getByRole("row").filter({ has: page.getByRole("button", { name: "Modifier Un seul fader", exact: true }) });
       await expect(row).toContainText(/1 fader(?!s)/);
     } finally {
@@ -13227,8 +13228,8 @@ test.describe("Show, Songs and Notes review", () => {
     await open(page, "Chants");
     await expect(page.getByLabel("Setlist", { exact: true })).toHaveValue("trial");
     await expect(page.locator("section.song.current")).toHaveCount(1);
-    await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
-    await page.locator("nav.pages").getByRole("button", { name: "Chants", exact: true }).click();
+    await openPage(page, "Show", true);
+    await openPage(page, "Chants", true);
     await expect(page.getByLabel("Setlist", { exact: true })).toHaveValue("trial");
     await expect(page.locator("section.song.current")).toHaveCount(1);
     await page.getByLabel("Setlist", { exact: true }).selectOption({ label: "Tous les chants" });
