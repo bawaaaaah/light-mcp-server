@@ -358,7 +358,8 @@ test("console: a channel forced by another client can be released from its diagn
     const why = page.getByRole("region", { name: "Pourquoi ce canal 12" });
     // the text and the button follow the same state: the server's, read again every second
     await expect(why).toContainText("Forcé à 90");
-    await why.getByRole("button", { name: "Relâcher ce canal" }).click();
+    // a short wait: when the button is missing, the test fails inside its time and the cleanup below still runs
+    await why.getByRole("button", { name: "Relâcher ce canal" }).click({ timeout: 5000 });
     await expect(why).not.toContainText("Forcé à", { timeout: 5000 });
     await expect(page.locator("header.top")).not.toContainText("forcé", { timeout: 5000 });
   } finally {
