@@ -8,6 +8,7 @@ import { fits, impactOf, putMoves, rowsOfTechnique, type LookRows } from "../ven
 import type { Look } from "../show/model.js";
 import { ColourPresetSchema } from "../show/colour-presets.js";
 import { say } from "../../../core/lang.js";
+import { systemContext } from "./registry.js";
 import type { ShowCommandScope } from "./show-command-scope.js";
 import type { CanvasCommands } from "./canvas-commands.js";
 
@@ -94,7 +95,20 @@ export function registerHistoryCommands(common: ShowCommandScope, { looksOn, put
       if (collection === "canvases") return putCanvas(old, { force, shared, how: "restore" });
       // a fixture deleted and its id taken since: putting the old one back would replace the new one without a word
       if (collection === "fixtures" && venue.fixtures.get(i)) throw new Error(say(`un projecteur « ${venue.fixtures.get(i)!.name} » porte déjà l'identifiant ${i}`, `a fixture « ${venue.fixtures.get(i)!.name} » already has the id ${i}`));
-      return reg.invoke(v.put, { [v.key]: keepLive(collection, old, v.coll.get(i)) }, ctx);
+      const result = await reg.invoke(v.put, { [v.key]: keepLive(collection, old, v.coll.get(i)) }, ctx);
+      // what the delete erased of the show's state about it (absent, rest position, motion lock) comes back with it
+      const forgotten = collection === "fixtures" ? show.settings.forgottenFixtures[i] : undefined;
+      if (forgotten) {
+        // frozen first: an absent head is not an installed one, there is nothing to freeze
+        if (forgotten.lock) await reg.invoke("motion.freeze", { fixtures: [i], level: forgotten.lock }, systemContext());
+        const { [i]: _used, ...others } = show.settings.forgottenFixtures;
+        show.saveSettings({
+          forgottenFixtures: others,
+          ...(forgotten.absent && !show.settings.absentFixtures.includes(i) ? { absentFixtures: [...show.settings.absentFixtures, i] } : {}),
+          ...(forgotten.rest ? { restPositions: { ...show.settings.restPositions, [i]: forgotten.rest } } : {}),
+        });
+      }
+      return result;
     },
   });
 

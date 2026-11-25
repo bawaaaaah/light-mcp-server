@@ -557,10 +557,15 @@ export function registerVenueCommands(common: ShowCommandScope): void {
       // and its rest position goes with it (not a use: it never blocks the delete). Other shows of a shared venue keep a stale id, which is ignored (only movingHeads() are read)
       if (deleted) {
         // and out of the motion lock (T26): a fixture patched later under this id is not frozen by a stale entry
+        const lock = show.settings.motionLock?.heads[i];
         show.forgetLockedHead(i);
         const { [i]: _gone, ...restPositions } = show.settings.restPositions;
         const absentFixtures = show.settings.absentFixtures.filter((x) => x !== i);
-        if (Object.hasOwn(show.settings.restPositions, i) || absentFixtures.length !== show.settings.absentFixtures.length) show.saveSettings({ absentFixtures, restPositions });
+        const wasAbsent = absentFixtures.length !== show.settings.absentFixtures.length;
+        const wasRest = Object.hasOwn(show.settings.restPositions, i);
+        if (wasRest || wasAbsent) show.saveSettings({ absentFixtures, restPositions });
+        // kept for « Récemment supprimés »: a fixture put back is as absent, resting and frozen as it was
+        if (wasRest || wasAbsent || lock) show.saveSettings({ forgottenFixtures: { ...show.settings.forgottenFixtures, [i]: { ...(wasAbsent ? { absent: true as const } : {}), ...(wasRest ? { rest: _gone } : {}), ...(lock ? { lock } : {}) } } });
       }
       return { deleted, usedBy };
     },

@@ -16,6 +16,7 @@ describe("venue.fixture.put create (B1)", () => {
     const dataRoot = join(mkdtempSync(join(tmpdir(), "light-create-")), "data");
     mkdirSync(join(dataRoot, "fixtures"), { recursive: true });
     copyFileSync(new URL("../../fixtures/bar4.qxf", import.meta.url), join(dataRoot, "fixtures", "bar4.qxf"));
+    copyFileSync(new URL("../../fixtures/spot.qxf", import.meta.url), join(dataRoot, "fixtures", "spot.qxf"));
     const cfg = { discovery: false, output: { routes: [] }, osc: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } };
     plugin = new LightPlugin({ eventBus: new EventBus(), config: { get: () => cfg, set: async () => undefined }, dataRoot, midiNative: null });
     await run("import.qxw", { xml: readFileSync(new URL("../../fixtures/synthetic.qxw", import.meta.url), "utf8"), apply: true });
@@ -45,6 +46,30 @@ describe("venue.fixture.put create (B1)", () => {
     await run("history.restore", { collection: "fixtures", id: "lamp", stamp: again.find((g) => g.id === "lamp")!.stamp });
     const list = (await run("venue.fixture.list")) as { id: string; address: number }[];
     expect(list.find((f) => f.id === "lamp")?.address).to.equal(200);
+  });
+
+  it("a restored fixture comes back as absent, resting and frozen as it was (not lit)", async () => {
+    await run("venue.fixture.put", { fixture: { id: "head", name: "Head", manufacturer: "Test", model: "Spot 7", mode: "Standard", universe: 1, address: 300 }, create: true });
+    await run("position.rest.set", { fixtures: ["head"], pan: 0.2, tilt: 0.8 });
+    await run("motion.freeze", { fixtures: ["head"], level: "hard" });
+    await run("venue.fixture.presence", { fixtures: ["head"], present: false });
+    await run("venue.fixture.delete", { id: "head", force: true });
+    expect(plugin.runtime.settings.absentFixtures).to.not.include("head");
+    const gone = (await run("history.deleted", { collection: "fixtures" })) as { id: string; stamp: string }[];
+    await run("history.restore", { collection: "fixtures", id: "head", stamp: gone.find((g) => g.id === "head")!.stamp });
+    expect(plugin.runtime.settings.absentFixtures).to.include("head");
+    expect(plugin.runtime.settings.restPositions.head).to.deep.equal({ pan: 0.2, tilt: 0.8 });
+    expect(plugin.runtime.settings.motionLock?.heads.head).to.equal("hard");
+    expect(plugin.runtime.settings.forgottenFixtures).to.deep.equal({});
+  });
+
+  it("a restore that takes channels another fixture holds returns the warning", async () => {
+    await run("venue.fixture.put", { fixture: fixture("old", "Old", 300), create: true });
+    await run("venue.fixture.delete", { id: "old" });
+    await run("venue.fixture.put", { fixture: fixture("newer", "Newer", 305), create: true });
+    const gone = (await run("history.deleted", { collection: "fixtures" })) as { id: string; stamp: string }[];
+    const result = (await run("history.restore", { collection: "fixtures", id: "old", stamp: gone.find((g) => g.id === "old")!.stamp })) as { warning?: string };
+    expect(result.warning).to.be.a("string");
   });
 
   it("the QLC+ import report speaks French, without the words of the code (M4)", async () => {
