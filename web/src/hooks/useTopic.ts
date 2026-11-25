@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { cmd } from "../api";
 import { control } from "../ws";
+import { followTopic } from "../topic-state";
 import { changesAny, type Domain } from "../../../src/plugins/light/commands/domains.js";
 
 /** Latest value of a control topic, optionally seeded by a command. */
@@ -11,29 +12,13 @@ export function useTopic<T>(topic: string, initial: T): T {
 }
 
 /**
- * Like useTopic, but the value is also read with `command` when the page mounts and whenever the live link comes up:
- * the hub does not replay a topic's last value, so a page that mounts later (or after a reconnection) would otherwise
- * show the initial value until the next change. A value that arrived on the topic is never overwritten by an older read.
+ * Like useTopic, but the value is also read with `command` when the page mounts and whenever the live link comes up
+ * (topic-state.ts): the hub does not replay a topic's last value. It takes the topic's payload rather than reading again
+ * after each event (createPageStore would), because a song's position is published every half beat.
  */
 export function useTopicState<T>(topic: string, command: string, initial: T): T {
   const [value, setValue] = useState<T>(initial);
-  useEffect(() => {
-    let heard = 0;
-    const read = () => {
-      const before = heard;
-      void cmd<T>(command).then((v) => heard === before && setValue(v), () => undefined);
-    };
-    const off = control.subscribe(topic, (d) => {
-      heard++;
-      setValue(d as T);
-    });
-    const offStatus = control.onStatus((up) => up && read());
-    read();
-    return () => {
-      off();
-      offStatus();
-    };
-  }, [topic, command]);
+  useEffect(() => followTopic<T>({ cmd, control }, topic, command, setValue), [topic, command]);
   return value;
 }
 
