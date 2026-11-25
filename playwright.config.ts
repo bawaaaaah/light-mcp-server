@@ -25,5 +25,6 @@ export default defineConfig({
     url: `http://127.0.0.1:${port}/health`,
     timeout: 120_000,
     reuseExistingServer: false,
+    gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 }, // the server removes its temporary directory on SIGTERM; SIGKILL would leave it
   },
 });
