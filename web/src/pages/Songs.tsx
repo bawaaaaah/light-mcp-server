@@ -112,6 +112,8 @@ export function SongsPage(): ReactElement {
             ✎ {t.editSetlist}
           </button>
         )}
+        {/* « all songs » shows the whole catalogue, but these controls still act on the stage's setlist */}
+        {showAllSongs && current && <span className="hint stage-setlist">{t.stageSetlist.replace("{name}", () => current.name)}</span>}
         <button className="ghost" onClick={() => void cmd<string>("export.cuesheet", state.setlist ? { setlist: state.setlist } : {}).then(setSheet)}>
           {t.cuesheet}
         </button>

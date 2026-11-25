@@ -1340,6 +1340,7 @@ const fr = {
   gridFillHelp: "Propose un look pour chaque section sans look, d'après l'ambiance du chant (enregistre le chant d'abord)",
   newSetlist: "Nouvelle setlist",
   allSongs: "Tous les chants",
+  stageSetlist: "Setlist en régie : {name}",
   editSetlist: "Modifier la setlist",
   addSong: "Ajouter un chant",
   fields: {
@@ -4158,6 +4159,7 @@ const en: typeof fr = {
   gridFillHelp: "Proposes a look for every section without one, from the song's mood (saves the song first)",
   newSetlist: "New setlist",
   allSongs: "All songs",
+  stageSetlist: "Stage setlist: {name}",
   editSetlist: "Edit setlist",
   addSong: "Add a song",
   fields: {
