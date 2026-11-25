@@ -14,15 +14,15 @@ export function SongNavWidget({ env }: WidgetProps): ReactElement {
   const noSong = !song.song;
   const rights = locked("commands:trigger");
   const off = (atEnd: boolean) => Boolean(rights.disabled) || noSong || atEnd;
-  const why = (label: string) => (rights.disabled ? rights.title : noSong ? t.liveW.noSongHelp : label);
+  const why = (label: string) => (rights.disabled ? rights.title : noSong ? t.liveWidgets.noSongHelp : label);
   const section = current?.sections[at];
   return (
     <div className="fill row song-nav">
-      <button title={why(t.liveW.prevSection)} aria-label={t.liveW.prevSection} disabled={off(at === 0)} onClick={() => void run("song.prev")}>◀</button>
-      <span className="grow" title={noSong ? t.liveW.noSongHelp : undefined}>
+      <button title={why(t.liveWidgets.prevSection)} aria-label={t.liveWidgets.prevSection} disabled={off(at === 0)} onClick={() => void run("song.prev")}>◀</button>
+      <span className="grow" title={noSong ? t.liveWidgets.noSongHelp : undefined}>
         {noSong ? "—" : `${current?.title ?? song.song} · ${section?.name ?? song.section ?? ""}`}
       </span>
-      <button title={why(t.liveW.nextSection)} aria-label={t.liveW.nextSection} disabled={off(current !== undefined && at >= 0 && at === current.sections.length - 1)} onClick={() => void run("song.next")}>▶</button>
+      <button title={why(t.liveWidgets.nextSection)} aria-label={t.liveWidgets.nextSection} disabled={off(current !== undefined && at >= 0 && at === current.sections.length - 1)} onClick={() => void run("song.next")}>▶</button>
     </div>
   );
 }

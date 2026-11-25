@@ -145,7 +145,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   /** A tablet has no Ctrl nor Shift: each tap adds (add) or frames from the last one (frame). */
   const [touchPick, setTouchPick] = useState<"add" | "frame" | null>(null);
   /** The widget whose right-click menu is open, and where. */
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number; touch?: boolean } | null>(null);
   /** A look opened for editing from its button's menu, over the dashboard. */
   const [editingLook, setEditingLook] = useState<LookDraft | null>(null);
   // a DCA's or a channel fader's whole editor, from the « Advanced » of a widget's menu
@@ -205,13 +205,16 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     dragging.current = false;
   };
   const [error, setError] = useState("");
-  /** The dashboard as it was before « Retirer du dashboard »: the removal is said, and can be given back. */
-  const [removed, setRemoved] = useState<Dashboard | null>(null);
+  /** The widget removed by « Retirer du dashboard », and where: the removal is said, and the widget can be given back. */
+  const [removed, setRemoved] = useState<{ dashboard: string; widget: Widget } | null>(null);
+  /** The pointer or the focus is on the message: its time does not run down under the finger. */
+  const [messageHeld, setMessageHeld] = useState(false);
+  const undoButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!removed) return;
+    if (!removed || messageHeld) return;
     const timer = window.setTimeout(() => setRemoved(null), REMOVED_UNDO_MS);
     return () => window.clearTimeout(timer);
-  }, [removed]);
+  }, [removed, messageHeld]);
   const state = useTopic<LightState | null>("light:state", null);
   // the grand master as dragged, until the server says it (a fader must not jump back mid-gesture)
   const [gm, setGm] = useState<number | null>(null);
@@ -220,7 +223,8 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   // smoothed faders on their way: the level really sent, drawn as a ghost bar (groups-masters.md, « Lissage »)
   const glide = useTopic<Glide>("light:glide", { groups: {}, faders: {} });
   const song = useTopic<SongState>("light:song", {});
-  const songs = useSongs();
+  const songsRead = useSongs();
+  const songs = songsRead.songs;
 
   // a late answer arriving after a newer read of the same list must not rewrite the widgets with a
   // mid-glide snapshot (a thumb left at 20 % while the fader sits at 80 %): per list, only the last read wins
@@ -491,7 +495,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     groups: listsRead.groups ? groups : null,
     faders: listsRead.faders ? faders : null,
     snapshots: listsRead.snapshots ? snapshots : null,
-    sections: songs ? songs.flatMap((sg) => sg.sections.map((x) => ({ id: `${sg.id}:${x.id}`, name: t.liveW.sectionOf.replace("{song}", () => sg.title).replace("{section}", () => x.name) }))) : null,
+    sections: songs ? songs.flatMap((sg) => sg.sections.map((x) => ({ id: `${sg.id}:${x.id}`, name: t.liveWidgets.sectionOf.replace("{song}", () => sg.title).replace("{section}", () => x.name) }))) : null,
     targets: targetsLoaded ? targets : null,
     positions: positionsLoaded ? positions : null,
   };
@@ -501,10 +505,34 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     const read = readStates[list];
     return read && { reading: read.reading, why: read.failure && readFailed([list], read.failure.message) };
   };
-  const listReadStates: TargetReadStates = { looks: readStateOf("looks"), groups: readStateOf("groups"), faders: readStateOf("faders"), snapshots: readStateOf("snapshots") };
+  const listReadStates: TargetReadStates = {
+    looks: readStateOf("looks"),
+    groups: readStateOf("groups"),
+    faders: readStateOf("faders"),
+    snapshots: readStateOf("snapshots"),
+    sections: { reading: songsRead.reading, why: songsRead.failure && t.liveWidgets.songsUnreadable.replace("{message}", () => sentence(songsRead.failure!)) },
+  };
+  /** « Relire » under a picker: every list again, the songs too. */
+  const rereadAll = () => {
+    refresh();
+    songsRead.read();
+  };
   const alert = alertLines(readStates);
   /** The removal offered back only on the dashboard it was made on. */
-  const removedShown = Boolean(removed && dash && removed.id === dash.id);
+  const removedShown = Boolean(removed && dash && removed.dashboard === dash.id);
+  // the removal said: « Annuler » takes the focus (the menu that had it is gone), so it is one key away
+  useEffect(() => {
+    if (removedShown) undoButton.current?.focus();
+  }, [removedShown]);
+  /** Puts back the widget that was removed, and only it: what was changed since stays. The focus follows it. */
+  const undoRemove = () => {
+    const back = removed;
+    setRemoved(null);
+    setMessageHeld(false);
+    if (!back || !dash || dash.id !== back.dashboard) return;
+    persist((d) => (d.widgets.some((w) => w.id === back.widget.id) ? d : { ...d, widgets: settle([...d.widgets, back.widget], back.widget.id) }));
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-widget="${back.widget.id}"] button, [data-widget="${back.widget.id}"] input`)?.focus());
+  };
   /** The bar's active tab (or its first button) gets the focus when what had it in the bar goes. */
   const focusBar = () => {
     const bar = topRef.current;
@@ -534,10 +562,10 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
         <span className="grow" />
         {edit ? (
           <>
-            <button title={`${t.liveW.undoLayout} (⌘Z)`} aria-label={t.liveW.undoLayout} disabled={!past.current.length} onClick={undo}>
+            <button title={`${t.liveWidgets.undoLayout} (⌘Z)`} aria-label={t.liveWidgets.undoLayout} disabled={!past.current.length} onClick={undo}>
               ↶
             </button>
-            <button title={`${t.liveW.redoLayout} (⇧⌘Z)`} aria-label={t.liveW.redoLayout} disabled={!future.current.length} onClick={redo}>
+            <button title={`${t.redo} (⇧⌘Z)`} aria-label={t.redo} disabled={!future.current.length} onClick={redo}>
               ↷
             </button>
             <button className={touchPick === "add" ? "toggle on" : "toggle"} aria-pressed={touchPick === "add"} title={t.pickAddHelp} onClick={() => setTouchPick(touchPick === "add" ? null : "add")}>
@@ -571,15 +599,15 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
             <button className={toolsPinned ? "toggle pin on" : "toggle pin"} aria-pressed={toolsPinned} aria-label={t.pinTools} title={t.pinToolsHelp} onClick={() => setToolsPinned(!toolsPinned)}>
               📌
             </button>
-            <button className="primary" title={t.liveW.saveHelp} aria-label={t.liveW.save} onClick={save}>
+            <button className="primary" title={t.liveWidgets.saveHelp} aria-label={t.liveWidgets.save} onClick={save}>
               ✔
             </button>
             <button
-              title={t.liveW.leaveHelp}
-              aria-label={t.liveW.leave}
+              title={t.liveWidgets.leaveHelp}
+              aria-label={t.liveWidgets.leave}
               onClick={() => {
                 // changes made since the last save are lost: asked first
-                if (past.current.length && !confirm(t.liveW.leaveConfirm)) return;
+                if (past.current.length && !confirm(t.liveWidgets.leaveConfirm)) return;
                 setEdit(false);
                 setSelected(null);
                 past.current = [];
@@ -613,14 +641,14 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
                 {stagePinned ? `📌 ${t.pinned}` : "📌"}
               </button>
             )}
-            <button className={kiosk ? "ghost exit-kiosk" : "ghost"} title={kiosk ? t.liveW.fullScreenExitHelp : t.fullScreenHelp} aria-label={kiosk ? t.liveW.fullScreenExit : t.fullScreen} aria-pressed={kiosk} onClick={toggleKiosk}>
-              {kiosk ? `⤡ ${t.liveW.fullScreenExit}` : "⛶"}
+            <button className={kiosk ? "ghost exit-kiosk" : "ghost"} title={kiosk ? t.liveWidgets.fullScreenExitHelp : t.fullScreenHelp} aria-label={kiosk ? t.liveWidgets.fullScreenExit : t.fullScreen} onClick={toggleKiosk}>
+              {kiosk ? `⤡ ${t.liveWidgets.fullScreenExit}` : "⛶"}
             </button>
             {editor && (
               <button
                 className="ghost"
                 title={t.editLayoutHelp}
-                aria-label={t.liveW.editLayout}
+                aria-label={t.liveWidgets.editLayout}
                 onClick={() => {
                   refresh(); // the lists the editor offers (looks, groups, faders) are read afresh
                   setEdit(true);
@@ -631,27 +659,32 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
             )}
           </>
         )}
-        {!edit && !may("commands:trigger") && <span className="read-only-note">{t.liveW.readOnly}</span>}
+        {!edit && !may("commands:trigger") && <span className="read-only-note">{t.liveWidgets.readOnly}</span>}
         {/* what a command or a read said, and a removal that can be given back: on a line of its own, under the buttons,
             read out as it comes, and closed by its ✕ */}
-        {(error || removedShown) && (
-          <div className="live-status" role="status">
-            <span className={error ? "error" : undefined}>{error || t.liveW.widgetRemoved}</span>
-            {!error && removed && (
-              <button
-                onClick={() => {
-                  persist(() => removed);
-                  setRemoved(null);
-                }}
-              >
-                {t.liveW.undoRemove}
+        {/* always there, empty: a live region must exist before what it says */}
+        <div
+          className="live-status"
+          role="status"
+          onMouseEnter={() => setMessageHeld(true)}
+          onMouseLeave={() => setMessageHeld(false)}
+          onFocus={() => setMessageHeld(true)}
+          onBlur={() => setMessageHeld(false)}
+        >
+          {(error || removedShown) && (
+            <>
+              <span className={error ? "error" : undefined}>{error || t.liveWidgets.widgetRemoved}</span>
+              {!error && (
+                <button ref={undoButton} onClick={undoRemove}>
+                  {t.liveWidgets.undoRemove}
+                </button>
+              )}
+              <button className="ghost" aria-label={t.liveWidgets.closeMessage} title={t.liveWidgets.closeMessage} onClick={() => (error ? setError("") : setRemoved(null))}>
+                ✕
               </button>
-            )}
-            <button className="ghost" aria-label={t.liveW.closeMessage} title={t.liveW.closeMessage} onClick={() => (error ? setError("") : setRemoved(null))}>
-              ✕
-            </button>
-          </div>
-        )}
+            </>
+          )}
+        </div>
         {/* the lists that could not be read: one alert, a line per message (a server away says it once for all), gone
             once they are read; closed by ✕, it comes back only if the failure changes */}
         {alertShown && (
@@ -715,7 +748,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
           step={step}
           lists={targetLists}
           readStates={listReadStates}
-          onRetry={refresh}
+          onRetry={rereadAll}
           onPatch={(patch) => updateWidget(sel.id, patch)}
           onRemove={() => {
             update((d) => ({ ...d, widgets: d.widgets.filter((w) => w.id !== sel.id) }));
@@ -782,14 +815,16 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
                 setMenu({ id: w.id, x: e.clientX, y: e.clientY });
               }}
               onPointerDown={(e) => {
+                // a new press: what a long press left « fired » (its menu took the end of it) must not eat this one's click
+                if (press$.current?.fired) press$.current = null;
                 if (edit) return startDrag(e, w, "move");
-                if (!editor || e.pointerType !== "touch" || !(holdable(w) || (holdableOffTrack(w) && !(e.target as Element).closest(".track")))) return;
+                if (!editor || e.pointerType !== "touch" || !(holdable(w) || (holdableOffTrack(w) && !(e.target as Element).closest(".track, button, input")))) return;
                 const at = { x: e.clientX, y: e.clientY };
                 const timer = window.setTimeout(() => {
                   if (!press$.current) return;
                   press$.current.fired = true;
                   refresh();
-                  setMenu({ id: w.id, ...at });
+                  setMenu({ id: w.id, ...at, touch: true });
                 }, LONG_PRESS_MS);
                 press$.current = { timer, ...at, fired: false };
               }}
@@ -843,16 +878,18 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
           lists={targetLists}
           smoothed={{ groups: listsRead.groups ? groups : null, faders: listsRead.faders ? faders : null }}
           readStates={listReadStates}
-          onRetry={refresh}
+          onRetry={rereadAll}
           exclusives={editor ? sets : undefined}
           onGroupsChange={refresh}
           onChange={(patch) => persist((d) => ({ ...d, widgets: d.widgets.map((w) => (w.id === menu.id ? { ...w, ...patch } : w)) }))}
           onRemove={() => {
-            if (dash) setRemoved(dash);
+            const removedWidget = dash?.widgets.find((w) => w.id === menu.id);
+            if (dash && removedWidget) setRemoved({ dashboard: dash.id, widget: removedWidget });
             persist((d) => ({ ...d, widgets: d.widgets.filter((w) => w.id !== menu.id) }));
             setMenu(null);
           }}
           onClose={() => setMenu(null)}
+          openedByTouch={menu.touch}
           onAdvanced={(kind, id) => {
             setMenu(null);
             const fail = (e: Error) => setError(e.message);

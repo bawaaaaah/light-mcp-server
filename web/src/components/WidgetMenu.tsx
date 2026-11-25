@@ -11,6 +11,8 @@ import { SmoothingField, type Smoothing } from "./SmoothingField";
 import { targetListOf, targetRequired, type ButtonMode, type TargetList, type Widget, type WidgetKind } from "../dashboard-layout";
 import type { Texts } from "../i18n";
 
+/** The click that follows the lifting of the finger that opened the menu comes within this (ms). */
+const GHOST_CLICK_MS = 400;
 /** What the menu reads and changes of a widget: not its place on the grid. */
 type MenuWidget = Omit<Widget, "x" | "y" | "w" | "h">;
 /** Something of the show a widget can drive: its id and name. */
@@ -177,7 +179,7 @@ export function TargetSelect({ kind, value, lists, readStates, field = false, ne
   );
   const empty = nothing && list && (
     <small className="hint no-target" id={emptyId}>
-      {t.liveW.noTarget[list]}
+      {t.liveWidgets.noTarget[list]}
     </small>
   );
   return field ? (
@@ -232,8 +234,11 @@ export function WidgetMenu({
   onRemove,
   onClose,
   onAdvanced,
+  openedByTouch = false,
 }: {
   widget: MenuWidget;
+  /** Opened by a long press: the click that ends it is not a choice. */
+  openedByTouch?: boolean;
   at: { x: number; y: number };
   /** The show's looks, groups, faders, snapshots, 3D targets (T24) and named positions (T32): a widget picks its own here. */
   lists: TargetLists;
@@ -255,9 +260,21 @@ export function WidgetMenu({
 }): ReactElement {
   const t = useT();
   const { box, style } = useFloatingMenu(at, onClose);
-  // A long press opens this menu under the finger: the click that ends it (no pointerdown inside the menu came before)
-  // is a ghost, not a choice. A keyboard click (detail 0) always counts.
-  const pressedInside = useRef(false);
+  // A long press opens this menu under the finger: the click that ends THAT press is a ghost, not a choice. Only that
+  // one: the first click right after the finger that opened it lifts. A click that comes with no press of its own
+  // (the one a <label> hands its checkbox) and every later one count.
+  const ghost = useRef<number | null>(null);
+  useEffect(() => {
+    if (!openedByTouch) return;
+    const lifted = () => (ghost.current = performance.now());
+    const pressed = () => (ghost.current = null);
+    window.addEventListener("pointerup", lifted, { capture: true, once: true });
+    window.addEventListener("pointerdown", pressed, true);
+    return () => {
+      window.removeEventListener("pointerup", lifted, true);
+      window.removeEventListener("pointerdown", pressed, true);
+    };
+  }, [openedByTouch]);
   const [label, setLabel] = useState(widget.label ?? "");
   const labelRef = useRef<HTMLInputElement>(null);
   const [mappings, setMappings] = useState<MappingDraft[]>([]);
@@ -295,12 +312,11 @@ export function WidgetMenu({
     <div ref={box} className={wide ? "widget-menu wide" : "widget-menu"} role="dialog" aria-label={t.widgetSettings}
       style={style}
       onContextMenu={(e) => e.preventDefault()}
-      onPointerDownCapture={() => (pressedInside.current = true)}
       onClickCapture={(e) => {
-        if (e.detail === 0 || pressedInside.current) {
-          pressedInside.current = false;
-          return;
-        }
+        const lifted = ghost.current;
+        if (lifted === null) return;
+        ghost.current = null;
+        if (performance.now() - lifted > GHOST_CLICK_MS) return;
         e.stopPropagation();
         e.preventDefault();
       }}

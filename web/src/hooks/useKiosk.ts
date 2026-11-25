@@ -10,9 +10,13 @@ export function useKiosk(): { kiosk: boolean; toggleKiosk: () => void } {
   useEffect(() => {
     document.body.classList.toggle("kiosk", kiosk);
     const out = () => !document.fullscreenElement && setKiosk(false);
+    // the browser refused the real full screen: no Escape of its own, so this page's one leaves
+    const escape = (e: KeyboardEvent) => e.key === "Escape" && kiosk && !document.fullscreenElement && setKiosk(false);
     document.addEventListener("fullscreenchange", out);
+    document.addEventListener("keydown", escape);
     return () => {
       document.removeEventListener("fullscreenchange", out);
+      document.removeEventListener("keydown", escape);
       document.body.classList.remove("kiosk");
     };
   }, [kiosk]);

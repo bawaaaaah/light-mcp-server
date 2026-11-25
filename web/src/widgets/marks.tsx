@@ -25,13 +25,13 @@ export function SmoothedMark({ on }: { on: boolean }): ReactElement | null {
 export function MissingCell({ target, read, canChoose }: { target: string | undefined; read: boolean; canChoose: boolean }): ReactElement {
   const t = useT();
   if (!target) {
-    const said = canChoose ? t.liveW.unboundEdit : t.liveW.unbound;
+    // short in the cell (a finger has no tooltip, and a 2 x 1 cell is small); the whole way in is in the title
     return (
-      <div className="fill missing" title={said}>
-        {said}
+      <div className="fill missing" title={canChoose ? t.liveWidgets.unboundEdit : t.liveWidgets.unbound}>
+        {canChoose ? t.liveWidgets.pickTarget : t.liveWidgets.unbound}
       </div>
     );
   }
-  if (!read) return <div className="fill missing pending">{t.liveW.reading}</div>;
+  if (!read) return <div className="fill missing pending">{t.liveWidgets.reading}</div>;
   return <div className="fill missing">{t.targetMissing.replace("{id}", () => target)}</div>;
 }

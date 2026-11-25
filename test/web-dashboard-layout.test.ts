@@ -123,6 +123,8 @@ describe("dashboard layout", () => {
     expect([look, momentary, snapshot, fader].map(pressable)).to.deep.equal([true, true, false, false]);
     expect([look, momentary, snapshot, fader].map(confirmable)).to.deep.equal([true, false, true, false]);
     expect([look, momentary, snapshot, fader].map(holdable)).to.deep.equal([true, false, true, false]);
+    // a 3D target pad is dragged; only one bound to nothing (an empty frame) opens its menu on a long press
+    expect([widget("t", 0, 0, 6, 6, { kind: "target" }), widget("t", 0, 0, 6, 6, { kind: "target", target: "cible" })].map(holdable)).to.deep.equal([true, false]);
   });
 
   it("colours a widget: its own, its look's for « auto », a position's own unless « none »", () => {

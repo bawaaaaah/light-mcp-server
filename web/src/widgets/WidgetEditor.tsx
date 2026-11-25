@@ -33,18 +33,18 @@ export function WidgetEditor({ w, columns, step, lists, readStates, onRetry, onP
           ))}
         </select>
       )}
-      <button aria-label={t.liveW.moveLeft} title={t.liveW.moveLeft} onClick={() => onPatch({ x: Math.max(0, w.x - step) })}>←</button>
-      <button aria-label={t.liveW.moveRight} title={t.liveW.moveRight} onClick={() => onPatch({ x: Math.min(columns - w.w, w.x + step) })}>→</button>
-      <button aria-label={t.liveW.moveUp} title={t.liveW.moveUp} onClick={() => onPatch({ y: Math.max(0, w.y - step) })}>↑</button>
-      <button aria-label={t.liveW.moveDown} title={t.liveW.moveDown} onClick={() => onPatch({ y: w.y + step })}>↓</button>
-      <button aria-label={t.liveW.narrower} title={t.liveW.narrower} onClick={() => onPatch({ w: Math.max(step, w.w - step) })}>⇠</button>
-      <button aria-label={t.liveW.wider} title={t.liveW.wider} onClick={() => onPatch({ w: Math.min(columns, w.w + step) })}>⇢</button>
-      <button aria-label={t.liveW.shorter} title={t.liveW.shorter} onClick={() => onPatch({ h: Math.max(step, w.h - step) })}>⇡</button>
-      <button aria-label={t.liveW.taller} title={t.liveW.taller} onClick={() => onPatch({ h: w.h + step })}>⇣</button>
-      <span className="hint" role="img" aria-label={t.liveW.place.replace("{x}", String(w.x)).replace("{y}", String(w.y)).replace("{w}", String(w.w)).replace("{h}", String(w.h))}>
+      <button aria-label={t.liveWidgets.moveLeft} title={t.liveWidgets.moveLeft} onClick={() => onPatch({ x: Math.max(0, w.x - step) })}>←</button>
+      <button aria-label={t.liveWidgets.moveRight} title={t.liveWidgets.moveRight} onClick={() => onPatch({ x: Math.min(columns - w.w, w.x + step) })}>→</button>
+      <button aria-label={t.liveWidgets.moveUp} title={t.liveWidgets.moveUp} onClick={() => onPatch({ y: Math.max(0, w.y - step) })}>↑</button>
+      <button aria-label={t.liveWidgets.moveDown} title={t.liveWidgets.moveDown} onClick={() => onPatch({ y: w.y + step })}>↓</button>
+      <button aria-label={t.liveWidgets.narrower} title={t.liveWidgets.narrower} onClick={() => onPatch({ w: Math.max(step, w.w - step) })}>⇠</button>
+      <button aria-label={t.liveWidgets.wider} title={t.liveWidgets.wider} onClick={() => onPatch({ w: Math.min(columns, w.w + step) })}>⇢</button>
+      <button aria-label={t.liveWidgets.shorter} title={t.liveWidgets.shorter} onClick={() => onPatch({ h: Math.max(step, w.h - step) })}>⇡</button>
+      <button aria-label={t.liveWidgets.taller} title={t.liveWidgets.taller} onClick={() => onPatch({ h: w.h + step })}>⇣</button>
+      <span className="hint" role="img" aria-label={t.liveWidgets.place.replace("{x}", String(w.x)).replace("{y}", String(w.y)).replace("{w}", String(w.w)).replace("{h}", String(w.h))}>
         {w.x},{w.y} · {w.w}×{w.h}
       </span>
-      <button className="danger" aria-label={t.liveW.removeWidgetEdit} title={t.liveW.removeWidgetEdit} onClick={onRemove}>
+      <button className="danger" aria-label={t.liveWidgets.removeWidgetEdit} title={t.liveWidgets.removeWidgetEdit} onClick={onRemove}>
         ✕
       </button>
     </section>

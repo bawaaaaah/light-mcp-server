@@ -17,7 +17,7 @@ export function PositionButton({ id, label, disabled, inert, canChoose = true }:
   const w = t.positions;
   const { positions, loaded } = usePositions();
   const { heads } = useMotionHeads();
-  if (!id) return <div className="fill missing" title={canChoose ? w.unbound : t.liveW.unbound}>{canChoose ? w.unbound : t.liveW.unbound}</div>;
+  if (!id) return <div className="fill missing" title={canChoose ? w.unbound : t.liveWidgets.unbound}>{canChoose ? t.liveWidgets.pickTarget : t.liveWidgets.unbound}</div>;
   const p = positions.find((x) => x.id === id);
   if (!p) return <div className="fill missing">{loaded ? w.gone.replace("{name}", () => quoted(t, positionsStore.lastName(id))) : "…"}</div>;
   const installed = new Set(heads.map((h) => h.id));

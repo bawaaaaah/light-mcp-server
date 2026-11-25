@@ -115,7 +115,7 @@ export function TargetWidget({ id, label, stage, onError, disabled = false, inte
 }): ReactElement {
   const t = useT();
   const { row, loaded } = useTarget(id);
-  if (!id) return <div className="fill missing" title={canChoose ? t.targets.unbound : t.liveW.unbound}>{canChoose ? t.targets.unbound : t.liveW.unbound}</div>;
+  if (!id) return <div className="fill missing" title={canChoose ? t.targets.unbound : t.liveWidgets.unbound}>{canChoose ? t.liveWidgets.pickTarget : t.liveWidgets.unbound}</div>;
   if (!row) return <div className="fill missing">{loaded ? t.targets.missing.replace("{name}", () => targetsStore.lastName(id)) : "…"}</div>;
   return <TargetPad target={row} label={label} stage={stage} onError={onError} disabled={disabled} interactive={interactive} />;
 }

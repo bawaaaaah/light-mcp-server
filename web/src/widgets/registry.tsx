@@ -36,7 +36,7 @@ function StopAllWidget({ env }: WidgetProps): ReactElement {
   const t = useT();
   return (
     <button className="fill" {...env.locked("commands:trigger")} onClick={() => void env.run("look.stopall")}>
-      ■ {t.liveW.stopAll}
+      ■ {t.liveWidgets.stopAll}
     </button>
   );
 }

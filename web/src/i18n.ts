@@ -1,6 +1,6 @@
 /** UI texts, FR + EN (docs/specs/ui-dashboards.md). */
 import { auditionFr, auditionEn } from "./definition-audition-text.js";
-import { enLive, frLive } from "./i18n-live.js";
+import { liveWidgetsEn, liveWidgetsFr } from "./live-widgets-text.js";
 import type { MidiType } from "./mappingActions.js";
 
 const fr = {
@@ -49,8 +49,6 @@ const fr = {
   noGroups: "Aucun groupe ni DCA.",
   noFaders: "Aucun fader de canaux.",
   monitorEmpty: "Aucun message reçu pour l'instant.",
-  prevSong: "Chant précédent",
-  nextSong: "Chant suivant",
   savePin: "Enregistrer le PIN",
   copyAddress: "Copier l'adresse",
   inNewCanvas: "Dans le nouveau canevas :",
@@ -2048,7 +2046,7 @@ const fr = {
   advanced: "Avancé",
   advancedHelp: "Ouvre l'éditeur complet de ce que le widget pilote : le look, le DCA ou le fader de canaux",
   widgetSettings: "Réglages du widget",
-  liveW: frLive,
+  liveWidgets: liveWidgetsFr,
   fixtureSettings: "Réglages de l'appareil",
   fixtureColor: "Couleur de repère",
   fixtureColorHelp: "Pour reconnaître l'appareil d'un coup d'œil (patch, scène, arbres de canaux) ; jamais envoyée à l'appareil.",
@@ -2879,8 +2877,6 @@ const en: typeof fr = {
   noGroups: "No groups or DCAs.",
   noFaders: "No channel faders.",
   monitorEmpty: "No message received yet.",
-  prevSong: "Previous song",
-  nextSong: "Next song",
   savePin: "Save the PIN",
   copyAddress: "Copy the address",
   inNewCanvas: "In the new canvas:",
@@ -4873,7 +4869,7 @@ const en: typeof fr = {
   advanced: "Advanced",
   advancedHelp: "Opens the full editor of what the widget drives: the look, the DCA or the channel fader",
   widgetSettings: "Widget settings",
-  liveW: enLive,
+  liveWidgets: liveWidgetsEn,
   fixtureSettings: "Fixture settings",
   fixtureColor: "Marker colour",
   fixtureColorHelp: "To tell the fixture at a glance (patch, stage, channel trees); never sent to the fixture.",

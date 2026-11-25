@@ -14,10 +14,10 @@ export function SectionWidget({ w, env }: WidgetProps): ReactElement {
     <button
       className={`fill look ${on ? "on" : ""}`}
       disabled={rights.disabled || !bound}
-      title={bound ? rights.title : t.liveW.sectionUnboundHelp}
+      title={bound ? rights.title : t.liveWidgets.sectionUnboundHelp}
       onClick={() => void env.run("song.section.go", { song: songId, section: sectionId })}
     >
-      {w.label ?? (bound ? (name ?? sectionId) : t.liveW.sectionUnbound)}
+      {w.label ?? (bound ? (name ?? sectionId) : t.liveWidgets.sectionUnbound)}
     </button>
   );
 }
