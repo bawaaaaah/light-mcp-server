@@ -7,15 +7,28 @@
 .physical-mode-status[data-state="unconfirmed"] {
   color: var(--warn);
 }
+/* the state of the mode, beside the button that checks it */
+.physical-mode-state {
+  display: inline-block;
+  margin-block-start: 0.25rem;
+  margin-inline-end: 0.4rem;
+  padding: 0.05em 0.45em;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.physical-mode-state[data-state="unconfirmed"] {
+  color: var(--warn);
+}
 button.physical-mode-status {
+  display: inline-block;
+  color: var(--text);
   min-height: 34px;
   padding: 0.2em 0.35em;
   border: 1px solid var(--line);
   text-align: start;
   white-space: nowrap;
-}
-button.physical-mode-status[data-state="confirmed"] {
-  color: var(--text);
 }
 .physical-mode-status:focus-visible {
   outline: 2px solid var(--accent);

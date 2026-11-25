@@ -60,6 +60,7 @@ function Setup({ heads, zones, busy, onStart, onError }: {
   const measure = scaleOf(scale, selected, []);
   const eye = quick ? eyeSetup(selected, eyeDrafts) : undefined;
   const valid = selected.length >= 2 && reference && origin && (quick ? eye !== undefined : measure !== undefined);
+  const missing = busy || valid ? "" : selected.length < 2 ? texts.lieu.startNeedsTwo : !origin ? texts.lieu.startNeedsOrigin : quick ? texts.lieu.startNeedsEye : texts.lieu.startNeedsScale;
   const toggle = (items: string[], id: string) => items.includes(id) ? items.filter((value) => value !== id) : items.concat(id);
   const start = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -127,8 +128,10 @@ function Setup({ heads, zones, busy, onStart, onError }: {
             <ScaleFields draft={scale} fixtures={selected} points={[]} onChange={setScale} />
           </>}
           <div className="row actions">
-            <button className="primary" type="submit" disabled={!valid || busy}>{busy ? t.pending : t.start}</button>
+            <button className="primary" type="submit" disabled={!valid || busy} aria-describedby={missing ? "survey-start-state" : undefined}>{busy ? t.pending : t.start}</button>
           </div>
+          {/* a disabled button says nothing: what it still lacks is said beside it */}
+          <p id="survey-start-state" className="hint" role="status">{missing}</p>
         </fieldset>
       )}
     </form>

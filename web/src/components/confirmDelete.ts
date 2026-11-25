@@ -1,6 +1,7 @@
 import { ApiError, cmd } from "../api";
 import type { Texts } from "../i18n";
 import { quoted, beforeMark } from "../typography";
+import { askConfirm } from "./AskConfirm";
 
 /**
  * Deletes a look, a group, a channel fader, a canvas, a fixture, an intention, a 3D target, a named position or a stage zone after asking. When
@@ -30,7 +31,7 @@ export interface DeleteWording {
 export async function confirmDelete(kind: keyof typeof DELETE_COMMAND, id: string, name: string, t: Texts, shared?: string, words: DeleteWording = {}, onDeleted?: (result: unknown) => void): Promise<boolean> {
   const { uses } = await cmd<{ uses: string[] }>("show.references", { kind, id });
   const question = uses.length ? `${quoted(t, name)} ${words.usedBy ?? t.usedBy}\n\n• ${uses.join("\n• ")}\n\n${words.anyway ?? t.deleteAnyway}` : (words.plain ?? `${t.delete} ${quoted(t, name)}${beforeMark(t)}?`);
-  if (!confirm(shared ? `${shared}\n\n${question}` : question)) return false;
+  if (!(await askConfirm(t, shared ? `${shared}\n\n${question}` : question, { danger: true, yes: t.delete }))) return false;
   try {
     // awaited apart: `onDeleted?.(await …)` would skip the delete itself when there is no callback
     const result = await cmd(DELETE_COMMAND[kind], { id, force: uses.length > 0 || Boolean(shared) });
@@ -38,7 +39,7 @@ export async function confirmDelete(kind: keyof typeof DELETE_COMMAND, id: strin
   } catch (e) {
     if (!(e instanceof ApiError && e.detail?.force)) throw e;
     const reason = typeof e.detail.reason === "string" ? e.detail.reason : e.message;
-    if (!confirm(`${reason}\n\n${words.forced ?? t.deleteUnchecked}`)) return false;
+    if (!(await askConfirm(t, `${reason}\n\n${words.forced ?? t.deleteUnchecked}`, { danger: true, yes: t.delete }))) return false;
     const result = await cmd(DELETE_COMMAND[kind], { id, force: true });
     onDeleted?.(result);
   }

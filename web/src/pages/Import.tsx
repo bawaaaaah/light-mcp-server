@@ -1,9 +1,12 @@
-import { useEffect, useState, type ReactElement } from "react";
+import "../lieu.css";
+import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { ApiError, cmd, switchingShow } from "../api";
 import { useT } from "../i18n-context";
 import { quoted } from "../typography";
 import { fileBase64 } from "../file-base64";
+import { FilePicker } from "../components/FilePicker";
 import { Modal } from "../components/Modal";
+import { PageMessage, note, type PageNote } from "../components/PageMessage";
 
 interface Proposal {
   applied: boolean;
@@ -101,7 +104,10 @@ export function ImportPage(): ReactElement {
   const [proposal, setProposal] = useState<Proposal | null>(kept?.proposal ?? null);
   const [selftest, setSelftest] = useState<Selftest | null>(null);
   const [rebuild, setRebuild] = useState<Rebuild | null>(null);
-  const [error, setError] = useState("");
+  /** What the page says after an action, in view wherever the action was (a failure, or what was done). */
+  const [message, setMessage] = useState<PageNote | null>(null);
+  const setError = useCallback((text: string) => setMessage(note("error", text)), []);
+  const closeMessage = useCallback(() => setMessage(null), []);
   const [withCadence, setWithCadence] = useState(false);
   const [running, setRunning] = useState(false);
 
@@ -145,9 +151,9 @@ export function ImportPage(): ReactElement {
       return { file: f.name, ok: false, detail: (e as Error).message, ...(detail?.exists ? { retry: f, ...(name !== f.name ? { as: name } : {}) } : {}) };
     }
   };
-  const addDefinitions = async (files: FileList | null) => {
+  const addDefinitions = async (files: File[]) => {
     const results: DefinitionResult[] = [];
-    for (const f of Array.from(files ?? [])) results.push(await addOne(f));
+    for (const f of files) results.push(await addOne(f));
     setAdded(results);
     loadLibrary();
     if (xml) await propose(xml); // the proposal now sees them
@@ -198,6 +204,7 @@ export function ImportPage(): ReactElement {
 
   return (
     <div className="import">
+      <PageMessage message={message} onClose={closeMessage} />
       <section className="step">
         <h2>1. {t.importDefinitions}</h2>
         <p className="hint">{t.importDefinitionsHelp}</p>
@@ -205,10 +212,9 @@ export function ImportPage(): ReactElement {
           <span>
             {definitions === null ? `… ${t.definitionsInLibrary}` : definitions === 1 ? t.libraryPage.definitionsOne : t.libraryPage.definitionsMany.replace("{n}", String(definitions))}
           </span>
-          <label className="button-like">
+          <FilePicker accept=".qxf" multiple onFiles={(files) => void addDefinitions(files)}>
             ⤒ {t.addQxf}
-            <input type="file" accept=".qxf" multiple hidden onChange={(e) => void addDefinitions(e.target.files)} />
-          </label>
+          </FilePicker>
         </div>
         {added.length > 0 && (
           <ul className="added-definitions">
@@ -246,10 +252,9 @@ export function ImportPage(): ReactElement {
         <h2>2. {t.importTitle}</h2>
         <p className="hint">{t.importHelp}</p>
         <div className="row">
-          <label className="button-like primary">
+          <FilePicker accept=".qxw" primary onFiles={([file]) => void pick(file)}>
             ⤒ {t.chooseQxw}
-            <input type="file" accept=".qxw" hidden onChange={(e) => void pick(e.target.files?.[0])} />
-          </label>
+          </FilePicker>
           {fileName && <code>{fileName}</code>}
         </div>
         <fieldset className="import-target">
@@ -270,7 +275,6 @@ export function ImportPage(): ReactElement {
             </div>
           )}
         </fieldset>
-        {error && <p className="error">{error}</p>}
         {done && <p className="hint">✔ {done}</p>}
         {proposal && (
           <div className="report">

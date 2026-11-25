@@ -1,3 +1,4 @@
+import "../lieu.css";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
 import { can, cmd, lightState, readInShow } from "../api";
 import { useMe, useNav, useShowSession } from "../app-context";
@@ -12,9 +13,10 @@ import { SharedSights } from "../components/SharedSights";
 import { RulesPanel } from "../components/RulesPanel";
 import { FixtureMenu, type MarkedFixture } from "../components/FixtureMenu";
 import { EditFixtureDefinition, type FixtureDefinitionTarget } from "../components/EditFixtureDefinition";
-import { FixtureModePreview } from "../components/FixtureModePreview";
+import { AddFixture, type Def } from "../components/AddFixture";
+import { askConfirm } from "../components/AskConfirm";
+import { PageMessage, note, type PageNote } from "../components/PageMessage";
 import { PhysicalModeDialog, PhysicalModeStatus, type PhysicalModeFixture, type PhysicalModeReview } from "../components/PhysicalMode";
-import { hasQxfFile, QxfExport } from "../components/QxfExport";
 import { ZoneMenu } from "../components/ZoneMenu";
 import { confirmDelete } from "../components/confirmDelete";
 import { CanvasEditor } from "../components/CanvasEditor";
@@ -26,12 +28,6 @@ import { useContextMenu } from "../components/menu";
 import { APPROXIMATE_POSITION_METRES } from "../../../src/plugins/light/venue/placement-uncertainty";
 import { metresText } from "../target-status";
 
-interface Def {
-  manufacturer: string;
-  model: string;
-  type: string;
-  modes: { name: string; channels: number; heads: number }[];
-}
 interface Fixture extends PhysicalModeFixture, Pick<MarkedFixture, "reset"> {
   manufacturer: string;
   model: string;
@@ -95,8 +91,6 @@ export function VenuePage(): ReactElement {
   const [zones, setZones] = useState<Zone[]>([]);
   /** The show's 3D targets (T24): drawn on the plan, managed in « Cibles » under it. */
   const { targets, refresh: refreshTargets } = useTargets();
-  const [search, setSearch] = useState("");
-  const [draft, setDraft] = useState({ name: "", def: "", mode: "", universe: 1, address: 1, role: "" });
   const [canvasDraft, setCanvasDraft] = useState({ name: "", topology: "line", fixtures: [] as string[] });
   /** The canvas open in its editor (T13). */
   const [editingCanvas, setEditingCanvas] = useState<string | null>(null);
@@ -105,8 +99,11 @@ export function VenuePage(): ReactElement {
   const [zoneMenu, setZoneMenu] = useState<{ id: string; x: number; y: number; before?: number } | null>(null);
   /** A zone just drawn on the plan (T27), asking its name and settings before it is created, and where. */
   const [newZone, setNewZone] = useState<(DrawnZone & { x: number; y: number; before?: number; reopen: () => void }) | null>(null);
-  /** Said after a forced delete: what named the zone now names nothing (a rule, a mapping). */
-  const [notice, setNotice] = useState("");
+  /** What the page says after an action (a failure, a warning such as what a forced delete left naming nothing, an information). */
+  const [message, setMessage] = useState<PageNote | null>(null);
+  const setError = useCallback((text: string) => setMessage(note("error", text)), []);
+  const setNotice = useCallback((text: string) => setMessage(note("warning", text)), []);
+  const closeMessage = useCallback(() => setMessage(null), []);
   const rowMenu = useContextMenu<string>((at, id) => setMenu({ id, ...at }));
   /** Shift+F10 or the context-menu key on a focused row (or a fixture of the plan): the same menu, by the element. */
   const keyMenu = (id: string) => (e: ReactKeyboardEvent<Element>) => {
@@ -135,6 +132,8 @@ export function VenuePage(): ReactElement {
     while (names.has(`${t.zoneDraw.defaultName} ${n}`)) n++;
     return `${t.zoneDraw.defaultName} ${n}`;
   };
+  /** What « + Zone » still lacks (empty when it can be added): said under the button, as a disabled button says nothing. */
+  const zoneMissing = !zoneDraft.name.trim() ? t.lieu.zoneNeedName : !(Number(zoneDraft.width) > 0) ? t.lieu.zoneNeedWidth : !(Number(zoneDraft.depth) > 0) ? t.lieu.zoneNeedDepth : "";
   const size = (z: Zone) => {
     const xs = z.polygon.map((p) => p[0]);
     const ys = z.polygon.map((p) => p[1]);
@@ -143,7 +142,6 @@ export function VenuePage(): ReactElement {
   };
   /** The fixture held on the plan: the calibration box opens it. */
   const [heldId, setHeldId] = useState<string | null>(null);
-  const [error, setError] = useState("");
   const [venueRows, setVenueRows] = useState<VenueRow[]>([]);
   const [showRows, setShowRows] = useState<ShowRow[]>([]);
   /** The show's looks, for those allowed into a zone closed to moving heads. */
@@ -176,7 +174,7 @@ export function VenuePage(): ReactElement {
     void cmd<Zone[]>("stage.zone.list").then(setZones).catch(() => undefined);
     void cmd<VenueRow[]>("venue.list").then(setVenueRows).catch((e: Error) => setError(e.message));
     void cmd<ShowRow[]>("show.list").then(setShowRows).catch(() => undefined);
-  }, []);
+  }, [setError]);
   const libraryRead = useRef(0);
   const loadLibrary = useCallback(() => {
     const request = ++libraryRead.current;
@@ -221,27 +219,16 @@ export function VenuePage(): ReactElement {
       setMenu(null);
       setError(t.fixtureGone);
     }
-  }, [fixtures, menu, t]);
+  }, [fixtures, menu, t, setError]);
 
-  const shown = useMemo(() => library.filter((d) => `${d.manufacturer} ${d.model}`.toLowerCase().includes(search.toLowerCase())).slice(0, 50), [library, search]);
-  const def = library.find((d) => `${d.manufacturer}|${d.model}` === draft.def);
-  const mode = def?.modes.find((m) => m.name === draft.mode)?.name ?? "";
   const reviewedFixture = physicalReview && fixtures.find((fixture) => fixture.id === physicalReview.id);
-  const nextAddress = (universe: number) => {
-    const used = fixtures.filter((f) => f.universe === universe);
-    return used.reduce((m, f) => Math.max(m, f.address + (f.channels ?? 1)), 1);
-  };
 
   return (
     <div className="venue">
-      {error && (
-        <p className="error" onClick={() => setError("")}>
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p className="warn" role="status" onClick={() => setNotice("")}>
-          {notice}
+      <PageMessage message={message} onClose={closeMessage} />
+      {!canWrite && me && (
+        <p className="hint" role="status">
+          {t.lieu.readOnly}
         </p>
       )}
       {openVenue?.warning && (
@@ -252,19 +239,21 @@ export function VenuePage(): ReactElement {
       {openVenue?.shared && (
         <p className="hint">
           {t.sharedVenue} {sharedShows.join(", ")}{" "}
-          <button
-            className="ghost"
-            onClick={() => confirm(t.detachConfirm) && void run("show.venue.detach", {}).then(refresh)}
-          >
-            {t.detach}
-          </button>
+          {canWrite && (
+            <button
+              className="ghost"
+              onClick={() => void askConfirm(t, t.detachConfirm).then((yes) => (yes ? run("show.venue.detach", {}).then(refresh) : undefined))}
+            >
+              {t.detach}
+            </button>
+          )}
         </p>
       )}
       <nav className="jump" aria-label={t.onThisPage}>
         <a href="#venue-patch" onClick={(e) => jumpTo(e, "venue-patch")}>{t.patch}</a>
         <a href="#venue-stage" onClick={(e) => jumpTo(e, "venue-stage")}>{t.stagePreview}</a>
-        <a href="#venue-targets" onClick={(e) => jumpTo(e, "venue-targets")}>{t.targets.title}</a>
-        <a href="#venue-rules" onClick={(e) => jumpTo(e, "venue-rules")}>{t.rulesTitle}</a>
+        {canWrite && <a href="#venue-targets" onClick={(e) => jumpTo(e, "venue-targets")}>{t.targets.title}</a>}
+        {canWrite && <a href="#venue-rules" onClick={(e) => jumpTo(e, "venue-rules")}>{t.rulesTitle}</a>}
       </nav>
       <div className="cols" id="venue-patch">
         <section>
@@ -273,23 +262,29 @@ export function VenuePage(): ReactElement {
           <table className="listing">
             <thead>
               <tr>
-                <th title={t.inNewCanvas} />
+                {canWrite && (
+                  <th title={t.inNewCanvas}>
+                    <span className="sr-only">{t.inNewCanvas}</span>
+                  </th>
+                )}
                 <th>{t.cols.patchName}</th>
                 <th>{t.cols.patchMode}</th>
                 <th>{t.cols.patchAddress}</th>
                 <th>{t.cols.patchRole}</th>
                 <th>{t.cols.patchInstalled}</th>
-                <th>{t.cols.patchDelete}</th>
+                {canWrite && <th>{t.cols.patchDelete}</th>}
               </tr>
             </thead>
             <tbody>
               {[...fixtures]
                 .sort((a, b) => a.universe - b.universe || a.address - b.address || a.name.localeCompare(b.name)) /* as on a console: by address */
                 .map((f) => (
-                <tr key={f.id} className={[overlaps[f.id] ? "conflict" : "", f.absent ? "absent" : ""].filter(Boolean).join(" ") || undefined} title={t.fixtureMenuHint} tabIndex={0} onKeyDown={keyMenu(f.id)} {...rowMenu(f.id)}>
-                  <td>
-                    <input type="checkbox" aria-label={`${t.inNewCanvas} ${f.name}`} checked={canvasDraft.fixtures.includes(f.id)} onChange={(e) => setCanvasDraft((c) => ({ ...c, fixtures: e.target.checked ? [...c.fixtures, f.id] : c.fixtures.filter((x) => x !== f.id) }))} />
-                  </td>
+                <tr key={f.id} className={[overlaps[f.id] ? "conflict" : "", f.absent ? "absent" : ""].filter(Boolean).join(" ") || undefined} {...(canWrite ? { title: t.fixtureMenuHint, tabIndex: 0, onKeyDown: keyMenu(f.id), ...rowMenu(f.id) } : {})}>
+                  {canWrite && (
+                    <td>
+                      <input type="checkbox" aria-label={`${t.inNewCanvas} ${f.name}`} checked={canvasDraft.fixtures.includes(f.id)} onChange={(e) => setCanvasDraft((c) => ({ ...c, fixtures: e.target.checked ? [...c.fixtures, f.id] : c.fixtures.filter((x) => x !== f.id) }))} />
+                    </td>
+                  )}
                   <td>
                     {f.color && <span className="swatch-dot" style={{ background: f.color }} aria-hidden />}
                     {f.name}
@@ -354,17 +349,21 @@ export function VenuePage(): ReactElement {
                   </td>
                   <td>{f.role}</td>
                   <td>
-                    <input type="checkbox" title={t.installedHelp} aria-label={`${t.installed} ${f.name}`} checked={!f.absent} onChange={(e) => void run("venue.fixture.presence", { fixtures: [f.id], present: e.target.checked })} />
+                    <input type="checkbox" title={canWrite ? t.installedHelp : t.lieu.readOnly} aria-label={`${t.installed} ${f.name}`} checked={!f.absent} disabled={!canWrite} onChange={(e) => void run("venue.fixture.presence", { fixtures: [f.id], present: e.target.checked })} />
                   </td>
-                  <td>
-                    <button className="ghost" title={t.delete} aria-label={`${t.delete} ${f.name}`} onClick={() => void deleteFixture(f).catch((e: Error) => setError(e.message))}>
-                      ✕
-                    </button>
-                  </td>
+                  {canWrite && (
+                    <td>
+                      <button className="ghost" title={t.delete} aria-label={`${t.delete} ${f.name}`} onClick={() => void deleteFixture(f).catch((e: Error) => setError(e.message))}>
+                        ✕
+                      </button>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
           </table>
+          {/* a deleted appareil comes back from here (history.deleted), with the checks of a patch */}
+          {canWrite && <RecentlyDeleted collections={["fixtures"]} onRestored={refresh} />}
           {definitionTarget && (
             <EditFixtureDefinition {...definitionTarget} onClose={() => setDefinitionTarget(undefined)} onSaved={refresh} />
           )}
@@ -407,8 +406,9 @@ export function VenuePage(): ReactElement {
                 />
               ) : null;
             })()}
-          <div className="editor">
-            <input placeholder={t.name} value={canvasDraft.name} onChange={(e) => setCanvasDraft({ ...canvasDraft, name: e.target.value })} />
+          {canWrite && (
+          <div className="editor canvas-form" role="group" aria-label={t.lieu.newCanvas}>
+            <input aria-label={t.lieu.canvasName} placeholder={t.name} value={canvasDraft.name} onChange={(e) => setCanvasDraft({ ...canvasDraft, name: e.target.value })} />
             <select aria-label={t.canvasShape} value={canvasDraft.topology} onChange={(e) => setCanvasDraft({ ...canvasDraft, topology: e.target.value })}>
               {(["line", "line-mirror", "ring"] as const).map((k) => (
                 <option key={k} value={k}>
@@ -428,7 +428,8 @@ export function VenuePage(): ReactElement {
               {t.makeCanvas} ({canvasDraft.fixtures.length})
             </button>
           </div>
-          {zones.length > 0 && (
+          )}
+          {canWrite && zones.length > 0 && (
             <div className="editor arrange" title={t.arrangeHelp}>
               <span className="hint">{t.arrangeTitle}</span>
               <select aria-label={t.zones} value={arrangeDraft.zone} onChange={(e) => setArrangeDraft({ ...arrangeDraft, zone: e.target.value })}>
@@ -476,17 +477,21 @@ export function VenuePage(): ReactElement {
             {canvases.map((c) => (
               <li key={c.id} className="canvas-row">
                 {c.name} <small>({labelOf(t.topologies, c.topology)}, {c.cells})</small>{" "}
-                <button className="ghost" aria-label={`${t.canvasEditor.open} ${c.name}`} onClick={() => setEditingCanvas(c.id)}>
-                  ✎ {t.canvasEditor.open}
-                </button>
-                <button className="ghost" title={`${t.delete} ${c.name}`} aria-label={`${t.delete} ${c.name}`} onClick={() => void confirmDelete("canvas", c.id, c.name, t).then((done) => done && refresh(), (e: Error) => setError(e.message))}>
-                  ✕
-                </button>
+                {canWrite && (
+                  <>
+                    <button className="ghost" aria-label={`${t.canvasEditor.open} ${c.name}`} onClick={() => setEditingCanvas(c.id)}>
+                      ✎ {t.canvasEditor.open}
+                    </button>
+                    <button className="ghost" title={`${t.delete} ${c.name}`} aria-label={`${t.delete} ${c.name}`} onClick={() => void confirmDelete("canvas", c.id, c.name, t).then((done) => done && refresh(), (e: Error) => setError(e.message))}>
+                      ✕
+                    </button>
+                  </>
+                )}
               </li>
             ))}
           </ul>
-          <RecentlyDeleted collections={["canvases"]} onRestored={refresh} />
-          {editingCanvas && (
+          {canWrite && <RecentlyDeleted collections={["canvases"]} onRestored={refresh} />}
+          {canWrite && editingCanvas && (
             <CanvasEditor
               id={editingCanvas}
               fixtures={fixtures}
@@ -506,10 +511,14 @@ export function VenuePage(): ReactElement {
                     ◎ {t.zoneAim.badge}
                   </span>
                 )}{" "}
-                <label className="inline" title={t.noAimHelp}>
-                  <input type="checkbox" checked={Boolean(z.noAim)} onChange={(e) => void run("stage.zone.put", { zone: { ...z, noAim: e.target.checked } }).then(refresh)} /> {t.noAimZone}
-                </label>
-                {z.noAim && (
+                {canWrite ? (
+                  <label className="inline" title={t.noAimHelp}>
+                    <input type="checkbox" checked={Boolean(z.noAim)} onChange={(e) => void run("stage.zone.put", { zone: { ...z, noAim: e.target.checked } }).then(refresh)} /> {t.noAimZone}
+                  </label>
+                ) : (
+                  z.noAim && <span className="badge conflict">{t.noAimZone}</span>
+                )}
+                {canWrite && z.noAim && (
                   <span className="allow-looks" title={t.allowLooksHelp}>
                     {" "}
                     {t.allowLooks}
@@ -530,12 +539,16 @@ export function VenuePage(): ReactElement {
                     </select>
                   </span>
                 )}
-                <button className="ghost zone-delete" title={`${t.delete} ${z.name}`} aria-label={`${t.delete} ${z.name}`} onClick={() => void deleteZone(z)}>
-                  ✕
-                </button>
+                {canWrite && (
+                  <button className="ghost zone-delete" title={`${t.delete} ${z.name}`} aria-label={`${t.delete} ${z.name}`} onClick={() => void deleteZone(z)}>
+                    ✕
+                  </button>
+                )}
               </li>
             ))}
           </ul>
+          {canWrite && (
+          <>
           <div className="editor zone-editor" title={t.zoneHelp}>
             <input placeholder={t.name} aria-label={t.zoneName} value={zoneDraft.name} onChange={(e) => setZoneDraft({ ...zoneDraft, name: e.target.value })} />
             <select aria-label={t.zoneType} value={zoneDraft.type} onChange={(e) => setZoneDraft({ ...zoneDraft, type: e.target.value })}>
@@ -565,10 +578,15 @@ export function VenuePage(): ReactElement {
             <label className="row" title={t.noAimHelp}>
               <input type="checkbox" checked={zoneDraft.noAim} onChange={(e) => setZoneDraft({ ...zoneDraft, noAim: e.target.checked })} /> {t.noAimZone}
             </label>
-            <button disabled={!zoneDraft.name || !(Number(zoneDraft.width) > 0) || !(Number(zoneDraft.depth) > 0)} onClick={addZone}>
+            <button disabled={Boolean(zoneMissing)} aria-describedby="zone-add-state" onClick={addZone}>
               + {t.addZone}
             </button>
           </div>
+          <p id="zone-add-state" className="hint" role="status">
+            {zoneMissing}
+          </p>
+          </>
+          )}
         </section>
         <section>
           <h2>
@@ -577,49 +595,7 @@ export function VenuePage(): ReactElement {
               {t.libraryPage.manageLibrary} <span aria-hidden="true">→</span>
             </button>
           </h2>
-          <h3>{t.modePreview.addFixture}</h3>
-          <input className="search" type="search" aria-label={t.search} placeholder={t.search} value={search} onChange={(e) => setSearch(e.target.value)} />
-          <select className="fixture-definition" aria-label={t.definition} value={draft.def} onChange={(e) => setDraft({ ...draft, def: e.target.value, mode: "" })}>
-            <option value="">—</option>
-            {(def && !shown.includes(def) ? [def, ...shown] : shown).map((d) => (
-              <option key={`${d.manufacturer}|${d.model}`} value={`${d.manufacturer}|${d.model}`}>
-                {d.manufacturer} {d.model}
-              </option>
-            ))}
-          </select>
-          {def && <FixtureModePreview key={`preview:${draft.def}`} definition={def} mode={mode} universe={draft.universe} address={draft.address} onPick={(selectedMode) => setDraft((d) => ({ ...d, mode: selectedMode }))} />}
-          <div className="editor">
-            <input placeholder={t.name} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-            <label className="inline">
-              U
-              <input type="number" min={1} max={16} value={draft.universe} onChange={(e) => setDraft({ ...draft, universe: Number(e.target.value) })} aria-label={t.universe} />
-            </label>
-            <label className="inline">
-              @
-              <input type="number" min={1} max={512} value={draft.address} onChange={(e) => setDraft({ ...draft, address: Number(e.target.value) })} aria-label={t.address} />
-            </label>
-            <button className="ghost" title={t.firstFreeAddress} onClick={() => setDraft({ ...draft, address: nextAddress(draft.universe) })}>
-              {t.auto}
-            </button>
-            <input placeholder={t.rolePlaceholder} value={draft.role} onChange={(e) => setDraft({ ...draft, role: e.target.value })} />
-            <button
-              className="primary"
-              disabled={!def || !mode || !draft.name}
-              onClick={() =>
-                void run("venue.fixture.put", {
-                  fixture: { id: slug(draft.name), name: draft.name, manufacturer: def!.manufacturer, model: def!.model, mode, universe: draft.universe, address: draft.address, ...(draft.role ? { role: draft.role } : {}) },
-                }).then((r) => {
-                  setDraft((d) => d.name === draft.name ? { ...d, name: "" } : d);
-                  const warning = (r as { warning?: string } | undefined)?.warning;
-                  if (warning) setError(warning); // patched, but said: channels already used, definition missing…
-                })
-              }
-            >
-              {t.patchIt}
-            </button>
-          </div>
-          {/* QLC+'s built-in generic dimmer has no file to export */}
-          {def && hasQxfFile(def.manufacturer, def.model) && <QxfExport key={draft.def} target={{ manufacturer: def.manufacturer, model: def.model }} />}
+          {canWrite && <AddFixture library={library} fixtures={fixtures} onError={setError} onPatched={(warning) => setMessage(note("warning", warning ?? ""))} />}
         </section>
       </div>
       <section id="venue-stage">
@@ -628,18 +604,22 @@ export function VenuePage(): ReactElement {
           fixtures={fixtures}
           zones={zones}
           onError={setError}
-          onMove={(moves) =>
-            void (async () => {
-              for (const { fixture, position } of moves) await run("venue.fixture.put", { fixture: { ...fixture, position } });
-              refresh();
-            })()
+          // without the right to write, the plan is only looked at: no handler, so nothing to drag, turn, draw or open
+          onMove={
+            canWrite
+              ? (moves) =>
+                  void (async () => {
+                    for (const { fixture, position } of moves) await run("venue.fixture.put", { fixture: { ...fixture, position } });
+                    refresh();
+                  })()
+              : undefined
           }
-          onOrient={(f, change) => void run("venue.fixture.orient", { id: f.id, ...change }).then(refresh)}
+          onOrient={canWrite ? (f, change) => void run("venue.fixture.orient", { id: f.id, ...change }).then(refresh) : undefined}
+          onZoneMenu={canWrite ? (z, at) => setZoneMenu({ id: z.id, ...at }) : undefined}
+          onFixtureMenu={canWrite ? (f, at) => setMenu({ id: f.id, ...at }) : undefined}
+          onZoneMove={canWrite ? (_z, moved) => void run("stage.zone.put", { zone: moved }).then(refresh) : undefined}
+          onZoneDraw={canWrite ? (shape, at, reopen) => (setZoneMenu(null), setNewZone({ ...shape, ...at, reopen })) : undefined}
           onSelect={setHeldId}
-          onZoneMenu={(z, at) => setZoneMenu({ id: z.id, ...at })}
-          onFixtureMenu={(f, at) => setMenu({ id: f.id, ...at })}
-          onZoneMove={(_z, moved) => void run("stage.zone.put", { zone: moved }).then(refresh)}
-          onZoneDraw={(shape, at, reopen) => (setZoneMenu(null), setNewZone({ ...shape, ...at, reopen }))}
           pending={newZone}
           targets={targets}
         />
@@ -670,10 +650,12 @@ export function VenuePage(): ReactElement {
             onCancel={() => (newZone.reopen(), setNewZone(null))}
           />
         )}
-        <details className="calibration-box">
-          <summary>{t.calibrationTitle}</summary>
-          <Calibration zones={zones} placed={new Set(fixtures.filter((f) => f.position).map((f) => f.id))} follow={heldId ?? undefined} onError={setError} onApplied={refresh} />
-        </details>
+        {canWrite && (
+          <details className="calibration-box">
+            <summary>{t.calibrationTitle}</summary>
+            <Calibration zones={zones} placed={new Set(fixtures.filter((f) => f.position).map((f) => f.id))} follow={heldId ?? undefined} onError={setError} onApplied={refresh} />
+          </details>
+        )}
         {me && can(me, "show:write") && (
           <details className="calibration-box survey-box" onToggle={(event) => {
             if (event.currentTarget.open) setSurveyOpened(true);
@@ -683,16 +665,20 @@ export function VenuePage(): ReactElement {
           </details>
         )}
       </section>
-      <section id="venue-targets">
-        <h2>
-          {t.targets.title} ({targets.length})
-        </h2>
-        <TargetsPanel targets={targets} onError={setError} onChanged={refreshTargets} />
-      </section>
-      <section id="venue-rules">
-        <h2>{t.rulesTitle}</h2>
-        <RulesPanel fixtures={fixtures} zones={zones} onError={setError} />
-      </section>
+      {canWrite && (
+        <>
+          <section id="venue-targets">
+            <h2>
+              {t.targets.title} ({targets.length})
+            </h2>
+            <TargetsPanel targets={targets} onError={setError} onChanged={refreshTargets} />
+          </section>
+          <section id="venue-rules">
+            <h2>{t.rulesTitle}</h2>
+            <RulesPanel fixtures={fixtures} zones={zones} onError={setError} />
+          </section>
+        </>
+      )}
     </div>
   );
 }

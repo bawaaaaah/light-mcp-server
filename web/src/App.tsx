@@ -5,6 +5,7 @@ import { control, stream } from "./ws";
 import { useTopic } from "./hooks/useTopic";
 import { DashboardsPage } from "./pages/Dashboards";
 import { newerBuild } from "./freshness";
+import { ReservedPage } from "./components/ReservedPage";
 import { LockToastHost, MotionLockButton } from "./components/MotionLockButton";
 import { I18n } from "./i18n-context";
 import { Me, Nav, ShowGeneration, ShowSession, type Page } from "./app-context";
@@ -311,7 +312,10 @@ export function App(): ReactElement | null {
   if (!role) return <Login t={t} onLogin={setRole} initialError={linkError} />;
   const allowed = (p: Page) => !PAGE_RIGHTS[p] || can(role, PAGE_RIGHTS[p]) || (p === "settings" && can(role, "auth:admin"));
   const pages = PAGES.filter(allowed);
-  const shown: Page = allowed(page) ? page : (pages[0] ?? "account");
+  // a page the role has no right to says so, with the way back (never a silent redirect)
+  const reserved = !allowed(page);
+  const shown: Page | null = reserved ? null : page;
+  const home: Page = pages[0] ?? "account";
   return (
     <I18n.Provider value={t}>
       <Nav.Provider value={(p) => allowed(p) && setPage(p)}>
@@ -408,8 +412,9 @@ export function App(): ReactElement | null {
         </div>
       </header>
       <main>
-        <PageGuard key={shown} failed={t.pageFailed} reload={t.reload}>
+        <PageGuard key={shown ?? "reserved"} failed={t.pageFailed} reload={t.reload}>
         <Suspense fallback={<p className="hint page-loading" role="status">{t.loading}</p>}>
+        {reserved && <ReservedPage role={roleLabel(t, role.id, role.name)} backLabel={t[home] as string} onBack={() => setPage(home)} />}
         {shown === "live" && <DashboardsPage role={role} gamepadGeneration={output?.showGeneration} gamepadShow={output?.show?.id} />}
         {shown === "songs" && <SongsPage />}
         {shown === "show" && <ShowPage />}

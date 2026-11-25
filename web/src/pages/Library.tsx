@@ -278,7 +278,7 @@ export function LibraryPage(): ReactElement {
             <option value="">{l.allTypes}</option>
             {types.map((m) => (
               <option key={m} value={m}>
-                {m}
+                {t.lieu.fixtureTypes[m] ?? m}
               </option>
             ))}
           </select>
@@ -341,7 +341,7 @@ export function LibraryPage(): ReactElement {
                       )}
                     </th>
                     <td>{r.manufacturer}</td>
-                    <td>{r.type}</td>
+                    <td>{t.lieu.fixtureTypes[r.type] ?? r.type}</td>
                     <td title={r.modes.map((m) => `${m.name} (${m.channels})`).join(", ")}>{r.folder === "builtin" ? "1-64" : r.modes.length}</td>
                     <td>
                       <span className={`folder-chip ${r.folder}`}>{folderName(l, r.folder)}</span>

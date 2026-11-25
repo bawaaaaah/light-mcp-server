@@ -487,7 +487,8 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
       if (list.length >= c.cells) return say(tc.keepOne); // a canvas keeps a cell: nothing is sent
       await edit([{ op: "remove", cells: list }], {}, (r) => {
         setSelection([]);
-        focusLater(Math.min(list[0]!, r.canvas.cells - 1));
+        // « Retirer » turns off with the selection: the keyboard goes to the square that took the place, never to the page (Ctrl+Z, Escape work from there)
+        wantFocus.current = Math.min(list[0]!, r.canvas.cells - 1);
         say(`${list.length} ${tc.announceRemoved}`);
       });
     });
@@ -721,6 +722,7 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
       if (ask) cancelAsk();
       else if (placing) setPlacing(false);
       else if (selection.length && strip.current?.contains(el)) setSelection([]);
+      else if (!isField(el)) onClose(); // nothing in progress: the window closes (every change was already written)
       return;
     }
     if (e.key === "Tab") {

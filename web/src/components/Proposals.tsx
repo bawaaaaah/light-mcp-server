@@ -57,11 +57,11 @@ export function Proposals({ onChanged }: { onChanged: () => void }): ReactElemen
         load();
         onChanged();
       },
-      (e: Error) => {
+      async (e: Error) => {
         // a mode change edited since: taken back only on a yes that names what would be lost
         // a revert refused over edits made since or over a canvas: asked, then passed on a yes
         if (name === "show.revert") {
-          const next = revertPass(t, e, pass);
+          const next = await revertPass(t, e, pass);
           if (next) return act(name, id, next);
           if (next === null) return;
         }

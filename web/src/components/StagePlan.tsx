@@ -420,6 +420,15 @@ export function StagePlan({
     pad.bottom = Math.max(pad.bottom, y + size * 0.4 - H);
   }
   const [VW, VH] = [W + pad.left + pad.right, H + pad.top + pad.bottom];
+  // « Placer »: the fixtures without a position wait in a row in front of the stage, which a tall plan puts below the fold of its
+  // own scroll area: bring them into view as placing starts, so the first drag begins from something on screen
+  const waiting = layout.unplaced > 0;
+  useEffect(() => {
+    if (!placing || !waiting) return;
+    const first = fixtures.find((f) => !f.position);
+    if (first) svg.current?.querySelector(`[data-fixture="${CSS.escape(first.id)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per start of placing, not at each fixture change
+  }, [placing, waiting]);
   /** Screen pixels per metre. */
   const pxPerMetre = scale * Math.min(drawnWidth / VW, (height ?? Infinity) / VH);
   // zone names: readable at any zoom (12 px on screen at least), inside the zone at its top, else at its bottom, never

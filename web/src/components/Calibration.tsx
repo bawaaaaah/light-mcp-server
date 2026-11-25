@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import { cmd, lightState } from "../api";
 import { useT } from "../i18n-context";
+import { askConfirm } from "./AskConfirm";
 import { XyPad } from "./XyPad";
 import { ManualCalibration, type Mark } from "./ManualCalibration";
 import { useMotionLock } from "../hooks/useMotionLock";
@@ -389,17 +390,19 @@ export function Calibration({
                 {t.calibrationSolve}
               </button>
               <button
-                className="ghost"
+                className="ghost calibration-clear"
+                disabled={marks === 0}
+                title={marks === 0 ? t.lieu.clearNone : undefined}
                 onClick={() => {
                   setError("");
                   const actionHead = head;
-                  void cmd("calibration.clear", { fixture: head })
-                    .then(() => {
+                  void askConfirm(t, t.lieu.clearAsk.replace("{n}", String(marks)), { danger: true, yes: t.calibrationClear })
+                    .then((yes) => (yes ? cmd("calibration.clear", { fixture: head }).then(() => {
                       if (currentHead.current === actionHead) {
                         setMarks(0);
                         setResult(null);
                       }
-                    })
+                    }) : undefined))
                     .catch((e: Error) => {
                       if (currentHead.current === actionHead) fail(e);
                     });
@@ -423,23 +426,18 @@ export function Calibration({
                   className="primary"
                   onClick={() => {
                     setError("");
-                    if (result.errorDeg <= 3 || confirm(`${t.calibrationBad}. ${t.calibrationApplyAnyway}`)) {
-                      const actionHead = head;
-                      void cmd<Result>("calibration.solve", {
-                        fixture: head,
-                        apply: true,
-                      })
-                        .then((r) => {
-                          if (currentHead.current === actionHead) {
-                            setResult(r);
-                            setMarks(0);
-                            onApplied();
-                          }
-                        })
-                        .catch((e: Error) => {
-                          if (currentHead.current === actionHead) fail(e);
-                        });
-                    }
+                    const actionHead = head;
+                    void (result.errorDeg <= 3 ? Promise.resolve(true) : askConfirm(t, `${t.calibrationBad}. ${t.calibrationApplyAnyway}`))
+                      .then((yes) => (yes ? cmd<Result>("calibration.solve", { fixture: head, apply: true }).then((r) => {
+                        if (currentHead.current === actionHead) {
+                          setResult(r);
+                          setMarks(0);
+                          onApplied();
+                        }
+                      }) : undefined))
+                      .catch((e: Error) => {
+                        if (currentHead.current === actionHead) fail(e);
+                      });
                   }}
                 >
                   {t.apply}

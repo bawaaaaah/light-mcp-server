@@ -1,0 +1,34 @@
+import "../lieu.css";
+import { createRoot } from "react-dom/client";
+import type { Texts } from "../i18n";
+import { Modal } from "./Modal";
+
+/**
+ * Asks a yes or no in the built-in dialog (the Modal of the Library), in place of the browser's `window.confirm`.
+ * `message` may hold line breaks (a list of uses); `yes` names the action (default « Confirmer »); `danger` styles it as a
+ * deletion. Resolves true on the yes, false on « Annuler », Escape or the backdrop; the focus starts on « Annuler ».
+ */
+export function askConfirm(t: Texts, message: string, options: { yes?: string; danger?: boolean } = {}): Promise<boolean> {
+  return new Promise((resolve) => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const answer = (value: boolean) => {
+      resolve(value);
+      // after the dialog's own clean-up (the focus goes back to what opened it)
+      queueMicrotask(() => {
+        root.unmount();
+        host.remove();
+      });
+    };
+    root.render(
+      <Modal label={message.split("\n")[0]!} className="narrow library-dialog ask-confirm" onClose={() => answer(false)}>
+        <p className="ask-confirm-text">{message}</p>
+        <div className="row">
+          <button type="button" onClick={() => answer(false)}>{t.cancel}</button>
+          <button type="button" className={options.danger ? "danger" : "primary"} onClick={() => answer(true)}>{options.yes ?? t.lieu.confirmYes}</button>
+        </div>
+      </Modal>,
+    );
+  });
+}

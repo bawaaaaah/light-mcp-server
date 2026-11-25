@@ -14,6 +14,7 @@ import { useT } from "../i18n-context";
 import type { Texts } from "../i18n";
 import { control } from "../ws";
 import { quoted } from "../typography";
+import { askConfirm } from "./AskConfirm";
 import { SearchPicker } from "./SearchPicker";
 import type { SearchItem } from "../search-picker";
 
@@ -63,13 +64,13 @@ export function changedSince(t: Texts, changed: readonly { collection: string; n
  * whose looks of exact steps would no longer line up (`broken`, `shared`) by force. undefined: not one to pass (say
  * the refusal); null: asked and declined (say nothing). A later mode change to undo first (`blockedBy`) is never passed.
  */
-export function revertPass(t: Texts, e: unknown, pass: { overwrite?: true; force?: true; shared?: true }): { overwrite?: true; force?: true; shared?: true } | null | undefined {
+export async function revertPass(t: Texts, e: unknown, pass: { overwrite?: true; force?: true; shared?: true }): Promise<{ overwrite?: true; force?: true; shared?: true } | null | undefined> {
   const detail = e instanceof ApiError ? e.detail : undefined;
   if (!detail || detail.blockedBy) return undefined;
-  if (Array.isArray(detail.changed) && !pass.overwrite) return confirm(t.fixtureMode.revertChanged.replace("{list}", changedSince(t, detail.changed as { collection: string; name: string }[]))) ? { ...pass, overwrite: true } : null;
+  if (Array.isArray(detail.changed) && !pass.overwrite) return (await askConfirm(t, t.fixtureMode.revertChanged.replace("{list}", changedSince(t, detail.changed as { collection: string; name: string }[])))) ? { ...pass, overwrite: true } : null;
   const broken = Array.isArray(detail.broken) && detail.broken.length > 0;
   const shared = Array.isArray(detail.shared) && detail.shared.length > 0;
-  if ((broken || shared) && !pass.force) return confirm(t.fixtureMode.revertBroken.replace("{reason}", (e as Error).message)) ? { ...pass, force: true, ...(shared ? { shared: true } : {}) } : null;
+  if ((broken || shared) && !pass.force) return (await askConfirm(t, t.fixtureMode.revertBroken.replace("{reason}", (e as Error).message))) ? { ...pass, force: true, ...(shared ? { shared: true } : {}) } : null;
   return undefined;
 }
 
@@ -148,7 +149,7 @@ export function DmxModeSection({ fixture, onSaved }: { fixture: { id: string; ma
     // what is lost and what overlaps are named before it is forced: one more yes
     if (lost.length || plan.overlaps.length) {
       const parts = [lost.length ? `${tm.lostHeading}\n${lost.map((l) => `• ${l}`).join("\n")}` : "", plan.overlaps.length ? `${tm.overlapHeading}\n${plan.overlaps.map((o) => `• ${o}`).join("\n")}` : ""].filter(Boolean);
-      if (!confirm(tm.forceConfirm.replace("{list}", parts.join("\n\n")))) return;
+      if (!(await askConfirm(t, tm.forceConfirm.replace("{list}", parts.join("\n\n"))))) return;
     }
     setBusy(true);
     setError("");
@@ -185,7 +186,7 @@ export function DmxModeSection({ fixture, onSaved }: { fixture: { id: string; ma
       setDone(null);
       onSaved();
     } catch (e) {
-      const next = revertPass(t, e, pass);
+      const next = await revertPass(t, e, pass);
       if (next) return undo(next);
       // only a proposal the server no longer has applied is forgotten: a network error, a right, a refusal keep it to undo
       if (e instanceof ApiError && e.detail?.gone) {

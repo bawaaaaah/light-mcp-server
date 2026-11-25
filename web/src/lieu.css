@@ -1,0 +1,166 @@
+/* Lieu, Import and Fichiers (interface review): the page message, the built-in confirmation, the reserved page, fingers, small screens. */
+
+/* the message of a page, in view wherever the action was (components/PageMessage.tsx) */
+.page-message {
+  position: fixed;
+  left: 50%;
+  bottom: calc(1em + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5em;
+  width: max-content;
+  max-width: min(40em, calc(100vw - 2em));
+  box-sizing: border-box;
+  padding: 0.6em 0.4em 0.6em 1em;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+.page-message > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  align-self: center;
+}
+.page-message button {
+  flex: none;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0 0.4em;
+}
+.page-message.error {
+  border-color: var(--danger);
+  color: var(--danger-text);
+}
+.page-message.warning {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.page-message.info {
+  border-color: var(--on);
+  color: var(--on);
+}
+
+/* the built-in yes or no (components/AskConfirm.tsx): its text keeps the line breaks (a list of uses) */
+.ask-confirm-text {
+  margin: 0 0 1em;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+/* a page the role has no right to (components/ReservedPage.tsx) */
+.reserved-page {
+  max-width: 36em;
+}
+.reserved-page p {
+  overflow-wrap: anywhere;
+}
+
+/* « Ajouter un appareil »: an overlap, said in the colour of a warning */
+.add-fixture-clash {
+  margin: 0.3em 0;
+}
+.canvas-form {
+  margin-top: 0.8em;
+}
+.calibration-clear {
+  margin-inline-start: 0.6em;
+}
+
+/* the rules of a venue, on a phone: one card per rule instead of columns squeezed to nothing */
+@media (max-width: 600px) {
+  table.rules,
+  table.rules tbody,
+  table.rules tr,
+  table.rules td {
+    display: block;
+    width: auto;
+  }
+  table.rules tr {
+    margin: 0.5em 0;
+    padding: 0.4em;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  table.rules td {
+    padding: 0.15em 0.3em;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* the shared sights, on a phone: the content stays inside the screen */
+.survey {
+  box-sizing: border-box;
+  max-width: min(64rem, 100%);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* fingers: every control of these pages at least 44 px */
+@media (pointer: coarse) {
+  .venue button,
+  .venue select,
+  .venue input:not([type="checkbox"]):not([type="radio"]),
+  .venue textarea,
+  .files button,
+  .files select,
+  .files input:not([type="checkbox"]):not([type="radio"]),
+  .import button,
+  .import select,
+  .import input:not([type="checkbox"]):not([type="radio"]),
+  .reserved-page button,
+  .page-message button {
+    min-height: 44px;
+  }
+  .venue button.ghost,
+  .files button.ghost,
+  .files table button,
+  .page-message button {
+    min-width: 44px;
+  }
+  .venue input[type="checkbox"],
+  .venue input[type="radio"],
+  .files input[type="checkbox"],
+  .files input[type="radio"],
+  .import input[type="checkbox"],
+  .import input[type="radio"] {
+    flex: none;
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    margin: 0;
+  }
+  .venue label.inline,
+  .venue label.row,
+  .files label.inline,
+  .import label.inline {
+    min-height: 44px;
+  }
+  nav.jump a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding-inline: 0.2em;
+  }
+  .venue summary,
+  .files summary {
+    min-height: 44px;
+    align-content: center;
+  }
+}
+
+/* « Réinitialiser le show »: 4.5:1 on its panel */
+.files .danger-zone button.danger {
+  color: var(--danger-text);
+}
+
+.survey .survey-edit {
+  grid-template-columns: minmax(0, 1fr);
+}
+.survey .survey-edit > * {
+  min-width: 0;
+  max-width: 100%;
+}

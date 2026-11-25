@@ -13,6 +13,7 @@ import type { Box3, MoveFade, Smoothing, TargetRow } from "../hooks/useTargets";
 import { slug, uniqueId } from "../util";
 import { SwatchPicker } from "./SwatchPicker";
 import { quoted } from "../typography";
+import { askConfirm } from "./AskConfirm";
 import { confirmDelete } from "./confirmDelete";
 import { SmoothingField } from "./SmoothingField";
 import { MoveFadeInput } from "./LookEditor";
@@ -117,14 +118,17 @@ export function TargetsPanel({ targets, onError, onChanged }: { targets: TargetR
   const dirty = (): boolean => draft !== null && JSON.stringify(draft) !== opened.current;
   /** Opens `next` (or closes, null), asking first when the draft open has changes. */
   const open = (next: Draft | null, from?: HTMLElement): void => {
-    if (dirty() && !confirm(w.discardDraft)) return;
-    if (from) opener.current = from;
-    setProblem("");
-    setTried(false);
-    opened.current = next ? JSON.stringify(next) : "";
-    const row = next?.id ? targets.find((x) => x.id === next.id) : undefined;
-    base.current = row ? settingsOf(row) : "";
-    setDraft(next);
+    const proceed = (): void => {
+      if (from) opener.current = from;
+      setProblem("");
+      setTried(false);
+      opened.current = next ? JSON.stringify(next) : "";
+      const row = next?.id ? targets.find((x) => x.id === next.id) : undefined;
+      base.current = row ? settingsOf(row) : "";
+      setDraft(next);
+    };
+    if (dirty()) void askConfirm(t, w.discardDraft).then((yes) => yes && proceed());
+    else proceed();
   };
   const current = draft?.id ? targets.find((x) => x.id === draft.id) : undefined;
   const changedElsewhere = Boolean(current && base.current && settingsOf(current) !== base.current);

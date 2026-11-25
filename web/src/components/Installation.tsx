@@ -7,6 +7,7 @@ import { CheckTreeModel, completeTreeSelection } from "../check-tree";
 import { useT } from "../i18n-context";
 import { installItemLabel, installTree, installTreeMessages, removalKey, secretBranch } from "../install-tree";
 import { CheckTree } from "./CheckTree";
+import { FilePicker } from "./FilePicker";
 import { Modal } from "./Modal";
 import { SegmentedRadio } from "./SegmentedRadio";
 import "./Installation.css";
@@ -276,13 +277,11 @@ function InstallationImport({ onClose }: { onClose: () => void }): ReactElement 
         </>
       ) : (
         <>
-          <label className="field installation-file">
+          <div className="field installation-file">
             <span>{t.file}</span>
-            <input type="file" accept=".lightinstall" disabled={busy} onChange={(event) => {
-              const next = event.target.files?.[0];
-              if (next) void pick(next);
-            }} />
-          </label>
+            <FilePicker accept=".lightinstall" disabled={busy} onFiles={([next]) => void pick(next!)}>⤒ {t.chooseFile}</FilePicker>
+            <code>{file?.name ?? t.noFileChosen}</code>
+          </div>
           {source && (
             <>
               <fieldset className="installation-mode" disabled={busy}>
@@ -326,7 +325,7 @@ function InstallationImport({ onClose }: { onClose: () => void }): ReactElement 
             </>
           )}
           {feedback?.kind === "error" && <p role="alert" className="error">{feedback.message}</p>}
-          {feedback?.kind === "noChanges" && recipe.checked.size === 0 && <p role="status" className="hint">{t.noChanges}</p>}
+          {feedback?.kind === "noChanges" && recipe.checked.size === 0 && <p role="status" className="hint">{source && source.rows.size > 0 && [...source.rows.values()].every((row) => row.status === "identical") ? t.allIdentical : t.noChanges}</p>}
           {busy && <p role="status">{text.loading}</p>}
           <div className="row installation-actions">
             <button ref={cancelButton} type="button" onClick={close} disabled={busy}>{text.cancel}</button>
@@ -352,7 +351,7 @@ function InstallMessages({ preview, applied }: { preview: InstallPreview; applie
       {preview.errors.length > 0 && <ul className="error" role="alert">{preview.errors.map((error) => <li key={error}>{error}</li>)}</ul>}
       {preview.warnings.length > 0 && <ul className="installation-warning" role="status">{preview.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
       {redirected.length > 0 && <ul>{redirected.map(({ key, target }) => <li key={key}>{labels.get(key)} → <code>{target}</code></li>)}</ul>}
-      {modified.length === 0 && <p className="hint">{t.noChanges}</p>}
+      {modified.length === 0 && <p className="hint">{preview.rows.length > 0 && preview.rows.every((row) => row.status === "identical") ? t.allIdentical : t.noChanges}</p>}
       {modified.length > 0 && preview.errors.length === 0 && !applied && <p className="hint">{t.beforeApply}</p>}
     </section>
   );

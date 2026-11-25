@@ -21,8 +21,8 @@ const stopTrial = (id: string) => trialCommand<PhysicalAuditionStop>("stop", { i
 function refusal(error: unknown, fallback: string): string {
   if (!(error instanceof ApiError)) return fallback;
   const detail = error.detail;
-  const message = typeof detail?.message === "string" ? detail.message : error.message || fallback;
-  return typeof detail?.reason === "string" ? `${message} (${detail.reason})` : message;
+  // the sentence only: the reason code (« channel ») is for the server's log, not for a reader
+  return typeof detail?.message === "string" ? detail.message : error.message || fallback;
 }
 
 type Trial =
@@ -132,6 +132,8 @@ function PrepareTrial({ selection, connection, onStart, onPrepare, onSourceChang
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<"ready" | "expired">();
   const [error, setError] = useState("");
+  /** The server said this mode can never be tried (not continuous light): the button stays off, with the reason shown. */
+  const [impossible, setImpossible] = useState(false);
   const busy = useRef(false);
   const mounted = useRef(false);
   const prepareButton = useRef<HTMLButtonElement>(null);
@@ -148,7 +150,7 @@ function PrepareTrial({ selection, connection, onStart, onPrepare, onSourceChang
     return () => window.clearTimeout(timer);
   }, [ticket, expire]);
   const prepare = async () => {
-    if (busy.current || ticket || currentConnection() !== connection) return;
+    if (busy.current || ticket || impossible || currentConnection() !== connection) return;
     busy.current = true;
     onPrepare();
     setPending(true);
@@ -164,6 +166,7 @@ function PrepareTrial({ selection, connection, onStart, onPrepare, onSourceChang
     } catch (cause) {
       if (mounted.current) {
         setError(refusal(cause, t.noReply));
+        if (cause instanceof ApiError && cause.detail?.reason === "channel") setImpossible(true);
         if (cause instanceof ApiError && cause.detail?.stale === true) onSourceChanged();
       }
     } finally {
@@ -178,8 +181,8 @@ function PrepareTrial({ selection, connection, onStart, onPrepare, onSourceChang
     void onStart(selection, ticket.plan);
   };
   return <>
-    <button type="button" ref={prepareButton} aria-disabled={pending || Boolean(ticket) || undefined} onClick={() => void prepare()}>{t.prepareTrial}</button>
-    <p role="status" className="hint">{pending ? t.preparing : message ? t[message] : t.prepareHelp}</p>
+    <button type="button" ref={prepareButton} aria-disabled={pending || Boolean(ticket) || impossible || undefined} onClick={() => void prepare()}>{t.prepareTrial}</button>
+    <p role="status" className="hint">{pending ? t.preparing : impossible ? t.impossibleHelp : message ? t[message] : t.prepareHelp}</p>
     {error && <p role="alert" className="error">{error}</p>}
     {ticket && <>
       <h4>{ticket.plan.name} ({ticket.plan.fixture}) · {ticket.plan.mode}</h4>

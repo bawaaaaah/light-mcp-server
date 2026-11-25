@@ -30,19 +30,24 @@ export function PhysicalModeStatus({ fixture, canWrite, onOpen }: {
   if (mode.status === "unavailable" || !canWrite) {
     return <span className="physical-mode-status" data-state={mode.status}>{label}</span>;
   }
+  // the state is a badge (what it is), the button an action (what it does): an orange « À confirmer » read as a state yet opened the check
   return (
-    <button
-      type="button"
-      className="ghost physical-mode-status"
-      data-state={mode.status}
-      aria-label={`${label} · ${fixture.name}`}
-      onClick={(event) => {
-        event.currentTarget.focus({ preventScroll: true });
-        onOpen({ id: fixture.id, name: fixture.name, universe: fixture.universe, address: fixture.address, physicalMode: mode });
-      }}
-    >
-      {mode.status === "confirmed" ? t.patchConfirmed : t.patchUnconfirmed}
-    </button>
+    <>
+      <span className="physical-mode-state" data-state={mode.status}>
+        {mode.status === "confirmed" ? t.patchConfirmed : t.patchUnconfirmed}
+      </span>
+      <button
+        type="button"
+        className="ghost physical-mode-status"
+        aria-label={`${t.verifyMode} · ${fixture.name}`}
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          onOpen({ id: fixture.id, name: fixture.name, universe: fixture.universe, address: fixture.address, physicalMode: mode });
+        }}
+      >
+        {t.verifyMode}
+      </button>
+    </>
   );
 }
 

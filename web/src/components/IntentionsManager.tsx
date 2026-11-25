@@ -8,6 +8,7 @@
  * again by the page when a command changes it. `library`: the personal library alone, whatever show is
  * open (`intention.library`, read here), each row with the shows that name it (page Fichiers).
  */
+import { askConfirm } from "./AskConfirm";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactElement } from "react";
 import { useDomainEvents } from "../hooks/useTopic";
 import { cmd } from "../api";
@@ -71,29 +72,29 @@ export function IntentionsManager({ kb, onError, library = false }: { kb?: Knowl
   const origin = (o: IntentionOrigin) => t.intentionOrigins[o];
   const shown = searchIntentions(list, query, origin);
   const fail = (e: Error) => onError(e.message);
+  const ask = (message: string) => askConfirm(t, message);
 
   const act = (row: IntentionRow, action: RowAction) => {
     const name = row.label;
     if (action === "edit" || action === "touchUp") return setDraft({ ...draftOf(row), ...(library ? { scope: "personal" as const } : {}) });
     if (library) {
       // one replacing a shipped or private one: removing it gives that one back, nothing is lost
-      if (action === "revert") return confirm(fill(t.intentionLibraryRevertAsk, { name, origin: origin(row.over ?? "generic") })) && void cmd("intention.delete", { id: row.key, scope: "personal" }).catch(fail);
+      if (action === "revert") return void ask(fill(t.intentionLibraryRevertAsk, { name, origin: origin(row.over ?? "generic") })).then((yes) => yes && cmd("intention.delete", { id: row.key, scope: "personal" })).catch(fail);
       // the library's own: the shows still naming it are said first, and lose it on the yes
       const question = row.usedBy.length ? `${fill(t.intentionLibraryDeleteUsed, { name })}\n\n• ${row.usedBy.join("\n• ")}\n\n${t.intentionLibraryDeleteAnyway}` : fill(t.intentionLibraryDelete, { name });
-      return confirm(question) && void cmd("intention.delete", { id: row.key, scope: "personal", force: true }).catch(fail);
+      return void ask(question).then((yes) => yes && cmd("intention.delete", { id: row.key, scope: "personal", force: true })).catch(fail);
     }
     if (action === "toLibrary") {
       // copied into the library; then, on a yes, the show's copy goes and the show uses the library's.
       // A touch-up of a shipped or private one replaces it in every show: said so
-      const ask = row.over === "personal" ? t.intentionToLibraryReplace : row.over ? t.intentionToLibraryOverBase : t.intentionToLibraryAsk;
-      if (!confirm(fill(ask, { name, origin: origin(row.over ?? "generic") }))) return;
-      return void cmd("intention.put", putArgs({ ...draftOf(row), scope: "personal" }))
-        .then(() => confirm(fill(t.intentionToLibraryUnhook, { name })) && cmd("intention.delete", { id: row.key }))
+      const question = row.over === "personal" ? t.intentionToLibraryReplace : row.over ? t.intentionToLibraryOverBase : t.intentionToLibraryAsk;
+      return void ask(fill(question, { name, origin: origin(row.over ?? "generic") }))
+        .then((yes) => yes && cmd("intention.put", putArgs({ ...draftOf(row), scope: "personal" })).then(() => ask(fill(t.intentionToLibraryUnhook, { name }))).then((unhook) => unhook && cmd("intention.delete", { id: row.key })))
         .catch(fail);
     }
     if (action === "copyToShow") return void cmd("intention.put", putArgs({ ...draftOf(row), scope: "show" })).catch(fail);
     if (action === "restore") return void cmd("intention.delete", { id: row.key }).catch(fail);
-    if (action === "revert") return confirm(fill(t.intentionRevertAsk, { name, origin: origin(row.over ?? "generic") })) && void cmd("intention.delete", { id: row.key }).catch(fail);
+    if (action === "revert") return void ask(fill(t.intentionRevertAsk, { name, origin: origin(row.over ?? "generic") })).then((yes) => yes && cmd("intention.delete", { id: row.key })).catch(fail);
     // what would leave songs or looks naming an unknown intention: the uses read now, said first, forced on the yes
     const words =
       action === "hide"

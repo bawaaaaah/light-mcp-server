@@ -3,8 +3,9 @@ import { ApiError, cmd } from "../api";
 import { useT } from "../i18n-context";
 import type { Texts } from "../i18n";
 import { quoted, beforeMark } from "../typography";
+import { askConfirm } from "./AskConfirm";
 
-type Versioned = "looks" | "groups" | "faders" | "dashboards" | "canvases" | "positions" | "colours";
+type Versioned = "looks" | "groups" | "faders" | "dashboards" | "canvases" | "fixtures" | "positions" | "colours";
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "short", timeStyle: "medium" });
 
 /**
@@ -35,7 +36,7 @@ export async function restoreVersion(args: { collection: Versioned; id: string; 
   } catch (e) {
     const question = canvasQuestion(t, e);
     if (question === undefined) throw e;
-    if (!confirm(question)) return false;
+    if (!(await askConfirm(t, question))) return false;
     await cmd("history.restore", { ...args, ...canvasPass(e) });
   }
   return true;
@@ -68,8 +69,9 @@ export function Versions({
     void cmd<{ stamp: string; at: string }[]>("history.list", { collection, id }).then(setList, (e: Error) => setError(e.message));
   const restore = (v: { stamp: string; at: string }) => {
     if (restoreWith) return restoreWith(v); // the caller asks in its own window; the version replaced is kept in turn
-    if (!confirm(`${t.restoreVersionConfirm}\n\n${t.replacedOn} ${when(v.at)}`)) return;
-    void restoreVersion({ collection, id, stamp: v.stamp }, t).then((done) => done && onRestored(), (e: Error) => setError(e.message));
+    void askConfirm(t, `${t.restoreVersionConfirm}\n\n${t.replacedOn} ${when(v.at)}`)
+      .then((yes) => yes && restoreVersion({ collection, id, stamp: v.stamp }, t))
+      .then((done) => done && onRestored(), (e: Error) => setError(e.message));
   };
   return (
     <details className="versions" onToggle={(e) => e.currentTarget.open && list === null && load()}>
@@ -115,8 +117,8 @@ export function RecentlyDeleted({ collections, onRestored }: { collections: Vers
       .then((pairs) => setLists(Object.fromEntries(pairs)))
       .catch((e: Error) => setError(e.message));
   const restore = (collection: Versioned, g: Gone) => {
-    if (!confirm(`${t.restoreDeletedConfirm} ${quoted(t, g.name ?? g.id)}${beforeMark(t)}?`)) return;
-    void restoreVersion({ collection, id: g.id, stamp: g.stamp }, t)
+    void askConfirm(t, `${t.restoreDeletedConfirm} ${quoted(t, g.name ?? g.id)}${beforeMark(t)}?`)
+      .then((yes) => yes && restoreVersion({ collection, id: g.id, stamp: g.stamp }, t))
       .then((done) => {
         if (!done) return;
         load();

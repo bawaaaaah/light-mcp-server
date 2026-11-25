@@ -16,10 +16,12 @@ const optional = (value: string): string | undefined => value === "" ? undefined
 const disconnect = (mode: QxfModeDraft, channel: string) =>
   removeModeSlots(mode, new Set(mode.channels.filter((slot) => slot.channel === channel).map(({ id }) => id)));
 
-export function DraftText({ label, value, suggestions, onChange }: {
+/** `labels`: what each suggestion means in the language of the interface (the value written stays the QLC+ name). */
+export function DraftText({ label, value, suggestions, labels, onChange }: {
   label: string;
   value?: string;
   suggestions?: readonly string[];
+  labels?: Readonly<Record<string, string>>;
   onChange: (value: string) => void;
 }): ReactElement {
   const id = useId();
@@ -27,7 +29,7 @@ export function DraftText({ label, value, suggestions, onChange }: {
     <label className="field">
       <span>{label}</span>
       <input value={value ?? ""} list={suggestions ? id : undefined} onChange={(event) => onChange(event.target.value)} />
-      {suggestions && <datalist id={id}>{suggestions.map((item) => <option key={item} value={item} />)}</datalist>}
+      {suggestions && <datalist id={id}>{suggestions.map((item) => <option key={item} value={item} label={labels?.[item]} />)}</datalist>}
     </label>
   );
 }
@@ -119,7 +121,7 @@ function CapabilityFields({ cap, name, channelName, originalImage, images, uploa
           </label>
         ))}
         <DraftText label={t.capabilityName} value={cap.name} onChange={(value) => patch({ name: value })} />
-        <DraftText label={t.preset} value={cap.preset} suggestions={capabilityPresets} onChange={(value) => patch({ preset: optional(value) })} />
+        <DraftText label={t.preset} value={cap.preset} suggestions={capabilityPresets} labels={texts.lieu.capabilityPresets} onChange={(value) => patch({ preset: optional(value) })} />
         <div className="qxf-colour-input">
           <label className="field">
             <span>{t.capabilityColour}</span>
@@ -232,8 +234,8 @@ export function ChannelFields({ draft, original, images, uploadGobo, active, set
             <div ref={mountedName}>
               <DraftText label={t.channelName} value={channel.name} onChange={(value) => update({ ...channel, name: value })} />
             </div>
-            <DraftText label={t.channelGroup} value={channel.group} suggestions={channelGroups} onChange={(value) => update({ ...channel, group: optional(value) })} />
-            <DraftText label={t.preset} value={channel.preset} suggestions={channelPresets} onChange={(value) => update({ ...channel, preset: optional(value) })} />
+            <DraftText label={t.channelGroup} value={channel.group} suggestions={channelGroups} labels={texts.lieu.channelGroups} onChange={(value) => update({ ...channel, group: optional(value) })} />
+            <DraftText label={t.preset} value={channel.preset} suggestions={channelPresets} labels={texts.lieu.channelPresets} onChange={(value) => update({ ...channel, preset: optional(value) })} />
             <DraftText label={t.colour} value={channel.colour} suggestions={colours} onChange={(value) => update({ ...channel, colour: optional(value) })} />
             <label className="field">
               <span>{t.byte}</span>

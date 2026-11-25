@@ -297,7 +297,7 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
                 <div className="qxf-fields">
                   <DraftText label={texts.libraryPage.manufacturer} value={draft.manufacturer} onChange={(manufacturer) => changeDraft({ ...draft, manufacturer })} />
                   <DraftText label={texts.libraryPage.colModel} value={draft.model} onChange={(model) => changeDraft({ ...draft, model })} />
-                  <DraftText label={texts.libraryPage.type} value={draft.type} suggestions={fixtureTypes} onChange={(type) => changeDraft({ ...draft, type })} />
+                  <DraftText label={texts.libraryPage.type} value={draft.type} suggestions={fixtureTypes} labels={texts.lieu.fixtureTypes} onChange={(type) => changeDraft({ ...draft, type })} />
                 </div>
                 <label className="field qxf-notes">
                   <span>{texts.notes}</span>
