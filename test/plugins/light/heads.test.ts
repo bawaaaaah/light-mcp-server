@@ -2,11 +2,12 @@ import { expect } from "chai";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { inLang } from "../../../src/core/lang.js";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
 import { systemContext } from "../../../src/plugins/light/commands/registry.js";
 import { FolderStore } from "../../../src/plugins/light/data/store.js";
-import { accentProblems, colourCeiling, functionAbove, headsOf, partOf, plainColour } from "../../../src/plugins/light/venue/heads.js";
+import { accentProblems, colourCeiling, functionAbove, functionAt, headsOf, partOf, plainColour } from "../../../src/plugins/light/venue/heads.js";
 import { parseQxf } from "../../../src/plugins/light/venue/qxf-import.js";
 import { emptyFrame, Venue, type ResolvedFixture } from "../../../src/plugins/light/venue/venue.js";
 import { modelKey } from "../../../src/plugins/light/venue/overrides.js";
@@ -297,6 +298,29 @@ describe("heads: commands, canvas, show check and QLC+ import", () => {
     expect(capped[0]!.level).to.equal("attention");
     expect(capped.find((i) => i.where === "fader wide")!.message).to.equal("F · Red : la plage monte à 255, au-dessus du plafond 127 (« Strobe ») : une fonction (strobe, programme…) se lance");
     expect(capped.find((i) => i.where === "look strobe")!.message).to.equal("F · Red : la valeur brute monte à 250, au-dessus du plafond 127 (« Strobe ») : une fonction (strobe, programme…) se lance");
+  });
+
+  it("names, in the show check, the range that holds the highest value a look writes, in French and in English", async () => {
+    const dataRoot = join(mkdtempSync(join(tmpdir(), "light-heads-name-")), "data");
+    mkdirSync(join(dataRoot, "fixtures"), { recursive: true });
+    writeFileSync(
+      join(dataRoot, "fixtures", "sr3.qxf"),
+      `<?xml version="1.0"?><FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition"><Manufacturer>Test</Manufacturer><Model>SR3</Model><Type>Color Changer</Type>
+<Channel Name="Red"><Group Byte="0">Intensity</Group><Colour>Red</Colour><Capability Min="0" Max="127">Red</Capability><Capability Min="128" Max="191">Strobe</Capability><Capability Min="192" Max="255">Sound</Capability></Channel><Channel Name="Green" Preset="IntensityGreen"/>
+<Mode Name="M"><Channel Number="0">Red</Channel><Channel Number="1">Green</Channel></Mode></FixtureDefinition>`,
+    );
+    const cfg = { discovery: false, output: { routes: [] }, osc: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } };
+    const p = new LightPlugin({ eventBus: new EventBus(), config: { get: () => cfg, set: async () => undefined }, dataRoot, midiNative: null });
+    const run = (name: string, args: unknown = {}) => p.commands.invoke(name, args, systemContext());
+    await run("venue.fixture.put", { fixture: { id: "f", name: "F", manufacturer: "Test", model: "SR3", mode: "M", universe: 1, address: 1 } });
+    await run("venue.canvas.auto", { id: "c", name: "C", fixtures: ["f"] });
+    await run("look.put", { look: { id: "l", name: "l", canvas: "c", technique: { kind: "aucune" }, timing: { every: { beats: 1 }, attack: 0, order: "loop", entryFade: 0 }, channels: { targets: [{ fixture: "f", offset: 0 }], steps: [[100], [220]] } } });
+    const message = async (lang: "fr" | "en") => {
+      const lint = (await inLang(lang, () => run("show.lint"))) as { issues: { where: string; message: string }[] };
+      return lint.issues.find((i) => i.where === "look l")!.message;
+    };
+    expect(await message("fr")).to.equal("F · Red : la valeur brute monte à 220, au-dessus du plafond 127 (« Sound ») : une fonction (strobe, programme…) se lance");
+    expect(await message("en")).to.equal("F · Red: the raw value goes up to 220, above the 127 ceiling (“Sound”): a function (strobe, program…) starts");
   });
 
   it("warns in the show check about colours repeated out of any head, once per model", async () => {
@@ -616,6 +640,33 @@ describe("heads: a cautious deduction", () => {
       expect(functionAbove(channel("Red", [[0, 255, "Red"]]), 100)).to.equal(undefined);
     });
 
+    it("leaves unpainted a channel whose only range is a function, and does not take « No dimmer - Strobe » for a neutral range", () => {
+      const only = channel("Red", [[0, 255, "Strobe"]]);
+      expect(colourCeiling(only)).to.equal(undefined);
+      expect(plainColour(only)).to.equal(undefined);
+      expect(colourCeiling(channel("Red", [[0, 255, "Red"]]))).to.equal(255);
+      expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "No dimmer - Strobe"]]))).to.equal(127);
+      expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "No very bright strobe"]]))).to.equal(127);
+      // a single range that only mentions a function beside a colour stays a colour, as before
+      expect(colourCeiling(channel("Red", [[0, 255, "Red 1 / Program color select"]]))).to.equal(255);
+      // the negation of the function itself says nothing runs
+      expect(colourCeiling(channel("Red", [[0, 9, "No strobe"], [10, 255, "Red"]]))).to.equal(255);
+    });
+
+    it("keeps a cyan channel whose « No effect » range runs nothing, and only drops one with a real function", () => {
+      expect(colourCeiling(channel("Cyan", [[0, 0, "No effect"], [1, 255, "Cyan"]], "cyan"))).to.equal(255);
+      expect(plainColour(channel("Cyan", [[0, 0, "No effect"], [1, 255, "Cyan"]], "cyan"))).to.equal("cyan");
+      expect(colourCeiling(channel("Cyan", [[0, 127, "Cyan 0-100%"], [128, 255, "Strobe"]], "cyan"))).to.equal(undefined);
+    });
+
+    it("names the range that holds the value, not the first function above the ceiling", () => {
+      const red = channel("Red", [[0, 127, "Red"], [128, 191, "Strobe"], [192, 255, "Sound"]])!;
+      expect(functionAt(red, 220)).to.equal("Sound");
+      expect(functionAt(red, 130)).to.equal("Strobe");
+      expect(functionAt(red, 100)).to.equal(undefined);
+      expect(functionAbove(red, 127)).to.equal("Strobe");
+    });
+
     it("takes the lowest bound of overlapping ranges, whatever their order", () => {
       expect(colourCeiling(channel("Red", [[0, 127, "Red"], [100, 255, "Strobe"]]))).to.equal(99);
       expect(colourCeiling(channel("Red", [[100, 255, "Strobe"], [0, 127, "Red"]]))).to.equal(99);
@@ -678,6 +729,28 @@ describe("heads: a cautious deduction", () => {
       }
     });
 
+    it("keeps the function over a colour level on a 16-bit capped channel too, in one sheet or two", () => {
+      const xml = `<?xml version="1.0"?><FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition"><Manufacturer>Test</Manufacturer><Model>SRF</Model><Type>Color Changer</Type>
+<Channel Name="Red"><Group Byte="0">Intensity</Group><Colour>Red</Colour><Capability Min="0" Max="127">Red</Capability><Capability Min="128" Max="255">Strobe</Capability></Channel><Channel Name="Red fine"><Group Byte="1">Intensity</Group><Colour>Red</Colour></Channel><Channel Name="Green" Preset="IntensityGreen"/>
+<Mode Name="M"><Channel Number="0">Red</Channel><Channel Number="1">Red fine</Channel><Channel Number="2">Green</Channel></Mode></FixtureDefinition>`;
+      const dir = mkdtempSync(join(tmpdir(), "light-heads-srf-"));
+      mkdirSync(join(dir, "fixtures"));
+      writeFileSync(join(dir, "fixtures", "srf.qxf"), xml);
+      const venue = new Venue(new FolderStore(join(dir, "venue")), [join(dir, "fixtures")]);
+      venue.fixtures.put({ id: "f", name: "F", manufacturer: "Test", model: "SRF", mode: "M", universe: 1, address: 1, overrides: { tracks: { enabled: true, fade: ["Red"] } } } as never);
+      expect([...(resolved(venue, "f").tracks?.fine ?? [])], "a ticked 16-bit pair").to.deep.equal([[0, 1]]);
+      for (const sameSheet of [false, true])
+        for (const merge of ["last", "highest"] as const) {
+          const lvl = { look: "b", sheet: sameSheet ? "s" : "b", weight: 0.75, raw: new Map([[0, 100], [1, 0]]) };
+          const fn = { look: "a", sheet: sameSheet ? "s" : "a", weight: 0.25, raw: new Map([[0, 200], [1, 0]]) };
+          const frame = emptyFrame();
+          frame.tracks.set("f", [fn, lvl]);
+          const buf = new Uint8Array(512);
+          venue.toDmx(frame, [buf], new Map(), { now: 0, merge });
+          expect([buf[0], buf[1]], `${merge}${sameSheet ? " same sheet" : ""}`).to.deep.equal([200, 0]);
+        }
+    });
+
     it("scales the faded tracks' colour to the ceiling, and never past it", () => {
       const layer = (weight: number, red: number) => [{ look: "a", sheet: "a", weight, colors: new Map([[-1, { red, green: 0 }]]), raw: new Map() }];
       const venue = strobing([], false);
@@ -715,9 +788,10 @@ describe("heads: a cautious deduction", () => {
       for (const merge of ["last", "highest"] as const)
         for (const tracks of [undefined, [], ["Red", "Green"]] as (string[] | undefined)[])
           for (const lvlFirst of [false, true])
-            for (const weight of [1, 0.5]) {
-              const lvl = { look: "b", sheet: "b", weight, raw: new Map([[0, 100]]) };
-              const layers = lvlFirst ? [lvl, fn] : [fn, lvl];
+            for (const [weight, sameSheet] of [[1, false], [0.5, false], [0.75, true], [0.5, true]] as const) {
+              const fnSheet = { ...fn, sheet: sameSheet ? "s" : "a", weight: sameSheet ? 0.25 : 1 };
+              const lvl = { look: "b", sheet: sameSheet ? "s" : "b", weight, raw: new Map([[0, 100]]) };
+              const layers = lvlFirst ? [lvl, fnSheet] : [fnSheet, lvl];
               const venue = strobing(tracks, false);
               const frame = emptyFrame();
               frame.intensity.set("f", 0.5);
@@ -725,7 +799,7 @@ describe("heads: a cautious deduction", () => {
               else frame.raw.set("f", new Map([[0, layers.map((l) => ({ value: l.raw.get(0)!, weight: l.weight, look: l.look, sheet: l.sheet }))]]));
               const buf = new Uint8Array(512);
               venue.toDmx(frame, [buf], new Map(), { now: 0, merge });
-              expect(buf[0], `${merge} ${tracks ? `tracks ${tracks.join("+") || "none"}` : "no tracks"} ${lvlFirst ? "level first" : "function first"} weight ${weight}`).to.equal(200);
+              expect(buf[0], `${merge} ${tracks ? `tracks ${tracks.join("+") || "none"}` : "no tracks"} ${lvlFirst ? "level first" : "function first"} weight ${weight}${sameSheet ? " same sheet" : ""}`).to.equal(200);
             }
     });
 
