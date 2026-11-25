@@ -33,7 +33,7 @@ test("OSC copy states its scope and reports success", async ({ page, context }) 
   await page.locator("nav.pages button", { hasText: "OSC" }).click();
   await page.getByRole("searchbox").fill("/look");
   await page.getByRole("button", { name: "Copier toutes les adresses" }).click();
-  await expect(page.getByRole("button", { name: "Table copiée" })).toBeVisible();
+  await expect(page.locator(".osc").getByRole("status")).toHaveText("✔ Table copiée");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("/look");
 });
 
