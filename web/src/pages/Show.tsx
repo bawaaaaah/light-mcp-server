@@ -428,7 +428,7 @@ export function ShowPage(): ReactElement {
             <SubLookMarks look={l} nameOf={(id) => lookNames.get(id) ?? id} />
           </button>
           <button
-            className="ghost touch-target"
+            className="ghost"
             data-edit-look
             title={t.edit}
             aria-label={`${t.edit} ${l.name}`}

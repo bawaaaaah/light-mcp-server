@@ -636,7 +636,7 @@ button.danger {
   align-items: center;
 }
 
-.song h2 {
+.song .song-name {
   cursor: pointer;
 }
 .song.current h2 {
@@ -3664,8 +3664,12 @@ main table {
   }
 }
 
+/* Touch: the icon and row buttons of the Show, Songs and Notes pages (edit pencils, play, MIDI, storyboard, close,
+   save and cancel a note, recall a snapshot) are 44 px square at least. */
 @media (pointer: coarse) {
-  button.touch-target {
+  :is(.show, .songs, .notes) button.ghost,
+  .snapshot-actions button,
+  .note-editor button {
     min-width: 44px;
     min-height: 44px;
   }

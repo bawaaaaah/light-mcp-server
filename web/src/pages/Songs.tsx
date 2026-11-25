@@ -147,8 +147,11 @@ export function SongsPage(): ReactElement {
       {ordered.length === 0 && <p className="hint">{t.noSongs}</p>}
       {ordered.map((song) => (
         <section key={song.id} className={song.id === state.song ? "song current" : "song"}>
-          <h2 onClick={() => void run("song.select", { id: song.id })}>
-            {song.title} <small>{[song.key, `${song.bpm} ${t.bpm}`, moodsOf(song.mood)].filter(Boolean).join(" · ")}</small>{" "}
+          <h2>
+            {/* only the name selects: a touch that misses a button must not select the song */}
+            <span className="song-name" onClick={() => void run("song.select", { id: song.id })}>
+              {song.title} <small>{[song.key, `${song.bpm} ${t.bpm}`, moodsOf(song.mood)].filter(Boolean).join(" · ")}</small>
+            </span>{" "}
             {song.id === state.song && state.transport?.playing ? (
               <button className="ghost" aria-label={`${t.stop} ${song.title}`} onClick={(e) => (e.stopPropagation(), void run("song.stop"))}>
                 ■
@@ -191,7 +194,7 @@ export function SongsPage(): ReactElement {
               ▤
             </button>
             <button
-              className="ghost touch-target"
+              className="ghost"
               aria-label={`${t.edit} ${song.title}`}
               onClick={(e) => {
                 e.stopPropagation();
