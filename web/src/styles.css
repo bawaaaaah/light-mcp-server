@@ -379,7 +379,7 @@ main {
 }
 .look.on {
   background: var(--on);
-  color: #031a0c; /* 8.5:1 on --on (#062 gave 3:1) */
+  color: #031a0c; /* 7.6:1 on --on (#062 gave 3:1) */
   border-color: var(--on);
   font-weight: 600;
 }
@@ -6916,7 +6916,7 @@ button.position-button .position-no-right {
 }
 button.position-button.on {
   background: var(--on);
-  color: #031a0c; /* 8.5:1 on --on (#062 gave 3:1) */
+  color: #031a0c; /* 7.6:1 on --on (#062 gave 3:1) */
   border-color: var(--on);
   font-weight: 600;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--on) 40%, transparent), 0 0 18px color-mix(in srgb, var(--on) 45%, transparent);
@@ -7270,6 +7270,14 @@ button.position-button.on {
   flex: 1 1 100%;
   order: 2;
 }
+/* empty, it is only a live region waiting: out of the flow, for the screen readers */
+.live-status:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
 .live-status {
   display: flex;
   flex-wrap: wrap;
@@ -7332,9 +7340,15 @@ button.position-button.on {
 }
 /* a phone: the edit tools pinned would leave 250 px for the grid, their end hidden: the pinned block scrolls in half the screen */
 @media (max-width: 600px) {
-  .dash-top.pinned {
+  .dash-top.pinned.editing {
     max-height: 45dvh;
     overflow-y: auto;
+  }
+}
+/* a tablet: taller rows, so that a DCA (4 rows) holds a 100 px rail, its level, M, F and the colour dot as high as a finger, and its name */
+@media (pointer: coarse) and (min-width: 601px) {
+  .dashboards {
+    --row: 5.2em;
   }
 }
 /* to the finger: a DCA's M, F and fader rail, a widget menu's choices and the edit panel's buttons */
@@ -7347,8 +7361,27 @@ button.position-button.on {
     flex-wrap: wrap;
     justify-content: center;
   }
-  .fader .track {
+  /* the rail keeps a length a finger can use: it is what the widget is for, and the buttons share what is left */
+  .cell .fader .track {
     width: 44px;
+    min-height: 100px;
+  }
+  /* one column wide, M, F and the colour dot stack (132 px): the small print goes, the name and the level stay */
+  .cell .fader.narrow .limits,
+  .cell .fader.narrow .value.dca small {
+    display: none;
+  }
+  .song-nav button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .widget-menu button,
+  .widget-menu select,
+  .widget-menu input:not([type="checkbox"]):not([type="radio"]) {
+    min-height: 44px;
+  }
+  .widget-menu input[type="color"] {
+    min-width: 44px;
   }
   .widget-menu .swatch {
     width: 44px;
@@ -7367,9 +7400,12 @@ button.position-button.on {
     width: 24px;
     height: 24px;
   }
-  .dashboards .editor button,
-  .dashboards .bar button {
+  .dashboards .editor button {
     min-width: 44px;
+    min-height: 44px;
+  }
+  /* the bar's buttons are as high as a finger, as wide as their words: it stays on one row on a tablet */
+  .dashboards .bar button {
     min-height: 44px;
   }
 }
