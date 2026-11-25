@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { command } from "./command.js";
 import type { PhysicalMode, UnconfirmedMode } from "../../src/plugins/light/venue/physical-mode.js";
 
 const confirmCommand = "venue.fixture.mode.confirm";
@@ -6,12 +7,6 @@ const fixtureId = "physical-par";
 const fixtureName = "PAR pour la vérification";
 const fixture = { id: fixtureId, name: fixtureName, manufacturer: "Test", model: "Mode Par", mode: "6 Channel", universe: 2, address: 100 };
 const neighbour = { ...fixture, id: "physical-next", name: "PAR suivant", address: 106 };
-
-async function command<T = unknown>(request: APIRequestContext, name: string, args: object = {}): Promise<T> {
-  const response = await request.post(`/api/plugins/light/commands/${name}`, { headers: { authorization: "Bearer ui-test-token" }, data: args });
-  expect(response.ok(), await response.text()).toBe(true);
-  return (await response.json() as { result: T }).result;
-}
 
 async function patch(page: Page): Promise<void> {
   await page.goto("/#user=regisseur&pin=1234");

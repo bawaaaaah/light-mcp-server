@@ -1,10 +1,5 @@
-import { expect, test, type APIRequestContext } from "@playwright/test";
-
-async function command<T>(request: APIRequestContext, name: string, data: unknown = {}): Promise<T> {
-  const response = await request.post(`/api/plugins/light/commands/${name}`, { headers: { authorization: "Bearer ui-test-token" }, data });
-  expect(response.ok(), name).toBe(true);
-  return ((await response.json()) as { result: T }).result;
-}
+import { expect, test } from "@playwright/test";
+import { command } from "./command.js";
 
 for (const { width, height } of [{ width: 1400, height: 900 }, { width: 390, height: 844 }]) {
   test(`the patch move offers both shared venue scopes at ${width} px`, async ({ page, request }, info) => {

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { expect, request as pwRequest, test, type Locator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
+import { expect, request as pwRequest, test as base, type Locator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
 import { command as runCommand } from "./command.js";
 
 /** The UI test server's port, as playwright.config.ts starts it (UI_PORT, 8799 by default). */
@@ -63,46 +63,35 @@ async function api(page: Page, name: string, args: unknown = {}): Promise<unknow
 
 /** Commands through a request context of its own: no page needed, so a test cut by the timeout (page closed) can still put everything back. */
 type Desk = { call: (name: string, args?: unknown) => Promise<unknown>; dispose: () => Promise<void> };
-async function standalone(): Promise<Desk> {
-  const ctx = await pwRequest.newContext({ baseURL: `http://127.0.0.1:${PORT}` });
-  return { call: (name, args) => runCommand(ctx, name, args), dispose: () => ctx.dispose() };
-}
+
+/** Registers how to undo a change, once the change is about to be made (or the state saved); the undos run last in, first out. */
+type Restore = (label: string, undo: () => Promise<unknown>) => void;
 
 /**
- * Runs every restoring step in a try of its own, so one failure never stops the others. A failure is reported once all ran:
- * on its own when the test was fine, after the test's own error (the one that matters) when it was not.
+ * The tests that change the show's state take `desk` (commands through a request context of their own) and `restore`.
+ * The undos run in the fixture's teardown, which the runner awaits, timeout or not, and each one in a try of its own so
+ * a failure never stops the others. A failure is reported after the test's own error, which the runner lists first.
  */
-async function restoreAll(steps: [string, () => Promise<unknown>][], original?: unknown): Promise<void> {
-  const failed: string[] = [];
-  for (const [label, run] of steps) {
-    try {
-      await run();
-    } catch (err) {
-      failed.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
+const test = base.extend<{ desk: Desk; restore: Restore }>({
+  desk: async ({ baseURL }, provide) => {
+    const ctx = await pwRequest.newContext({ baseURL });
+    await provide({ call: (name, args) => runCommand(ctx, name, args), dispose: () => ctx.dispose() });
+    await ctx.dispose();
+  },
+  restore: async ({ desk: _desk }, provide) => {
+    const undos: [string, () => Promise<unknown>][] = [];
+    await provide((label, undo) => void undos.push([label, undo]));
+    const failed: string[] = [];
+    for (const [label, undo] of undos.reverse()) {
+      try {
+        await undo();
+      } catch (err) {
+        failed.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
-  }
-  if (failed.length === 0) return;
-  const text = `restoration steps that failed:\n${failed.join("\n")}`;
-  if (original === undefined) throw new Error(text);
-  if (original instanceof Error) {
-    original.message += `\n\n${text}`; // the test's own error first, the restoration's after it
-    original.stack = `${original.stack ?? ""}\n\n${text}`;
-  }
-}
-
-/**
- * Puts the zones back as they were. stage.zone.delete refuses a zone something uses, so only the zones that were not there are deleted, the saved ones are put again
- * (in place), and only when their order still differs (stage.zone.list keeps the order of insertion) are they all deleted, by force, and put again in order.
- */
-async function restoreZones(desk: Desk, saved: { id: string }[]): Promise<void> {
-  const ids = async () => ((await desk.call("stage.zone.list")) as { id: string }[]).map((z) => z.id);
-  const keep = new Set(saved.map((z) => z.id));
-  for (const id of await ids()) if (!keep.has(id)) await desk.call("stage.zone.delete", { id });
-  for (const z of saved) await desk.call("stage.zone.put", { zone: z });
-  if ((await ids()).join("\n") === saved.map((z) => z.id).join("\n")) return;
-  for (const id of await ids()) await desk.call("stage.zone.delete", { id, force: true });
-  for (const z of saved) await desk.call("stage.zone.put", { zone: z });
-}
+    if (failed.length) throw new Error(`restoration steps that failed:\n${failed.join("\n")}`);
+  },
+});
 
 /** Waits out the launch guard, then launches from the preview sheet and waits for it to close. */
 async function launchFromSheet(page: Page, name: string): Promise<void> {
@@ -5680,78 +5669,69 @@ test("XY pad moves the heads and hands them back to the looks", async ({ page })
   expect(errors).toEqual([]);
 });
 
-test("look editor: create with a live preview, then paint steps", async ({ page }) => {
+test("look editor: create with a live preview, then paint steps", async ({ page, desk, restore }) => {
   const errors = watchErrors(page);
   await login(page);
-  const desk = await standalone();
-  let failed: unknown;
-  try {
-    await api(page, "look.stopall");
-    await api(page, "look.delete", { id: "mon-damier" }); // left by an earlier run that failed half way: start clean
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
-    await page.getByRole("button", { name: "+ Nouveau look" }).click();
-    const editor = page.locator(".look-editor");
-    await editor.getByLabel("Nom", { exact: true }).fill("Mon damier");
-    await editor.getByLabel("Technique").selectOption("damier");
-    await expect(editor.locator(".fields .colors input.swatch")).toHaveCount(2);
-    await expect(editor.locator(".preview-row .cell")).toHaveCount(8); // server preview on the 8-cell canvas
-    // an LED bar is one rectangle there too: its cells touch, two bars stay apart
-    const stripCells = await editor.locator(".preview-row .cell").evaluateAll((cs) => cs.map((c) => ({ x: c.getBoundingClientRect().x, right: c.getBoundingClientRect().right, start: c.classList.contains("block-start") })));
-    for (let i = 1; i < stripCells.length; i++) {
-      const gap = stripCells[i]!.x - stripCells[i - 1]!.right;
-      if (stripCells[i]!.start) expect(gap).toBeGreaterThan(1);
-      else expect(Math.abs(gap)).toBeLessThan(0.6);
-    }
-    await expect(editor.locator(".preview-row .cell.free")).toHaveCount(0);
-    await page.screenshot({ path: "test-results/look-editor.png", fullPage: true });
-    await editor.getByRole("button", { name: "Enregistrer et lancer" }).click();
-    await expect(editor).toHaveCount(0);
-    await expect(page.locator("button.look", { hasText: "Mon damier" })).toHaveClass(/on/);
-    await expect.poll(async () => (await dmx(page)).slice(3, 15).some((v) => v > 0)).toBe(true);
-
-    // edit: raw steps, first cell painted « éteint »
-    await page.getByRole("button", { name: "Modifier Mon damier" }).click();
-    await editor.getByLabel("Technique").selectOption("pas");
-    await expect(editor.locator(".steps-editor .step-row .cell")).toHaveCount(8);
-    // above the steps, the fixture behind each run of cells, each name right over its first square (the editor has one block row: the narrow selector only states it)
-    const blocks = editor.locator(".steps-editor .step-blocks .block");
-    await expect(blocks).toHaveText(["Bar 0", "Bar 1"]);
-    const firstRow = editor.locator(".steps-editor .step-row:not(.step-blocks)").first().locator(".cell");
-    for (const [block, cell] of [[0, 0], [1, 4]] as const) {
-      const [b, c] = [(await blocks.nth(block).boundingBox())!, (await firstRow.nth(cell).boundingBox())!];
-      expect(Math.abs(b.x - c.x)).toBeLessThan(1.5);
-    }
-    await editor.getByLabel("éteint").check();
-    await editor.locator(".steps-editor .step-row .cell").first().dispatchEvent("pointerdown");
-    await editor.getByRole("button", { name: "Enregistrer", exact: true }).click();
-    await expect(editor).toHaveCount(0);
-    const look = (await api(page, "look.list", { brief: false })) as { id: string; technique: { kind: string; steps: string[][] } }[];
-    const mine = look.find((l) => l.id === "mon-damier")!;
-    expect(mine.technique.kind).toBe("pas");
-    expect(mine.technique.steps[0]![0]).toBe("-");
-    await expect.poll(async () => (await dmx(page)).slice(3, 9)).toEqual([0, 0, 0, 255, 255, 255]); // head 1 off, head 2 white
-
-    // the damier comes back from the earlier versions
-    await page.getByRole("button", { name: "Modifier Mon damier" }).click();
-    await editor.locator("summary", { hasText: "Versions précédentes" }).click();
-    page.once("dialog", (d) => void d.accept());
-    await editor.locator(".versions li").first().getByRole("button", { name: "Restaurer" }).click();
-    await expect(editor).toHaveCount(0);
-    await expect
-      .poll(async () => ((await api(page, "look.list")) as { id: string; technique: { kind: string } }[]).find((l) => l.id === "mon-damier")!.technique.kind)
-      .toBe("damier");
-  } catch (err) {
-    failed = err;
-    throw err;
-  } finally {
-    // leaves nothing behind (the test runs again as the first time), whatever failed above, the page gone or not
-    await restoreAll([
-      ["look.stopall", () => desk.call("look.stopall")],
-      ["look.delete", () => desk.call("look.delete", { id: "mon-damier" })],
-      ["look gone", async () => expect(((await desk.call("look.list")) as { id: string }[]).some((l) => l.id === "mon-damier")).toBe(false)],
-      ["dispose", () => desk.dispose()],
-    ], failed);
+  const own = "damier-ui-test"; // the look's id, made of its name: a free one, so the test never touches a look that was there
+  expect(((await desk.call("look.list")) as { id: string }[]).some((l) => l.id === own), `a look «${own}» exists already: not ours to remove`).toBe(false);
+  restore("look gone", async () => expect(((await desk.call("look.list")) as { id: string }[]).some((l) => l.id === own)).toBe(false));
+  restore("look", async () => {
+    await desk.call("look.stopall");
+    await desk.call("look.delete", { id: own });
+  });
+  await api(page, "look.stopall");
+  await page.locator("nav.pages button", { hasText: "Show" }).click();
+  await page.getByRole("button", { name: "+ Nouveau look" }).click();
+  const editor = page.locator(".look-editor");
+  await editor.getByLabel("Nom", { exact: true }).fill("Damier ui-test");
+  await editor.getByLabel("Technique").selectOption("damier");
+  await expect(editor.locator(".fields .colors input.swatch")).toHaveCount(2);
+  await expect(editor.locator(".preview-row .cell")).toHaveCount(8); // server preview on the 8-cell canvas
+  // an LED bar is one rectangle there too: its cells touch, two bars stay apart
+  const stripCells = await editor.locator(".preview-row .cell").evaluateAll((cs) => cs.map((c) => ({ x: c.getBoundingClientRect().x, right: c.getBoundingClientRect().right, start: c.classList.contains("block-start") })));
+  for (let i = 1; i < stripCells.length; i++) {
+    const gap = stripCells[i]!.x - stripCells[i - 1]!.right;
+    if (stripCells[i]!.start) expect(gap).toBeGreaterThan(1);
+    else expect(Math.abs(gap)).toBeLessThan(0.6);
   }
+  await expect(editor.locator(".preview-row .cell.free")).toHaveCount(0);
+  await page.screenshot({ path: "test-results/look-editor.png", fullPage: true });
+  await editor.getByRole("button", { name: "Enregistrer et lancer" }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(page.locator("button.look", { hasText: "Damier ui-test" })).toHaveClass(/on/);
+  await expect.poll(async () => (await dmx(page)).slice(3, 15).some((v) => v > 0)).toBe(true);
+
+  // edit: raw steps, first cell painted « éteint »
+  await page.getByRole("button", { name: "Modifier Damier ui-test" }).click();
+  await editor.getByLabel("Technique").selectOption("pas");
+  await expect(editor.locator(".steps-editor .step-row .cell")).toHaveCount(8);
+  // above the steps, the fixture behind each run of cells, each name right over its first square (the editor has one block row: the narrow selector only states it)
+  const blocks = editor.locator(".steps-editor .step-blocks .block");
+  await expect(blocks).toHaveText(["Bar 0", "Bar 1"]);
+  const firstRow = editor.locator(".steps-editor .step-row:not(.step-blocks)").first().locator(".cell");
+  for (const [block, cell] of [[0, 0], [1, 4]] as const) {
+    const [b, c] = [(await blocks.nth(block).boundingBox())!, (await firstRow.nth(cell).boundingBox())!];
+    expect(Math.abs(b.x - c.x)).toBeLessThan(1.5);
+  }
+  await editor.getByLabel("éteint").check();
+  await editor.locator(".steps-editor .step-row .cell").first().dispatchEvent("pointerdown");
+  await editor.getByRole("button", { name: "Enregistrer", exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  const look = (await api(page, "look.list", { brief: false })) as { id: string; technique: { kind: string; steps: string[][] } }[];
+  const mine = look.find((l) => l.id === own)!;
+  expect(mine.technique.kind).toBe("pas");
+  expect(mine.technique.steps[0]![0]).toBe("-");
+  await expect.poll(async () => (await dmx(page)).slice(3, 9)).toEqual([0, 0, 0, 255, 255, 255]); // head 1 off, head 2 white
+
+  // the damier comes back from the earlier versions
+  await page.getByRole("button", { name: "Modifier Damier ui-test" }).click();
+  await editor.locator("summary", { hasText: "Versions précédentes" }).click();
+  page.once("dialog", (d) => void d.accept());
+  await editor.locator(".versions li").first().getByRole("button", { name: "Restaurer" }).click();
+  await expect(editor).toHaveCount(0);
+  await expect
+    .poll(async () => ((await api(page, "look.list")) as { id: string; technique: { kind: string } }[]).find((l) => l.id === own)!.technique.kind)
+    .toBe("damier");
   expect(errors).toEqual([]);
 });
 
@@ -5905,66 +5885,55 @@ test("machine button: a look with raw channels and no colour", async ({ page }) 
   expect(errors).toEqual([]);
 });
 
-test("look editor: in a window, cells in the canvas's order by default, the stage's order on demand, the preview played on the stage", async ({ page }) => {
+test("look editor: in a window, cells in the canvas's order by default, the stage's order on demand, the preview played on the stage", async ({ page, desk, restore }) => {
   const errors = watchErrors(page);
   await login(page);
-  const desk = await standalone();
-  let failed: unknown;
-  let list: { id: string; position?: object }[] | undefined; // the fixtures as found, saved before the first change
-  let before: Record<string, { id: string; position?: object }> = {};
-  try {
-    list = (await desk.call("venue.fixture.list")) as { id: string; position?: object }[];
-    before = Object.fromEntries(list.map((f) => [f.id, f]));
-    // Bar 1 on the jardin side of Bar 0
-    const place = (id: string, x: number) => api(page, "venue.fixture.put", { fixture: { ...before[id], position: { x, y: 1, z: 0.3 } } });
-    await place("bar-0", 2);
-    await place("bar-1", -2);
-    const canvas = ((await api(page, "venue.canvas.list")) as { id: string; cells: number }[]).find((c) => c.cells === 8)!;
-    await api(page, "look.put", { look: { id: "ordre-scene", name: "Ordre scène", canvas: canvas.id, technique: { kind: "pas", steps: [Array.from({ length: 8 }, () => "-")] } } });
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
-    await page.getByRole("button", { name: "Modifier Ordre scène" }).click();
-    const editor = page.getByRole("dialog", { name: "Ordre scène" }); // over the page, wherever the list was
-    // the canvas's order by default (decision of 2026-11-22), the stage's order on demand
-    await expect(editor.locator(".cells-view .step-blocks .block")).toHaveText(["Bar 0", "Bar 1"]);
-    await expect(editor.locator(".steps-editor .step-blocks .block")).toHaveText(["Bar 0", "Bar 1"]);
-    await editor.getByLabel("dans l'ordre de la scène").check();
-    await expect(editor.locator(".cells-view .step-blocks .block")).toHaveText(["Bar 1", "Bar 0"]); // from jardin to cour
-    await expect(editor.locator(".steps-editor .step-blocks .block")).toHaveText(["Bar 1", "Bar 0"]);
-    await expect(editor.locator(".preview-row .cell.block-start")).toHaveCount(1); // a separator where Bar 0 begins
-    // the first square shown is Bar 1's first head: canvas cell 4
-    await editor.locator(".steps-editor .step-row:not(.step-blocks)").first().locator(".cell").first().dispatchEvent("pointerdown");
-    await editor.getByRole("button", { name: "Enregistrer", exact: true }).click();
-    await expect(editor).toHaveCount(0);
-    const saved = ((await api(page, "look.get", { id: "ordre-scene" })) as { technique: { steps: string[][] } }).technique.steps[0]!;
-    expect(saved.findIndex((c) => c !== "-")).toBe(4);
-    // opened again: the canvas's order, and the preview on the stage plan
-    await page.getByRole("button", { name: "Modifier Ordre scène" }).click();
-    await expect(editor.getByLabel("dans l'ordre de la scène")).not.toBeChecked();
-    await expect(editor.locator(".cells-view .step-blocks .block")).toHaveText(["Bar 0", "Bar 1"]);
-    await editor.getByRole("button", { name: "Voir sur la scène" }).click();
-    await expect(editor.locator(".stage-plan")).toBeVisible();
-    // cell 4 was painted: it lights Bar 1's first head on the plan, and no other head of either bar
-    const heads = (id: string) => editor.locator(`.stage-plan g.fixture[data-fixture="${id}"] > g > rect:not(.selection):not(.strobe-outline):not(.bar-outline)`);
-    const fills = (id: string) => heads(id).evaluateAll((rs) => rs.map((r) => r.getAttribute("fill") ?? ""));
-    const painted = saved[4]!.toLowerCase(); // the colour of cell 4, as saved
-    expect(painted).toMatch(/^#[0-9a-f]{6}$/);
-    expect(painted).not.toBe("#000000");
-    await expect.poll(() => fills("bar-1")).toEqual([painted, "#000000", "#000000", "#000000"]);
-    expect(await fills("bar-0")).toEqual(["#000000", "#000000", "#000000", "#000000"]);
-    await page.screenshot({ path: "test-results/look-editor-stage.png", fullPage: true });
-    await editor.getByRole("button", { name: "Fermer" }).click();
-    await expect(editor).toHaveCount(0);
-  } catch (err) {
-    failed = err;
-    throw err;
-  } finally {
-    await restoreAll([
-      ["look.delete", () => desk.call("look.delete", { id: "ordre-scene" })],
-      ["fixtures", async () => { for (const id of ["bar-0", "bar-1"]) if (before[id]) await desk.call("venue.fixture.put", { fixture: before[id] }); }],
-      ["fixtures back", async () => list && expect(((await desk.call("venue.fixture.list")) as { id: string }[]).filter((f) => f.id.startsWith("bar-"))).toEqual(list.filter((f) => f.id.startsWith("bar-")))],
-      ["dispose", () => desk.dispose()],
-    ], failed);
-  }
+  const own = "ui-test-ordre-scene"; // the look's own id, free
+  const fixtures = (await desk.call("venue.fixture.list")) as { id: string; position?: object }[]; // as found, saved before the first change
+  const before = Object.fromEntries(fixtures.map((f) => [f.id, f]));
+  expect(((await desk.call("look.list")) as { id: string }[]).some((l) => l.id === own), `a look «${own}» exists already: not ours to remove`).toBe(false);
+  restore("bars back", async () => expect(((await desk.call("venue.fixture.list")) as { id: string }[]).filter((f) => f.id.startsWith("bar-"))).toEqual(fixtures.filter((f) => f.id.startsWith("bar-"))));
+  for (const id of ["bar-0", "bar-1"]) restore(id, () => desk.call("venue.fixture.put", { fixture: before[id] })); // one step each: a refusal on one never stops the other
+  restore("look", () => desk.call("look.delete", { id: own }));
+  // Bar 1 on the jardin side of Bar 0
+  const place = (id: string, x: number) => api(page, "venue.fixture.put", { fixture: { ...before[id], position: { x, y: 1, z: 0.3 } } });
+  await place("bar-0", 2);
+  await place("bar-1", -2);
+  const canvas = ((await api(page, "venue.canvas.list")) as { id: string; cells: number }[]).find((c) => c.cells === 8)!;
+  await api(page, "look.put", { look: { id: own, name: "Ordre scène", canvas: canvas.id, technique: { kind: "pas", steps: [Array.from({ length: 8 }, () => "-")] } } });
+  await page.locator("nav.pages button", { hasText: "Show" }).click();
+  await page.getByRole("button", { name: "Modifier Ordre scène" }).click();
+  const editor = page.getByRole("dialog", { name: "Ordre scène" }); // over the page, wherever the list was
+  // the canvas's order by default (decision of 2026-11-22), the stage's order on demand
+  await expect(editor.locator(".cells-view .step-blocks .block")).toHaveText(["Bar 0", "Bar 1"]);
+  await expect(editor.locator(".steps-editor .step-blocks .block")).toHaveText(["Bar 0", "Bar 1"]);
+  await editor.getByLabel("dans l'ordre de la scène").check();
+  await expect(editor.locator(".cells-view .step-blocks .block")).toHaveText(["Bar 1", "Bar 0"]); // from jardin to cour
+  await expect(editor.locator(".steps-editor .step-blocks .block")).toHaveText(["Bar 1", "Bar 0"]);
+  await expect(editor.locator(".preview-row .cell.block-start")).toHaveCount(1); // a separator where Bar 0 begins
+  // the first square shown is Bar 1's first head: canvas cell 4
+  await editor.locator(".steps-editor .step-row:not(.step-blocks)").first().locator(".cell").first().dispatchEvent("pointerdown");
+  await editor.getByRole("button", { name: "Enregistrer", exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  const saved = ((await api(page, "look.get", { id: own })) as { technique: { steps: string[][] } }).technique.steps[0]!;
+  expect(saved.findIndex((c) => c !== "-")).toBe(4);
+  // opened again: the canvas's order, and the preview on the stage plan
+  await page.getByRole("button", { name: "Modifier Ordre scène" }).click();
+  await expect(editor.getByLabel("dans l'ordre de la scène")).not.toBeChecked();
+  await expect(editor.locator(".cells-view .step-blocks .block")).toHaveText(["Bar 0", "Bar 1"]);
+  await editor.getByRole("button", { name: "Voir sur la scène" }).click();
+  await expect(editor.locator(".stage-plan")).toBeVisible();
+  // cell 4 was painted: it lights Bar 1's first head on the plan, and no other head of either bar
+  const heads = (id: string) => editor.locator(`.stage-plan g.fixture[data-fixture="${id}"] > g > rect:not(.selection):not(.strobe-outline):not(.bar-outline)`);
+  const fills = (id: string) => heads(id).evaluateAll((rs) => rs.map((r) => r.getAttribute("fill") ?? ""));
+  const painted = saved[4]!.toLowerCase(); // the colour of cell 4, as saved
+  expect(painted).toMatch(/^#[0-9a-f]{6}$/);
+  expect(painted).not.toBe("#000000");
+  await expect.poll(() => fills("bar-1")).toEqual([painted, "#000000", "#000000", "#000000"]);
+  expect(await fills("bar-0")).toEqual(["#000000", "#000000", "#000000", "#000000"]);
+  await page.screenshot({ path: "test-results/look-editor-stage.png", fullPage: true });
+  await editor.getByRole("button", { name: "Fermer" }).click();
+  await expect(editor).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -6431,127 +6400,113 @@ test("storyboard of a song, shown and downloadable", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("live 2D stage preview follows the output", async ({ page }) => {
+test("live 2D stage preview follows the output", async ({ page, desk, restore }) => {
   const errors = watchErrors(page);
   await login(page);
-  // The test places the bars, drops the unplaced spot on the stage and draws two zones. What it finds is saved first (complete fixtures, complete zones);
-  // then the stage is emptied, as the test needs it, and the finally puts the saved state back, through a client that needs no page.
-  const desk = await standalone();
-  type Fx = { id: string; position?: object };
-  type Zone = { id: string };
-  let failed: unknown;
-  let fixturesBefore: Fx[] | undefined;
-  let zonesBefore: Zone[] | undefined;
-  let strobe: { universe: number; channels: number[] } | undefined;
-  try {
-    fixturesBefore = (await desk.call("venue.fixture.list")) as Fx[];
-    zonesBefore = (await desk.call("stage.zone.list")) as Zone[];
-    await api(page, "look.stopall");
-    for (const f of fixturesBefore) {
-      const { position: _gone, ...unplaced } = f;
-      if (f.position) await desk.call("venue.fixture.put", { fixture: unplaced });
-    }
-    for (const own of zonesBefore.filter((x) => ["scene", "pupitre"].includes(x.id))) await desk.call("stage.zone.delete", { id: own.id });
-    await page.locator("nav.pages button", { hasText: "Lieu" }).click();
-    const plan = page.locator(".stage-plan svg");
-    await expect(plan).toBeVisible();
-    await expect(plan.locator("g.fixture")).toHaveCount(3);
-    await expect(page.locator(".stage-plan .hint")).toContainText("3 projecteur(s) sans position");
-    // the heads only: the bar's outline has fill "none" whatever the output is
-    const bar = plan.locator('g.fixture[data-fixture="bar-0"] > g > rect:not(.selection):not(.strobe-outline):not(.bar-outline)');
-    const barFills = () => bar.evaluateAll((rs) => rs.map((r) => r.getAttribute("fill")));
-    await expect.poll(barFills).toEqual(["#000000", "#000000", "#000000", "#000000"]);
-    await api(page, "look.go", { id: "masks" });
-    await expect.poll(barFills).toEqual(["#ff0000", "#ff0000", "#ff0000", "#ff0000"]); // lit, live: masks is red on every head
-    await page.screenshot({ path: "test-results/stage-preview.png", fullPage: true });
-    // zoom: the plan grows inside its frame, which scrolls; back to the whole room
-    const frame = page.locator(".stage-plan .plan-scroll");
-    const width = (await plan.boundingBox())!.width;
-    await page.getByRole("button", { name: "Zoomer sur le plan" }).click();
-    await page.getByRole("button", { name: "Zoomer sur le plan" }).click();
-    await expect(page.locator(".stage-plan .zoom")).toContainText("×2");
-    expect((await plan.boundingBox())!.width).toBeGreaterThan(width * 1.9);
-    expect(await frame.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
-    await page.getByRole("button", { name: "Dézoomer le plan" }).click();
-    await page.getByRole("button", { name: "Dézoomer le plan" }).click();
-    await expect(page.getByRole("button", { name: "Dézoomer le plan" })).toBeDisabled();
-    expect(Math.round((await plan.boundingBox())!.width)).toBe(Math.round(width));
-    // a strobing fixture: a still marker, never a flashing screen
-    const patch = ((await api(page, "venue.fixture.list")) as { id: string; universe: number; address: number }[]).find((f) => f.id === "bar-0")!;
-    const strobeOffset = ((await api(page, "venue.fixture.channels")) as { id: string; channels: { offset: number; attribute: string }[] }[]).find((f) => f.id === "bar-0")!.channels.find((c) => c.attribute === "strobe")!.offset;
-    const strobeChannel = patch.address + strobeOffset;
-    strobe = { universe: patch.universe, channels: [strobeChannel] };
-    await expect(plan.locator(".strobe-mark")).toHaveCount(0);
-    await api(page, "dmx.set", { universe: patch.universe, channel: strobeChannel, value: 200 });
-    await expect(plan.locator('g.fixture[data-fixture="bar-0"] .strobe-mark')).toBeVisible();
-    await page.screenshot({ path: "test-results/stage-preview-strobe.png", fullPage: true });
-    await api(page, "dmx.release", strobe); // again in the finally, if this line is not reached
-    await expect(plan.locator(".strobe-mark")).toHaveCount(0);
-    // a modelled stage: zones and positions
-    await api(page, "stage.zone.put", { zone: { id: "scene", name: "Scène", type: "stage", polygon: [[-4, 0], [4, 0], [4, 5], [-4, 5]] } });
-    await api(page, "stage.zone.put", { zone: { id: "pupitre", name: "Pupitre", type: "riser", polygon: [[2.5, 0.5], [3.5, 0.5], [3.5, 1.5], [2.5, 1.5]], protected: true } });
-    const fixtures = (await api(page, "venue.fixture.list")) as { id: string }[];
-    for (const f of fixtures.filter((x) => x.id.startsWith("bar-"))) {
-      await api(page, "venue.fixture.put", { fixture: { ...f, position: { x: f.id === "bar-0" ? -2 : 2, y: 4.5, z: 0.2 } } });
-    }
-    await page.reload();
-    await expect(page.locator(".stage-plan svg g.zone")).toHaveCount(2);
-    await expect(page.locator(".stage-plan .hint")).toContainText("1 projecteur(s) sans position");
-    await page.screenshot({ path: "test-results/stage-preview-placed.png", fullPage: true });
-    // drag the unplaced moving head onto the stage
-    await page.getByLabel("Placer les projecteurs").check();
-    const spot = page.locator('.stage-plan g.fixture[data-fixture="spot"] rect').first();
-    await spot.scrollIntoViewIfNeeded();
-    const from = (await spot.boundingBox())!;
-    const stage = (await page.locator(".stage-plan g.zone polygon").first().boundingBox())!;
-    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(stage.x + stage.width / 2, stage.y + stage.height * 0.8, { steps: 8 }); // front part of the stage, still on screen
-    await page.mouse.up();
-    await expect.poll(async () => ((await api(page, "venue.fixture.list")) as { id: string; position?: { x: number; y: number; z: number } }[]).find((f) => f.id === "spot")?.position).toEqual({ x: expect.any(Number), y: expect.any(Number), z: 0.3 });
-    const placed = ((await api(page, "venue.fixture.list")) as { id: string; position: { x: number; y: number } }[]).find((f) => f.id === "spot")!.position;
-    expect(Math.abs(placed.x)).toBeLessThan(0.5); // dropped at the middle of the stage (x from -4 to 4)
-    expect(placed.y).toBeGreaterThan(0.5); // 80 % of the way to the front: y ≈ 1 m
-    expect(placed.y).toBeLessThan(1.5);
-    await expect(page.locator(".stage-plan .hint")).not.toContainText("sans position");
-    await page.getByLabel("Placer les projecteurs").uncheck();
-    await page.getByLabel("Viser avec les lyres").check();
-    const spotManual = async () => ((await api(page, "position.list")) as { id: string; manual: unknown }[]).find((h) => h.id === "spot")?.manual;
-    expect(await spotManual()).toBeNull(); // the spot exists and has no aim yet
-    await plan.click({ position: { x: 300, y: 60 } }); // the head, now placed, aims at the clicked spot
-    await expect.poll(spotManual).toMatchObject({ pan: expect.any(Number), tilt: expect.any(Number) });
-    // front view: heights; dragging a bar up raises it
-    await page.getByRole("button", { name: "Face", exact: true }).click();
-    await expect(page.locator(".stage-plan .hint")).toContainText("hauteurs");
-    await page.getByLabel("Placer les projecteurs").check();
-    const bar0 = page.locator('.stage-plan g.fixture[data-fixture="bar-0"] rect').first();
-    await bar0.scrollIntoViewIfNeeded();
-    const b = (await bar0.boundingBox())!;
-    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(b.x + b.width / 2, b.y - 120, { steps: 6 });
-    await page.mouse.up();
-    await expect.poll(async () => ((await api(page, "venue.fixture.list")) as { id: string; position?: { y: number; z: number } }[]).find((f) => f.id === "bar-0")?.position?.z ?? 0).toBeGreaterThan(1);
-    const raised = ((await api(page, "venue.fixture.list")) as { id: string; position: { y: number } }[]).find((f) => f.id === "bar-0")!.position;
-    expect(raised.y).toBe(4.5); // depth kept
-    await page.screenshot({ path: "test-results/stage-front.png", fullPage: true });
-    await page.getByLabel("Placer les projecteurs").uncheck();
-    await page.getByRole("button", { name: "Dessus", exact: true }).click();
-  } catch (err) {
-    failed = err;
-    throw err;
-  } finally {
-    await restoreAll([
-      ["look.stopall", () => desk.call("look.stopall")],
-      ["position.release", () => desk.call("position.release")],
-      ["dmx.release", async () => strobe && desk.call("dmx.release", strobe)],
-      ["fixtures", async () => { for (const f of fixturesBefore ?? []) await desk.call("venue.fixture.put", { fixture: f }); }],
-      ["zones", async () => zonesBefore && restoreZones(desk, zonesBefore)],
-      ["fixtures back", async () => fixturesBefore && expect(await desk.call("venue.fixture.list")).toEqual(fixturesBefore)],
-      ["zones back", async () => zonesBefore && expect(await desk.call("stage.zone.list")).toEqual(zonesBefore)],
-      ["dispose", () => desk.dispose()],
-    ], failed);
+  // The test places the bars, drops the unplaced spot on the stage and draws two zones of its own (free ids: it never touches a zone that was there).
+  // What it finds is saved first and put back by the fixture's undos, through a client that needs no page.
+  const SCENE = "ui-test-plan-scene";
+  const RISER = "ui-test-plan-pupitre";
+  const fixturesBefore = (await desk.call("venue.fixture.list")) as { id: string; position?: object }[];
+  const zoneIds = ((await desk.call("stage.zone.list")) as { id: string }[]).map((z) => z.id);
+  expect([SCENE, RISER].filter((id) => zoneIds.includes(id)), "zones of this test exist already: not ours to remove").toEqual([]);
+  restore("fixtures back", async () => expect(await desk.call("venue.fixture.list")).toEqual(fixturesBefore));
+  for (const f of fixturesBefore) restore(f.id, () => desk.call("venue.fixture.put", { fixture: f })); // one step each: a refusal on one never stops the others
+  restore("zones back", async () => expect(((await desk.call("stage.zone.list")) as { id: string }[]).map((z) => z.id)).toEqual(zoneIds));
+  for (const id of [RISER, SCENE]) restore(`zone ${id}`, async () => { if (((await desk.call("stage.zone.list")) as { id: string }[]).some((z) => z.id === id)) await desk.call("stage.zone.delete", { id }); });
+  restore("look.stopall", () => desk.call("look.stopall"));
+  await api(page, "look.stopall");
+  for (const f of fixturesBefore) {
+    const { position: _gone, ...unplaced } = f; // the stage as the test needs it: nothing placed yet
+    if (f.position) await desk.call("venue.fixture.put", { fixture: unplaced });
   }
+  await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+  const plan = page.locator(".stage-plan svg");
+  await expect(plan).toBeVisible();
+  await expect(plan.locator("g.fixture")).toHaveCount(3);
+  await expect(page.locator(".stage-plan .hint")).toContainText("3 projecteur(s) sans position");
+  // the heads only: the bar's outline has fill "none" whatever the output is
+  const bar = plan.locator('g.fixture[data-fixture="bar-0"] > g > rect:not(.selection):not(.strobe-outline):not(.bar-outline)');
+  const barFills = () => bar.evaluateAll((rs) => rs.map((r) => r.getAttribute("fill")));
+  await expect.poll(barFills).toEqual(["#000000", "#000000", "#000000", "#000000"]);
+  await api(page, "look.go", { id: "masks" });
+  await expect.poll(barFills).toEqual(["#ff0000", "#ff0000", "#ff0000", "#ff0000"]); // lit, live: masks is red on every head
+  await page.screenshot({ path: "test-results/stage-preview.png", fullPage: true });
+  // zoom: the plan grows inside its frame, which scrolls; back to the whole room
+  const frame = page.locator(".stage-plan .plan-scroll");
+  const width = (await plan.boundingBox())!.width;
+  await page.getByRole("button", { name: "Zoomer sur le plan" }).click();
+  await page.getByRole("button", { name: "Zoomer sur le plan" }).click();
+  await expect(page.locator(".stage-plan .zoom")).toContainText("×2");
+  expect((await plan.boundingBox())!.width).toBeGreaterThan(width * 1.9);
+  expect(await frame.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  await page.getByRole("button", { name: "Dézoomer le plan" }).click();
+  await page.getByRole("button", { name: "Dézoomer le plan" }).click();
+  await expect(page.getByRole("button", { name: "Dézoomer le plan" })).toBeDisabled();
+  expect(Math.round((await plan.boundingBox())!.width)).toBe(Math.round(width));
+  // a strobing fixture: a still marker, never a flashing screen
+  const patch = ((await api(page, "venue.fixture.list")) as { id: string; universe: number; address: number }[]).find((f) => f.id === "bar-0")!;
+  const strobeOffset = ((await api(page, "venue.fixture.channels")) as { id: string; channels: { offset: number; attribute: string }[] }[]).find((f) => f.id === "bar-0")!.channels.find((c) => c.attribute === "strobe")!.offset;
+  const strobeChannel = patch.address + strobeOffset;
+  const strobe = { universe: patch.universe, channels: [strobeChannel] };
+  await expect(plan.locator(".strobe-mark")).toHaveCount(0);
+  restore("strobe", () => desk.call("dmx.release", { universe: patch.universe, channels: [strobeChannel] }));
+  await api(page, "dmx.set", { universe: patch.universe, channel: strobeChannel, value: 200 });
+  await expect(plan.locator('g.fixture[data-fixture="bar-0"] .strobe-mark')).toBeVisible();
+  await page.screenshot({ path: "test-results/stage-preview-strobe.png", fullPage: true });
+  await api(page, "dmx.release", strobe); // again in the finally, if this line is not reached
+  await expect(plan.locator(".strobe-mark")).toHaveCount(0);
+  // a modelled stage: zones and positions
+  await api(page, "stage.zone.put", { zone: { id: SCENE, name: "Scène", type: "stage", polygon: [[-4, 0], [4, 0], [4, 5], [-4, 5]] } });
+  await api(page, "stage.zone.put", { zone: { id: RISER, name: "Pupitre", type: "riser", polygon: [[2.5, 0.5], [3.5, 0.5], [3.5, 1.5], [2.5, 1.5]], protected: true } });
+  const fixtures = (await api(page, "venue.fixture.list")) as { id: string }[];
+  for (const f of fixtures.filter((x) => x.id.startsWith("bar-"))) {
+    await api(page, "venue.fixture.put", { fixture: { ...f, position: { x: f.id === "bar-0" ? -2 : 2, y: 4.5, z: 0.2 } } });
+  }
+  await page.reload();
+  await expect(page.locator(`.stage-plan svg g.zone[data-zone="${SCENE}"], .stage-plan svg g.zone[data-zone="${RISER}"]`)).toHaveCount(2); // the test's own two
+  await expect(page.locator(".stage-plan .hint")).toContainText("1 projecteur(s) sans position");
+  await page.screenshot({ path: "test-results/stage-preview-placed.png", fullPage: true });
+  // drag the unplaced moving head onto the stage
+  await page.getByLabel("Placer les projecteurs").check();
+  const spot = page.locator('.stage-plan g.fixture[data-fixture="spot"] rect').first();
+  await spot.scrollIntoViewIfNeeded();
+  const from = (await spot.boundingBox())!;
+  const stage = (await page.locator(`.stage-plan g.zone[data-zone="${SCENE}"] polygon`).first().boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(stage.x + stage.width / 2, stage.y + stage.height * 0.8, { steps: 8 }); // front part of the stage, still on screen
+  await page.mouse.up();
+  await expect.poll(async () => ((await api(page, "venue.fixture.list")) as { id: string; position?: { x: number; y: number; z: number } }[]).find((f) => f.id === "spot")?.position).toEqual({ x: expect.any(Number), y: expect.any(Number), z: 0.3 });
+  const placed = ((await api(page, "venue.fixture.list")) as { id: string; position: { x: number; y: number } }[]).find((f) => f.id === "spot")!.position;
+  expect(Math.abs(placed.x)).toBeLessThan(0.5); // dropped at the middle of the stage (x from -4 to 4)
+  expect(placed.y).toBeGreaterThan(0.5); // 80 % of the way to the front: y ≈ 1 m
+  expect(placed.y).toBeLessThan(1.5);
+  await expect(page.locator(".stage-plan .hint")).not.toContainText("sans position");
+  await page.getByLabel("Placer les projecteurs").uncheck();
+  await page.getByLabel("Viser avec les lyres").check();
+  const spotManual = async () => ((await api(page, "position.list")) as { id: string; manual: unknown }[]).find((h) => h.id === "spot")?.manual;
+  expect(await spotManual()).toBeNull(); // the spot exists and has no aim yet: only now is its release armed, for it alone
+  restore("spot aim", () => desk.call("position.release", { fixtures: ["spot"] }));
+  await plan.click({ position: { x: 300, y: 60 } }); // the head, now placed, aims at the clicked spot
+  await expect.poll(spotManual).toMatchObject({ pan: expect.any(Number), tilt: expect.any(Number) });
+  // front view: heights; dragging a bar up raises it
+  await page.getByRole("button", { name: "Face", exact: true }).click();
+  await expect(page.locator(".stage-plan .hint")).toContainText("hauteurs");
+  await page.getByLabel("Placer les projecteurs").check();
+  const bar0 = page.locator('.stage-plan g.fixture[data-fixture="bar-0"] rect').first();
+  await bar0.scrollIntoViewIfNeeded();
+  const b = (await bar0.boundingBox())!;
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2, b.y - 120, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => ((await api(page, "venue.fixture.list")) as { id: string; position?: { y: number; z: number } }[]).find((f) => f.id === "bar-0")?.position?.z ?? 0).toBeGreaterThan(1);
+  const raised = ((await api(page, "venue.fixture.list")) as { id: string; position: { y: number } }[]).find((f) => f.id === "bar-0")!.position;
+  expect(raised.y).toBe(4.5); // depth kept
+  await page.screenshot({ path: "test-results/stage-front.png", fullPage: true });
+  await page.getByLabel("Placer les projecteurs").uncheck();
+  await page.getByRole("button", { name: "Dessus", exact: true }).click();
   expect(errors).toEqual([]);
 });
 
@@ -6657,77 +6612,60 @@ test("restoring a backup shows the differences first", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("guided calibration of a moving head", async ({ page }) => {
+test("guided calibration of a moving head", async ({ page, desk, restore }) => {
   const errors = watchErrors(page);
   await login(page);
-  // saved before the first change: the head as it is, its aim, the zones; put back by a client that needs no page
-  const desk = await standalone();
+  // The spot is saved before the first change, and the zone is the test's own (a free id): what was there is never rewritten or deleted.
+  const MARK = "ui-test-calib-marque";
   type Head = { id: string; orientation?: { yaw: number } };
-  let failed: unknown;
-  let spotBefore: Head | undefined;
-  let zonesBefore: { id: string }[] | undefined;
   const manualOf = async () => ((await desk.call("position.list")) as { id: string; manual: unknown }[]).find((h) => h.id === "spot")?.manual;
-  try {
-    // a zone of the show used by a look (the show's own: stage.zone.delete refuses it), found there and to be left there: the restoration must not need to delete it
-    const canvasId = ((await desk.call("venue.canvas.list")) as { id: string }[])[0]!.id;
-    await desk.call("stage.zone.put", { zone: { id: "autre", name: "Autre", type: "stage", polygon: [[1, 0], [2, 0], [2, 1], [1, 1]] } });
-    await desk.call("look.put", { look: { id: "zone-liee", name: "Zone liée", canvas: canvasId, technique: { kind: "plat", color: "#ffffff" }, move: { shape: "cercle", at: { zone: "autre" } } } });
-    spotBefore = ((await desk.call("venue.fixture.list")) as Head[]).find((f) => f.id === "spot")!;
-    zonesBefore = (await desk.call("stage.zone.list")) as { id: string }[];
-    expect(await manualOf()).toBeNull(); // no aim on the spot to start with: the test's own is the only one
-    await desk.call("calibration.clear", { fixture: "spot" }); // the marks are not saved: only this test records some, a run cut half way left them
-    // a head with no orientation: what shows afterwards comes from « Appliquer »
-    const { orientation: _none, ...bare } = spotBefore;
-    await desk.call("venue.fixture.put", { fixture: { ...bare, position: { x: 0, y: 2, z: 5 }, mount: "hung" } });
-    expect(((await desk.call("venue.fixture.list")) as Head[]).find((f) => f.id === "spot")!.orientation).toBeUndefined();
-    await api(page, "stage.zone.put", { zone: { id: "marque", name: "Marque", type: "stage", polygon: [[-3, 0], [-2, 0], [-2, 1], [-3, 1]] } });
-    await page.locator("nav.pages button", { hasText: "Lieu" }).click();
-    await page.getByText("Calibrer les lyres").click();
-    const box = page.locator(".calibration");
-    await box.getByLabel("Repère").selectOption("marque");
-    const pad = box.locator(".xy .pad");
-    await pad.scrollIntoViewIfNeeded(); // below the fold on the Lieu page: a click by coordinates would miss it
-    const r = (await pad.boundingBox())!;
-    await page.mouse.click(r.x + r.width * 0.3, r.y + r.height * 0.4);
-    await box.getByRole("button", { name: /Enregistrer ce repère/ }).click();
-    await expect(box.getByRole("button", { name: /Enregistrer ce repère/ })).toContainText("(1)");
-    await box.getByLabel("Repère").selectOption("");
-    await box.getByLabel("x (m)").fill("3");
-    await box.getByLabel("y (m)").fill("4");
-    // the point fields opened above the pad: it moved, measure it again
-    const r2 = (await pad.boundingBox())!;
-    await page.mouse.click(r2.x + r2.width * 0.75, r2.y + r2.height * 0.2);
-    // the mark is the position really sent: wait for the gesture to reach the head
-    await expect.poll(async () => Math.round((((await api(page, "position.list")) as { id: string; sent: { pan: number } | null }[]).find((h) => h.id === "spot")?.sent?.pan ?? 0) * 100)).toBe(75);
-    await box.getByRole("button", { name: /Enregistrer ce repère/ }).click();
-    await expect(box.getByRole("button", { name: /Enregistrer ce repère/ })).toContainText("(2)");
-    await box.getByRole("button", { name: "Calculer" }).click();
-    await expect(box.locator(".report")).toContainText("yaw");
-    await page.screenshot({ path: "test-results/calibration.png", fullPage: true });
-    page.once("dialog", (d) => void d.accept()); // random aiming: a large error, confirmation asked
-    await box.getByRole("button", { name: "Appliquer" }).click();
-    const reported = Number(/yaw (-?[\d.]+)°/.exec((await box.locator(".report").textContent()) ?? "")?.[1]);
-    expect(Number.isNaN(reported)).toBe(false);
-    await expect.poll(async () => ((await api(page, "venue.fixture.list")) as Head[]).find((f) => f.id === "spot")?.orientation?.yaw).toBeCloseTo(reported, 1); // the persisted result is the one reported
-  } catch (err) {
-    failed = err;
-    throw err;
-  } finally {
-    // the tests after this one find the head as it was (its orientation solved here comes from a random aiming), without an aim, without marks, and the zones as they were
-    await restoreAll([
-      ["spot", async () => spotBefore && desk.call("venue.fixture.put", { fixture: spotBefore })],
-      ["position.release", () => desk.call("position.release", { fixtures: ["spot"] })],
-      ["calibration.clear", () => desk.call("calibration.clear", { fixture: "spot" })],
-      ["zones", async () => zonesBefore && restoreZones(desk, zonesBefore)],
-      ["spot back", async () => spotBefore && expect(((await desk.call("venue.fixture.list")) as Head[]).find((f) => f.id === "spot")).toEqual(spotBefore)],
-      ["aim back", async () => expect(await manualOf()).toBeNull()],
-      ["marks back", async () => expect(await desk.call("calibration.list", { fixture: "spot" })).toEqual([])],
-      ["zones back", async () => zonesBefore && expect(await desk.call("stage.zone.list")).toEqual(zonesBefore)],
-      ["scenario look", () => desk.call("look.delete", { id: "zone-liee", force: true })],
-      ["scenario zone", () => desk.call("stage.zone.delete", { id: "autre" })],
-      ["dispose", () => desk.dispose()],
-    ], failed);
-  }
+  const spotBefore = ((await desk.call("venue.fixture.list")) as Head[]).find((f) => f.id === "spot")!;
+  const zoneIds = ((await desk.call("stage.zone.list")) as { id: string }[]).map((z) => z.id);
+  expect(zoneIds, "the zone of this test exists already: not ours to remove").not.toContain(MARK);
+  expect(await desk.call("calibration.list", { fixture: "spot" }), "the spot has marks already: this test would clear them").toEqual([]);
+  expect(await manualOf(), "the spot has an aim already: this test would release it").toBeNull();
+  restore("zones back", async () => expect(((await desk.call("stage.zone.list")) as { id: string }[]).map((z) => z.id)).toEqual(zoneIds));
+  restore("spot back", async () => expect(((await desk.call("venue.fixture.list")) as Head[]).find((f) => f.id === "spot")).toEqual(spotBefore));
+  restore("spot", () => desk.call("venue.fixture.put", { fixture: spotBefore }));
+  restore("zone", async () => { if (((await desk.call("stage.zone.list")) as { id: string }[]).some((z) => z.id === MARK)) await desk.call("stage.zone.delete", { id: MARK }); });
+  // armed now that the preconditions hold, for the spot alone: the test's own aim and marks are the only ones
+  restore("aim back", async () => expect(await manualOf()).toBeNull());
+  restore("marks back", async () => expect(await desk.call("calibration.list", { fixture: "spot" })).toEqual([]));
+  restore("marks", () => desk.call("calibration.clear", { fixture: "spot" }));
+  restore("spot aim", () => desk.call("position.release", { fixtures: ["spot"] }));
+  // a head with no orientation: what shows afterwards comes from « Appliquer »
+  const { orientation: _none, ...bare } = spotBefore;
+  await desk.call("venue.fixture.put", { fixture: { ...bare, position: { x: 0, y: 2, z: 5 }, mount: "hung" } });
+  expect(((await desk.call("venue.fixture.list")) as Head[]).find((f) => f.id === "spot")!.orientation).toBeUndefined();
+  await api(page, "stage.zone.put", { zone: { id: MARK, name: "Marque", type: "stage", polygon: [[-3, 0], [-2, 0], [-2, 1], [-3, 1]] } });
+  await page.locator("nav.pages button", { hasText: "Lieu" }).click();
+  await page.getByText("Calibrer les lyres").click();
+  const box = page.locator(".calibration");
+  await box.getByLabel("Repère").selectOption(MARK);
+  const pad = box.locator(".xy .pad");
+  await pad.scrollIntoViewIfNeeded(); // below the fold on the Lieu page: a click by coordinates would miss it
+  const r = (await pad.boundingBox())!;
+  await page.mouse.click(r.x + r.width * 0.3, r.y + r.height * 0.4);
+  await box.getByRole("button", { name: /Enregistrer ce repère/ }).click();
+  await expect(box.getByRole("button", { name: /Enregistrer ce repère/ })).toContainText("(1)");
+  await box.getByLabel("Repère").selectOption("");
+  await box.getByLabel("x (m)").fill("3");
+  await box.getByLabel("y (m)").fill("4");
+  // the point fields opened above the pad: it moved, measure it again
+  const r2 = (await pad.boundingBox())!;
+  await page.mouse.click(r2.x + r2.width * 0.75, r2.y + r2.height * 0.2);
+  // the mark is the position really sent: wait for the gesture to reach the head
+  await expect.poll(async () => Math.round((((await api(page, "position.list")) as { id: string; sent: { pan: number } | null }[]).find((h) => h.id === "spot")?.sent?.pan ?? 0) * 100)).toBe(75);
+  await box.getByRole("button", { name: /Enregistrer ce repère/ }).click();
+  await expect(box.getByRole("button", { name: /Enregistrer ce repère/ })).toContainText("(2)");
+  await box.getByRole("button", { name: "Calculer" }).click();
+  await expect(box.locator(".report")).toContainText("yaw");
+  await page.screenshot({ path: "test-results/calibration.png", fullPage: true });
+  page.once("dialog", (d) => void d.accept()); // random aiming: a large error, confirmation asked
+  await box.getByRole("button", { name: "Appliquer" }).click();
+  const reported = Number(/yaw (-?[\d.]+)°/.exec((await box.locator(".report").textContent()) ?? "")?.[1]);
+  expect(Number.isNaN(reported)).toBe(false);
+  await expect.poll(async () => ((await api(page, "venue.fixture.list")) as Head[]).find((f) => f.id === "spot")?.orientation?.yaw).toBeCloseTo(reported, 1); // the persisted result is the one reported
   expect(errors).toEqual([]);
 });
 
