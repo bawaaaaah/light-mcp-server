@@ -48,6 +48,9 @@ describe("songs", () => {
   describe("in the plugin", () => {
     let plugin: LightPlugin;
     let dataRoot: string;
+    const bus = new EventBus();
+    const published: { type: string; payload: { setlist?: string } }[] = [];
+    bus.subscribe((e) => void (e.type === "song" && published.push(e as unknown as (typeof published)[number])));
     const run = (name: string, args: unknown = {}) => plugin.commands.invoke(name, args, systemContext());
 
     before(async () => {
@@ -57,7 +60,7 @@ describe("songs", () => {
       mkdirSync(join(dataRoot, "private"), { recursive: true });
       writeFileSync(join(dataRoot, "private", "set.als"), gzipSync(readFileSync(new URL("../../fixtures/live-set.xml", import.meta.url))));
       const config = { light: { discovery: false, osc: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } } };
-      plugin = new LightPlugin({ eventBus: new EventBus(), config: { get: () => config.light, set: async () => undefined }, dataRoot, midiNative: null });
+      plugin = new LightPlugin({ eventBus: bus, config: { get: () => config.light, set: async () => undefined }, dataRoot, midiNative: null });
       await run("venue.fixture.put", { fixture: { id: "bar", name: "Barre", manufacturer: "Test", model: "Bar 4", mode: "15 Channel", universe: 1, address: 1 } });
       await run("venue.canvas.put", { canvas: { id: "mur", name: "Mur", cells: 4, render: [{ from: 0, to: 3, targets: [{ fixture: "bar", head: -1 }] }] } });
       await run("look.put", { look: { id: "a", name: "Look A", canvas: "mur", technique: { kind: "plat", color: "#ff0000" } } });
@@ -75,6 +78,14 @@ describe("songs", () => {
       await run("song.next");
       expect(plugin.runtime.activeLooks()).to.deep.equal(["b"]); // exclusive group released "a"
       expect(((await run("song.state")) as { section: string }).section).to.equal("refrain");
+    });
+
+    it("publishes the song state when an empty setlist is selected", async () => {
+      await run("setlist.put", { setlist: { id: "vide", name: "Vide", songs: [] } });
+      published.length = 0;
+      await run("setlist.select", { id: "vide" });
+      expect(published.map((e) => e.payload.setlist)).to.deep.equal(["vide"]);
+      await run("setlist.select", { id: "dimanche" });
     });
 
     it("follows the MIDI clock position after a jump (SPP)", async () => {

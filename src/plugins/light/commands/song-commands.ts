@@ -313,7 +313,10 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
       const sl = s.setlists.get(i);
       if (!sl) throw new Error(say(`setlist inconnue : ${i}`, `unknown setlist: ${i}`));
       s.state.setlist = i;
-      return sl.songs[0] ? reg.invoke("song.select", { id: sl.songs[0] }, { origin: "system", can: () => true }) : { setlist: i };
+      if (sl.songs[0]) return reg.invoke("song.select", { id: sl.songs[0] }, { origin: "system", can: () => true });
+      // an empty setlist selects no song (which publishes): the new setlist is published here, or the pages would not see it
+      s.publish({ ...s.state });
+      return { setlist: i };
     },
   });
   reg.register({ name: "setlist.next", title: "Chant suivant", titleEn: "Next song", hints: "", changes: ["playback", "rules"], description: "Next song of the current setlist.", right: "commands:trigger", profiles: ["live"], schema: z.object({}), run: setlistStep(1) });
