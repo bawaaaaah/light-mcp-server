@@ -255,6 +255,7 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
     // The last point of a gesture still goes out: each write carries the target it was made for (cloned).
     dragRect.current = null;
     activePointer.current = null;
+    releaseScroll.current?.(); // a drag cut short by a new target: its pointerup is ignored from now on
     keyBurst.current = null;
     setDragging(false);
     setPos(null);
@@ -352,9 +353,29 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
     const [pan, tilt] = fromView(zoomView ?? WHOLE_PAD, x, y);
     return { pan: clamp(pan), tilt: clamp(tilt) };
   };
+  /** Frees the page scroll held for the drag (see `holdPageScroll`). */
+  const releaseScroll = useRef<(() => void) | null>(null);
+  useEffect(() => () => releaseScroll.current?.(), []);
+  /**
+   * The pad holds the pointer by capture, so the mouse leaves the frame without the drag ending; a wheel / trackpad
+   * scroll made meanwhile would still scroll the page under it. Wheel events are not tied to the capture: stop them on
+   * the window (non-passive) for the whole drag only, and the text-selection autoscroll starting with a press.
+   */
+  const holdPageScroll = (): void => {
+    releaseScroll.current?.();
+    const stop = (e: Event): void => e.preventDefault();
+    window.addEventListener("wheel", stop, { passive: false });
+    window.addEventListener("selectstart", stop);
+    releaseScroll.current = () => {
+      window.removeEventListener("wheel", stop);
+      window.removeEventListener("selectstart", stop);
+      releaseScroll.current = null;
+    };
+  };
   const endPointer = (event: React.PointerEvent): void => {
     if (activePointer.current !== event.pointerId) return;
     activePointer.current = null;
+    releaseScroll.current?.();
     dragRect.current = null;
     const tapped = event.type === "pointerup" ? tap.current?.zone : undefined;
     tap.current = null;
@@ -725,6 +746,7 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
         onPointerDown={(event) => {
           if (disabled || activePointer.current !== null) return;
           event.preventDefault();
+          holdPageScroll();
           pad.current?.focus({ preventScroll: true });
           dragRect.current = event.currentTarget.getBoundingClientRect();
           activePointer.current = event.pointerId;
@@ -748,6 +770,7 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
           }
           send(fromEvent(event));
         }}
+        onMouseDown={(event) => event.preventDefault()} // Safari / Firefox: no text-selection autoscroll from a press here
         onPointerUp={endPointer}
         onPointerCancel={endPointer}
       >

@@ -41,9 +41,9 @@ export default defineConfig({
   projects: [
     { name: "chromium", use: { browserName: "chromium" } },
     // Safari's engine: the specs written for it (its selects are wider than Chromium's, so the 320 px page is measured there too)
-    { name: "webkit", testMatch: ["blob-download.spec.ts", "lieu-narrow.spec.ts", "mobile-leftovers.spec.ts"], use: { browserName: "webkit" } },
+    { name: "webkit", testMatch: ["blob-download.spec.ts", "lieu-narrow.spec.ts", "mobile-leftovers.spec.ts", "xypad-page-scroll.spec.ts"], use: { browserName: "webkit" } },
     // Firefox runs only the specs written for a gap between the browsers (its data folder: see MOZ_APP_DATA above)
-    { name: "firefox", testMatch: "hover-peek-browsers.spec.ts", use: { browserName: "firefox" } },
+    { name: "firefox", testMatch: ["hover-peek-browsers.spec.ts", "xypad-page-scroll.spec.ts"], use: { browserName: "firefox" } },
   ],
   webServer: {
     command: `${skipBuild ? "" : "npm run build -w web && "}npx tsx test/ui/server.ts`,
