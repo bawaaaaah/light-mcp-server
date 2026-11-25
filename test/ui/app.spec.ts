@@ -5692,18 +5692,16 @@ test("XY pad moves the heads and hands them back to the looks", async ({ page })
 test("look editor: create with a live preview, then paint steps", async ({ page, desk, restore }) => {
   const errors = watchErrors(page);
   await login(page);
-  const own = "damier-ui-test"; // the look's id, made of its name: a free one, so the test never touches a look that was there
+  const own = "ui-test-damier"; // the look's id, made of its name: a free one, so the test never touches a look that was there
   expect(((await desk.call("look.list")) as { id: string }[]).some((l) => l.id === own), `a look «${own}» exists already: not ours to remove`).toBe(false);
   restore("look gone", async (d) => expect(((await d.call("look.list")) as { id: string }[]).some((l) => l.id === own)).toBe(false));
-  restore("look", async (d) => {
-    await d.call("look.stopall");
-    await d.call("look.delete", { id: own });
-  });
-  await desk.call("look.stopall");
+  await desk.call("look.stopall"); // the output must be the test's own: looks left playing by earlier specs (a play state, not stored data) are stopped, not restored
+  restore("look", (d) => d.call("look.delete", { id: own })); // registered first, so it runs after the stop below
+  restore("look stopped", (d) => d.call("look.stop", { id: own }));
   await page.locator("nav.pages button", { hasText: "Show" }).click();
   await page.getByRole("button", { name: "+ Nouveau look" }).click();
   const editor = page.locator(".look-editor");
-  await editor.getByLabel("Nom", { exact: true }).fill("Damier ui-test");
+  await editor.getByLabel("Nom", { exact: true }).fill("UI-test damier");
   await editor.getByLabel("Technique").selectOption("damier");
   await expect(editor.locator(".fields .colors input.swatch")).toHaveCount(2);
   await expect(editor.locator(".preview-row .cell")).toHaveCount(8); // server preview on the 8-cell canvas
@@ -5718,11 +5716,11 @@ test("look editor: create with a live preview, then paint steps", async ({ page,
   await page.screenshot({ path: "test-results/look-editor.png", fullPage: true });
   await editor.getByRole("button", { name: "Enregistrer et lancer" }).click();
   await expect(editor).toHaveCount(0);
-  await expect(page.locator("button.look", { hasText: "Damier ui-test" })).toHaveClass(/on/);
+  await expect(page.locator("button.look", { hasText: "UI-test damier" })).toHaveClass(/on/);
   await expect.poll(async () => (await dmx(page)).slice(3, 15).some((v) => v > 0)).toBe(true);
 
   // edit: raw steps, first cell painted « éteint »
-  await page.getByRole("button", { name: "Modifier Damier ui-test" }).click();
+  await page.getByRole("button", { name: "Modifier UI-test damier" }).click();
   await editor.getByLabel("Technique").selectOption("pas");
   await expect(editor.locator(".steps-editor .step-row .cell")).toHaveCount(8);
   // above the steps, the fixture behind each run of cells, each name right over its first square (the editor has one block row: the narrow selector only states it)
@@ -5744,7 +5742,7 @@ test("look editor: create with a live preview, then paint steps", async ({ page,
   await expect.poll(async () => (await dmx(page)).slice(3, 9)).toEqual([0, 0, 0, 255, 255, 255]); // head 1 off, head 2 white
 
   // the damier comes back from the earlier versions
-  await page.getByRole("button", { name: "Modifier Damier ui-test" }).click();
+  await page.getByRole("button", { name: "Modifier UI-test damier" }).click();
   await editor.locator("summary", { hasText: "Versions précédentes" }).click();
   page.once("dialog", (d) => void d.accept());
   await editor.locator(".versions li").first().getByRole("button", { name: "Restaurer" }).click();
@@ -6434,8 +6432,8 @@ test("live 2D stage preview follows the output", async ({ page, desk, restore })
   for (const f of fixturesBefore) restore(f.id, (d) => d.call("venue.fixture.put", { fixture: f })); // one step each: a refusal on one never stops the others
   restore("zones back", async (d) => expect(((await d.call("stage.zone.list")) as { id: string }[]).map((z) => z.id)).toEqual(zoneIds));
   for (const id of [RISER, SCENE]) restore(`zone ${id}`, async (d) => { if (((await d.call("stage.zone.list")) as { id: string }[]).some((z) => z.id === id)) await d.call("stage.zone.delete", { id }); });
-  restore("look.stopall", (d) => d.call("look.stopall"));
-  await desk.call("look.stopall");
+  await desk.call("look.stopall"); // the output must be the test's own: looks left playing by earlier specs (a play state, not stored data) are stopped, not restored
+  restore("masks stopped", (d) => d.call("look.stop", { id: "masks" })); // the look this test starts, no other
   for (const f of fixturesBefore) {
     const { position: _gone, ...unplaced } = f; // the stage as the test needs it: nothing placed yet
     if (f.position) await desk.call("venue.fixture.put", { fixture: unplaced });
@@ -6469,6 +6467,8 @@ test("live 2D stage preview follows the output", async ({ page, desk, restore })
   const strobeOffset = ((await api(page, "venue.fixture.channels")) as { id: string; channels: { offset: number; attribute: string }[] }[]).find((f) => f.id === "bar-0")!.channels.find((c) => c.attribute === "strobe")!.offset;
   const strobeChannel = patch.address + strobeOffset;
   const strobe = { universe: patch.universe, channels: [strobeChannel] };
+  const forced = ((await desk.call("dmx.get", { universe: patch.universe })) as { parked: Record<string, number> }).parked;
+  expect(Object.keys(forced), "the strobe channel is forced already: this test would release it").not.toContain(String(strobeChannel));
   await expect(plan.locator(".strobe-mark")).toHaveCount(0);
   restore("strobe", (d) => d.call("dmx.release", { universe: patch.universe, channels: [strobeChannel] }));
   await desk.call("dmx.set", { universe: patch.universe, channel: strobeChannel, value: 200 });

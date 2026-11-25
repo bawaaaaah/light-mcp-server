@@ -1,4 +1,5 @@
-import { expect, test, type APIRequestContext, type Page, type Request } from "@playwright/test";
+import { expect, test, type Page, type Request } from "@playwright/test";
+import { command } from "./command.js";
 
 const headers = { authorization: "Bearer ui-test-token" };
 const zoomHead = "t10-gamepad-opens";
@@ -14,12 +15,6 @@ const source = {
   </FixtureDefinition>`).toString("base64"),
 };
 
-async function command<T = unknown>(request: APIRequestContext, name: string, data: object = {}): Promise<T> {
-  const response = await request.post(`/api/plugins/light/commands/${name}`, { headers, data });
-  if (!response.ok()) throw new Error(await response.text());
-  return ((await response.json()) as { result: T }).result;
-}
-
 test.beforeAll(async ({ request }) => {
   const { version, draft } = await command<{ version: string; draft: object }>(request, "library.edit.open", { source });
   const args = { source, version, draft };
@@ -32,6 +27,7 @@ test.beforeAll(async ({ request }) => {
 
 test.afterEach(async ({ request }) => {
   await command(request, "position.release", { fixtures: [zoomHead, reverseHead, "spot"] });
+  await command(request, "look.stop", { id: "checker" }); // the scene tests start it: left playing, it would be found by the specs that follow
 });
 
 test.afterAll(async ({ request }) => {
