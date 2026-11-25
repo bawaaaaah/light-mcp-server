@@ -3,7 +3,7 @@
  * metre, mood = guard rail, palette, start in the DAW), sections (look, cue, idea, length, optional
  * fixed position) with a proportional timeline, and « remplir la grille » (song.grid_fill).
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
 import { ThemePicker } from "./ThemePicker";
 import { themesOf, type KnowledgeMoods } from "../themes";
 import { useDomainEvents } from "../hooks/useTopic";
@@ -87,6 +87,8 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
   const t = useT();
   const [song, setSong] = useState<SongDraft>(initial);
   const [focusedCue, setFocusedCue] = useState<string | null>(null);
+  /** The one marker the Tab key reaches (roving tabindex): the last one focused, else the first. */
+  const [stopCue, setStopCue] = useState<string | null>(null);
   const [looks, setLooks] = useState<Named[]>([]);
   const [palettes, setPalettes] = useState<Named[]>([]);
   const [canvases, setCanvases] = useState<Named[]>([]);
@@ -155,6 +157,16 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
   const cueName = (cue: CueDraft) => cue.label?.trim() || labelOf(t.cueCommands, cue.command);
   const cuePosition = (cue: CueDraft) => `${cueName(cue)} · ${t.bar} ${cue.atBar + 1}.${cue.beat + 1}`;
   const focusedMarker = cues.find((c) => c.id === focusedCue);
+  const cueTime = (c: CueDraft) => c.atBar + c.beat / song.beatsPerBar;
+  /** The markers in the order of the timeline, so that the arrow keys walk it from left to right. */
+  const markers = [...cues].sort((a, b) => cueTime(a) - cueTime(b));
+  const markerStop = markers.find((c) => c.id === stopCue)?.id ?? markers[0]?.id;
+  const walkMarkers = (e: ReactKeyboardEvent<HTMLElement>, at: number) => {
+    const to = { ArrowRight: at + 1, ArrowDown: at + 1, ArrowLeft: at - 1, ArrowUp: at - 1, Home: 0, End: markers.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    e.currentTarget.parentElement?.querySelectorAll<HTMLElement>(".cue-mark")[Math.min(Math.max(to, 0), markers.length - 1)]?.focus();
+  };
   const spans = placed(song.sections);
   const total = Math.max(1, ...spans.map((p) => p.end), ...cues.map((c) => c.atBar + 1));
 
@@ -228,22 +240,24 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
             {s.name}
           </span>
         ))}
-        {cues.map((c) => (
+        {markers.map((c, at) => (
           <span
             key={c.id}
             className="cue-mark"
             role="img"
-            tabIndex={0}
-            style={{ left: `clamp(3px, ${((c.atBar + c.beat / song.beatsPerBar) / total) * 100}%, calc(100% - 3px))` }}
+            tabIndex={c.id === markerStop ? 0 : -1}
+            style={{ left: `clamp(3px, ${(cueTime(c) / total) * 100}%, calc(100% - 3px))` }}
             aria-label={cuePosition(c)}
             title={cuePosition(c)}
-            onFocus={() => setFocusedCue(c.id)}
+            onFocus={() => (setFocusedCue(c.id), setStopCue(c.id))}
             onBlur={() => setFocusedCue(null)}
+            onKeyDown={(e) => walkMarkers(e, at)}
           />
         ))}
       </div>
 
-      {focusedMarker && <p className="hint timeline-caption" aria-hidden="true">{cuePosition(focusedMarker)}</p>}
+      {/* its place is kept whether a marker is focused or not: the table below never moves */}
+      <p className="hint timeline-caption" aria-hidden="true">{focusedMarker ? cuePosition(focusedMarker) : " "}</p>
 
       <table className="sections stacked-table">
         <thead>

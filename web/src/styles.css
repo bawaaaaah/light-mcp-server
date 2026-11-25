@@ -1547,7 +1547,7 @@ button.danger {
 .timeline {
   position: relative;
   height: 2.2em;
-  margin: 0.8em 0;
+  margin: 0.8em 0 0;
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -1559,7 +1559,8 @@ button.danger {
   bottom: 0;
   display: flex;
   align-items: center;
-  padding: 0 0.4em;
+  /* room at the start for a focused marker, which would hide the first letters */
+  padding: 0 0.4em 0 0.9em;
   overflow: hidden;
   white-space: nowrap;
   font-size: 0.8rem;
@@ -1679,7 +1680,10 @@ table.sections th {
   opacity: 1;
 }
 .timeline-caption {
-  margin: 0.25em 0;
+  /* always there, even empty: the table below does not move when a marker takes the focus */
+  margin: 0.25em 0 0.8em;
+  min-height: 1.3em;
+  white-space: pre;
 }
 table.cues select {
   max-width: 14em;
