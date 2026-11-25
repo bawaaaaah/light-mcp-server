@@ -481,3 +481,47 @@ test("console: a refused release says so, keeps the channel forced and the focus
     await api(page, "dmx.release", { universe: 1 });
   }
 });
+
+/** Two universes with forced channels, the first one's release held back while the second is shown. */
+async function lateRelease(page: Page, answer: "accept" | "refuse"): Promise<void> {
+  await adminLogin(page);
+  await api(page, "dmx.set", { universe: 1, channel: 10, value: 200 });
+  await api(page, "dmx.set", { universe: 2, channel: 10, value: 150 });
+  await api(page, "dmx.set", { universe: 2, channel: 11, value: 90 });
+  await page.getByRole("button", { name: "Console DMX" }).click();
+  await page.getByRole("radio", { name: "Les 512 canaux" }).click(); // universe 2 has fixtures below channel 10: show them all
+  const channel = (n: number) => page.locator(`.console .ch:has(button[aria-label="Pourquoi ce canal ${n}"])`);
+  await expect(channel(10)).toHaveClass(/parked/);
+  let answerRelease: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => (answerRelease = resolve));
+  await page.route("**/dmx.release", async (route) => {
+    await held;
+    if (answer === "refuse") await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "release refused" }) });
+    else await route.continue();
+  });
+  const replied = page.waitForResponse((r) => r.url().endsWith("/dmx.release"));
+  await channel(10).locator("input").dblclick(); // universe 1, channel 10: asks to let it go
+  await page.locator(".console select").selectOption("2");
+  await expect(channel(10)).toHaveClass(/parked/);
+  await expect(channel(11)).toHaveClass(/parked/);
+  answerRelease();
+  await replied;
+  await page.waitForTimeout(500); // the late answer has been handled
+  // universe 2 is untouched: both of its channels are still forced, with its own values
+  await expect(channel(10)).toHaveClass(/parked/);
+  await expect(channel(11)).toHaveClass(/parked/);
+  await expect(channel(10).locator("input")).toHaveValue("150");
+  await expect(channel(11).locator("input")).toHaveValue("90");
+  if (answer === "refuse") await expect(page.getByText("release refused")).toHaveCount(0);
+}
+
+for (const answer of ["accept", "refuse"] as const)
+  test(`console: a late ${answer === "accept" ? "release" : "refusal"} of universe 1 leaves universe 2 as it is`, async ({ page }) => {
+    try {
+      await lateRelease(page, answer);
+    } finally {
+      await page.unroute("**/dmx.release").catch(() => undefined);
+      await api(page, "dmx.release", { universe: 1 });
+      await api(page, "dmx.release", { universe: 2 });
+    }
+  });

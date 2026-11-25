@@ -277,6 +277,14 @@ export function ConsolePage(): ReactElement {
   }, [explained, universe]);
   const pending = useRef(new Map<number, number>());
   const timer = useRef<number | null>(null);
+  /** The universe on screen now: a reply about another universe must not touch what is shown. */
+  const shown = useRef(universe);
+  shown.current = universe;
+  /** Reads the forced channels of a universe again, and shows them only if that universe is still the one on screen. */
+  const reloadParked = (u: number) =>
+    void cmd<{ parked: Record<number, number> }>("dmx.get", { universe: u })
+      .then((r) => shown.current === u && setParked(r.parked))
+      .catch(() => undefined);
 
   useEffect(() => {
     void lightState()
@@ -290,7 +298,7 @@ export function ConsolePage(): ReactElement {
       .catch(() => undefined);
   }, []);
   useEffect(() => {
-    void cmd<{ parked: Record<number, number> }>("dmx.get", { universe }).then((r) => setParked(r.parked));
+    reloadParked(universe);
     return stream.subscribe(
       "light:dmx",
       (d) => {
@@ -312,8 +320,8 @@ export function ConsolePage(): ReactElement {
       const batch = Object.fromEntries(pending.current);
       pending.current.clear();
       void cmd("dmx.set", { universe, values: batch }).catch((e: Error) => {
-        setError(e.message);
-        void cmd<{ parked: Record<number, number> }>("dmx.get", { universe }).then((r) => setParked(r.parked));
+        if (shown.current === universe) setError(e.message);
+        reloadParked(universe);
       });
     });
   };
@@ -322,6 +330,8 @@ export function ConsolePage(): ReactElement {
     pending.current.delete(ch);
     return cmd("dmx.release", { universe, channels: [ch] }).then(
       () => {
+        // the server let it go; if another universe is on screen now, its own list is not this one's
+        if (shown.current !== universe) return true;
         setParked((p) => {
           const n = { ...p };
           delete n[ch];
@@ -330,8 +340,8 @@ export function ConsolePage(): ReactElement {
         return true;
       },
       (e: Error) => {
-        setError(e.message);
-        void cmd<{ parked: Record<number, number> }>("dmx.get", { universe }).then((r) => setParked(r.parked));
+        if (shown.current === universe) setError(e.message);
+        reloadParked(universe);
         return false;
       },
     );
@@ -414,7 +424,7 @@ export function ConsolePage(): ReactElement {
         <button
           onClick={() =>
             void cmd("dmx.release", { universe }).then(() => {
-              setParked({});
+              if (shown.current === universe) setParked({});
             })
           }
         >
