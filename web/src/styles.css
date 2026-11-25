@@ -5447,7 +5447,8 @@ fieldset.checklist .checklist-search {
   padding: 0;
   list-style: none;
 }
-.intention-editor .intention-colors input[type="color"] {
+/* :where() keeps these mouse sizes at zero specificity: the touch rule for dialog buttons (44 px) must win without a fight */
+:where(.intention-editor .intention-colors) input[type="color"] {
   width: 3em;
   min-height: 32px;
   padding: 0;
@@ -5456,7 +5457,7 @@ fieldset.checklist .checklist-search {
   width: 7em;
   font-family: ui-monospace, monospace;
 }
-.intention-editor .intention-colors button {
+:where(.intention-editor .intention-colors) button {
   min-width: 32px;
   min-height: 32px;
 }

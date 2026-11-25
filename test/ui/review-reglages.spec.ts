@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/#token=ui-test-token");
@@ -423,25 +423,52 @@ test("show: a copy opened from the look menu gives the focus back to the origina
   await expect(row.getByRole("button", { name: "Modifier checker" })).toBeFocused();
 });
 
-test("touch: every button of every dialog is 44 x 44 px, the look menu's included", async ({ browser }) => {
-  const context = await browser.newContext({ ...phone, locale: "fr-FR" });
-  const page = await context.newPage();
-  await adminLogin(page);
-  try {
-    await page.locator("nav.pages button", { hasText: "Show" }).first().click();
-    await page.locator("tr[data-look=\"checker\"]").click({ button: "right" });
-    const menu = page.getByRole("dialog", { name: "Look", exact: true });
-    await expect(menu).toBeVisible();
-    const small: string[] = [];
-    for (const button of await menu.getByRole("button").all()) {
-      const box = (await button.boundingBox())!;
-      if (box.width < 44 - 0.5 || box.height < 44 - 0.5) small.push(`${await button.innerText()} ${Math.round(box.width)}x${Math.round(box.height)}`);
-    }
-    expect(small).toEqual([]);
-  } finally {
-    await context.close();
+const tablet = { viewport: { width: 768, height: 1024 }, hasTouch: true, isMobile: true };
+
+/** The buttons of a dialog smaller than 44 x 44 px, named with their size. */
+async function smallButtons(dialog: Locator): Promise<string[]> {
+  const small: string[] = [];
+  for (const button of await dialog.getByRole("button").all()) {
+    const box = await button.boundingBox();
+    if (!box) continue; // not laid out (hidden)
+    if (box.width < 44 - 0.5 || box.height < 44 - 0.5) small.push(`${(await button.getAttribute("aria-label")) ?? (await button.innerText())} ${Math.round(box.width)}x${Math.round(box.height)}`);
   }
-});
+  return small;
+}
+
+for (const [device, size] of [["phone", phone], ["tablet", tablet]] as const)
+  test(`touch (${device}): every button of the look menu, the intention editor and the MIDI editor is 44 x 44 px`, async ({ browser }) => {
+    const context = await browser.newContext({ ...size, locale: "fr-FR" });
+    const page = await context.newPage();
+    await adminLogin(page);
+    try {
+      await page.locator("nav.pages button", { hasText: "Show" }).first().click();
+      await page.locator("tr[data-look=\"checker\"]").click({ button: "right" });
+      const menu = page.getByRole("dialog", { name: "Look", exact: true });
+      await expect(menu).toBeVisible();
+      expect(await menu.getByRole("button").count()).toBeGreaterThan(0);
+      expect(await smallButtons(menu)).toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+
+      await page.getByRole("button", { name: "➕ Nouvelle intention" }).click();
+      const intention = page.getByRole("dialog", { name: "Nouvelle intention" });
+      await expect(intention).toBeVisible();
+      // the colour rows are the ones a narrower rule once kept at 32 px
+      expect(await intention.getByRole("button", { name: /^Descendre la couleur|^Monter la couleur|^Retirer la couleur/ }).count()).toBeGreaterThan(0);
+      expect(await smallButtons(intention)).toEqual([]);
+      await intention.getByRole("button", { name: "Annuler" }).click();
+      await expect(intention).toHaveCount(0);
+
+      await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+      await page.getByRole("button", { name: "+ Nouveau mapping" }).click();
+      const mapping = page.getByRole("dialog", { name: "Nouveau mapping" });
+      await expect(mapping).toBeVisible();
+      expect(await smallButtons(mapping)).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
 
 test("settings: emptying the Art-Net address keeps the output and refuses to save", async ({ page }) => {
   await adminLogin(page);
