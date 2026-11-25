@@ -1070,10 +1070,10 @@ test("right-click on a dashboard button: a pitch bend that plays it is said « P
   expect(errors).toEqual([]);
 });
 
-test("roles: a volunteer sees only Live and their account; a right taken away greys its button", async ({ page }) => {
+test("roles: a volunteer sees Live, Lieu and Bibliothèque (to consult) and their account; a right taken away greys its button", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page, "5678");
-  expect(await page.locator("nav.pages button").allTextContents()).toEqual(["Live", "Mon compte"]);
+  expect(await page.locator("nav.pages button").allTextContents()).toEqual(["Live", "Lieu", "Bibliothèque", "Mon compte"]);
   await expect(page.locator(".dgrid button", { hasText: "Panic neutre" })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Modifier la disposition" })).toHaveCount(0); // no layout editing
   await page.getByRole("button", { name: "Quitter" }).click();
