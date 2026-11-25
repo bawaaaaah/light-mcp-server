@@ -93,6 +93,15 @@ export function inventoryInstallFiles(root: string, artworkSelection?: ReadonlyS
       return [];
     }
   });
+  // a show is listed by its name (its folder is only an id); a show.json that does not read keeps the id
+  for (const item of list.filter((x) => x.kind === "show")) {
+    try {
+      const name = ShowSettingsSchema.parse(json(`${item.key}/show.json`)).name;
+      if (name) item.label = name;
+    } catch {
+      /* the id stays */
+    }
+  }
   const colours = list.filter((item) => item.kind === "colour").flatMap((item) => {
     try {
       const colour = ColourPresetSchema.parse(json(item.key));

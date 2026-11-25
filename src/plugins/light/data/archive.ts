@@ -148,6 +148,16 @@ const forbiddenEntry = (name: string) => name.split(/[\\/]/).includes("..") || p
  * definition over MAX_DEFINITION_BYTES is skipped and named. Only the entries a restore uses are
  * decompressed. A forbidden path or a name given twice refuses the archive.
  */
+/** The library's own zip failures (« invalid zip data ») say in the interface's language that the file is no archive. */
+function unzipped<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (err) {
+    if (typeof (err as { code?: unknown }).code === "number") throw new Error(say("ce fichier n'est pas une archive .lightshow (zip) lisible", "this file is not a readable .lightshow archive (zip)"));
+    throw err;
+  }
+}
+
 export function readArchive(bytes: Uint8Array): ArchiveContent {
   const show: Record<string, string> = {};
   const venue: Record<string, string> = {};
@@ -157,7 +167,7 @@ export function readArchive(bytes: Uint8Array): ArchiveContent {
   const invalidFixtures: { file: string; error: string }[] = [];
   const seen = new Set<string>();
   let total = 0;
-  const entries = unzipSync(bytes, {
+  const entries = unzipped(() => unzipSync(bytes, {
     filter: (f) => {
       const name = f.name;
       if (forbiddenEntry(name)) throw new Error(say(`chemin interdit dans l'archive : ${name}`, `forbidden path in the archive: ${name}`));
@@ -178,10 +188,15 @@ export function readArchive(bytes: Uint8Array): ArchiveContent {
       if (total > MAX_ARCHIVE_BYTES) throw new Error(say("archive trop grosse une fois décompressée", "archive too big once decompressed"));
       return true;
     },
-  });
+  }));
   const raw = entries["manifest.json"];
   if (!raw) throw new Error(say("archive .lightshow invalide : manifest.json absent", "invalid .lightshow archive: manifest.json missing"));
-  const manifest = JSON.parse(strFromU8(raw)) as ArchiveManifest;
+  let manifest: ArchiveManifest;
+  try {
+    manifest = JSON.parse(strFromU8(raw)) as ArchiveManifest;
+  } catch {
+    throw new Error(say("archive .lightshow invalide : manifest.json illisible", "invalid .lightshow archive: manifest.json unreadable"));
+  }
   if (manifest.format !== "lightshow") throw new Error(say("ce fichier n'est pas une archive .lightshow", "this file is not a .lightshow archive"));
   for (const [name, data] of Object.entries(entries)) {
     if (name.startsWith("fixtures/")) fixtures[name.slice(9)] = data; // bytes: read as the library reads them, written as they are

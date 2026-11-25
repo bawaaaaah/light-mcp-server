@@ -9,6 +9,7 @@
  *   + 4096 × (MIDI channel − 1) when the plugin listens to all channels.
  */
 import { XMLParser } from "fast-xml-parser";
+import { say } from "../../../core/lang.js";
 
 export interface QxwFixture {
   id: number;
@@ -283,7 +284,7 @@ function walkVc(node: Node, frames: string[], solo: number | undefined, out: Qxw
 
 export function parseQxw(xml: string): QxwWorkspace {
   const ws = (parser.parse(xml) as { Workspace?: Node }).Workspace;
-  if (!ws) throw new Error("not a QLC+ workspace");
+  if (!ws) throw new Error(say("Ce fichier n’est pas un espace de travail QLC+ (.qxw).", "This file is not a QLC+ workspace (.qxw)."));
   const engine = ws.Engine as Node;
   const fixtures: QxwFixture[] = ((engine.Fixture as Node[]) ?? []).map((f) => ({
     id: num(f.ID),

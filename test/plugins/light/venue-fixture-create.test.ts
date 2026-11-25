@@ -1,0 +1,60 @@
+import { expect } from "chai";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { EventBus } from "../../../src/core/event-bus.js";
+import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
+import { systemContext } from "../../../src/plugins/light/commands/registry.js";
+
+/** « Ajouter un appareil » never replaces a fixture already patched: venue.fixture.put with `create` refuses an existing id. */
+describe("venue.fixture.put create (B1)", () => {
+  let plugin: LightPlugin;
+  const run = (name: string, args: unknown = {}) => plugin.commands.invoke(name, args, systemContext());
+  const fixture = (id: string, name: string, address: number) => ({ id, name, manufacturer: "Test", model: "Bar 4", mode: "15 Channel", universe: 1, address });
+  beforeEach(async () => {
+    const dataRoot = join(mkdtempSync(join(tmpdir(), "light-create-")), "data");
+    mkdirSync(join(dataRoot, "fixtures"), { recursive: true });
+    copyFileSync(new URL("../../fixtures/bar4.qxf", import.meta.url), join(dataRoot, "fixtures", "bar4.qxf"));
+    const cfg = { discovery: false, output: { routes: [] }, osc: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } };
+    plugin = new LightPlugin({ eventBus: new EventBus(), config: { get: () => cfg, set: async () => undefined }, dataRoot, midiNative: null });
+    await run("import.qxw", { xml: readFileSync(new URL("../../fixtures/synthetic.qxw", import.meta.url), "utf8"), apply: true });
+  });
+
+  it("refuses an id already patched and leaves that fixture untouched", async () => {
+    await run("venue.fixture.put", { fixture: fixture("lamp", "Lamp", 100), create: true });
+    let refused = "";
+    await run("venue.fixture.put", { fixture: fixture("lamp", "Other", 200), create: true }).catch((e: Error) => (refused = e.message));
+    expect(refused).to.contain("Lamp");
+    const kept = (await run("venue.fixture.list")) as { id: string; name: string; address: number }[];
+    expect(kept.find((f) => f.id === "lamp")).to.include({ name: "Lamp", address: 100 });
+  });
+
+  it("a deleted fixture is listed in « Récemment supprimés » and comes back; not over a fixture that took its id", async () => {
+    await run("venue.fixture.put", { fixture: fixture("lamp", "Lamp", 100), create: true });
+    await run("venue.fixture.delete", { id: "lamp" });
+    const gone = (await run("history.deleted", { collection: "fixtures" })) as { id: string; name?: string; stamp: string }[];
+    expect(gone.map((g) => g.id)).to.include("lamp");
+    const entry = gone.find((g) => g.id === "lamp")!;
+    await run("venue.fixture.put", { fixture: fixture("lamp", "Newer", 200), create: true });
+    let refused = "";
+    await run("history.restore", { collection: "fixtures", id: "lamp", stamp: entry.stamp }).catch((e: Error) => (refused = e.message));
+    expect(refused).to.contain("Newer");
+    await run("venue.fixture.delete", { id: "lamp" });
+    const again = (await run("history.deleted", { collection: "fixtures" })) as { id: string; stamp: string }[];
+    await run("history.restore", { collection: "fixtures", id: "lamp", stamp: again.find((g) => g.id === "lamp")!.stamp });
+    const list = (await run("venue.fixture.list")) as { id: string; address: number }[];
+    expect(list.find((f) => f.id === "lamp")?.address).to.equal(200);
+  });
+
+  it("the QLC+ import report speaks French, without the words of the code (M4)", async () => {
+    const report = ((await run("import.qxw", { xml: readFileSync(new URL("../../fixtures/synthetic.qxw", import.meta.url), "utf8") })) as { report: { converted: string[] } }).report;
+    expect(report.converted.join("\n")).to.match(/\d+ appareils patchés/).and.to.not.match(/fixtures patchées/);
+  });
+
+  it("creates a new id, and a put without create still replaces (an edit)", async () => {
+    await run("venue.fixture.put", { fixture: fixture("lamp", "Lamp", 100), create: true });
+    await run("venue.fixture.put", { fixture: fixture("lamp", "Lamp", 120) });
+    const list = (await run("venue.fixture.list")) as { id: string; address: number }[];
+    expect(list.find((f) => f.id === "lamp")?.address).to.equal(120);
+  });
+});

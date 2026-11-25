@@ -17,6 +17,8 @@ export function decodeGoboImage(input: Uint8Array): GoboImage {
   if (input.byteLength > MAX_GOBO_IMAGE_BYTES) throw tooLarge();
   const raw = Buffer.from(input);
   const png = raw.subarray(0, 8).equals(PNG_SIGNATURE);
+  // neither a PNG nor anything that looks like an SVG (a text file, a photo): said as the help says it, not as an SVG rule broken
+  if (!png && !raw.includes("<svg")) throw new Error(say("Choisissez une image PNG ou SVG.", "Choose a PNG or SVG image."));
   const type: ImageType = png ? { format: "png", mime: "image/png" } : { format: "svg", mime: "image/svg+xml" };
   const image = png ? readGoboPng(raw, MAX_GOBO_IMAGE_DIMENSION) : readGoboSvg(raw, MAX_GOBO_IMAGE_DIMENSION);
   if (image.bytes.length > MAX_GOBO_IMAGE_BYTES) throw tooLarge();

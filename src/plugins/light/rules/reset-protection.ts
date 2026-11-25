@@ -47,8 +47,8 @@ export function resetProtectionRule(): Rule {
     ...BASE,
     name: say("Protection du canal Reset", "Reset channel protection"),
     notes: say(
-      "Règle du moteur, ni supprimable ni modifiable : un canal Reset reste au repos (la dernière valeur qu'il avait hors de ses plages Reset, sinon le début de sa plage « sans fonction ») pour les looks, les faders, les règles et la console. « Réinitialiser l'appareil » (fixture.reset) la lève quelques secondes pour un seul projecteur.",
-      "Engine rule, neither deletable nor editable: a Reset channel stays at rest (the last value it had outside its Reset ranges, else the start of its « no function » range) for looks, faders, rules and the console. « Reset the fixture » (fixture.reset) lifts it for a few seconds, for one fixture only.",
+      "Règle du moteur, ni supprimable ni modifiable : un canal Reset reste au repos (la dernière valeur qu'il avait hors de ses plages Reset, sinon le début de sa plage « sans fonction ») pour les looks, les faders, les règles et la console. « Réinitialiser l'appareil » la lève quelques secondes pour un seul projecteur.",
+      "Engine rule, neither deletable nor editable: a Reset channel stays at rest (the last value it had outside its Reset ranges, else the start of its « no function » range) for looks, faders, rules and the console. « Reset the fixture » lifts it for a few seconds, for one fixture only.",
     ),
   };
 }

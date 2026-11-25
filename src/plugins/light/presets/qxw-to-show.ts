@@ -156,7 +156,7 @@ export function qxwToShow(ws: QxwWorkspace, defs: FixtureDefinition[]): ImportPr
     else if (findMode(def, f.mode) !== mode) warnings.push(say(`« ${f.name} » : mode « ${f.mode} » absent de la définition, « ${mode.name} » retenu (même nombre de canaux)`, `“${f.name}”: mode “${f.mode}” not in the definition, “${mode.name}” used (same channel count)`));
     return { id, name: f.name, manufacturer: f.manufacturer, model: f.model, mode: mode?.name ?? f.mode, universe: f.universe + 1, address: f.address + 1, tags: [], notes: undefined } as PatchedFixture;
   });
-  converted.push(say(`${fixtures.length} fixtures patchées`, `${fixtures.length} fixtures patched`));
+  converted.push(say(`${fixtures.length} appareils patchés`, `${fixtures.length} fixtures patched`));
 
   // Canvas from the decoded cells, in workspace order (fixture order, then heads).
   const { cells } = cellsFor(ws, defs);
@@ -425,7 +425,7 @@ export function qxwToShow(ws: QxwWorkspace, defs: FixtureDefinition[]): ImportPr
       if (f) mappings.push({ ...mapping(uniqueId(`cc-${midi.controller}-${f}`, mapTaken), w.caption, input, "trigger", { command: "fader.level", args: { id: f } }), levelArg: "level", feedback: "cc" });
     }
   }
-  converted.push(say(`${mappings.length} mappings MIDI (${pinnedNotes.length} notes épinglées à l'identique)`, `${mappings.length} MIDI mappings (${pinnedNotes.length} notes pinned as they were)`));
+  converted.push(say(`${mappings.length} assignations MIDI (${pinnedNotes.length} notes épinglées à l'identique)`, `${mappings.length} MIDI mappings (${pinnedNotes.length} notes pinned as they were)`));
   if (tempoFromMidiClock) converted.push("tempo : horloge MIDI (molette QLC+ sur l'horloge de Live)");
   return { fixtures, canvas: canvas ?? efxCanvas, matrixCanvases: [...matrixCanvases.values()], looks, groups, faders, mappings, pinnedNotes, tempoFromMidiClock, report: { converted, warnings, missingDefinitions: [...missingDefinitions] } };
 }

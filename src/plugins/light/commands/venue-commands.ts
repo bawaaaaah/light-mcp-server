@@ -202,14 +202,15 @@ export function registerVenueCommands(common: ShowCommandScope): void {
     titleEn: "Patch a fixture",
     hints: "DI",
     changes: ["patch", "motion"],
-    description: "Creates or updates a patched fixture (manufacturer/model/mode from the library, universe, 1-based address, role, tags, position). A universe beyond the output's is refused (unless the fixture is already there); `warning` says what is patched anyway: channels shared with another fixture, a fixture ending past channel 512 (its last channels are dropped), a missing definition, absent for this show. Changing the address or universe on a shared venue requires shared: all, or use venue.fixture.move for a reviewed move or a copy.",
+    description: "Creates or updates a patched fixture (manufacturer/model/mode from the library, universe, 1-based address, role, tags, position). A universe beyond the output's is refused (unless the fixture is already there); `warning` says what is patched anyway: channels shared with another fixture, a fixture ending past channel 512 (its last channels are dropped), a missing definition, absent for this show. Changing the address or universe on a shared venue requires shared: all, or use venue.fixture.move for a reviewed move or a copy. `create: true` makes it a creation only: an id already patched is refused, never replaced (the interface's « add a fixture » always sets it).",
     right: "show:write",
     profiles: ["setup"],
-    schema: z.object({ fixture: FixtureEditSchema, shared: z.literal("all").optional() }),
-    run: ({ fixture, shared }, ctx: FixtureRollbackContext) => {
+    schema: z.object({ fixture: FixtureEditSchema, shared: z.literal("all").optional(), create: z.literal(true).optional() }),
+    run: ({ fixture, shared, create }, ctx: FixtureRollbackContext) => {
       // a universe the output does not have: its light would go nowhere. A fixture already there (an
       // older patch, a smaller config) can still be edited where it is.
       const before = venue.fixtures.get(fixture.id);
+      if (create && before) throw new CommandError("invalid", say(`Un projecteur « ${before.name} » a déjà cet identifiant (${fixture.id}) : choisir un autre identifiant, ou le modifier là où il est.`, `A fixture « ${before.name} » already has this id (${fixture.id}): choose another id, or edit it where it is.`), { exists: fixture.id });
       if (before) keepFrozenFlips(fixture.id, before.orientation, fixture.orientation);
       if (before && (fixture.universe !== before.universe || fixture.address !== before.address) && !shared && !ctx[rollbackFixture]) {
         const others = sharedWith();
