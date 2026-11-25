@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import type { QxfDraft } from "../../src/plugins/light/venue/qxf-draft.js";
+import { command } from "./command.js";
 
 const manufacturer = "Test Migration";
 const model = "Wash report";
@@ -18,12 +19,6 @@ const xml = `<?xml version="1.0"?>
   <Channel Name="Amber"><Group Byte="0">Colour</Group><Colour>Amber</Colour></Channel>
   <Mode Name="Standard"><Channel Number="0">Red</Channel><Channel Number="1">Green</Channel><Channel Number="2">Blue</Channel></Mode>
 </FixtureDefinition>`;
-
-async function command<T = unknown>(request: APIRequestContext, name: string, data: unknown = {}): Promise<T> {
-  const response = await request.post(`/api/plugins/light/commands/${name}`, { headers: { authorization: "Bearer ui-test-token" }, data });
-  if (!response.ok()) throw new Error(`${name}: ${response.status()} ${await response.text()}`);
-  return ((await response.json()) as { result: T }).result;
-}
 
 const shows = (request: APIRequestContext) => command<{ id: string; active: boolean; name: string }[]>(request, "show.list");
 const definitions = (request: APIRequestContext) =>

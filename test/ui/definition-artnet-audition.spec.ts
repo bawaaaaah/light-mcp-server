@@ -1,16 +1,11 @@
 import { decode, encode } from "@msgpack/msgpack";
-import { expect, test, type APIRequestContext, type Page, type WebSocketRoute } from "@playwright/test";
+import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
+import { command } from "./command.js";
 
 const manufacturer = "Test";
 const model = "Dimmer audition";
 const fixture = "artnet-test-dimmer";
 let sourceId: string;
-
-async function command<T>(request: APIRequestContext, name: string, data: object): Promise<T> {
-  const response = await request.post(`/api/plugins/light/commands/${name}`, { headers: { authorization: "Bearer ui-test-token" }, data });
-  if (!response.ok()) throw new Error(await response.text());
-  return ((await response.json()) as { result: T }).result;
-}
 
 test.beforeAll(async ({ request }) => {
   const xml = `<FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition">

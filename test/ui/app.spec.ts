@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, request as pwRequest, test, type Locator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
+import { command as runCommand } from "./command.js";
 
 /** The UI test server's port, as playwright.config.ts starts it (UI_PORT, 8799 by default). */
 const PORT = Number(process.env.UI_PORT ?? 8799);
@@ -60,32 +61,39 @@ async function api(page: Page, name: string, args: unknown = {}): Promise<unknow
   }
 }
 
-/** Commands through a request context of its own, with the session token read while the page was alive: it still works when the page is gone (a test cut by the timeout). */
+/** Commands through a request context of its own: no page needed, so a test cut by the timeout (page closed) can still put everything back. */
 type Desk = { call: (name: string, args?: unknown) => Promise<unknown>; dispose: () => Promise<void> };
-async function standalone(page: Page): Promise<Desk> {
-  const token = await page.evaluate(() => sessionStorage.getItem("token"));
-  const ctx = await pwRequest.newContext({ baseURL: `http://127.0.0.1:${PORT}`, extraHTTPHeaders: { authorization: `Bearer ${token}` } });
-  return {
-    async call(name, args = {}) {
-      const res = await ctx.post(`/api/plugins/light/commands/${name}`, { data: args });
-      if (!res.ok()) throw new Error(`${name}: HTTP ${res.status()}`); // unlike api(), a refusal is seen
-      return ((await res.json()) as { result: unknown }).result;
-    },
-    dispose: () => ctx.dispose(),
-  };
+async function standalone(): Promise<Desk> {
+  const ctx = await pwRequest.newContext({ baseURL: `http://127.0.0.1:${PORT}` });
+  return { call: (name, args) => runCommand(ctx, name, args), dispose: () => ctx.dispose() };
 }
 
-/** Runs every restoring step in a try of its own, so one failure never stops the others; the failures are reported at the end (soft). */
-async function restoreAll(steps: [string, () => Promise<unknown>][]): Promise<void> {
+/**
+ * Runs every restoring step in a try of its own, so one failure never stops the others. A failure is reported once all ran:
+ * on its own when the test was fine, after the test's own error (the one that matters) when it was not.
+ */
+async function restoreAll(steps: [string, () => Promise<unknown>][], original?: unknown): Promise<void> {
   const failed: string[] = [];
   for (const [label, run] of steps) {
     try {
       await run();
     } catch (err) {
-      failed.push(`${label}: ${String(err).split("\n")[0]}`);
+      failed.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  expect.soft(failed, "restoration steps that failed").toEqual([]);
+  if (failed.length === 0) return;
+  const text = `restoration steps that failed:\n${failed.join("\n")}`;
+  if (original === undefined) throw new Error(text);
+  if (original instanceof Error) {
+    original.message += `\n\n${text}`; // the test's own error first, the restoration's after it
+    original.stack = `${original.stack ?? ""}\n\n${text}`;
+  }
+}
+
+/** Puts the zones back as they were: all of today's removed, the saved ones put again in their order (stage.zone.list keeps the order of insertion). */
+async function restoreZones(desk: Desk, saved: { id: string }[]): Promise<void> {
+  for (const z of (await desk.call("stage.zone.list")) as { id: string }[]) await desk.call("stage.zone.delete", { id: z.id });
+  for (const z of saved) await desk.call("stage.zone.put", { zone: z });
 }
 
 /** Waits out the launch guard, then launches from the preview sheet and waits for it to close. */
@@ -5667,10 +5675,11 @@ test("XY pad moves the heads and hands them back to the looks", async ({ page })
 test("look editor: create with a live preview, then paint steps", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  const desk = await standalone(page);
-  await api(page, "look.stopall");
-  await api(page, "look.delete", { id: "mon-damier" }); // left by an earlier run that failed half way: start clean
+  const desk = await standalone();
+  let failed: unknown;
   try {
+    await api(page, "look.stopall");
+    await api(page, "look.delete", { id: "mon-damier" }); // left by an earlier run that failed half way: start clean
     await page.locator("nav.pages button", { hasText: "Show" }).click();
     await page.getByRole("button", { name: "+ Nouveau look" }).click();
     const editor = page.locator(".look-editor");
@@ -5723,6 +5732,9 @@ test("look editor: create with a live preview, then paint steps", async ({ page 
     await expect
       .poll(async () => ((await api(page, "look.list")) as { id: string; technique: { kind: string } }[]).find((l) => l.id === "mon-damier")!.technique.kind)
       .toBe("damier");
+  } catch (err) {
+    failed = err;
+    throw err;
   } finally {
     // leaves nothing behind (the test runs again as the first time), whatever failed above, the page gone or not
     await restoreAll([
@@ -5730,7 +5742,7 @@ test("look editor: create with a live preview, then paint steps", async ({ page 
       ["look.delete", () => desk.call("look.delete", { id: "mon-damier" })],
       ["look gone", async () => expect(((await desk.call("look.list")) as { id: string }[]).some((l) => l.id === "mon-damier")).toBe(false)],
       ["dispose", () => desk.dispose()],
-    ]);
+    ], failed);
   }
   expect(errors).toEqual([]);
 });
@@ -5888,16 +5900,19 @@ test("machine button: a look with raw channels and no colour", async ({ page }) 
 test("look editor: in a window, cells in the canvas's order by default, the stage's order on demand, the preview played on the stage", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  const desk = await standalone(page);
-  // Bar 1 on the jardin side of Bar 0
-  const list = (await api(page, "venue.fixture.list")) as { id: string; position?: object }[];
-  const before = Object.fromEntries(list.map((f) => [f.id, f]));
-  const place = (id: string, x: number) => api(page, "venue.fixture.put", { fixture: { ...before[id], position: { x, y: 1, z: 0.3 } } });
-  await place("bar-0", 2);
-  await place("bar-1", -2);
-  const canvas = ((await api(page, "venue.canvas.list")) as { id: string; cells: number }[]).find((c) => c.cells === 8)!;
-  await api(page, "look.put", { look: { id: "ordre-scene", name: "Ordre scène", canvas: canvas.id, technique: { kind: "pas", steps: [Array.from({ length: 8 }, () => "-")] } } });
+  const desk = await standalone();
+  let failed: unknown;
+  let list: { id: string; position?: object }[] | undefined; // the fixtures as found, saved before the first change
+  let before: Record<string, { id: string; position?: object }> = {};
   try {
+    list = (await desk.call("venue.fixture.list")) as { id: string; position?: object }[];
+    before = Object.fromEntries(list.map((f) => [f.id, f]));
+    // Bar 1 on the jardin side of Bar 0
+    const place = (id: string, x: number) => api(page, "venue.fixture.put", { fixture: { ...before[id], position: { x, y: 1, z: 0.3 } } });
+    await place("bar-0", 2);
+    await place("bar-1", -2);
+    const canvas = ((await api(page, "venue.canvas.list")) as { id: string; cells: number }[]).find((c) => c.cells === 8)!;
+    await api(page, "look.put", { look: { id: "ordre-scene", name: "Ordre scène", canvas: canvas.id, technique: { kind: "pas", steps: [Array.from({ length: 8 }, () => "-")] } } });
     await page.locator("nav.pages button", { hasText: "Show" }).click();
     await page.getByRole("button", { name: "Modifier Ordre scène" }).click();
     const editor = page.getByRole("dialog", { name: "Ordre scène" }); // over the page, wherever the list was
@@ -5931,14 +5946,16 @@ test("look editor: in a window, cells in the canvas's order by default, the stag
     await page.screenshot({ path: "test-results/look-editor-stage.png", fullPage: true });
     await editor.getByRole("button", { name: "Fermer" }).click();
     await expect(editor).toHaveCount(0);
+  } catch (err) {
+    failed = err;
+    throw err;
   } finally {
     await restoreAll([
-      ["look.delete", () => desk.call("look.delete", { id: "ordre-scene" })],
-      ["bar-0", () => desk.call("venue.fixture.put", { fixture: before["bar-0"] })],
-      ["bar-1", () => desk.call("venue.fixture.put", { fixture: before["bar-1"] })],
-      ["fixtures back", async () => expect(((await desk.call("venue.fixture.list")) as { id: string }[]).filter((f) => f.id.startsWith("bar-"))).toEqual(list.filter((f) => f.id.startsWith("bar-")))],
+      ["look.delete", async () => ((await desk.call("look.list")) as { id: string }[]).some((l) => l.id === "ordre-scene") && desk.call("look.delete", { id: "ordre-scene" })],
+      ["fixtures", async () => { for (const id of ["bar-0", "bar-1"]) if (before[id]) await desk.call("venue.fixture.put", { fixture: before[id] }); }],
+      ["fixtures back", async () => list && expect(((await desk.call("venue.fixture.list")) as { id: string }[]).filter((f) => f.id.startsWith("bar-"))).toEqual(list.filter((f) => f.id.startsWith("bar-")))],
       ["dispose", () => desk.dispose()],
-    ]);
+    ], failed);
   }
   expect(errors).toEqual([]);
 });
@@ -6411,13 +6428,16 @@ test("live 2D stage preview follows the output", async ({ page }) => {
   await login(page);
   // The test places the bars, drops the unplaced spot on the stage and draws two zones. What it finds is saved first (complete fixtures, complete zones);
   // then the stage is emptied, as the test needs it, and the finally puts the saved state back, through a client that needs no page.
-  const desk = await standalone(page);
+  const desk = await standalone();
   type Fx = { id: string; position?: object };
   type Zone = { id: string };
-  const fixturesBefore = (await desk.call("venue.fixture.list")) as Fx[];
-  const zonesBefore = (await desk.call("stage.zone.list")) as Zone[];
+  let failed: unknown;
+  let fixturesBefore: Fx[] | undefined;
+  let zonesBefore: Zone[] | undefined;
   let strobe: { universe: number; channels: number[] } | undefined;
   try {
+    fixturesBefore = (await desk.call("venue.fixture.list")) as Fx[];
+    zonesBefore = (await desk.call("stage.zone.list")) as Zone[];
     await api(page, "look.stopall");
     for (const f of fixturesBefore) {
       const { position: _gone, ...unplaced } = f;
@@ -6509,21 +6529,20 @@ test("live 2D stage preview follows the output", async ({ page }) => {
     await page.screenshot({ path: "test-results/stage-front.png", fullPage: true });
     await page.getByLabel("Placer les projecteurs").uncheck();
     await page.getByRole("button", { name: "Dessus", exact: true }).click();
+  } catch (err) {
+    failed = err;
+    throw err;
   } finally {
     await restoreAll([
       ["look.stopall", () => desk.call("look.stopall")],
       ["position.release", () => desk.call("position.release")],
       ["dmx.release", async () => strobe && desk.call("dmx.release", strobe)],
-      ["fixtures", async () => { for (const f of fixturesBefore) await desk.call("venue.fixture.put", { fixture: f }); }],
-      ["extra zones", async () => {
-        const keep = new Set(zonesBefore.map((z) => z.id));
-        for (const z of (await desk.call("stage.zone.list")) as Zone[]) if (!keep.has(z.id)) await desk.call("stage.zone.delete", { id: z.id });
-      }],
-      ["zones", async () => { for (const z of zonesBefore) await desk.call("stage.zone.put", { zone: z }); }],
-      ["fixtures back", async () => expect(await desk.call("venue.fixture.list")).toEqual(fixturesBefore)],
-      ["zones back", async () => expect(await desk.call("stage.zone.list")).toEqual(zonesBefore)],
+      ["fixtures", async () => { for (const f of fixturesBefore ?? []) await desk.call("venue.fixture.put", { fixture: f }); }],
+      ["zones", async () => zonesBefore && restoreZones(desk, zonesBefore)],
+      ["fixtures back", async () => fixturesBefore && expect(await desk.call("venue.fixture.list")).toEqual(fixturesBefore)],
+      ["zones back", async () => zonesBefore && expect(await desk.call("stage.zone.list")).toEqual(zonesBefore)],
       ["dispose", () => desk.dispose()],
-    ]);
+    ], failed);
   }
   expect(errors).toEqual([]);
 });
@@ -6634,18 +6653,20 @@ test("guided calibration of a moving head", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
   // saved before the first change: the head as it is, its aim, the zones; put back by a client that needs no page
-  const desk = await standalone(page);
+  const desk = await standalone();
   type Head = { id: string; orientation?: { yaw: number } };
-  const spotBefore = ((await desk.call("venue.fixture.list")) as Head[]).find((f) => f.id === "spot")!;
-  const zonesBefore = (await desk.call("stage.zone.list")) as { id: string }[];
+  let failed: unknown;
+  let spotBefore: Head | undefined;
+  let zonesBefore: { id: string }[] | undefined;
   const manualOf = async () => ((await desk.call("position.list")) as { id: string; manual: unknown }[]).find((h) => h.id === "spot")?.manual;
-  expect(await manualOf()).toBeNull(); // no aim on the spot to start with: the test's own is the only one
   try {
-    await desk.call("calibration.clear", { fixture: "spot" }); // marks of a run cut half way
+    spotBefore = ((await desk.call("venue.fixture.list")) as Head[]).find((f) => f.id === "spot")!;
+    zonesBefore = (await desk.call("stage.zone.list")) as { id: string }[];
+    expect(await manualOf()).toBeNull(); // no aim on the spot to start with: the test's own is the only one
+    await desk.call("calibration.clear", { fixture: "spot" }); // the marks are not saved: only this test records some, a run cut half way left them
     // a head with no orientation: what shows afterwards comes from « Appliquer »
     const { orientation: _none, ...bare } = spotBefore;
     await desk.call("venue.fixture.put", { fixture: { ...bare, position: { x: 0, y: 2, z: 5 }, mount: "hung" } });
-    await desk.call("stage.zone.delete", { id: "marque" }).catch(() => undefined); // none when the show has not one
     expect(((await desk.call("venue.fixture.list")) as Head[]).find((f) => f.id === "spot")!.orientation).toBeUndefined();
     await api(page, "stage.zone.put", { zone: { id: "marque", name: "Marque", type: "stage", polygon: [[-3, 0], [-2, 0], [-2, 1], [-3, 1]] } });
     await page.locator("nav.pages button", { hasText: "Lieu" }).click();
@@ -6676,23 +6697,22 @@ test("guided calibration of a moving head", async ({ page }) => {
     const reported = Number(/yaw (-?[\d.]+)°/.exec((await box.locator(".report").textContent()) ?? "")?.[1]);
     expect(Number.isNaN(reported)).toBe(false);
     await expect.poll(async () => ((await api(page, "venue.fixture.list")) as Head[]).find((f) => f.id === "spot")?.orientation?.yaw).toBeCloseTo(reported, 1); // the persisted result is the one reported
+  } catch (err) {
+    failed = err;
+    throw err;
   } finally {
-    // the tests after this one find the head as it was (its orientation solved here comes from a random aiming), without an aim, and no zone of ours
+    // the tests after this one find the head as it was (its orientation solved here comes from a random aiming), without an aim, without marks, and the zones as they were
     await restoreAll([
-      ["spot", () => desk.call("venue.fixture.put", { fixture: spotBefore })],
+      ["spot", async () => spotBefore && desk.call("venue.fixture.put", { fixture: spotBefore })],
       ["position.release", () => desk.call("position.release", { fixtures: ["spot"] })],
       ["calibration.clear", () => desk.call("calibration.clear", { fixture: "spot" })],
-      ["extra zones", async () => {
-        const keep = new Set(zonesBefore.map((z) => z.id));
-        for (const z of (await desk.call("stage.zone.list")) as { id: string }[]) if (!keep.has(z.id)) await desk.call("stage.zone.delete", { id: z.id });
-      }],
-      ["zones", async () => { for (const z of zonesBefore) await desk.call("stage.zone.put", { zone: z }); }],
-      ["spot back", async () => expect(((await desk.call("venue.fixture.list")) as Head[]).find((f) => f.id === "spot")).toEqual(spotBefore)],
+      ["zones", async () => zonesBefore && restoreZones(desk, zonesBefore)],
+      ["spot back", async () => spotBefore && expect(((await desk.call("venue.fixture.list")) as Head[]).find((f) => f.id === "spot")).toEqual(spotBefore)],
       ["aim back", async () => expect(await manualOf()).toBeNull()],
       ["marks back", async () => expect(await desk.call("calibration.list", { fixture: "spot" })).toEqual([])],
-      ["zones back", async () => expect(await desk.call("stage.zone.list")).toEqual(zonesBefore)],
+      ["zones back", async () => zonesBefore && expect(await desk.call("stage.zone.list")).toEqual(zonesBefore)],
       ["dispose", () => desk.dispose()],
-    ]);
+    ], failed);
   }
   expect(errors).toEqual([]);
 });
