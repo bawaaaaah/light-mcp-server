@@ -552,3 +552,25 @@ for (const answer of ["accept", "refuse"] as const)
       await api(page, "dmx.release", { universe: 2 });
     }
   });
+
+test("settings: while the Art-Net address is empty, no node is previewed for address 0", async ({ page }) => {
+  // a node that announces address 0: what Number("") === 0 used to bring back
+  await page.route("**/nodes.list", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ result: [{ key: "n0", ip: "198.51.100.9", shortName: "Node zéro", longName: "", outputAddresses: [0] }] }) }));
+  try {
+    await adminLogin(page);
+    await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+    const row = page.locator(".routes .route", { hasText: "Univers 2" });
+    await row.getByRole("radio", { name: "auto" }).check();
+    const address = row.getByRole("spinbutton", { name: "Univers 2 · Art-Net" });
+    await address.fill("0");
+    await expect(row.locator(".send-nodes li", { hasText: "Node zéro" })).toContainText("annonce l'adresse 0");
+    await address.fill("");
+    await expect(address).toHaveAttribute("aria-invalid", "true");
+    await expect(row.getByText("Node zéro")).toHaveCount(0);
+    await expect(row.getByText(/annonce l'adresse/)).toHaveCount(0);
+    await address.fill("0");
+    await expect(row.locator(".send-nodes li", { hasText: "Node zéro" })).toBeVisible();
+  } finally {
+    await page.unroute("**/nodes.list");
+  }
+});

@@ -201,14 +201,15 @@ function RouteRow({ route, editable, ports, nodes, sending, onSave }: { route: R
         {!route.artnet && !route.sacn && !route.usb && <small className="hint">{t.routeNone}</small>}
       </li>
     );
-  const address = Number(state.artnet);
   const toggle = (list: string[], ip: string, on: boolean) => (on ? [...new Set([...list, ip])] : list.filter((x) => x !== ip));
   // « auto » lists the nodes it sends to, « nodes » every node to tick; « broadcast » goes to all of them
-  const artnetNodes = nodesByIp(nodes, state.send === "nodes" ? state.targets : []).filter((n) => state.send === "nodes" || n.ports.some((p) => !p.sacn && p.portAddress === address));
   const sacnNodes = nodesByIp(nodes, state.sacnTargets).filter((n) => !n.seen || n.ports.some((p) => p.sacn));
   // the interface of the route stays listed while unplugged
   const choices = route.usb && !ports.some((p) => p.path === route.usb!.path) ? [...ports, { path: route.usb.path, ftdi: false, unplugged: true }] : ports;
   const invalidArtnet = state.artnetOn && (state.artnet === "" || !Number.isInteger(Number(state.artnet)) || Number(state.artnet) < 0 || Number(state.artnet) > MAX_ARTNET_PORT_ADDRESS);
+  // the address being typed; none while it is invalid (Number("") is 0, which would preview the nodes of address 0)
+  const address = invalidArtnet ? null : Number(state.artnet);
+  const artnetNodes = nodesByIp(nodes, state.send === "nodes" ? state.targets : []).filter((n) => state.send === "nodes" || (address !== null && n.ports.some((p) => !p.sacn && p.portAddress === address)));
   const firstPort = (ports.find((p) => p.ftdi) ?? ports[0])?.path;
   return (
     <li className="row route">
@@ -229,11 +230,11 @@ function RouteRow({ route, editable, ports, nodes, sending, onSave }: { route: R
               ))}
             </span>
             <small className="hint send-help">{t.artnetSendHelp[state.send]}</small>
-            {state.send !== "broadcast" && (
+            {state.send !== "broadcast" && (state.send === "nodes" || address !== null) && (
               <ul className="send-nodes">
                 {artnetNodes.length === 0 && <li className="hint">{state.send === "nodes" ? t.noNodes : route.artnet?.broadcast === false ? t.artnetNoOutputQuiet : t.artnetNoOutput}</li>}
                 {artnetNodes.map((n) => {
-                  const outputs = n.ports.some((p) => !p.sacn && p.portAddress === address);
+                  const outputs = address !== null && n.ports.some((p) => !p.sacn && p.portAddress === address);
                   const live = sending?.artnet?.includes(n.ip);
                   const name = (
                     <>
@@ -250,7 +251,7 @@ function RouteRow({ route, editable, ports, nodes, sending, onSave }: { route: R
                       ) : (
                         name
                       )}
-                      {outputs ? <small className="hint"> · {t.outputsAddress} {address}</small> : n.seen && <small className="hint"> · {t.otherAddresses} {[...new Set(n.ports.filter((p) => !p.sacn).map((p) => p.portAddress))].join(", ") || "—"}</small>}
+                      {outputs ? <small className="hint"> · {t.outputsAddress} {address}</small> : address !== null && n.seen && <small className="hint"> · {t.otherAddresses} {[...new Set(n.ports.filter((p) => !p.sacn).map((p) => p.portAddress))].join(", ") || "—"}</small>}
                       {!n.seen && <small className="warn"> · {t.nodeUnseen}</small>}
                     </li>
                   );
