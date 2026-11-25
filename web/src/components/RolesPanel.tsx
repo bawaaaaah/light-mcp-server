@@ -84,7 +84,9 @@ export function RolesPanel(): ReactElement {
         <tbody>
           {AREAS.map(([area, rights]) => [
             <tr key={area} className="area">
-              <td colSpan={roles.length + 1}>{t.rightAreas[area as keyof typeof t.rightAreas]}</td>
+              <td colSpan={roles.length + 1}>
+                <span className="area-name">{t.rightAreas[area as keyof typeof t.rightAreas]}</span>
+              </td>
             </tr>,
             ...rights.map((right) => (
               <tr key={right}>

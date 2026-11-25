@@ -7083,23 +7083,25 @@ button.position-button.on {
   vector-effect: non-scaling-stroke;
 }
 
+/* Touch: every dialog, MIDI and list action is a 44 px target (docs/specs/ui-dashboards.md, « Cibles tactiles »). */
 @media (pointer: coarse) {
   .ch button.num { min-width: 44px; min-height: 44px; }
   .channels { grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); }
   .why .row button { min-height: 44px; min-width: 44px; }
   .midi button, .modal button, .osc td button, .users-table button, .users-table select { min-height: 44px; min-width: 44px; }
+  .users-table input:not([type="checkbox"]) { min-height: 44px; }
 }
+
+/* Phone: the OSC addresses and the users are one card each; the connection command wraps. */
 @media (max-width: 600px) {
-  .osc table, .osc tbody, .osc tr, .osc td { display: block; width: 100%; }
-  .osc tr { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 0.5em; padding: 0.5em; }
-  .osc td { padding: 0.2em; overflow-wrap: anywhere; }
+  .osc table, .osc tbody, .osc tr, .osc td, .users-table, .users-table tbody, .users-table tr, .users-table td { display: block; width: 100%; }
+  .osc tr, .users-table tr { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 0.5em; padding: 0.5em; }
+  .osc td, .users-table td { border: 0; padding: 0.2em; overflow-wrap: anywhere; }
   .code-block pre { white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 0.9em; }
   .code-block .copy { position: static; }
-  .users-table, .users-table tbody, .users-table tr, .users-table td { display: block; width: 100%; }
-  .users-table thead { display: none; }
-  .users-table tr { border: 1px solid var(--line); margin-bottom: 0.5em; padding: 0.5em; }
-  .roles-table { position: relative; }
-  .roles-table td:first-child, .roles-table th:first-child { position: sticky; left: 0; background: var(--panel); z-index: 1; }
+  /* the rights matrix scrolls sideways: the right names and the area titles stay in view */
+  .roles-table tr:not(.area) td:first-child, .roles-table th:first-child { position: sticky; left: 0; background: var(--panel); z-index: 1; }
+  .roles-table .area-name { position: sticky; left: 0; }
 }
 
 .roles-scroll { display: none; }

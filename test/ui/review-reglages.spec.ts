@@ -149,6 +149,7 @@ test("phone: OSC, users, roles and the connection command never widen the page",
   try {
     const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     await page.locator("nav.pages button", { hasText: "OSC" }).click();
+    expect(await page.locator(".osc td").first().evaluate((el) => getComputedStyle(el).borderBottomWidth)).toBe("0px");
     // an address, its description and its copy button are all inside the screen, with no inner scroll
     const row = page.locator(".osc tbody tr").first();
     await expect(row).toBeVisible();
@@ -172,8 +173,17 @@ test("phone: OSC, users, roles and the connection command never widen the page",
     expect(await users.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
     expect(await overflow()).toBeLessThanOrEqual(0);
 
+    // a card has one frame, not a rule under each field
+    expect(await users.locator("td").first().evaluate((el) => getComputedStyle(el).borderBottomWidth)).toBe("0px");
+
     await page.getByRole("link", { name: "Rôles et droits" }).click();
     await expect(page.getByText("Faites défiler horizontalement pour voir tous les rôles.")).toBeVisible();
+    // scrolled to the right end, the title of an area is still in view at the left of the matrix
+    const table = page.locator(".roles-table");
+    await table.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+    const [area, frame] = await Promise.all([page.locator(".roles-table .area-name").first().boundingBox(), table.boundingBox()]);
+    expect(area!.x).toBeGreaterThanOrEqual(frame!.x - 1);
+    expect(area!.x).toBeLessThan(frame!.x + 60);
   } finally {
     await context.close();
   }
@@ -227,6 +237,9 @@ test("touch: OSC copy and user row buttons are 44 px targets", async ({ browser 
     expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
     await page.locator("nav.pages button", { hasText: "Réglages" }).click();
     await page.getByRole("link", { name: "Utilisateurs" }).click();
+    for (const field of await page.locator(".users-table select, .users-table input:not([type=checkbox])").all()) {
+      expect((await field.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
     for (const button of await page.locator(".users-table button").all()) {
       const b = (await button.boundingBox())!;
       expect(Math.min(b.width, b.height)).toBeGreaterThanOrEqual(44);
