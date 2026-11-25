@@ -4238,14 +4238,14 @@ body.kiosk .app {
   font-weight: 400;
 }
 .group-row .grip::before,
-.folder-list td:first-child > .grip::before {
+.folder-list .look-heading > .grip::before {
   color: var(--muted);
   font-size: 0.8rem;
   opacity: 0;
   pointer-events: none;
 }
 .group-row .grip::before,
-.folder-list td:first-child > .grip::before {
+.folder-list .look-heading > .grip::before {
   content: "⠿";
 }
 /* what a folder holds, without a label on every row: a whisper of accent behind the members, and
@@ -4270,9 +4270,6 @@ table.listing.folder-list tr.member td {
   top: 50%;
   transform: translateY(-50%);
   letter-spacing: -0.1em;
-}
-.folder-list td:first-child > .grip {
-  margin-right: 0.3em;
 }
 @media (hover: hover) and (pointer: fine) {
   table.listing.folder-list tr:hover .grip {

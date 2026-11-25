@@ -410,10 +410,10 @@ export function ShowPage(): ReactElement {
       }}
     >
       <td style={depth ? ({ "--depth": depth } as CSSProperties) : undefined}>
-        {folders.length > 0 && <span className="grip" aria-hidden />}
         {/* the branch of the look flows through its members: the last leg, its folder's own, in accent */}
         {depth > 0 && folderOf(l.tags) && <span className="spine" aria-hidden style={{ "--depth": depth } as CSSProperties} />}
         <div className="row look-heading">
+          {folders.length > 0 && <span className="grip" aria-hidden />}
           <button
             className={`look ${l.active ? "on" : ""}`}
             title={t.selectLooks}
