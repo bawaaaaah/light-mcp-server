@@ -171,6 +171,8 @@ function SendingNow({ hosts }: { hosts?: string[] }) {
 function RouteRow({ route, editable, ports, nodes, sending, onSave }: { route: Route; editable: boolean; ports: UsbPort[]; nodes: Node[]; sending?: Destinations; onSave: (change: RouteChange) => void }) {
   const t = useT();
   const initial = () => ({
+    // the box and the typed address are two things: emptying the field must not switch the output off
+    artnetOn: Boolean(route.artnet),
     artnet: route.artnet ? String(route.artnet.portAddress) : "",
     send: route.artnet ? artnetSendOf(route.artnet) : ("auto" as ArtnetSend),
     targets: route.artnet?.targets ?? [],
@@ -186,7 +188,7 @@ function RouteRow({ route, editable, ports, nodes, sending, onSave }: { route: R
   useEffect(() => setState(initial()), [key]);
   // what Save sends; also what tells a change
   const change = (s: State): RouteChange => ({
-    artnet: s.artnet === "" ? null : { portAddress: Number(s.artnet), send: s.send, targets: s.targets },
+    artnet: !s.artnetOn ? null : { portAddress: Number(s.artnet), send: s.send, targets: s.targets },
     sacn: s.sacn === "" ? null : { universe: Number(s.sacn), unicast: s.unicast ? s.sacnTargets : [] },
     usb: s.usb,
   });
@@ -206,16 +208,16 @@ function RouteRow({ route, editable, ports, nodes, sending, onSave }: { route: R
   const sacnNodes = nodesByIp(nodes, state.sacnTargets).filter((n) => !n.seen || n.ports.some((p) => p.sacn));
   // the interface of the route stays listed while unplugged
   const choices = route.usb && !ports.some((p) => p.path === route.usb!.path) ? [...ports, { path: route.usb.path, ftdi: false, unplugged: true }] : ports;
-  const invalidArtnet = state.artnet !== "" && (!Number.isInteger(Number(state.artnet)) || Number(state.artnet) < 0 || Number(state.artnet) > MAX_ARTNET_PORT_ADDRESS);
+  const invalidArtnet = state.artnetOn && (state.artnet === "" || !Number.isInteger(Number(state.artnet)) || Number(state.artnet) < 0 || Number(state.artnet) > MAX_ARTNET_PORT_ADDRESS);
   const firstPort = (ports.find((p) => p.ftdi) ?? ports[0])?.path;
   return (
     <li className="row route">
       <strong className="nowrap">{label}</strong> →
       <span className="out">
         <label>
-          <input type="checkbox" checked={state.artnet !== ""} onChange={(e) => setState({ ...state, artnet: e.target.checked ? String(route.artnet?.portAddress ?? route.universe - 1) : "" })} /> Art-Net
+          <input type="checkbox" checked={state.artnetOn} onChange={(e) => setState({ ...state, artnetOn: e.target.checked, artnet: e.target.checked && state.artnet === "" ? String(route.artnet?.portAddress ?? route.universe - 1) : state.artnet })} /> Art-Net
         </label>
-        {state.artnet !== "" && (
+        {state.artnetOn && (
           <>
             <input type="number" min={0} max={MAX_ARTNET_PORT_ADDRESS} aria-invalid={invalidArtnet} aria-describedby={invalidArtnet ? `artnet-error-${route.universe}` : undefined} aria-label={`${label} · Art-Net`} value={state.artnet} onChange={(e) => setState({ ...state, artnet: e.target.value })} />
             {invalidArtnet && <span className="error" id={`artnet-error-${route.universe}`}>{fill(t.artnetAddressError, { max: MAX_ARTNET_PORT_ADDRESS.toLocaleString(isFrench(t) ? "fr-FR" : "en-US") })}</span>}

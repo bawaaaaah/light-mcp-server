@@ -399,3 +399,21 @@ test("touch: every button of every dialog is 44 x 44 px, the look menu's include
     await context.close();
   }
 });
+
+test("settings: emptying the Art-Net address keeps the output and refuses to save", async ({ page }) => {
+  await adminLogin(page);
+  await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+  const row = page.locator(".routes .route", { hasText: "Univers 2" });
+  const address = row.getByRole("spinbutton", { name: "Univers 2 · Art-Net" });
+  await address.fill("5"); // a change, so Save is offered
+  await expect(row.getByRole("button", { name: "Enregistrer" })).toBeEnabled();
+  await address.fill("");
+  // still on, still there, and nothing can be saved until an address is typed
+  await expect(row.getByRole("checkbox", { name: "Art-Net" })).toBeChecked();
+  await expect(address).toBeVisible();
+  await expect(address).toHaveAttribute("aria-invalid", "true");
+  await expect(row.getByText(/Saisir une adresse Art-Net/)).toBeVisible();
+  await expect(row.getByRole("button", { name: "Enregistrer" })).toBeDisabled();
+  await address.fill("1");
+  await expect(address).not.toHaveAttribute("aria-invalid", "true");
+});
