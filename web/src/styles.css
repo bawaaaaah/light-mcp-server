@@ -3673,7 +3673,8 @@ main table {
 @media (pointer: coarse) {
   :is(.show, .songs, .notes) button.ghost,
   .snapshot-actions button,
-  .note-editor button {
+  .note-editor button,
+  .note-group .note-text {
     min-width: 44px;
     min-height: 44px;
   }
