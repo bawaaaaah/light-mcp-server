@@ -379,3 +379,23 @@ test("show: the look editor opened from the look menu gives the focus back to th
   await expect(editor).toHaveCount(0);
   await expect.poll(() => row.evaluate((el) => el.contains(document.activeElement))).toBe(true);
 });
+
+test("touch: every button of every dialog is 44 x 44 px, the look menu's included", async ({ browser }) => {
+  const context = await browser.newContext({ ...phone, locale: "fr-FR" });
+  const page = await context.newPage();
+  await adminLogin(page);
+  try {
+    await page.locator("nav.pages button", { hasText: "Show" }).first().click();
+    await page.locator("tr[data-look=\"checker\"]").click({ button: "right" });
+    const menu = page.getByRole("dialog", { name: "Look", exact: true });
+    await expect(menu).toBeVisible();
+    const small: string[] = [];
+    for (const button of await menu.getByRole("button").all()) {
+      const box = (await button.boundingBox())!;
+      if (box.width < 44 - 0.5 || box.height < 44 - 0.5) small.push(`${await button.innerText()} ${Math.round(box.width)}x${Math.round(box.height)}`);
+    }
+    expect(small).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});

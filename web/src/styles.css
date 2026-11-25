@@ -7083,12 +7083,12 @@ button.position-button.on {
   vector-effect: non-scaling-stroke;
 }
 
-/* Touch: every dialog, MIDI and list action is a 44 px target (docs/specs/ui-dashboards.md, « Cibles tactiles »). */
+/* Touch: every button of a dialog (role="dialog": editors, menus), and the MIDI and list actions, is a 44 x 44 px target (docs/specs/ui-dashboards.md, « Cibles tactiles »). */
 @media (pointer: coarse) {
   .ch button.num { min-width: 44px; min-height: 44px; }
   .channels { grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); }
   .why .row button { min-height: 44px; min-width: 44px; }
-  .midi button, .modal button, .osc td button, .users-table button, .users-table select { min-height: 44px; min-width: 44px; }
+  .midi button, [role="dialog"] button, .osc td button, .users-table button, .users-table select { min-height: 44px; min-width: 44px; }
   .users-table input:not([type="checkbox"]) { min-height: 44px; }
 }
 
