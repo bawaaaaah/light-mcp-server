@@ -639,7 +639,7 @@ export function ShowPage(): ReactElement {
           </button>
         </div>
         {snapshots.length === 0 && <p className="hint">{t.noSnapshots}</p>}
-        <table className="listing snapshot-list" hidden={snapshots.length === 0}>
+        <table className="listing stacked-table snapshot-list" hidden={snapshots.length === 0}>
           <thead><tr><th>{t.cols.snapshot}</th><th>{t.cols.content}</th><th /></tr></thead>
           <tbody>
             {snapshots.map((s) => (
@@ -782,7 +782,7 @@ export function ShowPage(): ReactElement {
           </div>
         )}
         {looks.length === 0 ? <p className="hint">{t.noLooks}</p> : shownLooks.length === 0 && <p className="hint">{t.noMatch}</p>}
-        <table className={`listing look-list${folders.length ? " folder-list" : ""}${carried ? " grabbing" : ""}`} hidden={shownLooks.length === 0}>
+        <table className={`listing stacked-table look-list${folders.length ? " folder-list" : ""}${carried ? " grabbing" : ""}`} hidden={shownLooks.length === 0}>
           <thead><tr><th>{t.cols.look}</th><th>{t.technique}</th><th>{t.timing}</th><th>{t.attack}</th><th>{t.order}</th><th>{t.cols.tags}</th></tr></thead>
           <tbody>
             {folders.length === 0
@@ -824,7 +824,7 @@ export function ShowPage(): ReactElement {
           </button>
         </h2>
         {groups.length === 0 && <p className="hint">{t.noGroups}</p>}
-        <table className="listing group-list" hidden={groups.length === 0}>
+        <table className="listing stacked-table group-list" hidden={groups.length === 0}>
           <thead><tr><th>{t.cols.group}</th><th>{t.exclusive}</th><th>DCA</th><th>{t.cols.limits}</th><th>{t.cols.content}</th></tr></thead>
           <tbody>
             {groups.map((g) => (

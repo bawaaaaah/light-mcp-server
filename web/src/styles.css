@@ -3677,7 +3677,7 @@ main table {
 
 /* Keep each item's controls and details together on a narrow screen. */
 @media (max-width: 600px) {
-  :is(.stacked-table, .look-list, .group-list, .snapshot-list) thead {
+  .stacked-table thead {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -3685,10 +3685,10 @@ main table {
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  :is(.stacked-table, .look-list, .group-list, .snapshot-list) tbody {
+  .stacked-table tbody {
     display: block;
   }
-  :is(.stacked-table, .look-list, .group-list, .snapshot-list) tr {
+  .stacked-table tr {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -3696,9 +3696,11 @@ main table {
     padding: 0.45em 0;
     border-bottom: 1px solid var(--line);
   }
-  :is(.stacked-table, .look-list, .group-list, .snapshot-list) td {
+  .stacked-table td {
     min-width: 0;
     overflow-wrap: anywhere;
+    /* the line under the item is the row's own: not one more under each value */
+    border-bottom: none;
   }
   .stacked-table td[data-label],
   .cues.stacked-table td:first-child,
@@ -3724,7 +3726,7 @@ main table {
   table.sections.stacked-table input:not([type]) {
     min-width: 0;
   }
-  .stacked-table:not(.cues) td:nth-child(2),
+  .stacked-table.sections:not(.cues) td:nth-child(2),
   .stacked-table .section-heading > :is(input, select),
   .look-heading > .look {
     flex: 1;
