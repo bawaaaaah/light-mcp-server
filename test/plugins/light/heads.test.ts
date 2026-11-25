@@ -1047,4 +1047,29 @@ describe("a capped colour channel under faders, the grand master and the DCAs", 
     await run("grandmaster.set", { level: 0.5 });
     expect(out()[0]).to.equal(255); // the grand master alone does not
   });
+
+  it("judges a function fader by the byte it really sends after its own DCA, in dmx.explain", async () => {
+    type Why = { undosed?: true; intensity?: { dosesRaw?: true }; faderDcas?: { dcas: { id: string }[] }; faders: { dcas: { id: string }[] }[] };
+    const cases: [number, number, boolean][] = [[0.5, 128, true], [0.4, 102, false], [0, 0, false]];
+    for (const [dca, byte, isFunction] of cases) {
+      const rg = await rig(false);
+      await rg.run("grandmaster.set", { level: 0.5 });
+      await rg.run("group.put", { group: { id: "g", name: "G", members: { fixtures: [], looks: [], groups: [] }, master: { level: dca, mute: false }, presets: { included: [], excluded: [] } } });
+      await rg.run("fader.put", { fader: { id: "fn", name: "Fn", channels: [{ fixture: "f", offset: 0 }], level: 1, range: { min: 128, max: 255 }, dca: "g" } });
+      expect(rg.out()[0], `dca ${dca}`).to.equal(byte);
+      const why = (await rg.run("dmx.explain", { universe: 1, channel: 1 })) as Why;
+      expect(why.undosed === true, `dca ${dca}`).to.equal(isFunction);
+      expect(why.faders[0]!.dcas.map((d) => d.id), `dca ${dca}`).to.deep.equal(["g"]);
+    }
+    // DCA at 0 and a raw level look: the byte is 0, and the DCA of the fader is what says so
+    const { run, out, look } = await rig(false);
+    await run("group.put", { group: { id: "g", name: "G", members: { fixtures: [], looks: [], groups: [] }, master: { level: 0, mute: false }, presets: { included: [], excluded: [] } } });
+    await run("fader.put", { fader: { id: "fn", name: "Fn", channels: [{ fixture: "f", offset: 0 }], level: 1, range: { min: 128, max: 255 }, dca: "g" } });
+    await run("look.put", { look: look("lvl", [[100]]) });
+    await run("look.go", { id: "lvl" });
+    expect(out()[0]).to.equal(0);
+    const e = (await run("dmx.explain", { universe: 1, channel: 1 })) as Why;
+    expect(e.undosed).to.equal(undefined);
+    expect(e.faderDcas!.dcas.map((d) => d.id)).to.deep.equal(["g"]);
+  });
 });

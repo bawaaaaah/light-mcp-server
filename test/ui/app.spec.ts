@@ -5437,7 +5437,7 @@ test("a colour channel cut into functions says its ceiling in the DMX console, t
     await expect(page.getByRole("region", { name: "Pourquoi ce canal 400" })).toContainText("Looks plafonnés à 127 : au-delà, Strobe");
     // a fader asking the function: said as a function, not as a channel out of the light
     await api(page, "fader.put", { fader: { id: "cap-fn", name: "Fn plafonné", channels: [{ fixture: "cap-red", offset: 0 }], level: 1, range: { min: 128, max: 255 } } });
-    await expect(page.getByRole("region", { name: "Pourquoi ce canal 400" })).toContainText("Une fonction est envoyée : non dosée");
+    await expect(page.getByRole("region", { name: "Pourquoi ce canal 400" })).toContainText("Une fonction est envoyée : ni le grand master ni les DCA de l'appareil ou des looks ne la dosent");
     await expect(page.getByRole("region", { name: "Pourquoi ce canal 400" })).not.toContainText("hors lumière");
     // the green beside it is a plain level: nothing to say
     await page.getByRole("button", { name: "Pourquoi ce canal 401" }).click();
