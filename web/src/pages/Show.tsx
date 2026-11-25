@@ -704,7 +704,7 @@ export function ShowPage(): ReactElement {
       <IntentionsManager kb={knowledge} onError={setError} />
 
       {editing && (
-        <Modal label={editing.name || t.newLook}>
+        <Modal label={editing.name || t.newLook} returnFocus={() => document.querySelector<HTMLElement>(`tr[data-look="${CSS.escape(editing.id)}"]`)}>
           <LookEditor
             key={editing.id || "new"}
             initial={editing}

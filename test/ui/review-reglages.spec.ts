@@ -366,3 +366,16 @@ test("console: a channel forced by another client can be released from its diagn
     await api(page, "dmx.release", { universe: 1 });
   }
 });
+
+test("show: the look editor opened from the look menu gives the focus back to the look's row", async ({ page }) => {
+  await adminLogin(page);
+  await page.locator("nav.pages button", { hasText: "Show" }).first().click();
+  const row = page.locator("tr[data-look=\"checker\"]");
+  await row.click({ button: "right" });
+  await page.getByRole("dialog", { name: "Look", exact: true }).getByRole("button", { name: /Modifier/ }).click();
+  const editor = page.locator(".modal");
+  await expect(editor).toBeVisible();
+  await editor.getByRole("button", { name: "Fermer" }).click();
+  await expect(editor).toHaveCount(0);
+  await expect.poll(() => row.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+});

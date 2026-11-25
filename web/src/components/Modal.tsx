@@ -12,14 +12,16 @@ const FOCUSABLE = "input, select, textarea, button, summary, [href], [tabindex]"
  * beside it on a tablet must not lose an edit.
  *
  * Every modal keeps Tab inside it (also when the focus was sent outside by a press on the backdrop)
- * and gives the focus back to what opened it. `onClose` turns it into a quick choice (the preview
+ * and gives the focus back to what opened it (or to `returnFocus` when that is gone). `onClose` turns it into a quick choice (the preview
  * before a launch): Escape and a press on the backdrop call it too. A dialog opened from inside
  * another (a picker in an editor) owns its keys: the one below stops nothing that comes from it.
  */
-export function Modal({ label, className, onClose, children }: { label: string; /** e.g. « narrow » for a short form */ className?: string; /** a way out that loses nothing */ onClose?: () => void; children: ReactNode }): ReactPortal {
+export function Modal({ label, className, onClose, returnFocus, children }: { label: string; /** e.g. « narrow » for a short form */ className?: string; /** a way out that loses nothing */ onClose?: () => void; /** where the focus goes back when what opened the dialog is gone (a menu that closed itself): e.g. the row it was opened from */ returnFocus?: () => HTMLElement | null; children: ReactNode }): ReactPortal {
   const box = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  const fallback = useRef(returnFocus);
+  fallback.current = returnFocus;
   const openedAt = useRef(performance.now());
   const pressedBackdrop = useRef(false);
   useEffect(() => {
@@ -57,7 +59,13 @@ export function Modal({ label, className, onClose, children }: { label: string; 
     return () => {
       document.removeEventListener("keydown", keys, true);
       document.body.style.overflow = before;
-      opener?.focus?.({ preventScroll: true });
+      if (opener && opener !== document.body && opener.isConnected) opener.focus({ preventScroll: true });
+      else {
+        // the opener left the page before the dialog did: the caller's fallback, or the first control inside it (a table row is no control)
+        const target = fallback.current?.();
+        const control = target?.matches(FOCUSABLE) ? target : target?.querySelector<HTMLElement>(FOCUSABLE);
+        control?.focus({ preventScroll: true });
+      }
     };
   }, []);
   return createPortal(
