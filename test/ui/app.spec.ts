@@ -813,7 +813,10 @@ test("preview before launch: a tap on the backdrop closes the sheet and does not
   await expect(sheet).toBeVisible();
   await page.waitForTimeout(450); // past the guard of the backdrop
   const at = (await playing.boundingBox())!;
-  await page.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2);
+  const sheetBox = (await sheet.boundingBox())!;
+  // a point of the button the sheet does not cover: what the finger leaves the sheet by, however the bar above is laid out
+  const spot = [at.x + 4, at.x + at.width - 4].map((x) => ({ x, y: at.y + at.height / 2 })).find((p) => p.x < sheetBox.x || p.x > sheetBox.x + sheetBox.width || p.y < sheetBox.y || p.y > sheetBox.y + sheetBox.height) ?? { x: 4, y: sheetBox.y + sheetBox.height + 8 };
+  await page.touchscreen.tap(spot.x, spot.y);
   await expect(sheet).toHaveCount(0); // the tap was a way out
   await page.waitForTimeout(300);
   // and it did not stop the look that was under the finger, nor start the one of the sheet

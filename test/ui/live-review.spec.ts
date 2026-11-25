@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 
 /**
  * Findings of the Live review (widgets, menu, edit mode). Everything changed on the shared server is put back in a
@@ -164,7 +164,7 @@ test("I2: a command's error goes to a status line under the bar, that can be clo
   const status = page.locator(".live-status[role=status]");
   await expect(status).toContainText("refus pour le test");
   await status.getByRole("button", { name: "Fermer le message" }).click();
-  await expect(status).toHaveCount(0);
+  await expect(status).toBeEmpty(); // the region stays, empty
 });
 
 test("I3: a section widget is bound from its menu, and is greyed until it is", async ({ page }) => {
@@ -195,7 +195,8 @@ test("I4, m10: a widget with nothing to bind says so in its menu, and the senten
     await openReview(page);
     const cell = page.locator(".dgrid .cell").first();
     const missing = cell.locator(".missing");
-    await expect(missing).toContainText("clic droit");
+    await expect(missing).toHaveText("Cible à choisir");
+    await expect(missing).toHaveAttribute("title", /clic droit/);
     const fit = await missing.evaluate((el) => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1);
     expect(fit).toBe(true);
     await cell.click({ button: "right" });
@@ -361,6 +362,7 @@ test.describe("on a finger", () => {
     const page = await ctx.newPage();
     await login(page);
     const label = page.locator(".dgrid .fader label").first();
+    await label.scrollIntoViewIfNeeded();
     const box = (await label.boundingBox())!;
     const cdp = await ctx.newCDPSession(page);
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] });
@@ -369,6 +371,258 @@ test.describe("on a finger", () => {
     await expect(page.getByRole("dialog", { name: "Réglages du widget" })).toBeVisible();
     await ctx.close();
   });
+});
+
+// ---- second round (review of the first fixes)
+
+/** A touch context at the given size, as a tablet or a phone. */
+async function touchPage(browser: Browser, width: number, height: number): Promise<{ ctx: BrowserContext; page: Page }> {
+  const ctx = await browser.newContext({ hasTouch: true, isMobile: width < 600, viewport: { width, height }, baseURL: `http://127.0.0.1:${PORT}`, locale: "fr-FR" });
+  return { ctx, page: await ctx.newPage() };
+}
+
+/** A finger held on `at` for `ms`, then lifted. */
+async function hold(ctx: BrowserContext, page: Page, at: { x: number; y: number }, ms: number): Promise<void> {
+  const cdp = await ctx.newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
+  await page.waitForTimeout(ms);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+const centre = async (page: Page, selector: string, nth = 0) => {
+  const box = (await page.locator(selector).nth(nth).boundingBox())!;
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+};
+
+for (const [name, width, height] of [
+  ["tablet", 1024, 768],
+  ["phone", 390, 844],
+] as const) {
+  test(`R1 (${name}): a DCA's rail is 100 px or more long and a finger drags it`, async ({ browser }) => {
+    const { ctx, page } = await touchPage(browser, width, height);
+    const levels: number[] = [];
+    page.on("request", (r) => {
+      if (r.url().endsWith("/commands/group.level")) levels.push((r.postDataJSON() as { level: number }).level);
+    });
+    await login(page);
+    const track = page.locator(".dgrid .cell .fader .track").first();
+    await track.scrollIntoViewIfNeeded();
+    const box = (await track.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(100);
+    const from = { x: box.x + box.width / 2, y: box.y + box.height - 8 };
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
+    for (let i = 1; i <= 6; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: from.x, y: from.y - i * 10 }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.poll(() => levels.length).toBeGreaterThan(0);
+    expect(Math.max(...levels) - Math.min(...levels)).toBeGreaterThan(0.2); // 60 px of a 100 px rail
+    await desk(page, "group.level", { id: ((await desk(page, "dashboard.list")) as Dashboard[])[0]!.widgets.find((w) => w.kind === "group-fader")!.target, level: 1 });
+    await ctx.close();
+  });
+
+  test(`R3, R13 (${name}): holding F on a finger flashes and opens no menu; the song buttons are 44 px`, async ({ browser }) => {
+    const { ctx, page } = await touchPage(browser, width, height);
+    const calls = recordFlash(page);
+    await login(page);
+    await page.locator(".dgrid .fader button.flash").first().scrollIntoViewIfNeeded();
+    await hold(ctx, page, await centre(page, ".dgrid .fader button.flash"), 900);
+    await expect.poll(() => calls).toEqual([true, false]);
+    await expect(page.getByRole("dialog", { name: "Réglages du widget" })).toHaveCount(0);
+    for (const label of ["Section précédente", "Section suivante"]) {
+      const b = (await page.getByRole("button", { name: label }).boundingBox())!;
+      expect([b.width >= 43.5, b.height >= 43.5]).toEqual([true, true]);
+    }
+    await ctx.close();
+  });
+}
+
+test("R4, R11: a flash is let go on a lost focus, in the edit mode, and when the dashboard changes; a viewer sends none", async ({ page, browser }) => {
+  await withDashboards(page, async () => {
+    await reviewDashboard(page, [{ kind: "label", label: "Autre", x: 0, y: 0, w: 2, h: 1 }]);
+    const calls = recordFlash(page);
+    await login(page);
+    const flash = page.locator(".dgrid .fader button.flash").first();
+    // Space held, then Tab: the focus leaves, the flash goes
+    await flash.focus();
+    await page.keyboard.down("Space");
+    await expect.poll(() => calls).toEqual([true]);
+    await page.keyboard.press("Tab");
+    await expect.poll(() => calls).toEqual([true, false]);
+    await page.keyboard.up("Space");
+    // held by the mouse, the edit mode starts (the keyboard shortcut of the Live is not one: the pencil is clicked while held)
+    calls.length = 0;
+    const box = (await flash.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await expect.poll(() => calls).toEqual([true]);
+    await page.getByRole("button", { name: "Modifier la disposition" }).dispatchEvent("click");
+    await expect.poll(() => calls).toEqual([true, false]);
+    await page.mouse.up();
+    await page.getByRole("button", { name: "Quitter sans enregistrer" }).click();
+    // held while another dashboard opens: the widget goes, the flash with it
+    calls.length = 0;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await expect.poll(() => calls).toEqual([true]);
+    await page.keyboard.press("2");
+    await expect.poll(() => calls).toEqual([true, false]);
+    await page.mouse.up();
+  });
+  // a role that may not trigger: the greyed button still gets the pointer's events, and sends nothing
+  const viewer = await browser.newContext({ baseURL: `http://127.0.0.1:${PORT}`, locale: "fr-FR" });
+  const other = await viewer.newPage();
+  const sent = recordFlash(other);
+  await login(other, "lecture", "1357");
+  const f = other.locator(".dgrid .fader button.flash").first();
+  await expect(f).toBeDisabled();
+  await f.dispatchEvent("pointerdown");
+  await f.dispatchEvent("pointerup");
+  await other.waitForTimeout(300);
+  expect(sent).toEqual([]);
+  await viewer.close();
+});
+
+test("R2: in a long-press menu, a click on a label reaches its checkbox, with the mouse and after a touch opened it", async ({ page, browser }) => {
+  await login(page);
+  await page.locator(".dgrid .cell button.look", { hasText: "masks" }).first().click({ button: "right" });
+  const menu = page.getByRole("dialog", { name: "Réglages du widget" });
+  const box = menu.getByRole("checkbox", { name: /À confirmer/ });
+  await menu.getByText("À confirmer (deux appuis)").click();
+  await expect(box).toBeChecked();
+  await menu.getByText("À confirmer (deux appuis)").click();
+  await expect(box).not.toBeChecked();
+  const { ctx, page: phone } = await touchPage(browser, 390, 844);
+  await login(phone);
+  await hold(ctx, phone, await centre(phone, ".dgrid .cell button.look"), 900);
+  const touched = phone.getByRole("dialog", { name: "Réglages du widget" });
+  await expect(touched).toBeVisible();
+  await phone.waitForTimeout(500);
+  const label = touched.getByText("À confirmer (deux appuis)");
+  await label.scrollIntoViewIfNeeded();
+  const at = (await label.boundingBox())!;
+  await phone.touchscreen.tap(at.x + 4, at.y + at.height / 2);
+  await expect(touched.getByRole("checkbox", { name: /À confirmer/ })).toBeChecked();
+  await touched.getByRole("checkbox", { name: /À confirmer/ }).uncheck(); // the dashboard is put back as it was
+  await ctx.close();
+});
+
+test("R10: after a long press opened a menu, the next press on Panic goes through", async ({ browser }) => {
+  const { ctx, page } = await touchPage(browser, 1024, 768);
+  const panics: string[] = [];
+  await page.route("**/api/plugins/light/commands/panic", (route) => (panics.push("panic"), route.fulfill({ json: { ok: true, result: {} } })));
+  await login(page);
+  await hold(ctx, page, await centre(page, ".dgrid .cell button.look", 1), 900);
+  await expect(page.getByRole("dialog", { name: "Réglages du widget" })).toBeVisible();
+  await page.getByRole("dialog", { name: "Réglages du widget" }).getByRole("button", { name: "Fermer" }).click();
+  await page.locator(".dgrid button.panic").scrollIntoViewIfNeeded();
+  await page.touchscreen.tap(...(Object.values(await centre(page, ".dgrid button.panic")) as [number, number]));
+  await expect.poll(() => panics.length).toBe(1);
+  await ctx.close();
+});
+
+test("R8, R9: « Annuler » puts back only the widget removed, takes the focus, and the message region is always there", async ({ page }) => {
+  await withDashboards(page, async () => {
+    await reviewDashboard(page, [
+      { kind: "label", label: "Premier", x: 0, y: 0, w: 3, h: 1 },
+      { kind: "label", label: "Second", x: 3, y: 0, w: 3, h: 1 },
+    ]);
+    await login(page);
+    await openReview(page);
+    await expect(page.locator(".bar .live-status[role=status]")).toHaveCount(1); // there before it says anything
+    await page.locator(".dgrid .cell", { hasText: "Premier" }).click({ button: "right" });
+    await page.getByRole("button", { name: "Retirer du dashboard" }).click();
+    const undo = page.locator(".live-status").getByRole("button", { name: "Annuler" });
+    await expect(undo).toBeFocused();
+    // something else changes meanwhile
+    await page.locator(".dgrid .cell", { hasText: "Second" }).click({ button: "right" });
+    const menu = page.getByRole("dialog", { name: "Réglages du widget" });
+    const label = menu.locator("label.field input").first();
+    await label.fill("Modifié");
+    await label.blur();
+    await menu.getByRole("button", { name: "Fermer" }).click();
+    await undo.click();
+    await expect(page.locator(".dgrid .cell", { hasText: "Premier" })).toBeVisible();
+    await expect(page.locator(".dgrid .cell", { hasText: "Modifié" })).toBeVisible(); // not given up with the undo
+    await expect.poll(async () => ((await desk(page, "dashboard.list")) as Dashboard[]).find((d) => d.id === "revue")!.widgets.map((w) => w.label).sort()).toEqual(["Modifié", "Premier"]);
+  });
+});
+
+test("R6: full screen the browser refuses is left by Escape", async ({ page }) => {
+  await page.addInitScript("document.documentElement.requestFullscreen = () => Promise.reject(new Error('refused'));");
+  await login(page);
+  await page.getByRole("button", { name: "Plein écran", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Quitter le plein écran" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Plein écran", exact: true })).toBeVisible();
+});
+
+test("R5 (phone): the stage pinned on the Live is not cut short", async ({ browser }) => {
+  const { ctx, page } = await touchPage(browser, 390, 844);
+  await login(page);
+  await page.getByRole("button", { name: "Plan de scène", exact: true }).click();
+  const pin = page.getByRole("button", { name: "Épingler la scène" });
+  if ((await pin.getAttribute("aria-pressed")) !== "true") await pin.click();
+  expect(await page.locator(".dash-top.pinned").evaluate((el) => getComputedStyle(el).maxHeight)).toBe("none");
+  await pin.click(); // as it was
+  await page.getByRole("button", { name: "Plan de scène", exact: true }).click();
+  await ctx.close();
+});
+
+test("R12, R14 (tablet): an empty frame fits its 2 x 1 cell and an unbound 3D target opens its menu on a long press; the Tap warns of a missing clock", async ({ browser }) => {
+  const { ctx, page } = await touchPage(browser, 1024, 768);
+  await withDashboards(page, async () => {
+    await reviewDashboard(page, [
+      { kind: "position", x: 0, y: 0, w: 2, h: 1 },
+      { kind: "target", x: 2, y: 0, w: 2, h: 1 },
+      { kind: "tap", x: 4, y: 0, w: 4, h: 1 },
+    ]);
+    await login(page);
+    await openReview(page);
+    for (const i of [0, 1]) {
+      const fits = await page.locator(".dgrid .cell .missing").nth(i).evaluate((el) => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1);
+      expect(fits).toBe(true);
+    }
+    await expect(page.locator(".dgrid .cell .missing").first()).toHaveText("Cible à choisir");
+    const tempo = ((await desk(page, "tempo.get")) as { clockMissing: boolean; source: string });
+    if (tempo.clockMissing && tempo.source === "midi") {
+      const warn = page.locator(".dgrid .tap").getByRole("img", { name: /Horloge MIDI absente/ });
+      await expect(warn).toBeVisible();
+      await expect(warn).toHaveAttribute("title", /Horloge MIDI absente/);
+    }
+    await hold(ctx, page, await centre(page, ".dgrid .cell .missing", 1), 900);
+    await expect(page.getByRole("dialog", { name: "Réglages du widget" })).toBeVisible();
+  });
+  await ctx.close();
+});
+
+test("R15: the active position button reads at 4.5:1 or more", async ({ page }) => {
+  await login(page);
+  const ratio = await page.evaluate(() => {
+    const b = document.createElement("button");
+    b.className = "fill position-button on";
+    document.body.append(b);
+    const { color, backgroundColor } = getComputedStyle(b);
+    b.remove();
+    return { fg: color, bg: backgroundColor };
+  });
+  expect(contrast(ratio.fg, ratio.bg)).toBeGreaterThanOrEqual(4.5);
+});
+
+test("R-minor: the section picker says why when the songs cannot be read, and the bar fits one row on a tablet", async ({ page, browser }) => {
+  await withDashboards(page, async () => {
+    await reviewDashboard(page, [{ kind: "section", x: 0, y: 0, w: 3, h: 1 }]);
+    await page.route("**/api/plugins/light/commands/song.list", (route) => route.fulfill({ status: 500, json: { ok: false, error: "panne pour le test" } }));
+    await login(page);
+    await openReview(page);
+    await page.locator(".dgrid .cell").first().click({ button: "right" });
+    const menu = page.getByRole("dialog", { name: "Réglages du widget" });
+    await expect(menu).toContainText("Chants illisibles : panne pour le test.");
+    await expect(menu.getByRole("button", { name: "Relire" })).toBeVisible();
+    await page.unroute("**/api/plugins/light/commands/song.list");
+  });
+  const { ctx, page: tablet } = await touchPage(browser, 820, 1180);
+  await login(tablet);
+  expect((await tablet.locator(".dash-top .bar").boundingBox())!.height).toBeLessThan(80);
+  await ctx.close();
 });
 
 test("m11: in full screen, the way out says what it does", async ({ page }) => {
