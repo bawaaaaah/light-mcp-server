@@ -266,12 +266,19 @@ export function WidgetMenu({
   const ghost = useRef<number | null>(null);
   useEffect(() => {
     if (!openedByTouch) return;
-    const lifted = () => (ghost.current = performance.now());
+    // the finger that opened the menu ends once: lifted (a click follows, ghost until GHOST_CLICK_MS) or cancelled (the
+    // browser took the gesture for a scroll after a ~30 px slide: no click follows, so nothing is left armed to eat the
+    // next real press)
+    const ending = ["pointerup", "pointercancel", "touchcancel"];
+    const ended = (e: Event) => {
+      for (const type of ending) window.removeEventListener(type, ended, true);
+      ghost.current = e.type === "pointerup" ? performance.now() : null;
+    };
     const pressed = () => (ghost.current = null);
-    window.addEventListener("pointerup", lifted, { capture: true, once: true });
+    for (const type of ending) window.addEventListener(type, ended, true);
     window.addEventListener("pointerdown", pressed, true);
     return () => {
-      window.removeEventListener("pointerup", lifted, true);
+      for (const type of ending) window.removeEventListener(type, ended, true);
       window.removeEventListener("pointerdown", pressed, true);
     };
   }, [openedByTouch]);
@@ -313,6 +320,7 @@ export function WidgetMenu({
       style={style}
       onContextMenu={(e) => e.preventDefault()}
       onClickCapture={(e) => {
+        if (e.detail === 0) return; // a key (Enter, Space) is never the finger's ghost
         const lifted = ghost.current;
         if (lifted === null) return;
         ghost.current = null;
