@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import { WidgetSchema } from "../src/plugins/light/dashboards/dashboards.js";
-import { added, autoColored, clone, colorOf, confirmable, defaultSize, dragged, dropCell, holdable, KINDS, neutral, pressable, settle, shared, SUB, targetListOf, type Dashboard, type Drag, type Widget, type WidgetKind } from "../web/src/dashboard-layout.js";
+import { added, autoColored, clone, colorOf, confirmable, defaultSize, dragged, dropCell, holdable, holdableOffTrack, KINDS, neutral, pressable, settle, shared, SUB, targetListOf, targetRequired, type Dashboard, type Drag, type Widget, type WidgetKind } from "../web/src/dashboard-layout.js";
 
 const widget = (id: string, x: number, y: number, w = 2, h = 1, more: Partial<Widget> = {}): Widget => ({ id, kind: "look", x, y, w, h, ...more });
 /** A drag of the widget `w`, taken at (100, 100) px, on cells of 50 × 40 px. */
@@ -106,6 +106,13 @@ describe("dashboard layout", () => {
     expect(targetListOf("position")).to.equal("positions");
     expect(targetListOf("channel-fader")).to.equal("faders");
     expect(targetListOf("panic")).to.equal(undefined);
+    expect(targetListOf("section")).to.equal("sections");
+  });
+
+  it("says which widgets do nothing without a target, and which faders open their menu off the track", () => {
+    expect((["look", "section", "snapshot", "position", "target", "group-fader", "channel-fader"] as const).map(targetRequired)).to.deep.equal([true, true, true, true, true, true, true]);
+    expect((["xy", "colours", "zones", "motion-lock", "panic", "label"] as const).map(targetRequired)).to.deep.equal([false, false, false, false, false, false]);
+    expect((["group-fader", "channel-fader", "grand-master", "look"] as const).map((kind) => holdableOffTrack(widget("w", 0, 0, 1, 4, { kind })))).to.deep.equal([true, true, false, false]);
   });
 
   it("says which buttons have a mode, ask to confirm, and open their menu on a long press", () => {

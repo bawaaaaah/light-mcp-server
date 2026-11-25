@@ -137,9 +137,14 @@ export function added(d: Dashboard, kind: WidgetKind, id: string, at?: { x: numb
 }
 
 /** What a widget drives, chosen in its menu: which of the show's lists it picks from. */
-export type TargetList = "looks" | "groups" | "faders" | "snapshots" | "targets" | "positions";
-const TARGETS: Partial<Record<WidgetKind, TargetList>> = { look: "looks", "channel-fader": "faders", "group-fader": "groups", xy: "groups", "motion-lock": "groups", colours: "groups", zones: "groups", snapshot: "snapshots", target: "targets", position: "positions" };
+export type TargetList = "looks" | "groups" | "faders" | "snapshots" | "targets" | "positions" | "sections";
+const TARGETS: Partial<Record<WidgetKind, TargetList>> = { look: "looks", "channel-fader": "faders", "group-fader": "groups", xy: "groups", "motion-lock": "groups", colours: "groups", zones: "groups", snapshot: "snapshots", target: "targets", position: "positions", section: "sections" };
 export const targetListOf = (kind: WidgetKind): TargetList | undefined => TARGETS[kind];
+/** The kinds that do nothing without a target; the others (pads, colours, zones, freeze) drive every head without one. */
+export const targetRequired = (kind: WidgetKind): boolean => {
+  const list = TARGETS[kind];
+  return list !== undefined && !(list === "groups" && kind !== "group-fader");
+};
 
 /** A look or Blackout button: it has a press mode. */
 export const pressable = (w: Widget): boolean => w.kind === "look" || w.kind === "blackout";
@@ -147,6 +152,11 @@ export const pressable = (w: Widget): boolean => w.kind === "look" || w.kind ===
 export const confirmable = (w: Widget): boolean => (pressable(w) && w.mode !== "momentary") || w.kind === "snapshot";
 /** A button a finger may hold long for its menu: not what one holds or drags anyway (momentary buttons, faders, pads). */
 export const holdable = (w: Widget): boolean => (pressable(w) ? (w.mode ?? "latch") !== "momentary" : ["section", "label", "stop-all", "tap", "song-nav", "snapshot", "position"].includes(w.kind));
+/**
+ * The faders a finger may also hold long for their menu (their settings: smoothing, MIDI): from outside the track only,
+ * which the finger keeps dragging.
+ */
+export const holdableOffTrack = (w: Widget): boolean => w.kind === "group-fader" || w.kind === "channel-fader";
 
 /** The colour a widget shows: its own, or its look's for « auto »; a position's button its position's unless « none ». */
 export function colorOf(w: Widget, lookSwatch: (id: string) => string | undefined, positionColor: (id: string | undefined) => string | undefined): string | undefined {

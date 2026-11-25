@@ -2,7 +2,7 @@ import type { ReactElement } from "react";
 import { useT } from "../i18n-context";
 import { FaderTrack } from "../components/FaderTrack";
 import { sharedRanges } from "../fader-functions";
-import { Sent, SmoothedMark } from "./marks";
+import { MissingCell, Sent, SmoothedMark } from "./marks";
 import type { WidgetProps } from "./env";
 
 /** A channel fader: its level, the named ranges of its channels beside the track (T6), its travel. */
@@ -10,7 +10,7 @@ export function ChannelFaderWidget({ w, env }: WidgetProps): ReactElement {
   const t = useT();
   const { glide } = env;
   const f = env.faders.find((x) => x.id === w.target);
-  if (!f) return <div className="fill missing">{w.target}</div>;
+  if (!f) return <MissingCell target={w.target} read={env.listsRead.faders} canChoose={env.may("show:write")} />;
   return (
     <div className="fader fill channel">
       <FaderTrack

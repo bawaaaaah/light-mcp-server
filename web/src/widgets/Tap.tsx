@@ -28,7 +28,8 @@ export function TapWidget({ env }: WidgetProps): ReactElement {
     bpmCancelled.current = false;
     setBpmDraft(null);
     const bpm = Number(value.replace(",", "."));
-    if (!typed || !(bpm >= 20 && bpm <= 400)) return; // left untouched, or Escape: nothing sent
+    if (!typed) return; // left untouched, or Escape: nothing sent
+    if (!(bpm >= 20 && bpm <= 400)) return env.onError(t.liveW.bpmRange); // refused, and said
     if (mic.on) microphone.stop();
     void run("tempo.set", { bpm: Math.round(bpm * 10) / 10, source: "manual" });
   };
@@ -36,7 +37,12 @@ export function TapWidget({ env }: WidgetProps): ReactElement {
     <div className="fill tap-cell">
       <button className="fill tap" {...locked("commands:tempo")} onClick={() => void run("tempo.tap")}>
         {t.tap} <span className={`beat ${tempo && Math.floor(tempo.beats) % 2 === 0 ? "even" : ""}`} />
-        {tempo?.clockMissing && <small className="warn"> ⚠</small>}
+        {tempo?.clockMissing && (
+          <small className="warn" role="img" title={t.liveW.clockMissing} aria-label={t.liveW.clockMissing}>
+            {" "}
+            ⚠
+          </small>
+        )}
       </button>
       <input
         className="bpm"

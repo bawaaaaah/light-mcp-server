@@ -90,7 +90,7 @@ test("a local 2D gobo mask follows illuminated floor hits on the venue and live 
   await expect(spots).toHaveCount(0);
   beam.gobo = asset;
   await page.getByRole("button", { name: "Live", exact: true }).click();
-  await page.getByRole("button", { name: "Scène", exact: true }).click();
+  await page.getByRole("button", { name: "Plan de scène", exact: true }).click();
   const panel = page.locator(".live-stage-panel");
   const panelToggle = panel.getByRole("button", { name: "Projeter les gobos" });
   await expect(panelToggle).toHaveAttribute("aria-pressed", "true");

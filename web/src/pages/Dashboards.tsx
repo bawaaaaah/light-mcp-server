@@ -28,7 +28,8 @@ import { pick } from "../selection";
 import { quoted } from "../typography";
 import { useArm } from "../hooks/useArm";
 import { useKiosk } from "../hooks/useKiosk";
-import { added, clone, colorOf, CORNERS, dragged, dropCell, holdable, settle, SUB, type Dashboard, type Drag, type Handle, type Widget, type WidgetKind } from "../dashboard-layout";
+import { useSongs } from "../hooks/useSongs";
+import { added, clone, colorOf, CORNERS, dragged, dropCell, holdable, holdableOffTrack, settle, SUB, type Dashboard, type Drag, type Handle, type Widget, type WidgetKind } from "../dashboard-layout";
 import { alertLines, cleared, dismissed, dropReads, failed, failuresTogether, latestRead, sentence, started, type ReadList, type ReadRetry, type ReadStates } from "../list-reads";
 import type { ChannelFader, Glide, Group, LightState, Look, Tempo, SongState, WidgetEnv } from "../widgets/env";
 import { WidgetView } from "../widgets/registry";
@@ -40,6 +41,8 @@ import { SubLookWarnings } from "../components/SubLookStatus";
 const FAILURES_TOGETHER_MS = 150;
 /** What changes the target pads' plan and the zone chips: the fixtures, the zones (T24, T27). */
 const TARGET_STAGE_CHANGES = PROJECTION_CHANGES;
+/** How long « Annuler » stays offered after a widget is removed from the Live (ms). */
+const REMOVED_UNDO_MS = 10_000;
 
 export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role: Role; gamepadGeneration?: string; gamepadShow?: string }): ReactElement {
   const t = useT();
@@ -103,7 +106,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   // The bar always stays in view while the page scrolls; pinned, the stage (Live) or the edit tools
   // stay with it, both remembered by this browser.
   const [stagePinned, setStagePinned] = useStored("liveStagePinned", false);
-  const [toolsPinned, setToolsPinned] = useStored("dashboardToolsPinned", true);
+  const [toolsPinned, setToolsPinned] = useStored("dashboardToolsPinned", !narrow);
   /** The beams on the Live's stage, and a look's colours on hovering its button: both can be left out. */
   const [stageBeams, setStageBeams] = useStored("liveStageBeams", true);
   const [hoverPeekOn, setHoverPeekOn] = useStored("lookHoverPeek", true);
@@ -202,6 +205,13 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     dragging.current = false;
   };
   const [error, setError] = useState("");
+  /** The dashboard as it was before « Retirer du dashboard »: the removal is said, and can be given back. */
+  const [removed, setRemoved] = useState<Dashboard | null>(null);
+  useEffect(() => {
+    if (!removed) return;
+    const timer = window.setTimeout(() => setRemoved(null), REMOVED_UNDO_MS);
+    return () => window.clearTimeout(timer);
+  }, [removed]);
   const state = useTopic<LightState | null>("light:state", null);
   // the grand master as dragged, until the server says it (a fader must not jump back mid-gesture)
   const [gm, setGm] = useState<number | null>(null);
@@ -210,6 +220,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   // smoothed faders on their way: the level really sent, drawn as a ghost bar (groups-masters.md, « Lissage »)
   const glide = useTopic<Glide>("light:glide", { groups: {}, faders: {} });
   const song = useTopic<SongState>("light:song", {});
+  const songs = useSongs();
 
   // a late answer arriving after a newer read of the same list must not rewrite the widgets with a
   // mid-glide snapshot (a thumb left at 20 % while the fader sits at 80 %): per list, only the last read wins
@@ -442,6 +453,8 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     state,
     tempo,
     song,
+    songs,
+    listsRead,
     glide,
     gm,
     setGm,
@@ -478,6 +491,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     groups: listsRead.groups ? groups : null,
     faders: listsRead.faders ? faders : null,
     snapshots: listsRead.snapshots ? snapshots : null,
+    sections: songs ? songs.flatMap((sg) => sg.sections.map((x) => ({ id: `${sg.id}:${x.id}`, name: t.liveW.sectionOf.replace("{song}", () => sg.title).replace("{section}", () => x.name) }))) : null,
     targets: targetsLoaded ? targets : null,
     positions: positionsLoaded ? positions : null,
   };
@@ -489,6 +503,8 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   };
   const listReadStates: TargetReadStates = { looks: readStateOf("looks"), groups: readStateOf("groups"), faders: readStateOf("faders"), snapshots: readStateOf("snapshots") };
   const alert = alertLines(readStates);
+  /** The removal offered back only on the dashboard it was made on. */
+  const removedShown = Boolean(removed && dash && removed.id === dash.id);
   /** The bar's active tab (or its first button) gets the focus when what had it in the bar goes. */
   const focusBar = () => {
     const bar = topRef.current;
@@ -518,10 +534,10 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
         <span className="grow" />
         {edit ? (
           <>
-            <button title={`${t.undo} (⌘Z)`} aria-label={t.undo} disabled={!past.current.length} onClick={undo}>
+            <button title={`${t.liveW.undoLayout} (⌘Z)`} aria-label={t.liveW.undoLayout} disabled={!past.current.length} onClick={undo}>
               ↶
             </button>
-            <button title={`${t.redo} (⇧⌘Z)`} aria-label={t.redo} disabled={!future.current.length} onClick={redo}>
+            <button title={`${t.liveW.redoLayout} (⇧⌘Z)`} aria-label={t.liveW.redoLayout} disabled={!future.current.length} onClick={redo}>
               ↷
             </button>
             <button className={touchPick === "add" ? "toggle on" : "toggle"} aria-pressed={touchPick === "add"} title={t.pickAddHelp} onClick={() => setTouchPick(touchPick === "add" ? null : "add")}>
@@ -555,11 +571,15 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
             <button className={toolsPinned ? "toggle pin on" : "toggle pin"} aria-pressed={toolsPinned} aria-label={t.pinTools} title={t.pinToolsHelp} onClick={() => setToolsPinned(!toolsPinned)}>
               📌
             </button>
-            <button className="primary" onClick={save}>
+            <button className="primary" title={t.liveW.saveHelp} aria-label={t.liveW.save} onClick={save}>
               ✔
             </button>
             <button
+              title={t.liveW.leaveHelp}
+              aria-label={t.liveW.leave}
               onClick={() => {
+                // changes made since the last save are lost: asked first
+                if (past.current.length && !confirm(t.liveW.leaveConfirm)) return;
                 setEdit(false);
                 setSelected(null);
                 past.current = [];
@@ -593,13 +613,14 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
                 {stagePinned ? `📌 ${t.pinned}` : "📌"}
               </button>
             )}
-            <button className="ghost" title={t.fullScreenHelp} aria-label={t.fullScreen} aria-pressed={kiosk} onClick={toggleKiosk}>
-              {kiosk ? "⤡" : "⛶"}
+            <button className={kiosk ? "ghost exit-kiosk" : "ghost"} title={kiosk ? t.liveW.fullScreenExitHelp : t.fullScreenHelp} aria-label={kiosk ? t.liveW.fullScreenExit : t.fullScreen} aria-pressed={kiosk} onClick={toggleKiosk}>
+              {kiosk ? `⤡ ${t.liveW.fullScreenExit}` : "⛶"}
             </button>
             {editor && (
               <button
                 className="ghost"
                 title={t.editLayoutHelp}
+                aria-label={t.liveW.editLayout}
                 onClick={() => {
                   refresh(); // the lists the editor offers (looks, groups, faders) are read afresh
                   setEdit(true);
@@ -610,10 +631,26 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
             )}
           </>
         )}
-        {error && (
-          <span className="error" onClick={() => setError("")}>
-            {error}
-          </span>
+        {!edit && !may("commands:trigger") && <span className="read-only-note">{t.liveW.readOnly}</span>}
+        {/* what a command or a read said, and a removal that can be given back: on a line of its own, under the buttons,
+            read out as it comes, and closed by its ✕ */}
+        {(error || removedShown) && (
+          <div className="live-status" role="status">
+            <span className={error ? "error" : undefined}>{error || t.liveW.widgetRemoved}</span>
+            {!error && removed && (
+              <button
+                onClick={() => {
+                  persist(() => removed);
+                  setRemoved(null);
+                }}
+              >
+                {t.liveW.undoRemove}
+              </button>
+            )}
+            <button className="ghost" aria-label={t.liveW.closeMessage} title={t.liveW.closeMessage} onClick={() => (error ? setError("") : setRemoved(null))}>
+              ✕
+            </button>
+          </div>
         )}
         {/* the lists that could not be read: one alert, a line per message (a server away says it once for all), gone
             once they are read; closed by ✕, it comes back only if the failure changes */}
@@ -746,7 +783,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
               }}
               onPointerDown={(e) => {
                 if (edit) return startDrag(e, w, "move");
-                if (!editor || e.pointerType !== "touch" || !holdable(w)) return;
+                if (!editor || e.pointerType !== "touch" || !(holdable(w) || (holdableOffTrack(w) && !(e.target as Element).closest(".track")))) return;
                 const at = { x: e.clientX, y: e.clientY };
                 const timer = window.setTimeout(() => {
                   if (!press$.current) return;
@@ -811,6 +848,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
           onGroupsChange={refresh}
           onChange={(patch) => persist((d) => ({ ...d, widgets: d.widgets.map((w) => (w.id === menu.id ? { ...w, ...patch } : w)) }))}
           onRemove={() => {
+            if (dash) setRemoved(dash);
             persist((d) => ({ ...d, widgets: d.widgets.filter((w) => w.id !== menu.id) }));
             setMenu(null);
           }}

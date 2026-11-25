@@ -3,6 +3,7 @@ import { useT } from "../i18n-context";
 import { warmPeek } from "../components/LookPeek";
 import { asksBeforeLaunch } from "../preview-first";
 import { tagsShown } from "../intentions";
+import { MissingCell } from "./marks";
 import { ArmedMark, pressHandlers } from "./press";
 import type { WidgetProps } from "./env";
 import { SubLookMarks } from "../components/SubLookStatus";
@@ -15,7 +16,7 @@ export function LookButtonWidget({ w, env }: WidgetProps): ReactElement {
   const t = useT();
   const { edit, hoverPeek, previewFirst, armed, run, setOf } = env;
   const l = env.lookById.get(w.target ?? "");
-  if (!l) return <div className="fill missing">{w.target}</div>;
+  if (!l) return <MissingCell target={w.target} read={env.listsRead.looks} canChoose={env.may("show:write")} />;
   const set = setOf(l.id);
   const title = [w.label ?? l.name, t.modes[w.mode ?? "latch"], ...(set ? [`${t.exclusiveSet}${t.colon} ${set.name}`] : []), ...tagsShown(env.knowledge, l.tags)].join(" · ");
   const go = () => void run("look.go", { id: l.id });

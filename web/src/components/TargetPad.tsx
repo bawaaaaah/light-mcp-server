@@ -103,17 +103,19 @@ type Write = { id: string; point: Partial<Point3> };
  * The widget of a target in a dashboard: its pad, or why it has none (no target chosen, the target deleted — said by
  * its last known name). Keyed by the target's id by the caller: another target is another pad, its send loop included.
  */
-export function TargetWidget({ id, label, stage, onError, disabled = false, interactive = true }: {
+export function TargetWidget({ id, label, stage, onError, disabled = false, interactive = true, canChoose = true }: {
   id: string | undefined;
   label?: string;
   stage: { fixtures: PadFixture[]; zones: PadZone[] };
   onError: (message: string) => void;
   disabled?: boolean;
   interactive?: boolean;
+  /** Whoever looks may choose a target: said in the empty frame (right-click), or not. */
+  canChoose?: boolean;
 }): ReactElement {
   const t = useT();
   const { row, loaded } = useTarget(id);
-  if (!id) return <div className="fill missing">{t.targets.unbound}</div>;
+  if (!id) return <div className="fill missing" title={canChoose ? t.targets.unbound : t.liveW.unbound}>{canChoose ? t.targets.unbound : t.liveW.unbound}</div>;
   if (!row) return <div className="fill missing">{loaded ? t.targets.missing.replace("{name}", () => targetsStore.lastName(id)) : "…"}</div>;
   return <TargetPad target={row} label={label} stage={stage} onError={onError} disabled={disabled} interactive={interactive} />;
 }

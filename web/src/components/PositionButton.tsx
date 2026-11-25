@@ -12,12 +12,12 @@ import { headNames, holding, positionsStore, usePositions } from "../hooks/usePo
 import { recallPosition } from "../positionRecall";
 import { quoted } from "../typography";
 
-export function PositionButton({ id, label, disabled, inert }: { id: string | undefined; label?: string; disabled: boolean; inert: boolean }): ReactElement {
+export function PositionButton({ id, label, disabled, inert, canChoose = true }: { id: string | undefined; label?: string; disabled: boolean; inert: boolean; canChoose?: boolean }): ReactElement {
   const t = useT();
   const w = t.positions;
   const { positions, loaded } = usePositions();
   const { heads } = useMotionHeads();
-  if (!id) return <div className="fill missing">{w.unbound}</div>;
+  if (!id) return <div className="fill missing" title={canChoose ? w.unbound : t.liveW.unbound}>{canChoose ? w.unbound : t.liveW.unbound}</div>;
   const p = positions.find((x) => x.id === id);
   if (!p) return <div className="fill missing">{loaded ? w.gone.replace("{name}", () => quoted(t, positionsStore.lastName(id))) : "…"}</div>;
   const installed = new Set(heads.map((h) => h.id));

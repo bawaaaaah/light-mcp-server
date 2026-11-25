@@ -7262,3 +7262,114 @@ button.position-button.on {
 
 .roles-scroll { display: none; }
 @media (max-width: 600px) { .roles-scroll { display: block; } }
+/* Live review: messages, empty widgets, edit mode and the finger (pages/Dashboards.tsx, widgets/) */
+/* what a command said, a removal that can be given back, the lists that could not be read: each on a line of its own
+   under the bar's buttons, so none pushes « Manette » or the others around */
+.bar .live-status,
+.bar .read-error {
+  flex: 1 1 100%;
+  order: 2;
+}
+.live-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5em;
+}
+.live-status > span {
+  flex: 1 1 12em;
+  overflow-wrap: anywhere;
+}
+.live-status .error {
+  cursor: default;
+}
+.live-status button {
+  min-height: 44px;
+  min-width: 44px;
+}
+.read-only-note {
+  color: var(--muted);
+  font-size: 0.85em;
+}
+/* a state said by more than an outline: a check before the name of a switch that is on */
+.bar button.ghost.on:not(.pin)::before {
+  content: "✓ " / ""; /* decoration: not part of the button's name */
+}
+.bar .exit-kiosk {
+  border-color: var(--accent);
+  min-height: 44px;
+}
+/* a widget with nothing to drive: its sentence wraps in the cell (the whole one is in its title), a list still being read is not an error */
+.missing {
+  padding: 0.1em 0.3em;
+  text-align: center;
+  line-height: 1.15;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 0.75rem;
+}
+.missing.pending {
+  border-color: var(--line);
+  color: var(--muted);
+}
+.widget-menu .no-target,
+.editor .no-target {
+  flex: 1 1 100%;
+}
+/* the editing grid is as wide as its columns, whatever its widgets would like (a 3D pad, the stage plan): it was
+   sized to their widest content, a scale of 2569 px for 1220 px shown */
+.dgrid-scroll.editing > .dgrid {
+  flex: 1 0 0;
+}
+.dgrid.fine.editing > .cell {
+  min-width: 0;
+  overflow: hidden;
+}
+/* a lock the role may not press: still readable, visibly not available */
+.motion-lock .motion-lock-main[aria-disabled="true"] {
+  opacity: 0.7;
+  border-style: dashed;
+}
+/* a phone: the edit tools pinned would leave 250 px for the grid, their end hidden: the pinned block scrolls in half the screen */
+@media (max-width: 600px) {
+  .dash-top.pinned {
+    max-height: 45dvh;
+    overflow-y: auto;
+  }
+}
+/* to the finger: a DCA's M, F and fader rail, a widget menu's choices and the edit panel's buttons */
+@media (pointer: coarse), (max-width: 600px) {
+  .cell .fader .row button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .cell .fader .row {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .fader .track {
+    width: 44px;
+  }
+  .widget-menu .swatch {
+    width: 44px;
+    height: 44px;
+  }
+  .widget-menu .swatches {
+    gap: 0.4em;
+  }
+  .widget-menu label.row,
+  .widget-menu label.inline {
+    min-height: 44px;
+    align-items: center;
+  }
+  .widget-menu input[type="checkbox"],
+  .widget-menu input[type="radio"] {
+    width: 24px;
+    height: 24px;
+  }
+  .dashboards .editor button,
+  .dashboards .bar button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

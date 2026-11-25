@@ -36,7 +36,7 @@ function StopAllWidget({ env }: WidgetProps): ReactElement {
   const t = useT();
   return (
     <button className="fill" {...env.locked("commands:trigger")} onClick={() => void env.run("look.stopall")}>
-      ■ {t.looks}
+      ■ {t.liveW.stopAll}
     </button>
   );
 }
@@ -66,9 +66,9 @@ export const WIDGETS: Record<WidgetKind, ComponentType<WidgetProps>> = {
   xy: ({ w, env }) => <XyPad group={w.target || undefined} label={w.label} onError={env.onError} disabled={!env.may("commands:position")} compact zones={env.zoneChips} inert={env.edit} />,
   // a 3D target (T24): its pad, its Z fader and « Engager »; chosen in the widget's menu. Keyed by the target:
   // another target is another pad (its pending write goes out for the target it was made for)
-  target: ({ w, env }) => <TargetWidget key={w.target ?? ""} id={w.target || undefined} label={w.label} stage={env.targetStage} onError={env.onError} disabled={!env.may("commands:position")} interactive={!env.edit} />,
+  target: ({ w, env }) => <TargetWidget key={w.target ?? ""} canChoose={env.may("show:write")} id={w.target || undefined} label={w.label} stage={env.targetStage} onError={env.onError} disabled={!env.may("commands:position")} interactive={!env.edit} />,
   // a named position (T32): one button that recalls it, lit while its heads hold it
-  position: ({ w, env }) => <PositionButton id={w.target || undefined} label={w.label} disabled={!env.may("commands:position")} inert={env.edit} />,
+  position: ({ w, env }) => <PositionButton id={w.target || undefined} canChoose={env.may("show:write")} label={w.label} disabled={!env.may("commands:position")} inert={env.edit} />,
   // the show's favourite colours (T41): one button each, applied by hand to the widget's group (none: every fixture)
   colours: ({ w, env }) => {
     const { group, label } = groupOf(w, env);

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { expect, request as pwRequest, test as base, type APIRequestContext, type Locator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
+import { expect, request as pwRequest, test as base, type APIRequestContext, type Dialog, type Locator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
 import { command as runCommand } from "./command.js";
 
 /** The UI test server's port, as playwright.config.ts starts it (UI_PORT, 8799 by default). */
@@ -150,6 +150,17 @@ async function launchFromSheet(page: Page, name: string): Promise<void> {
   const dialog = page.getByRole("dialog", { name: `Aperçu avant lancement : ${name}` });
   await dialog.getByRole("button", { name: "Lancer" }).click();
   await expect(dialog).toHaveCount(0);
+}
+
+/** Leaves the edit mode without saving; what was changed is asked about first, and given up. */
+async function leaveEdit(page: Page): Promise<void> {
+  const giveUp = (dialog: Dialog) => void dialog.accept();
+  page.on("dialog", giveUp);
+  try {
+    await page.getByRole("button", { name: "Quitter sans enregistrer" }).click();
+  } finally {
+    page.off("dialog", giveUp);
+  }
 }
 
 /** A bare look for the folder tests, seeded over the five looks of the imported show. */
@@ -563,7 +574,7 @@ test("right-click menu: long names never widen it past the screen, on a computer
 test("Live: the show on the stage plan, top, face or 3D, to rehearse without the kit", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  const toggle = page.getByRole("button", { name: "Scène", exact: true });
+  const toggle = page.getByRole("button", { name: "Plan de scène", exact: true });
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await toggle.click();
   const panel = page.locator(".live-stage-panel");
@@ -576,7 +587,7 @@ test("Live: the show on the stage plan, top, face or 3D, to rehearse without the
   await expect(panel.locator(".plan-scroll")).toBeHidden(); // the 3D view in its place
   await page.reload(); // remembered by this browser
   await expect(page.locator(".live-stage-panel")).toBeVisible();
-  await page.getByRole("button", { name: "Scène", exact: true }).click();
+  await page.getByRole("button", { name: "Plan de scène", exact: true }).click();
   await expect(page.locator(".live-stage-panel")).toHaveCount(0);
   await api(page, "look.stopall");
   expect(errors).toEqual([]);
@@ -604,7 +615,7 @@ test("Live: the bar stays in view while the buttons scroll; pinned, the stage or
   expect((await below(".dash-top .bar")).top).toBe(0); // the bar, with the dashboard's name, stays under the header
 
   // the stage, pinned under the bar: kept by this browser, and never the whole window
-  await page.getByRole("button", { name: "Scène", exact: true }).click();
+  await page.getByRole("button", { name: "Plan de scène", exact: true }).click();
   const pinStage = page.getByRole("button", { name: "Épingler la scène" });
   await expect(pinStage).toHaveAttribute("aria-pressed", "false");
   await far.scrollIntoViewIfNeeded();
@@ -643,13 +654,13 @@ test("Live: the bar stays in view while the buttons scroll; pinned, the stage or
   await page.reload();
   await page.locator(".live-stage-panel").getByRole("button", { name: /Afficher/ }).click();
   await expect(drawing).toBeVisible();
-  await page.getByRole("button", { name: "Scène", exact: true }).click(); // the stage hidden: nothing pinned
+  await page.getByRole("button", { name: "Plan de scène", exact: true }).click(); // the stage hidden: nothing pinned
   await expect(page.getByRole("button", { name: "Épingler la scène" })).toHaveCount(0);
   await expect(page.locator(".dash-top")).not.toHaveClass(/pinned/);
 
   // editing: the tools stay in view (by default), or only the bar once unpinned
   await page.locator(".dash-top .bar .tab", { hasText: "Défilement" }).click();
-  await page.getByRole("button", { name: "✎" }).click();
+  await page.getByRole("button", { name: "Modifier la disposition" }).click();
   const pinTools = page.getByRole("button", { name: "Épingler les outils" });
   await expect(pinTools).toHaveAttribute("aria-pressed", "true");
   await far.scrollIntoViewIfNeeded();
@@ -660,7 +671,7 @@ test("Live: the bar stays in view while the buttons scroll; pinned, the stage or
   await far.scrollIntoViewIfNeeded();
   await expect(page.locator(".palette")).not.toBeInViewport();
   expect((await below(".dash-top .bar")).top).toBe(0);
-  await page.getByRole("button", { name: "✕", exact: true }).first().click();
+  await leaveEdit(page);
   await api(page, "dashboard.delete", { id: "tall" });
   expect(errors).toEqual([]);
 });
@@ -679,7 +690,10 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 375, height: 812 
     try {
       await page.reload();
       await page.locator(".dash-top .bar .tab", { hasText: "Superposition" }).click();
-      await page.getByRole("button", { name: "✎" }).click();
+      await page.getByRole("button", { name: "Modifier la disposition" }).click();
+      // pinned by default except on a phone, where the tools would take most of the screen: pinned here on purpose
+      const pin = page.getByRole("button", { name: "Épingler les outils" });
+      if ((await pin.getAttribute("aria-pressed")) !== "true") await pin.click();
       await page.evaluate(() => window.scrollTo(0, 250));
       const search = page.getByRole("textbox", { name: "Chercher un look ou un instantané" });
       await search.evaluate((element) => {
@@ -724,7 +738,7 @@ test("Live: the beams on the stage and a look's preview on hover can both be lef
   await api(page, "venue.fixture.orient", { id: "bar-0", facing: "houseLeft" });
   await page.reload();
   await api(page, "look.go", { id: "masks" });
-  await page.getByRole("button", { name: "Scène", exact: true }).click();
+  await page.getByRole("button", { name: "Plan de scène", exact: true }).click();
   const panel = page.locator(".live-stage-panel");
   const beams = page.getByRole("button", { name: "Faisceaux" });
   await expect(beams).toHaveAttribute("aria-pressed", "true");
@@ -741,7 +755,7 @@ test("Live: the beams on the stage and a look's preview on hover can both be lef
   await page.screenshot({ path: "test-results/live-stage-no-beams.png" });
 
   // the hover preview, switched off: a look button keeps its plain title
-  const peek = page.locator(".dash-top .bar").getByRole("button", { name: "Aperçu", exact: true });
+  const peek = page.locator(".dash-top .bar").getByRole("button", { name: "Aperçu au survol", exact: true });
   await expect(peek).toHaveAttribute("aria-pressed", "true");
   await peek.click();
   await expect(peek).toHaveAttribute("aria-pressed", "false");
@@ -759,7 +773,7 @@ test("Live: the beams on the stage and a look's preview on hover can both be lef
 test("an LED bar is one rectangle: glued heads on the plan and in a look's strip, a gap only between two bars", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.getByRole("button", { name: "Scène", exact: true }).click();
+  await page.getByRole("button", { name: "Plan de scène", exact: true }).click();
   const panel = page.locator(".live-stage-panel");
   await api(page, "look.go", { id: "masks" });
   // the plan: heads side by side without a border of their own, and one outline around the bar
@@ -1057,7 +1071,7 @@ test("roles: a volunteer sees only Live and their account; a right taken away gr
   await login(page, "5678");
   expect(await page.locator("nav.pages button").allTextContents()).toEqual(["Live", "Mon compte"]);
   await expect(page.locator(".dgrid button", { hasText: "Panic neutre" })).toBeEnabled();
-  await expect(page.getByRole("button", { name: "✎" })).toHaveCount(0); // no layout editing
+  await expect(page.getByRole("button", { name: "Modifier la disposition" })).toHaveCount(0); // no layout editing
   await page.getByRole("button", { name: "Quitter" }).click();
   await login(page, "9999");
   await page.locator("nav.pages button", { hasText: "Réglages" }).click();
@@ -1195,7 +1209,7 @@ test("tablet, editing a dashboard: a blank strip on the right scrolls, widgets s
   const page = await ctx.newPage();
   const errors = watchErrors(page);
   await login(page);
-  await page.getByRole("button", { name: "✎" }).click();
+  await page.getByRole("button", { name: "Modifier la disposition" }).click();
   await page.getByLabel("Colonnes").fill("24"); // wider than the tablet: the grid scrolls sideways too
   await expect.poll(() => page.locator(".dgrid-scroll").evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
   const gutter = page.locator(".scroll-gutter");
@@ -1244,7 +1258,7 @@ test("tablet, editing a dashboard: a blank strip on the right scrolls, widgets s
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await expect.poll(column).not.toBe(before);
   expect(await page.evaluate<number>("window.scrollY")).toBe(scrollBefore);
-  await page.getByRole("button", { name: "✕", exact: true }).first().click(); // cancel: nothing saved
+  await leaveEdit(page); // cancel: nothing saved
   await expect(page.locator(".scroll-gutter")).toHaveCount(0);
   expect(errors).toEqual([]);
   await ctx.close();
@@ -1283,7 +1297,7 @@ test("layout editing: drag to move, a corner to resize, magnetic grid on or off,
   await login(page);
   const [dash] = (await api(page, "dashboard.list")) as { widgets: { id: string; kind: string; target?: string; x: number; y: number; w: number }[] }[];
   const hole = dash!.widgets.find((w) => w.kind === "look" && w.target === "hole")!;
-  await page.getByRole("button", { name: "✎" }).click();
+  await page.getByRole("button", { name: "Modifier la disposition" }).click();
   const cell = page.locator(`.dgrid .cell[data-widget="${hole.id}"]`);
   const grid = page.locator(".dgrid.fine");
   const pos = page.locator(".dashboards .editor .hint");
@@ -1326,7 +1340,7 @@ test("layout editing: drag to move, a corner to resize, magnetic grid on or off,
   await page.getByRole("button", { name: "Grille magnétique" }).click(); // back on for the other tests
   await page.getByLabel("Colonnes").fill("32");
   await expect.poll(() => page.locator(".dgrid-scroll").evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
-  await page.getByRole("button", { name: "✕", exact: true }).first().click(); // cancel: nothing saved
+  await leaveEdit(page); // cancel: nothing saved
   await expect(page.locator(".dgrid-scroll")).toBeVisible();
   expect(((await api(page, "dashboard.list")) as { columns: number }[])[0]!.columns).toBe(columns);
   expect(errors).toEqual([]);
@@ -1370,7 +1384,7 @@ test("exclusive groups as radio buttons: chosen from a button's menu, each relea
     expect(playing).toContain(c.target);
     expect(playing).not.toContain(a.target);
     // while arranging, each button says its set; two chosen at once are taken out of every set
-    await page.getByRole("button", { name: "✎" }).click();
+    await page.getByRole("button", { name: "Modifier la disposition" }).click();
     await expect(page.locator(`.dgrid .cell[data-widget="${a.id}"] .set-mark`)).toContainText(first!);
     await page.locator(`.dgrid .cell[data-widget="${a.id}"]`).click();
     await page.locator(`.dgrid .cell[data-widget="${c.id}"]`).click({ modifiers: ["ControlOrMeta"] });
@@ -1380,7 +1394,7 @@ test("exclusive groups as radio buttons: chosen from a button's menu, each relea
     await expect.poll(async () => [...(await setOf(a.target!)), ...(await setOf(c.target!))]).toEqual([]);
     await expect(page.locator(`.dgrid .cell[data-widget="${a.id}"] .set-mark`)).toHaveCount(0);
     await page.screenshot({ path: "test-results/exclusive-sets.png" });
-    await page.getByRole("button", { name: "✔" }).click();
+    await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
   } finally {
     await api(page, "look.stopall");
     const now = await groups();
@@ -1403,7 +1417,7 @@ test("layout editing: several widgets selected (Ctrl/⌘, Shift for a frame) get
   const [x1, y1, x2, y2] = [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x + a.w, b.x + b.w), Math.max(a.y + a.h, b.y + b.h)];
   const framed = dash!.widgets.filter((w) => w.x + w.w / 2 > x1 && w.x + w.w / 2 < x2 && w.y + w.h / 2 > y1 && w.y + w.h / 2 < y2);
   expect(framed.length).toBeGreaterThan(2);
-  await page.getByRole("button", { name: "✎" }).click();
+  await page.getByRole("button", { name: "Modifier la disposition" }).click();
   const cell = (id: string) => page.locator(`.dgrid .cell[data-widget="${id}"]`);
   await cell(a.id).click();
   await cell(looks[1]!.id).click({ modifiers: ["ControlOrMeta"] });
@@ -1418,7 +1432,7 @@ test("layout editing: several widgets selected (Ctrl/⌘, Shift for a frame) get
   await panel.getByRole("radio", { name: "rouge" }).click();
   await panel.getByLabel("Mode").selectOption("momentary");
   await page.screenshot({ path: "test-results/dashboard-multi-select.png" });
-  await page.getByRole("button", { name: "✔" }).click();
+  await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
   const saved = ((await api(page, "dashboard.list")) as typeof dash[])[0]!.widgets.filter((w) => framed.some((f) => f.id === w.id));
   expect(saved.every((w) => w.kind === "preview" || w.color === "#ef4444")).toBe(true);
   expect(saved.filter((w) => w.kind === "look").every((w) => w.mode === "momentary")).toBe(true);
@@ -1435,19 +1449,19 @@ test("dashboards: a new one, a look dragged from the palette, undo and redo, a s
   await api(page, "look.go", { id: "breath" });
   await api(page, "snapshot.save", { name: "Respire" });
   await api(page, "look.stopall");
-  await page.getByRole("button", { name: "✎" }).click();
+  await page.getByRole("button", { name: "Modifier la disposition" }).click();
   await page.getByRole("button", { name: "+ Nouveau" }).click();
   await expect(page.locator(".dashboards .bar .tab.active")).toContainText("Nouveau dashboard");
   await page.getByLabel("Nom", { exact: true }).fill("Louange");
   const grid = page.locator(".dgrid.fine");
   await page.locator(".palette .chips.bound .chip", { hasText: "hole" }).dragTo(grid, { targetPosition: { x: 200, y: 20 } });
   await expect(grid.locator(".cell", { hasText: "hole" })).toHaveCount(1);
-  await page.getByRole("button", { name: "Annuler" }).click();
+  await page.getByRole("button", { name: "Défaire" }).click();
   await expect(grid.locator(".cell", { hasText: "hole" })).toHaveCount(0);
   await page.getByRole("button", { name: "Rétablir" }).click();
   await expect(grid.locator(".cell", { hasText: "hole" })).toHaveCount(1);
   await page.locator(".palette .chips.bound .chip", { hasText: "Respire" }).click(); // a click adds it under the others
-  await page.getByRole("button", { name: "✔" }).click();
+  await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
   await expect(page.locator(".dashboards .bar .tab.active")).toContainText("Louange");
   await page.locator(".dgrid button.snapshot", { hasText: "Respire" }).click();
   await expect.poll(async () => ((await api(page, "look.list")) as { id: string; active: boolean }[]).find((l) => l.id === "breath")?.active).toBe(true);
@@ -1456,10 +1470,10 @@ test("dashboards: a new one, a look dragged from the palette, undo and redo, a s
   await page.screenshot({ path: "test-results/kiosk.png" });
   await page.getByRole("button", { name: "Plein écran" }).click();
   await expect(page.locator(".sidebar")).toBeVisible();
-  await page.getByRole("button", { name: "✎" }).click();
+  await page.getByRole("button", { name: "Modifier la disposition" }).click();
   await page.locator(".dash-manage").getByRole("button", { name: "Supprimer" }).click();
   await expect(page.locator(".dashboards .bar .tab", { hasText: "Louange" })).toHaveCount(0);
-  await page.getByRole("button", { name: "✕", exact: true }).first().click();
+  await leaveEdit(page);
   await api(page, "look.stopall");
   await api(page, "snapshot.delete", { id: "respire" });
   expect(errors).toEqual([]);
@@ -1471,21 +1485,21 @@ test("dashboards: a snapshot widget gets its snapshot from the edit panel, as fr
   await login(page);
   await api(page, "snapshot.save", { name: "Cible essai" });
   await api(page, "snapshot.save", { name: "Autre essai" });
-  await page.getByRole("button", { name: "✎" }).click();
+  await page.getByRole("button", { name: "Modifier la disposition" }).click();
   await page.getByRole("button", { name: "+ Nouveau" }).click();
   await expect(page.locator(".dashboards .bar .tab.active")).toContainText("Nouveau dashboard");
   await page.locator(".palette .chips:not(.bound) .chip", { hasText: "Instantané" }).click(); // added unbound, and selected
   const panel = page.locator("section.editor:not(.many)");
   await panel.getByLabel("Pilote").selectOption({ label: "Cible essai" });
   await expect(page.locator(".dgrid .cell button.snapshot", { hasText: "Cible essai" })).toBeVisible();
-  await page.getByRole("button", { name: "✔" }).click();
+  await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
   await expect(page.locator(".dgrid button.snapshot", { hasText: "Cible essai" })).toBeVisible();
   type Saved = { name: string; widgets: { id: string; kind: string; target?: string }[] };
   const saved = ((await api(page, "dashboard.list")) as Saved[]).find((d) => d.name === "Nouveau dashboard")!;
   expect(saved.widgets.filter((w) => w.kind === "snapshot").map((w) => w.target)).toEqual(["cible-essai"]);
   // the snapshot deleted: the widget keeps its target, said « introuvable » in the panel rather than « — »
   await api(page, "snapshot.delete", { id: "cible-essai" });
-  await page.getByRole("button", { name: "✎" }).click();
+  await page.getByRole("button", { name: "Modifier la disposition" }).click();
   await page.locator(`.dgrid .cell[data-widget="${saved.widgets[0]!.id}"]`).click();
   await expect(panel.getByLabel("Pilote")).toHaveValue("cible-essai");
   await expect(panel.getByLabel("Pilote").locator("option:checked")).toHaveText("cible-essai (introuvable)");
@@ -1499,13 +1513,13 @@ test("dashboards: a snapshot widget gets its snapshot from the edit panel, as fr
   await page.locator(".palette .chips:not(.bound) .chip", { hasText: "Tap tempo" }).click();
   await expect(panel.getByLabel("Libellé")).toBeVisible();
   await expect(panel.getByLabel("Pilote")).toHaveCount(0);
-  await page.getByRole("button", { name: "✔" }).click();
+  await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
   const cleared = ((await api(page, "dashboard.list")) as Saved[]).find((d) => d.name === "Nouveau dashboard")!;
   expect(cleared.widgets.find((w) => w.kind === "snapshot")).not.toHaveProperty("target");
-  await page.getByRole("button", { name: "✎" }).click();
+  await page.getByRole("button", { name: "Modifier la disposition" }).click();
   await page.locator(".dash-manage").getByRole("button", { name: "Supprimer" }).click();
   await expect(page.locator(".dashboards .bar .tab", { hasText: "Nouveau dashboard" })).toHaveCount(0);
-  await page.getByRole("button", { name: "✕", exact: true }).first().click();
+  await leaveEdit(page);
   await api(page, "snapshot.delete", { id: "autre-essai" });
   expect(errors).toEqual([]);
 });
@@ -2334,7 +2348,7 @@ test("dashboards: in the edit panel, what « Relire » said goes with the widget
     const dca = widgets.find((w) => w.kind === "group-fader" && w.target);
     const look = widgets.find((w) => w.kind === "look" && w.target);
     expect(dca && look, "a DCA and a look button on the first dashboard").toBeTruthy();
-    await page.getByRole("button", { name: "✎" }).click();
+    await page.getByRole("button", { name: "Modifier la disposition" }).click();
     const cell = (id: string) => page.locator(`.dgrid .cell[data-widget="${id}"]`);
     await cell(dca!.id).click();
     const panel = page.locator("section.editor:not(.many)");
@@ -2348,7 +2362,7 @@ test("dashboards: in the edit panel, what « Relire » said goes with the widget
     await cell(dca!.id).click(); // back: its reason again, nothing said yet
     await expect(again).toBeVisible();
     await expect(still).toHaveText("");
-    await page.getByRole("button", { name: "✕", exact: true }).first().click(); // out of edit mode, unsaved
+    await leaveEdit(page); // out of edit mode, unsaved
   } finally {
     await page.unroute("**/api/plugins/light/commands/group.list");
   }
@@ -2586,7 +2600,7 @@ test("dashboards: « Relire » in the edit panel that reads an empty list gives 
     await api(page, "dashboard.put", { dashboard: { id: "t54-empty-panel", name: "Panneau vide", columns: 12, widgets: [{ id: "s", kind: "snapshot", x: 0, y: 0, w: 2, h: 1 }] } });
     await page.reload();
     await page.locator(".dashboards .bar .tab", { hasText: "Panneau vide" }).click();
-    await page.getByRole("button", { name: "✎" }).click();
+    await page.getByRole("button", { name: "Modifier la disposition" }).click();
     await page.locator('.dgrid .cell[data-widget="s"]').click();
     const panel = page.locator("section.editor:not(.many)");
     const again = panel.locator(".read-why").getByRole("button", { name: "Relire" });
@@ -2596,7 +2610,7 @@ test("dashboards: « Relire » in the edit panel that reads an empty list gives 
     await page.keyboard.press("Enter");
     await expect(panel.locator(".read-why")).toHaveCount(0);
     await expect(panel.getByLabel("Libellé")).toBeFocused();
-    await page.getByRole("button", { name: "✕", exact: true }).first().click(); // out of edit mode, unsaved
+    await leaveEdit(page); // out of edit mode, unsaved
   } finally {
     await page.unroute("**/api/plugins/light/commands/snapshot.list");
     await api(page, "dashboard.delete", { id: "t54-empty-panel" });
@@ -2623,8 +2637,9 @@ test("dashboards: « Relire » that reads an empty list for a widget without tar
     answer = "empty";
     await again.focus();
     await page.keyboard.press("Enter");
-    await expect(menu.locator(".read-why")).toHaveCount(0); // read: nothing to choose, no picker
-    await expect(menu.getByLabel("Pilote")).toHaveCount(0);
+    await expect(menu.locator(".read-why")).toHaveCount(0); // read: nothing to choose: the picker stays greyed, and says where to make one
+    await expect(menu.getByLabel("Pilote")).toBeDisabled();
+    await expect(menu.getByText(/Aucun instantané à lier/)).toBeVisible();
     await expect(menu.getByLabel("Libellé")).toBeFocused();
     await page.keyboard.press("Escape");
   } finally {
@@ -8389,10 +8404,10 @@ test("channel fader: on a dashboard, it drives its channels", async ({ page }) =
   await login(page);
   await api(page, "look.stopall");
   await api(page, "fader.put", { fader: { id: "blanc", name: "Blanc", channels: [{ fixture: "bar-0", offset: 2 }], level: 0 } });
-  await page.getByRole("button", { name: "✎" }).click();
+  await page.getByRole("button", { name: "Modifier la disposition" }).click();
   await page.locator(".palette").getByRole("button", { name: "Fader de canaux", exact: true }).click();
   await page.locator(".dashboards .editor select").first().selectOption("blanc");
-  await page.getByRole("button", { name: "✔" }).click();
+  await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
   const fader = page.getByLabel("Fader de canaux Blanc");
   await expect(fader).toBeVisible();
   await fader.fill("1000");
@@ -8702,12 +8717,12 @@ test("dashboard buttons: on while held (momentary), or on/off (latch)", async ({
   await login(page);
   await api(page, "look.stopall");
   const active = async () => ((await api(page, "look.list")) as { id: string; active: boolean }[]).find((l) => l.id === "masks")!.active;
-  await page.getByRole("button", { name: "✎" }).click();
+  await page.getByRole("button", { name: "Modifier la disposition" }).click();
   const masksCell = page.locator(".dgrid .cell", { has: page.locator("button.look", { hasText: "masks" }) });
   await masksCell.click(); // selects the widget in edit mode (its button does not take clicks there)
   await expect.poll(active).toBe(false); // editing never fires
   await page.getByLabel("Mode").selectOption("momentary");
-  await page.getByRole("button", { name: "✔" }).click();
+  await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
   const button = page.locator(".dgrid button.look", { hasText: "masks" });
   await button.hover();
   await page.mouse.down();
@@ -8721,20 +8736,20 @@ test("dashboard buttons: on while held (momentary), or on/off (latch)", async ({
   await hole.click();
   await expect(hole).not.toHaveClass(/on/);
   // back to latch for the other tests
-  await page.getByRole("button", { name: "✎" }).click();
+  await page.getByRole("button", { name: "Modifier la disposition" }).click();
   await masksCell.click();
   await page.getByLabel("Mode").selectOption("latch");
-  await page.getByRole("button", { name: "✔" }).click();
+  await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
   expect(errors).toEqual([]);
 });
 
 test("dashboard editor: add a label widget and save", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.getByRole("button", { name: "✎" }).click();
+  await page.getByRole("button", { name: "Modifier la disposition" }).click();
   await page.locator(".palette").getByRole("button", { name: "Titre", exact: true }).click();
   await page.locator(".editor").getByLabel("Libellé", { exact: true }).fill("Mon repère");
-  await page.getByRole("button", { name: "✔" }).click();
+  await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
   await expect(page.locator(".w-label", { hasText: "Mon repère" })).toBeVisible();
   await page.reload();
   await expect(page.locator(".w-label", { hasText: "Mon repère" })).toBeVisible(); // saved on the server
@@ -9282,9 +9297,9 @@ test("venue: a rectangular zone made from its size, shown on the plan, then dele
 test("live stage widget on a dashboard", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.getByRole("button", { name: "✎" }).click();
+  await page.getByRole("button", { name: "Modifier la disposition" }).click();
   await page.locator(".palette").getByRole("button", { name: "Scène en direct", exact: true }).click();
-  await page.getByRole("button", { name: "✔" }).click();
+  await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
   const widget = page.locator(".preview-widget svg");
   await expect(widget).toBeVisible();
   await expect(widget.locator("g.fixture")).toHaveCount(3);
@@ -9566,12 +9581,12 @@ test("preview before launch: edit mode opens no sheet", async ({ page }) => {
     await login(page);
     await page.getByRole("button", { name: "Voir avant de lancer" }).click();
     await api(page, "look.stopall");
-    await page.getByRole("button", { name: "✎" }).click();
+    await page.getByRole("button", { name: "Modifier la disposition" }).click();
     const button = page.locator(".dgrid .cell button", { hasText: "hole" }).first();
     await button.click({ force: true });
     await expect(page.getByRole("dialog", { name: /Aperçu avant lancement/ })).toHaveCount(0);
   } finally {
-    const done = page.getByRole("button", { name: "✔" });
+    const done = page.getByRole("button", { name: "Enregistrer", exact: true });
     if (await done.isVisible().catch(() => false)) await done.click().catch(() => undefined);
     await api(page, "look.stopall").catch(() => undefined);
   }
@@ -9709,10 +9724,10 @@ test("accessibility: icon buttons have names, empty lists and searches say so, t
   const errors = watchErrors(page);
   await login(page);
   // Live: the song navigation is named, not only drawn
-  await expect(page.getByRole("button", { name: "Chant précédent" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Chant suivant" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Section précédente" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Section suivante" })).toBeVisible();
   // the keyboard focus is an accent ring
-  await page.getByRole("button", { name: "Chant suivant" }).focus();
+  await page.locator(".dgrid button.look").first().focus();
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Tab");
   const outline = await page.evaluate<string>("getComputedStyle(document.activeElement).outlineStyle");
@@ -11482,7 +11497,7 @@ test("motion lock: a group widget under the global lock says so visibly; in edit
     await expect(toast).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: "test-results/t26-lock-group-widget.png" });
     // edit mode: the widget is not a disabled button, a drag moves it
-    await page.getByRole("button", { name: "✎" }).click();
+    await page.getByRole("button", { name: "Modifier la disposition" }).click();
     const cell = page.locator(".dgrid.fine.editing > .cell", { has: page.getByTestId("motion-lock-widget") });
     await cell.scrollIntoViewIfNeeded();
     const before = await cell.getAttribute("style");
@@ -11493,7 +11508,7 @@ test("motion lock: a group widget under the global lock says so visibly; in edit
     await page.mouse.up();
     await expect.poll(() => cell.getAttribute("style")).not.toBe(before);
     expect(await headLock(page)).toBe("soft"); // the drag pressed nothing
-    await page.getByRole("button", { name: "✕", exact: true }).first().click();
+    await leaveEdit(page);
   } finally {
     await asDesk(page, "motion.unfreeze");
     await api(page, "dashboard.put", { dashboard: dash });
@@ -11889,14 +11904,14 @@ test("target pad: without commands:position it is drawn and sends nothing; while
   await login(page);
   await withTargetPad(page, async (pad) => {
     // arranging: « Engager » engages nothing, the widget is selected and can be dragged (nothing disabled)
-    await page.getByRole("button", { name: "✎" }).click();
+    await page.getByRole("button", { name: "Modifier la disposition" }).click();
     const engage = pad.getByTestId("target-engage");
     await expect(engage).not.toHaveAttribute("disabled");
     await expect(engage).toHaveAttribute("aria-disabled", "true");
     await engage.click({ force: true });
     await expect(page.locator('.dgrid .cell[data-widget="t24-pad"]')).toHaveClass(/selected/);
     expect((await listedTarget(page, "t24"))!.engaged).toBe(false);
-    await page.getByRole("button", { name: "✔" }).click();
+    await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
     // read only (no commands:position): drawn, nothing sent
     const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 }, baseURL: `http://127.0.0.1:${PORT}`, locale: "fr-FR" });
     const reader = await ctx.newPage();
@@ -12598,7 +12613,7 @@ test("dashboards: « A » in a multiple selection says what it colours: a positi
     const added = [0, 1].map((x) => ({ id: `t32-a-${x}`, kind: "position", target: "t32-a", x: x * 2, y: bottom, w: 2, h: 1 }));
     await api(page, "dashboard.put", { dashboard: { ...dash, widgets: [...dash.widgets, ...added] } });
     await page.reload();
-    await page.getByRole("button", { name: "✎" }).click();
+    await page.getByRole("button", { name: "Modifier la disposition" }).click();
     const cell = (id: string) => page.locator(`.dgrid .cell[data-widget="${id}"]`);
     const panel = page.locator(".dashboards .editor.many");
     await cell("t32-a-0").scrollIntoViewIfNeeded();

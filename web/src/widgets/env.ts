@@ -48,6 +48,12 @@ export interface Tempo {
   /** MIDI clock ticks arrive (Ableton plays), followed or not. */
   clock?: boolean;
 }
+/** A song as the Live needs it: its title and its sections, in order (song.list). */
+export interface SongInfo {
+  id: string;
+  title: string;
+  sections: { id: string; name: string }[];
+}
 export interface SongState {
   song?: string;
   section?: string;
@@ -77,6 +83,10 @@ export interface WidgetEnv {
   state: LightState | null;
   tempo: Tempo | null;
   song: SongState;
+  /** The show's songs (null: not read yet): the navigation says titles, a section widget picks one. */
+  songs: SongInfo[] | null;
+  /** Which lists are read at least once: before, a widget's target is not said missing, only still being read. */
+  listsRead: { looks: boolean; groups: boolean; faders: boolean; snapshots: boolean };
   glide: Glide;
   /** The grand master as dragged, until the server says it (a fader must not jump back mid-gesture). */
   gm: number | null;

@@ -1,5 +1,6 @@
 /** UI texts, FR + EN (docs/specs/ui-dashboards.md). */
 import { auditionFr, auditionEn } from "./definition-audition-text.js";
+import { enLive, frLive } from "./i18n-live.js";
 import type { MidiType } from "./mappingActions.js";
 
 const fr = {
@@ -2017,7 +2018,7 @@ const fr = {
   useNewShow: "Importer plutôt dans un nouveau show",
   createAndImport: "Créer le show et importer",
   importNewShowDone: "Show créé, importé et ouvert :",
-  liveStageToggle: "Scène",
+  liveStageToggle: "Plan de scène",
   liveStageHelp: "Le show sur le plan de la scène, tel qu'il sort : en veille aussi, ou sans le matériel branché, pour répéter. Vue de dessus, de face ou en 3D.",
   pinStage: "Épingler la scène",
   pinStageHelp: "Garde la scène en vue sous la barre quand on fait défiler les boutons",
@@ -2030,7 +2031,7 @@ const fr = {
   stageGobosHelp: "Afficher le motif de la roue à l’endroit où le faisceau touche le sol",
   stageBeams: "Faisceaux",
   stageBeamsHelp: "Dessine les faisceaux sur la scène (cônes de lumière, flèches de l'orientation) ; coupés, un projecteur allumé brille seulement",
-  hoverPeekToggle: "Aperçu",
+  hoverPeekToggle: "Aperçu au survol",
   hoverPeekHelp: "Aperçu des couleurs d'un look quand la souris reste sur son bouton",
   previewFirstToggle: "Voir avant de lancer",
   previewFirstHelp: "Un appui sur un bouton de look ouvre d'abord son aperçu : Lancer ou Annuler. Actif par défaut sur un écran tactile",
@@ -2047,6 +2048,7 @@ const fr = {
   advanced: "Avancé",
   advancedHelp: "Ouvre l'éditeur complet de ce que le widget pilote : le look, le DCA ou le fader de canaux",
   widgetSettings: "Réglages du widget",
+  liveW: frLive,
   fixtureSettings: "Réglages de l'appareil",
   fixtureColor: "Couleur de repère",
   fixtureColorHelp: "Pour reconnaître l'appareil d'un coup d'œil (patch, scène, arbres de canaux) ; jamais envoyée à l'appareil.",
@@ -2409,7 +2411,7 @@ const fr = {
   undo: "Annuler",
   redo: "Rétablir",
   fullScreen: "Plein écran",
-  fullScreenHelp: "Plein écran pour jouer : seulement les dashboards, et l'écran reste allumé (Échap pour sortir)",
+  fullScreenHelp: "Plein écran pour jouer : seulement les dashboards, et l'écran reste allumé (Échap ou ⤡ pour sortir)",
   dashboardName: "Nom",
   newDashboard: "Nouveau",
   generateDashboard: "Générer depuis le show",
@@ -4841,7 +4843,7 @@ const en: typeof fr = {
   useNewShow: "Import into a new show instead",
   createAndImport: "Create the show and import",
   importNewShowDone: "Show created, imported and opened:",
-  liveStageToggle: "Stage",
+  liveStageToggle: "Stage plan",
   liveStageHelp: "The show on the stage plan, as it goes out: on standby too, or without the kit plugged in, to rehearse. Top, face or 3D view.",
   pinStage: "Pin the stage",
   pinStageHelp: "Keeps the stage in view under the bar while the buttons scroll",
@@ -4854,7 +4856,7 @@ const en: typeof fr = {
   stageGobosHelp: "Show the wheel pattern where the beam hits the floor",
   stageBeams: "Beams",
   stageBeamsHelp: "Draws the beams on the stage (light cones, arrows of where fixtures point); off, a lit fixture only glows",
-  hoverPeekToggle: "Preview",
+  hoverPeekToggle: "Hover preview",
   hoverPeekHelp: "A look's colours when the mouse rests on its button",
   previewFirstToggle: "Preview before launch",
   previewFirstHelp: "Pressing a look button first opens its preview: Start or Cancel. On by default on a touch screen",
@@ -4871,6 +4873,7 @@ const en: typeof fr = {
   advanced: "Advanced",
   advancedHelp: "Opens the full editor of what the widget drives: the look, the DCA or the channel fader",
   widgetSettings: "Widget settings",
+  liveW: enLive,
   fixtureSettings: "Fixture settings",
   fixtureColor: "Marker colour",
   fixtureColorHelp: "To tell the fixture at a glance (patch, stage, channel trees); never sent to the fixture.",
@@ -5230,7 +5233,7 @@ const en: typeof fr = {
   undo: "Undo",
   redo: "Redo",
   fullScreen: "Full screen",
-  fullScreenHelp: "Full screen to play: the dashboards only, and the screen stays awake (Esc to leave)",
+  fullScreenHelp: "Full screen to play: the dashboards only, and the screen stays awake (Esc or ⤡ to leave)",
   dashboardName: "Name",
   newDashboard: "New",
   generateDashboard: "Generate from the show",

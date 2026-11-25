@@ -3,7 +3,7 @@ import { useT } from "../i18n-context";
 import { FaderTrack } from "../components/FaderTrack";
 import { applyColour, ColourPresetPicker, releaseColour } from "../components/ColourFavorites";
 import { useColoursApplied } from "../hooks/useColourPresets";
-import { SmoothedMark } from "./marks";
+import { MissingCell, SmoothedMark } from "./marks";
 import { pressHandlers } from "./press";
 import type { WidgetProps } from "./env";
 
@@ -31,7 +31,7 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- cleanup only, `run` of the last render is enough
     [],
   );
-  if (!g) return <div className="fill missing">{w.target}</div>;
+  if (!g) return <MissingCell target={w.target} read={env.listsRead.groups} canChoose={env.may("show:write")} />;
   // stop mode: the fader is shown where the DCA really is (on the mark when pushed past it)
   const shown = g.limits?.mode === "scale" ? (g.master?.level ?? 1) : Math.min(g.limits?.max ?? 1, Math.max(g.limits?.min ?? 0, g.master?.level ?? 1));
   const sent = env.glide.groups[g.id];

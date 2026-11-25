@@ -361,7 +361,8 @@ export function StagePlan({
     return () => watch.disconnect();
   }, []);
   const drawScale = Math.min(drawnWidth / W, (height ?? Infinity) / H);
-  const nameSize = Math.min(height === undefined ? 14 : 48, NAME_PX / drawScale);
+  // a name keeps NAME_PX on screen, however small the drawing is (a phone): the cap only stops an enormous one
+  const nameSize = Math.min(height === undefined ? 30 : 48, NAME_PX / drawScale);
   const ghostNameSize = Math.min(48, NAME_PX / drawScale);
 
   /** Each fixture's body as drawn: its heads, size, turn, and the room it takes around its centre. */
@@ -423,7 +424,7 @@ export function StagePlan({
   const pxPerMetre = scale * Math.min(drawnWidth / VW, (height ?? Infinity) / VH);
   // zone names: readable at any zoom (12 px on screen at least), inside the zone at its top, else at its bottom, never
   // one over another (stacked zones); the rest on hover (their title)
-  const zoneNameSize = Math.min(height === undefined ? 16 : 48, 12 / drawScale);
+  const zoneNameSize = Math.min(height === undefined ? 30 : 48, 12 / drawScale);
   const zoneTitle = (zone: PlanZone) => `${zone.name}${zone.protected ? ` (${t.protectedZone})` : ""}${zone.noAim ? ` (${t.noAimZone})` : ""}`;
   const zoneNames = placeLabels(
     shown.zones.map((z) => {

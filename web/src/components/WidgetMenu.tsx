@@ -8,7 +8,7 @@ import { useFloatingMenu } from "./menu";
 import { LookPeek } from "./LookPeek";
 import { RereadButton, RereadStill, useReread } from "./RereadButton";
 import { SmoothingField, type Smoothing } from "./SmoothingField";
-import { targetListOf, type ButtonMode, type TargetList, type Widget, type WidgetKind } from "../dashboard-layout";
+import { targetListOf, targetRequired, type ButtonMode, type TargetList, type Widget, type WidgetKind } from "../dashboard-layout";
 import type { Texts } from "../i18n";
 
 /** What the menu reads and changes of a widget: not its place on the grid. */
@@ -123,6 +123,7 @@ export function TargetSelect({ kind, value, lists, readStates, field = false, ne
 }): ReactElement | null {
   const t = useT();
   const whyId = useId();
+  const emptyId = useId();
   const selectRef = useRef<HTMLSelectElement>(null);
   /**
    * « Relire » has the focus: once the list is read the button goes with its reason, and the focus it had goes to the
@@ -140,16 +141,19 @@ export function TargetSelect({ kind, value, lists, readStates, field = false, ne
     if (!read || !againFocused.current) return;
     againFocused.current = false;
     // the button is gone with its reason: the focus it had would fall to the page. Nothing to choose (an empty list,
-    // no target): the picker is gone too, the control after it gets the focus
-    (selectRef.current ?? next?.current)?.focus();
+    // no target): the picker is gone (or greyed, saying why), the control after it gets the focus
+    const picker = selectRef.current;
+    (picker && !picker.disabled ? picker : next?.current)?.focus();
   }, [read, next]);
   const options = read ?? [];
   const missing = Boolean(list && value && !options.some((x) => x.id === value));
-  if (!options.length && !missing && !why) return null;
+  // nothing to choose from, for a widget that needs a target: the field stays, empty, and says where to make one
+  const nothing = Boolean(read && list && !options.length && !missing && !why && targetRequired(kind));
+  if (!options.length && !missing && !why && !nothing) return null;
   const name = kind === "look" ? t.assignLook : kind === "target" ? t.targets.aimTarget : t.assignTarget;
   const select = (
     // a list not read yet: nothing to choose, and « — » not chosen by mistake while it comes
-    <select ref={selectRef} aria-label={field ? undefined : name} disabled={!read} aria-busy={busy} aria-describedby={why ? whyId : undefined} value={value ?? ""} onChange={(e) => onChange(e.target.value || undefined)}>
+    <select ref={selectRef} aria-label={field ? undefined : name} disabled={!read || nothing} aria-busy={busy} aria-describedby={why ? whyId : nothing ? emptyId : undefined} value={value ?? ""} onChange={(e) => onChange(e.target.value || undefined)}>
       <option value="">{kind === "motion-lock" ? t.motionLock.allHeads : "—"}</option>
       {missing && <option value={value}>{read ? t.targetMissing.replace("{id}", () => value!) : value}</option>}
       {options.map((x) => (
@@ -171,6 +175,11 @@ export function TargetSelect({ kind, value, lists, readStates, field = false, ne
       onBlur={(e) => document.activeElement !== e.currentTarget && (againFocused.current = false)}
     />
   );
+  const empty = nothing && list && (
+    <small className="hint no-target" id={emptyId}>
+      {t.liveW.noTarget[list]}
+    </small>
+  );
   return field ? (
     <>
       <label className="field">
@@ -178,11 +187,13 @@ export function TargetSelect({ kind, value, lists, readStates, field = false, ne
         {select}
       </label>
       {reason}
+      {empty}
     </>
   ) : (
     <>
       {select}
       {reason}
+      {empty}
     </>
   );
 }

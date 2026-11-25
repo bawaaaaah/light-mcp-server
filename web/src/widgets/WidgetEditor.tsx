@@ -33,18 +33,18 @@ export function WidgetEditor({ w, columns, step, lists, readStates, onRetry, onP
           ))}
         </select>
       )}
-      <button onClick={() => onPatch({ x: Math.max(0, w.x - step) })}>←</button>
-      <button onClick={() => onPatch({ x: Math.min(columns - w.w, w.x + step) })}>→</button>
-      <button onClick={() => onPatch({ y: Math.max(0, w.y - step) })}>↑</button>
-      <button onClick={() => onPatch({ y: w.y + step })}>↓</button>
-      <button onClick={() => onPatch({ w: Math.max(step, w.w - step) })}>⇠</button>
-      <button onClick={() => onPatch({ w: Math.min(columns, w.w + step) })}>⇢</button>
-      <button onClick={() => onPatch({ h: Math.max(step, w.h - step) })}>⇡</button>
-      <button onClick={() => onPatch({ h: w.h + step })}>⇣</button>
-      <span className="hint">
+      <button aria-label={t.liveW.moveLeft} title={t.liveW.moveLeft} onClick={() => onPatch({ x: Math.max(0, w.x - step) })}>←</button>
+      <button aria-label={t.liveW.moveRight} title={t.liveW.moveRight} onClick={() => onPatch({ x: Math.min(columns - w.w, w.x + step) })}>→</button>
+      <button aria-label={t.liveW.moveUp} title={t.liveW.moveUp} onClick={() => onPatch({ y: Math.max(0, w.y - step) })}>↑</button>
+      <button aria-label={t.liveW.moveDown} title={t.liveW.moveDown} onClick={() => onPatch({ y: w.y + step })}>↓</button>
+      <button aria-label={t.liveW.narrower} title={t.liveW.narrower} onClick={() => onPatch({ w: Math.max(step, w.w - step) })}>⇠</button>
+      <button aria-label={t.liveW.wider} title={t.liveW.wider} onClick={() => onPatch({ w: Math.min(columns, w.w + step) })}>⇢</button>
+      <button aria-label={t.liveW.shorter} title={t.liveW.shorter} onClick={() => onPatch({ h: Math.max(step, w.h - step) })}>⇡</button>
+      <button aria-label={t.liveW.taller} title={t.liveW.taller} onClick={() => onPatch({ h: w.h + step })}>⇣</button>
+      <span className="hint" role="img" aria-label={t.liveW.place.replace("{x}", String(w.x)).replace("{y}", String(w.y)).replace("{w}", String(w.w)).replace("{h}", String(w.h))}>
         {w.x},{w.y} · {w.w}×{w.h}
       </span>
-      <button className="danger" onClick={onRemove}>
+      <button className="danger" aria-label={t.liveW.removeWidgetEdit} title={t.liveW.removeWidgetEdit} onClick={onRemove}>
         ✕
       </button>
     </section>

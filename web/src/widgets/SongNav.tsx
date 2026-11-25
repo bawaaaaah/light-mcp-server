@@ -2,15 +2,27 @@ import type { ReactElement } from "react";
 import { useT } from "../i18n-context";
 import type { WidgetProps } from "./env";
 
-/** ◀ the song playing and its section ▶. */
+/**
+ * ◀ the song playing and its section ▶: the buttons step through the sections of that song (song.prev, song.next), greyed
+ * with no song, and at the first or last section where there is nowhere to go.
+ */
 export function SongNavWidget({ env }: WidgetProps): ReactElement {
   const t = useT();
-  const { locked, run, song } = env;
+  const { locked, run, song, songs } = env;
+  const current = song.song ? songs?.find((s) => s.id === song.song) : undefined;
+  const at = current ? current.sections.findIndex((x) => x.id === song.section) : -1;
+  const noSong = !song.song;
+  const rights = locked("commands:trigger");
+  const off = (atEnd: boolean) => Boolean(rights.disabled) || noSong || atEnd;
+  const why = (label: string) => (rights.disabled ? rights.title : noSong ? t.liveW.noSongHelp : label);
+  const section = current?.sections[at];
   return (
-    <div className="fill row">
-      <button title={t.prevSong} {...locked("commands:trigger")} aria-label={t.prevSong} onClick={() => void run("song.prev")}>◀</button>
-      <span className="grow">{song.song ? `${song.song} · ${song.section ?? ""}` : "—"}</span>
-      <button title={t.nextSong} {...locked("commands:trigger")} aria-label={t.nextSong} onClick={() => void run("song.next")}>▶</button>
+    <div className="fill row song-nav">
+      <button title={why(t.liveW.prevSection)} aria-label={t.liveW.prevSection} disabled={off(at === 0)} onClick={() => void run("song.prev")}>◀</button>
+      <span className="grow" title={noSong ? t.liveW.noSongHelp : undefined}>
+        {noSong ? "—" : `${current?.title ?? song.song} · ${section?.name ?? song.section ?? ""}`}
+      </span>
+      <button title={why(t.liveW.nextSection)} aria-label={t.liveW.nextSection} disabled={off(current !== undefined && at >= 0 && at === current.sections.length - 1)} onClick={() => void run("song.next")}>▶</button>
     </div>
   );
 }
