@@ -1,0 +1,4 @@
+{
+  "node-option": ["import=tsx"],
+  "require": ["test/setup/temp-dir.ts", "test/setup/no-unhandled-errors.ts"]
+}

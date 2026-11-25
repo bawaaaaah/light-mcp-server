@@ -1,26 +1,19 @@
 /**
- * Mocha root hooks: every temporary directory a test creates with `mkdtemp(join(tmpdir(), ...))` lands in one directory
- * made for the run, removed when the run ends. Without it each suite left about a hundred `light-*` directories in the
- * system temporary directory, never deleted. `os.tmpdir()` reads TMPDIR on each call, so setting it here (this file is
- * required before the test files) is enough, and child processes inherit it.
+ * Every temporary directory a test creates with `mkdtemp(join(tmpdir(), ...))` lands in one directory made for the run
+ * and removed when the process ends. Without it each full run left about 1100 `light-*` directories in the system
+ * temporary directory, never deleted. `os.tmpdir()` reads TMPDIR on each call, so setting it here is enough (this file is
+ * required before the test files), and child processes inherit it. Loaded from .mocharc.json, so a single test file run
+ * with `npx mocha <file>` is covered too.
+ *
+ * "exit" does not fire when a signal kills the process: the handlers turn SIGINT, SIGTERM and SIGHUP into an exit.
+ * Nothing is restored on purpose: in --watch mode this file is not loaded again, so the directory must outlive a run.
  */
 import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { constants, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
-const previous = process.env.TMPDIR;
-const runDir = mkdtempSync(join(tmpdir(), "light-mocha-"));
+// resolved: a relative TMPDIR would point somewhere else for a child started with another cwd
+const runDir = mkdtempSync(join(resolve(tmpdir()), "light-mocha-"));
 process.env.TMPDIR = runDir;
-
-let removed = false;
-const remove = (): void => {
-  if (removed) return;
-  removed = true;
-  if (previous === undefined) delete process.env.TMPDIR;
-  else process.env.TMPDIR = previous;
-  rmSync(runDir, { recursive: true, force: true });
-};
-// "exit" also covers a failed run or a watch that is interrupted; the hook below covers the normal end
-process.on("exit", remove);
-
-export const mochaHooks = { afterAll: remove };
+process.on("exit", () => rmSync(runDir, { recursive: true, force: true }));
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => process.exit(128 + constants.signals[signal]));
