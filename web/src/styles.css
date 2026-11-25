@@ -7360,11 +7360,20 @@ button.position-button.on {
   .cell .fader .row {
     flex-wrap: wrap;
     justify-content: center;
+    gap: 0; /* M and F side by side in a 88 px phone cell: 2 x 44, no room for a gap */
+    align-self: stretch; /* the whole width of the fader, not what its buttons ask for */
+  }
+  /* they share the row: a basis under 44 so that two fit a cell 0.06 px short of 88, they then fill it (44 or more) */
+  .cell .fader .row button:not(.colour-group) {
+    flex: 1 1 40px;
+    min-width: 0;
   }
   /* the rail keeps a length a finger can use: it is what the widget is for, and the buttons share what is left */
   .cell .fader .track {
     width: 44px;
-    min-height: 100px;
+    min-height: 40px;
+    margin: 2px 0; /* the room a 3-row DCA lacks goes first from here, then from the rail */
+    flex: 1 1 100px; /* 100 px where the cell has the room (4 rows on a tablet), less in a 3-row DCA: its name is never cut */
   }
   /* one column wide, M, F and the colour dot stack (132 px): the small print goes, the name and the level stay */
   .cell .fader.narrow .limits,
@@ -7407,5 +7416,27 @@ button.position-button.on {
   /* the bar's buttons are as high as a finger, as wide as their words: it stays on one row on a tablet */
   .dashboards .bar button {
     min-height: 44px;
+  }
+  .dashboards .bar button.icon {
+    min-width: 44px;
+  }
+}
+/* a phone: the 4-column grid takes the room the page's side padding wastes, and its columns sit closer, so that a DCA's
+   M and F (2 x 44 px) fit side by side in one column */
+@media (max-width: 600px) {
+  .dashboards .dgrid-scroll {
+    margin-inline: -0.5em;
+  }
+  .dashboards .dgrid:not(.fine) {
+    column-gap: 0.3em;
+  }
+}
+/* a tablet: the bar's controls sit a little closer, so that ⛶ and ✎ at 44 px still leave it one row at 820 px */
+@media (pointer: coarse) and (min-width: 601px) {
+  .dashboards .bar {
+    gap: 0.35em;
+  }
+  .dashboards .bar button {
+    padding-inline: 0.6em;
   }
 }
