@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { expect, request as pwRequest, test as base, type Locator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
+import { expect, request as pwRequest, test as base, type APIRequestContext, type Locator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
 import { command as runCommand } from "./command.js";
 
 /** The UI test server's port, as playwright.config.ts starts it (UI_PORT, 8799 by default). */
@@ -61,36 +61,56 @@ async function api(page: Page, name: string, args: unknown = {}): Promise<unknow
   }
 }
 
-/** Commands through a request context of its own: no page needed, so a test cut by the timeout (page closed) can still put everything back. */
-type Desk = { call: (name: string, args?: unknown) => Promise<unknown>; dispose: () => Promise<void> };
+/** Commands through a request context of their own: no page needed, so a test cut by the timeout (page closed) can still put everything back. */
+type Desk = { call: (name: string, args?: unknown) => Promise<unknown> };
 
-/** Registers how to undo a change, once the change is about to be made (or the state saved); the undos run last in, first out. */
-type Restore = (label: string, undo: () => Promise<unknown>) => void;
+/** Registers how to undo a change, once the change is about to be made (or the state saved); the undos run last in, first out, with a client of their own. */
+type Restore = (label: string, undo: (desk: Desk) => Promise<unknown>) => void;
 
 /**
  * The tests that change the show's state take `desk` (commands through a request context of their own) and `restore`.
- * The undos run in the fixture's teardown, which the runner awaits, timeout or not, and each one in a try of its own so
- * a failure never stops the others. A failure is reported after the test's own error, which the runner lists first.
+ * The undos run in the fixture's teardown, which the runner awaits, timeout or not. After a timeout the runner starts it
+ * without waiting for the test's body, which may still be writing: the teardown first refuses the body's `desk` calls,
+ * waits for those in flight, closes the page, and only then undoes, each undo in a try of its own, with an internal client.
+ * The teardown has a time limit of its own (RESTORE_TIMEOUT) apart from the test's 30 s. A failure is reported after the test's own error.
  */
-const test = base.extend<{ desk: Desk; restore: Restore }>({
-  desk: async ({ baseURL }, provide) => {
+const RESTORE_TIMEOUT = 120_000;
+const test = base.extend<{ context_: APIRequestContext; gate: { closing: boolean; inFlight: Set<Promise<unknown>> }; desk: Desk; restore: Restore }>({
+  context_: async ({ baseURL }, provide) => {
     const ctx = await pwRequest.newContext({ baseURL });
-    await provide({ call: (name, args) => runCommand(ctx, name, args), dispose: () => ctx.dispose() });
+    await provide(ctx);
     await ctx.dispose();
   },
-  restore: async ({ desk: _desk }, provide) => {
-    const undos: [string, () => Promise<unknown>][] = [];
-    await provide((label, undo) => void undos.push([label, undo]));
-    const failed: string[] = [];
-    for (const [label, undo] of undos.reverse()) {
-      try {
-        await undo();
-      } catch (err) {
-        failed.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
+  gate: async ({ context_: _ctx }, provide) => provide({ closing: false, inFlight: new Set() }),
+  desk: async ({ context_: ctx, gate }, provide) =>
+    provide({
+      call: (name, args) => {
+        if (gate.closing) return Promise.reject(new Error(`${name}: refused, the test is being torn down`));
+        const run = runCommand(ctx, name, args);
+        gate.inFlight.add(run);
+        return run.finally(() => gate.inFlight.delete(run));
+      },
+    }),
+  restore: [
+    async ({ context_: ctx, gate, page }, provide) => {
+      const undos: [string, (desk: Desk) => Promise<unknown>][] = [];
+      await provide((label, undo) => void undos.push([label, undo]));
+      gate.closing = true; // the body may still be running (a timeout does not wait for it): it writes nothing more
+      await Promise.allSettled([...gate.inFlight]);
+      await page.close().catch(() => undefined); // nor through the page
+      const internal: Desk = { call: (name, args) => runCommand(ctx, name, args) };
+      const failed: string[] = [];
+      for (const [label, undo] of undos.reverse()) {
+        try {
+          await undo(internal);
+        } catch (err) {
+          failed.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
+        }
       }
-    }
-    if (failed.length) throw new Error(`restoration steps that failed:\n${failed.join("\n")}`);
-  },
+      if (failed.length) throw new Error(`restoration steps that failed:\n${failed.join("\n")}`);
+    },
+    { timeout: RESTORE_TIMEOUT },
+  ],
 });
 
 /** Waits out the launch guard, then launches from the preview sheet and waits for it to close. */
@@ -5674,10 +5694,10 @@ test("look editor: create with a live preview, then paint steps", async ({ page,
   await login(page);
   const own = "damier-ui-test"; // the look's id, made of its name: a free one, so the test never touches a look that was there
   expect(((await desk.call("look.list")) as { id: string }[]).some((l) => l.id === own), `a look «${own}» exists already: not ours to remove`).toBe(false);
-  restore("look gone", async () => expect(((await desk.call("look.list")) as { id: string }[]).some((l) => l.id === own)).toBe(false));
-  restore("look", async () => {
-    await desk.call("look.stopall");
-    await desk.call("look.delete", { id: own });
+  restore("look gone", async (d) => expect(((await d.call("look.list")) as { id: string }[]).some((l) => l.id === own)).toBe(false));
+  restore("look", async (d) => {
+    await d.call("look.stopall");
+    await d.call("look.delete", { id: own });
   });
   await api(page, "look.stopall");
   await page.locator("nav.pages button", { hasText: "Show" }).click();
@@ -5892,9 +5912,9 @@ test("look editor: in a window, cells in the canvas's order by default, the stag
   const fixtures = (await desk.call("venue.fixture.list")) as { id: string; position?: object }[]; // as found, saved before the first change
   const before = Object.fromEntries(fixtures.map((f) => [f.id, f]));
   expect(((await desk.call("look.list")) as { id: string }[]).some((l) => l.id === own), `a look «${own}» exists already: not ours to remove`).toBe(false);
-  restore("bars back", async () => expect(((await desk.call("venue.fixture.list")) as { id: string }[]).filter((f) => f.id.startsWith("bar-"))).toEqual(fixtures.filter((f) => f.id.startsWith("bar-"))));
-  for (const id of ["bar-0", "bar-1"]) restore(id, () => desk.call("venue.fixture.put", { fixture: before[id] })); // one step each: a refusal on one never stops the other
-  restore("look", () => desk.call("look.delete", { id: own }));
+  restore("bars back", async (d) => expect(((await d.call("venue.fixture.list")) as { id: string }[]).filter((f) => f.id.startsWith("bar-"))).toEqual(fixtures.filter((f) => f.id.startsWith("bar-"))));
+  for (const id of ["bar-0", "bar-1"]) restore(id, (d) => d.call("venue.fixture.put", { fixture: before[id] })); // one step each: a refusal on one never stops the other
+  restore("look", (d) => d.call("look.delete", { id: own }));
   // Bar 1 on the jardin side of Bar 0
   const place = (id: string, x: number) => api(page, "venue.fixture.put", { fixture: { ...before[id], position: { x, y: 1, z: 0.3 } } });
   await place("bar-0", 2);
@@ -6410,11 +6430,11 @@ test("live 2D stage preview follows the output", async ({ page, desk, restore })
   const fixturesBefore = (await desk.call("venue.fixture.list")) as { id: string; position?: object }[];
   const zoneIds = ((await desk.call("stage.zone.list")) as { id: string }[]).map((z) => z.id);
   expect([SCENE, RISER].filter((id) => zoneIds.includes(id)), "zones of this test exist already: not ours to remove").toEqual([]);
-  restore("fixtures back", async () => expect(await desk.call("venue.fixture.list")).toEqual(fixturesBefore));
-  for (const f of fixturesBefore) restore(f.id, () => desk.call("venue.fixture.put", { fixture: f })); // one step each: a refusal on one never stops the others
-  restore("zones back", async () => expect(((await desk.call("stage.zone.list")) as { id: string }[]).map((z) => z.id)).toEqual(zoneIds));
-  for (const id of [RISER, SCENE]) restore(`zone ${id}`, async () => { if (((await desk.call("stage.zone.list")) as { id: string }[]).some((z) => z.id === id)) await desk.call("stage.zone.delete", { id }); });
-  restore("look.stopall", () => desk.call("look.stopall"));
+  restore("fixtures back", async (d) => expect(await d.call("venue.fixture.list")).toEqual(fixturesBefore));
+  for (const f of fixturesBefore) restore(f.id, (d) => d.call("venue.fixture.put", { fixture: f })); // one step each: a refusal on one never stops the others
+  restore("zones back", async (d) => expect(((await d.call("stage.zone.list")) as { id: string }[]).map((z) => z.id)).toEqual(zoneIds));
+  for (const id of [RISER, SCENE]) restore(`zone ${id}`, async (d) => { if (((await d.call("stage.zone.list")) as { id: string }[]).some((z) => z.id === id)) await d.call("stage.zone.delete", { id }); });
+  restore("look.stopall", (d) => d.call("look.stopall"));
   await api(page, "look.stopall");
   for (const f of fixturesBefore) {
     const { position: _gone, ...unplaced } = f; // the stage as the test needs it: nothing placed yet
@@ -6450,11 +6470,11 @@ test("live 2D stage preview follows the output", async ({ page, desk, restore })
   const strobeChannel = patch.address + strobeOffset;
   const strobe = { universe: patch.universe, channels: [strobeChannel] };
   await expect(plan.locator(".strobe-mark")).toHaveCount(0);
-  restore("strobe", () => desk.call("dmx.release", { universe: patch.universe, channels: [strobeChannel] }));
+  restore("strobe", (d) => d.call("dmx.release", { universe: patch.universe, channels: [strobeChannel] }));
   await api(page, "dmx.set", { universe: patch.universe, channel: strobeChannel, value: 200 });
   await expect(plan.locator('g.fixture[data-fixture="bar-0"] .strobe-mark')).toBeVisible();
   await page.screenshot({ path: "test-results/stage-preview-strobe.png", fullPage: true });
-  await api(page, "dmx.release", strobe); // again in the finally, if this line is not reached
+  await api(page, "dmx.release", strobe); // the strobe is also released by its undo, registered before it was set
   await expect(plan.locator(".strobe-mark")).toHaveCount(0);
   // a modelled stage: zones and positions
   await api(page, "stage.zone.put", { zone: { id: SCENE, name: "Scène", type: "stage", polygon: [[-4, 0], [4, 0], [4, 5], [-4, 5]] } });
@@ -6487,7 +6507,7 @@ test("live 2D stage preview follows the output", async ({ page, desk, restore })
   await page.getByLabel("Viser avec les lyres").check();
   const spotManual = async () => ((await api(page, "position.list")) as { id: string; manual: unknown }[]).find((h) => h.id === "spot")?.manual;
   expect(await spotManual()).toBeNull(); // the spot exists and has no aim yet: only now is its release armed, for it alone
-  restore("spot aim", () => desk.call("position.release", { fixtures: ["spot"] }));
+  restore("spot aim", (d) => d.call("position.release", { fixtures: ["spot"] }));
   await plan.click({ position: { x: 300, y: 60 } }); // the head, now placed, aims at the clicked spot
   await expect.poll(spotManual).toMatchObject({ pan: expect.any(Number), tilt: expect.any(Number) });
   // front view: heights; dragging a bar up raises it
@@ -6618,21 +6638,21 @@ test("guided calibration of a moving head", async ({ page, desk, restore }) => {
   // The spot is saved before the first change, and the zone is the test's own (a free id): what was there is never rewritten or deleted.
   const MARK = "ui-test-calib-marque";
   type Head = { id: string; orientation?: { yaw: number } };
-  const manualOf = async () => ((await desk.call("position.list")) as { id: string; manual: unknown }[]).find((h) => h.id === "spot")?.manual;
+  const manualOf = async (c: Desk = desk) => ((await c.call("position.list")) as { id: string; manual: unknown }[]).find((h) => h.id === "spot")?.manual;
   const spotBefore = ((await desk.call("venue.fixture.list")) as Head[]).find((f) => f.id === "spot")!;
   const zoneIds = ((await desk.call("stage.zone.list")) as { id: string }[]).map((z) => z.id);
   expect(zoneIds, "the zone of this test exists already: not ours to remove").not.toContain(MARK);
   expect(await desk.call("calibration.list", { fixture: "spot" }), "the spot has marks already: this test would clear them").toEqual([]);
   expect(await manualOf(), "the spot has an aim already: this test would release it").toBeNull();
-  restore("zones back", async () => expect(((await desk.call("stage.zone.list")) as { id: string }[]).map((z) => z.id)).toEqual(zoneIds));
-  restore("spot back", async () => expect(((await desk.call("venue.fixture.list")) as Head[]).find((f) => f.id === "spot")).toEqual(spotBefore));
-  restore("spot", () => desk.call("venue.fixture.put", { fixture: spotBefore }));
-  restore("zone", async () => { if (((await desk.call("stage.zone.list")) as { id: string }[]).some((z) => z.id === MARK)) await desk.call("stage.zone.delete", { id: MARK }); });
+  restore("zones back", async (d) => expect(((await d.call("stage.zone.list")) as { id: string }[]).map((z) => z.id)).toEqual(zoneIds));
+  restore("spot back", async (d) => expect(((await d.call("venue.fixture.list")) as Head[]).find((f) => f.id === "spot")).toEqual(spotBefore));
+  restore("spot", (d) => d.call("venue.fixture.put", { fixture: spotBefore }));
+  restore("zone", async (d) => { if (((await d.call("stage.zone.list")) as { id: string }[]).some((z) => z.id === MARK)) await d.call("stage.zone.delete", { id: MARK }); });
   // armed now that the preconditions hold, for the spot alone: the test's own aim and marks are the only ones
-  restore("aim back", async () => expect(await manualOf()).toBeNull());
-  restore("marks back", async () => expect(await desk.call("calibration.list", { fixture: "spot" })).toEqual([]));
-  restore("marks", () => desk.call("calibration.clear", { fixture: "spot" }));
-  restore("spot aim", () => desk.call("position.release", { fixtures: ["spot"] }));
+  restore("aim back", async (d) => expect(await manualOf(d)).toBeNull());
+  restore("marks back", async (d) => expect(await d.call("calibration.list", { fixture: "spot" })).toEqual([]));
+  restore("marks", (d) => d.call("calibration.clear", { fixture: "spot" }));
+  restore("spot aim", (d) => d.call("position.release", { fixtures: ["spot"] }));
   // a head with no orientation: what shows afterwards comes from « Appliquer »
   const { orientation: _none, ...bare } = spotBefore;
   await desk.call("venue.fixture.put", { fixture: { ...bare, position: { x: 0, y: 2, z: 5 }, mount: "hung" } });
