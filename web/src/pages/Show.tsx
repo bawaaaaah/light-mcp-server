@@ -307,6 +307,7 @@ export function ShowPage(): ReactElement {
       .join(", ");
   };
   const recall = async (snapshot: Snapshot) => {
+    if (recalling) return; // the button keeps the focus while it works: a second press waits
     const name = quoted(t, snapshot.name);
     if (!confirm(t.snapshotRecallConfirm.replace("{name}", () => name))) return;
     setRecalling(true);
@@ -661,7 +662,7 @@ export function ShowPage(): ReactElement {
                 </td>
                 <td>
                   <div className="row snapshot-actions">
-                    <button disabled={recalling} onClick={() => void recall(s)}>{t.recall}</button>
+                    <button aria-busy={recalling} onClick={() => void recall(s)}>{t.recall}</button>
                     <button title={t.overwriteHelp} onClick={() => confirm(`${t.overwriteConfirm} ${quoted(t, s.name)}`) && void run("snapshot.save", { id: s.id, name: s.name })}>
                       {t.overwrite}
                     </button>
