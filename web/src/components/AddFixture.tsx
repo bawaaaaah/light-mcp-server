@@ -34,7 +34,7 @@ export function AddFixture({ library, fixtures, onPatched, onError }: { library:
   const free = firstFreeAddress(fixtures, draft.universe, channels);
   useEffect(() => {
     if (!typed.current && free !== undefined) setDraft((d) => (d.address === free ? d : { ...d, address: free }));
-  }, [free, draft.universe, draft.def, draft.mode]);
+  }, [free, draft.universe, draft.def, draft.mode, fixtures.length]); // fixtures.length: a patch just made proposes the next free address again
   const valid = Number.isInteger(draft.address) && draft.address >= 1 && draft.address + channels - 1 <= 512;
   const clash = def && mode && valid ? overlapping(fixtures, draft.universe, draft.address, channels) : [];
   const span = `U${draft.universe}.${draft.address}${channels > 1 ? `–${draft.address + channels - 1}` : ""}`;
@@ -43,8 +43,10 @@ export function AddFixture({ library, fixtures, onPatched, onError }: { library:
   const patch = async () => {
     if (!def || !mode) return;
     if (clash.length && !(await askConfirm(t, `${t.lieu.overlapAsk.replace("{span}", span)}\n\n• ${clash.map((f) => `${f.name} (U${f.universe}.${f.address}–${f.address + Math.max(1, f.channels ?? 1) - 1})`).join("\n• ")}`, { yes: t.patchIt }))) return;
-    const id = uniqueId(slug(draft.name), fixtures.map((f) => f.id));
     try {
+      // an id no appareil holds, nor one waiting in « Récemment supprimés » (it would come back with the old one's groups and canvases)
+      const gone = await cmd<{ id: string }[]>("history.deleted", { collection: "fixtures" }).catch(() => []);
+      const id = uniqueId(slug(draft.name), [...fixtures.map((f) => f.id), ...gone.map((g) => g.id)]);
       const r = (await cmd("venue.fixture.put", { create: true, fixture: { id, name: draft.name.trim(), manufacturer: def.manufacturer, model: def.model, mode, universe: draft.universe, address: draft.address, ...(draft.role ? { role: draft.role } : {}) } })) as { warning?: string } | undefined;
       typed.current = false;
       setDraft((d) => (d.name === draft.name ? { ...d, name: "" } : d));

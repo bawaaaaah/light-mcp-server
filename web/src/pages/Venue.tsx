@@ -212,7 +212,14 @@ export function VenuePage(): ReactElement {
       (e: Error) => (setError(e.message), false),
     );
   /** Rejects with the server's refusal: the menu shows it inside, the ✕ on the page. */
-  const deleteFixture = (f: Fixture) => confirmDelete("fixture", f.id, f.name, t, sharedWarning()).then((done) => { if (done) refresh(); return done; });
+  const deleteFixture = (f: Fixture) => confirmDelete("fixture", f.id, f.name, t, sharedWarning()).then((done) => {
+    if (done) {
+      refresh();
+      // the row is gone with the focus it held: the list title takes it, after the dialog gave it back
+      window.setTimeout(() => patchHeading.current?.focus(), 50);
+    }
+    return done;
+  });
   // the fixture of the open menu deleted meanwhile (another device, the AI): said, and the menu closed
   useEffect(() => {
     if (menu && !fixtures.some((f) => f.id === menu.id)) {
@@ -363,7 +370,7 @@ export function VenuePage(): ReactElement {
             </tbody>
           </table>
           {/* a deleted appareil comes back from here (history.deleted), with the checks of a patch */}
-          {canWrite && <RecentlyDeleted collections={["fixtures"]} onRestored={refresh} />}
+          {canWrite && <RecentlyDeleted collections={["fixtures"]} onRestored={refresh} watch={fixtures.map((f) => f.id).join()} />}
           {definitionTarget && (
             <EditFixtureDefinition {...definitionTarget} onClose={() => setDefinitionTarget(undefined)} onSaved={refresh} />
           )}
@@ -490,7 +497,7 @@ export function VenuePage(): ReactElement {
               </li>
             ))}
           </ul>
-          {canWrite && <RecentlyDeleted collections={["canvases"]} onRestored={refresh} />}
+          {canWrite && <RecentlyDeleted collections={["canvases"]} onRestored={refresh} watch={canvases.map((c) => c.id).join()} />}
           {canWrite && editingCanvas && (
             <CanvasEditor
               id={editingCanvas}
@@ -623,7 +630,7 @@ export function VenuePage(): ReactElement {
           pending={newZone}
           targets={targets}
         />
-        <p className="hint">{t.zoneHint}</p>
+        {canWrite && <p className="hint">{t.zoneHint}</p>}
         {zoneMenu &&
           (() => {
             const z = zones.find((x) => x.id === zoneMenu.id);

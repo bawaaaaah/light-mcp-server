@@ -193,7 +193,7 @@ export function FixtureMenu({
     if (e.key === "Enter") void move();
   };
   return (
-    <div ref={box} className="widget-menu" role="dialog" aria-modal="true" tabIndex={-1} aria-label={t.fixtureSettings} style={style} onContextMenu={(e) => e.preventDefault()} onKeyDown={trap}>
+    <div ref={box} className="widget-menu fixture-menu" role="dialog" aria-modal="true" tabIndex={-1} aria-label={t.fixtureSettings} style={style} onContextMenu={(e) => e.preventDefault()} onKeyDown={trap}>
       <h3>
         {fixture.name} · U{fixture.universe}.{fixture.address}
       </h3>

@@ -197,6 +197,8 @@ export function StagePlan({
   const t = useT();
   const [projectGobos, setProjectGobos] = useStored("stageProjectGobos", false);
   const role = useMe();
+  // « Viser » sends position.aim: without commands:position it would only meet a refusal
+  const mayAim = Boolean(role && can(role, "commands:position"));
   const canProject = !shownColors && role && can(role, "dashboards:view");
   const [liveColors, setColors] = useState<Record<string, string[]>>({});
   const [liveStrobe, setStrobe] = useState<Record<string, number | null>>({});
@@ -866,7 +868,7 @@ export function StagePlan({
           </button>
         </span>
         )}
-        {heads.length > 0 && !placing && !orienting && !drawing && !front && !in3d && (
+        {mayAim && heads.length > 0 && !placing && !orienting && !drawing && !front && !in3d && (
           <label className="row">
             <input type="checkbox" checked={aiming} onChange={(e) => { setAimFeedback([]); aimSequence.current++; setAiming(e.target.checked); }} /> {t.aimMode}
           </label>

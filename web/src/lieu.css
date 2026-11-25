@@ -142,6 +142,8 @@
   nav.jump a {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
+    min-width: 44px;
     min-height: 44px;
     padding-inline: 0.2em;
   }
@@ -163,4 +165,34 @@
 .survey .survey-edit > * {
   min-width: 0;
   max-width: 100%;
+}
+
+/* the message banner is fixed at the bottom: the end of these pages keeps room, so it never covers a last button */
+.venue,
+.files,
+.import {
+  padding-block-end: 6em;
+}
+
+/* fingers: the colour swatches of an appareil's menu, and the canvas editor's lists, fields and folds */
+@media (pointer: coarse) {
+  .fixture-menu .swatch {
+    width: 44px;
+    height: 44px;
+  }
+  .canvas-editor button,
+  .canvas-editor select,
+  .canvas-editor input:not([type="checkbox"]):not([type="radio"]),
+  .canvas-editor summary,
+  .canvas-editor label.row {
+    min-height: 44px;
+  }
+  .canvas-editor input[type="checkbox"],
+  .canvas-editor input[type="radio"] {
+    flex: none;
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    margin: 0;
+  }
 }

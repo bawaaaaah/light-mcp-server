@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 import { ApiError, cmd } from "../api";
 import { useT } from "../i18n-context";
 import type { Texts } from "../i18n";
@@ -30,14 +30,19 @@ export function canvasPass(e: unknown): { shared: true } | { force: true } {
  * Puts a version back (history.restore). A canvas put back is checked as any canvas put (looks of exact
  * steps that would no longer line up, a shared venue): the refusal is said, and passed on a yes.
  */
-export async function restoreVersion(args: { collection: Versioned; id: string; stamp: string }, t: Texts): Promise<boolean> {
+export async function restoreVersion(args: { collection: Versioned; id: string; stamp: string }, t: Texts, onWarning?: (warning: string) => void): Promise<boolean> {
+  // « patched anyway, but said »: the channels taken again, a missing definition…
+  const said = (r: unknown) => {
+    const warning = (r as { warning?: unknown } | undefined)?.warning;
+    if (typeof warning === "string" && warning) onWarning?.(warning);
+  };
   try {
-    await cmd("history.restore", args);
+    said(await cmd("history.restore", args));
   } catch (e) {
     const question = canvasQuestion(t, e);
     if (question === undefined) throw e;
     if (!(await askConfirm(t, question))) return false;
-    await cmd("history.restore", { ...args, ...canvasPass(e) });
+    said(await cmd("history.restore", { ...args, ...canvasPass(e) }));
   }
   return true;
 }
@@ -65,12 +70,13 @@ export function Versions({
   const t = useT();
   const [list, setList] = useState<{ stamp: string; at: string }[] | null>(null);
   const [error, setError] = useState("");
+  const [warning, setWarning] = useState("");
   const load = () =>
     void cmd<{ stamp: string; at: string }[]>("history.list", { collection, id }).then(setList, (e: Error) => setError(e.message));
   const restore = (v: { stamp: string; at: string }) => {
     if (restoreWith) return restoreWith(v); // the caller asks in its own window; the version replaced is kept in turn
     void askConfirm(t, `${t.restoreVersionConfirm}\n\n${t.replacedOn} ${when(v.at)}`)
-      .then((yes) => yes && restoreVersion({ collection, id, stamp: v.stamp }, t))
+      .then((yes) => yes && restoreVersion({ collection, id, stamp: v.stamp }, t, setWarning))
       .then((done) => done && onRestored(), (e: Error) => setError(e.message));
   };
   return (
@@ -88,6 +94,7 @@ export function Versions({
           </li>
         ))}
       </ul>
+      {warning && <p className="warn" role="status">{warning}</p>}
       {error && (
         <p className="error" onClick={() => setError("")}>
           {error}
@@ -108,17 +115,22 @@ interface Gone {
  * What was deleted and can come back (history.deleted), by kind, read when opened. Restoring puts
  * the last copy back through the usual checks.
  */
-export function RecentlyDeleted({ collections, onRestored }: { collections: Versioned[]; onRestored: () => void }): ReactElement {
+export function RecentlyDeleted({ collections, onRestored, watch }: { collections: Versioned[]; onRestored: () => void; /** Anything that changes when something may have been deleted: the list is read again while open */ watch?: unknown }): ReactElement {
   const t = useT();
   const [lists, setLists] = useState<Partial<Record<Versioned, Gone[]>> | null>(null);
   const [error, setError] = useState("");
+  const [warning, setWarning] = useState("");
+  const [open, setOpen] = useState(false);
   const load = () =>
     void Promise.all(collections.map((c) => cmd<Gone[]>("history.deleted", { collection: c }).then((l) => [c, l] as const)))
       .then((pairs) => setLists(Object.fromEntries(pairs)))
       .catch((e: Error) => setError(e.message));
+  // read at each opening, and again while open when `watch` changes (a delete made meanwhile)
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `load` only reads `collections`
+  useEffect(() => { if (open) load(); }, [open, watch]);
   const restore = (collection: Versioned, g: Gone) => {
     void askConfirm(t, `${t.restoreDeletedConfirm} ${quoted(t, g.name ?? g.id)}${beforeMark(t)}?`)
-      .then((yes) => yes && restoreVersion({ collection, id: g.id, stamp: g.stamp }, t))
+      .then((yes) => yes && restoreVersion({ collection, id: g.id, stamp: g.stamp }, t, setWarning))
       .then((done) => {
         if (!done) return;
         load();
@@ -128,7 +140,7 @@ export function RecentlyDeleted({ collections, onRestored }: { collections: Vers
   };
   const empty = lists !== null && collections.every((c) => !lists[c]?.length);
   return (
-    <details className="versions recently-deleted" onToggle={(e) => e.currentTarget.open && lists === null && load()}>
+    <details className="versions recently-deleted" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>{t.recentlyDeleted}</summary>
       {empty && <p className="hint">{t.nothingDeleted}</p>}
       {collections.map((c) =>
@@ -148,6 +160,7 @@ export function RecentlyDeleted({ collections, onRestored }: { collections: Vers
           </div>
         ) : null,
       )}
+      {warning && <p className="warn" role="status">{warning}</p>}
       {error && (
         <p className="error" onClick={() => setError("")}>
           {error}
