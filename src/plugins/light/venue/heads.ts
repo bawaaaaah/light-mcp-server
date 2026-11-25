@@ -104,9 +104,9 @@ const namesLevel = (name: string): boolean => {
   const n = plain(name).replace(/\b(no|not|without)\s+\w+/g, " ");
   if (LEVEL_NAME.test(n)) return true;
   if (!n.includes("%")) return false;
-  // a percentage is a level when the name opens on the interval (« 0 - 100% (or FADE TIME…) »), or no function word is left outside the brackets
+  // a percentage is a level when no function word is left outside the brackets (« 0 - 100% (or FADE TIME…) »)
   const outside = n.replace(/\([^)]*\)/g, " ");
-  return /^\s*\d/.test(outside) || !(FUNCTION.test(outside) || NOT_LEVEL.test(outside));
+  return !(FUNCTION.test(outside) || NOT_LEVEL.test(outside));
 };
 /** Whether a range really launches a function or an effect (a name that is no level and is not a neutral one, nor merely unknown). */
 const launchesFunction = (name: string): boolean => {
