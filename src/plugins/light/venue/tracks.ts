@@ -278,7 +278,10 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
   for (const [head, comps] of r.heads) for (const [comp, off] of Object.entries(comps) as [ColorComponent, number][]) colourOf.set(off, { head, comp });
   // a raw value above the ceiling of a capped colour channel is a function: that channel is then a machine one (verbatim,
   // never dosed), like the one beside it; up to the ceiling it stays a colour level
-  for (const o of r.colourCeil.keys()) if (layers.some((l) => aboveCeiling(r.colourCeil, o, l.raw.get(o) ?? 0))) colourOf.delete(o);
+  // only the layers writing a function carry it then, as the function filter of toDmx: a colour level written beside it is not carried
+  const functionOffsets = new Set<number>();
+  for (const o of r.colourCeil.keys()) if (layers.some((l) => aboveCeiling(r.colourCeil, o, l.raw.get(o) ?? 0))) functionOffsets.add(o);
+  for (const o of functionOffsets) colourOf.delete(o);
   const wheelOffset = r.lampOnly && r.wheel && opts.wheel ? r.wheel.offset : undefined;
   const size = r.mode.channels.length;
   // the offsets this path composes: in the fixture's mode, pan/tilt left out (toDmx writes the others verbatim)
@@ -333,6 +336,7 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
       }
       return v === undefined ? undefined : v * levelAt(l, o);
     }
+    if (functionOffsets.has(o) && raw !== undefined && !aboveCeiling(r.colourCeil, o, raw)) return undefined;
     return raw;
   };
   const offsets = new Set<number>([...dimmers, ...colourOf.keys()]);
