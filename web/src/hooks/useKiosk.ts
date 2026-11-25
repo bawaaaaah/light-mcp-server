@@ -11,7 +11,13 @@ export function useKiosk(): { kiosk: boolean; toggleKiosk: () => void } {
     document.body.classList.toggle("kiosk", kiosk);
     const out = () => !document.fullscreenElement && setKiosk(false);
     // the browser refused the real full screen: no Escape of its own, so this page's one leaves
-    const escape = (e: KeyboardEvent) => e.key === "Escape" && kiosk && !document.fullscreenElement && setKiosk(false);
+    // only an Escape nothing else wants: not one a menu or a window closes by, nor one that leaves a field
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || !kiosk || document.fullscreenElement || e.defaultPrevented) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest("input, select, textarea, [contenteditable]") || document.querySelector('[role="dialog"], .widget-menu, .modal-backdrop')) return;
+      setKiosk(false);
+    };
     document.addEventListener("fullscreenchange", out);
     document.addEventListener("keydown", escape);
     return () => {
