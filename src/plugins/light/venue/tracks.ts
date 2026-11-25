@@ -282,6 +282,8 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
   const functionOffsets = new Set<number>();
   for (const o of r.colourCeil.keys()) if (layers.some((l) => aboveCeiling(r.colourCeil, o, l.raw.get(o) ?? 0))) functionOffsets.add(o);
   for (const o of functionOffsets) colourOf.delete(o);
+  /** A layer writing a colour level on a channel a function wins: it carries nothing there, neither its value nor a rest value. */
+  const droppedAt = (l: TrackLayer, o: number): boolean => functionOffsets.has(o) && l.raw.has(o) && !aboveCeiling(r.colourCeil, o, l.raw.get(o) ?? 0);
   const wheelOffset = r.lampOnly && r.wheel && opts.wheel ? r.wheel.offset : undefined;
   const size = r.mode.channels.length;
   // the offsets this path composes: in the fixture's mode, pan/tilt left out (toDmx writes the others verbatim)
@@ -410,6 +412,7 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
       // its weight that makes it the heaviest — weighed layer by layer, the look it releases would take the channel for a moment
       const whole = new Map<string, Carried>();
       for (const { l, order } of ordered) {
+        if (droppedAt(l, o)) continue;
         const ownValue = valueOf(l, o);
         if (ownValue !== undefined && eligibleOrders && !eligibleOrders.has(order)) continue;
         const v = ownValue ?? (sheets.has(l.sheet) && present(l) ? rest : undefined);
@@ -429,7 +432,7 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
       // a layer writing only the fine byte of the pair carries nothing here: the coarse byte says where the value is
       const wide: Carried[] = ordered.flatMap(({ l, order }) => {
         const v = l.raw.get(o);
-        return v === undefined ? [] : [{ sheet: l.sheet, weight: l.weight, value: v * 256 + (l.raw.get(fine) ?? 0), order }];
+        return v === undefined || droppedAt(l, o) ? [] : [{ sheet: l.sheet, weight: l.weight, value: v * 256 + (l.raw.get(fine) ?? 0), order }];
       });
       const glide = overSheets(wide, opts.merge, 0);
       if (glide.opacity > 0) {
