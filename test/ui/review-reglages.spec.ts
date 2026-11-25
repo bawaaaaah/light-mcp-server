@@ -347,7 +347,10 @@ test("midi: the delete question is typeset in English too", async ({ browser }) 
 
 test("console: a channel forced by another client can be released from its diagnostic", async ({ page }) => {
   await adminLogin(page);
+  // the console reads what is forced once when it opens: force the channel only after that read, as another client would
+  const firstRead = page.waitForResponse((response) => response.url().endsWith("/dmx.get"));
   await page.getByRole("button", { name: "Console DMX" }).click();
+  await firstRead;
   const ch12 = page.getByRole("region", { name: "Bar 0" }).locator(".ch").nth(11);
   try {
     await api(page, "dmx.set", { universe: 1, channel: 12, value: 90 });
