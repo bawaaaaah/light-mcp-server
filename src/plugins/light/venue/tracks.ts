@@ -282,8 +282,8 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
   const functionOffsets = new Set<number>();
   for (const o of r.colourCeil.keys()) if (layers.some((l) => aboveCeiling(r.colourCeil, o, l.raw.get(o) ?? 0))) functionOffsets.add(o);
   for (const o of functionOffsets) colourOf.delete(o);
-  /** A layer writing a colour level on a channel a function wins: it carries nothing there, neither its value nor a rest value. */
-  const droppedAt = (l: TrackLayer, o: number): boolean => functionOffsets.has(o) && l.raw.has(o) && !aboveCeiling(r.colourCeil, o, l.raw.get(o) ?? 0);
+  /** On a channel a function wins, only the layers writing a function count: any other (a colour level, a painting, a look that does not touch it) carries nothing there, not even a rest value. */
+  const droppedAt = (l: TrackLayer, o: number): boolean => functionOffsets.has(o) && !aboveCeiling(r.colourCeil, o, l.raw.get(o) ?? 0);
   const wheelOffset = r.lampOnly && r.wheel && opts.wheel ? r.wheel.offset : undefined;
   const size = r.mode.channels.length;
   // the offsets this path composes: in the fixture's mode, pan/tilt left out (toDmx writes the others verbatim)
