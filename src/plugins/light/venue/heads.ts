@@ -12,6 +12,7 @@
  */
 import type { ColorComponent, FixtureChannel, FixtureDefinition, FixtureMode } from "./qxf-import.js";
 import type { HeadOverrides } from "./overrides.js";
+import { capabilityKind, type CapabilityTag } from "./qxf-capabilities.js";
 
 export type HeadComponents = Partial<Record<ColorComponent, number>>;
 
@@ -87,15 +88,29 @@ const LEVEL_NAME = /\b(red|green|blue|white|amber|uv|ultra ?violet|lime|warm|col
 const NOT_LEVEL = /\b(rainbow|effect|blink|wave|speed|gradient|fad|puls|cycl|chang|chas|twinkl|flicker|breath|shak|run|sweep|pattern|audio)/;
 /** A range that says it does nothing: the negation bears on the function itself (« No effect », « No strobe », « No function »), or it is unused. « No dimmer - Strobe » is no such range. */
 const NEUTRAL = /^(no|not|without)\s+(\w+\s+)?(strob\w*|function|effect|macro|program|chase|sound|music|auto|pulse|flash|fade\w*|rotation|spin|change|light|colou?r|output)\b|\b(unused|nothing)\b|^not used\b/;
+/** What the classification reads of a range: its name, and its QLC+ preset and tags (the same capability the import produces). */
+type Range = { name: string; preset?: string | undefined; tags?: readonly CapabilityTag[] | undefined };
+/**
+ * Whether the range's own preset or tag says it is a function, whatever its label (« 1-20 Hz » with a StrobeSlowToFast
+ * preset): a strobe, a sound or auto program, an effect, a rotation, a maintenance range (not a built-in macro tag: a colour-slot channel named « Color Macro » is made of colours).
+ */
+const presetFunction = (c: Range): boolean => {
+  if (NEUTRAL.test(plain(c.name).trim())) return false;
+  if (c.tags?.some((t) => t === "strobe" || t === "soundActive" || t === "autoProgram")) return true;
+  const kind = capabilityKind(c);
+  return kind === "strobe" || kind === "effect" || kind === "rotation" || kind === "maintenance";
+};
 /** Nothing but numbers, a percentage or an interval. */
 const NUMERIC = /^[\d\s%.,\u2013~to-]+$/;
 /**
  * Whether a range of a colour channel sets a level of the colour: a positive list (names above, or no name at all, or only
  * values); any other range of a channel cut into functions (« Rainbow », « Colour fade », « Effect »…) is taken for a function.
  */
-const isLevelRange = (name: string): boolean => {
-  const n = plain(name).trim();
-  if (n === "" || NEUTRAL.test(n)) return true;
+const isLevelRange = (c: Range): boolean => {
+  const n = plain(c.name).trim();
+  if (NEUTRAL.test(n)) return true;
+  if (presetFunction(c)) return false;
+  if (n === "") return true;
   if (FUNCTION.test(n) || NOT_LEVEL.test(n)) return false;
   return NUMERIC.test(n) || LEVEL_NAME.test(n);
 };
@@ -109,12 +124,12 @@ const namesLevel = (name: string): boolean => {
   return !(FUNCTION.test(outside) || NOT_LEVEL.test(outside));
 };
 /** Whether a range really launches a function or an effect (a name that is no level and is not a neutral one, nor merely unknown). */
-const launchesFunction = (name: string): boolean => {
-  const n = plain(name).trim();
-  return !NEUTRAL.test(n) && (FUNCTION.test(n) || NOT_LEVEL.test(n));
+const launchesFunction = (c: Range): boolean => {
+  const n = plain(c.name).trim();
+  return !NEUTRAL.test(n) && (presetFunction(c) || FUNCTION.test(n) || NOT_LEVEL.test(n));
 };
-/** A range that starts a function or an effect (not a level). */
-export const runsFunction = (name: string): boolean => !isLevelRange(name);
+/** A range that starts a function or an effect (not a level): the one classification the ceiling, the preview and the messages share. */
+export const runsFunction = (c: Range): boolean => !isLevelRange(c);
 /** Below this DMX value (under a quarter of the travel) a capped colour is too dim to be worth painting: such a channel is not painted. */
 const MIN_COLOUR_CEILING = 63;
 
@@ -130,14 +145,15 @@ export function colourCeiling(ch: FixtureChannel | undefined): number | undefine
   // a channel none of whose ranges launches a function is a plain intensity; one whose only range is a bare function or
   // effect (« 0-255 Strobe », « Rainbow ») is no colour; a single range that merely mentions one beside a colour or a level
   // (« Green or Fade Time », « Red 1 / Program color select ») stays a colour, as before
-  if (!ch.capabilities.some((c) => launchesFunction(c.name))) return 255;
+  if (!ch.capabilities.some(launchesFunction)) return 255;
   if (ch.capabilities.length === 1) return namesLevel(ch.capabilities[0]!.name) ? 255 : undefined;
   if (/^(cyan|magenta|yellow)$/.test(ch.color)) return undefined;
   const ranges = [...ch.capabilities].sort((a, b) => a.min - b.min);
-  const levels = ranges.filter((c) => isLevelRange(c.name));
+  const levels = ranges.filter(isLevelRange);
   // the first range that is no level bounds the level range, even when it overlaps one
-  const firstOther = Math.min(...ranges.filter((c) => runsFunction(c.name)).map((c) => c.min));
-  let top = 0;
+  const firstOther = Math.min(...ranges.filter(runsFunction).map((c) => c.min));
+  // from -1, so that the first level range has to start at 0 as well
+  let top = -1;
   for (const range of levels) {
     if (range.min > top + 1) break;
     top = Math.max(top, range.max);
@@ -155,13 +171,12 @@ export const aboveCeiling = (ceilings: ReadonlyMap<number, number>, offset: numb
 
 /** The name of the range a value falls in, when that range runs a function (« Sound » for 220 in 0-127 Red / 128-191 Strobe / 192-255 Sound). */
 export function functionAt(ch: FixtureChannel | undefined, value: number): string | undefined {
-  const range = (ch?.capabilities ?? []).find((c) => value >= c.min && value <= c.max);
-  return range && runsFunction(range.name) ? range.name : undefined;
+  return (ch?.capabilities ?? []).find((c) => value >= c.min && value <= c.max && runsFunction(c))?.name;
 }
 
 /** The name of the function a capped colour channel starts above its ceiling (« Strobe »), for the messages that show the cap. */
 export function functionAbove(ch: FixtureChannel | undefined, ceiling: number): string | undefined {
-  return [...(ch?.capabilities ?? [])].filter((c) => c.min > ceiling && runsFunction(c.name)).sort((a, b) => a.min - b.min)[0]?.name;
+  return [...(ch?.capabilities ?? [])].filter((c) => c.min > ceiling && runsFunction(c)).sort((a, b) => a.min - b.min)[0]?.name;
 }
 
 /**
