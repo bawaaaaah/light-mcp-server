@@ -299,7 +299,7 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
    * fading dimmer it fills, at full, what the lighting layers leave uncovered (below) — it fades in and out like any
    * look, and never raises the dimmer over another look's. A position alone is no layer.
    */
-  const lits = new Map(layers.map((l) => [l, (l.colors?.size ?? 0) > 0 || [...l.raw.keys()].some((o) => dimmers.includes(o) || colourOf.has(o))]));
+  const lits = new Map(layers.map((l) => [l, (l.colors?.size ?? 0) > 0 || [...l.raw.keys()].some((o) => dimmers.includes(o) || writesColour(l, o))]));
   const lit = (l: TrackLayer) => lits.get(l) ?? false;
   const presents = new Map(layers.map((l) => [l, (l.colors?.size ?? 0) > 0 || [...l.raw.keys()].some(own)]));
   const present = (l: TrackLayer) => presents.get(l) ?? false;
