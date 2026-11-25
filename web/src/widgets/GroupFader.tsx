@@ -17,18 +17,28 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
   // Flash is a held button: on while pressed, off on release wherever the pointer is (pressHandlers, « momentary »)
   const [flashing, setFlashing] = useState(false);
   const flash = useRef<{ id: string; on: boolean } | null>(null);
+  const latest = useRef({ run, allowed: may("commands:trigger") });
+  latest.current = { run, allowed: may("commands:trigger") };
   const setFlash = (id: string, on: boolean) => {
     if ((flash.current?.on ?? false) === on) return;
+    // a role without the right sends nothing, though a greyed button still gets the pointer's events
+    if (on && !latest.current.allowed) return;
     flash.current = { id, on };
     setFlashing(on);
-    void run("group.flash", { id, on });
+    void latest.current.run("group.flash", { id, on });
   };
-  // the widget leaves while held (edit mode, page change): the DCA must not stay at full
+  /** Lets go of a flash still held: the pointer was lost, the focus moved on (a key held), the widget stopped playing. */
+  const release = () => flash.current && setFlash(flash.current.id, false);
+  // the edit mode starts while F is held (the press handlers do not play there, so would never see the release)
+  useEffect(() => {
+    if (edit) release();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `release` only reads refs and the setter
+  }, [edit]);
+  // the widget leaves while held (another dashboard, the page): the DCA must not stay at full
   useEffect(
     () => () => {
-      if (flash.current?.on) void run("group.flash", { id: flash.current.id, on: false });
+      if (flash.current?.on) void latest.current.run("group.flash", { id: flash.current.id, on: false });
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- cleanup only, `run` of the last render is enough
     [],
   );
   if (!g) return <MissingCell target={w.target} read={env.listsRead.groups} canChoose={env.may("show:write")} />;
@@ -36,7 +46,7 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
   const shown = g.limits?.mode === "scale" ? (g.master?.level ?? 1) : Math.min(g.limits?.max ?? 1, Math.max(g.limits?.min ?? 0, g.master?.level ?? 1));
   const sent = env.glide.groups[g.id];
   return (
-    <div className="fader fill">
+    <div className={`fader fill${w.w < 2 ? " narrow" : ""}`}>
       <FaderTrack
         label={`DCA ${g.name}`}
         value={shown}
@@ -69,7 +79,7 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
         <button className={g.master?.mute ? "mute on" : "mute"} title={t.muteHelp} aria-label={`${t.muteHelp} ${w.label ?? g.name}`} {...locked("commands:level")} onClick={() => void run("group.mute", { id: g.id, mute: !g.master?.mute })}>
           M
         </button>
-        <button className={flashing ? "flash on" : "flash"} aria-pressed={flashing} title={t.flashHelp} aria-label={`${t.flashHelp} ${w.label ?? g.name}`} {...locked("commands:trigger")} {...pressHandlers(env, "momentary", flashing, () => setFlash(g.id, true), () => setFlash(g.id, false))}>
+        <button className={flashing ? "flash on" : "flash"} aria-pressed={flashing} title={t.flashHelp} aria-label={`${t.flashHelp} ${w.label ?? g.name}`} {...locked("commands:trigger")} {...pressHandlers(env, "momentary", flashing, () => setFlash(g.id, true), () => setFlash(g.id, false))} onBlur={release}>
           F
         </button>
         {/* a saved colour on the group's fixtures (T41) */}
