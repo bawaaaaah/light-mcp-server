@@ -91,8 +91,9 @@ test("console: the diagnostic releases the forced channel, and its number is a 4
         const c = getComputedStyle(node).backgroundColor;
         if (rgb(c).length === 3 || (rgb(c).length === 4 && rgb(c)[3]! > 0.99)) back = c;
       }
-      const a = lum(rgb(getComputedStyle(el).color)), b = lum(rgb(back ?? "rgb(0,0,0)"));
-      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      const front = lum(rgb(getComputedStyle(el).color));
+      const behind = lum(rgb(back ?? "rgb(0,0,0)"));
+      return (Math.max(front, behind) + 0.05) / (Math.min(front, behind) + 0.05);
     });
     expect(ratio).toBeGreaterThanOrEqual(4.5);
   } finally {
