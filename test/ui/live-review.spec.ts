@@ -743,6 +743,18 @@ test("S2: Escape that a menu or a field uses does not also leave the full screen
   });
 });
 
+test("S2b: an Escape another listener already handled does not leave the refused full screen", async ({ page }) => {
+  await page.addInitScript("Element.prototype.requestFullscreen = () => Promise.reject(new Error('refused'));");
+  await login(page);
+  await page.getByRole("button", { name: "Plein écran", exact: true }).click();
+  const exit = page.getByRole("button", { name: "Quitter le plein écran" });
+  await expect(exit).toBeVisible();
+  await page.evaluate("window.addEventListener('keydown', (e) => e.key === 'Escape' && e.preventDefault(), true)");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(200);
+  await expect(exit).toBeVisible(); // handled elsewhere first: not ours
+});
+
 test("S3: « Annuler » runs down on its own unless the user holds it; the widget gets the focus back", async ({ page }) => {
   await page.clock.install();
   await withDashboards(page, async () => {
@@ -790,7 +802,7 @@ test("S3: « Annuler » runs down on its own unless the user holds it; the widge
 });
 
 test.describe("on the finger (css held)", () => {
-  test("S4: a narrow DCA drops its small print, the menu's fields are 44 px, the empty status region is out of the flow, the rail does not depend on the row height", async ({ browser }) => {
+  test("S4: a narrow DCA drops its small print, the menu's fields are 44 px, the empty status region is out of the flow, the rows of a touch tablet are tall and a 4-row DCA keeps its 100 px rail", async ({ browser }) => {
     const { ctx, page } = await touchPage(browser, 1024, 768);
     // a DCA with limits, so that its small print line exists to be hidden (put back at the end)
     const dca = ((await desk(page, "dashboard.list")) as Dashboard[])[0]!.widgets.find((w) => w.kind === "group-fader" && w.target)!;
@@ -836,9 +848,64 @@ test.describe("on the finger (css held)", () => {
       });
       expect(cut).toEqual([]);
       await expect(page.locator(".dgrid .cell label").first()).toBeVisible();
+      expect((await page.locator(".dgrid .cell .fader .track").first().boundingBox())!.height).toBeGreaterThanOrEqual(39.5); // the rail's floor
     });
     await ctx.close();
   });
+
+  test("S4c: a saved DCA of 2 rows is shown at 3 on a tablet, nothing cut, what follows pushed down", async ({ browser }) => {
+    const { ctx, page } = await touchPage(browser, 1024, 768);
+    await withDashboards(page, async () => {
+      const target = ((await desk(page, "dashboard.list")) as Dashboard[])[0]!.widgets.find((w) => w.kind === "group-fader" && w.target)!.target;
+      await reviewDashboard(page, [
+        { kind: "group-fader", target, x: 0, y: 0, w: 1, h: 2 },
+        { kind: "label", label: "Dessous", x: 0, y: 2, w: 2, h: 1 },
+      ]);
+      await login(page);
+      await openReview(page);
+      const [dca, below] = [(await page.locator(".dgrid .cell").nth(0).boundingBox())!, (await page.locator(".dgrid .cell").nth(1).boundingBox())!];
+      const row = await page.locator(".dgrid").evaluate((el) => Number.parseFloat(getComputedStyle(el).gridAutoRows) * 4);
+      expect(dca.height).toBeGreaterThanOrEqual(3 * row - 1); // 3 rows, not 2
+      expect(below.y).toBeGreaterThanOrEqual(dca.y + dca.height - 1); // pushed under it, not over it
+      const cut = await page.locator(".dgrid .cell").first().evaluate((cell) => {
+        const room = cell.getBoundingClientRect();
+        return [...cell.querySelectorAll(".fader > *")].filter((el) => getComputedStyle(el).display !== "none").map((el) => el.getBoundingClientRect().bottom - room.bottom).filter((over) => over > 0.5);
+      });
+      expect(cut).toEqual([]);
+    });
+    await ctx.close();
+  });
+
+  for (const [name, width, height] of [
+    ["tablet", 1024, 768],
+    ["phone", 390, 844],
+  ] as const) {
+    test(`S9 (${name}): the fader's thumb stays in its cell, and off the level, at 0 and at 100 %`, async ({ browser }) => {
+      const { ctx, page } = await touchPage(browser, width, height);
+      const id = ((await desk(page, "dashboard.list")) as Dashboard[])[0]!.widgets.find((w) => w.kind === "group-fader" && w.target)!.target;
+      try {
+        await login(page);
+        const thumb = page.locator(".dgrid .cell .fader .fader-thumb").first();
+        await thumb.scrollIntoViewIfNeeded();
+        for (const level of [1, 0]) {
+          await desk(page, "group.level", { id, level });
+          await expect(page.locator(".dgrid .cell .fader .value.dca").first()).toContainText(`${level * 100}%`);
+          const at = await page.locator(".dgrid .cell:has(.fader)").first().evaluate((cell) => {
+            const t = cell.querySelector(".fader-thumb")!.getBoundingClientRect();
+            const room = cell.getBoundingClientRect();
+            const value = cell.querySelector(".value.dca")!.getBoundingClientRect();
+            return { top: t.top - room.top, bottom: room.bottom - t.bottom, aboveValue: value.top - t.bottom };
+          });
+          expect(at.top).toBeGreaterThanOrEqual(-0.5); // not cut at the top, nor over the widget above
+          expect(at.bottom).toBeGreaterThanOrEqual(-0.5);
+          expect(at.aboveValue).toBeGreaterThanOrEqual(-0.5); // never over the « 0% »
+        }
+      } finally {
+        await desk(page, "group.level", { id, level: 1 });
+        await ctx.close();
+      }
+    });
+  }
 
   test("S5: on a phone M and F sit side by side; ⛶ and ✎ are 44 x 44 and the bar is one row at 820 px", async ({ browser }) => {
     const phone = await touchPage(browser, 390, 844);
@@ -848,7 +915,18 @@ test.describe("on the finger (css held)", () => {
     const [m, f] = [(await mute.boundingBox())!, (await phone.page.locator(".dgrid .fader button.flash").first().boundingBox())!];
     expect(Math.abs(m.y - f.y)).toBeLessThan(2);
     expect([m.width >= 43.5, f.width >= 43.5]).toEqual([true, true]); // side by side AND as wide as a finger
+    // the grid is no nearer the page's edges than the bar above it
+    const edges = await phone.page.evaluate(() => ({ grid: document.querySelector(".dgrid")!.getBoundingClientRect().left, bar: document.querySelector(".dash-top .bar")!.getBoundingClientRect().left }));
+    expect(edges.grid).toBeGreaterThanOrEqual(edges.bar - 0.5);
     await phone.ctx.close();
+    // on a wide tablet M and F keep 44 px (the phone's shrinking basis is for phones only)
+    const wide = await touchPage(browser, 1280, 800);
+    await login(wide.page);
+    for (const sel of ["button.mute", "button.flash"]) {
+      const b = (await wide.page.locator(`.dgrid .fader ${sel}`).first().boundingBox())!;
+      expect([b.width >= 43.5, b.height >= 43.5]).toEqual([true, true]);
+    }
+    await wide.ctx.close();
     const tablet = await touchPage(browser, 820, 1180);
     await login(tablet.page);
     for (const name of ["Plein écran", "Modifier la disposition"]) {
