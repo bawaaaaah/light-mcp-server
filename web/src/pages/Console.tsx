@@ -86,7 +86,7 @@ function WheelColors({ hex }: { hex: string }) {
 }
 
 /** Why a channel has its value, one line per cause, as the console's « why » panel says it. */
-function WhyPanel({ why, onClose, onError, onRelease }: { why: Explain; onClose: () => void; onError: (message: string) => void; onRelease?: () => void }) {
+function WhyPanel({ why, onClose, onError, onRelease }: { why: Explain; onClose: () => void; onError: (message: string) => void; onRelease?: () => Promise<boolean> }) {
   const t = useT();
   const closeButton = useRef<HTMLButtonElement>(null);
   const f = why.fixture;
@@ -107,10 +107,10 @@ function WhyPanel({ why, onClose, onError, onRelease }: { why: Explain; onClose:
         <span className="grow" />
         {onRelease && (
           <button
-            onClick={() => {
-              onRelease();
-              closeButton.current?.focus(); // the release button leaves with the forcing: the focus stays in the panel
-            }}
+            onClick={() =>
+              // the button leaves with the forcing: once it worked, the focus stays in the panel; on a refusal nothing moves
+              void onRelease().then((done) => done && closeButton.current?.focus())
+            }
           >
             {t.releaseChannel}
           </button>
@@ -317,14 +317,24 @@ export function ConsolePage(): ReactElement {
       });
     });
   };
-  const release = (ch: number) => {
+  /** The channel is let go once the server says so; a refusal is shown and the forced channels read again. Resolves to whether it worked. */
+  const release = (ch: number): Promise<boolean> => {
     pending.current.delete(ch);
-    void cmd("dmx.release", { universe, channels: [ch] });
-    setParked((p) => {
-      const n = { ...p };
-      delete n[ch];
-      return n;
-    });
+    return cmd("dmx.release", { universe, channels: [ch] }).then(
+      () => {
+        setParked((p) => {
+          const n = { ...p };
+          delete n[ch];
+          return n;
+        });
+        return true;
+      },
+      (e: Error) => {
+        setError(e.message);
+        void cmd<{ parked: Record<number, number> }>("dmx.get", { universe }).then((r) => setParked(r.parked));
+        return false;
+      },
+    );
   };
   const showPatchedOnly = (on: boolean) => {
     setPatchedOnly(on);
@@ -367,7 +377,7 @@ export function ConsolePage(): ReactElement {
           aria-label={name ? `${ch} ${name.fixture} ${name.channel}` : String(ch)}
           value={isParked ? parked[ch] : v}
           onChange={(e) => park(ch, Number(e.target.value))}
-          onDoubleClick={() => release(ch)}
+          onDoubleClick={() => void release(ch)}
           title={isParked ? t.releaseHint : ""}
         />
         <span className="val">

@@ -417,3 +417,24 @@ test("settings: emptying the Art-Net address keeps the output and refuses to sav
   await address.fill("1");
   await expect(address).not.toHaveAttribute("aria-invalid", "true");
 });
+
+test("console: a refused release says so, keeps the channel forced and the focus on the button", async ({ page }) => {
+  await adminLogin(page);
+  await page.getByRole("button", { name: "Console DMX" }).click();
+  const ch10 = page.getByRole("region", { name: "Bar 0" }).locator(".ch").nth(9);
+  await page.route("**/dmx.release", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "release refused" }) }));
+  try {
+    await ch10.locator("input").fill("200");
+    await expect(ch10).toHaveClass(/parked/);
+    await ch10.getByRole("button", { name: "Pourquoi ce canal 10" }).click();
+    const why = page.getByRole("region", { name: "Pourquoi ce canal 10" });
+    const release = why.getByRole("button", { name: "Relâcher ce canal" });
+    await release.click({ timeout: 5000 });
+    await expect(page.getByText("release refused")).toBeVisible();
+    await expect(ch10).toHaveClass(/parked/);
+    await expect(release).toBeFocused();
+  } finally {
+    await page.unroute("**/dmx.release");
+    await api(page, "dmx.release", { universe: 1 });
+  }
+});
