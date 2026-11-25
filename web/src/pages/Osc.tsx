@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { cmd } from "../api";
 import { useT } from "../i18n-context";
 
@@ -18,6 +18,8 @@ export function OscPage(): ReactElement {
   const [routes, setRoutes] = useState<Route[]>([]);
   const [query, setQuery] = useState("");
   const [copied, setCopied] = useState("");
+  const reset = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(reset.current), []);
   useEffect(() => {
     void cmd<Route[]>("osc.table").then(setRoutes).catch(() => undefined);
   }, []);
@@ -28,7 +30,8 @@ export function OscPage(): ReactElement {
   const copy = (text: string, key = text) => {
     void navigator.clipboard?.writeText(text).then(() => {
       setCopied(key);
-      setTimeout(() => setCopied(""), 1200);
+      clearTimeout(reset.current); // an earlier copy's timer must not clear this one's mark
+      reset.current = setTimeout(() => setCopied(""), 1200);
     });
   };
   const exportTable = () => {

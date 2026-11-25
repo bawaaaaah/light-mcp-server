@@ -34,7 +34,21 @@ test("OSC copy states its scope and reports success", async ({ page, context }) 
   await page.getByRole("searchbox").fill("/look");
   await page.getByRole("button", { name: "Copier toutes les adresses" }).click();
   await expect(page.locator(".osc").getByRole("status")).toHaveText("✔ Table copiée");
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("/look");
+  const text = await page.evaluate(() => navigator.clipboard.readText());
+  expect(text).toContain("/look");
+  // the whole table, not what the filter shows
+  expect(text).toContain("/light/blackout");
+});
+
+test("OSC copy: an earlier copy's timer does not clear the table's mark", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.locator("nav.pages button", { hasText: "OSC" }).click();
+  await page.locator(".osc td button").first().click(); // an address: its mark goes after 1.2 s
+  await page.waitForTimeout(700);
+  await page.getByRole("button", { name: "Copier toutes les adresses" }).click();
+  await expect(page.locator(".osc").getByRole("status")).toHaveText("✔ Table copiée");
+  await page.waitForTimeout(800); // past the first copy's timer, before the second's
+  await expect(page.locator(".osc").getByRole("status")).toHaveText("✔ Table copiée", { timeout: 200 });
 });
 
 async function adminLogin(page: Page): Promise<void> {
@@ -67,8 +81,11 @@ test("console: the diagnostic releases the forced channel, and its number is a 4
     await page.getByRole("button", { name: "Console DMX" }).click();
     const bar0 = page.getByRole("region", { name: "Bar 0" });
     const ch10 = bar0.locator(".ch").nth(9);
+    const ch11 = bar0.locator(".ch").nth(10);
     await ch10.locator("input").fill("255");
+    await ch11.locator("input").fill("100");
     await expect(ch10).toHaveClass(/parked/);
+    await expect(ch11).toHaveClass(/parked/);
     const number = ch10.getByRole("button", { name: "Pourquoi ce canal 10" });
     const box = (await number.boundingBox())!;
     expect(box.width).toBeGreaterThanOrEqual(44);
@@ -80,7 +97,9 @@ test("console: the diagnostic releases the forced channel, and its number is a 4
     await release.click();
     await expect(why.getByRole("button", { name: "Fermer" })).toBeFocused();
     await expect(ch10).not.toHaveClass(/parked/);
-    await expect(page.locator("header.top")).not.toContainText("forcé", { timeout: 5000 });
+    // only that channel let go: the other stays forced
+    await expect(ch11).toHaveClass(/parked/);
+    await expect(page.locator("header.top")).toContainText("1 canal(aux) forcé(s)", { timeout: 5000 });
     // the value under the fader reads on what is behind it, at any level (WCAG AA: 4.5)
     await ch10.locator("input").fill("255");
     const ratio = await ch10.locator(".val").evaluate((el) => {
