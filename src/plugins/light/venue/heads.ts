@@ -82,7 +82,7 @@ export function partOf(channelName: string): { words: string; number?: number } 
 }
 
 /** Names that say a range is a level of the colour: its component, a dimmer, an intensity, « off »… (a percentage or an interval counts only beside one, or alone). */
-const LEVEL_NAME = /\b(red|green|blue|white|amber|uv|ultra ?violet|lime|warm|cold|cool|rouge|vert|bleu|blanc|ambre|jaune|rot|rojo|azul|blau|grun|gelb|verde|blanco|ambar|dimmer|intensity|intensite|level|niveau|off|full|blackout|black|dark|closed?|min)\b|\b(bright|dimm)/;
+const LEVEL_NAME = /\b(red|green|blue|white|amber|uv|ultra ?violet|lime|warm|cold|cool|rouge|vert|bleu|blanc|ambre|jaune|rot|rojo|azul|blau|grun|gelb|verde|blanco|ambar|cyan|magenta|yellow|dimmer|intensity|intensite|level|niveau|off|full|blackout|black|dark|closed?|min)\b|\b(bright|dimm)/;
 /** Words, by their root, that tell a range is an effect even beside a colour name (« Colour fade », « Red pulsing »). */
 const NOT_LEVEL = /\b(rainbow|effect|blink|wave|speed|gradient|fad|puls|cycl|chang|chas|twinkl|flicker|breath|shak|run|sweep|pattern|audio)/;
 /** A range that says it does nothing: the negation bears on the function itself (« No effect », « No strobe », « No function »), or it is unused. « No dimmer - Strobe » is no such range. */
@@ -98,6 +98,11 @@ const isLevelRange = (name: string): boolean => {
   if (n === "" || NEUTRAL.test(n)) return true;
   if (FUNCTION.test(n) || NOT_LEVEL.test(n)) return false;
   return NUMERIC.test(n) || LEVEL_NAME.test(n);
+};
+/** Whether a name still names a level once its negations are out (« No dimmer - Strobe » names none; « Green or Fade Time » names green; a percentage is a level). */
+const namesLevel = (name: string): boolean => {
+  const n = plain(name).replace(/\b(no|not|without)\s+\w+/g, " ");
+  return LEVEL_NAME.test(n) || n.includes("%");
 };
 /** Whether a range really launches a function or an effect (a name that is no level and is not a neutral one, nor merely unknown). */
 const launchesFunction = (name: string): boolean => {
@@ -118,14 +123,11 @@ const MIN_COLOUR_CEILING = 63;
  */
 export function colourCeiling(ch: FixtureChannel | undefined): number | undefined {
   if (!ch?.color || /\blaser/.test(plain(ch.name))) return undefined;
-  // a channel none of whose ranges launches a function is a plain intensity; one whose only range is a bare function
-  // (« 0-255 Strobe », « Sound active ») is no colour; a single range that merely mentions one beside a colour or a level
+  // a channel none of whose ranges launches a function is a plain intensity; one whose only range is a bare function or
+  // effect (« 0-255 Strobe », « Rainbow ») is no colour; a single range that merely mentions one beside a colour or a level
   // (« Green or Fade Time », « Red 1 / Program color select ») stays a colour, as before
-  if (ch.capabilities.length === 1) {
-    const only = plain(ch.capabilities[0]!.name);
-    return FUNCTION.test(only) && !LEVEL_NAME.test(only) && !NEUTRAL.test(only) ? undefined : 255;
-  }
   if (!ch.capabilities.some((c) => launchesFunction(c.name))) return 255;
+  if (ch.capabilities.length === 1) return namesLevel(ch.capabilities[0]!.name) ? 255 : undefined;
   if (/^(cyan|magenta|yellow)$/.test(ch.color)) return undefined;
   const ranges = [...ch.capabilities].sort((a, b) => a.min - b.min);
   const levels = ranges.filter((c) => isLevelRange(c.name));
