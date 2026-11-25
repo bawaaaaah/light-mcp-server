@@ -88,6 +88,7 @@ function WheelColors({ hex }: { hex: string }) {
 /** Why a channel has its value, one line per cause, as the console's « why » panel says it. */
 function WhyPanel({ why, onClose, onError, onRelease }: { why: Explain; onClose: () => void; onError: (message: string) => void; onRelease?: () => void }) {
   const t = useT();
+  const closeButton = useRef<HTMLButtonElement>(null);
   const f = why.fixture;
   // Escape closes the panel, like the ✕ (a modal open above it keeps its own Escape)
   useEffect(() => {
@@ -104,8 +105,17 @@ function WhyPanel({ why, onClose, onError, onRelease }: { why: Explain; onClose:
           U{why.universe}.{why.channel} = {why.value}
         </strong>
         <span className="grow" />
-        {onRelease && <button onClick={onRelease}>{t.releaseChannel}</button>}
-        <button className="ghost" aria-label={t.close} onClick={onClose}>
+        {onRelease && (
+          <button
+            onClick={() => {
+              onRelease();
+              closeButton.current?.focus(); // the release button leaves with the forcing: the focus stays in the panel
+            }}
+          >
+            {t.releaseChannel}
+          </button>
+        )}
+        <button ref={closeButton} className="ghost" aria-label={t.close} onClick={onClose}>
           ✕
         </button>
       </div>
@@ -358,7 +368,7 @@ export function ConsolePage(): ReactElement {
           value={isParked ? parked[ch] : v}
           onChange={(e) => park(ch, Number(e.target.value))}
           onDoubleClick={() => release(ch)}
-          title={isParked ? `${t.parked} — ${t.release}: ${t.doubleClick} · ${t.whyChannel}: ${t.releaseChannel}` : ""}
+          title={isParked ? t.releaseHint : ""}
         />
         <span className="val">
           {v}

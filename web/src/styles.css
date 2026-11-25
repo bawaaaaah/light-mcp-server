@@ -7085,6 +7085,8 @@ button.position-button.on {
 
 @media (pointer: coarse) {
   .ch button.num { min-width: 44px; min-height: 44px; }
+  .channels { grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); }
+  .why .row button { min-height: 44px; min-width: 44px; }
   .midi button, .modal button, .osc td button, .users-table button, .users-table select { min-height: 44px; min-width: 44px; }
 }
 @media (max-width: 600px) {

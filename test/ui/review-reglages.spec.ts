@@ -74,12 +74,26 @@ test("console: the diagnostic releases the forced channel, and its number is a 4
     expect(box.height).toBeGreaterThanOrEqual(44);
     await number.click();
     const why = page.getByRole("region", { name: "Pourquoi ce canal 10" });
-    await why.getByRole("button", { name: "Relâcher ce canal" }).click();
+    const release = why.getByRole("button", { name: "Relâcher ce canal" });
+    expect((await release.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await release.click();
+    await expect(why.getByRole("button", { name: "Fermer" })).toBeFocused();
     await expect(ch10).not.toHaveClass(/parked/);
     await expect(page.locator("header.top")).not.toContainText("forcé", { timeout: 5000 });
-    // the value under the fader sits on the panel, not on a tint that follows the value
+    // the value under the fader reads on what is behind it, at any level (WCAG AA: 4.5)
     await ch10.locator("input").fill("255");
-    expect(await ch10.locator(".val").evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+    const ratio = await ch10.locator(".val").evaluate((el) => {
+      const rgb = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number);
+      const lum = ([r, g, b]: number[]) => [r, g, b].map((v) => { const x = v! / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i]!, 0);
+      let back: string | null = null;
+      for (let node: Element | null = el; node && !back; node = node.parentElement) {
+        const c = getComputedStyle(node).backgroundColor;
+        if (rgb(c).length === 3 || (rgb(c).length === 4 && rgb(c)[3]! > 0.99)) back = c;
+      }
+      const a = lum(rgb(getComputedStyle(el).color)), b = lum(rgb(back ?? "rgb(0,0,0)"));
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    });
+    expect(ratio).toBeGreaterThanOrEqual(4.5);
   } finally {
     await api(page, "dmx.release", { universe: 1 });
     await context.close();
@@ -254,4 +268,39 @@ test("the MIDI editor keeps Tab inside after a press on its backdrop", async ({ 
   await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
   await page.keyboard.press("Tab");
   await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+});
+
+test("console: the 512 channel view keeps its 44 px numbers apart on a tablet", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, hasTouch: true, locale: "fr-FR" });
+  const page = await context.newPage();
+  await adminLogin(page);
+  try {
+    await page.getByRole("button", { name: "Console DMX" }).click();
+    await page.getByRole("radio", { name: "Les 512 canaux" }).click();
+    await expect(page.locator(".ch")).toHaveCount(512);
+    const gap = await page.evaluate(() => {
+      const [a, b] = [...document.querySelectorAll(".channels .ch button.num")].slice(0, 2).map((el) => el.getBoundingClientRect());
+      return { overlap: a!.right - b!.left, width: a!.width, overflow: document.documentElement.scrollWidth - window.innerWidth };
+    });
+    expect(gap.width).toBeGreaterThanOrEqual(44);
+    expect(gap.overlap).toBeLessThanOrEqual(0);
+    expect(gap.overflow).toBeLessThanOrEqual(0);
+  } finally {
+    await page.getByRole("radio", { name: "Canaux patchés" }).click(); // the choice is remembered
+    await context.close();
+  }
+});
+
+test("console: a forced fader's tooltip says how to release it, with and without a mouse", async ({ page }) => {
+  await adminLogin(page);
+  await page.getByRole("button", { name: "Console DMX" }).click();
+  const ch10 = page.getByRole("region", { name: "Bar 0" }).locator(".ch").nth(9);
+  try {
+    await ch10.locator("input").fill("40");
+    await expect(ch10.locator("input")).toHaveAttribute("title", /double-clic pour relâcher, ou « Pourquoi ce canal » puis « Relâcher ce canal »/);
+    await ch10.getByRole("button", { name: "Pourquoi ce canal 10" }).click();
+    await expect(page.getByRole("region", { name: "Pourquoi ce canal 10" })).toContainText("« Relâcher ce canal » ci-contre");
+  } finally {
+    await api(page, "dmx.release", { universe: 1 });
+  }
 });
