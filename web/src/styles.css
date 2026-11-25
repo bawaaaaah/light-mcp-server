@@ -1540,7 +1540,7 @@ input.swatch {
   flex-wrap: wrap;
 }
 button.danger {
-  color: var(--danger, #e5484d);
+  color: var(--danger-text);
 }
 
 /* Song editor */
