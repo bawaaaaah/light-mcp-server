@@ -13051,25 +13051,18 @@ test.describe("Show, Songs and Notes review", () => {
   });
 
   test("coming back to Chants shows the stage setlist again", async ({ page }) => {
-    await login(page);
-    const before = (await api(page, "song.state")) as { setlist?: string; song?: string };
-    await api(page, "setlist.put", { setlist: { id: "ui-return", name: "Setlist retour", songs: ["chant"] } });
-    try {
-      await page.locator("nav.pages").getByRole("button", { name: "Chants", exact: true }).click();
-      const selector = page.getByLabel("Setlist", { exact: true });
-      await expect(selector.locator("option[value=ui-return]")).toHaveCount(1);
-      await selector.selectOption("ui-return");
-      await expect(selector).toHaveValue("ui-return");
-      await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
-      await page.locator("nav.pages").getByRole("button", { name: "Chants", exact: true }).click();
-      await expect(page.getByLabel("Setlist", { exact: true })).toHaveValue("ui-return");
-      await expect(page.locator("section.song.current")).toHaveCount(1);
-      await page.getByLabel("Setlist", { exact: true }).selectOption({ label: "Tous les chants" });
-      await expect(page.getByText("Setlist en régie : Setlist retour", { exact: true })).toBeVisible();
-    } finally {
-      // no command takes the stage setlist off: put back the one there was, or leave this one (see docs/todo.md)
-      if (before.setlist) await api(page, "setlist.select", { id: before.setlist });
-    }
+    // nothing is published on the topic: only the read at mount can bring the state (and the server is not touched)
+    await page.route("**/commands/song.state", (route) => route.fulfill({ json: { result: { follow: true, setlist: "trial", song: "chant" } } }));
+    await page.route("**/commands/setlist.list", (route) => route.fulfill({ json: { result: [{ id: "trial", name: "Setlist test", songs: ["chant"] }] } }));
+    await open(page, "Chants");
+    await expect(page.getByLabel("Setlist", { exact: true })).toHaveValue("trial");
+    await expect(page.locator("section.song.current")).toHaveCount(1);
+    await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+    await page.locator("nav.pages").getByRole("button", { name: "Chants", exact: true }).click();
+    await expect(page.getByLabel("Setlist", { exact: true })).toHaveValue("trial");
+    await expect(page.locator("section.song.current")).toHaveCount(1);
+    await page.getByLabel("Setlist", { exact: true }).selectOption({ label: "Tous les chants" });
+    await expect(page.getByText("Setlist en régie : Setlist test", { exact: true })).toBeVisible();
   });
 
   test("with all songs shown, the stage setlist the controls act on is named", async ({ page }) => {
