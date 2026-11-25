@@ -114,7 +114,7 @@ test("midi: deleting a mapping asks first and keeps it when declined", async ({ 
     page.once("dialog", (d) => { questions.push(d.message()); void d.dismiss(); });
     await dialog.getByRole("button", { name: "Supprimer" }).click();
     await expect.poll(() => questions.length).toBe(1);
-    expect(questions[0]).toContain("Suppression test");
+    expect(questions[0]).toBe("Supprimer « Suppression test » ?");
     expect(((await api(page, "midi.mapping.list")) as { id: string }[]).some((m) => m.id === "del-ask")).toBe(true);
     page.once("dialog", (d) => void d.accept());
     await dialog.getByRole("button", { name: "Supprimer" }).click();
@@ -302,5 +302,25 @@ test("console: a forced fader's tooltip says how to release it, with and without
     await expect(page.getByRole("region", { name: "Pourquoi ce canal 10" })).toContainText("« Relâcher ce canal » ci-contre");
   } finally {
     await api(page, "dmx.release", { universe: 1 });
+  }
+});
+
+test("midi: the delete question is typeset in English too", async ({ browser }) => {
+  const context = await browser.newContext({ ...phone, locale: "fr-FR" });
+  const page = await context.newPage();
+  await adminLogin(page);
+  try {
+    await api(page, "midi.mapping.put", { mapping: { id: "del-en", label: "Review mapping", input: { type: "note", channel: 9, number: 71 }, on: { command: "look.go", args: { id: "hole" } } } });
+    await page.locator("header select").selectOption("en");
+    await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+    await page.getByRole("button", { name: /Review mapping/ }).click();
+    const questions: string[] = [];
+    page.once("dialog", (d) => { questions.push(d.message()); void d.dismiss(); });
+    await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+    await expect.poll(() => questions.length).toBe(1);
+    expect(questions[0]).toBe("Delete “Review mapping”?");
+  } finally {
+    await api(page, "midi.mapping.delete", { id: "del-en" });
+    await context.close();
   }
 });
