@@ -7,6 +7,9 @@ import { RolesPanel } from "../components/RolesPanel";
 import { ActivityPanel, OnlinePanel } from "../components/ActivityPanel";
 import { jumpTo } from "../util";
 import { broadcastTest } from "../broadcast";
+import { MAX_ARTNET_PORT_ADDRESS } from "../../../src/core/input-limits.js";
+import { fill } from "../intentions";
+import { isFrench } from "../typography";
 
 interface Node {
   key: string;
@@ -203,7 +206,7 @@ function RouteRow({ route, editable, ports, nodes, sending, onSave }: { route: R
   const sacnNodes = nodesByIp(nodes, state.sacnTargets).filter((n) => !n.seen || n.ports.some((p) => p.sacn));
   // the interface of the route stays listed while unplugged
   const choices = route.usb && !ports.some((p) => p.path === route.usb!.path) ? [...ports, { path: route.usb.path, ftdi: false, unplugged: true }] : ports;
-  const invalidArtnet = state.artnet !== "" && (!Number.isInteger(Number(state.artnet)) || Number(state.artnet) < 0 || Number(state.artnet) > 32767);
+  const invalidArtnet = state.artnet !== "" && (!Number.isInteger(Number(state.artnet)) || Number(state.artnet) < 0 || Number(state.artnet) > MAX_ARTNET_PORT_ADDRESS);
   const firstPort = (ports.find((p) => p.ftdi) ?? ports[0])?.path;
   return (
     <li className="row route">
@@ -214,8 +217,8 @@ function RouteRow({ route, editable, ports, nodes, sending, onSave }: { route: R
         </label>
         {state.artnet !== "" && (
           <>
-            <input type="number" min={0} max={32767} aria-invalid={invalidArtnet} aria-describedby={invalidArtnet ? `artnet-error-${route.universe}` : undefined} aria-label={`${label} · Art-Net`} value={state.artnet} onChange={(e) => setState({ ...state, artnet: e.target.value })} />
-            {invalidArtnet && <span className="error" id={`artnet-error-${route.universe}`}>{t.artnetAddressError}</span>}
+            <input type="number" min={0} max={MAX_ARTNET_PORT_ADDRESS} aria-invalid={invalidArtnet} aria-describedby={invalidArtnet ? `artnet-error-${route.universe}` : undefined} aria-label={`${label} · Art-Net`} value={state.artnet} onChange={(e) => setState({ ...state, artnet: e.target.value })} />
+            {invalidArtnet && <span className="error" id={`artnet-error-${route.universe}`}>{fill(t.artnetAddressError, { max: MAX_ARTNET_PORT_ADDRESS.toLocaleString(isFrench(t) ? "fr-FR" : "en-US") })}</span>}
             <span className="send-choice" role="radiogroup" aria-label={`${label} · ${t.artnetSend}`}>
               {(["auto", "broadcast", "nodes"] as const).map((m) => (
                 <label key={m}>

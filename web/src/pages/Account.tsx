@@ -1,8 +1,9 @@
-import { useEffect, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import { api, can, keysUsableHere, registerKey, serverInfo, type KeyRow, type Role, type UserRow } from "../api";
 import { useT } from "../i18n-context";
 import { roleLabel } from "../i18n";
 import { PasskeyTable } from "../components/PasskeyTable";
+import { PIN_RE } from "../../../src/core/input-limits.js";
 
 /**
  * Who is signed in, their security keys (YubiKey, passkeys) and their PIN. Signed in with the master
@@ -17,6 +18,7 @@ export function AccountPage({ role }: { role: Role }): ReactElement {
   const [draft, setDraft] = useState({ name: "", pin: "" });
   const [pin, setPin] = useState("");
   const [pinError, setPinError] = useState("");
+  const pinField = useRef<HTMLInputElement>(null);
   const [publicUrl, setPublicUrl] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -106,8 +108,8 @@ export function AccountPage({ role }: { role: Role }): ReactElement {
           <h2>{t.myPin}</h2>
           <p className="hint">{t.myPinHelp}</p>
           <div className="row">
-            <input type="password" inputMode="numeric" aria-label={t.newPin} aria-invalid={!!pinError} aria-describedby={pinError ? "account-pin-error" : undefined} placeholder={t.newPin} value={pin} onChange={(e) => { setPin(e.target.value); setPinError(""); }} />
-            <button disabled={!pin} onClick={() => { if (!/^\d{4,8}$/.test(pin)) { setPinError(t.pinFormatError); return; } act(api("/api/auth/me/pin", "PUT", { pin }).then(() => setPin("")), t.pinSaved); }}>
+            <input type="password" inputMode="numeric" aria-label={t.newPin} ref={pinField} aria-invalid={pinError ? true : undefined} aria-describedby={pinError ? "account-pin-error" : undefined} placeholder={t.newPin} value={pin} onChange={(e) => { setPin(e.target.value); setPinError(""); }} />
+            <button disabled={!pin} onClick={() => { if (!PIN_RE.test(pin)) { setPinError(t.pinFormatError); pinField.current?.focus(); return; } act(api("/api/auth/me/pin", "PUT", { pin }).then(() => setPin("")), t.pinSaved); }}>
               {t.save}
             </button>
           </div>

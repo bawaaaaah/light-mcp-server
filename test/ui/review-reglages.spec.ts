@@ -23,7 +23,8 @@ test("invalid Art-Net address is rejected before confirmation", async ({ page })
   const address = row.getByRole("spinbutton", { name: "Univers 1 · Art-Net" });
   await address.fill("32768");
   await expect(address).toHaveAttribute("aria-invalid", "true");
-  await expect(row.getByText("Saisir une adresse Art-Net entre 0 et 32 767")).toBeVisible();
+  await expect(row.getByText(/Saisir une adresse Art-Net entre 0 et 32\D767/)).toBeVisible();
+  await expect(address).toHaveAccessibleDescription(/entre 0 et 32\D767/);
   await expect(row.getByRole("button", { name: "Enregistrer" })).toBeDisabled();
 });
 
@@ -208,7 +209,10 @@ test("account: a PIN of one digit is refused beside its field", async ({ page })
   await page.getByRole("button", { name: "Enregistrer" }).first().click();
   await expect(pin).toHaveAttribute("aria-invalid", "true");
   await expect(pin).toHaveAccessibleDescription("PIN : 4 à 8 chiffres");
+  await expect(pin).toBeFocused();
   await expect(page.getByRole("alert").filter({ hasText: "PIN : 4 à 8 chiffres" })).toBeVisible();
+  await pin.fill("12345");
+  await expect(pin).not.toHaveAttribute("aria-invalid");
 });
 
 test("touch: OSC copy and user row buttons are 44 px targets", async ({ browser }) => {
