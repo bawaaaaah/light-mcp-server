@@ -246,6 +246,7 @@ export function LibraryPage(): ReactElement {
           {t.library} <span className="count">({rows.length})</span>
         </h2>
         <p className="hint">{l.help}</p>
+        {!mayEdit && me && <p className="hint" role="status">{t.lieu.readOnly}</p>}
         {mayEdit && (
           <>
             <div className="row qxf-library-actions">
@@ -324,7 +325,7 @@ export function LibraryPage(): ReactElement {
               </thead>
               <tbody>
                 {sorted.slice(0, shown).map((r) => (
-                  <tr key={r.id} className={r.winner ? undefined : "ignored"} {...(r.folder === "builtin" ? {} : rowMenu(r.id))}>
+                  <tr key={r.id} className={r.winner ? undefined : "ignored"} {...(r.folder === "builtin" || !mayEdit ? {} : rowMenu(r.id))}>
                     <th scope="row">
                       <span className="model">{r.model}</span>
                       <span className="maker">{r.manufacturer}</span>
@@ -356,7 +357,7 @@ export function LibraryPage(): ReactElement {
                       ) : null}
                     </td>
                     <td>
-                      {r.folder !== "builtin" && (
+                      {r.folder !== "builtin" && mayEdit && (
                         <button
                           className="ghost row-actions"
                           data-row-actions={r.id}
@@ -397,7 +398,7 @@ export function LibraryPage(): ReactElement {
                 return (
                   <li key={o.source}>
                     <span className="file">{human(l, o.source)}</span> {o.winner ? <span className="chip ok">{l.inUse}</span> : <span className="chip">{o.identical ? l.identical : o.message}</span>}
-                    {row && (
+                    {row && mayEdit && (
                       <button onClick={(ev) => openFrom(ev.currentTarget, { kind: "pick", keep: row, drop: [g.winner, ...g.others.map((x) => x.source)].filter((x) => x !== o.source) })} aria-label={`${l.keepThis} : ${human(l, o.source)}`}>
                         {l.keepThis}
                       </button>
@@ -417,7 +418,7 @@ export function LibraryPage(): ReactElement {
                 return (
                   <li key={named(n)}>
                     <span>{named(n)}</span> <span className="file">{n.sources.map((x) => human(l, x)).join(", ")}</span>
-                    {row && !row.aliasedTo && (
+                    {row && mayEdit && !row.aliasedTo && (
                       <button onClick={(ev) => openFrom(ev.currentTarget, { kind: "alias", row, target: byId.get(g.names.find((x) => x !== n)?.sources[0] ?? "")?.id })} aria-label={`${l.forward} ${named(n)}`}>
                         {l.forward}
                       </button>
@@ -443,9 +444,11 @@ export function LibraryPage(): ReactElement {
                   {named(a.from)} → {named(a.to)}
                 </span>
                 <span className="hint">{a.fixtures ? fixturesCount(l, a.fixtures) : "—"}</span>
-                <button onClick={(ev) => openFrom(ev.currentTarget, { kind: "unalias", alias: a })} aria-label={`${l.unalias} ${named(a.from)}`}>
-                  {l.unalias}
-                </button>
+                {mayEdit && (
+                  <button onClick={(ev) => openFrom(ev.currentTarget, { kind: "unalias", alias: a })} aria-label={`${l.unalias} ${named(a.from)}`}>
+                    {l.unalias}
+                  </button>
+                )}
               </li>
             ))}
           </ul>
@@ -468,13 +471,15 @@ export function LibraryPage(): ReactElement {
                     {e.reason === "replaced" ? l.reasonReplaced : l.reasonDeleted} · {e.file} · {folderName(l, e.folder)}
                     {e.venue ? ` (${e.venueName ?? e.venue})` : ""} · {new Date(e.deletedAt).toLocaleString()}
                   </span>
-                  <button aria-label={`${l.restore} ${named(e)}`} onClick={(ev) => openFrom(ev.currentTarget, { kind: "restore", entry: e })}>
-                    {l.restore}
-                  </button>
+                  {mayEdit && (
+                    <button aria-label={`${l.restore} ${named(e)}`} onClick={(ev) => openFrom(ev.currentTarget, { kind: "restore", entry: e })}>
+                      {l.restore}
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
-            {!mayEmpty && <p className="hint">{l.adminOnlyTrash}</p>}
+            {mayEdit && !mayEmpty && <p className="hint">{l.adminOnlyTrash}</p>}
             {mayEmpty && (
               <button className="danger" onClick={(ev) => openFrom(ev.currentTarget, { kind: "empty" })}>
                 {l.emptyTrash}

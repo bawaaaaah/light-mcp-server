@@ -72,8 +72,9 @@ const PAGE_RIGHTS: Partial<Record<Page, string>> = {
   live: "dashboards:view",
   songs: "show:write",
   show: "show:write",
-  venue: "show:write",
-  library: "show:write",
+  // read-only for the volunteer and read accounts: every write inside asks show:write (decision 2026-11-24)
+  venue: "dashboards:view",
+  library: "dashboards:view",
   console: "commands:dmx",
   midi: "midi:configure",
   osc: "show:write",

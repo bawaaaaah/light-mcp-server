@@ -367,3 +367,54 @@ test("M16: a role without the right to Import or Fichiers is told the page is re
     }
   }
 });
+
+test("M6: « Commencer les visées » says what it lacks, with a second head added by the test and removed after", async ({ page }) => {
+  await login(page, "9999");
+  await go(page, "Lieu");
+  const known = (await fixtures(page)).map((f) => f.id);
+  try {
+    await api(page, "venue.fixture.put", { fixture: { id: "lyre-visee", name: "Lyre visée", manufacturer: "Test", model: "Spot 7", mode: "Standard", universe: 2, address: 60 } });
+    await page.locator("details.survey-box summary").click();
+    const start = page.getByRole("button", { name: "Commencer les visées" });
+    await expect(start).toBeDisabled();
+    await expect(page.locator("#survey-start-state")).toHaveText("Cochez au moins deux lyres pour commencer.");
+    await expect(start).toHaveAccessibleDescription("Cochez au moins deux lyres pour commencer.");
+    await page.locator(".survey-choices").first().getByRole("checkbox").nth(0).check();
+    await page.locator(".survey-choices").first().getByRole("checkbox").nth(1).check();
+    await expect(page.locator("#survey-start-state")).not.toHaveText("Cochez au moins deux lyres pour commencer.");
+    // nothing lacks any more: the button works and the line is empty
+    await expect(start).toBeEnabled();
+    await expect(page.locator("#survey-start-state")).toBeEmpty();
+  } finally {
+    for (const f of await fixtures(page)) if (!known.includes(f.id)) await api(page, "venue.fixture.delete", { id: f.id });
+  }
+  expect((await fixtures(page)).map((f) => f.id).sort()).toEqual([...known].sort());
+});
+
+/** The write controls a view-only account must not find on Lieu and Bibliothèque. */
+for (const [pin, role] of [["1357", "lecture"], ["5678", "bénévole"]] as const) {
+  test(`read only (${role}): Lieu and Bibliothèque open, nothing can be changed, Import and Fichiers are reserved`, async ({ page }) => {
+    await login(page, pin);
+    const nav = page.locator("nav.pages");
+    await expect(nav.getByRole("button", { name: "Import", exact: true })).toHaveCount(0);
+    await expect(nav.getByRole("button", { name: "Fichiers", exact: true })).toHaveCount(0);
+    await go(page, "Lieu");
+    await expect(page.locator("table.listing")).toBeVisible();
+    await expect(page.getByText("Lecture seule : vous pouvez consulter cette page, pas la modifier.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Ajouter un appareil" })).toHaveCount(0);
+    await expect(page.locator("table.listing").getByRole("button")).toHaveCount(0);
+    await expect(page.locator("table.listing input:not([disabled])")).toHaveCount(0);
+    await expect(page.getByRole("group", { name: "Nouveau canevas" })).toHaveCount(0);
+    await expect(page.locator("#zone-add-state, details.calibration-box, #venue-rules, #venue-targets")).toHaveCount(0);
+    await go(page, "Bibliothèque");
+    await expect(page.locator("table.library-table")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Nouvelle définition" })).toHaveCount(0);
+    await expect(page.locator("button.row-actions")).toHaveCount(0);
+    await expect(page.locator(".library-page").getByRole("button", { name: /Restaurer|Faire suivre|Retirer l’alias|Garder celle-ci|Vider la corbeille/ })).toHaveCount(0);
+    for (const hash of ["import", "files"]) {
+      await page.goto(`/#${hash}`);
+      await page.reload();
+      await expect(page.getByRole("status").filter({ hasText: "Page réservée" })).toBeVisible();
+    }
+  });
+}

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
+import { PROMPTS } from "../../../src/plugins/light/mcp-prompts.js";
 import { systemContext } from "../../../src/plugins/light/commands/registry.js";
 
 /** « Ajouter un appareil » never replaces a fixture already patched: venue.fixture.put with `create` refuses an existing id. */
@@ -49,6 +50,12 @@ describe("venue.fixture.put create (B1)", () => {
   it("the QLC+ import report speaks French, without the words of the code (M4)", async () => {
     const report = ((await run("import.qxw", { xml: readFileSync(new URL("../../fixtures/synthetic.qxw", import.meta.url), "utf8") })) as { report: { converted: string[] } }).report;
     expect(report.converted.join("\n")).to.match(/\d+ appareils patchés/).and.to.not.match(/fixtures patchées/);
+  });
+
+  it("the MCP setup prompt tells to create fixtures with create: true, a flag the tool accepts (no other adapter creates a fixture)", () => {
+    expect(PROMPTS.find((p) => p.name === "setup_venue")!.text({})).to.contain("create: true");
+    const schema = plugin.commands.get("venue.fixture.put")!.schema as unknown as { shape: Record<string, unknown> };
+    expect(Object.keys(schema.shape)).to.include("create");
   });
 
   it("creates a new id, and a put without create still replaces (an edit)", async () => {
