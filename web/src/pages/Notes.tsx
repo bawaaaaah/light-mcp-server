@@ -44,6 +44,8 @@ export function NotesPage(): ReactElement {
     if (!element || focus.current?.key !== key || focus.current.editor !== editor) return;
     focus.current = null;
     element.focus();
+    // the caret of an opened note goes after its text, to write on
+    if (element instanceof HTMLTextAreaElement) element.setSelectionRange(element.value.length, element.value.length);
   };
   const changeDraft = (key: string, draft: string) => setEditing((previous) => ({ ...previous, [key]: draft }));
   const begin = (n: Note) => {
