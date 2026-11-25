@@ -7363,22 +7363,21 @@ button.position-button.on {
     gap: 0; /* M and F side by side in a 88 px phone cell: 2 x 44, no room for a gap */
     align-self: stretch; /* the whole width of the fader, not what its buttons ask for */
   }
-  /* they share the row: a basis under 44 so that two fit a cell 0.06 px short of 88, they then fill it (44 or more) */
-  .cell .fader .row button:not(.colour-group) {
-    flex: 1 1 40px;
-    min-width: 0;
-  }
   /* the rail keeps a length a finger can use: it is what the widget is for, and the buttons share what is left */
   .cell .fader .track {
     width: 44px;
     min-height: 40px;
-    margin: 2px 0; /* the room a 3-row DCA lacks goes first from here, then from the rail */
+    margin: 8px 0; /* the thumb overhangs the rail by 8 px at 0 and 100 % */
     flex: 1 1 100px; /* 100 px where the cell has the room (4 rows on a tablet), less in a 3-row DCA: its name is never cut */
   }
   /* one column wide, M, F and the colour dot stack (132 px): the small print goes, the name and the level stay */
   .cell .fader.narrow .limits,
   .cell .fader.narrow .value.dca small {
     display: none;
+  }
+  /* the room a 3-row DCA lacks is taken from the gaps first, then from the rail */
+  .cell .fader.narrow {
+    gap: 0;
   }
   .song-nav button {
     min-width: 44px;
@@ -7421,14 +7420,15 @@ button.position-button.on {
     min-width: 44px;
   }
 }
-/* a phone: the 4-column grid takes the room the page's side padding wastes, and its columns sit closer, so that a DCA's
-   M and F (2 x 44 px) fit side by side in one column */
+/* a phone: the columns sit closer, so that a DCA's M and F (2 x 44 px) fit side by side in one column (88 px at 390 px);
+   they share the row with a basis under 44 for the last pixels, then fill it */
 @media (max-width: 600px) {
-  .dashboards .dgrid-scroll {
-    margin-inline: -0.5em;
-  }
   .dashboards .dgrid:not(.fine) {
-    column-gap: 0.3em;
+    column-gap: 0.1em;
+  }
+  .cell .fader .row button:not(.colour-group) {
+    flex: 1 1 40px;
+    min-width: 0;
   }
 }
 /* a tablet: the bar's controls sit a little closer, so that ⛶ and ✎ at 44 px still leave it one row at 820 px */
