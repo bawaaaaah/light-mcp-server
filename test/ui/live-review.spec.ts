@@ -474,8 +474,12 @@ test("R4, R11: a flash is let go on a lost focus, in the edit mode, and when the
   await login(other, "lecture", "1357");
   const f = other.locator(".dgrid .fader button.flash").first();
   await expect(f).toBeDisabled();
-  await f.dispatchEvent("pointerdown");
-  await f.dispatchEvent("pointerup");
+  // a real press with the mouse: the greyed button still receives the pointer's events
+  const at = (await f.boundingBox())!;
+  await other.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await other.mouse.down();
+  await other.waitForTimeout(150);
+  await other.mouse.up();
   await other.waitForTimeout(300);
   expect(sent).toEqual([]);
   await viewer.close();
@@ -547,7 +551,7 @@ test("R8, R9: « Annuler » puts back only the widget removed, takes the focus, 
 });
 
 test("R6: full screen the browser refuses is left by Escape", async ({ page }) => {
-  await page.addInitScript("document.documentElement.requestFullscreen = () => Promise.reject(new Error('refused'));");
+  await page.addInitScript("Element.prototype.requestFullscreen = () => Promise.reject(new Error('refused'));");
   await login(page);
   await page.getByRole("button", { name: "Plein écran", exact: true }).click();
   await expect(page.getByRole("button", { name: "Quitter le plein écran" })).toBeVisible();
@@ -567,7 +571,7 @@ test("R5 (phone): the stage pinned on the Live is not cut short", async ({ brows
   await ctx.close();
 });
 
-test("R12, R14 (tablet): an empty frame fits its 2 x 1 cell and an unbound 3D target opens its menu on a long press; the Tap warns of a missing clock", async ({ browser }) => {
+test("R12, R14 (tablet): an empty frame fits its 2 x 1 cell and an unbound 3D target opens its menu on a long press", async ({ browser }) => {
   const { ctx, page } = await touchPage(browser, 1024, 768);
   await withDashboards(page, async () => {
     await reviewDashboard(page, [
@@ -582,12 +586,6 @@ test("R12, R14 (tablet): an empty frame fits its 2 x 1 cell and an unbound 3D ta
       expect(fits).toBe(true);
     }
     await expect(page.locator(".dgrid .cell .missing").first()).toHaveText("Cible à choisir");
-    const tempo = ((await desk(page, "tempo.get")) as { clockMissing: boolean; source: string });
-    if (tempo.clockMissing && tempo.source === "midi") {
-      const warn = page.locator(".dgrid .tap").getByRole("img", { name: /Horloge MIDI absente/ });
-      await expect(warn).toBeVisible();
-      await expect(warn).toHaveAttribute("title", /Horloge MIDI absente/);
-    }
     await hold(ctx, page, await centre(page, ".dgrid .cell .missing", 1), 900);
     await expect(page.getByRole("dialog", { name: "Réglages du widget" })).toBeVisible();
   });
@@ -623,6 +621,290 @@ test("R-minor: the section picker says why when the songs cannot be read, and th
   await login(tablet);
   expect((await tablet.locator(".dash-top .bar").boundingBox())!.height).toBeLessThan(80);
   await ctx.close();
+});
+
+// ---- third round (mutation-held)
+
+test("S1: the finger that opened a menu, slid ~30 px (the browser cancels it), leaves nothing armed: « Fermer » closes at once; a quick tap and Enter after a lift work", async ({ browser }) => {
+  const { ctx, page } = await touchPage(browser, 390, 844);
+  await login(page);
+  const menu = page.getByRole("dialog", { name: "Réglages du widget" });
+  const cdp = await ctx.newCDPSession(page);
+  const look = await centre(page, ".dgrid .cell button.look");
+  // slid: held until the menu opens, then 30 px down in steps before the lift
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [look] });
+  await page.waitForTimeout(800);
+  for (let i = 1; i <= 6; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: look.x, y: look.y + i * 5 }] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await expect(menu).toBeVisible();
+  const close = menu.getByRole("button", { name: "Fermer" });
+  await close.scrollIntoViewIfNeeded();
+  const at = (await close.boundingBox())!;
+  await page.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2);
+  await expect(menu).toHaveCount(0); // the first real press is not swallowed
+  // lifted without a slide, a real tap at once after (inside the ghost window), on a label
+  await page.evaluate("window.scrollTo(0, 0)");
+  await hold(ctx, page, await centre(page, ".dgrid .cell button.look"), 800);
+  const label = menu.getByText("À confirmer (deux appuis)");
+  await label.scrollIntoViewIfNeeded();
+  const l = (await label.boundingBox())!;
+  await page.touchscreen.tap(l.x + 4, l.y + l.height / 2);
+  const box = menu.getByRole("checkbox", { name: /À confirmer/ });
+  await expect(box).toBeChecked();
+  await box.uncheck();
+  // Enter on a focused button, right after the lift: a key is never the ghost
+  await close.focus();
+  await page.keyboard.press("Enter");
+  await expect(menu).toHaveCount(0);
+  await ctx.close();
+});
+
+test("S1b: right after the finger that opened a menu lifts, one click is swallowed; a click later, one that follows a new press, and a key are not", async ({ browser }) => {
+  const { ctx, page } = await touchPage(browser, 390, 844);
+  await login(page);
+  const menu = page.getByRole("dialog", { name: "Réglages du widget" });
+  const cdp = await ctx.newCDPSession(page);
+  const box = menu.getByRole("checkbox", { name: /À confirmer/ });
+  /** The finger holds a look until its menu is open, and stays down: the lift is made by hand, when the case wants it. */
+  const open = async () => {
+    await page.evaluate("window.scrollTo(0, 0)");
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [await centre(page, ".dgrid .cell button.look")] });
+    await expect(menu).toBeVisible();
+  };
+  const finish = async () => {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    if (await menu.count()) await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+  };
+  const lift = () => page.evaluate("window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))");
+  const press = () => page.evaluate("window.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
+  /** A click with a finger's detail and no press of its own, as a <label> hands one to its checkbox. */
+  const click = () => page.evaluate(`[...document.querySelectorAll(".widget-menu label")].find((l) => l.textContent.includes("À confirmer")).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }))`);
+  // each case starts from whatever the box holds (the dashboard keeps it): « toggled » is the other one
+  // swallowed once, right after the lift, then it counts again
+  await open();
+  let was = await box.isChecked();
+  await lift();
+  await click();
+  await expect(box).toBeChecked({ checked: was });
+  await click();
+  await expect(box).toBeChecked({ checked: !was });
+  await finish();
+  // later than the ghost window: it counts
+  await open();
+  was = await box.isChecked();
+  await lift();
+  await page.waitForTimeout(600);
+  await click();
+  await expect(box).toBeChecked({ checked: !was });
+  await finish();
+  // a new press comes first: it counts at once
+  await open();
+  was = await box.isChecked();
+  await lift();
+  await press();
+  await click();
+  await expect(box).toBeChecked({ checked: !was });
+  await finish();
+  // a key (Enter on a focused button) is never the ghost
+  await open();
+  await lift();
+  await menu.getByRole("button", { name: "Fermer" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(menu).toHaveCount(0);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await ctx.close();
+});
+
+test("S2: Escape that a menu or a field uses does not also leave the full screen the browser refused", async ({ page }) => {
+  await page.addInitScript("Element.prototype.requestFullscreen = () => Promise.reject(new Error('refused'));");
+  await withDashboards(page, async () => {
+    await reviewDashboard(page, [
+      { kind: "tap", x: 0, y: 0, w: 4, h: 1 },
+      { kind: "stop-all", x: 4, y: 0, w: 2, h: 1 },
+    ]);
+    await login(page);
+    await openReview(page);
+    await page.getByRole("button", { name: "Plein écran", exact: true }).click();
+    const exit = page.getByRole("button", { name: "Quitter le plein écran" });
+    await expect(exit).toBeVisible();
+    await page.locator(".dgrid .cell").nth(1).click({ button: "right" });
+    await expect(page.getByRole("dialog", { name: "Réglages du widget" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Réglages du widget" })).toHaveCount(0);
+    await expect(exit).toBeVisible(); // the menu took that Escape
+    const bpm = page.getByRole("textbox", { name: "Tempo (BPM)" });
+    await bpm.focus();
+    await page.keyboard.press("Escape");
+    await expect(exit).toBeVisible(); // so did the field
+    await page.evaluate("document.activeElement.blur()");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Plein écran", exact: true })).toBeVisible(); // nothing else wanted it
+  });
+});
+
+test("S3: « Annuler » runs down on its own unless the user holds it; the widget gets the focus back", async ({ page }) => {
+  await page.clock.install();
+  await withDashboards(page, async () => {
+    await reviewDashboard(page, [
+      { kind: "stop-all", x: 0, y: 0, w: 2, h: 1 },
+      { kind: "stop-all", x: 2, y: 0, w: 2, h: 1 },
+      { kind: "stop-all", x: 4, y: 0, w: 2, h: 1 },
+      { kind: "label", label: "Reste", x: 6, y: 0, w: 2, h: 1 },
+    ]);
+    await login(page);
+    await openReview(page);
+    const remove = async () => {
+      await page.locator(".dgrid .cell").first().click({ button: "right" });
+      await page.getByRole("button", { name: "Retirer du dashboard" }).click();
+    };
+    const undo = page.locator(".live-status").getByRole("button", { name: "Annuler" });
+    // the focus the page puts there is not a hold: the message goes when its time is up
+    await remove();
+    await expect(undo).toBeFocused();
+    await page.clock.fastForward(11_000);
+    await expect(undo).toHaveCount(0);
+    // the pointer on it holds it; away, it runs down
+    await remove();
+    await undo.hover();
+    await page.clock.fastForward(11_000);
+    await expect(undo).toBeVisible();
+    await page.mouse.move(700, 700);
+    await page.clock.fastForward(11_000);
+    await expect(undo).toHaveCount(0);
+    // a focus the user gives holds it too
+    await remove();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(undo).toBeFocused();
+    await page.clock.fastForward(11_000);
+    await expect(undo).toBeVisible();
+    // given back: only that widget, once even if pressed twice, and the focus on it
+    await undo.evaluate((b) => {
+      (b as HTMLButtonElement).click();
+      (b as HTMLButtonElement).click();
+    });
+    await expect.poll(async () => ((await desk(page, "dashboard.list")) as Dashboard[]).find((d) => d.id === "revue")!.widgets.map((w) => w.id).sort()).toEqual(["w2", "w3"]);
+    await expect(page.locator('[data-widget="w2"] button')).toBeFocused();
+  });
+});
+
+test.describe("on the finger (css held)", () => {
+  test("S4: a narrow DCA drops its small print, the menu's fields are 44 px, the empty status region is out of the flow, the rail does not depend on the row height", async ({ browser }) => {
+    const { ctx, page } = await touchPage(browser, 1024, 768);
+    // a DCA with limits, so that its small print line exists to be hidden (put back at the end)
+    const dca = ((await desk(page, "dashboard.list")) as Dashboard[])[0]!.widgets.find((w) => w.kind === "group-fader" && w.target)!;
+    const group = ((await desk(page, "group.list")) as { id: string }[]).find((g) => g.id === dca.target)!;
+    try {
+      await desk(page, "group.put", { group: { ...group, limits: { min: 0.1, max: 0.9 } } });
+      await runCss(page);
+    } finally {
+      await desk(page, "group.put", { group });
+      await ctx.close();
+    }
+  });
+  async function runCss(page: Page): Promise<void> {
+    await login(page);
+    await page.locator(".dgrid .fader .track").first().scrollIntoViewIfNeeded();
+    await expect(page.locator(".dgrid .fader.narrow .limits").first()).toBeAttached();
+    const small = await page.locator(".dgrid .fader.narrow .value.dca small").first().evaluate((el) => getComputedStyle(el).display);
+    expect(small).toBe("none");
+    const limits = await page.locator(".dgrid .fader.narrow").first().evaluate((el) => [...el.querySelectorAll(".limits")].map((l) => getComputedStyle(l).display));
+    expect(limits.every((d) => d === "none")).toBe(true);
+    expect(await page.locator(".bar .live-status:empty").evaluate((el) => getComputedStyle(el).position)).toBe("absolute");
+    // the rows of a touch tablet are tall (decision of 2026-11-25): 78 px, and a 4-row DCA keeps a rail of 100 px
+    const row = await page.locator(".dgrid").evaluate((el) => (Number.parseFloat(getComputedStyle(el).gridAutoRows) * 4));
+    expect(row).toBeGreaterThanOrEqual(75);
+    expect((await page.locator(".dgrid .fader .track").first().boundingBox())!.height).toBeGreaterThanOrEqual(100);
+    await page.locator(".dgrid .cell button.look", { hasText: "masks" }).first().click({ button: "right" });
+    const fields = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>('.widget-menu select, .widget-menu input:not([type="checkbox"]):not([type="radio"]), .widget-menu > button, .widget-menu .row button')].map((el) => ({ h: el.getBoundingClientRect().height, what: el.tagName })).filter((f) => f.h > 0 && f.h < 43.5),
+    );
+    expect(fields).toEqual([]);
+  }
+
+  test("S4b: a 3-row DCA on a tablet shows its name and everything else inside its cell", async ({ browser }) => {
+    const { ctx, page } = await touchPage(browser, 1024, 768);
+    await withDashboards(page, async () => {
+      const target = ((await desk(page, "dashboard.list")) as Dashboard[])[0]!.widgets.find((w) => w.kind === "group-fader" && w.target)!.target;
+      await reviewDashboard(page, [{ kind: "group-fader", target, x: 0, y: 0, w: 1, h: 3 }]);
+      await login(page);
+      await openReview(page);
+      const cut = await page.locator(".dgrid .cell").first().evaluate((cell) => {
+        const room = cell.getBoundingClientRect();
+        return [...cell.querySelectorAll(".fader > *")].filter((el) => getComputedStyle(el).display !== "none").map((el) => ({ what: el.className || el.tagName, over: el.getBoundingClientRect().bottom - room.bottom })).filter((x) => x.over > 0.5);
+      });
+      expect(cut).toEqual([]);
+      await expect(page.locator(".dgrid .cell label").first()).toBeVisible();
+    });
+    await ctx.close();
+  });
+
+  test("S5: on a phone M and F sit side by side; ⛶ and ✎ are 44 x 44 and the bar is one row at 820 px", async ({ browser }) => {
+    const phone = await touchPage(browser, 390, 844);
+    await login(phone.page);
+    const mute = phone.page.locator(".dgrid .fader button.mute").first();
+    await mute.scrollIntoViewIfNeeded();
+    const [m, f] = [(await mute.boundingBox())!, (await phone.page.locator(".dgrid .fader button.flash").first().boundingBox())!];
+    expect(Math.abs(m.y - f.y)).toBeLessThan(2);
+    expect([m.width >= 43.5, f.width >= 43.5]).toEqual([true, true]); // side by side AND as wide as a finger
+    await phone.ctx.close();
+    const tablet = await touchPage(browser, 820, 1180);
+    await login(tablet.page);
+    for (const name of ["Plein écran", "Modifier la disposition"]) {
+      const b = (await tablet.page.getByRole("button", { name, exact: true }).boundingBox())!;
+      expect([b.width >= 43.5, b.height >= 43.5]).toEqual([true, true]);
+    }
+    expect((await tablet.page.locator(".dash-top .bar").boundingBox())!.height).toBeLessThan(80);
+    await tablet.ctx.close();
+  });
+});
+
+test("S6: « Relire » in a section's menu reads the songs again", async ({ page }) => {
+  await withDashboards(page, async () => {
+    await reviewDashboard(page, [{ kind: "section", x: 0, y: 0, w: 3, h: 1 }]);
+    await page.route("**/api/plugins/light/commands/song.list", (route) => route.fulfill({ status: 500, json: { ok: false, error: "panne pour le test" } }));
+    await login(page);
+    await openReview(page);
+    await page.locator(".dgrid .cell").first().click({ button: "right" });
+    const menu = page.getByRole("dialog", { name: "Réglages du widget" });
+    await expect(menu).toContainText("Chants illisibles");
+    await page.unroute("**/api/plugins/light/commands/song.list");
+    await menu.getByRole("button", { name: "Relire" }).click();
+    await expect(menu.locator("select").first().locator("option", { hasText: "Chant test : Refrain" })).toHaveCount(1);
+    await expect(menu).not.toContainText("Chants illisibles");
+  });
+});
+
+test("S7: every widget kind that needs a target says « Cible à choisir » when it has none", async ({ page }) => {
+  await withDashboards(page, async () => {
+    await reviewDashboard(page, [
+      { kind: "look", x: 0, y: 0, w: 2, h: 1 },
+      { kind: "snapshot", x: 2, y: 0, w: 2, h: 1 },
+      { kind: "channel-fader", x: 4, y: 0, w: 1, h: 4 },
+      { kind: "group-fader", x: 5, y: 0, w: 1, h: 4 },
+    ]);
+    await login(page);
+    await openReview(page);
+    await expect(page.locator(".dgrid .cell .missing")).toHaveText(["Cible à choisir", "Cible à choisir", "Cible à choisir", "Cible à choisir"]);
+  });
+});
+
+test("S8: the Tap's ⚠ says the MIDI clock is missing, and goes with the state", async ({ page }) => {
+  const before = (await desk(page, "tempo.get")) as { bpm: number; source: string; clockMissing: boolean };
+  try {
+    await desk(page, "tempo.set", { source: "midi" });
+    expect(((await desk(page, "tempo.get")) as { clockMissing: boolean }).clockMissing).toBe(true); // set up here, never assumed
+    await login(page);
+    const warn = page.locator(".dgrid .tap").getByRole("img", { name: /Horloge MIDI absente/ });
+    await expect(warn).toBeVisible();
+    await expect(warn).toHaveAttribute("title", /Horloge MIDI absente/);
+    await expect(warn).toHaveAttribute("aria-label", /Horloge MIDI absente/);
+    await desk(page, "tempo.set", { bpm: 120, source: "manual" });
+    await expect(page.locator(".dgrid .tap small.warn")).toHaveCount(0);
+  } finally {
+    await desk(page, "tempo.set", { bpm: before.bpm, source: before.source });
+  }
 });
 
 test("m11: in full screen, the way out says what it does", async ({ page }) => {

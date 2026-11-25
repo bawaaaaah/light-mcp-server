@@ -10871,6 +10871,8 @@ test("motion pad: selectors, a sub-group, mixed keyboard offsets and strongest-o
       await tablet.close();
     }
     await page.setViewportSize({ width: 390, height: 844 });
+    // the grid goes to its phone layout when matchMedia says so, a moment after the viewport changed: measured then
+    await expect(page.locator(".dgrid:not(.fine)")).toBeVisible();
     await checkLayout("390");
     await xy.getByRole("button", { name: "Rendre la main", exact: true }).click();
     await expect.poll(async () => Object.fromEntries((await rows()).map((h) => [h.id, h.motion?.pan.layer]))).toEqual({ spot: "look", "head-b": "look", "head-c": "look" });
