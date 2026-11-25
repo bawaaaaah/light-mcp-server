@@ -270,7 +270,6 @@ describe("heads: commands, canvas, show check and QLC+ import", () => {
     expect(((await run("dmx.explain", { universe: 1, channel: 2 })) as { ceiling?: unknown }).ceiling).to.equal(undefined);
     // a fader running the whole travel, a raw look value above the ceiling: said; within it: not
     await run("fader.put", { fader: { id: "wide", name: "Wide", channels: [{ fixture: "f", offset: 0 }], level: 0 } });
-    await run("fader.put", { fader: { id: "fn", name: "Fn", channels: [{ fixture: "f", offset: 0 }], level: 0, range: { min: 128, max: 255 } } });
     await run("fader.put", { fader: { id: "kept", name: "Kept", channels: [{ fixture: "f", offset: 0 }], level: 0, range: { min: 0, max: 127 } } });
     await run("venue.canvas.auto", { id: "c", name: "C", fixtures: ["f"] });
     const machine = (id: string, value: number) => ({ id, name: id, canvas: "c", technique: { kind: "aucune" }, timing: { every: { beats: 1 }, attack: 0, order: "loop", entryFade: 0 }, channels: { targets: [{ fixture: "f", offset: 0 }], steps: [[value]] } });
@@ -291,6 +290,7 @@ describe("heads: commands, canvas, show check and QLC+ import", () => {
     expect(level.intensity).to.have.property("dosesRaw", true);
     expect(level.rawLooks.map((l) => [l.id, l.level])).to.deep.equal([["sage", 0.5]]);
     await run("look.stop", { id: "sage" });
+    await run("fader.put", { fader: { id: "fn", name: "Fn", channels: [{ fixture: "f", offset: 0 }], level: 0, range: { min: 128, max: 255 } } }); // wholly above: chosen on purpose, nothing said
     const lint = (await run("show.lint")) as { issues: { level: string; where: string; message: string }[] };
     const capped = lint.issues.filter((i) => i.message.includes("plafond 127"));
     expect(capped.map((i) => i.where).sort()).to.deep.equal(["fader wide", "look strobe"]);
@@ -710,6 +710,25 @@ describe("heads: a cautious deduction", () => {
       }
     });
 
+    it("gives the same winner with and without tracks when a function and a colour level meet on a capped channel", () => {
+      const fn = { look: "a", sheet: "a", weight: 1, raw: new Map([[0, 200]]) };
+      for (const merge of ["last", "highest"] as const)
+        for (const tracks of [undefined, [], ["Red", "Green"]] as (string[] | undefined)[])
+          for (const lvlFirst of [false, true])
+            for (const weight of [1, 0.5]) {
+              const lvl = { look: "b", sheet: "b", weight, raw: new Map([[0, 100]]) };
+              const layers = lvlFirst ? [lvl, fn] : [fn, lvl];
+              const venue = strobing(tracks, false);
+              const frame = emptyFrame();
+              frame.intensity.set("f", 0.5);
+              if (tracks) frame.tracks.set("f", layers);
+              else frame.raw.set("f", new Map([[0, layers.map((l) => ({ value: l.raw.get(0)!, weight: l.weight, look: l.look, sheet: l.sheet }))]]));
+              const buf = new Uint8Array(512);
+              venue.toDmx(frame, [buf], new Map(), { now: 0, merge });
+              expect(buf[0], `${merge} ${tracks ? `tracks ${tracks.join("+") || "none"}` : "no tracks"} ${lvlFirst ? "level first" : "function first"} weight ${weight}`).to.equal(200);
+            }
+    });
+
     it("classes a raw value on a capped halo channel by its value too", () => {
       const venue = haloVenue(false);
       const r = resolved(venue, "f");
@@ -986,5 +1005,46 @@ describe("a capped colour channel under faders, the grand master and the DCAs", 
     const first = (await run("dmx.explain", { universe: 1, channel: 1 })) as Why & { intensity?: { dosesRaw?: true } };
     expect(first.rawLooks.map((l) => [l.id, l.level])).to.deep.equal([["fnfirst", undefined]]);
     expect(first.intensity).to.not.have.property("dosesRaw");
+  });
+
+  it("says undosed, without a raw dose, as soon as a function reaches the channel, whatever sits beside it", async () => {
+    type Why = { undosed?: true; intensity?: { dosesRaw?: true }; faderDcas?: unknown; rawLooks: { level?: number }[] };
+    const check = async (setup: (r: Awaited<ReturnType<typeof rig>>) => Promise<void>, expected: number, name: string) => {
+      const r = await rig(false);
+      await r.run("grandmaster.set", { level: 0.5 });
+      await r.run("group.put", { group: { id: "g", name: "G", members: { fixtures: [], looks: [], groups: [] }, master: { level: 0.5, mute: false }, presets: { included: ["fn", "lvl"], excluded: [] } } });
+      await setup(r);
+      expect(r.out()[0], name).to.equal(expected);
+      const e = (await r.run("dmx.explain", { universe: 1, channel: 1 })) as Why;
+      expect(e.undosed, name).to.equal(true);
+      expect(e.intensity, name).to.not.have.property("dosesRaw");
+      expect(e.faderDcas, name).to.equal(undefined);
+      expect(e.rawLooks.map((l) => l.level), name).to.deep.equal(e.rawLooks.map(() => undefined));
+    };
+    await check(async (r) => { await r.run("look.put", { look: r.look("fn", [[200]]) }); await r.run("look.put", { look: r.look("lvl", [[100]]) }); await r.run("look.go", { id: "fn" }); await r.run("look.go", { id: "lvl" }); }, 200, "function look + level look");
+    await check(async (r) => { await r.run("look.put", { look: r.look("lvl", [[100]]) }); await r.run("look.go", { id: "lvl" }); await r.run("fader.put", { fader: { id: "fn", name: "Fn", channels: [{ fixture: "f", offset: 0 }], level: 1, range: { min: 128, max: 255 }, dca: "g" } }); }, 128, "level look + function fader (its own DCA still doses it)");
+    await check(async (r) => { await r.run("look.put", { look: r.look("fn", [[200]]) }); await r.run("look.go", { id: "fn" }); await r.run("fader.put", { fader: { id: "kept", name: "Kept", channels: [{ fixture: "f", offset: 0 }], level: 1, range: { min: 0, max: 100 }, dca: "g" } }); }, 200, "function look + level fader");
+    // a function fader linked to a DCA, no look: undosed, and no DCA said to dose it
+    await check(async (r) => { await r.run("fader.put", { fader: { id: "fnf", name: "Fnf", channels: [{ fixture: "f", offset: 0 }], level: 1, range: { min: 128, max: 255 }, dca: "g" } }); }, 128, "function fader alone (its own DCA still doses it)");
+  });
+
+  it("keeps the own DCA of a function fader, as on a machine channel: the grand master and the DCAs of the fixture or of a look do not dose it", async () => {
+    type Why = { undosed?: true; faderDcas?: unknown; faders: { dcas: { id: string }[]; grandMaster?: number; effective: number }[] };
+    const fader = (dca?: string) => ({ fader: { id: "fn", name: "Fn", channels: [{ fixture: "f", offset: 0 }], level: 1, range: { min: 128, max: 255 }, ...(dca ? { dca } : {}) } });
+    const group = (level: number) => ({ group: { id: "g", name: "G", members: { fixtures: [], looks: [], groups: [] }, master: { level, mute: false }, presets: { included: [], excluded: [] } } });
+    const { run, out } = await rig(false);
+    await run("group.put", group(0.5));
+    await run("fader.put", fader("g"));
+    expect(out()[0]).to.equal(128);
+    const e = (await run("dmx.explain", { universe: 1, channel: 1 })) as Why;
+    expect(e.undosed).to.equal(true);
+    expect(e.faderDcas).to.equal(undefined); // nothing else doses the byte
+    expect(e.faders[0]!.dcas.map((d) => d.id)).to.deep.equal(["g"]); // the fader's own DCA does
+    expect(e.faders[0]!.grandMaster).to.equal(undefined);
+    await run("group.put", group(0));
+    expect(out()[0]).to.equal(0); // a DCA at 0 cuts the strobe
+    await run("fader.put", fader());
+    await run("grandmaster.set", { level: 0.5 });
+    expect(out()[0]).to.equal(255); // the grand master alone does not
   });
 });

@@ -5435,6 +5435,10 @@ test("a colour channel cut into functions says its ceiling in the DMX console, t
     await page.getByRole("button", { name: "Console DMX" }).click();
     await page.getByRole("button", { name: "Pourquoi ce canal 400" }).click();
     await expect(page.getByRole("region", { name: "Pourquoi ce canal 400" })).toContainText("Looks plafonnés à 127 : au-delà, Strobe");
+    // a fader asking the function: said as a function, not as a channel out of the light
+    await api(page, "fader.put", { fader: { id: "cap-fn", name: "Fn plafonné", channels: [{ fixture: "cap-red", offset: 0 }], level: 1, range: { min: 128, max: 255 } } });
+    await expect(page.getByRole("region", { name: "Pourquoi ce canal 400" })).toContainText("Une fonction est envoyée : non dosée");
+    await expect(page.getByRole("region", { name: "Pourquoi ce canal 400" })).not.toContainText("hors lumière");
     // the green beside it is a plain level: nothing to say
     await page.getByRole("button", { name: "Pourquoi ce canal 401" }).click();
     await expect(page.getByRole("region", { name: "Pourquoi ce canal 401" })).not.toContainText("plafonnés");
@@ -5461,6 +5465,7 @@ test("a colour channel cut into functions says its ceiling in the DMX console, t
     await expect(page.locator(".fixture-panel").getByRole("slider", { name: /Red/ })).toHaveAttribute("aria-describedby", (await badge.getAttribute("id"))!);
     expect(await page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")).toBe(true);
   } finally {
+    await api(page, "fader.delete", { id: "cap-fn" }).catch(() => undefined);
     await api(page, "venue.fixture.delete", { id: "cap-red" });
   }
   expect(errors.filter((e) => !/Failed to load resource/.test(e))).toEqual([]);
