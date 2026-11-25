@@ -667,11 +667,11 @@ describe("heads: a cautious deduction", () => {
       expect(plainColour(only)).to.equal(undefined);
       expect(colourCeiling(channel("Red", [[0, 255, "Red"]]))).to.equal(255);
       // the same predicate for one range as for several: an effect or « No dimmer - Strobe » alone is no colour
-      expect(colourCeiling(channel("Red", [[0, 255, "Strength 0-100%"]]))).to.equal(255);
+      for (const name of ["Strength 0-100%", "0-100%", "0 - 100% (or FADE TIME when Custom 1-10 is activated)", "Amount 0-100% (or Strobe)"]) expect(colourCeiling(channel("Red", [[0, 255, name]])), name).to.equal(255);
       // a function word only inside brackets does not stop a percentage from being a level; without a percentage it names no level
       expect(colourCeiling(channel("Red", [[0, 255, "Amount 0-100% (or Strobe)"]]))).to.equal(255);
       expect(colourCeiling(channel("Red", [[0, 255, "Amount (Strobe)"]]))).to.equal(undefined);
-      for (const name of ["Strobe 0-100%", "Strobe speed 0 - 100%"]) expect(colourCeiling(channel("Red", [[0, 255, name]])), name).to.equal(undefined);
+      for (const name of ["Strobe 0-100%", "Strobe speed 0 - 100%", "0-100% Strobe", "0 - 100% strobe speed", "100% strobe"]) expect(colourCeiling(channel("Red", [[0, 255, name]])), name).to.equal(undefined);
       for (const name of ["Rainbow", "Colour fade", "No dimmer - Strobe", "Sound active"]) expect(colourCeiling(channel("Red", [[0, 255, name]])), name).to.equal(undefined);
       for (const name of ["Green or Fade Time", "Red 1 / Program color select", "Cyan color fading", "0 - 100% (or FADE TIME when Custom is active)"]) expect(colourCeiling(channel("Red", [[0, 255, name]])), name).to.equal(255);
       expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "No dimmer - Strobe"]]))).to.equal(127);
