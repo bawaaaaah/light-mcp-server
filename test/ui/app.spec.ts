@@ -12749,16 +12749,173 @@ test.describe("Show, Songs and Notes review", () => {
     await expect(page.locator(".board")).toHaveCount(0);
   });
 
+  /** Runs `body` on the editor of a song of its own, with sections and no action: Chant test may carry actions other tests added. */
+  const withMarkerSong = async (page: Page, body: (editor: Locator) => Promise<void>) => {
+    await login(page);
+    await api(page, "song.put", { song: { id: "ui-markers", title: "Chant marqueurs", bpm: 100, sections: [{ id: "intro", name: "Intro", look: "checker" }, { id: "refrain", name: "Refrain", look: "palette" }] } });
+    try {
+      await page.locator("nav.pages").getByRole("button", { name: "Chants", exact: true }).click();
+      await page.getByRole("button", { name: "Modifier Chant marqueurs" }).click();
+      await body(page.locator(".song-editor"));
+    } finally {
+      await api(page, "song.delete", { id: "ui-markers" }).catch(() => undefined);
+    }
+  };
+
   test("a timeline marker exposes the translated action and its position on focus", async ({ page }) => {
-    const editor = await editSong(page);
-    await editor.getByRole("button", { name: "+ Action" }).click();
-    const action = editor.locator("table.cues tbody tr").last();
-    await action.getByRole("spinbutton", { name: /^mesure/i }).fill("3");
-    const marker = editor.locator(".cue-mark").last();
-    await expect(marker).toHaveAttribute("tabindex", "0");
-    await marker.focus();
-    await expect(marker).toBeFocused();
-    await expect(editor.getByText("Flash de groupe · mesure 3.1", { exact: true })).toBeVisible();
+    await withMarkerSong(page, async (editor) => {
+      await editor.getByRole("button", { name: "+ Action" }).click();
+      await editor.getByRole("button", { name: "+ Action" }).click();
+      const rows = editor.locator("table.cues tbody tr");
+      await rows.first().getByRole("spinbutton", { name: /^mesure/i }).fill("2");
+      await rows.last().getByRole("spinbutton", { name: /^mesure/i }).fill("3");
+      const markers = editor.locator(".cue-mark");
+      const [first, last] = [markers.first(), markers.last()];
+      // one tab stop for the whole timeline; the arrow keys walk the markers
+      await expect(markers).toHaveCount(2);
+      await expect(first).toHaveAttribute("tabindex", "0");
+      await expect(last).toHaveAttribute("tabindex", "-1");
+      const table = editor.locator("table.sections").first();
+      const pageTop = () => table.evaluate((el) => el.getBoundingClientRect().y + window.scrollY);
+      const top = await pageTop();
+      await first.focus();
+      await expect(editor.getByText("Flash de groupe · mesure 2.1", { exact: true })).toBeVisible();
+      expect(await pageTop()).toBe(top); // the caption does not push the table down
+      await page.keyboard.press("ArrowRight");
+      await expect(last).toBeFocused();
+      await expect(editor.getByText("Flash de groupe · mesure 3.1", { exact: true })).toBeVisible();
+      await expect(last).toHaveAttribute("tabindex", "0");
+      await page.keyboard.press("ArrowLeft");
+      await expect(first).toBeFocused();
+      await page.keyboard.press("Home");
+      await expect(first).toBeFocused();
+      await page.keyboard.press("End");
+      await expect(last).toBeFocused();
+      // Tab leaves the timeline for the next control, whichever marker has the focus
+      await page.keyboard.press("Tab");
+      await expect(editor.locator(".timeline").locator(":focus")).toHaveCount(0);
+    });
+  });
+
+  test("a focused marker leaves the first letter of the first block readable", async ({ page }) => {
+    await withMarkerSong(page, async (editor) => {
+      await editor.getByRole("button", { name: "+ Action" }).click();
+      await editor.locator("table.cues tbody tr").first().getByRole("spinbutton", { name: /^mesure/i }).fill("1");
+      const marker = editor.locator(".cue-mark").first();
+      await marker.focus();
+      const block = editor.locator(".timeline .block").first();
+      const text = await block.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getBoundingClientRect().left;
+      });
+      const mark = (await marker.boundingBox())!;
+      expect(text).toBeGreaterThanOrEqual(mark.x + mark.width + 2); // the outline is 2 px wide
+    });
+  });
+
+  for (const [label, viewport, touch] of [["desktop", { width: 1440, height: 900 }, false], ["tablet", { width: 1024, height: 768 }, true], ["phone", phone, true]] as const) {
+    test.describe(`at ${label} size`, () => {
+      test.use({ viewport, isMobile: touch, hasTouch: touch });
+      const size = async (control: Locator) => {
+        await control.scrollIntoViewIfNeeded();
+        await expect(control).toBeVisible();
+        return (await control.boundingBox())!;
+      };
+
+      test("nested folders keep each look on one line, its name beside its edit button", async ({ page }) => {
+        await login(page);
+        const ids = ["checker", "palette"];
+        const saved = new Map<string, { tags: string[] }>();
+        for (const id of ids) saved.set(id, (await api(page, "look.get", { id })) as { tags: string[] });
+        try {
+          for (const [id, folder] of [["checker", "Essai"], ["palette", "Essai/Sous/Fond"]] as const) {
+            await api(page, "look.put", { look: { ...saved.get(id), tags: [...saved.get(id)!.tags, `dossier:${folder}`] } });
+          }
+          await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+          await expect(page.locator("table.look-list")).toHaveClass(/folder-list/);
+          for (const id of ids) {
+            const row = page.getByRole("row").filter({ has: page.getByRole("button", { name: `Modifier ${id}`, exact: true }) });
+            const r = await size(row.locator("td").first()); // the look's own cell: on a phone the other columns wrap below it
+            const heading = await size(row.locator(".look-heading"));
+            const look = await size(row.locator("button.look"));
+            const edit = await size(row.getByRole("button", { name: `Modifier ${id}`, exact: true }));
+            const grip = await row.locator(".look-heading > .grip").evaluate((el) => {
+              const b = el.getBoundingClientRect();
+              return { x: b.x, y: b.y, width: b.width, height: b.height };
+            });
+            // the cell is its heading and its padding: the folder grip adds no line of its own
+            expect(r.height - heading.height, `${id} row`).toBeLessThanOrEqual(16);
+            expect(heading.y - r.y, `${id} top`).toBeLessThanOrEqual(10);
+            // the name and the pencil share one line; the grip sits left of the name, on that line, close to it
+            expect(Math.abs(look.y + look.height / 2 - (edit.y + edit.height / 2)), `${id} pencil`).toBeLessThanOrEqual(2);
+            expect(grip.x + grip.width, `${id} grip`).toBeLessThanOrEqual(look.x + 1);
+            expect(grip.y + grip.height / 2).toBeGreaterThanOrEqual(look.y);
+            expect(grip.y + grip.height / 2).toBeLessThanOrEqual(look.y + look.height);
+            expect(look.x - (grip.x + grip.width), `${id} gap`).toBeLessThanOrEqual(16);
+          }
+        } finally {
+          for (const id of ids) await api(page, "look.put", { look: saved.get(id) });
+        }
+      });
+    });
+  }
+
+  test.describe("touch targets", () => {
+    for (const [label, viewport] of [["tablet", { width: 1024, height: 768 }], ["phone", phone]] as const) {
+      test.describe(label, () => {
+        test.use({ viewport, isMobile: true, hasTouch: true });
+
+        test("every icon and row button of Show, Songs and Notes is 44 pixels", async ({ page }) => {
+          await page.route("**/commands/snapshot.list", (route) => route.fulfill({ json: { result: [{ id: "trial", name: "Instantané test", looks: [], groups: {}, faders: {} }] } }));
+          await login(page);
+          await api(page, "fader.put", { fader: { id: "ui-touch-fader", name: "Fader tactile", channels: [{ fixture: "spot", offset: 0 }], level: 0 } });
+          const check = async (control: Locator) => {
+            await control.scrollIntoViewIfNeeded();
+            await expect(control).toBeVisible();
+            const { width, height } = (await control.boundingBox())!;
+            const what = `${(await control.getAttribute("aria-label")) ?? (await control.textContent())}: ${Math.round(width)}x${Math.round(height)}`;
+            expect(Math.min(width, height), what).toBeGreaterThanOrEqual(44);
+          };
+          try {
+            await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+            for (const name of ["Modifier Master", "Modifier Sections", "Modifier Fader tactile", "Modifier checker"]) await check(page.getByRole("button", { name, exact: true }));
+            const snapshot = page.locator(".snapshots tr").filter({ hasText: "Instantané test" });
+            for (const button of await snapshot.getByRole("button").all()) await check(button);
+
+            await page.locator("nav.pages").getByRole("button", { name: "Chants", exact: true }).click();
+            for (const name of ["Lecture Chant test", "MIDI Chant test", "Planche Chant test", "Modifier Chant test"]) await check(page.getByRole("button", { name, exact: true }));
+            await page.getByRole("button", { name: "Planche Chant test", exact: true }).click();
+            await check(page.getByRole("button", { name: "Fermer la planche", exact: true }));
+
+            await page.locator("nav.pages").getByRole("button", { name: "Notes", exact: true }).click();
+            const row = page.locator(".note-group li").filter({ has: page.locator("strong", { hasText: /^checker$/ }) });
+            await row.getByRole("button", { name: /^note de test/ }).click();
+            await check(row.getByRole("button", { name: "Enregistrer", exact: true }));
+            await check(row.getByRole("button", { name: "Annuler", exact: true }));
+          } finally {
+            await api(page, "fader.delete", { id: "ui-touch-fader", force: true }).catch(() => undefined);
+          }
+        });
+
+        test("a touch beside the song header buttons does not select the song", async ({ page }) => {
+          const selected: string[] = [];
+          await page.route("**/commands/song.select", (route) => {
+            selected.push((route.request().postDataJSON() as { id: string }).id);
+            return route.fulfill({ json: { result: { song: "chant" } } });
+          });
+          await login(page);
+          await page.locator("nav.pages").getByRole("button", { name: "Chants", exact: true }).click();
+          const header = page.locator("section.song", { hasText: "Chant test" }).locator("h2").first();
+          await header.scrollIntoViewIfNeeded();
+          const box = (await header.boundingBox())!;
+          await page.touchscreen.tap(box.x + box.width - 3, box.y + box.height / 2);
+          expect(selected).toEqual([]);
+          await header.locator(".song-name").tap();
+          await expect.poll(() => selected).toEqual(["chant"]);
+        });
+      });
+    }
   });
 
   test.describe("touch layout", () => {
@@ -12774,6 +12931,33 @@ test.describe("Show, Songs and Notes review", () => {
         })).toBeLessThanOrEqual(1);
         const bounds = (await control.boundingBox())!;
         expect(bounds.x + bounds.width).toBeLessThanOrEqual(phone.width);
+      }
+    });
+
+    test("on a phone a look's edit button sits beside its name and a group's limits take their own line", async ({ page }) => {
+      await open(page, "Show");
+      const rowOf = (name: string) => page.getByRole("row").filter({ has: page.getByRole("button", { name: `Modifier ${name}`, exact: true }) });
+      const look = (await rowOf("checker").locator("button.look").boundingBox())!;
+      const pencil = (await rowOf("checker").getByRole("button", { name: "Modifier checker", exact: true }).boundingBox())!;
+      expect(Math.abs(look.y + look.height / 2 - (pencil.y + pencil.height / 2))).toBeLessThanOrEqual(2);
+      expect(pencil.x).toBeGreaterThanOrEqual(look.x + look.width - 1);
+      const master = rowOf("Master");
+      const heading = (await master.getByRole("button", { name: "Modifier Master", exact: true }).boundingBox())!;
+      const limits = (await master.locator("td.group-limits").boundingBox())!;
+      const row = (await master.boundingBox())!;
+      expect(limits.y).toBeGreaterThanOrEqual(heading.y + heading.height - 1); // below the name and its DCA read-out
+      expect(limits.width).toBeGreaterThanOrEqual(row.width * 0.9); // a line of its own
+    });
+
+    test("a stacked row draws one line under it, not one more under each value", async ({ page }) => {
+      await page.route("**/commands/snapshot.list", (route) => route.fulfill({ json: { result: [{ id: "trial", name: "Instantané test", looks: [], groups: {}, faders: {} }] } }));
+      await open(page, "Show");
+      for (const table of ["table.look-list", "table.group-list", "table.snapshot-list"]) {
+        const lines = await page.locator(`${table} tbody tr`).first().evaluate((tr) => ({
+          row: getComputedStyle(tr).borderBottomWidth,
+          cells: [...tr.children].map((td) => getComputedStyle(td).borderBottomWidth),
+        }));
+        expect(lines, table).toEqual({ row: "1px", cells: lines.cells.map(() => "0px") });
       }
     });
 
@@ -12827,6 +13011,64 @@ test.describe("Show, Songs and Notes review", () => {
     await expect(row.getByRole("status")).toContainText("Rappel refusé");
   });
 
+  test("the delete button of the song editor reaches 4.5 to 1 contrast", async ({ page }) => {
+    const editor = await editSong(page);
+    expect(await contrastOf(editor.locator("button.ghost.danger"))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test("group summaries use the singular for one look, one sub-group and one projector", async ({ page }) => {
+    await login(page);
+    const created = ["ui-one-leaf", "ui-one-parent"];
+    try {
+      await api(page, "group.put", { group: { id: "ui-one-leaf", name: "Feuille unique", members: { looks: ["checker"] } } });
+      await api(page, "group.put", { group: { id: "ui-one-parent", name: "Parent unique", members: { groups: ["ui-one-leaf"] } } });
+      await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+      const row = (name: string) => page.getByRole("row").filter({ has: page.getByRole("button", { name: `Modifier ${name}`, exact: true }) });
+      await expect(row("Feuille unique")).toContainText(/1 look(?!s)/);
+      await expect(row("Parent unique")).toContainText(/1 sous-groupe(?!s)/);
+    } finally {
+      for (const id of created.reverse()) await api(page, "group.delete", { id, force: true }).catch(() => undefined);
+    }
+  });
+
+  test("snapshot recall keeps the keyboard focus on its button while it works", async ({ page }) => {
+    await page.route("**/commands/snapshot.list", (route) => route.fulfill({ json: { result: [{ id: "trial", name: "Instantané test", looks: [], groups: {}, faders: {} }] } }));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/commands/snapshot.recall", async (route) => {
+      await gate;
+      await route.fulfill({ json: { result: { looks: [], skipped: [] } } });
+    });
+    page.on("dialog", (dialog) => void dialog.accept());
+    await open(page, "Show");
+    const recall = page.locator(".snapshots tr").filter({ hasText: "Instantané test" }).getByRole("button", { name: "Rappeler", exact: true });
+    await recall.focus();
+    await page.keyboard.press("Enter");
+    await expect(recall).toHaveAttribute("aria-busy", "true");
+    await expect(recall).toBeFocused();
+    release();
+    await expect(recall).toHaveAttribute("aria-busy", "false");
+    await expect(recall).toBeFocused();
+  });
+
+  test("an opened note puts the caret after its text", async ({ page }) => {
+    const row = await note(page);
+    await row.getByRole("button", { name: /^note de test/ }).click();
+    const box = row.getByRole("textbox");
+    await expect(box).toBeFocused();
+    expect(await box.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd, el.value.length > 0])).toEqual([await box.evaluate((el: HTMLTextAreaElement) => el.value.length), await box.evaluate((el: HTMLTextAreaElement) => el.value.length), true]);
+  });
+
+  test("with all songs shown, the stage setlist the controls act on is named", async ({ page }) => {
+    await publishSongState(page, { follow: true, setlist: "trial" });
+    await page.route("**/commands/setlist.list", (route) => route.fulfill({ json: { result: [{ id: "trial", name: "Setlist test", songs: ["chant"] }] } }));
+    await open(page, "Chants");
+    const named = page.getByText("Setlist en régie : Setlist test", { exact: true });
+    await expect(named).toHaveCount(0); // the selector says it
+    await page.getByLabel("Setlist", { exact: true }).selectOption({ label: "Tous les chants" });
+    await expect(named).toBeVisible();
+  });
+
   test("keyboard editing focuses the note field and restores focus after save", async ({ page }) => {
     await page.route("**/commands/notes.set", (route) => route.fulfill({ json: { result: { notes: "note de test enregistrée" } } }));
     const row = await note(page);
@@ -12849,5 +13091,18 @@ test.describe("Show, Songs and Notes review", () => {
       await expect(textbox).toHaveCount(0);
       await expect(button).toBeFocused();
     }
+  });
+
+  // Last of the file on purpose: the server has no command to deselect a setlist or delete one, so the empty
+  // setlist this test creates stays selected on the test server (nothing after this file reads the songs page).
+  test("selecting an empty setlist keeps it chosen in the selector", async ({ page }) => {
+    await open(page, "Chants");
+    await api(page, "setlist.put", { setlist: { id: "ui-empty", name: "Setlist vide d'essai", songs: [] } });
+    const selector = page.getByLabel("Setlist", { exact: true });
+    await expect(selector.locator("option[value=ui-empty]")).toHaveCount(1);
+    await selector.selectOption("ui-empty");
+    await expect(selector).toHaveValue("ui-empty");
+    await expect(page.locator("section.song")).toHaveCount(0);
+    expect(((await api(page, "song.state")) as { setlist?: string }).setlist).toBe("ui-empty");
   });
 });
