@@ -417,7 +417,7 @@ export function ConsolePage(): ReactElement {
         )}
       </section>
       {patch !== null && fixtures.length === 0 && <p className="hint">{t.noPatchHere}</p>}
-      {why && why.channel === explained && why.universe === universe && <WhyPanel key={`${why.universe}.${why.channel}`} why={why} onClose={closeWhy} onError={setError} onRelease={parked[why.channel] !== undefined ? () => release(why.channel) : undefined} />}
+      {why && why.channel === explained && why.universe === universe && <WhyPanel key={`${why.universe}.${why.channel}`} why={why} onClose={closeWhy} onError={setError} onRelease={why.parked !== undefined ? () => release(why.channel) : undefined} />}
       {(!why || why.channel !== explained || why.universe !== universe) && <p className="hint">{t.whyChannelHelp}</p>}
       {byFixture ? (
         <div className="channels by-fixture">

@@ -344,3 +344,21 @@ test("midi: the delete question is typeset in English too", async ({ browser }) 
     await context.close();
   }
 });
+
+test("console: a channel forced by another client can be released from its diagnostic", async ({ page }) => {
+  await adminLogin(page);
+  await page.getByRole("button", { name: "Console DMX" }).click();
+  const ch12 = page.getByRole("region", { name: "Bar 0" }).locator(".ch").nth(11);
+  try {
+    await api(page, "dmx.set", { universe: 1, channel: 12, value: 90 });
+    await ch12.getByRole("button", { name: "Pourquoi ce canal 12" }).click();
+    const why = page.getByRole("region", { name: "Pourquoi ce canal 12" });
+    // the text and the button follow the same state: the server's, read again every second
+    await expect(why).toContainText("Forcé à 90");
+    await why.getByRole("button", { name: "Relâcher ce canal" }).click();
+    await expect(why).not.toContainText("Forcé à", { timeout: 5000 });
+    await expect(page.locator("header.top")).not.toContainText("forcé", { timeout: 5000 });
+  } finally {
+    await api(page, "dmx.release", { universe: 1 });
+  }
+});
