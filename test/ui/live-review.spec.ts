@@ -985,6 +985,34 @@ test("S8: the Tap's ⚠ says the MIDI clock is missing, and goes with the state"
   }
 });
 
+test("S10: closing an editor opened by « Avancé » (look, DCA, channel fader) gives the focus back to the widget it came from", async ({ page }) => {
+  const dca = ((await desk(page, "dashboard.list")) as Dashboard[])[0]!.widgets.find((w) => w.kind === "group-fader" && w.target)!.target;
+  await desk(page, "fader.put", { fader: { id: "revue-fader", name: "Fader revue", channels: [{ fixture: "bar-0", offset: 0 }], level: 0 } });
+  try {
+    await withDashboards(page, async () => {
+      await reviewDashboard(page, [
+        { kind: "look", target: "masks", x: 0, y: 0, w: 2, h: 1 },
+        { kind: "group-fader", target: dca, x: 2, y: 0, w: 1, h: 4 },
+        { kind: "channel-fader", target: "revue-fader", x: 3, y: 0, w: 1, h: 4 },
+      ]);
+      await login(page);
+      await openReview(page);
+      for (const id of ["w0", "w1", "w2"]) {
+        await page.locator(`[data-widget="${id}"]`).click({ button: "right" });
+        await page.getByRole("dialog", { name: "Réglages du widget" }).getByRole("button", { name: "✎ Avancé" }).click();
+        const editor = page.locator(".modal[role=dialog]");
+        await expect(editor).toBeVisible();
+        await editor.getByRole("button", { name: "Fermer" }).first().click();
+        await expect(editor).toHaveCount(0);
+        // the focus is on a control of that very widget, not lost on the page
+        await expect.poll(() => page.evaluate(() => (document.activeElement as HTMLElement | null)?.closest("[data-widget]")?.getAttribute("data-widget") ?? "none")).toBe(id);
+      }
+    });
+  } finally {
+    await desk(page, "fader.delete", { id: "revue-fader" });
+  }
+});
+
 test("m11: in full screen, the way out says what it does", async ({ page }) => {
   await login(page);
   await page.getByRole("button", { name: "Plein écran", exact: true }).click();
