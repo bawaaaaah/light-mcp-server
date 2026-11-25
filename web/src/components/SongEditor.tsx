@@ -273,7 +273,9 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
           </tr>
         </thead>
         <tbody>
-          {song.sections.map((s, i) => (
+          {song.sections.map((s, i) => {
+            const name = s.name || s.id;
+            return (
             <tr key={s.id}>
               <td>
                 <small>{spans[i]!.start + 1}</small>
@@ -282,13 +284,13 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
                 <div className="row section-heading">
                   <input aria-label={`${t.section} ${i + 1}`} value={s.name} onChange={(e) => setSection(i, { name: e.target.value })} />
                   <span className="row">
-                    <button className="ghost touch-target" aria-label={t.sectionUp.replace("{name}", () => s.name || s.id)} disabled={i === 0} onClick={() => move(i, -1)}>
+                    <button className="ghost" aria-label={t.sectionUp.replace("{name}", () => name)} disabled={i === 0} onClick={() => move(i, -1)}>
                       ↑
                     </button>
-                    <button className="ghost touch-target" aria-label={t.sectionDown.replace("{name}", () => s.name || s.id)} disabled={i === song.sections.length - 1} onClick={() => move(i, 1)}>
+                    <button className="ghost" aria-label={t.sectionDown.replace("{name}", () => name)} disabled={i === song.sections.length - 1} onClick={() => move(i, 1)}>
                       ↓
                     </button>
-                    <button className="ghost touch-target" aria-label={t.sectionDelete.replace("{name}", () => s.name || s.id)} onClick={() => set({ sections: song.sections.filter((_, j) => j !== i) })}>
+                    <button className="ghost" aria-label={t.sectionDelete.replace("{name}", () => name)} onClick={() => set({ sections: song.sections.filter((_, j) => j !== i) })}>
                       ✕
                     </button>
                   </span>
@@ -305,16 +307,16 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
                 </select>
               </td>
               <td data-label={t.cue}>
-                <input aria-label={`${t.cue} · ${s.name || s.id}`} value={s.cue ?? ""} onChange={(e) => setSection(i, { cue: e.target.value || undefined })} />
+                <input aria-label={`${t.cue} · ${name}`} value={s.cue ?? ""} onChange={(e) => setSection(i, { cue: e.target.value || undefined })} />
               </td>
               <td data-label={t.idea}>
-                <input aria-label={`${t.idea} · ${s.name || s.id}`} value={s.idea ?? ""} onChange={(e) => setSection(i, { idea: e.target.value || undefined })} />
+                <input aria-label={`${t.idea} · ${name}`} value={s.idea ?? ""} onChange={(e) => setSection(i, { idea: e.target.value || undefined })} />
               </td>
               <td data-label={t.bars}>
-                <input aria-label={`${t.bars} · ${s.name || s.id}`} type="number" min={0.25} step={1} value={s.bars} onChange={(e) => Number(e.target.value) > 0 && setSection(i, { bars: Number(e.target.value) })} />
+                <input aria-label={`${t.bars} · ${name}`} type="number" min={0.25} step={1} value={s.bars} onChange={(e) => Number(e.target.value) > 0 && setSection(i, { bars: Number(e.target.value) })} />
               </td>
               <td data-label={t.atBar}>
-                <input aria-label={`${t.atBar} · ${s.name || s.id}`} type="number" min={0} placeholder={t.auto} value={s.atBar ?? ""} onChange={(e) => setSection(i, { atBar: optNumber(e.target.value) })} />
+                <input aria-label={`${t.atBar} · ${name}`} type="number" min={0} placeholder={t.auto} value={s.atBar ?? ""} onChange={(e) => setSection(i, { atBar: optNumber(e.target.value) })} />
               </td>
               {programs.length > 0 && (
                 <td data-label={t.programLabel}>
@@ -329,7 +331,8 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
                 </td>
               )}
             </tr>
-          ))}
+            );
+          })}
         </tbody>
       </table>
       <button onClick={addSection}>+ {t.section}</button>
@@ -362,7 +365,7 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
                         ))}
                         {!kind && <option value={c.command}>{c.command}</option>}
                       </select>
-                      <button className="ghost touch-target" aria-label={t.actionDelete.replace("{name}", () => cueName(c))} onClick={() => set({ cues: cues.filter((_, j) => j !== i) })}>
+                      <button className="ghost" aria-label={t.actionDelete.replace("{name}", () => cueName(c))} onClick={() => set({ cues: cues.filter((_, j) => j !== i) })}>
                         ✕
                       </button>
                     </div>
