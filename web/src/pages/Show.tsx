@@ -104,6 +104,8 @@ export function ShowPage(): ReactElement {
   /** Default-glide writes keep their keystroke order; the draft stays responsive before answers arrive. */
   const moveFadeWrites = useRef<Promise<void>>(Promise.resolve());
   const [editing, setEditing] = useState<LookDraft | null>(null);
+  /** The look whose menu opened the editor (a copy has no id yet): where the focus goes back when it closes. */
+  const editOrigin = useRef<{ draft: LookDraft; id: string } | null>(null);
   /** The look whose right-click menu is open, and where. */
   const [lookMenu, setLookMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const rowMenu = useContextMenu<string>((at, id) => setLookMenu({ id, ...at }));
@@ -428,6 +430,7 @@ export function ShowPage(): ReactElement {
       <td>
         <button
           className="ghost"
+          data-edit-look
           title={t.edit}
           aria-label={`${t.edit} ${l.name}`}
           onClick={(e) => {
@@ -704,7 +707,7 @@ export function ShowPage(): ReactElement {
       <IntentionsManager kb={knowledge} onError={setError} />
 
       {editing && (
-        <Modal label={editing.name || t.newLook} returnFocus={() => document.querySelector<HTMLElement>(`tr[data-look="${CSS.escape(editing.id)}"]`)}>
+        <Modal label={editing.name || t.newLook} returnFocus={() => document.querySelector<HTMLElement>(`tr[data-look="${CSS.escape(editOrigin.current?.draft === editing ? editOrigin.current.id : editing.id)}"] [data-edit-look]`)}>
           <LookEditor
             key={editing.id || "new"}
             initial={editing}
@@ -774,7 +777,7 @@ export function ShowPage(): ReactElement {
         {lookMenu &&
           (() => {
             const l = looks.find((x) => x.id === lookMenu.id);
-            return l ? <LookMenu key={l.id} look={l} parents={looks.filter((parent) => parent.subLooks?.includes(l.id)).map((parent) => parent.name)} folder={folderOf(l.tags)} folders={folders} at={lookMenu} onEdit={setEditing} onChanged={refresh} onClose={() => setLookMenu(null)} /> : null;
+            return l ? <LookMenu key={l.id} look={l} parents={looks.filter((parent) => parent.subLooks?.includes(l.id)).map((parent) => parent.name)} folder={folderOf(l.tags)} folders={folders} at={lookMenu} onEdit={(draft) => { editOrigin.current = { draft, id: l.id }; setEditing(draft); }} onChanged={refresh} onClose={() => setLookMenu(null)} /> : null;
           })()}
         {carried && (
           <div ref={ghostEl} className="drag-ghost" aria-hidden>

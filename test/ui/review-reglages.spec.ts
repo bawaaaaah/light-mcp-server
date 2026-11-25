@@ -386,17 +386,41 @@ test("console: a channel forced by another client can be released from its diagn
   }
 });
 
-test("show: the look editor opened from the look menu gives the focus back to the look's row", async ({ page }) => {
+test("show: the look editor opened from the look menu gives the focus back to the row's edit button", async ({ page }) => {
+  await adminLogin(page);
+  await page.locator("nav.pages button", { hasText: "Show" }).first().click();
+  const row = page.locator("tr[data-look=\"checker\"]");
+  const active = async () => ((await api(page, "look.list")) as { id: string; active: boolean }[]).find((l) => l.id === "checker")?.active;
+  try {
+    expect(await active()).toBe(false);
+    await row.click({ button: "right" });
+    await page.getByRole("dialog", { name: "Look", exact: true }).getByRole("button", { name: /Modifier/ }).click();
+    const editor = page.locator(".modal");
+    await expect(editor).toBeVisible();
+    await editor.getByRole("button", { name: "Fermer" }).click();
+    await expect(editor).toHaveCount(0);
+    // the pencil, not the look's name button (which starts and stops the look)
+    await expect(row.getByRole("button", { name: "Modifier checker" })).toBeFocused();
+    await page.keyboard.press("Enter"); // on the pencil: it opens the editor again
+    await expect(editor).toBeVisible();
+    expect(await active()).toBe(false);
+    await editor.getByRole("button", { name: "Fermer" }).click();
+  } finally {
+    await api(page, "look.stop", { id: "checker" });
+  }
+});
+
+test("show: a copy opened from the look menu gives the focus back to the original's edit button", async ({ page }) => {
   await adminLogin(page);
   await page.locator("nav.pages button", { hasText: "Show" }).first().click();
   const row = page.locator("tr[data-look=\"checker\"]");
   await row.click({ button: "right" });
-  await page.getByRole("dialog", { name: "Look", exact: true }).getByRole("button", { name: /Modifier/ }).click();
+  await page.getByRole("dialog", { name: "Look", exact: true }).getByRole("button", { name: /Dupliquer/ }).click();
   const editor = page.locator(".modal");
   await expect(editor).toBeVisible();
   await editor.getByRole("button", { name: "Fermer" }).click();
   await expect(editor).toHaveCount(0);
-  await expect.poll(() => row.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  await expect(row.getByRole("button", { name: "Modifier checker" })).toBeFocused();
 });
 
 test("touch: every button of every dialog is 44 x 44 px, the look menu's included", async ({ browser }) => {
