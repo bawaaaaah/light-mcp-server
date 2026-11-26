@@ -636,17 +636,111 @@ test("console: a failed read of the other universe shows no forced channel and s
   }
 });
 
-test("console: a refused « release all » says so and keeps the channels forced", async ({ page }) => {
+test("console: a refused « release all » says so, keeps the channels forced and reads them again", async ({ page }) => {
   await openConsoleAllChannels(page);
   await page.route("**/dmx.release", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "release all refused" }) }));
   try {
     await consoleChannel(page, 10).locator("input").fill("200");
     await expect(consoleChannel(page, 10)).toHaveClass(/parked/);
+    await api(page, "dmx.set", { universe: 1, channel: 12, value: 90 }); // forced elsewhere, after the console opened
+    await expect(consoleChannel(page, 12)).not.toHaveClass(/parked/);
     await page.getByRole("button", { name: "Tout relâcher" }).click();
     await expect(page.getByText("release all refused")).toBeVisible();
     await expect(consoleChannel(page, 10)).toHaveClass(/parked/);
+    await expect(consoleChannel(page, 12)).toHaveClass(/parked/); // read again from the server
   } finally {
     await page.unroute("**/dmx.release");
+    await api(page, "dmx.release", { universe: 1 });
+  }
+});
+
+/** Lets a command run on the server but holds its answer back until `open()`. */
+async function holdAnswer(page: Page, pattern: string, wanted: (body: { universe?: number } | null) => boolean): Promise<{ executed: Promise<void>; open: () => void }> {
+  let open: () => void = () => undefined;
+  let executed: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => (open = resolve));
+  const ran = new Promise<void>((resolve) => (executed = resolve));
+  await page.route(pattern, async (route) => {
+    if (!wanted(route.request().postDataJSON() as { universe?: number } | null)) return route.continue();
+    const response = await route.fetch();
+    executed();
+    await gate;
+    await route.fulfill({ response });
+  });
+  return { executed: ran, open };
+}
+
+test("console: letting go before the next frame sends no empty batch", async ({ page }) => {
+  await openConsoleAllChannels(page);
+  const sets: string[] = [];
+  page.on("request", (r) => r.url().endsWith("/dmx.set") && sets.push(r.postData() ?? ""));
+  try {
+    await page.clock.install({ time: 0 });
+    await page.clock.pauseAt(1000);
+    await consoleChannel(page, 10).locator("input").fill("200");
+    await consoleChannel(page, 10).locator("input").dblclick(); // let go before the frame
+    await consoleChannel(page, 11).locator("input").fill("90");
+    await page.getByRole("button", { name: "Tout relâcher" }).click(); // and all of it
+    await page.clock.runFor(100);
+    await page.waitForTimeout(300);
+    expect(sets).toEqual([]);
+    await expect(page.locator(".console .error")).toHaveCount(0);
+  } finally {
+    await api(page, "dmx.release", { universe: 1 });
+  }
+});
+
+test("console: a late read or acknowledgement does not wipe a channel forced since", async ({ page }) => {
+  await openConsoleAllChannels(page);
+  try {
+    // the read of universe 2 is held back; the channel is forced meanwhile
+    const read = await holdAnswer(page, "**/dmx.get", (b) => b?.universe === 2);
+    await page.locator(".console select").selectOption("2");
+    await read.executed;
+    await consoleChannel(page, 10).locator("input").fill("200");
+    await expect(consoleChannel(page, 10)).toHaveClass(/parked/);
+    read.open();
+    await page.waitForTimeout(500);
+    await expect(consoleChannel(page, 10)).toHaveClass(/parked/);
+    await page.unroute("**/dmx.get");
+    // the same for the acknowledgement of « release all »
+    const ack = await holdAnswer(page, "**/dmx.release", () => true);
+    await page.getByRole("button", { name: "Tout relâcher" }).click();
+    await ack.executed;
+    await consoleChannel(page, 11).locator("input").fill("90");
+    await expect(consoleChannel(page, 11)).toHaveClass(/parked/);
+    ack.open();
+    await page.waitForTimeout(500);
+    await expect(consoleChannel(page, 11)).toHaveClass(/parked/);
+  } finally {
+    await page.unroute("**/dmx.get").catch(() => undefined);
+    await page.unroute("**/dmx.release").catch(() => undefined);
+    await api(page, "dmx.release", { universe: 1 });
+    await api(page, "dmx.release", { universe: 2 });
+  }
+});
+
+test("console: another universe's values are not shown while its own have not arrived", async ({ page }) => {
+  let streamUp = true; // the binary socket carries the output frames
+  await page.routeWebSocket(/\/api\/ws/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => server.send(m));
+    server.onMessage((m) => {
+      if (streamUp || typeof m === "string") ws.send(m);
+    });
+  });
+  await openConsoleAllChannels(page);
+  try {
+    await consoleChannel(page, 10).locator("input").fill("200");
+    await expect(consoleChannel(page, 10).locator(".val")).toHaveText("200");
+    streamUp = false;
+    const read = await holdAnswer(page, "**/dmx.get", (b) => b?.universe === 2);
+    await page.locator(".console select").selectOption("2");
+    await expect(consoleChannel(page, 10).locator(".val")).toHaveText("—"); // not U1's 200
+    read.open();
+    await expect(consoleChannel(page, 10).locator(".val")).toHaveText("0"); // the values of the read, no stream needed
+  } finally {
+    await page.unroute("**/dmx.get").catch(() => undefined);
     await api(page, "dmx.release", { universe: 1 });
   }
 });

@@ -233,7 +233,8 @@ export function ConsolePage(): ReactElement {
   const t = useT();
   const [universe, setUniverse] = useState(1);
   const [count, setCount] = useState(1);
-  const [values, setValues] = useState<Uint8Array>(new Uint8Array(512));
+  /** The last output values received, kept with their universe: another universe never shows them. */
+  const [frame, setFrame] = useState<{ universe: number; values: Uint8Array } | null>(null);
   /** The forced channels, kept with the universe they were read for: another universe never shows them. */
   const [forced, setForced] = useState<{ universe: number; channels: Record<number, number> }>({ universe: 1, channels: {} });
   const [patch, setPatch] = useState<Patched[] | null>(null);
@@ -283,6 +284,25 @@ export function ConsolePage(): ReactElement {
   const shown = useRef(universe);
   shown.current = universe;
   const parked = forced.universe === universe ? forced.channels : {};
+  const values = frame?.universe === universe ? frame.values : null;
+  /** The gestures made while a request about a universe is out: a channel moved (its value) or let go (null). */
+  type Later = Map<number, number | null>;
+  const flights = useRef(new Map<number, Set<Later>>());
+  const startFlight = (u: number): Later => {
+    const later: Later = new Map();
+    flights.current.set(u, (flights.current.get(u) ?? new Set()).add(later));
+    return later;
+  };
+  const noteGesture = (u: number, channel: number, value: number | null) => {
+    for (const later of flights.current.get(u) ?? []) later.set(channel, value);
+  };
+  /** What a reply says about the forced channels, with the gestures made since the request kept on top. */
+  const withLater = (p: Record<number, number>, later: Later): Record<number, number> => {
+    const merged = { ...p };
+    for (const [channel, value] of later) if (value === null) delete merged[channel];
+    else merged[channel] = value;
+    return merged;
+  };
   /** Changes the forced channels of a universe; nothing happens if another universe is on screen by now. */
   const changeParked = (u: number, change: (p: Record<number, number>) => Record<number, number>) => {
     if (shown.current === u) setForced((f) => ({ universe: u, channels: change(f.universe === u ? f.channels : {}) }));
@@ -292,16 +312,23 @@ export function ConsolePage(): ReactElement {
     if (shown.current === u) setError(e.message);
     reloadParked(u);
   };
-  /** Reads the forced channels of a universe; a failed read shows none, and says so. */
-  const reloadParked = (u: number) =>
-    void cmd<{ parked: Record<number, number> }>("dmx.get", { universe: u }).then(
-      (r) => changeParked(u, () => r.parked),
+  /** Reads a universe again: its forced channels (a failed read shows none, and says so) and, if no frame came yet, its values. */
+  const reloadParked = (u: number) => {
+    const later = startFlight(u);
+    const done = () => flights.current.get(u)?.delete(later);
+    void cmd<{ values?: number[]; parked: Record<number, number> }>("dmx.get", { universe: u }).then(
+      (r) => {
+        done();
+        changeParked(u, () => withLater(r.parked, later));
+        if (shown.current === u && r.values) setFrame((f) => (f?.universe === u ? f : { universe: u, values: Uint8Array.from(r.values!) }));
+      },
       (e: Error) => {
-        changeParked(u, () => ({}));
+        done();
+        changeParked(u, () => withLater({}, later));
         if (shown.current === u) setError(e.message);
       },
     );
-
+  };
   useEffect(() => {
     void lightState()
       .then((s) => setCount(s.universes))
@@ -318,9 +345,9 @@ export function ConsolePage(): ReactElement {
     return stream.subscribe(
       "light:dmx",
       (d) => {
-        const frame = d as { universes: [number, Uint8Array][] };
-        const mine = frame.universes.find(([u]) => u === universe);
-        if (mine) setValues(new Uint8Array(mine[1]));
+        const message = d as { universes: [number, Uint8Array][] };
+        const mine = message.universes.find(([u]) => u === universe);
+        if (mine) setFrame({ universe, values: new Uint8Array(mine[1]) });
       },
       { universes: [universe] },
     );
@@ -332,14 +359,15 @@ export function ConsolePage(): ReactElement {
     const queue = pending.current.get(universe) ?? new Map<number, number>();
     pending.current.set(universe, queue);
     queue.set(channel, value);
+    noteGesture(universe, channel, value);
     changeParked(universe, (p) => ({ ...p, [channel]: value }));
     if (timer.current !== null) return;
     timer.current = requestAnimationFrame(() => {
       timer.current = null;
       const batches = [...pending.current];
       pending.current.clear();
-      // one dmx.set per universe: a value goes to the universe it was moved in
-      for (const [u, moves] of batches) void cmd("dmx.set", { universe: u, values: Object.fromEntries(moves) }).catch((e: Error) => failed(u, e));
+      // one dmx.set per universe: a value goes to the universe it was moved in; a batch emptied by a release is not sent (the server refuses it)
+      for (const [u, moves] of batches) if (moves.size > 0) void cmd("dmx.set", { universe: u, values: Object.fromEntries(moves) }).catch((e: Error) => failed(u, e));
     });
   };
   /** Lets go of some channels (all of the universe when none is given) once the server says so; a refusal is shown and the forced channels read again. Resolves to whether it worked. */
@@ -347,12 +375,17 @@ export function ConsolePage(): ReactElement {
     const queue = pending.current.get(universe);
     if (channels) for (const ch of channels) queue?.delete(ch);
     else queue?.clear();
+    for (const ch of channels ?? []) noteGesture(universe, ch, null);
+    const later = startFlight(universe);
+    const done = () => flights.current.get(universe)?.delete(later);
     return cmd("dmx.release", { universe, ...(channels && { channels }) }).then(
       () => {
-        changeParked(universe, (p) => (channels ? Object.fromEntries(Object.entries(p).filter(([ch]) => !channels.includes(Number(ch)))) : {}));
+        done();
+        changeParked(universe, (p) => withLater(channels ? Object.fromEntries(Object.entries(p).filter(([ch]) => !channels.includes(Number(ch)))) : {}, later));
         return true;
       },
       (e: Error) => {
+        done();
         failed(universe, e);
         return false;
       },
@@ -387,7 +420,7 @@ export function ConsolePage(): ReactElement {
         </div>
       );
     const isParked = parked[ch] !== undefined;
-    const v = values[ch - 1] ?? 0;
+    const v = values ? (values[ch - 1] ?? 0) : null; // none until this universe's values arrive
     return (
       <div key={ch} className={`ch${isParked ? " parked" : ""}${explained === ch ? " explained" : ""}`} title={name ? `${name.fixture} · ${name.channel}` : undefined}>
         <button className="num" aria-label={`${t.whyChannel} ${ch}`} aria-pressed={explained === ch} onClick={() => setExplained(explained === ch ? null : ch)}>
@@ -398,13 +431,13 @@ export function ConsolePage(): ReactElement {
           min={0}
           max={255}
           aria-label={name ? `${ch} ${name.fixture} ${name.channel}` : String(ch)}
-          value={isParked ? parked[ch] : v}
+          value={isParked ? parked[ch] : (v ?? 0)}
           onChange={(e) => park(ch, Number(e.target.value))}
           onDoubleClick={() => void release(ch)}
           title={isParked ? t.releaseHint : ""}
         />
         <span className="val">
-          {v}
+          {v ?? "—"}
         </span>
         {name && <span className="lbl">{name.channel}</span>}
       </div>
