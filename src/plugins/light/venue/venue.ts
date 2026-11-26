@@ -1097,7 +1097,8 @@ export class Venue {
         // a capped colour channel past its ceiling, in a range that runs a function (a program, a rainbow): it is on, whatever the colour shown
         const ceiling = r.colourCeil.get(off);
         if (ceiling !== undefined && v > ceiling && ch?.capabilities.some((c) => v >= c.min && v <= c.max && runsFunction(c))) out[patch.id] = out[patch.id] ?? null;
-        if (!ch?.capabilities.some((c) => c.tags.includes("strobe") && v >= c.min && v <= c.max)) return;
+        // the tag is deduced from the label (« No strobe » carries it): on a capped colour channel the range must also read as a function
+        if (!ch?.capabilities.some((c) => c.tags.includes("strobe") && v >= c.min && v <= c.max && (ceiling === undefined || runsFunction(c)))) return;
         const hz = strobeHz(v, ch);
         out[patch.id] = hz === undefined ? (out[patch.id] ?? null) : Math.max(hz, out[patch.id] ?? 0);
       });
