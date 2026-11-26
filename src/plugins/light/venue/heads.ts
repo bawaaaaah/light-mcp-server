@@ -92,13 +92,16 @@ const NEUTRAL = /^(no|not|without)\s+(\w+\s+)?(strob\w*|function|effect|macro|pr
 type Range = { name: string; preset?: string | undefined; tags?: readonly CapabilityTag[] | undefined };
 /**
  * Whether the range's own preset or tag says it is a function, whatever its label (« 1-20 Hz » with a StrobeSlowToFast
- * preset): a strobe, a sound or auto program, an effect, a rotation, a maintenance range (not a built-in macro tag: a colour-slot channel named « Color Macro » is made of colours).
+ * preset): a strobe, a sound or auto program, an effect, a rotation, a speed, a maintenance range (not a built-in macro tag: a colour-slot channel named « Color Macro » is made of colours).
  */
+/** The function the QLC+ preset alone names (the name is read on its own, apart). */
+const presetKindFunction = (c: Range): boolean => {
+  const kind = capabilityKind({ ...c, name: "" });
+  return kind === "strobe" || kind === "effect" || kind === "rotation" || kind === "speed" || kind === "maintenance";
+};
 const presetFunction = (c: Range): boolean => {
   if (NEUTRAL.test(plain(c.name).trim())) return false;
-  if (c.tags?.some((t) => t === "strobe" || t === "soundActive" || t === "autoProgram")) return true;
-  const kind = capabilityKind(c);
-  return kind === "strobe" || kind === "effect" || kind === "rotation" || kind === "maintenance";
+  return !!c.tags?.some((t) => t === "strobe" || t === "soundActive" || t === "autoProgram") || presetKindFunction(c);
 };
 /** Nothing but numbers, a percentage or an interval. */
 const NUMERIC = /^[\d\s%.,\u2013~to-]+$/;
@@ -115,10 +118,11 @@ const isLevelRange = (c: Range): boolean => {
   return NUMERIC.test(n) || LEVEL_NAME.test(n);
 };
 /** Whether a name still names a level once its negations are out (« No dimmer - Strobe » names none; « Green or Fade Time » names green; a percentage is a level). */
-const namesLevel = (name: string): boolean => {
-  const n = plain(name).replace(/\b(no|not|without)\s+\w+/g, " ");
+const namesLevel = (c: Range): boolean => {
+  const n = plain(c.name).replace(/\b(no|not|without)\s+\w+/g, " ");
   if (LEVEL_NAME.test(n)) return true;
-  if (!n.includes("%")) return false;
+  // a preset that says function: a percentage alone is no level (« 0-100% » on a strobe preset), a level name is needed
+  if (presetKindFunction(c) || !n.includes("%")) return false;
   // a percentage is a level when no function word is left outside the brackets (« 0 - 100% (or FADE TIME…) »)
   const outside = n.replace(/\([^)]*\)/g, " ");
   return !(FUNCTION.test(outside) || NOT_LEVEL.test(outside));
@@ -146,7 +150,7 @@ export function colourCeiling(ch: FixtureChannel | undefined): number | undefine
   // effect (« 0-255 Strobe », « Rainbow ») is no colour; a single range that merely mentions one beside a colour or a level
   // (« Green or Fade Time », « Red 1 / Program color select ») stays a colour, as before
   if (!ch.capabilities.some(launchesFunction)) return 255;
-  if (ch.capabilities.length === 1) return namesLevel(ch.capabilities[0]!.name) ? 255 : undefined;
+  if (ch.capabilities.length === 1) return namesLevel(ch.capabilities[0]!) ? 255 : undefined;
   if (/^(cyan|magenta|yellow)$/.test(ch.color)) return undefined;
   const ranges = [...ch.capabilities].sort((a, b) => a.min - b.min);
   const levels = ranges.filter(isLevelRange);
