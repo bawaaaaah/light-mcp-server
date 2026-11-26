@@ -226,6 +226,11 @@ export function registerVenueCommands(common: ShowCommandScope): void {
       const tracksProblem = def ? trackNamesProblem(def, fixture.overrides!.tracks!.fade!) : undefined;
       if (tracksProblem) throw new CommandError("invalid", tracksProblem);
       const saved = venue.fixtures.put(venue.prepareFixtureEdit(fixture, ctx[rollbackFixture] ?? before));
+      // a new fixture under an id a deleted one left state for: that state is not this one's (history.restore reads it before putting)
+      if (!before && Object.hasOwn(show.settings.forgottenFixtures, saved.id)) {
+        const { [saved.id]: _stale, ...others } = show.settings.forgottenFixtures;
+        show.saveSettings({ forgottenFixtures: others });
+      }
       const r = venue.resolve(saved.id);
       // patched anyway (two lamps on one address can be wanted), but said at once
       const warnings = [
@@ -565,7 +570,10 @@ export function registerVenueCommands(common: ShowCommandScope): void {
         const wasRest = Object.hasOwn(show.settings.restPositions, i);
         if (wasRest || wasAbsent) show.saveSettings({ absentFixtures, restPositions });
         // kept for « Récemment supprimés »: a fixture put back is as absent, resting and frozen as it was
-        if (wasRest || wasAbsent || lock) show.saveSettings({ forgottenFixtures: { ...show.settings.forgottenFixtures, [i]: { ...(wasAbsent ? { absent: true as const } : {}), ...(wasRest ? { rest: _gone } : {}), ...(lock ? { lock } : {}) } } });
+        // an entry left by an earlier delete of this id is replaced, or dropped when there is nothing to keep this time
+        const { [i]: _old, ...otherForgotten } = show.settings.forgottenFixtures;
+        const keep = wasRest || wasAbsent || lock;
+        if (keep || _old) show.saveSettings({ forgottenFixtures: keep ? { ...otherForgotten, [i]: { ...(wasAbsent ? { absent: true as const } : {}), ...(wasRest ? { rest: _gone } : {}), ...(lock ? { lock } : {}) } } : otherForgotten });
       }
       return { deleted, usedBy };
     },

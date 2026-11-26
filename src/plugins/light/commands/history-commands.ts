@@ -95,9 +95,10 @@ export function registerHistoryCommands(common: ShowCommandScope, { looksOn, put
       if (collection === "canvases") return putCanvas(old, { force, shared, how: "restore" });
       // a fixture deleted and its id taken since: putting the old one back would replace the new one without a word
       if (collection === "fixtures" && venue.fixtures.get(i)) throw new Error(say(`un projecteur « ${venue.fixtures.get(i)!.name} » porte déjà l'identifiant ${i}`, `a fixture « ${venue.fixtures.get(i)!.name} » already has the id ${i}`));
+      // read before the put: a put under a new id drops the state a former fixture of that id left
+      const forgotten = collection === "fixtures" ? show.settings.forgottenFixtures[i] : undefined;
       const result = await reg.invoke(v.put, { [v.key]: keepLive(collection, old, v.coll.get(i)) }, ctx);
       // what the delete erased of the show's state about it (absent, rest position, motion lock) comes back with it
-      const forgotten = collection === "fixtures" ? show.settings.forgottenFixtures[i] : undefined;
       if (forgotten) {
         // frozen first: an absent head is not an installed one, there is nothing to freeze
         if (forgotten.lock) await reg.invoke("motion.freeze", { fixtures: [i], level: forgotten.lock }, systemContext());

@@ -72,6 +72,28 @@ describe("venue.fixture.put create (B1)", () => {
     expect(result.warning).to.be.a("string");
   });
 
+  it("a stale forgotten entry never makes a restore fail: a new fixture under the id, or a plain delete, drops it", async () => {
+    await run("venue.fixture.put", { fixture: { id: "head", name: "Head", manufacturer: "Test", model: "Spot 7", mode: "Standard", universe: 1, address: 300 }, create: true });
+    await run("motion.freeze", { fixtures: ["head"], level: "hard" });
+    await run("venue.fixture.presence", { fixtures: ["head"], present: false });
+    await run("venue.fixture.delete", { id: "head", force: true });
+    expect(plugin.runtime.settings.forgottenFixtures).to.have.property("head");
+    // a bar is created under the same id (MCP, CLI), then deleted: nothing to keep, the old entry goes
+    await run("venue.fixture.put", { fixture: fixture("head", "Bar", 100), create: true });
+    expect(plugin.runtime.settings.forgottenFixtures).to.not.have.property("head");
+    await run("venue.fixture.delete", { id: "head", force: true });
+    const gone = (await run("history.deleted", { collection: "fixtures" })) as { id: string; stamp: string }[];
+    await run("history.restore", { collection: "fixtures", id: "head", stamp: gone.find((g) => g.id === "head")!.stamp });
+    expect((plugin.runtime.settings.motionLock?.heads ?? {}).head).to.equal(undefined);
+    expect(plugin.runtime.settings.absentFixtures).to.not.include("head");
+  });
+
+  it("show.settings.set refuses the internal forgottenFixtures state", async () => {
+    let code = "";
+    await run("show.settings.set", { forgottenFixtures: { x: { absent: true } } }).catch((e: { code?: string }) => (code = e.code ?? ""));
+    expect(code).to.equal("invalid");
+  });
+
   it("the QLC+ import report speaks French, without the words of the code (M4)", async () => {
     const report = ((await run("import.qxw", { xml: readFileSync(new URL("../../fixtures/synthetic.qxw", import.meta.url), "utf8") })) as { report: { converted: string[] } }).report;
     expect(report.converted.join("\n")).to.match(/\d+ appareils patchés/).and.to.not.match(/fixtures patchées/);

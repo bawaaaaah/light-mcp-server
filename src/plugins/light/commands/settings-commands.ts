@@ -25,9 +25,10 @@ export function registerSettingsCommands(common: ShowCommandScope): void {
     // a patch: only the settings given change (partial() would reset the others to their defaults)
     // null clears a setting: JSON has no « undefined », so a cleared Panic fallback would otherwise never reach here
     schema: patchSchema(ShowSettingsSchema)
-      // the lock (T26) has its own commands and rights: show:write must not lift it
-      .omit({ schemaVersion: true, kind: true, motionLock: true })
+      // the lock (T26) has its own commands and rights: show:write must not lift it; forgottenFixtures is internal state of the delete and restore
+      .omit({ schemaVersion: true, kind: true, motionLock: true, forgottenFixtures: true })
       .extend({
+        forgottenFixtures: z.never().optional(), // refused, not ignored
         grandMasterSmoothing: FaderSmoothingSchema.nullable().optional(),
         safeLook: z.string().min(1).nullable().optional().describe("the look « Panic neutre » plays; null: none"),
         safeSnapshot: z.string().min(1).nullable().optional().describe("the snapshot « Panic neutre » recalls (wins over safeLook); null: none"),
