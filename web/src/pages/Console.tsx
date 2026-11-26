@@ -234,7 +234,8 @@ export function ConsolePage(): ReactElement {
   const [universe, setUniverse] = useState(1);
   const [count, setCount] = useState(1);
   const [values, setValues] = useState<Uint8Array>(new Uint8Array(512));
-  const [parked, setParked] = useState<Record<number, number>>({});
+  /** The forced channels, kept with the universe they were read for: another universe never shows them. */
+  const [forced, setForced] = useState<{ universe: number; channels: Record<number, number> }>({ universe: 1, channels: {} });
   const [patch, setPatch] = useState<Patched[] | null>(null);
   const [patchedOnly, setPatchedOnly] = useState(() => {
     try {
@@ -275,16 +276,31 @@ export function ConsolePage(): ReactElement {
       window.clearInterval(poll);
     };
   }, [explained, universe]);
-  const pending = useRef(new Map<number, number>());
+  /** The fader moves waiting for the next frame, by universe then channel. */
+  const pending = useRef(new Map<number, Map<number, number>>());
   const timer = useRef<number | null>(null);
   /** The universe on screen now: a reply about another universe must not touch what is shown. */
   const shown = useRef(universe);
   shown.current = universe;
-  /** Reads the forced channels of a universe again, and shows them only if that universe is still the one on screen. */
+  const parked = forced.universe === universe ? forced.channels : {};
+  /** Changes the forced channels of a universe; nothing happens if another universe is on screen by now. */
+  const changeParked = (u: number, change: (p: Record<number, number>) => Record<number, number>) => {
+    if (shown.current === u) setForced((f) => ({ universe: u, channels: change(f.universe === u ? f.channels : {}) }));
+  };
+  /** A refusal or a failed read of a universe: said if it is on screen, and its forced channels read again. */
+  const failed = (u: number, e: Error) => {
+    if (shown.current === u) setError(e.message);
+    reloadParked(u);
+  };
+  /** Reads the forced channels of a universe; a failed read shows none, and says so. */
   const reloadParked = (u: number) =>
-    void cmd<{ parked: Record<number, number> }>("dmx.get", { universe: u })
-      .then((r) => shown.current === u && setParked(r.parked))
-      .catch(() => undefined);
+    void cmd<{ parked: Record<number, number> }>("dmx.get", { universe: u }).then(
+      (r) => changeParked(u, () => r.parked),
+      (e: Error) => {
+        changeParked(u, () => ({}));
+        if (shown.current === u) setError(e.message);
+      },
+    );
 
   useEffect(() => {
     void lightState()
@@ -308,44 +324,41 @@ export function ConsolePage(): ReactElement {
       },
       { universes: [universe] },
     );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reloadParked is a new closure on every render; `universe` is what says when to read again
   }, [universe]);
 
   /** Coalesces fader moves into one dmx.set per animation frame. */
   const park = (channel: number, value: number) => {
-    pending.current.set(channel, value);
-    setParked((p) => ({ ...p, [channel]: value }));
+    const queue = pending.current.get(universe) ?? new Map<number, number>();
+    pending.current.set(universe, queue);
+    queue.set(channel, value);
+    changeParked(universe, (p) => ({ ...p, [channel]: value }));
     if (timer.current !== null) return;
     timer.current = requestAnimationFrame(() => {
       timer.current = null;
-      const batch = Object.fromEntries(pending.current);
+      const batches = [...pending.current];
       pending.current.clear();
-      void cmd("dmx.set", { universe, values: batch }).catch((e: Error) => {
-        if (shown.current === universe) setError(e.message);
-        reloadParked(universe);
-      });
+      // one dmx.set per universe: a value goes to the universe it was moved in
+      for (const [u, moves] of batches) void cmd("dmx.set", { universe: u, values: Object.fromEntries(moves) }).catch((e: Error) => failed(u, e));
     });
   };
-  /** The channel is let go once the server says so; a refusal is shown and the forced channels read again. Resolves to whether it worked. */
-  const release = (ch: number): Promise<boolean> => {
-    pending.current.delete(ch);
-    return cmd("dmx.release", { universe, channels: [ch] }).then(
+  /** Lets go of some channels (all of the universe when none is given) once the server says so; a refusal is shown and the forced channels read again. Resolves to whether it worked. */
+  const releaseChannels = (channels?: number[]): Promise<boolean> => {
+    const queue = pending.current.get(universe);
+    if (channels) for (const ch of channels) queue?.delete(ch);
+    else queue?.clear();
+    return cmd("dmx.release", { universe, ...(channels && { channels }) }).then(
       () => {
-        // the server let it go; if another universe is on screen now, its own list is not this one's
-        if (shown.current !== universe) return true;
-        setParked((p) => {
-          const n = { ...p };
-          delete n[ch];
-          return n;
-        });
+        changeParked(universe, (p) => (channels ? Object.fromEntries(Object.entries(p).filter(([ch]) => !channels.includes(Number(ch)))) : {}));
         return true;
       },
       (e: Error) => {
-        if (shown.current === universe) setError(e.message);
-        reloadParked(universe);
+        failed(universe, e);
         return false;
       },
     );
   };
+  const release = (ch: number) => releaseChannels([ch]);
   const showPatchedOnly = (on: boolean) => {
     setPatchedOnly(on);
     try {
@@ -423,9 +436,7 @@ export function ConsolePage(): ReactElement {
         )}
         <button
           onClick={() =>
-            void cmd("dmx.release", { universe }).then(() => {
-              if (shown.current === universe) setParked({});
-            })
+            void releaseChannels()
           }
         >
           {t.releaseAll}

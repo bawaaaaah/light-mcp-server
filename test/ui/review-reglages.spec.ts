@@ -588,3 +588,60 @@ test("settings: while the Art-Net address is empty, no node is previewed for add
     await page.unroute("**/nodes.list");
   }
 });
+
+const consoleChannel = (page: Page, n: number) => page.locator(`.console .ch:has(button[aria-label="Pourquoi ce canal ${n}"])`);
+const parkedOf = async (page: Page, universe: number) => ((await api(page, "dmx.get", { universe })) as { parked: Record<string, number> }).parked;
+
+async function openConsoleAllChannels(page: Page): Promise<void> {
+  await adminLogin(page);
+  await page.getByRole("button", { name: "Console DMX" }).click();
+  await page.getByRole("radio", { name: "Les 512 canaux" }).click();
+}
+
+test("console: two faders moved in two universes within one frame each go to their own universe", async ({ page }) => {
+  await openConsoleAllChannels(page);
+  try {
+    await page.clock.install(); // no animation frame runs until we say so: both moves wait in the same frame
+    await consoleChannel(page, 10).locator("input").fill("200");
+    await page.locator(".console select").selectOption("2");
+    await expect(consoleChannel(page, 10)).not.toHaveClass(/parked/);
+    await consoleChannel(page, 11).locator("input").fill("100");
+    await page.clock.runFor(100);
+    await expect.poll(() => parkedOf(page, 2)).toEqual({ 11: 100 });
+    expect(await parkedOf(page, 1)).toEqual({ 10: 200 });
+  } finally {
+    await api(page, "dmx.release", { universe: 1 });
+    await api(page, "dmx.release", { universe: 2 });
+  }
+});
+
+test("console: a failed read of the other universe shows no forced channel and says so", async ({ page }) => {
+  await openConsoleAllChannels(page);
+  try {
+    await consoleChannel(page, 10).locator("input").fill("200");
+    await expect(consoleChannel(page, 10)).toHaveClass(/parked/);
+    await page.route("**/dmx.get", (route) => (route.request().postDataJSON()?.universe === 2 ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "read refused" }) }) : route.continue()));
+    await page.locator(".console select").selectOption("2");
+    await expect(page.getByText("read refused")).toBeVisible();
+    await expect(consoleChannel(page, 10)).not.toHaveClass(/parked/);
+    await expect(consoleChannel(page, 10).locator("input")).not.toHaveValue("200");
+  } finally {
+    await page.unroute("**/dmx.get");
+    await api(page, "dmx.release", { universe: 1 });
+  }
+});
+
+test("console: a refused « release all » says so and keeps the channels forced", async ({ page }) => {
+  await openConsoleAllChannels(page);
+  await page.route("**/dmx.release", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "release all refused" }) }));
+  try {
+    await consoleChannel(page, 10).locator("input").fill("200");
+    await expect(consoleChannel(page, 10)).toHaveClass(/parked/);
+    await page.getByRole("button", { name: "Tout relâcher" }).click();
+    await expect(page.getByText("release all refused")).toBeVisible();
+    await expect(consoleChannel(page, 10)).toHaveClass(/parked/);
+  } finally {
+    await page.unroute("**/dmx.release");
+    await api(page, "dmx.release", { universe: 1 });
+  }
+});
