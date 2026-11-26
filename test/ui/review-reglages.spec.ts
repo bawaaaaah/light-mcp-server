@@ -466,11 +466,15 @@ for (const [device, size] of [["phone", phone], ["tablet", tablet]] as const)
       expect(await smallButtons(intention)).toEqual([]);
       // its fields too: the colour and hexadecimal ones sit beside the 44 px buttons
       const lowFields: string[] = [];
-      for (const field of await intention.locator("input:not([type=checkbox]):not([type=radio]), select, textarea").all()) {
+      for (const field of await intention.locator("input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea").all()) {
         const box = await field.boundingBox();
         if (box && box.height < 44 - 0.5) lowFields.push(`${(await field.getAttribute("aria-label")) ?? (await field.evaluate((e) => e.tagName))} h${Math.round(box.height)}`);
       }
       expect(lowFields).toEqual([]);
+      // what the rule leaves alone keeps its own size: the two radios of the scope choice
+      const radios = intention.getByRole("radio");
+      expect(await radios.count()).toBe(2);
+      for (const radio of await radios.all()) expect((await radio.boundingBox())!.height).toBeLessThan(40);
       await intention.getByRole("button", { name: "Annuler" }).click();
       await expect(intention).toHaveCount(0);
 
@@ -621,7 +625,7 @@ test("console: a failed read of the other universe shows no forced channel and s
   try {
     await consoleChannel(page, 10).locator("input").fill("200");
     await expect(consoleChannel(page, 10)).toHaveClass(/parked/);
-    await page.route("**/dmx.get", (route) => (route.request().postDataJSON()?.universe === 2 ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "read refused" }) }) : route.continue()));
+    await page.route("**/dmx.get", (route) => ((route.request().postDataJSON() as { universe?: number } | null)?.universe === 2 ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "read refused" }) }) : route.continue()));
     await page.locator(".console select").selectOption("2");
     await expect(page.getByText("read refused")).toBeVisible();
     await expect(consoleChannel(page, 10)).not.toHaveClass(/parked/);
