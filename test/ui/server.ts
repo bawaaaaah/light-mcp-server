@@ -6,19 +6,20 @@
  * tests bind their own ephemeral Art-Net port. DMX USB goes to a fake serial port so the browser tests
  * can run on the stage Mac without sending frames to its lights.
  */
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bootstrap, type Running } from "../../src/index.js";
 import { systemContext } from "../../src/plugins/light/commands/registry.js";
 import { FakeSerial } from "../fakes/serial.js";
+import { assertRunDir, makeRunDir, removeRunDir } from "../setup/temp-root.js";
 
 const port = Number(process.env.PORT ?? 8799);
 const artnetPort = Number(process.env.UI_ARTNET_PORT ?? 16455);
-const dir = mkdtempSync(join(tmpdir(), "light-ui-"));
+// the Playwright config hands over a run directory (UI_RUN_DIR) that it removes itself at the end; a manual launch makes its own
+const dir = process.env.UI_RUN_DIR ? assertRunDir(process.env.UI_RUN_DIR) : makeRunDir("ui");
 // the directory goes on every way out: "exit" covers a failed start (a rejected top-level await) and the handlers below
 // turn a signal into an exit, so one that arrives while the server is still starting leaves nothing behind either
-process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
+process.on("exit", () => removeRunDir(dir));
 let running: Running | undefined; // eslint-disable-line prefer-const -- set once started
 const stop = (): void => {
   if (!running) process.exit(0); // still starting: the "exit" handler removes the directory

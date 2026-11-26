@@ -1,7 +1,7 @@
-import { rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { assertRunDir } from "../setup/temp-root.js";
 
 /** A 16-bit mono WAV of clicks at `bpm`: the room the fake microphone hears, in a loop. */
 function clickTrack(bpm: number, seconds: number, rate = 44100): Buffer {
@@ -32,10 +32,10 @@ function clickTrack(bpm: number, seconds: number, rate = 44100): Buffer {
 }
 
 // a whole number of beats, so the loop does not stumble
-const room = join(tmpdir(), `light-ui-room-128bpm-${process.pid}.wav`); // one per run: parallel suites share the directory
+// in the run directory of the Playwright config: new, private, removed at the end, so nothing existing can be overwritten
+const room = join(assertRunDir(process.env.UI_RUN_DIR ?? ""), "room-128bpm.wav");
 // written when the tests run, not when the file is loaded: the runner loads it too, to list the tests
 test.beforeAll(() => writeFileSync(room, clickTrack(128, (60 / 128) * 32)));
-test.afterAll(() => rmSync(room, { force: true }));
 test.use({ launchOptions: { args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${room}`] } });
 
 test("the Tap widget listens to the room and follows its tempo", async ({ page }) => {
