@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { command } from "./command.js";
+import { openPage } from "./nav.js";
 import type { SharedCalibrationSession } from "../../src/plugins/light/commands/shared-calibration.js";
 import { aimAt } from "../../src/plugins/light/venue/aim.js";
 import type { PatchedFixture } from "../../src/plugins/light/venue/venue.js";
@@ -47,7 +48,7 @@ test("quick placement records drawn landmarks, checks a stage width, applies and
       } });
     }
     await page.goto("/#token=ui-test-token");
-    await page.getByRole("button", { name: "Lieu", exact: true }).click();
+    await openPage(page, "Lieu", true);
     const survey = page.locator(".survey-box");
     await survey.locator("summary").first().click();
     await survey.getByRole("button", { name: "Installation rapide (sans mètre)" }).click();

@@ -7,6 +7,7 @@ for (const [label, viewport] of [
   ["landscape", { width: 1180, height: 820 }],
 ] as const) {
   test(`tablet ${label}: no page is wider than the screen`, async ({ page }) => {
+    test.setTimeout(90_000); // thirteen pages, each through the drawer in portrait
     await page.setViewportSize(viewport);
     await page.goto("/");
     await page.locator("form.pin-login select").selectOption("admin");

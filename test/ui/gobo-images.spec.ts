@@ -1,4 +1,5 @@
 import { expect, test, type Dialog, type Locator, type Page } from "@playwright/test";
+import { openPage } from "./nav.js";
 import type { GoboReference } from "../../src/plugins/light/venue/gobo-reference.js";
 import { MAX_GOBO_IMAGE_BYTES } from "../../src/plugins/light/venue/gobo-limits.js";
 import type { QxfDraft } from "../../src/plugins/light/venue/qxf-draft.js";
@@ -74,7 +75,7 @@ for (const [layout, width, height, format] of [
       if (event.url().endsWith("/library.gobo.put")) uploads.push(event.postDataJSON());
     });
     await page.goto("/#token=ui-test-token");
-    await page.getByRole("button", { name: "Bibliothèque", exact: true }).click();
+    await openPage(page, "Bibliothèque", true);
     await chooseFile(page, page.getByRole("button", { name: "Ouvrir un .qxf" }), "artwork.qxf", "application/xml", fixture);
 
     const editor = page.getByRole("dialog", { name: "Éditeur de définition" });
@@ -157,7 +158,7 @@ for (const [layout, width, height, format] of [
     expect(reopened.draft.channels[1]?.capabilities[0]).toMatchObject({ name: "Orange", min: 0, max: 255, preset: "ColorMacro", color: "#ff4500" });
     if (layout === "desktop") {
       await page.reload();
-      await page.getByRole("button", { name: "Bibliothèque", exact: true }).click();
+      await openPage(page, "Bibliothèque", true);
       await openSavedEditor(page);
       await channels.click();
       await expect(picture).toHaveJSProperty("naturalWidth", 48);
@@ -206,7 +207,7 @@ test.describe("generic gobo patterns", () => {
     let uploads = 0;
     page.on("request", (r) => { if (r.url().endsWith("/library.gobo.put")) uploads++; });
     await page.goto("/#token=ui-test-token");
-    await page.getByRole("button", { name: "Bibliothèque", exact: true }).click();
+    await openPage(page, "Bibliothèque", true);
     await chooseFile(page, page.getByRole("button", { name: "Ouvrir un .qxf" }), "artwork.qxf", "application/xml", fixture);
     const editor = page.getByRole("dialog", { name: "Éditeur de définition" });
     await editor.getByRole("tab", { name: "Canaux" }).click();
@@ -262,7 +263,7 @@ test.describe("generic gobo patterns", () => {
 
 test("closes the palette when switching to the same range index on another channel", async ({ page }) => {
   await page.goto("/#token=ui-test-token");
-  await page.getByRole("button", { name: "Bibliothèque", exact: true }).click();
+  await openPage(page, "Bibliothèque", true);
   await chooseFile(page, page.getByRole("button", { name: "Ouvrir un .qxf" }), "artwork.qxf", "application/xml", fixture);
   const editor = page.getByRole("dialog", { name: "Éditeur de définition" });
   await editor.getByRole("tab", { name: "Canaux" }).click();
@@ -277,7 +278,7 @@ test("closes the palette when switching to the same range index on another chann
 
 phoneTest("waits for an artwork attachment before reopening a changed source", async ({ page, request }) => {
   await page.goto("/#token=ui-test-token");
-  await page.getByRole("button", { name: "Bibliothèque", exact: true }).click();
+  await openPage(page, "Bibliothèque", true);
   await chooseFile(page, page.getByRole("button", { name: "Ouvrir un .qxf" }), "artwork.qxf", "application/xml", fixture);
   const editor = page.getByRole("dialog", { name: "Éditeur de définition" });
   await editor.getByRole("button", { name: "Vérifier avant d’enregistrer" }).click();
@@ -333,7 +334,7 @@ test("reports artwork removed with a range or channel and missing artwork in a r
   const missingAsset = `light-gobos/${"0".repeat(64)}.svg`;
   const imported = Buffer.from(fixture.toString().replace(missingReference, missingAsset));
   await page.goto("/#token=ui-test-token");
-  await page.getByRole("button", { name: "Bibliothèque", exact: true }).click();
+  await openPage(page, "Bibliothèque", true);
   await chooseFile(page, page.getByRole("button", { name: "Ouvrir un .qxf" }), "missing-artwork.qxf", "application/xml", imported);
   const editor = page.getByRole("dialog", { name: "Éditeur de définition" });
   const prepare = editor.getByRole("button", { name: "Vérifier avant d’enregistrer" });

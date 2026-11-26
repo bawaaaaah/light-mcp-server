@@ -5420,7 +5420,7 @@ test("getting started: a new empty show becomes playable from the Live page", as
 test("DMX console: shows live values and parks a channel", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
-  await page.getByRole("button", { name: "Console DMX" }).click();
+  await openPage(page, "Console DMX");
   // by default, the patched channels of universe 1, grouped by fixture and named
   const bar0 = page.getByRole("region", { name: "Bar 0" });
   await expect(bar0.locator(".ch")).toHaveCount(15);
@@ -5501,7 +5501,7 @@ test("DMX console: « Pourquoi ce canal » names the zone or the halo and the lo
   await api(page, "look.put", { look: { id: "why-red", name: "Zone 2 rouge", canvas: "why-wash", technique: { kind: "plat", color: "#ff0000" } } });
   await api(page, "look.go", { id: "why-red" });
   try {
-    await page.getByRole("button", { name: "Console DMX" }).click();
+    await openPage(page, "Console DMX");
     const wash = page.getByRole("region", { name: "Wash pourquoi" });
     // Red 2 is the 7th channel (306), the halo's red the 15th (314)
     await wash.getByRole("button", { name: "Pourquoi ce canal 306" }).click();
@@ -5549,7 +5549,7 @@ test("DCA: a raw scene follows its DCA once, a fader's DCA and the grand master,
     await group("t35-fader-dca", "DCA du fader", 0.5, {});
     await api(page, "fader.put", { fader: { id: "t35-fader", name: "Fader lampe", channels: [{ fixture: "t35-lamp", offset: 0 }], level: 0, dca: "t35-fader-dca" } });
     await expect.poll(lamp).toBe(64);
-    await page.getByRole("button", { name: "Console DMX" }).click();
+    await openPage(page, "Console DMX");
     const fixture = page.getByRole("region", { name: "Lampe DCA" });
     await fixture.getByRole("button", { name: "Pourquoi ce canal 450" }).click();
     const why = page.getByRole("region", { name: "Pourquoi ce canal 450" });
@@ -5621,7 +5621,7 @@ test("DMX console: a Reset channel stays at rest, says why, and « Réinitialise
   await api(page, "venue.fixture.put", { fixture: { id: "reset-head", name: "Tête reset", manufacturer: "Test", model: "Reset Head", mode: "4 Channel", universe: 1, address: 100 } });
   await api(page, "dmx.set", { universe: 1, channel: 103, value: 250 }); // forced into its Reset range
   try {
-    await page.getByRole("button", { name: "Console DMX" }).click();
+    await openPage(page, "Console DMX");
     const head = page.getByRole("region", { name: "Tête reset" });
     await expect(head.locator(".ch").nth(3).locator(".val")).toHaveText("0"); // held at rest: what the show sends, not the top of « No function »
     await head.getByRole("button", { name: "Pourquoi ce canal 103" }).click();
@@ -5646,7 +5646,7 @@ test("DMX console: a Reset channel stays at rest, says why, and « Réinitialise
     // a fixture running past 512: its last channel is shown as never sent
     await api(page, "venue.fixture.put", { fixture: { id: "late-head", name: "Tête tardive", manufacturer: "Test", model: "Reset Head", mode: "4 Channel", universe: 1, address: 510 } });
     await page.reload();
-    await page.getByRole("button", { name: "Console DMX" }).click();
+    await openPage(page, "Console DMX");
     const late = page.getByRole("region", { name: "Tête tardive" });
     await expect(late.locator(".ch.unsent")).toHaveCount(1);
     await expect(late.locator(".ch.unsent")).toContainText("513");
@@ -5711,7 +5711,7 @@ test("DMX console: reset submits the preview signature and reports refusal witho
   await api(page, "fixture.definition.add", { name: "test-reset-head.qxf", xml: resetHeadXml, replace: true });
   await api(page, "venue.fixture.put", { fixture: { id: "console-reset-head", name: "Tête reset console", manufacturer: "Test", model: "Reset Head", mode: "4 Channel", universe: 1, address: 100 } });
   try {
-    await page.getByRole("button", { name: "Console DMX" }).click();
+    await openPage(page, "Console DMX");
     await page.getByRole("region", { name: "Tête reset console" }).getByRole("button", { name: "Pourquoi ce canal 103" }).click();
     const why = page.getByRole("region", { name: "Pourquoi ce canal 103" });
     onceDialog(page, (d) => void d.accept());
@@ -5805,7 +5805,7 @@ test("DMX console: « Pourquoi ce canal » on a pan channel names who places the
   await api(page, "venue.fixture.put", { fixture: { id: "why-head", name: "Lyre pourquoi", manufacturer: "Test", model: "Spot 7", mode: "Standard", universe: 1, address: 104 } });
   await api(page, "look.put", { look: { id: "why-scene", name: "Scène pan", canvas, technique: { kind: "aucune" }, channels: { targets: [{ fixture: "why-head", offset: 0 }], steps: [[40]] } } });
   try {
-    await page.getByRole("button", { name: "Console DMX" }).click();
+    await openPage(page, "Console DMX");
     const head = page.getByRole("region", { name: "Lyre pourquoi" });
     await head.getByRole("button", { name: "Pourquoi ce canal 104" }).click();
     const why = page.getByRole("region", { name: "Pourquoi ce canal 104" });
@@ -7927,7 +7927,7 @@ test("Web MIDI: an administrator saves the relay policy and an open browser appl
 
   await login(admin, "9999");
   try {
-    await admin.getByRole("button", { name: "Réglages" }).click();
+    await openPage(admin, "Réglages");
     await admin.getByRole("link", { name: "Relais Web MIDI" }).click();
     const panel = admin.locator("#settings-web-midi");
     const window = panel.getByLabel("Fenêtre de regroupement (ms)");
@@ -7996,7 +7996,7 @@ test("Web MIDI: custom roles can administer or relay without dashboard access", 
   try {
     await login(settingsPeer, "9999");
     await login(page, "4664", adminId);
-    await page.getByRole("button", { name: "Réglages" }).click();
+    await openPage(page, "Réglages");
     await expect(page.locator("#settings-output, #settings-activity")).toHaveCount(0);
     const panel = page.locator("#settings-web-midi");
     const rate = panel.getByLabel("Débit (lots/s)");
@@ -9230,7 +9230,7 @@ test("DMX console: a channel of a fixture with tracks says whether it follows th
   await login(page);
   await api(page, "venue.tracks.put", { fixtures: ["spot"], enabled: true, fade: ["Dimmer"] });
   try {
-    await page.getByRole("button", { name: "Console DMX" }).click();
+    await openPage(page, "Console DMX");
     await page.locator("section.bar select").first().selectOption("2");
     // the spot sits at 2.1: Pan, Pan fine, Tilt, Tilt fine, Color Wheel, Dimmer (6), Shutter (7)
     await page.getByRole("button", { name: "Pourquoi ce canal 6", exact: true }).click();
@@ -9250,7 +9250,7 @@ test("DMX console: a colour wheel channel says its slot, the colour asked and th
   await api(page, "look.put", { look: { id: "wheel-why", name: "Rose", canvas: "wheel-why", technique: { kind: "plat", color: "#ff3060" }, timing: { every: { beats: 1 }, attack: 0, order: "loop", entryFade: 0 } } });
   await api(page, "look.go", { id: "wheel-why" });
   try {
-    await page.getByRole("button", { name: "Console DMX" }).click();
+    await openPage(page, "Console DMX");
     await page.locator("section.bar select").first().selectOption("2");
     await page.getByRole("button", { name: "Pourquoi ce canal 5", exact: true }).click();
     const why = page.getByRole("region", { name: "Pourquoi ce canal 5", exact: true });

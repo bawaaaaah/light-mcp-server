@@ -339,7 +339,7 @@ export function App(): ReactElement | null {
         className="sidebar"
         ref={drawer.panel}
         id="nav-drawer"
-        {...(narrow ? { role: "dialog", "aria-modal": true, "aria-label": t.navigation } : {})}
+        {...(drawer.open ? { role: "dialog", "aria-modal": true, "aria-label": t.navigation } : {})}
         inert={narrow && !drawer.open}
         {...drawer.swipe}
       >

@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { openPage } from "./nav.js";
 import { command } from "./command.js";
 import type { PhysicalMode, UnconfirmedMode } from "../../src/plugins/light/venue/physical-mode.js";
 
@@ -10,7 +11,7 @@ const neighbour = { ...fixture, id: "physical-next", name: "PAR suivant", addres
 
 async function patch(page: Page): Promise<void> {
   await page.goto("/#user=regisseur&pin=1234");
-  await page.getByRole("button", { name: "Lieu", exact: true }).click();
+  await openPage(page, "Lieu", true);
 }
 
 const modeOf = async (request: APIRequestContext) =>
@@ -68,7 +69,7 @@ test("the operator checks the actual mode and explicitly records the comparison 
     expect(await modeNote(request)).toBeUndefined();
 
     await page.reload();
-    await page.getByRole("button", { name: "Lieu", exact: true }).click();
+    await openPage(page, "Lieu", true);
     await expect(checked(page)).toBeVisible();
     await checked(page).press("Enter");
     await expect(dialog).toContainText("La vérification de ce mode est enregistrée");

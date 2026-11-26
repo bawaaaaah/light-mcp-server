@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import { openPage } from "./nav.js";
 import type { AuditionPreview } from "../../src/plugins/light/commands/library-edit-audition.js";
 
 const command = "library.edit.audition.preview";
@@ -7,7 +8,7 @@ const editorOf = (page: Page) => page.getByRole("dialog", { name: "Éditeur de d
 
 async function library(page: Page): Promise<void> {
   await page.goto("/#token=ui-test-token");
-  await page.getByRole("button", { name: "Bibliothèque", exact: true }).click();
+  await openPage(page, "Bibliothèque", true);
 }
 
 test("simulates an imported draft explicitly on a phone without a patched fixture", async ({ page }) => {

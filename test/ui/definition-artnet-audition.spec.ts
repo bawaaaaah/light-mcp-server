@@ -1,5 +1,6 @@
 import { decode, encode } from "@msgpack/msgpack";
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
+import { openPage } from "./nav.js";
 import { command } from "./command.js";
 
 const manufacturer = "Test";
@@ -63,7 +64,7 @@ const plan = { token: "test-token", validForMs: 30_000, durationMs: 1000, fixtur
 
 async function comparison(page: Page, maySend = true) {
   await page.goto("/#token=ui-test-token");
-  await page.getByRole("button", { name: "Bibliothèque", exact: true }).click();
+  await openPage(page, "Bibliothèque", true);
   await page.getByRole("button", { name: `Actions sur ${manufacturer} ${model}`, exact: true }).click();
   await page.getByRole("button", { name: "Modifier la définition…" }).click();
   const editor = page.getByRole("dialog", { name: "Éditeur de définition" });

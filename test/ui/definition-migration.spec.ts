@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { openPage } from "./nav.js";
 import type { QxfDraft } from "../../src/plugins/light/venue/qxf-draft.js";
 import { command } from "./command.js";
 import { onceDialog } from "./dialogs.js";
@@ -56,7 +57,7 @@ async function writeConcurrentNote(request: APIRequestContext, notes: string): P
 async function openEditor(page: Page, width: number, height: number): Promise<Locator> {
   await page.setViewportSize({ width, height });
   await page.goto("/#token=ui-test-token");
-  await page.getByRole("button", { name: "Bibliothèque", exact: true }).click();
+  await openPage(page, "Bibliothèque", true);
   await page.getByRole("searchbox").fill(model);
   await page.getByRole("button", { name: `Actions sur ${manufacturer} ${model}`, exact: true }).click();
   await page.getByRole("button", { name: "Modifier la définition…", exact: true }).click();

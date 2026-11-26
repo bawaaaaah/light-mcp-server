@@ -1,5 +1,6 @@
 import { decode, encode } from "@msgpack/msgpack";
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
+import { openPage } from "./nav.js";
 import type { LiveBeam } from "../../src/plugins/light/venue/venue.js";
 
 async function goboScene(page: Page) {
@@ -46,7 +47,7 @@ async function goboScene(page: Page) {
     });
   });
   await page.goto("/#token=ui-test-token");
-  await page.getByRole("button", { name: "Lieu", exact: true }).click();
+  await openPage(page, "Lieu", true);
   const plan = page.locator("#venue-stage");
   return { plan, output, asset, closed, missing, reads, beam, send: () => stream!.send(frame()) };
 }

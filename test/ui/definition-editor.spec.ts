@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { openPage } from "./nav.js";
 import type { FadeRangesView } from "../../src/plugins/light/venue/fade-ranges.js";
 import { parseQxf } from "../../src/plugins/light/venue/qxf-import.js";
 import type { WheelOverrides } from "../../src/plugins/light/venue/overrides.js";
@@ -14,7 +15,7 @@ const fixedId = "definition-editor-ui";
 async function openLibrary(page: Page): Promise<void> {
   page.setDefaultTimeout(5000);
   await page.goto("/#token=ui-test-token");
-  await page.getByRole("button", { name: "Bibliothèque", exact: true }).click();
+  await openPage(page, "Bibliothèque", true);
 }
 
 async function snap(locator: Locator, name: string): Promise<void> {
@@ -737,7 +738,7 @@ test("declares a model mode dependency and diagnoses its matching DMX selector i
 
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.getByRole("button", { name: "Console DMX" }).click();
+    await openPage(page, "Console DMX");
     await page.getByRole("combobox", { name: "Univers" }).selectOption("2");
     const diagnostic = page.getByRole("region", { name: "Pourquoi ce canal 155" });
     await command(request, "dmx.set", { universe: 2, values: { 154: 80, 155: 120 } });
@@ -871,7 +872,7 @@ test("edits the effective shared definition from Library and the patched mode fr
     await snap(page.locator(".library-page"), "desktop-edit-definition");
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole("button", { name: "Lieu", exact: true }).click();
+    await openPage(page, "Lieu", true);
     await page.getByRole("button", { name: "Modifier la définition de Barre test éditeur", exact: true }).click();
     await page.getByRole("button", { name: "Créer la copie et modifier", exact: true }).click();
     const editor = editorOf(page);

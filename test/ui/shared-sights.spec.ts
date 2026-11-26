@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { command } from "./command.js";
+import { openPage } from "./nav.js";
 import { aimAt } from "../../src/plugins/light/venue/aim.js";
 import type { SharedCalibrationSession } from "../../src/plugins/light/commands/shared-calibration.js";
 import type { Point3 } from "../../src/plugins/light/venue/target-aim.js";
@@ -54,7 +55,7 @@ async function open(page: Page, lang: "fr" | "en"): Promise<Locator> {
   await page.addInitScript((value) => localStorage.setItem("lang", value), lang);
   await page.goto("/#token=ui-test-token");
   const venue = lang === "fr" ? "Lieu" : "Venue";
-  await page.getByRole("button", { name: venue, exact: true }).click();
+  await openPage(page, venue, true);
   const survey = page.locator(".survey-box");
   await survey.locator("summary").first().click();
   await expect(survey).toBeVisible();
