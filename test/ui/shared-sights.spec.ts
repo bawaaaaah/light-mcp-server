@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { command } from "./command.js";
 import { aimAt } from "../../src/plugins/light/venue/aim.js";
 import type { SharedCalibrationSession } from "../../src/plugins/light/commands/shared-calibration.js";
 import type { Point3 } from "../../src/plugins/light/venue/target-aim.js";
@@ -16,40 +17,34 @@ const rig = [
 const fixtureIds = rig.map((head) => head.id);
 
 test.afterEach(async ({ page }) => {
-  await command(page, "calibration.shared.clear");
-  for (const id of fixtureIds) await command(page, "venue.fixture.delete", { id });
+  await command(page.request, "calibration.shared.clear");
+  for (const id of fixtureIds) await command(page.request, "venue.fixture.delete", { id });
 });
 const coordinates = (p: Point3) => ({ x: p.x - origin.x, y: p.z - origin.z, z: p.y - origin.y });
 type Report = { session: SharedCalibrationSession | null };
 type MarkReply = Report & { point: string };
 
-async function command<T = unknown>(page: Page, name: string, args: unknown = {}): Promise<T> {
-  const reply = await page.request.post(`/api/plugins/light/commands/${name}`, { headers: { authorization: "Bearer ui-test-token" }, data: args });
-  expect(reply.ok(), (await reply.text()).slice(0, 1000)).toBe(true);
-  return ((await reply.json()) as { result: T }).result;
-}
-
 async function setup(page: Page): Promise<void> {
   for (const [index, head] of rig.entries()) {
-    await command(page, "venue.fixture.put", { fixture: {
+    await command(page.request, "venue.fixture.put", { fixture: {
       ...head, manufacturer: "Test", model: "Spot 7", mode: "Standard", address: 101 + index * 8, universe: 2, mount: "hung",
       position: { ...head.position, x: head.position.x + (index ? 0.3 : 0) },
       orientation: { yaw: head.yaw, pitch: -90, panOffset: 3, tiltOffset: 2, invertPan: index === 1, invertTilt: index === 2, swapPanTilt: index === 2 },
     } });
   }
-  await command(page, "calibration.shared.clear");
+  await command(page.request, "calibration.shared.clear");
 }
 
 async function directSurvey(page: Page, known: boolean, firstMark?: string): Promise<void> {
   for (const [index, point] of points.entries()) {
-    const id = index === 0 && firstMark ? firstMark : (await command<MarkReply>(page, "calibration.shared.point", {
+    const id = index === 0 && firstMark ? firstMark : (await command<MarkReply>(page.request, "calibration.shared.point", {
       label: `P${index + 1}`, xyz: known && index < 3 ? coordinates(point) : undefined,
     })).point;
     for (const head of rig) {
       const held = aimAt({ ...head, panOffset: 3, tiltOffset: 2, hung: true, panMax: 540, tiltMax: 270 }, point);
       if ("error" in held) throw new Error(held.error);
-      await command(page, "position.set", { fixtures: [head.id], pan: held.pan, tilt: held.tilt });
-      await command(page, "calibration.shared.sight", { fixture: head.id, point: id });
+      await command(page.request, "position.set", { fixtures: [head.id], pan: held.pan, tilt: held.tilt });
+      await command(page.request, "calibration.shared.sight", { fixture: head.id, point: id });
     }
   }
 }
@@ -102,7 +97,7 @@ test("surveys a measured mark, records with the fine pad, previews on the plan, 
   await mark.getByRole("button", { name: "Enregistrer le repère" }).click();
   await expect(mark).toBeHidden();
   await expect(survey.getByRole("button", { name: "Nouveau repère" })).toBeFocused();
-  const started = (await command<Report>(page, "calibration.shared.get")).session;
+  const started = (await command<Report>(page.request, "calibration.shared.get")).session;
   expect(started?.origin).toEqual(origin);
   expect(started?.points[0]?.xyz).toEqual(coordinates(points[0]));
 
@@ -133,7 +128,7 @@ test("surveys a measured mark, records with the fine pad, previews on the plan, 
   await snapshot(distance, "desktop-distance");
   await distance.getByRole("button", { name: "Enregistrer la mesure" }).click();
   await expect(distance).toBeHidden();
-  const placed = (await command<Report>(page, "calibration.shared.get")).session;
+  const placed = (await command<Report>(page.request, "calibration.shared.get")).session;
   expect(placed?.placements).toEqual([
     { fixture: rig[1].id, anchor: { kind: "point", id }, offset: { x: 4, y: 3, z: 2 } },
     { fixture: rig[2].id, anchor: { kind: "fixture", id: rig[1].id }, metres: Math.hypot(1, 4, 0.5) },
@@ -156,9 +151,9 @@ test("surveys a measured mark, records with the fine pad, previews on the plan, 
   await expect(survey.getByRole("button", { name: "Appliquer au patch" })).toBeEnabled();
   await survey.getByRole("button", { name: "Appliquer au patch" }).click();
   await expect(survey.getByRole("status", { name: "", exact: true }).filter({ hasText: "Positions appliquées au patch." })).toBeVisible();
-  const patched = (await command<{ id: string; position: Point3 }[]>(page, "venue.fixture.list")).find((head) => head.id === rig[1].id);
+  const patched = (await command<{ id: string; position: Point3 }[]>(page.request, "venue.fixture.list")).find((head) => head.id === rig[1].id);
   expect(patched?.position).toEqual(rig[1].position);
-  const other = await command<{ id: string }>(page, "show.create", { name: "Show voisin", venue: "current", open: false });
+  const other = await command<{ id: string }>(page.request, "show.create", { name: "Show voisin", venue: "current", open: false });
   try {
     const undo = survey.getByRole("button", { name: "Annuler l’application" });
     let warning = "";
@@ -166,24 +161,24 @@ test("surveys a measured mark, records with the fine pad, previews on the plan, 
     await undo.click();
     await expect.poll(() => warning).toContain("Show voisin");
     await expect(undo).toBeEnabled();
-    expect((await command<{ id: string; position: Point3 }[]>(page, "venue.fixture.list")).find((head) => head.id === rig[1].id)?.position).toEqual(rig[1].position);
+    expect((await command<{ id: string; position: Point3 }[]>(page.request, "venue.fixture.list")).find((head) => head.id === rig[1].id)?.position).toEqual(rig[1].position);
 
     page.once("dialog", (dialog) => void dialog.accept());
     await undo.click();
     const notice = survey.getByRole("status").filter({ hasText: "Positions précédentes rétablies." });
     await expect(notice).toBeVisible();
     await snapshot(notice, "mobile-undo");
-    const restored = (await command<{ id: string; position: Point3 }[]>(page, "venue.fixture.list")).find((head) => head.id === rig[1].id);
+    const restored = (await command<{ id: string; position: Point3 }[]>(page.request, "venue.fixture.list")).find((head) => head.id === rig[1].id);
     expect(restored?.position.x).toBeCloseTo(rig[1].position.x + 0.3);
   } finally {
-    await command(page, "show.delete", { id: other.id });
+    await command(page.request, "show.delete", { id: other.id });
   }
 });
 
 test("shows a resumed relative survey on a phone without allowing a metric patch write", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await setup(page);
-  await command(page, "calibration.shared.start", { fixtures: fixtureIds, reference: rig[0].id, fixedTilt: fixtureIds });
+  await command(page.request, "calibration.shared.start", { fixtures: fixtureIds, reference: rig[0].id, fixedTilt: fixtureIds });
   await directSurvey(page, false);
   const survey = await open(page, "en");
   await expect(survey.getByRole("status").filter({ hasText: "15 sights recorded" })).toBeVisible();
@@ -208,7 +203,7 @@ test("filters the moving heads by both axes and follows patch changes", async ({
   await expect(selected).toBeVisible();
   const fixture = "survey-pan-only";
   const name = "Projecteur pan seul";
-  await command(page, "fixture.definition.add", { name: `${fixture}.qxf`, xml: `
+  await command(page.request, "fixture.definition.add", { name: `${fixture}.qxf`, xml: `
     <FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition">
       <Manufacturer>Test</Manufacturer><Model>Pan only</Model><Type>Scanner</Type>
       <Channel Name="Pan" Preset="PositionPan"/>
@@ -216,28 +211,28 @@ test("filters the moving heads by both axes and follows patch changes", async ({
     </FixtureDefinition>
   ` });
   try {
-    await command(page, "venue.fixture.put", { fixture: { id: fixture, name, manufacturer: "Test", model: "Pan only", mode: "Standard", address: 125, universe: 2 } });
-    const patch = await command<{ id: string; movable?: boolean }[]>(page, "venue.fixture.list");
+    await command(page.request, "venue.fixture.put", { fixture: { id: fixture, name, manufacturer: "Test", model: "Pan only", mode: "Standard", address: 125, universe: 2 } });
+    const patch = await command<{ id: string; movable?: boolean }[]>(page.request, "venue.fixture.list");
     expect(patch.find((item) => item.id === fixture)?.movable).toBe(true);
     await expect(page.locator("#venue-patch").getByText(name, { exact: true })).toBeVisible();
     await expect(survey.getByRole("checkbox", { name })).toHaveCount(0);
-    await command(page, "venue.fixture.presence", { fixtures: [rig[1].id], present: false });
+    await command(page.request, "venue.fixture.presence", { fixtures: [rig[1].id], present: false });
     await expect(selected).toHaveCount(0);
     await snapshot(survey, "desktop-eligible-heads");
-    await command(page, "venue.fixture.presence", { fixtures: [rig[1].id], present: true });
+    await command(page.request, "venue.fixture.presence", { fixtures: [rig[1].id], present: true });
     await expect(selected).toBeVisible();
   } finally {
-    await command(page, "venue.fixture.presence", { fixtures: [rig[1].id], present: true });
-    await command(page, "venue.fixture.delete", { id: fixture });
-    await command(page, "library.delete", { id: `shared/${fixture}.qxf` });
+    await command(page.request, "venue.fixture.presence", { fixtures: [rig[1].id], present: true });
+    await command(page.request, "venue.fixture.delete", { id: fixture });
+    await command(page.request, "library.delete", { id: `shared/${fixture}.qxf` });
   }
 });
 
 test("keeps sighting controls disabled across a queued pad write and a pending release", async ({ page }) => {
   await setup(page);
-  await command(page, "calibration.shared.start", { fixtures: fixtureIds, reference: rig[0].id });
-  await command(page, "calibration.shared.point", { label: "P1" });
-  await command(page, "position.set", { fixtures: [rig[0].id], pan: 0.5, tilt: 0.5 });
+  await command(page.request, "calibration.shared.start", { fixtures: fixtureIds, reference: rig[0].id });
+  await command(page.request, "calibration.shared.point", { label: "P1" });
+  await command(page.request, "position.set", { fixtures: [rig[0].id], pan: 0.5, tilt: 0.5 });
   const survey = await open(page, "fr");
   const record = survey.getByRole("button", { name: "Enregistrer la visée" });
   const choose = survey.getByLabel("Lyre à piloter");

@@ -113,6 +113,21 @@ const test = base.extend<{ context_: APIRequestContext; gate: { closing: boolean
   ],
 });
 
+/** The ids of the looks being played now. */
+const activeLooks = async (desk: Desk): Promise<string[]> => ((await desk.call("look.list")) as { id: string; active?: boolean }[]).filter((l) => l.active).map((l) => l.id);
+
+/**
+ * For a test that starts looks (or a song's playback) through the interface: registers, before it does, the stop of exactly what
+ * it started (the looks playing at the end that were not playing at the start, and the song's transport), so the specs after it find a quiet output.
+ */
+async function stopWhatStarts(desk: Desk, restore: Restore): Promise<void> {
+  const before = new Set(await activeLooks(desk));
+  restore("started looks stopped", async (d) => {
+    for (const id of await activeLooks(d)) if (!before.has(id)) await d.call("look.stop", { id });
+  });
+  restore("song transport stopped", (d) => d.call("song.stop"));
+}
+
 /** Waits out the launch guard, then launches from the preview sheet and waits for it to close. */
 async function launchFromSheet(page: Page, name: string): Promise<void> {
   await page.waitForTimeout(450);
@@ -5638,9 +5653,10 @@ test("DMX console: « Pourquoi ce canal » on a pan channel names who places the
   expect(errors).toEqual([]);
 });
 
-test("songs page: sections start their looks", async ({ page }) => {
+test("songs page: sections start their looks", async ({ page, desk, restore }) => {
   const errors = watchErrors(page);
   await login(page);
+  await stopWhatStarts(desk, restore);
   await page.getByRole("button", { name: "Chants" }).click();
   await expect(page.getByText("Chant test")).toBeVisible();
   await page.locator("button.look", { hasText: "Refrain" }).click();
@@ -5695,7 +5711,7 @@ test("look editor: create with a live preview, then paint steps", async ({ page,
   const own = "ui-test-damier"; // the look's id, made of its name: a free one, so the test never touches a look that was there
   expect(((await desk.call("look.list")) as { id: string }[]).some((l) => l.id === own), `a look «${own}» exists already: not ours to remove`).toBe(false);
   restore("look gone", async (d) => expect(((await d.call("look.list")) as { id: string }[]).some((l) => l.id === own)).toBe(false));
-  await desk.call("look.stopall"); // the output must be the test's own: looks left playing by earlier specs (a play state, not stored data) are stopped, not restored
+  expect(await activeLooks(desk), "looks are playing already: this test would stop them").toEqual([]);
   restore("look", (d) => d.call("look.delete", { id: own })); // registered first, so it runs after the stop below
   restore("look stopped", (d) => d.call("look.stop", { id: own }));
   await page.locator("nav.pages button", { hasText: "Show" }).click();
@@ -6381,9 +6397,15 @@ test("song editor: the sections heard in a recording become the song's sections"
   expect(errors).toEqual([]);
 });
 
-test("timeline action: placed in the song editor, fired by ▶ playback", async ({ page }) => {
+test("timeline action: placed in the song editor, fired by ▶ playback", async ({ page, desk, restore }) => {
   const errors = watchErrors(page);
   await login(page);
+  await stopWhatStarts(desk, restore);
+  const masterBefore = ((await desk.call("group.list")) as { id: string; master?: { level: number } }[]).find((g) => g.id === "master")?.master?.level;
+  restore("master level", async (d) => masterBefore === undefined || d.call("group.level", { id: "master", level: masterBefore }));
+  const songsBefore = (await desk.call("song.list")) as { id: string }[]; // the test saves a cue into « Chant test »: the song is put back as it was
+  restore("songs back", async (d) => expect(await d.call("song.list")).toEqual(songsBefore));
+  restore("songs", async (d) => { for (const song of songsBefore) await d.call("song.put", { song }); });
   await page.locator("nav.pages button", { hasText: "Chants" }).click();
   await page.getByRole("button", { name: "Modifier Chant test" }).click();
   const editor = page.locator(".song-editor");
@@ -6400,7 +6422,6 @@ test("timeline action: placed in the song editor, fired by ▶ playback", async 
   await expect(page.locator("section.song.current .position")).toContainText("mesure 1.");
   await expect.poll(async () => ((await api(page, "group.list")) as { id: string; master?: { level: number } }[]).find((g) => g.id === "master")?.master?.level).toBe(0.5);
   await page.getByRole("button", { name: "Arrêt Chant test" }).click();
-  await api(page, "group.level", { id: "master", level: 1 });
   expect(errors).toEqual([]);
 });
 
@@ -6432,7 +6453,7 @@ test("live 2D stage preview follows the output", async ({ page, desk, restore })
   for (const f of fixturesBefore) restore(f.id, (d) => d.call("venue.fixture.put", { fixture: f })); // one step each: a refusal on one never stops the others
   restore("zones back", async (d) => expect(((await d.call("stage.zone.list")) as { id: string }[]).map((z) => z.id)).toEqual(zoneIds));
   for (const id of [RISER, SCENE]) restore(`zone ${id}`, async (d) => { if (((await d.call("stage.zone.list")) as { id: string }[]).some((z) => z.id === id)) await d.call("stage.zone.delete", { id }); });
-  await desk.call("look.stopall"); // the output must be the test's own: looks left playing by earlier specs (a play state, not stored data) are stopped, not restored
+  expect(await activeLooks(desk), "looks are playing already: this test would stop them").toEqual([]);
   restore("masks stopped", (d) => d.call("look.stop", { id: "masks" })); // the look this test starts, no other
   for (const f of fixturesBefore) {
     const { position: _gone, ...unplaced } = f; // the stage as the test needs it: nothing placed yet

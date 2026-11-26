@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { command } from "./command.js";
 import type { SharedCalibrationSession } from "../../src/plugins/light/commands/shared-calibration.js";
 import { aimAt } from "../../src/plugins/light/venue/aim.js";
 import type { PatchedFixture } from "../../src/plugins/light/venue/venue.js";
@@ -18,16 +19,8 @@ const marks = [
   { zone: riser.id, anchor: "centre", height: 0.9, point: { x: -1, y: 2, z: 1.4 } },
 ];
 
-async function command<T = unknown>(page: Page, name: string, args: unknown = {}): Promise<T> {
-  const reply = await page.request.post(`/api/plugins/light/commands/${name}`, {
-    headers: { authorization: "Bearer ui-test-token" }, data: args,
-  });
-  expect(reply.ok(), (await reply.text()).slice(0, 1000)).toBe(true);
-  return ((await reply.json()) as { result: T }).result;
-}
-
 async function patched(page: Page, id: string): Promise<PatchedFixture | undefined> {
-  return (await command<PatchedFixture[]>(page, "venue.fixture.list")).find((fixture) => fixture.id === id);
+  return (await command<PatchedFixture[]>(page.request, "venue.fixture.list")).find((fixture) => fixture.id === id);
 }
 
 async function screenshot(locator: Locator, name: string): Promise<void> {
@@ -37,17 +30,17 @@ async function screenshot(locator: Locator, name: string): Promise<void> {
 
 test("quick placement records drawn landmarks, checks a stage width, applies and reverts approximate positions", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
-  const shows = await command<{ id: string; active: boolean }[]>(page, "show.list");
+  const shows = await command<{ id: string; active: boolean }[]>(page.request, "show.list");
   const previous = shows.find((show) => show.active);
   if (!previous) throw new Error("No show is open");
-  const isolated = await command<{ id: string }>(page, "show.create", { name: "Installation rapide", venue: "new" });
+  const isolated = await command<{ id: string }>(page.request, "show.create", { name: "Installation rapide", venue: "new" });
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
   try {
-    await command(page, "stage.zone.put", { zone: stage });
-    await command(page, "stage.zone.put", { zone: riser });
+    await command(page.request, "stage.zone.put", { zone: stage });
+    await command(page.request, "stage.zone.put", { zone: riser });
     for (const [index, head] of heads.entries()) {
-      await command(page, "venue.fixture.put", { fixture: {
+      await command(page.request, "venue.fixture.put", { fixture: {
         id: head.id, name: head.name, manufacturer: "Test", model: "Spot 7", mode: "Standard", universe: 2, address: 101 + index * 8,
         mount: "hung", position: index ? { ...head.position, x: head.position.x + 0.25 } : undefined,
         orientation: { yaw: head.yaw, pitch: -90, panOffset: 3, tiltOffset: 2 },
@@ -96,7 +89,7 @@ test("quick placement records drawn landmarks, checks a stage width, applies and
     expect((await patched(page, heads[0]!.id))?.mount).toBeUndefined();
     expect((await patched(page, heads[1]!.id))?.mount).toBe("hung");
     expect((await patched(page, heads[0]!.id))?.position?.uncertainty).toEqual({ xy: 0.8, z: 0.5, angleDeg: 18 });
-    const initial = await command<{ session: SharedCalibrationSession }>(page, "calibration.shared.get");
+    const initial = await command<{ session: SharedCalibrationSession }>(page.request, "calibration.shared.get");
     expect(initial.session.priorSigma?.["quick-a"]).toEqual({ xy: 0.8, z: 0.5, yaw: 18 });
 
     await newMark.click();
@@ -110,21 +103,21 @@ test("quick placement records drawn landmarks, checks a stage width, applies and
     await page.setViewportSize({ width: 1280, height: 900 });
     await mark.getByRole("button", { name: "Enregistrer le repère" }).click();
     await expect(mark).toBeHidden();
-    const session = (await command<{ session: SharedCalibrationSession }>(page, "calibration.shared.get")).session;
+    const session = (await command<{ session: SharedCalibrationSession }>(page.request, "calibration.shared.get")).session;
     expect(session.points[0]?.known).toEqual({ zone: stage.id, anchor: marks[0]!.anchor });
 
     await survey.getByLabel("Lyre à piloter").selectOption(heads[0]!.id);
     for (const [index, { point, ...known }] of marks.entries()) {
-      const id = index === 0 ? session.points[0]?.id : (await command<{ point: string }>(page, "calibration.shared.point", { label: `Repère ${index + 1}`, known })).point;
+      const id = index === 0 ? session.points[0]?.id : (await command<{ point: string }>(page.request, "calibration.shared.point", { label: `Repère ${index + 1}`, known })).point;
       for (const head of heads) {
         const sight = aimAt({ ...head, panOffset: 3, tiltOffset: 2, hung: true, panMax: 540, tiltMax: 270 }, point);
         if ("error" in sight) throw new Error(sight.error);
-        await command(page, "position.set", { fixtures: [head.id], ...sight });
+        await command(page.request, "position.set", { fixtures: [head.id], ...sight });
         if (index === 0 && head === heads[0]) {
           await survey.getByRole("button", { name: "Enregistrer la visée" }).click();
           await expect(survey.getByRole("button", { name: "Remplacer la visée" })).toBeVisible();
         } else {
-          await command(page, "calibration.shared.sight", { fixture: head.id, point: id });
+          await command(page.request, "calibration.shared.sight", { fixture: head.id, point: id });
         }
       }
     }
@@ -165,14 +158,14 @@ test("quick placement records drawn landmarks, checks a stage width, applies and
     await stagePlan.getByRole("checkbox", { name: "Viser avec les lyres (clic sur le plan)", exact: true }).check();
     await stagePlan.locator(`g.zone[data-zone="${riser.id}"] > polygon`).first().click({ position: { x: 10, y: 10 } });
     await expect(stagePlan.getByRole("status").filter({ hasText: "Écart estimé ±" })).toBeVisible();
-    await expect.poll(async () => (await command<{ id: string; aimed?: string }[]>(page, "position.list")).find((head) => head.id === heads[0]!.id)?.aimed).toBe(riser.id);
+    await expect.poll(async () => (await command<{ id: string; aimed?: string }[]>(page.request, "position.list")).find((head) => head.id === heads[0]!.id)?.aimed).toBe(riser.id);
     await screenshot(stagePlan, "phone-aim");
     await survey.getByRole("button", { name: "Annuler l’application" }).click();
     await expect(survey.getByRole("status").filter({ hasText: "Positions précédentes rétablies." })).toBeVisible();
     expect((await patched(page, heads[0]!.id))?.position?.uncertainty?.xy).toBe(0.8);
     expect((await patched(page, heads[1]!.id))?.position?.uncertainty).toBeUndefined();
     await page.setViewportSize({ width: 1280, height: 900 });
-    const polygon = async () => (await command<(typeof stage)[]>(page, "stage.zone.list")).find((zone) => zone.id === stage.id)?.polygon;
+    const polygon = async () => (await command<(typeof stage)[]>(page.request, "stage.zone.list")).find((zone) => zone.id === stage.id)?.polygon;
     const setMeasuredWidth = async () => {
       await scale.selectOption("width");
       await survey.getByRole("textbox", { name: "Largeur (m)", exact: true }).fill("10");
@@ -221,13 +214,13 @@ test("quick placement records drawn landmarks, checks a stage width, applies and
   } finally {
     try {
       await page.goto("about:blank");
-      await command(page, "calibration.shared.clear");
-      for (const head of heads) if (await patched(page, head.id)) await command(page, "venue.fixture.delete", { id: head.id });
-      const zones = await command<{ id: string }[]>(page, "stage.zone.list");
-      for (const zone of zones) await command(page, "stage.zone.delete", { id: zone.id, force: true });
+      await command(page.request, "calibration.shared.clear");
+      for (const head of heads) if (await patched(page, head.id)) await command(page.request, "venue.fixture.delete", { id: head.id });
+      const zones = await command<{ id: string }[]>(page.request, "stage.zone.list");
+      for (const zone of zones) await command(page.request, "stage.zone.delete", { id: zone.id, force: true });
     } finally {
-      await command(page, "show.open", { id: previous.id });
-      await command(page, "show.delete", { id: isolated.id });
+      await command(page.request, "show.open", { id: previous.id });
+      await command(page.request, "show.delete", { id: isolated.id });
     }
   }
 });
