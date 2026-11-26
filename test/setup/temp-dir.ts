@@ -14,12 +14,13 @@
  *   entries, so the scan streams it with opendir (never a full listing) and gives up after SCAN_LIMIT entries.
  */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, opendirSync, rmSync } from "node:fs";
+import { lstatSync, mkdtempSync, opendirSync, rmSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const SCAN_LIMIT = 20_000;
-const PREFIX = "light-mocha-";
+// the exact shape mkdtemp gives: a pid, then 6 characters, and nothing else
+const RUN_DIR = /^light-mocha-(\d+)-[A-Za-z0-9]{6}$/;
 // resolved: a relative TMPDIR would point somewhere else for a child started with another cwd
 const base = resolve(tmpdir());
 
@@ -36,12 +37,16 @@ const remove = (dir: string): void => rmSync(dir, { recursive: true, force: true
 try {
   const dir = opendirSync(base);
   try {
-    const dead: string[] = [];
     for (let seen = 0, entry = dir.readSync(); entry && seen < SCAN_LIMIT; entry = dir.readSync(), seen++) {
-      const pid = Number(/^light-mocha-(\d+)-/.exec(entry.name)?.[1]);
-      if (pid > 0 && !alive(pid)) dead.push(entry.name);
+      const pid = Number(RUN_DIR.exec(entry.name)?.[1]);
+      if (!(pid > 0 && pid < 2 ** 31) || !entry.isDirectory() || alive(pid)) continue;
+      try {
+        const path = join(base, entry.name);
+        if (lstatSync(path).uid === process.getuid?.()) remove(path); // another user's leftover on a shared /tmp is not ours
+      } catch {
+        // this entry only: the scan goes on
+      }
     }
-    for (const name of dead) remove(join(base, name));
   } finally {
     dir.closeSync();
   }
@@ -49,11 +54,11 @@ try {
   // an unreadable temporary directory only means no sweep
 }
 
-const runDir = mkdtempSync(join(base, `${PREFIX}${process.pid}-`));
+const runDir = mkdtempSync(join(base, `light-mocha-${process.pid}-`));
 process.env.TMPDIR = runDir;
 process.on("exit", () => {
   try {
-    execFileSync("pkill", ["-KILL", "-P", String(process.pid)], { stdio: "ignore" }); // no match: pkill exits 1
+    execFileSync("pkill", ["-KILL", "-P", String(process.pid)], { stdio: "ignore", timeout: 2000 }); // no match: pkill exits 1
   } catch {
     // nothing to kill
   }
