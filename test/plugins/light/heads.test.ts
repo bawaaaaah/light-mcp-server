@@ -8,7 +8,7 @@ import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
 import { systemContext } from "../../../src/plugins/light/commands/registry.js";
 import { FolderStore } from "../../../src/plugins/light/data/store.js";
 import { composeTracks } from "../../../src/plugins/light/venue/tracks.js";
-import { accentProblems, colourCeiling, functionAbove, functionAt, headsOf, partOf, plainColour } from "../../../src/plugins/light/venue/heads.js";
+import { accentProblems, colourCeiling, functionAbove, functionAt, functionBetween, readRange, headsOf, partOf, plainColour } from "../../../src/plugins/light/venue/heads.js";
 import { parseQxf } from "../../../src/plugins/light/venue/qxf-import.js";
 import { emptyFrame, Venue, type ResolvedFixture } from "../../../src/plugins/light/venue/venue.js";
 import { modelKey } from "../../../src/plugins/light/venue/overrides.js";
@@ -345,6 +345,27 @@ describe("heads: commands, canvas, show check and QLC+ import", () => {
     expect(await message("en", "fader gap")).to.equal("F · Red: the range goes up to 150, above the 100 ceiling");
     expect(await message("fr")).to.equal("F · Red : la valeur brute monte à 150, au-dessus du plafond 100");
     expect(await message("en")).to.equal("F · Red: the raw value goes up to 150, above the 100 ceiling");
+  });
+
+  it("looks at every step of a look and at the whole travel of a fader for a function, not only at the highest value", async () => {
+    const dataRoot = join(mkdtempSync(join(tmpdir(), "light-heads-steps-")), "data");
+    mkdirSync(join(dataRoot, "fixtures"), { recursive: true });
+    writeFileSync(
+      join(dataRoot, "fixtures", "mid.qxf"),
+      `<?xml version="1.0"?><FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition"><Manufacturer>Test</Manufacturer><Model>Mid</Model><Type>Color Changer</Type>
+<Channel Name="Red"><Group Byte="0">Intensity</Group><Colour>Red</Colour><Capability Min="0" Max="127">Red</Capability><Capability Min="128" Max="191">Strobe</Capability><Capability Min="192" Max="255">Red</Capability></Channel><Channel Name="Green" Preset="IntensityGreen"/>
+<Mode Name="M"><Channel Number="0">Red</Channel><Channel Number="1">Green</Channel></Mode></FixtureDefinition>`,
+    );
+    const cfg = { discovery: false, output: { routes: [] }, osc: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } };
+    const p = new LightPlugin({ eventBus: new EventBus(), config: { get: () => cfg, set: async () => undefined }, dataRoot, midiNative: null });
+    const run = (name: string, args: unknown = {}) => p.commands.invoke(name, args, systemContext());
+    await run("venue.fixture.put", { fixture: { id: "f", name: "F", manufacturer: "Test", model: "Mid", mode: "M", universe: 1, address: 1 } });
+    await run("venue.canvas.auto", { id: "c", name: "C", fixtures: ["f"] });
+    await run("look.put", { look: { id: "l", name: "l", canvas: "c", technique: { kind: "aucune" }, timing: { every: { beats: 1 }, attack: 0, order: "loop", entryFade: 0 }, channels: { targets: [{ fixture: "f", offset: 0 }], steps: [[0], [160], [220]] } } });
+    await run("fader.put", { fader: { id: "travel", name: "Travel", channels: [{ fixture: "f", offset: 0 }], level: 0, range: { min: 0, max: 220 } } });
+    const message = async (where: string) => ((await inLang("fr", () => run("show.lint"))) as { issues: { where: string; message: string }[] }).issues.find((i) => i.where === where)!.message;
+    expect(await message("look l")).to.equal("F · Red : la valeur brute monte à 220, au-dessus du plafond 127 (« Strobe ») : une fonction (strobe, programme…) se lance");
+    expect(await message("fader travel")).to.equal("F · Red : la plage monte à 220, au-dessus du plafond 127 (« Strobe ») : une fonction (strobe, programme…) se lance");
   });
 
   it("warns in the show check about colours repeated out of any head, once per model", async () => {
@@ -712,8 +733,12 @@ describe("heads: a cautious deduction", () => {
       expect(colourCeiling(tagged)).to.equal(255);
       tagged.capabilities[1]!.tags = ["soundActive"];
       expect(colourCeiling(tagged)).to.equal(127);
+      // a colour name beside the tag keeps the range a colour: the tag alone is not enough
+      const named = channel("Red", [[0, 127, "Red"], [128, 255, "Red mode"]])!;
+      named.capabilities[1]!.tags = ["soundActive"];
+      expect(colourCeiling(named)).to.equal(255);
       // the same label without the preset names no function
-      expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "1-20 Hz"]]))).to.equal(255);
+      expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "Mode 2"]]))).to.equal(255);
       // a speed preset is a function too, and a lone percentage on a function preset is no level; a level name keeps it painted
       for (const preset of ["SlowToFast", "FastToSlow"]) expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "1-20 Hz", preset]])), preset).to.equal(127);
       expect(colourCeiling(channel("Red", [[0, 255, "0-100%", "StrobeSlowToFast"]]))).to.equal(undefined);
@@ -734,6 +759,79 @@ describe("heads: a cautious deduction", () => {
       const ranges: [number, number, string][] = [[0, 200, "Red"], [128, 255, "Strobe"]];
       expect(functionAt(channel("Red", ranges), 150)).to.equal("Strobe");
       expect(functionAt(channel("Red", [...ranges].reverse()), 150)).to.equal("Strobe");
+    });
+
+    // The corpus: hard labels, one row each, read through the real import (preset and tags included).
+    // level: a level of the colour; neutral: says nothing runs; unknown: no known word, no function; function: starts one;
+    // mixed: a function beside a colour name with no preset against it (a channel with that one range stays a colour).
+    const CORPUS: [label: string, preset: string | undefined, kind: "level" | "neutral" | "unknown" | "function" | "mixed"][] = [
+      // levels, and what says nothing runs
+      ["Red", undefined, "level"], ["0-100%", undefined, "level"], ["Dimmer", undefined, "level"], ["Intensity 0-100%", undefined, "level"],
+      ["Full on", undefined, "level"], ["Red full", undefined, "level"], ["Dark to bright", undefined, "level"], ["Brightness", undefined, "level"],
+      ["Off", undefined, "level"], ["Rouge 0-100 %", undefined, "level"], ["Rot", undefined, "level"], ["0 - 100% (or FADE TIME when Custom 1-10 is activated)", undefined, "level"],
+      ["No effect", undefined, "neutral"], ["No strobe", undefined, "neutral"], ["No function", undefined, "neutral"], ["Not used", undefined, "neutral"], ["Nothing", undefined, "neutral"],
+      ["No dimmer", undefined, "level"], ["No rotation / No strobe", undefined, "neutral"], ["No strobe", "StrobeSlowToFast", "neutral"],
+      // unknown words: not a function, not a known level
+      ["Amount 0-100%", undefined, "unknown"], ["Strength 0-100%", undefined, "unknown"], ["Mode 2", undefined, "unknown"], ["Amount 0-100% (or Strobe)", undefined, "unknown"],
+      // functions, by the label
+      ["Strobe", undefined, "function"], ["Rainbow", undefined, "function"], ["Colour fade", undefined, "function"], ["No dimmer - Strobe", undefined, "function"],
+      ["Strobe 0-100%", undefined, "function"], ["0-100% Strobe", undefined, "function"], ["100% strobe", undefined, "function"], ["Strobe speed (min to max)", undefined, "function"],
+      ["Strobe speed min to max", undefined, "function"], ["No function / Sound active", undefined, "function"], ["Sound active", undefined, "function"],
+      ["Red strobe", undefined, "function"], ["Amount (Strobe)", undefined, "function"], ["Auto program", undefined, "function"], ["Random", undefined, "function"],
+      ["Flicker 1-20Hz", undefined, "function"], ["Pattern 1-8", undefined, "function"], ["Sweep 0-100%", undefined, "function"], ["Audio level", undefined, "function"],
+      ["1-20 Hz", undefined, "function"], ["Off / Strobe", undefined, "function"], ["No sound / Strobe", undefined, "function"], ["Dimmer - Auto", undefined, "function"],
+      ["Slow rotation + Strobe", undefined, "function"], ["Blackout, strobe slow to fast", undefined, "function"], ["Fade in (0~100%)", undefined, "function"],
+      // functions, by the preset
+      ["1-20 Hz", "StrobeSlowToFast", "function"], ["0-100%", "StrobeSlowToFast", "function"], ["Red 1-20 Hz", "StrobeSlowToFast", "function"],
+      ["Slow", "RotationClockwiseSlowToFast", "function"], ["1-20 Hz", "SlowToFast", "function"], ["Level", "FastToSlow", "function"],
+      // a function beside a colour name
+      ["Green or Fade Time", undefined, "mixed"], ["Red 1 / Program color select", undefined, "mixed"], ["Cyan color fading", undefined, "mixed"], ["Blue, auto colour change", undefined, "mixed"],
+    ];
+    it("reads every label of the corpus the same way for one range, and for the ceiling", () => {
+      for (const [label, preset, kind] of CORPUS) {
+        const ch = channel("Red", [[0, 255, label, preset]])!;
+        const read = readRange(ch.capabilities[0]!);
+        const what = `${label}${preset ? ` [${preset}]` : ""}`;
+        expect({ function: read.function, level: read.level, mixed: read.mixed }, what).to.deep.equal(
+          { level: { function: false, level: true, mixed: false }, neutral: { function: false, level: true, mixed: false }, unknown: { function: false, level: false, mixed: false }, function: { function: true, level: false, mixed: false }, mixed: { function: true, level: false, mixed: true } }[kind],
+        );
+        expect(colourCeiling(ch), what).to.equal(kind === "function" ? undefined : 255);
+      }
+    });
+
+    it("reads a label by the same rule among several ranges: a function bounds the level range", () => {
+      for (const [label, preset, kind] of CORPUS) {
+        if (kind !== "function" && kind !== "mixed") continue;
+        // the level range runs to 127, the label's range starts at 128: a function there, a colour name beside it included
+        const ch = channel("Red", [[0, 127, "Red"], [128, 255, label, preset]])!;
+        expect(colourCeiling(ch), `${label}${preset ? ` [${preset}]` : ""}`).to.equal(127);
+      }
+    });
+
+    it("gives overlapping functions a fixed priority: the one that starts highest, whatever the order", () => {
+      const ranges: [number, number, string][] = [[0, 127, "Red"], [128, 220, "Strobe"], [160, 255, "Sound"]];
+      expect(functionAt(channel("Red", ranges), 190)).to.equal("Sound");
+      expect(functionAt(channel("Red", [...ranges].reverse()), 190)).to.equal("Sound");
+      expect(functionAt(channel("Red", ranges), 140)).to.equal("Strobe");
+      expect(functionBetween(channel("Red", ranges), 0, 255)).to.equal("Strobe");
+    });
+
+    it("keeps a « No strobe » range out of the strobe preview on a capped channel", () => {
+      const xml = `<?xml version="1.0"?><FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition"><Manufacturer>Test</Manufacturer><Model>NS</Model><Type>Color Changer</Type>
+<Channel Name="Red"><Group Byte="0">Intensity</Group><Colour>Red</Colour><Capability Min="0" Max="127">No strobe</Capability><Capability Min="128" Max="191">Strobe</Capability><Capability Min="192" Max="255">Red</Capability></Channel>
+<Mode Name="M"><Channel Number="0">Red</Channel></Mode></FixtureDefinition>`;
+      const dir = mkdtempSync(join(tmpdir(), "light-heads-ns-"));
+      mkdirSync(join(dir, "fixtures"));
+      writeFileSync(join(dir, "fixtures", "ns.qxf"), xml);
+      const venue = new Venue(new FolderStore(join(dir, "venue")), [join(dir, "fixtures")]);
+      venue.fixtures.put({ id: "f", name: "F", manufacturer: "Test", model: "NS", mode: "M", universe: 1, address: 1 });
+      const active = (value: number) => {
+        const buf = new Uint8Array(512);
+        buf[0] = value;
+        return Object.keys(venue.strobing([buf]));
+      };
+      // 192-255 reads as a level but 128-191 is the function; the ceiling is 127: « No strobe » is the level range
+      expect([active(64), active(160), active(220)]).to.deep.equal([[], ["f"], []]);
     });
 
     it("takes the lowest bound of overlapping ranges, whatever their order", () => {
