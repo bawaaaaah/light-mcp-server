@@ -82,85 +82,109 @@ export function partOf(channelName: string): { words: string; number?: number } 
   return { words, ...(first ? { number: Number(first) } : {}) };
 }
 
-/** Names that say a range is a level of the colour: its component, a dimmer, an intensity, « off »… (a percentage or an interval counts only beside one, or alone). */
-const LEVEL_NAME = /\b(red|green|blue|white|amber|uv|ultra ?violet|lime|warm|cold|cool|rouge|vert|bleu|blanc|ambre|jaune|rot|rojo|azul|blau|grun|gelb|verde|blanco|ambar|cyan|magenta|yellow|dimmer|intensity|intensite|level|niveau|off|full|blackout|black|dark|closed?|min)\b|\b(bright|dimm)/;
-/** Words, by their root, that tell a range is an effect even beside a colour name (« Colour fade », « Red pulsing »). */
-const NOT_LEVEL = /\b(rainbow|effect|blink|wave|speed|gradient|fad|puls|cycl|chang|chas|twinkl|flicker|breath|shak|run|sweep|pattern|audio)/;
-/** A range that says it does nothing: the negation bears on the function itself (« No effect », « No strobe », « No function »), or it is unused. « No dimmer - Strobe » is no such range. */
-const NEUTRAL = /^(no|not|without)\s+(\w+\s+)?(strob\w*|function|effect|macro|program|chase|sound|music|auto|pulse|flash|fade\w*|rotation|spin|change|light|colou?r|output)\b|\b(unused|nothing)\b|^not used\b/;
-/** What the classification reads of a range: its name, and its QLC+ preset and tags (the same capability the import produces). */
+/** What the reading of a range needs: its label, and its QLC+ preset and tags (the same capability the import produces). */
 type Range = { name: string; preset?: string | undefined; tags?: readonly CapabilityTag[] | undefined };
-/**
- * Whether the range's own preset or tag says it is a function, whatever its label (« 1-20 Hz » with a StrobeSlowToFast
- * preset): a strobe, a sound or auto program, an effect, a rotation, a speed, a maintenance range (not a built-in macro tag: a colour-slot channel named « Color Macro » is made of colours).
- */
-/** The function the QLC+ preset alone names (the name is read on its own, apart). */
-const presetKindFunction = (c: Range): boolean => {
-  const kind = capabilityKind({ ...c, name: "" });
-  return kind === "strobe" || kind === "effect" || kind === "rotation" || kind === "speed" || kind === "maintenance";
-};
-const presetFunction = (c: Range): boolean => {
-  if (NEUTRAL.test(plain(c.name).trim())) return false;
-  return !!c.tags?.some((t) => t === "strobe" || t === "soundActive" || t === "autoProgram") || presetKindFunction(c);
-};
+
+// ---- How a range of a colour channel is read: ONE pure function, `readRange`, and the tables it reads --------------------
+
+/** Words that name a level of the colour: its component, a dimmer, an intensity, « off »… */
+const LEVEL_NAME = /\b(dimmer|intensity|intensite|level|niveau|off|full|blackout|black|dark|closed?|min)\b|\b(bright|dimm)/;
+/** Words that name a colour component, in a few languages: a label that names one is a colour of the channel. */
+const COLOUR_NAME = /\b(red|green|blue|white|amber|uv|ultra ?violet|lime|warm|cold|cool|rouge|vert|bleu|blanc|ambre|jaune|rot|rojo|azul|blau|grun|gelb|verde|blanco|ambar|cyan|magenta|yellow)\b/;
+/** A function by itself: a strobe, a sound or auto program, a macro, a chase… The word wins over a colour name in its own segment (« Red strobe »). */
+// FUNCTION (above) is that table.
+/** An effect by its root (« Rainbow », « Colour fade », « Red pulsing »): a function, unless a colour or level name stands in the same segment (« Cyan color fading »). */
+const EFFECT = /\b(rainbow|effect|blink|wave|speed|gradient|fad|puls|cycl|chang|chas|twinkl|flicker|breath|shak|run|sweep|pattern|audio|rate|hz)/;
+/** A segment that says nothing runs: the negation bears on the function itself (« No effect », « No strobe », « No function »), or it is unused. */
+const NEUTRAL = /^(no|not|without)\s+(\w+\s+)?(strob\w*|function|effect|macro|program|chase|sound|music|auto|pulse|flash|fade\w*|rotation|spin|change|light|colou?r|output)\b|\b(unused|nothing)\b|^not used\b/;
 /** Nothing but numbers, a percentage or an interval. */
 const NUMERIC = /^[\d\s%.,\u2013~to-]+$/;
+/** What separates the segments of a label: « / », « , », « ; », « + », « & », « | », and a spaced « - », « or », « and ». */
+const SEPARATOR = /\s+(?:-|\u2013|or|and)\s+|[/,;+&|]/;
+
+type SegmentKind = "neutral" | "void" | "function" | "effectOfColour" | "colour" | "level" | "numeric" | "unknown";
+/** One segment (outside brackets): a negated function is neutral; a negation of anything else says nothing (void); an effect beside a colour name (« Cyan color fading ») is an effect of that colour. */
+function segmentKind(segment: string): SegmentKind {
+  if (NEUTRAL.test(segment)) return "neutral";
+  const text = segment.replace(/\b(no|not|without)\s+\w+/g, " ").trim();
+  if (text === "") return "void";
+  const colour = COLOUR_NAME.test(text);
+  if (FUNCTION.test(text)) return "function";
+  if (EFFECT.test(text)) return colour ? "effectOfColour" : "function";
+  if (colour) return "colour";
+  if (LEVEL_NAME.test(text)) return "level";
+  return NUMERIC.test(text) ? "numeric" : "unknown";
+}
+
+/** The function a QLC+ preset alone names (the label is read apart): a strobe, an effect, a rotation, a speed, a maintenance range. */
+function presetFunction(c: Range): boolean {
+  const kind = capabilityKind({ ...c, name: "" });
+  return kind === "strobe" || kind === "effect" || kind === "rotation" || kind === "speed" || kind === "maintenance";
+}
+
+export interface RangeReading {
+  /** The range starts a function or an effect. */
+  function: boolean;
+  /** The range sets a level of the colour (the positive list: neutral, level, numeric or nameless segments only). */
+  level: boolean;
+  /** A function written beside a colour name, with no preset against it (« Green or Fade Time », « Red 1 / Program color select »): the colour stays. */
+  mixed: boolean;
+}
+
 /**
- * Whether a range of a colour channel sets a level of the colour: a positive list (names above, or no name at all, or only
- * values); any other range of a channel cut into functions (« Rainbow », « Colour fade », « Effect »…) is taken for a function.
+ * How a range of a colour channel is read, the single place the ceiling, the preview and the messages share.
+ * The label is cut into segments outside brackets; what brackets hold is an aside: an alternative « (or FADE TIME…) » is ignored, any other can only add a function, never a level (« Strobe speed (min to max) »).
+ * It is a function when a segment is a function that is not negated, or when its preset says so; its tags count only
+ * when no segment names a colour (a tag deduced from the label would repeat the aside). It is a level only when every
+ * segment is neutral, a level name, a number, a percentage or an interval, and nothing says function.
+ * `mixed`: a function beside a colour name, which no preset contradicts: for a channel with that one range the colour stays.
  */
-const isLevelRange = (c: Range): boolean => {
-  const n = plain(c.name).trim();
-  if (NEUTRAL.test(n)) return true;
-  if (presetFunction(c)) return false;
-  if (n === "") return true;
-  if (FUNCTION.test(n) || NOT_LEVEL.test(n)) return false;
-  return NUMERIC.test(n) || LEVEL_NAME.test(n);
-};
-/** Whether a name still names a level once its negations are out (« No dimmer - Strobe » names none; « Green or Fade Time » names green; a percentage is a level). */
-const namesLevel = (c: Range): boolean => {
-  const n = plain(c.name).replace(/\b(no|not|without)\s+\w+/g, " ");
-  if (LEVEL_NAME.test(n)) return true;
-  // a preset that says function: a percentage alone is no level (« 0-100% » on a strobe preset), a level name is needed
-  if (presetKindFunction(c) || !n.includes("%")) return false;
-  // a percentage is a level when no function word is left outside the brackets (« 0 - 100% (or FADE TIME…) »)
-  const outside = n.replace(/\([^)]*\)/g, " ");
-  return !(FUNCTION.test(outside) || NOT_LEVEL.test(outside));
-};
-/** Whether a range really launches a function or an effect (a name that is no level and is not a neutral one, nor merely unknown). */
-const launchesFunction = (c: Range): boolean => {
-  const n = plain(c.name).trim();
-  return !NEUTRAL.test(n) && (presetFunction(c) || FUNCTION.test(n) || NOT_LEVEL.test(n));
-};
-/** A range that starts a function or an effect (not a level): the one classification the ceiling, the preview and the messages share. */
-export const runsFunction = (c: Range): boolean => !isLevelRange(c);
+export function readRange(c: Range): RangeReading {
+  const label = plain(c.name);
+  const segmentsOf = (text: string) => text.split(SEPARATOR).map((x) => x.trim()).filter((x) => x !== "");
+  const kinds = segmentsOf(label.replace(/\([^)]*\)/g, " ")).map(segmentKind);
+  // brackets: « (or FADE TIME…) » is an alternative, ignored; any other aside can only add a function (« Strobe speed (min to max) »), never a level
+  const asideFunction = [...label.matchAll(/\(([^)]*)\)/g)].some(([, text]) => !/^\s*or\b/.test(text!) && segmentsOf(text!).some((x) => { const k = segmentKind(x); return k === "function" || k === "effectOfColour"; }));
+  const resting = kinds.length > 0 && !kinds.some((k) => k !== "neutral");
+  const namesColour = kinds.includes("colour") || kinds.includes("effectOfColour");
+  const byPreset = !resting && presetFunction(c);
+  const byTag = !resting && !label.includes("(") && !!c.tags?.some((t) => t === "strobe" || t === "soundActive" || t === "autoProgram");
+  const isFunction = byPreset || asideFunction || kinds.includes("function") || kinds.includes("effectOfColour") || (byTag && !namesColour);
+  return {
+    function: isFunction,
+    level: !isFunction && !kinds.some((k) => k === "unknown"),
+    mixed: isFunction && namesColour && !byPreset,
+  };
+}
+
+/** A range that starts a function or an effect, or is no known level (it bounds the level range): the one classification the ceiling, the preview and the messages share. */
+export const runsFunction = (c: Range): boolean => !readRange(c).level;
 /** Below this DMX value (under a quarter of the travel) a capped colour is too dim to be worth painting: such a channel is not painted. */
 const MIN_COLOUR_CEILING = 63;
 
 /**
  * The highest DMX value a colour channel may be written without starting a function: 255 for a plain intensity, the top of
  * the level range for a channel cut into functions (« Red » 0-127, « Strobe » 128-255 gives 127). Undefined when no colour
- * can be written: a laser (« Red Laser »: Blackout / On / Strobe slow-fast), a channel whose range from 0 is a function,
- * a ceiling under `MIN_COLOUR_CEILING`, or a subtractive channel (cyan, magenta, yellow) cut into functions: a painted RGB
- * colour does not drive it. Overlapping ranges take the lowest bound, whatever their order. Pure: it only reads the ranges.
+ * can be written: a laser (« Red Laser »: Blackout / On / Strobe slow-fast), a channel whose range from 0 is a function
+ * (so is one whose only range is a bare function), a ceiling under `MIN_COLOUR_CEILING`, or a subtractive channel (cyan,
+ * magenta, yellow) cut into functions: a painted RGB colour does not drive it. Overlapping ranges take the lowest bound,
+ * whatever their order. A channel with one range that is `mixed` (« Green or Fade Time ») stays a colour, as it was.
+ * Pure: it only reads the ranges.
  */
 export function colourCeiling(ch: FixtureChannel | undefined): number | undefined {
   if (!ch?.color || /\blaser/.test(plain(ch.name))) return undefined;
-  // a channel none of whose ranges launches a function is a plain intensity; one whose only range is a bare function or
-  // effect (« 0-255 Strobe », « Rainbow ») is no colour; a single range that merely mentions one beside a colour or a level
-  // (« Green or Fade Time », « Red 1 / Program color select ») stays a colour, as before
-  if (!ch.capabilities.some(launchesFunction)) return 255;
-  if (ch.capabilities.length === 1) return namesLevel(ch.capabilities[0]!) ? 255 : undefined;
+  const readings = ch.capabilities.map((c) => ({ c, read: readRange(c) }));
+  if (!readings.some((r) => r.read.function)) return 255;
+  if (readings.length === 1) return readings[0]!.read.mixed ? 255 : undefined;
   if (/^(cyan|magenta|yellow)$/.test(ch.color)) return undefined;
-  const ranges = [...ch.capabilities].sort((a, b) => a.min - b.min);
-  const levels = ranges.filter(isLevelRange);
+  const sorted = [...readings].sort((a, b) => a.c.min - b.c.min);
   // the first range that is no level bounds the level range, even when it overlaps one
-  const firstOther = Math.min(...ranges.filter(runsFunction).map((c) => c.min));
+  const firstOther = Math.min(...sorted.filter((r) => !r.read.level).map((r) => r.c.min));
   // from -1, so that the first level range has to start at 0 as well
   let top = -1;
-  for (const range of levels) {
-    if (range.min > top + 1) break;
-    top = Math.max(top, range.max);
+  for (const { c } of sorted) {
+    if (c.min > top + 1) break;
+    top = Math.max(top, c.max);
   }
   const ceiling = Math.min(top, firstOther - 1);
   return ceiling < MIN_COLOUR_CEILING ? undefined : ceiling;
@@ -173,14 +197,24 @@ export function colourCeiling(ch: FixtureChannel | undefined): number | undefine
  */
 export const aboveCeiling = (ceilings: ReadonlyMap<number, number>, offset: number, value: number): boolean => value > (ceilings.get(offset) ?? 255);
 
-/** The name of the range a value falls in, when that range runs a function (« Sound » for 220 in 0-127 Red / 128-191 Strobe / 192-255 Sound). */
+/** The function ranges of a channel that hold at least one value of `min`..`max`, by priority: the one that starts highest, then the narrowest. */
+function functionRanges(ch: FixtureChannel | undefined, min: number, max: number): FixtureChannel["capabilities"] {
+  return (ch?.capabilities ?? []).filter((c) => c.max >= min && c.min <= max && runsFunction(c)).sort((a, b) => b.min - a.min || a.max - a.min - (b.max - b.min));
+}
+
+/** The name of the range a value falls in, when that range runs a function (« Sound » for 220 in 0-127 Red / 128-191 Strobe / 192-255 Sound); between overlapping functions, the one that starts highest. */
 export function functionAt(ch: FixtureChannel | undefined, value: number): string | undefined {
-  return (ch?.capabilities ?? []).find((c) => value >= c.min && value <= c.max && runsFunction(c))?.name;
+  return functionRanges(ch, value, value)[0]?.name;
+}
+
+/** The first function a stretch of values `min`..`max` reaches, by the range that starts lowest (a fader's travel, a look's steps). */
+export function functionBetween(ch: FixtureChannel | undefined, min: number, max: number): string | undefined {
+  return [...functionRanges(ch, min, max)].sort((a, b) => a.min - b.min)[0]?.name;
 }
 
 /** The name of the function a capped colour channel starts above its ceiling (« Strobe »), for the messages that show the cap. */
 export function functionAbove(ch: FixtureChannel | undefined, ceiling: number): string | undefined {
-  return [...(ch?.capabilities ?? [])].filter((c) => c.min > ceiling && runsFunction(c)).sort((a, b) => a.min - b.min)[0]?.name;
+  return functionBetween(ch, ceiling + 1, 255);
 }
 
 /**
