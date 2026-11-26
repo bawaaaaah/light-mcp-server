@@ -464,6 +464,13 @@ for (const [device, size] of [["phone", phone], ["tablet", tablet]] as const)
       // the colour rows are the ones a narrower rule once kept at 32 px
       expect(await intention.getByRole("button", { name: /^Descendre la couleur|^Monter la couleur|^Retirer la couleur/ }).count()).toBeGreaterThan(0);
       expect(await smallButtons(intention)).toEqual([]);
+      // its fields too: the colour and hexadecimal ones sit beside the 44 px buttons
+      const lowFields: string[] = [];
+      for (const field of await intention.locator("input:not([type=checkbox]):not([type=radio]), select, textarea").all()) {
+        const box = await field.boundingBox();
+        if (box && box.height < 44 - 0.5) lowFields.push(`${(await field.getAttribute("aria-label")) ?? (await field.evaluate((e) => e.tagName))} h${Math.round(box.height)}`);
+      }
+      expect(lowFields).toEqual([]);
       await intention.getByRole("button", { name: "Annuler" }).click();
       await expect(intention).toHaveCount(0);
 

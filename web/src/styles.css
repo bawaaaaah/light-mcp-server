@@ -7091,6 +7091,8 @@ button.position-button.on {
   .why .row button { min-height: 44px; min-width: 44px; }
   .midi button, [role="dialog"] button, .osc td button, .users-table button, .users-table select { min-height: 44px; min-width: 44px; }
   .users-table input:not([type="checkbox"]) { min-height: 44px; }
+  /* the fields of a dialog (text, number, colour, select, textarea) are as tall as its buttons; checkboxes and radios keep their own size */
+  [role="dialog"] :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea) { min-height: 44px; }
 }
 
 /* Phone: the OSC addresses and the users are one card each; the connection command wraps. */
