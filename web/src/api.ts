@@ -348,9 +348,16 @@ async function saveResponseDownload(res: Response, fallback: string): Promise<vo
   saveBlob(await res.blob(), name);
 }
 
+/** How long a download's blob URL (and its link) stays valid: a slow device may start the download long after the click. */
+const BLOB_URL_LIFETIME_MS = 60_000;
+const liveBlobDownloads = new Set<() => void>();
+let releaseOnLeave = false;
+
 /**
  * Saves a file made in the page (a Blob) under `name`, as a download. The link is put in the page for the click
- * (some browsers ignore a click on a detached one) and the URL is let go a moment later, once the download started.
+ * (some browsers ignore a click on a detached one). The browser reads the blob URL when the download really starts,
+ * which on a loaded or slow device can be well after the click: revoking it too early cancels the download without
+ * a word. So the URL and the link are kept for a long while, and released at once when the page goes away.
  */
 export function saveBlob(blob: Blob, name: string): void {
   const url = URL.createObjectURL(blob);
@@ -359,9 +366,19 @@ export function saveBlob(blob: Blob, name: string): void {
   a.download = name;
   a.hidden = true;
   document.body.append(a);
+  const release = (): void => {
+    window.clearTimeout(timer);
+    liveBlobDownloads.delete(release);
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+  const timer = window.setTimeout(release, BLOB_URL_LIFETIME_MS);
+  liveBlobDownloads.add(release);
+  if (!releaseOnLeave) {
+    releaseOnLeave = true;
+    window.addEventListener("pagehide", () => [...liveBlobDownloads].forEach((fn) => fn()));
+  }
   a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /** What `fixture.definition.export` returns: the .qxf file and, with corrections, what was written and what could not be. */

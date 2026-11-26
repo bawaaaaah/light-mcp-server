@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactElement } from "react";
-import { cmd } from "../api";
+import { cmd, saveBlob } from "../api";
 import { useT } from "../i18n-context";
 import { useDomainEvents, useTopicState } from "../hooks/useTopic";
 import { newSong, SetlistEditor, SongEditor, type SetlistDraft, type SongDraft } from "../components/SongEditor";
@@ -181,10 +181,7 @@ export function SongsPage(): ReactElement {
                 e.stopPropagation();
                 void cmd<{ base64: string; missing: string[] }>("export.mid", { song: song.id, inline: true })
                   .then((r) => {
-                    const a = document.createElement("a");
-                    a.href = URL.createObjectURL(new Blob([Uint8Array.from(atob(r.base64), (c) => c.charCodeAt(0))], { type: "audio/midi" }));
-                    a.download = `${song.title}.mid`;
-                    a.click();
+                    saveBlob(new Blob([Uint8Array.from(atob(r.base64), (c) => c.charCodeAt(0))], { type: "audio/midi" }), `${song.title}.mid`);
                     if (r.missing.length) setError(r.missing.join(" · "));
                   })
                   .catch((err: Error) => setError(err.message));
