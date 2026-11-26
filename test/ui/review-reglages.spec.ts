@@ -477,6 +477,18 @@ for (const [device, size] of [["phone", phone], ["tablet", tablet]] as const)
       for (const radio of await radios.all()) expect((await radio.boundingBox())!.height).toBeLessThan(40);
       await intention.getByRole("button", { name: "Annuler" }).click();
       await expect(intention).toHaveCount(0);
+      // a check box and a slider of another dialog (the look editor) keep their size too
+      await page.locator("tr[data-look=\"checker\"]").click({ button: "right" });
+      await page.getByRole("dialog", { name: "Look", exact: true }).getByRole("button", { name: /Modifier/ }).click();
+      const editor = page.locator(".modal");
+      await expect(editor).toBeVisible();
+      for (const type of ["checkbox", "range"]) {
+        const fields = editor.locator(`input[type=${type}]`);
+        expect(await fields.count()).toBeGreaterThan(0);
+        expect((await fields.first().boundingBox())!.height).toBeLessThan(40);
+      }
+      await editor.getByRole("button", { name: "Fermer" }).click();
+      await expect(editor).toHaveCount(0);
 
       await page.locator("nav.pages button", { hasText: "MIDI" }).click();
       await page.getByRole("button", { name: "+ Nouveau mapping" }).click();
