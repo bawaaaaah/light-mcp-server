@@ -714,6 +714,13 @@ describe("heads: a cautious deduction", () => {
       expect(colourCeiling(tagged)).to.equal(127);
       // the same label without the preset names no function
       expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "1-20 Hz"]]))).to.equal(255);
+      // a speed preset is a function too, and a lone percentage on a function preset is no level; a level name keeps it painted
+      for (const preset of ["SlowToFast", "FastToSlow"]) expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "1-20 Hz", preset]])), preset).to.equal(127);
+      expect(colourCeiling(channel("Red", [[0, 255, "0-100%", "StrobeSlowToFast"]]))).to.equal(undefined);
+      expect(colourCeiling(channel("Red", [[0, 255, "0-100%"]]))).to.equal(255);
+      const program = channel("Red", [[0, 255, "Red 1 / Program color select"]])!;
+      program.capabilities[0]!.tags = ["autoProgram"];
+      expect(colourCeiling(program)).to.equal(255);
       // a bare function by its preset alone
       expect(colourCeiling(channel("Red", [[0, 255, "1-20 Hz", "StrobeSlowToFast"]]))).to.equal(undefined);
     });
