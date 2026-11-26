@@ -15,7 +15,7 @@ Stack : Vite + React + TypeScript, `react-grid-layout`, client WebSocket (`web/s
 | Page | Contenu |
 |---|---|
 | **Live** | dashboards |
-| **Console DMX** | un fader par canal, une liste déroulante d'univers ; par défaut les **canaux patchés groupés par projecteur** (nom du projecteur et de chaque canal), « Les 512 canaux » pour tout voir (choix mémorisé dans le navigateur) ; valeur, **source** en couleur ; forçage (park), double-clic pour relâcher ; détail des groupes et règles au survol |
+| **Console DMX** | un fader par canal, une liste déroulante d'univers ; par défaut les **canaux patchés groupés par projecteur** (nom du projecteur et de chaque canal), « Les 512 canaux » pour tout voir (choix mémorisé dans le navigateur) ; valeur ; la case d'un canal forcé est marquée (la **source** et les causes détaillées — groupes, règles, looks — sont dans le panneau de diagnostic, qu'ouvre un clic sur le numéro du canal) ; forçage (park), double-clic pour relâcher ; le survol donne le projecteur et le canal |
 | **Lieu** | fixtures (bibliothèque, import OFL/`.qxf`, éditeur), patch, nodes Art-Net/sACN et routage |
 | **Scène** | vue de dessus et vue de face, zones, rôles, calibration, post-it ; live preview 2D |
 | **Canevas** | définition des canevas et de leur rendu sur le kit |
