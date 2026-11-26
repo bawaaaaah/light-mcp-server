@@ -195,4 +195,11 @@
     height: 44px;
     margin: 0;
   }
+  .canvas-editor button {
+    min-width: 44px;
+  }
+  .fixture-menu input[type="color"] {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }

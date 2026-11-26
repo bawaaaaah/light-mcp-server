@@ -16,14 +16,22 @@ export function askConfirm(t: Texts, message: string, options: { yes?: string; d
   open = true;
   return new Promise((resolve) => {
     const host = document.createElement("div");
-    document.body.appendChild(host);
-    const root = createRoot(host);
+    let root: ReturnType<typeof createRoot> | undefined;
+    try {
+      document.body.appendChild(host);
+      root = createRoot(host);
+    } catch (e) {
+      // a window that cannot be shown must not leave every later question answered « non » without a word
+      open = false;
+      host.remove();
+      throw e;
+    }
     const answer = (value: boolean) => {
       open = false;
       resolve(value);
       // after the dialog's own clean-up (the focus goes back to what opened it)
       queueMicrotask(() => {
-        root.unmount();
+        root?.unmount();
         host.remove();
       });
     };

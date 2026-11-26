@@ -10,6 +10,10 @@ Légende : 🔴 bloquant pour jouer · 🟠 important · 🟡 confort · ⚪ plu
 
 Une seule fenêtre de confirmation dans toute l'interface : `askConfirm` (`web/src/components/AskConfirm.tsx`). Lieu et Bibliothèque sont faits ; **à convertir dans une tâche à part** (d'autres branches modifient ces pages) les `confirm(` restants : Show (`pages/Show.tsx`), Chants (`SongEditor.tsx`, `FolderMenu.tsx`), Live (`pages/Dashboards.tsx`, `LiveGamepad.tsx`, `ActivityPanel.tsx`), Réglages (`pages/Settings.tsx`, `UsersPanel.tsx`, `RolesPanel.tsx`, `PasskeyTable.tsx`), Connexion IA (`pages/Connect.tsx`). Adapter ensuite les tests qui répondent à `page.once("dialog")` (helpers `onceDialog` / `onDialog` de `test/ui/dialogs.ts`).
 
+## 🟡 Harmonisation de `Modal` (reportée)
+
+`web/src/components/Modal.tsx` : la pile des fenêtres (seule la dernière gère Tab et Échap) suit l'ordre des effets ; deux fenêtres montées dans le même rendu s'empilent à l'envers (l'enfant d'abord). À régler avec l'harmonisation de `Modal` prévue après la branche Réglages (règle `[role="dialog"] button` au toucher).
+
 ## ▶️ Point de reprise (2026-11-18) — à lire en premier
 
 Le travail continue avec un autre modèle. Branche de travail : `fix/t2-look-restart-mid-fade` (ne **jamais** fusionner dans `main` sans demander : `main` publie automatiquement).

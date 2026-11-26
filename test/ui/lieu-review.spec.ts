@@ -560,3 +560,66 @@ test("review: a question asked from the definition editor owns the keyboard (Tab
   await page.locator(".ask-confirm").getByRole("button", { name: "Confirmer" }).click();
   await expect(editor).toHaveCount(0);
 });
+
+test("review: icon buttons of the canvas editor and the custom colour of an appareil's menu are 44 px under a finger", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, hasTouch: true, isMobile: true, locale: "fr-FR" });
+  const page = await context.newPage();
+  try {
+    await login(page, "9999");
+    await go(page, "Lieu");
+    const before = (await api<{ id: string }[]>(page, "venue.canvas.list")).map((c) => c.id);
+    try {
+      const bars = (await fixtures(page)).filter((f) => f.id !== "spot").map((f) => f.id);
+      await api(page, "venue.canvas.auto", { id: "essai-doigt", name: "Essai doigt", topology: "line", fixtures: bars });
+      await page.reload();
+      await go(page, "Lieu");
+      await page.getByRole("button", { name: "Éditer Essai doigt" }).click();
+      const editor = page.getByRole("dialog", { name: /Éditer le canevas/ });
+      await expect(editor.locator("[data-cell]").first()).toBeVisible();
+      await editor.locator("[data-cell]").nth(1).click();
+      for (const label of ["Annuler", "Rétablir", "Déplacer d", "Déplacer d"]) {
+        const buttons = editor.getByRole("button", { name: new RegExp(`^${label}`) });
+        for (let i = 0; i < (await buttons.count()); i++) {
+          const size = (await buttons.nth(i).boundingBox())!;
+          expect(Math.round(size.width), label).toBeGreaterThanOrEqual(44);
+          expect(Math.round(size.height), label).toBeGreaterThanOrEqual(44);
+        }
+      }
+      await page.keyboard.press("Escape"); // clears the selection
+      await page.keyboard.press("Escape"); // closes
+      await expect(editor).toHaveCount(0);
+    } finally {
+      for (const c of await api<{ id: string }[]>(page, "venue.canvas.list")) if (!before.includes(c.id)) await api(page, "venue.canvas.delete", { id: c.id, force: true });
+    }
+    await page.locator("table.listing tbody tr").first().focus();
+    await page.keyboard.press("Shift+F10");
+    const colour = page.getByRole("dialog", { name: "Réglages de l'appareil" }).locator("input[type=color]");
+    const box = (await colour.boundingBox())!;
+    expect(Math.round(box.width)).toBeGreaterThanOrEqual(44);
+    expect(Math.round(box.height)).toBeGreaterThanOrEqual(44);
+  } finally {
+    await context.close();
+  }
+});
+
+test("review: a question that cannot be shown does not turn later questions into « non »", async ({ page }) => {
+  await login(page);
+  await go(page, "Lieu");
+  const before = await fixtures(page);
+  try {
+    await api(page, "venue.fixture.put", { fixture: bar("echec", "Échec", 340) });
+    const row = page.locator("table.listing tbody tr", { hasText: "Échec" });
+    await expect(row).toBeVisible();
+    // the first window fails to be built
+    await page.evaluate(() => {
+      const original = document.body.appendChild.bind(document.body);
+      document.body.appendChild = ((node: Node) => { void node; document.body.appendChild = original; throw new Error("no window"); }) as typeof document.body.appendChild;
+    });
+    await row.getByRole("button", { name: "Supprimer Échec" }).click();
+    await expect(page.locator(".ask-confirm")).toHaveCount(0);
+    await row.getByRole("button", { name: "Supprimer Échec" }).click();
+    await expect(page.locator(".ask-confirm")).toHaveCount(1);
+  } finally {
+    for (const f of await fixtures(page)) if (!before.some((b) => b.id === f.id)) await api(page, "venue.fixture.delete", { id: f.id, force: true });
+  }
+});
