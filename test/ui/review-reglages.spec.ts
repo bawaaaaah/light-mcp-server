@@ -601,7 +601,8 @@ async function openConsoleAllChannels(page: Page): Promise<void> {
 test("console: two faders moved in two universes within one frame each go to their own universe", async ({ page }) => {
   await openConsoleAllChannels(page);
   try {
-    await page.clock.install(); // no animation frame runs until we say so: both moves wait in the same frame
+    await page.clock.install({ time: 0 });
+    await page.clock.pauseAt(1000); // time stands still: no animation frame runs until we say so, both moves wait in the same one
     await consoleChannel(page, 10).locator("input").fill("200");
     await page.locator(".console select").selectOption("2");
     await expect(consoleChannel(page, 10)).not.toHaveClass(/parked/);
