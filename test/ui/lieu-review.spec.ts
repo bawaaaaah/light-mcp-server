@@ -198,7 +198,7 @@ test("I5, M10, M15: a deleted appareil comes back from « Récemment supprimés 
     const gone = page.locator("details.recently-deleted", { has: page.locator("summary") }).first();
     await gone.locator("summary").click();
     await expect(gone).toContainText("Lampe test");
-    await gone.locator("li", { hasText: "Relue A" }).getByRole("button", { name: "Restaurer" }).click();
+    await gone.locator("li", { hasText: "Lampe test" }).getByRole("button", { name: "Restaurer" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Confirmer" }).click();
     await expect(row).toBeVisible();
     expect(native).toBe(0);

@@ -200,6 +200,7 @@ test("maps a renamed mode and keeps the draft when the restoration source change
   await expect(undo).toBeDisabled();
   onceDialog(page, async (dialog) => { await dialog.dismiss(); });
   await reload.click();
+  await expect(page.locator(".ask-confirm")).toHaveCount(0);
   await expect(notes).toHaveValue("Brouillon local");
   onceDialog(page, async (dialog) => { await dialog.accept(); });
   await reload.click();

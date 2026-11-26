@@ -412,6 +412,7 @@ test("keeps legacy layout for a note edit and reopens a concurrently changed sou
   const reload = editor.getByRole("button", { name: "Rouvrir la définition" });
   onceDialog(page, (dialog) => void dialog.dismiss());
   await reload.click();
+  await expect(page.locator(".ask-confirm")).toHaveCount(0);
   await expect(notes).toHaveValue("Mon brouillon local");
   onceDialog(page, (dialog) => void dialog.accept());
   await reload.click();
@@ -595,6 +596,7 @@ test("offers to reopen a changed simulation source and preserves the local draft
   await editor.getByRole("tab", { name: "Identité" }).click();
   onceDialog(page, (dialog) => void dialog.dismiss());
   await reopen.click();
+  await expect(page.locator(".ask-confirm")).toHaveCount(0);
   await expect(notes).toHaveValue("Brouillon à conserver");
   onceDialog(page, (dialog) => void dialog.accept());
   await reopen.click();

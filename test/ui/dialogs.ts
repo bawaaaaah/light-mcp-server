@@ -11,28 +11,31 @@ function builtIn(page: Page, handler: (d: Asked) => unknown, once: boolean, take
   page.once("close", () => { closed = true; });
   void (async () => {
     while (!closed) {
-      const root = page.locator(".ask-confirm").first();
+      // a question already answered (its window still closing) is never answered twice
+      const fresh = page.locator(".ask-confirm:not([data-answered])").first();
       try {
-        await root.waitFor({ state: "visible", timeout: 0 });
+        await fresh.waitFor({ state: "visible", timeout: 0 });
       } catch {
         return;
       }
       if (taken.value) return;
+      const handle = await fresh.elementHandle({ timeout: 2000 }).catch(() => null);
+      if (!handle) continue;
       if (once) taken.value = true;
-      const handle = await root.elementHandle();
-      const message = await root.locator(".ask-confirm-text").innerText();
-      const buttons = root.getByRole("button");
+      await handle.evaluate((el) => el.setAttribute("data-answered", ""));
+      const message = await handle.$eval(".ask-confirm-text", (el) => (el as HTMLElement).innerText);
+      const buttons = await handle.$$("button");
       let answered = false;
       const asked: Asked = {
         type: () => "confirm",
         message: () => message,
-        accept: async () => { answered = true; await buttons.last().click(); },
-        dismiss: async () => { answered = true; await buttons.first().click(); },
+        accept: async () => { answered = true; await buttons[buttons.length - 1]!.click(); },
+        dismiss: async () => { answered = true; await buttons[0]!.click(); },
       };
       try {
         await handler(asked);
         if (!answered) await asked.dismiss();
-        await handle?.waitForElementState("hidden");
+        await handle.waitForElementState("hidden");
       } catch {
         return;
       }

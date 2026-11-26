@@ -5682,10 +5682,11 @@ test("venue: the fixture menu confirms reset for the exact fixture and reports t
     let asked = "";
     onceDialog(page, (d) => ((asked = d.message()), void d.dismiss()));
     await reset.click();
-    expect(asked).toContain("Tête reset menu");
+    await expect.poll(() => asked).toContain("Tête reset menu");
     expect(asked).toContain("Control : Reset all (200–255)");
     expect(asked).toContain("Reset pan/tilt (150–199)");
     expect(calls).toEqual([]);
+    await expect(page.locator(".ask-confirm")).toHaveCount(0); // answered no: the window is gone
     onceDialog(page, (d) => void d.accept());
     await reset.click();
     await expect(menu.getByRole("status").filter({ hasText: "Réinitialisation partielle (simulation)" })).toBeVisible();
