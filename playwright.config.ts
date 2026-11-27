@@ -28,6 +28,8 @@ export default defineConfig({
   fullyParallel: false,
   reporter: [["list"]],
   use: { baseURL: `http://127.0.0.1:${port}`, locale: "fr-FR", screenshot: "only-on-failure", trace: "retain-on-failure" },
+  // the suite runs in Chromium; the specs that must hold in Safari's engine too run again in WebKit
+  projects: [{ name: "chromium" }, { name: "webkit", use: { browserName: "webkit" }, testMatch: "blob-download.spec.ts" }],
   outputDir: "test-results",
   webServer: {
     command: `${skipBuild ? "" : "npm run build -w web && "}npx tsx test/ui/server.ts`,
