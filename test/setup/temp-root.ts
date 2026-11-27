@@ -7,7 +7,7 @@
  * can hold a huge number of entries and files that are not ours.
  */
 import { randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync, openSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -32,10 +32,13 @@ function createRoot(): string {
   const uid = process.getuid?.();
   // resolved: a relative TMPDIR would point somewhere else for a child started with another cwd
   const root = join(resolve(tmpdir()), `light-mcp-server-tests-${uid ?? "user"}`);
-  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const created = mkdirSync(root, { recursive: true, mode: 0o700 }); // undefined when the root was already there
   const stat = lstatSync(root);
   if (!stat.isDirectory() || (uid !== undefined && stat.uid !== uid)) throw new Error(`${root} is not a directory of this user: refusing to use it`);
-  if (uid !== undefined && (stat.mode & 0o777) !== 0o700) chmodSync(root, 0o700); // ours, but made with a looser mode
+  // A root that already existed and that group or others can write to may hold entries they planted (a name, a dead pid and
+  // a marker are all it takes to have a directory removed). Tightening the mode would not make its content ours: it is
+  // refused, before anything is swept. The user removes it by hand.
+  if (uid !== undefined && created === undefined && (stat.mode & 0o022) !== 0) throw new Error(`${root} is writable by others: refusing to use or sweep it`);
   return root;
 }
 
@@ -60,6 +63,19 @@ function ownerPid(file: string): number | undefined {
   }
 }
 
+/** A live process holding the run directory (see lockRunDir), if any. */
+function liveLockHolder(dir: string): number | undefined {
+  try {
+    for (const name of readdirSync(dir)) {
+      const pid = Number(/^server\.lock\.(\d+)$/.exec(name)?.[1]);
+      if (pid > 0 && alive(pid)) return pid;
+    }
+  } catch {
+    // not a readable directory: nobody holds it
+  }
+  return undefined;
+}
+
 /**
  * Removes the run directories whose process is dead (also one recreated by a survivor), and the markers of those that are
  * gone for longer than MARKER_GRACE_MS; the temporary files of a creation that was interrupted go too. The root holds only
@@ -80,6 +96,7 @@ export function sweepDeadRuns(root: string, now = Date.now()): void {
       const pid = ownerPid(file);
       if (pid === undefined || alive(pid) || !RUN_DIR.test(name)) continue;
       const dir = join(root, name);
+      if (liveLockHolder(dir) !== undefined) continue; // a server of a dead runner is still using it; it removes it on its way out
       const entryStat = lstatSync(dir, { throwIfNoEntry: false });
       if (entryStat?.isSymbolicLink()) unlinkSync(dir); // the link only, never its target
       else if (entryStat?.isDirectory()) remove(dir);
@@ -139,10 +156,11 @@ export function makeRunDir(kind: string): string {
   throw new Error(`no free run directory name in ${root}`);
 }
 
-/** Throws unless `dir` is a marked run directory directly under the root: the only kind of directory this module removes. */
-export function assertRunDir(dir: string): string {
+/** Throws unless `dir` (of the given kind, when one is asked) is a marked run directory directly under the root: the only kind of directory this module removes. */
+export function assertRunDir(dir: string, kind?: string): string {
   const full = resolve(dir);
   const root = testRoot();
+  if (kind !== undefined && !full.startsWith(join(root, `${kind}-`))) throw new Error(`${dir} is not a ${kind} run directory of ${root}`);
   if (resolve(full, "..") !== root || !RUN_DIR.test(full.slice(root.length + 1)) || ownerPid(marker(full)) === undefined || lstatSync(full).isSymbolicLink()) {
     throw new Error(`${dir} is not a run directory of ${root}`);
   }
@@ -204,4 +222,18 @@ export function lockRunDir(dir: string): () => void {
     release(); // a holder, or a tie: step aside and try again
   }
   throw new Error(`${dir} is in use by process ${other}`);
+}
+
+/**
+ * Writes a file that must not exist yet (`wx`: never truncates or follows what is there). Returns what removes it, which
+ * deletes the file only because this call created it.
+ */
+export function writeNewFile(path: string, data: Buffer | string): () => void {
+  const fd = openSync(path, "wx", 0o600);
+  try {
+    writeFileSync(fd, data);
+  } finally {
+    closeSync(fd);
+  }
+  return () => rmSync(path, { force: true });
 }

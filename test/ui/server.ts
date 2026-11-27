@@ -19,7 +19,7 @@ const artnetPort = Number(process.env.UI_ARTNET_PORT ?? 16455);
 // it in place (the runner may start the server again in the same process, UI mode or an editor extension) and only empties
 // what it wrote itself. A manual launch makes its own directory and removes it.
 const given = process.env.UI_RUN_DIR !== undefined && process.env.UI_RUN_DIR !== "";
-const dir = given ? assertRunDir(process.env.UI_RUN_DIR!) : makeRunDir("ui");
+const dir = given ? assertRunDir(process.env.UI_RUN_DIR!, "ui") : makeRunDir("ui");
 // one server at a time in a given directory: a second one fails here instead of erasing the state of the first
 const release = given ? lockRunDir(dir) : () => undefined;
 const own = (): void => {
