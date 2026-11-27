@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { defineConfig } from "@playwright/test";
-import { makeRunDir } from "./test/setup/temp-root.js";
+import { makeRunDir, removeRunDir } from "./test/setup/temp-root.js";
 
 // UI_PORT: run on another port when 8799 is taken (the specs read the same variable);
 // UI_ARTNET_PORT: the UI server's Art-Net port (16455 by default); the end-to-end suite binds its own ephemeral port.
@@ -11,10 +11,14 @@ const skipBuild = process.env.UI_SKIP_BUILD === "1";
 // without a build there, every page would answer 404: say why at once instead of every test failing
 if (skipBuild && !existsSync(new URL("web/dist/index.html", import.meta.url))) throw new Error("UI_SKIP_BUILD=1 but web/dist/index.html is missing: run `npm run build -w web` first");
 // the run directory of the UI server and of the specs: made once by the runner (the workers inherit the variable) and
-// removed by globalTeardown, which is also the only cleanup on Windows where the server is killed without a signal
-process.env.UI_RUN_DIR ??= makeRunDir("ui");
+// removed when the runner exits, which comes after the web server has stopped (globalTeardown runs before it, and the
+// server writes again while stopping); it is also the only cleanup where the server is killed without a signal (Windows)
+if (!process.env.UI_RUN_DIR) {
+  const runDir = makeRunDir("ui");
+  process.env.UI_RUN_DIR = runDir;
+  process.on("exit", () => removeRunDir(runDir));
+}
 export default defineConfig({
-  globalTeardown: "./test/ui/global-teardown.ts",
   testDir: "test/ui",
   testMatch: "*.spec.ts",
   timeout: 30_000,
