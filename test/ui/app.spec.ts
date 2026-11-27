@@ -117,16 +117,32 @@ const test = base.extend<{ context_: APIRequestContext; gate: { closing: boolean
 const activeLooks = async (desk: Desk): Promise<string[]> => ((await desk.call("look.list")) as { id: string; active?: boolean }[]).filter((l) => l.active).map((l) => l.id);
 
 /**
- * For a test that starts looks (or a song's playback) through the interface: registers, before it does, the stop of exactly what
- * it started (the looks playing at the end that were not playing at the start, and the song's transport), so the specs after it find a quiet output.
+ * For a test that starts looks through the interface: registers, before it does, the stop of exactly what it started
+ * (the looks playing at the end that were not playing at the start), so the specs after it find a quiet output.
  */
 async function stopWhatStarts(desk: Desk, restore: Restore): Promise<void> {
   const before = new Set(await activeLooks(desk));
   restore("started looks stopped", async (d) => {
     for (const id of await activeLooks(d)) if (!before.has(id)) await d.call("look.stop", { id });
   });
-  restore("song transport stopped", (d) => d.call("song.stop"));
 }
+
+/** Saves the blobs the page makes for a download (the bytes handed to URL.createObjectURL), to read them without waiting for the download to finish. Before the page loads. */
+async function captureBlobs(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const made: Blob[] = [];
+    (window as unknown as { __blobs: Blob[] }).__blobs = made;
+    const create = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = (obj: Blob | MediaSource) => {
+      if (obj instanceof Blob) made.push(obj);
+      return create(obj);
+    };
+  });
+}
+/** The last blob the page handed to a download, as text or as its first bytes. */
+const lastBlobText = (page: Page): Promise<string> => page.evaluate(() => (window as unknown as { __blobs: Blob[] }).__blobs.at(-1)!.text());
+const lastBlobHead = (page: Page, n: number): Promise<number[]> =>
+  page.evaluate(async (count) => Array.from(new Uint8Array(await (window as unknown as { __blobs: Blob[] }).__blobs.at(-1)!.arrayBuffer()).subarray(0, count)), n);
 
 /** Waits out the launch guard, then launches from the preview sheet and waits for it to close. */
 async function launchFromSheet(page: Page, name: string): Promise<void> {
@@ -4422,6 +4438,7 @@ test("venue: the fixture menu shows the zones deduced for a wash and corrects it
 test("venue: export a definition as a .qxf, from the library and from a fixture's menu, with this venue's corrections", async ({ page, desk, restore }) => {
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1400, height: 900 });
+  await captureBlobs(page); // the file's bytes are read from the Blob the page hands to the download
   await login(page);
   const own = "ui-test-wash-qxf"; // a free id: the test never touches a fixture that was there
   expect(((await desk.call("venue.fixture.list")) as { id: string }[]).some((f) => f.id === own), `a fixture «${own}» exists already: not ours to remove`).toBe(false);
@@ -4429,27 +4446,24 @@ test("venue: export a definition as a .qxf, from the library and from a fixture'
   restore("wash", (d) => d.call("venue.fixture.delete", { id: own })); // registered before the put, whatever happens after it
   await desk.call("venue.fixture.put", { fixture: { id: own, name: "Wash qxf", manufacturer: "Test", model: "Wash Zones", mode: "18 Channel", universe: 2, address: 300 } });
   const original = readFileSync(new URL("../fixtures/wash-zones.qxf", import.meta.url), "utf8");
-  // The file's content is read from the command's reply, not from the finished download (which can stay unfinished on a loaded machine, and has no time limit);
-  // the download event only gives the name, and both waits are bounded.
-  const exportReply = () => page.waitForResponse((r) => r.url().endsWith("/fixture.definition.export") && r.request().method() === "POST", { timeout: 10_000 });
-  const exportedXml = async (reply: import("@playwright/test").Response) => ((await reply.json()) as { result: { xml: string } }).result.xml;
   await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
   // the library: pick the model, download its file as it is, under QLC+'s name
   const library = page.locator("section", { has: page.getByRole("heading", { name: /^Bibliothèque/ }) });
   await library.getByRole("searchbox").fill("Wash Zones");
   await library.getByRole("combobox", { name: "Définition" }).selectOption("Test|Wash Zones");
-  // every wait is awaited together with the click: one that expires with nobody awaiting it would be an unhandled rejection, fatal for the run (and its teardown)
-  const [file, plainReply] = await Promise.all([page.waitForEvent("download", { timeout: 10_000 }), exportReply(), library.getByRole("button", { name: "Exporter le .qxf" }).click({ timeout: 5_000 })]);
+  // every wait is awaited together with the click: one that expires with nobody awaiting it would be an unhandled rejection, fatal for the run (and its teardown).
+  // The download event gives the name; the content is the Blob's, not the finished download's (which can stay unfinished on a loaded machine and has no time limit)
+  const [file] = await Promise.all([page.waitForEvent("download", { timeout: 10_000 }), library.getByRole("button", { name: "Exporter le .qxf" }).click({ timeout: 5_000 })]);
   expect(file.suggestedFilename()).toBe("Test-Wash-Zones.qxf");
-  expect(await exportedXml(plainReply)).toBe(original);
+  expect(await lastBlobText(page)).toBe(original);
   await expect(library.getByRole("status")).toContainText("Test-Wash-Zones.qxf téléchargé.");
   // the fixture's menu, with the corrections: the deduced heads written, said
   await page.locator("tr", { hasText: "Wash qxf" }).click({ button: "right" });
   const menu = page.getByRole("dialog", { name: "Réglages de l'appareil" });
   const box = menu.getByTestId("qxf-export");
   await box.getByRole("checkbox", { name: "avec les corrections de ce lieu" }).check();
-  const [, correctedReply] = await Promise.all([page.waitForEvent("download", { timeout: 10_000 }), exportReply(), box.getByRole("button", { name: "Exporter le .qxf" }).click({ timeout: 5_000 })]);
-  const xml = await exportedXml(correctedReply);
+  await Promise.all([page.waitForEvent("download", { timeout: 10_000 }), box.getByRole("button", { name: "Exporter le .qxf" }).click({ timeout: 5_000 })]);
+  const xml = await lastBlobText(page);
   expect(xml.match(/<Head>\s*<Channel>/g)).toHaveLength(4); // (the file's comment names <Head> too)
   await expect(box.getByRole("status")).toContainText("4 têtes déclarées");
   await page.screenshot({ path: "test-results/qxf-export-menu.png" });
@@ -6403,11 +6417,15 @@ test("timeline action: placed in the song editor, fired by ▶ playback", async 
   const errors = watchErrors(page);
   await login(page);
   await stopWhatStarts(desk, restore);
-  const masterBefore = ((await desk.call("group.list")) as { id: string; master?: { level: number } }[]).find((g) => g.id === "master")?.master?.level;
+  const master = async (d: Desk) => ((await d.call("group.list")) as { id: string; master?: { level: number } }[]).find((g) => g.id === "master")?.master?.level;
+  const masterBefore = await master(desk);
+  restore("master back", async (d) => expect(await master(d)).toBe(masterBefore)); // runs after the restoring below, and after the transport is stopped
   restore("master level", async (d) => masterBefore === undefined || d.call("group.level", { id: "master", level: masterBefore }));
-  const songsBefore = (await desk.call("song.list")) as { id: string }[]; // the test saves a cue into « Chant test »: the song is put back as it was
-  restore("songs back", async (d) => expect(await d.call("song.list")).toEqual(songsBefore));
-  restore("songs", async (d) => { for (const song of songsBefore) await d.call("song.put", { song }); });
+  // the test saves a cue into « Chant test » alone: that song is put back as it was (the others are never rewritten)
+  type Song = { id: string; title?: string };
+  const songBefore = ((await desk.call("song.list")) as Song[]).find((x) => x.title === "Chant test")!;
+  restore("song back", async (d) => expect(((await d.call("song.list")) as Song[]).find((x) => x.id === songBefore.id)).toEqual(songBefore));
+  restore("song", (d) => d.call("song.put", { song: songBefore }));
   await page.locator("nav.pages button", { hasText: "Chants" }).click();
   await page.getByRole("button", { name: "Modifier Chant test" }).click();
   const editor = page.locator(".song-editor");
@@ -6420,6 +6438,9 @@ test("timeline action: placed in the song editor, fired by ▶ playback", async 
   await page.screenshot({ path: "test-results/song-cues.png", fullPage: true });
   await editor.getByRole("button", { name: "Enregistrer", exact: true }).click();
   await expect(editor).toHaveCount(0);
+  const transport = async (d: Desk) => ((await d.call("song.state")) as { transport?: { playing: boolean } }).transport?.playing ?? false;
+  expect(await transport(desk), "a song is playing already: this test would stop it").toBe(false);
+  restore("song transport stopped", (d) => d.call("song.stop")); // armed last, just before the play: it runs first, before the restoring a song action could undo
   await page.getByRole("button", { name: "Lecture Chant test" }).click();
   await expect(page.locator("section.song.current .position")).toContainText("mesure 1.");
   await expect.poll(async () => ((await api(page, "group.list")) as { id: string; master?: { level: number } }[]).find((g) => g.id === "master")?.master?.level).toBe(0.5);
@@ -8503,17 +8524,13 @@ test("rule program triggered by a MIDI note mapping", async ({ page }) => {
 
 test("song MIDI file downloaded from the songs page", async ({ page }) => {
   const errors = watchErrors(page);
+  await captureBlobs(page);
   await login(page);
   await page.locator("nav.pages button", { hasText: "Chants" }).click();
-  // the file is read from the command's reply (the finished download has no time limit and can stay unfinished on a loaded machine); the event gives the name
-  const [download, reply] = await Promise.all([
-    page.waitForEvent("download", { timeout: 10_000 }),
-    page.waitForResponse((r) => r.url().endsWith("/export.mid") && r.request().method() === "POST", { timeout: 10_000 }),
-    page.getByRole("button", { name: "MIDI Chant test" }).click({ timeout: 5_000 }),
-  ]); // awaited together: an expired wait nobody awaits would be an unhandled rejection
+  // the file is the Blob's, not the finished download's; the event gives the name. Awaited together with the click: an expired wait nobody awaits would be an unhandled rejection
+  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 10_000 }), page.getByRole("button", { name: "MIDI Chant test" }).click({ timeout: 5_000 })]);
   expect(download.suggestedFilename()).toBe("Chant test.mid");
-  const { result } = (await reply.json()) as { result: { base64: string } };
-  expect(Buffer.from(result.base64, "base64").subarray(0, 4).toString()).toBe("MThd");
+  expect(Buffer.from(await lastBlobHead(page, 4)).toString()).toBe("MThd");
   expect(errors).toEqual([]);
 });
 
