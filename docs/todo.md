@@ -632,3 +632,5 @@ Tranchées (2026-11-08) :
 - T2 : un look relancé en plein fondu repart de son niveau courant **et** garde sa position dans l'animation.
 - T26 : le verrou « Figer les lyres » a **deux niveaux** : souple (looks et cible bloqués, pad libre) et dur (tout, pad compris) — fait le 2026-11-15.
 - T24 : chaque cible a **son groupe ou sa liste de lyres** ; plusieurs cibles en même temps — fait le 2026-11-15.
+
+- Tests : les restes des versions intermédiaires de la racine `light-mcp-server-tests-<uid>` (sans marqueur à côté) ne sont pas balayés ; à vider une fois à la main après intégration.
