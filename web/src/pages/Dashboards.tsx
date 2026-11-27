@@ -915,7 +915,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
         groups={groups}
         faders={faders}
         namedFolders={namedFolders}
-        returnFocus={() => (advancedFrom.current ? document.querySelector<HTMLElement>(`[data-widget="${advancedFrom.current}"] :is(button:not(:disabled), input[type="range"], input, select)`) : null)}
+        returnFocus={() => (advancedFrom.current ? document.querySelector<HTMLElement>(`[data-widget="${CSS.escape(advancedFrom.current)}"] :is(button:not(:disabled), input, select)`) : null)}
         onClose={(kind) => {
           if (kind === "look") setEditingLook(null);
           else if (kind === "group") setEditingGroup(null);
