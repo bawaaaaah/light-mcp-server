@@ -623,3 +623,29 @@ test("review: a question that cannot be shown does not turn later questions into
     for (const f of await fixtures(page)) if (!before.some((b) => b.id === f.id)) await api(page, "venue.fixture.delete", { id: f.id, force: true });
   }
 });
+
+test("review: an error while a question is drawn answers no and frees the way for the next one", async ({ page }) => {
+  await login(page);
+  await go(page, "Lieu");
+  const before = await fixtures(page);
+  try {
+    await api(page, "venue.fixture.put", { fixture: bar("rendu", "Rendu", 350) });
+    const row = page.locator("table.listing tbody tr", { hasText: "Rendu" });
+    await expect(row).toBeVisible();
+    // the window's own set-up fails once, after it was built
+    await page.evaluate(() => {
+      Object.defineProperty(document.body.style, "overflow", {
+        configurable: true,
+        get: () => "",
+        set: () => { delete (document.body.style as unknown as Record<string, unknown>).overflow; throw new Error("draw failed"); },
+      });
+    });
+    await row.getByRole("button", { name: "Supprimer Rendu" }).click();
+    await expect(page.locator(".ask-confirm")).toHaveCount(0);
+    expect((await fixtures(page)).some((f) => f.id === "rendu")).toBe(true); // answered no: nothing deleted
+    await row.getByRole("button", { name: "Supprimer Rendu" }).click();
+    await expect(page.locator(".ask-confirm")).toHaveCount(1);
+  } finally {
+    for (const f of await fixtures(page)) if (!before.some((b) => b.id === f.id)) await api(page, "venue.fixture.delete", { id: f.id, force: true });
+  }
+});

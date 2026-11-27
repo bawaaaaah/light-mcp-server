@@ -17,15 +17,6 @@ export function askConfirm(t: Texts, message: string, options: { yes?: string; d
   return new Promise((resolve) => {
     const host = document.createElement("div");
     let root: ReturnType<typeof createRoot> | undefined;
-    try {
-      document.body.appendChild(host);
-      root = createRoot(host);
-    } catch (e) {
-      // a window that cannot be shown must not leave every later question answered « non » without a word
-      open = false;
-      host.remove();
-      throw e;
-    }
     const answer = (value: boolean) => {
       open = false;
       resolve(value);
@@ -35,6 +26,16 @@ export function askConfirm(t: Texts, message: string, options: { yes?: string; d
         host.remove();
       });
     };
+    try {
+      document.body.appendChild(host);
+      // an error while the window is drawn answers « non » and frees the flag: later questions are not lost
+      root = createRoot(host, { onUncaughtError: () => answer(false) });
+    } catch (e) {
+      // a window that cannot be shown must not leave every later question answered « non » without a word
+      open = false;
+      host.remove();
+      throw e;
+    }
     root.render(
       <Modal label={message.split("\n")[0]!} className="narrow library-dialog ask-confirm" onClose={() => answer(false)}>
         <p className="ask-confirm-text">{message}</p>

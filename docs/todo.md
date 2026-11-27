@@ -14,6 +14,8 @@ Une seule fenêtre de confirmation dans toute l'interface : `askConfirm` (`web/s
 
 `web/src/components/Modal.tsx` : la pile des fenêtres (seule la dernière gère Tab et Échap) suit l'ordre des effets ; deux fenêtres montées dans le même rendu s'empilent à l'envers (l'enfant d'abord). À régler avec l'harmonisation de `Modal` prévue après la branche Réglages (règle `[role="dialog"] button` au toucher).
 
+À vérifier à ce moment-là, sous 44 px au toucher tant que la règle générale n'est pas là : les boutons « Annuler » et « Créer la copie et modifier » de `web/src/components/EditFixtureDefinition.tsx` (lignes 56-57) et « ⤒ Choisir un fichier .lightinstall » de `web/src/components/Installation.tsx` (ligne 282), tous dans une `Modal` (`role="dialog"`).
+
 ## ▶️ Point de reprise (2026-11-18) — à lire en premier
 
 Le travail continue avec un autre modèle. Branche de travail : `fix/t2-look-restart-mid-fade` (ne **jamais** fusionner dans `main` sans demander : `main` publie automatiquement).
