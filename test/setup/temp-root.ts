@@ -7,14 +7,16 @@
  * can hold a huge number of entries and files that are not ours.
  */
 import { randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const OWNER = ".owner";
-/** A dead run's marker outlives its directory by this long: a survivor (a child that outlived its parent, with no way to
- * kill it under Windows) may recreate the directory, and the next sweep must still find the marker to remove it again. */
+/** A dead run's marker outlives its directory by this long, counted from the last time its owner was seen alive (the marker's
+ * mtime, refreshed every MARKER_REFRESH_MS): a survivor (a child that outlived its parent, with no way to kill it under
+ * Windows) may recreate the directory, and the next sweep must still find the marker to remove it again. */
 const MARKER_GRACE_MS = 60 * 60 * 1000;
+const MARKER_REFRESH_MS = 10 * 60 * 1000;
 const marker = (dir: string): string => `${dir}${OWNER}`;
 const RUN_DIR = /^[a-z]+-[A-Za-z0-9]{6}$/;
 
@@ -78,8 +80,10 @@ export function sweepDeadRuns(root: string, now = Date.now()): void {
       const pid = ownerPid(file);
       if (pid === undefined || alive(pid) || !RUN_DIR.test(name)) continue;
       const dir = join(root, name);
-      if (existsSync(dir) && lstatSync(dir).isDirectory()) remove(dir);
-      if (!existsSync(dir) && now - statSync(file).mtimeMs > MARKER_GRACE_MS) rmSync(file, { force: true });
+      const entryStat = lstatSync(dir, { throwIfNoEntry: false });
+      if (entryStat?.isSymbolicLink()) unlinkSync(dir); // the link only, never its target
+      else if (entryStat?.isDirectory()) remove(dir);
+      if (!lstatSync(dir, { throwIfNoEntry: false }) && now - statSync(file).mtimeMs > MARKER_GRACE_MS) rmSync(file, { force: true });
     } catch {
       // this entry only: the sweep goes on
     }
@@ -111,6 +115,15 @@ export function makeRunDir(kind: string): string {
     }
     try {
       mkdirSync(dir, { mode: 0o700 });
+      // the marker's mtime says when its owner was last alive: the grace period of a dead run starts from there
+      setInterval(() => {
+        try {
+          const now = new Date();
+          utimesSync(marker(dir), now, now);
+        } catch {
+          // the marker is gone: the run was removed
+        }
+      }, MARKER_REFRESH_MS).unref();
       return dir;
     } catch (error) {
       rmSync(marker(dir), { force: true }); // the name was taken by something that is not ours
@@ -152,28 +165,57 @@ export function clearRunDir(dir: string): void {
 }
 
 /**
- * Reserves a directory for one process at a time: `server.lock` created exclusively, with the pid. A second claimant while
- * the holder lives throws; a lock whose holder died is taken over; a sequential restart finds the lock released. Returns
- * the release function (it removes the lock only if it is still ours).
+ * Reserves a directory for one process at a time. The claim is written whole (pid) to `server.lock.<pid>.tmp`, then
+ * hard-linked to `server.lock`: exclusive and atomic, and the lock never exists empty. A live holder makes a second
+ * claimant throw; a sequential restart finds the lock released. A dead holder's lock is taken over by renaming it away
+ * first (atomic: one claimant wins), and is only deleted if it still holds the dead pid that was read, so a lock taken
+ * meanwhile by a live process is put back. Returns the release function (it removes the lock only if it is still ours).
  */
 export function lockRunDir(dir: string): () => void {
   const file = join(assertRunDir(dir), "server.lock");
-  for (let attempt = 0; ; attempt++) {
-    try {
-      writeFileSync(file, String(process.pid), { flag: "wx", mode: 0o600 });
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || attempt > 0) throw error;
-      const holder = Number(readFileSync(file, "utf8"));
-      if (holder > 0 && holder !== process.pid && alive(holder)) throw new Error(`${dir} is in use by process ${holder}`);
-      rmSync(file, { force: true });
+  const claim = `${file}.${process.pid}.tmp`;
+  const pidIn = (path: string): number => Number(readFileSync(path, "utf8"));
+  writeFileSync(claim, String(process.pid), { mode: 0o600 });
+  try {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        linkSync(claim, file);
+        return () => {
+          try {
+            if (pidIn(file) === process.pid) rmSync(file, { force: true });
+          } catch {
+            // already gone
+          }
+        };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+      let holder: number;
+      try {
+        holder = pidIn(file);
+      } catch {
+        continue; // released between the two calls
+      }
+      if (holder > 0 && alive(holder)) throw new Error(`${dir} is in use by process ${holder}`);
+      const stale = `${file}.stale.${process.pid}`;
+      try {
+        renameSync(file, stale);
+      } catch {
+        continue; // another claimant took it over first
+      }
+      if (pidIn(stale) === holder) rmSync(stale, { force: true });
+      else {
+        try {
+          linkSync(stale, file); // not the dead lock we read: somebody's live one, put it back
+        } catch {
+          // somebody has already taken the lock again; theirs stands
+        }
+        rmSync(stale, { force: true });
+        throw new Error(`${dir} is in use`);
+      }
     }
+    throw new Error(`${dir}: could not take the lock`);
+  } finally {
+    rmSync(claim, { force: true });
   }
-  return () => {
-    try {
-      if (Number(readFileSync(file, "utf8")) === process.pid) rmSync(file, { force: true });
-    } catch {
-      // already gone
-    }
-  };
 }

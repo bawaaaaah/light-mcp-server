@@ -11,8 +11,8 @@
  *   children are not killed, the removal may fail on a locked file, and the next run sweeps the directory (its pid is dead).
  * - Under `--parallel` the coordinator has its own SIGINT handler that stops the pool and exits: this one then only kills
  *   and leaves the exit to it.
- * - The marker is next to the directory and is left at exit when the descendants could not be listed (Windows, `ps`
- *   failing): a survivor may recreate the directory, and the next sweeps, seeing the pid dead, remove it again for an hour.
+ * - The marker is next to the directory and is left at exit after a signal, or when the descendants could not be listed (Windows, `ps`
+ *   failing): a survivor may recreate the directory, and the next sweeps, seeing the pid dead, remove it again until an hour after the owner was last seen alive.
  * - In --watch mode this file is loaded once: `afterAll` empties the directory at the end of every cycle.
  */
 import { execFileSync } from "node:child_process";
@@ -57,12 +57,14 @@ const killDescendants = (): boolean => {
 
 process.on("exit", () => {
   // the marker stays unless every descendant is known to be dead: the next sweep then removes what a survivor recreates
-  removeRunDir(runDir, !killDescendants());
+  removeRunDir(runDir, !killDescendants() || signalled);
 });
 // `on`, not `once`: a second signal (mocha's launcher forwards SIGINT and then SIGTERM) must not kill the process by default
 // in the middle of the cleanup
+let signalled = false;
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   process.on(signal, () => {
+    signalled = true; // children may still be in the middle of a write: the marker stays at exit
     killDescendants();
     const code = 128 + constants.signals[signal];
     if (process.listenerCount(signal) > 1) {
