@@ -16,17 +16,32 @@ export function pressHandlers(env: Pick<WidgetEnv, "edit" | "confirmed">, mode: 
   const { edit } = env;
   return mode === "momentary"
     ? {
+        // a release only lets go of what this button's own press took (`data-held`: by the pointer or by a key): the key
+        // that closed an editor and comes up on the button the focus went back to, a right-click that opens a menu,
+        // never stops what they did not start
         onPointerDown: (e: PointerEvent<HTMLButtonElement>) => {
-          if (edit) return;
+          if (edit || e.button !== 0) return;
+          e.currentTarget.dataset.held = "pointer";
           e.currentTarget.setPointerCapture?.(e.pointerId); // released outside the button: still released
           on();
         },
-        onPointerUp: () => !edit && off(),
-        onPointerCancel: () => !edit && off(),
-        onKeyDown: (e: KeyboardEvent) => !edit && !e.repeat && (e.key === " " || e.key === "Enter") && on(),
-        onKeyUp: (e: KeyboardEvent) => !edit && (e.key === " " || e.key === "Enter") && off(),
+        onPointerUp: (e: PointerEvent<HTMLButtonElement>) => !edit && releaseHeld(e.currentTarget, "pointer", off),
+        onPointerCancel: (e: PointerEvent<HTMLButtonElement>) => !edit && releaseHeld(e.currentTarget, "pointer", off),
+        onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => {
+          if (edit || e.repeat || (e.key !== " " && e.key !== "Enter")) return;
+          e.currentTarget.dataset.held = "key";
+          on();
+        },
+        onKeyUp: (e: KeyboardEvent<HTMLButtonElement>) => !edit && (e.key === " " || e.key === "Enter") && releaseHeld(e.currentTarget, "key", off),
       }
     : { onClick: () => ((mode === "latch" || mode === "toggle") && active ? off() : env.confirmed(confirm, on)), ...noKeyRepeat };
+}
+
+/** Lets go if this button is held by `by` (and says it is not any more); a release of something else does nothing. */
+function releaseHeld(button: HTMLButtonElement, by: "pointer" | "key", off: () => void): void {
+  if (button.dataset.held !== by) return;
+  delete button.dataset.held;
+  off();
 }
 
 /** « Appuyer encore »: on a button armed by its first press. */
