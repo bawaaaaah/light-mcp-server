@@ -350,7 +350,8 @@ async function saveResponseDownload(res: Response, fallback: string): Promise<vo
 
 /**
  * How long a download's blob URL (and its link) stays valid. Chromium and WebKit read it as soon as the link is clicked,
- * so this is only a precaution: Safari on iOS asks "Download?" in a sheet, and the blob must outlive the tap on it.
+ * so this is only a precaution, not verified: Safari on iOS asks "Download?" in a sheet and may read the blob again at
+ * the tap on it.
  * N clicks in a burst keep N blobs for this long, which is fine for files of this size.
  */
 const BLOB_URL_LIFETIME_MS = 60_000;

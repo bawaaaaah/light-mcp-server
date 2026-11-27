@@ -33,10 +33,16 @@ export function SongsPage(): ReactElement {
     if (boardUrl.current) URL.revokeObjectURL(boardUrl.current);
     boardUrl.current = null;
   };
-  useEffect(() => dropBoard, []);
+  // a board that arrives after the page left must not make a URL nobody would let go
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; dropBoard(); };
+  }, []);
   const showBoard = (song: Song) =>
     void cmd<string>("export.board", { song: song.id })
       .then((svg) => {
+        if (!mounted.current) return;
         dropBoard();
         boardUrl.current = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
         setBoard({ title: song.title, svg, url: boardUrl.current });
