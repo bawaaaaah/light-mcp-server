@@ -141,12 +141,14 @@ test("iPhone 15: a swipe to the left closes the drawer, a short drag does not", 
   const page = await open("iPhone 15", "regisseur", "1234");
   await burger(page).click();
   await expect(drawer(page)).toBeVisible();
-  // real pointer input (the events a finger makes in Safari): a short drag first, then a clear swipe
+  await expect.poll(async () => (await drawer(page).boundingBox())!.x).toBe(0); // the slide is over
+  // real pointer input (the events a finger makes in Safari), on the drawer's title bar (no tile to be clicked):
+  // a short drag first, then a clear swipe
   const drag = async (from: number, to: number) => {
-    await page.mouse.move(from, 600);
+    await page.mouse.move(from, 30);
     await page.mouse.down();
-    await page.mouse.move((from + to) / 2, 604, { steps: 4 });
-    await page.mouse.move(to, 606, { steps: 4 });
+    await page.mouse.move((from + to) / 2, 32, { steps: 4 });
+    await page.mouse.move(to, 34, { steps: 4 });
     await page.mouse.up();
   };
   await drag(250, 220);

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, request as pwRequest, test as base, type APIRequestContext, type Dialog, type Locator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
 import { openPage } from "./nav.js";
+import { afterResize, openPage } from "./nav.js";
 import { command as runCommand } from "./command.js";
 import { onceDialog, onDialog } from "./dialogs.js";
 
@@ -10427,6 +10428,7 @@ test("motion settings: the show's default glide accepts decimals, rejects invali
     expect(await settings()).toEqual({ seconds: 2.5 }); // never « 4 », the keystroke on the way to « 45 »
     // The refusal sits in the flow on its own line under the row: never wider than the page, never over a button.
     const errorFits = async (width: number, lintName: string) => {
+      await afterResize(page);
       const measured = await page.locator("html").evaluate((html) => ({ scroll: html.ownerDocument.scrollingElement!.scrollWidth, inner: html.ownerDocument.defaultView!.innerWidth }));
       expect(measured.scroll, `no sideways scroll at ${width}`).toBeLessThanOrEqual(measured.inner);
       const box = (await settingError.boundingBox())!;
