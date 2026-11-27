@@ -3784,7 +3784,9 @@ select:disabled,
   display: block;
   font-weight: 600;
   white-space: nowrap;
-  flex-shrink: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .app.narrow header.top .status {
   flex: 1 1 0;

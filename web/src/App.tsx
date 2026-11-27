@@ -414,9 +414,9 @@ export function App(): ReactElement | null {
         </div>
         <div className="right">
           <span className={up ? "dot ok" : "dot ko"} title={up ? t.connected : t.disconnected} />
-          {/* Live in one tap from anywhere; on the Live itself it stays, marked, so the bar does not shift between pages */}
-          {narrow && allowed("live") && (
-            <button className={shown === "live" ? "live-button active" : "live-button"} aria-label={t.backToLive} aria-current={shown === "live" ? "page" : undefined} onClick={() => go("live")}>
+          {/* on the Live this says where we are (the title is hidden); on the other pages the fixed « ◉ Live » at the bottom takes the room back */}
+          {narrow && shown === "live" && allowed("live") && (
+            <button className="live-button active" aria-label={t.backToLive} aria-current="page" onClick={() => go("live")}>
               ◉ {t.live}
             </button>
           )}
