@@ -238,6 +238,11 @@ export class DmxEngine {
     return Object.fromEntries(this.programmer.get(universe) ?? []);
   }
 
+  /** What the DMX console forces now, per universe (those with none left out): the light:parked topic. */
+  parkedAll(): Record<number, Record<number, number>> {
+    return Object.fromEntries([...this.programmer].filter(([, m]) => m.size > 0).map(([u, m]) => [u, Object.fromEntries(m)]));
+  }
+
   setBlackout(on: boolean): void {
     if (on) this.audition?.cancel();
     if (on !== this.blackout) this.outputRevision++;

@@ -929,6 +929,7 @@ export class LightPlugin implements McpPlugin {
   liveTopics(): Record<string, LiveTopic> {
     let lastPreview = "";
     let lastPreviewAt = 0;
+    let lastParked: string | undefined; // undefined: nothing sent yet, so even "no forced channel" goes out once
     const universesParam = z.object({ universes: z.array(z.number().int().min(1).max(this.config.universes)).min(1).max(16) });
     return {
       dmx: {
@@ -959,6 +960,25 @@ export class LightPlugin implements McpPlugin {
           lastPreview = key;
           lastPreviewAt = now;
           return update;
+        },
+      },
+      /**
+       * What the DMX console forces, per universe (`{ universes: { "1": { "10": 200 } } }`, those with none left out), whenever it
+       * changes (dmx.set, dmx.release, a release of everything) and once at every subscription: the consoles show this, whoever forced.
+       */
+      parked: {
+        channel: "control",
+        source: "frame",
+        subscribe: () => {
+          lastParked = undefined; // the next frame sends the state, to the new subscriber too
+          return { key: "all", params: {} };
+        },
+        encode: () => {
+          const universes = this.engine.parkedAll();
+          const key = JSON.stringify(universes);
+          if (key === lastParked) return null;
+          lastParked = key;
+          return { universes };
         },
       },
       state: { channel: "control" },
