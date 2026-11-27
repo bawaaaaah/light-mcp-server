@@ -91,6 +91,8 @@ export interface Drag {
   rh: number;
   /** The least height a widget of this kind may be resized to, in cells (`minHeight`). */
   minH?: number;
+  /** The layout was kept for undo at the first real change (a click that selects changes nothing). */
+  remembered?: boolean;
 }
 
 /** The least height, in cells, a kind of widget can be given: a DCA holds a rail, its level, M, F, the colour dot and its name. */
@@ -129,7 +131,8 @@ export function dragged(g: Drag, clientX: number, clientY: number, step: number,
     }
     if (g.mode.includes("n")) {
       // the top edge stops where the least height is left: pulled down, it never slides the widget
-      y = Math.min(q(g.y0 + dy), g.y0 + g.h0 - Math.max(step, g.minH ?? 0));
+      // and never above the grid's top: the height is what is left under that line, not what the pull asked for
+      y = Math.max(0, Math.min(q(g.y0 + dy), g.y0 + g.h0 - Math.max(step, g.minH ?? 0)));
       h = g.h0 + g.y0 - y;
     }
   }

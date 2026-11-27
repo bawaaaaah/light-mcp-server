@@ -142,6 +142,14 @@ describe("dashboard layout", () => {
     }
   });
 
+  it("never lets a top corner go above the grid's top, nor grow the widget for it", () => {
+    for (const mode of ["nw", "ne"] as const) {
+      const pulled = { id: "f", mode, x0: 0, y0: 0, w0: 1, h0: 3, px: 0, py: 0, cw: 80, rh: 20, minH: 3 };
+      expect(dragged(pulled, 0, -200, 1, 12), mode).to.include({ y: 0, h: 3 }); // pulled 10 rows above the top: stays
+      expect(dragged({ ...pulled, minH: undefined, y0: 1, h0: 2 }, 0, -200, 1, 12), mode).to.include({ y: 0, h: 3 }); // grows only up to the top
+    }
+  });
+
   it("says which widgets do nothing without a target, and which faders open their menu off the track", () => {
     expect((["look", "section", "snapshot", "position", "target", "group-fader", "channel-fader"] as const).map(targetRequired)).to.deep.equal([true, true, true, true, true, true, true]);
     expect((["xy", "colours", "zones", "motion-lock", "panic", "label"] as const).map(targetRequired)).to.deep.equal([false, false, false, false, false, false]);
