@@ -1,9 +1,11 @@
 import { devices, expect, test, webkit, type Browser, type Page } from "@playwright/test";
+import { openPage } from "./nav.js";
 
 /**
  * The page drawer below 1000 px (phone, tablet in portrait), in WebKit with the iPhone and iPad profiles:
  * a one-line header with ☰ and « ◉ Live », the five groups in a drawer, closed by a choice, Escape, the
- * backdrop or a swipe, the focus kept inside and handed back to ☰.
+ * backdrop or a swipe, the focus kept inside and handed back to ☰, « ◉ Live » fixed at the bottom of the other
+ * pages, « Compte » in place of ☰ for a volunteer.
  */
 test.use({ trace: "off", screenshot: "off" });
 test.setTimeout(90_000);
@@ -68,7 +70,7 @@ for (const device of ["iPhone 15", "iPad (gen 7)"]) {
     await expect(page.locator(".page-title")).toHaveText("Réglages");
     await expect(live).not.toHaveAttribute("aria-current", "page");
     await live.click();
-    await expect(page.locator(".page-title")).toHaveText("Live");
+    await expect(page.locator(".page-title")).toHaveCount(0); // « ◉ Live » says it, the show's name keeps the room
     await expect(live).toHaveAttribute("aria-current", "page");
 
     // a tap on the backdrop closes it
@@ -79,38 +81,95 @@ for (const device of ["iPhone 15", "iPad (gen 7)"]) {
   });
 }
 
-test("iPhone 15: a swipe to the left closes the drawer", async () => {
+test("iPhone 15: « ◉ Live » is fixed at the bottom of every page but the Live, and the show badge is finger-sized", async () => {
+  const page = await open("iPhone 15", "regisseur", "1234");
+  const fab = page.locator("button.live-fab");
+  await expect(fab).toHaveCount(0); // nothing over the playing area
+  const badge = (await page.locator("header.top .show-name").boundingBox())!;
+  expect(badge.height).toBeGreaterThanOrEqual(44);
+  expect(badge.x).toBeGreaterThan((await burger(page).boundingBox())!.x + 44); // kept apart from ☰
+  await openPage(page, "Réglages");
+  await expect(fab).toBeVisible();
+  const { width, height } = devices["iPhone 15"]!.viewport;
+  const at = (await fab.boundingBox())!;
+  expect(at.height).toBeGreaterThanOrEqual(44);
+  expect(at.y + at.height).toBeLessThanOrEqual(height);
+  expect(at.x + at.width).toBeLessThanOrEqual(width);
+  expect(at.y).toBeGreaterThan(height / 2); // in the lower half, under the thumb
+  await page.evaluate("window.scrollTo(0, document.body.scrollHeight)");
+  expect(Math.round((await fab.boundingBox())!.y)).toBe(Math.round(at.y)); // fixed
+  await fab.click();
+  await expect(fab).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Revenir au Live" })).toHaveAttribute("aria-current", "page");
+  await page.context().close();
+});
+
+test("iPad (gen 7): a drawer left open does not come back after a turn to landscape and back", async () => {
+  const page = await open("iPad (gen 7)", "regisseur", "1234");
+  await burger(page).click();
+  await expect(drawer(page)).toBeVisible();
+  await page.setViewportSize({ width: 1180, height: 820 }); // landscape: the side bar
+  await expect(page.locator("button.menu-button")).toHaveCount(0);
+  await page.setViewportSize({ width: 820, height: 1180 }); // portrait again
+  await expect(burger(page)).toBeVisible();
+  await expect(drawer(page)).toBeHidden();
+  await expect(page.locator(".app")).not.toHaveClass(/drawer-open/);
+  expect(await page.evaluate("document.querySelector('.main-col').inert")).toBe(false);
+  await page.context().close();
+});
+
+test("iPhone 15 landscape: the drawer shows the pages as tiles, and its foot scrolls with them", async () => {
+  const page = await open("iPhone 15 landscape", "regisseur", "1234");
+  await burger(page).click();
+  const tiles = await drawer(page).locator("nav.pages .tab").all();
+  expect(tiles.length).toBe(14);
+  const height = devices["iPhone 15 landscape"]!.viewport.height;
+  const cols = new Set<number>();
+  for (const tile of tiles) {
+    const b = (await tile.boundingBox())!;
+    expect(b.height).toBeGreaterThanOrEqual(47.5);
+    cols.add(Math.round(b.x));
+  }
+  expect(cols.size).toBeGreaterThanOrEqual(3); // a grid, not one column
+  await drawer(page).locator(".drawer-body").evaluate((el) => (el.scrollTop = el.scrollHeight));
+  const out = (await drawer(page).getByRole("button", { name: "Quitter" }).boundingBox())!;
+  expect(out.y + out.height).toBeLessThanOrEqual(height);
+  await page.context().close();
+});
+
+test("iPhone 15: a swipe to the left closes the drawer, a short drag does not", async () => {
   const page = await open("iPhone 15", "regisseur", "1234");
   await burger(page).click();
   await expect(drawer(page)).toBeVisible();
-  // WebKit has no Touch constructor: events carrying the touch lists are enough for the handlers
-  await page.evaluate(() => {
-    const el = document.querySelector("aside.sidebar")!;
-    const fire = (type: string, x: number, y: number) => {
-      const event = new Event(type, { bubbles: true, cancelable: true });
-      const list = [{ clientX: x, clientY: y }];
-      Object.defineProperties(event, { touches: { value: type === "touchend" ? [] : list }, changedTouches: { value: list } });
-      el.dispatchEvent(event);
-    };
-    fire("touchstart", 250, 400);
-    fire("touchend", 120, 410);
-  });
+  // real pointer input (the events a finger makes in Safari): a short drag first, then a clear swipe
+  const drag = async (from: number, to: number) => {
+    await page.mouse.move(from, 600);
+    await page.mouse.down();
+    await page.mouse.move((from + to) / 2, 604, { steps: 4 });
+    await page.mouse.move(to, 606, { steps: 4 });
+    await page.mouse.up();
+  };
+  await drag(250, 220);
+  await expect(drawer(page)).toBeVisible();
+  await drag(280, 60);
   await expect(drawer(page)).toBeHidden();
   await page.context().close();
 });
 
-test("iPhone 15, volunteer: the drawer holds Live and My account only, with language and sign out", async () => {
+test("iPhone 15, volunteer: « Compte » replaces ☰, with language and sign out at the foot of the account page", async () => {
   const page = await open("iPhone 15", "benevole", "5678");
-  await expect(burger(page)).toBeVisible();
-  await burger(page).click();
-  await expect(drawer(page).locator("nav.pages button")).toHaveText(["Live", "Mon compte"]);
-  await expect(drawer(page).getByLabel("Langue")).toBeVisible();
-  await drawer(page).getByRole("button", { name: "Mon compte" }).click();
+  await expect(burger(page)).toHaveCount(0);
+  const account = page.getByRole("button", { name: "Compte", exact: true });
+  expect((await account.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await account.click();
   await expect(page.locator(".page-title")).toHaveText("Mon compte");
-  await page.getByRole("button", { name: "Revenir au Live" }).click();
-  await expect(page.locator(".page-title")).toHaveText("Live");
-  await burger(page).click();
-  await drawer(page).getByRole("button", { name: "Quitter" }).click();
+  await expect(account).toHaveAttribute("aria-current", "page");
+  await expect(page.locator("main").getByLabel("Langue")).toBeVisible();
+  await expect(page.locator("button.live-fab")).toBeVisible();
+  await page.locator("button.live-fab").click();
+  await expect(page.locator("button.live-fab")).toHaveCount(0);
+  await account.click();
+  await page.locator("main").getByRole("button", { name: "Quitter" }).click();
   await expect(page.locator("form.pin-login")).toBeVisible();
   await page.context().close();
 });
