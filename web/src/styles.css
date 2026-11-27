@@ -3830,6 +3830,10 @@ select:disabled,
   font-weight: 600;
   box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
 }
+/* what the page scrolls into view (focus, anchors) stays clear of the button */
+html:has(.app.narrow.with-live-fab) {
+  scroll-padding-bottom: calc(5em + env(safe-area-inset-bottom, 0px));
+}
 /* room under the last line of a page, so the button never hides it */
 .app.narrow.with-live-fab main {
   padding-bottom: calc(5.5em + env(safe-area-inset-bottom, 0px));
