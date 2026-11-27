@@ -57,7 +57,7 @@ const TEMPERATURE = /(warm|cold|cool)|\b(ww|cw|chaud|froid)\b/;
 /** Colour channels that tune the colour rather than light a zone (« Color balancing red », « Red Tone »): never a zone. */
 const TUNING = /(balanc|saturation|\btone\b|temperature|macro|preset|select|speed|program|correction)/;
 /** A range of a colour channel that runs a function rather than sets a level (« Strobe slow-fast », « Sound active », « Fade in »). */
-const FUNCTION_STEMS = ["strob", "sound", "music", "\\bauto(?:matic)?\\b", "program", "macro", "chase", "spin", "scan", "jump", "random", "pulse", "flash", "alternat", "\\bshow\\b", "rotat", "\\bprog\\b", "\\bprg\\b", "\\bauto-?(?:run|mode)\\b", "built-?in", "sequenc", "scene", "preset", "\\bfx\\b", "crossfad", "transition", "blinder", "\\bbeat", "\\bs2l\\b", "sound2light", "microphone", "\\bmic\\b"];
+const FUNCTION_STEMS = ["strob", "sound", "music", "\\bauto(?:matic)?\\b", "program", "macro", "chase", "spin", "scan", "jump", "random", "pulse", "flash", "alternat", "\\bshow\\b", "rotat", "\\bprog\\b", "\\bprg\\b", "\\bauto-?(?:run|mode)\\b", "built[- ]?in", "sequenc", "\\bscene(?:s|\\s*\\d+)?\\b", "preset", "\\bfx\\b", "crossfad", "transition", "blinder", "\\bbeat", "\\bs2l\\b", "sound2light", "microphone", "\\bmic\\b"];
 const FUNCTION = new RegExp([...FUNCTION_STEMS, "fade (in|out)"].join("|"));
 
 const plain = (name: string) =>
@@ -98,7 +98,9 @@ const COLOUR_NAME = /\b(red|green|blue|white|amber|uv|ultra ?violet|lime|warm|co
 const EFFECT = /\b(rainbow|effect|blink|wave|speed|gradient|fad|puls|cycl|chang|chas|twinkl|flicker|breath|shak|run(?:s|ning|ner)?\b|sweep|pattern|audio|rate|hz)|\d\s*hz\b/;
 /** A segment that says nothing runs: the negation bears on the function itself (« No effect », « No strobe », « No function »), or it is unused. */
 const NEGATABLE = [...FUNCTION_STEMS.map((stem) => `${stem.replace(/\\b/g, "")}\\w*`), "effect\\w*", "function", "fade\\w*", "change"].join("|");
-const NEUTRAL = new RegExp(`^(?:no|not|without)\\s+(?:\\w+\\s+)?(?:${NEGATABLE}|light|colou?r|output)$|^(?:unused|nothing|not used)$`);
+/** What may follow a negated word without making it a description of more: punctuation, numbers, percentages, intervals (« No function. », « No effect 1 », « No function 0-10 »). */
+const NEGATION_TAIL = "[\\s.,;:!?\\d%~\\u2013-]*";
+const NEUTRAL = new RegExp(`^(?:no|not|without)\\s+(?:\\w+\\s+)?(?:${NEGATABLE}|light|colou?r|output)${NEGATION_TAIL}$|^(?:unused|nothing|not used)$`);
 /** « Strobe off », « Sound inactive »: a negation after the word says nothing runs only when it is the WHOLE label (outside brackets): anything after it (« Strobe off to fast ») is a function. */
 /** A negated function followed by more words (« No strobe to fast strobe », « No strobe ... fast »): the label goes on describing a function, it is no negation of the whole. */
 const NEGATED_START = new RegExp(`^(?:no|not|without)\\s+(?:\\w+\\s+)?(?:${NEGATABLE})\\b`);
