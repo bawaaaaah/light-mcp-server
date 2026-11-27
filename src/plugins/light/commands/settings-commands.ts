@@ -28,7 +28,7 @@ export function registerSettingsCommands(common: ShowCommandScope): void {
       // the lock (T26) has its own commands and rights: show:write must not lift it; forgottenFixtures is internal state of the delete and restore
       .omit({ schemaVersion: true, kind: true, motionLock: true, forgottenFixtures: true })
       .extend({
-        forgottenFixtures: z.never().optional(), // refused, not ignored
+        forgottenFixtures: z.unknown().optional().refine((v) => v === undefined, { error: () => say("forgottenFixtures est interne et ne se règle pas", "forgottenFixtures is internal and cannot be set") }), // refused, not ignored
         grandMasterSmoothing: FaderSmoothingSchema.nullable().optional(),
         safeLook: z.string().min(1).nullable().optional().describe("the look « Panic neutre » plays; null: none"),
         safeSnapshot: z.string().min(1).nullable().optional().describe("the snapshot « Panic neutre » recalls (wins over safeLook); null: none"),

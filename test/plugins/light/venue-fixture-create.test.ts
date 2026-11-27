@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
 import { PROMPTS } from "../../../src/plugins/light/mcp-prompts.js";
+import { inLang } from "../../../src/core/lang.js";
 import { systemContext } from "../../../src/plugins/light/commands/registry.js";
 
 /** « Ajouter un appareil » never replaces a fixture already patched: venue.fixture.put with `create` refuses an existing id. */
@@ -92,6 +93,33 @@ describe("venue.fixture.put create (B1)", () => {
     let code = "";
     await run("show.settings.set", { forgottenFixtures: { x: { absent: true } } }).catch((e: { code?: string }) => (code = e.code ?? ""));
     expect(code).to.equal("invalid");
+    let message = "";
+    await run("show.settings.set", { forgottenFixtures: { x: { absent: true } } }).catch((e: Error) => (message = e.message));
+    expect(message).to.equal("forgottenFixtures est interne et ne se règle pas");
+    await inLang("en", () => run("show.settings.set", { forgottenFixtures: {} }).catch((e: Error) => (message = e.message)));
+    expect(message).to.equal("forgottenFixtures is internal and cannot be set");
+  });
+
+  it("a freeze that cannot be given back keeps the absence and the rest position, and is said", async () => {
+    await run("venue.fixture.put", { fixture: { id: "head", name: "Head", manufacturer: "Test", model: "Spot 7", mode: "Standard", universe: 1, address: 300 }, create: true });
+    await run("position.rest.set", { fixtures: ["head"], pan: 0.2, tilt: 0.8 });
+    await run("motion.freeze", { fixtures: ["head"], level: "hard" });
+    await run("venue.fixture.presence", { fixtures: ["head"], present: false });
+    await run("venue.fixture.delete", { id: "head", force: true });
+    const gone = (await run("history.deleted", { collection: "fixtures" })) as { id: string; stamp: string }[];
+    // the freeze cannot be given back (the lamp's definition gone, say): the command refuses
+    const freeze = plugin.commands.get("motion.freeze") as unknown as { run: () => unknown };
+    const original = freeze.run;
+    freeze.run = () => { throw new Error("aucune lyre installée à figer"); };
+    try {
+      const result = (await run("history.restore", { collection: "fixtures", id: "head", stamp: gone.find((g) => g.id === "head")!.stamp })) as { warning?: string };
+      expect(result.warning).to.contain("gel");
+    } finally {
+      freeze.run = original;
+    }
+    expect(plugin.runtime.settings.absentFixtures).to.include("head");
+    expect(plugin.runtime.settings.restPositions.head).to.deep.equal({ pan: 0.2, tilt: 0.8 });
+    expect(plugin.runtime.settings.forgottenFixtures).to.deep.equal({});
   });
 
   it("the QLC+ import report speaks French, without the words of the code (M4)", async () => {

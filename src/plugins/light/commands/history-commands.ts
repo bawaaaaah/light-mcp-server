@@ -101,13 +101,20 @@ export function registerHistoryCommands(common: ShowCommandScope, { looksOn, put
       // what the delete erased of the show's state about it (absent, rest position, motion lock) comes back with it
       if (forgotten) {
         // frozen first: an absent head is not an installed one, there is nothing to freeze
-        if (forgotten.lock) await reg.invoke("motion.freeze", { fixtures: [i], level: forgotten.lock }, systemContext());
+        // a freeze that cannot be given back (its definition gone) loses neither the absence nor the rest position: it is said
+        let lockLost = "";
+        if (forgotten.lock) await reg.invoke("motion.freeze", { fixtures: [i], level: forgotten.lock }, systemContext()).catch((e: Error) => { lockLost = e.message; });
         const { [i]: _used, ...others } = show.settings.forgottenFixtures;
         show.saveSettings({
           forgottenFixtures: others,
           ...(forgotten.absent && !show.settings.absentFixtures.includes(i) ? { absentFixtures: [...show.settings.absentFixtures, i] } : {}),
           ...(forgotten.rest ? { restPositions: { ...show.settings.restPositions, [i]: forgotten.rest } } : {}),
         });
+        if (lockLost) {
+          const said = say(`le gel n'a pas pu être rendu : ${lockLost}`, `the freeze could not be given back: ${lockLost}`);
+          const r = result as { warning?: string };
+          return { ...r, warning: r.warning ? `${r.warning} ; ${said}` : said };
+        }
       }
       return result;
     },
