@@ -1079,7 +1079,7 @@ test("T3: a DCA cannot be made shorter than 3 rows by its corner or by ⇡, and 
     const place = page.locator(".editor .hint");
     await expect(place).toHaveText("0,0 · 1×4");
     const undo = page.getByRole("button", { name: "Défaire", exact: true });
-    while (await undo.isEnabled()) await undo.click(); // the selecting click already left a step: start from none
+    await expect(undo).toBeDisabled(); // the click that selected it changed nothing: no step to undo
     // the bottom corner pulled up out of the grid: 3 rows is where it stops
     const handle = (await cell.locator(".handle.se").boundingBox())!;
     const from = { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 };
@@ -1107,46 +1107,67 @@ test("T3: a DCA cannot be made shorter than 3 rows by its corner or by ⇡, and 
   });
 });
 
-for (const [width, height] of [
-  [820, 1180],
-  [1024, 768],
-  [1280, 800],
+/** [w, h, lines expected with limits, lines expected without] for a DCA of w columns and h rows. */
+type NameCase = [number, number, number, number];
+const NAME_CASES: Record<"touch" | "mouse", NameCase[]> = {
+  touch: [
+    [1, 3, 1, 1], // no room for a second line
+    [1, 4, 2, 2], // the rail stays long
+    [2, 3, 1, 2], // M and F side by side: room, unless a line of limits takes it
+    [3, 3, 1, 2],
+  ],
+  mouse: [
+    [1, 3, 1, 2], // short rows: two lines fit without limits
+    [1, 4, 2, 2],
+    [2, 3, 1, 2],
+  ],
+};
+for (const [kind, width, height] of [
+  ["touch", 820, 1180],
+  ["touch", 1024, 768],
+  ["touch", 1280, 800],
+  ["mouse", 1440, 900],
 ] as const) {
-  test(`T4 (${width}): a DCA's long name is on two lines where the cell has the room, else on one cut by an ellipsis, never cut in a line`, async ({ browser }) => {
-    const { ctx, page } = await touchPage(browser, width, height);
+  test(`T4 (${kind} ${width}): a DCA's long name is on two lines where the cell keeps a rail of 40 px, else on one cut by an ellipsis`, async ({ browser }) => {
+    const ctx = await browser.newContext({ hasTouch: kind === "touch", viewport: { width, height }, baseURL: `http://127.0.0.1:${PORT}`, locale: "fr-FR" });
+    const page = await ctx.newPage();
     const dash = ((await desk(page, "dashboard.list")) as Dashboard[])[0]!;
     const target = dash.widgets.find((w) => w.kind === "group-fader" && w.target)!.target;
     const group = ((await desk(page, "group.list")) as { id: string; name: string }[]).find((g) => g.id === target)!;
-    const long = "Un groupe au nom vraiment tres long pour le voir";
+    const long = "Contres bleus et rouges du fond et encore quelques mots pour le voir";
     try {
-      await desk(page, "group.put", { group: { ...group, name: long } });
       await withDashboards(page, async () => {
-        await reviewDashboard(page, [
-          { kind: "group-fader", target, x: 0, y: 0, w: 1, h: 3 }, // one line: no room for a second
-          { kind: "group-fader", target, x: 2, y: 0, w: 1, h: 4 }, // two lines: the rail stays long
-          { kind: "group-fader", target, x: 4, y: 0, w: 2, h: 3 }, // two lines: M and F side by side
-        ]);
-        await login(page);
-        await openReview(page);
-        const read = (i: number) =>
-          page.locator(".dgrid .cell").nth(i).evaluate((cell) => {
-            const label = cell.querySelector("label")!;
-            const line = Number.parseFloat(getComputedStyle(label).lineHeight);
-            return {
-              lines: Math.round(label.getBoundingClientRect().height / line),
-              clipped: label.scrollHeight > label.clientHeight + 1, // text left out, ended by « … »
-              inside: label.getBoundingClientRect().bottom <= cell.getBoundingClientRect().bottom + 0.5,
-              title: label.getAttribute("title"),
-              rail: cell.querySelector(".track")!.getBoundingClientRect().height,
-            };
-          });
-        const [a, b, c] = [await read(0), await read(1), await read(2)];
-        expect([a.lines, a.clipped, a.inside]).toEqual([1, true, true]);
-        expect([b.lines, b.clipped, b.inside]).toEqual([2, true, true]);
-        expect([c.lines, c.inside]).toEqual([2, true]);
-        expect(Math.min(a.rail, b.rail, c.rail)).toBeGreaterThanOrEqual(39.5);
-        for (const x of [a, b, c]) expect(x.title).toBe(long); // the whole name, in the title
-        await expect(page.locator(".dgrid .cell").first().getByText(long)).toHaveCount(1); // and for a screen reader: the text itself
+        for (const withLimits of [true, false]) {
+          await desk(page, "group.put", { group: { ...group, name: long, ...(withLimits ? { limits: { min: 0.1, max: 0.9 } } : {}) } });
+          const cases = NAME_CASES[kind];
+          await reviewDashboard(page, cases.map(([w, h], k) => ({ kind: "group-fader", target, x: [0, 2, 4, 7][k]!, y: 0, w, h })));
+          await page.goto("/");
+          if (!(await page.locator("header.top").count())) await login(page);
+          await openReview(page);
+          const read = (i: number) =>
+            page.locator(".dgrid .cell").nth(i).evaluate((cell) => {
+              const name = cell.querySelector(".dca-name")!;
+              const line = Number.parseFloat(getComputedStyle(cell.querySelector("label")!).lineHeight);
+              const room = cell.getBoundingClientRect();
+              return {
+                lines: Math.round(name.getBoundingClientRect().height / line),
+                inside: name.getBoundingClientRect().bottom <= room.bottom + 0.5 && cell.querySelector("label")!.getBoundingClientRect().bottom <= room.bottom + 0.5,
+                title: cell.querySelector("label")!.getAttribute("title"),
+                rail: cell.querySelector(".track")!.getBoundingClientRect().height,
+                limits: cell.querySelector(".limits") !== null,
+              };
+            });
+          for (const [i, [w, h, withL, withoutL]] of cases.entries()) {
+            const got = await read(i);
+            const where = `${w}x${h} ${withLimits ? "with" : "without"} limits`;
+            expect(got.lines, where).toBe(withLimits ? withL : withoutL);
+            expect(got.inside, `${where}: nothing cut by the cell`).toBe(true);
+            expect(got.rail, `${where}: the rail`).toBeGreaterThanOrEqual(39.5); // the promised floor, whatever the name
+            expect(got.title, where).toBe(long); // the whole name, in the title
+            expect(got.limits, where).toBe(withLimits);
+          }
+          await expect(page.locator(".dgrid .cell").first().getByText(long)).toHaveCount(1); // and for a screen reader: the text itself
+        }
       });
     } finally {
       await desk(page, "group.put", { group });
@@ -1154,6 +1175,67 @@ for (const [width, height] of [
     }
   });
 }
+
+test("T6: the smoothing mark stays beside a truncated DCA name", async ({ browser }) => {
+  const { ctx, page } = await touchPage(browser, 1024, 768);
+  const dash = ((await desk(page, "dashboard.list")) as Dashboard[])[0]!;
+  const target = dash.widgets.find((w) => w.kind === "group-fader" && w.target)!.target;
+  const group = ((await desk(page, "group.list")) as { id: string; name: string; master?: object }[]).find((g) => g.id === target)!;
+  try {
+    await desk(page, "group.put", { group: { ...group, name: "Un nom de groupe vraiment tres long pour le voir", master: { ...group.master, smoothing: { curve: "linear", msPerStep: 20 } } } });
+    await withDashboards(page, async () => {
+      await reviewDashboard(page, [
+        { kind: "group-fader", target, x: 0, y: 0, w: 1, h: 3 },
+        { kind: "group-fader", target, x: 2, y: 0, w: 1, h: 4 },
+      ]);
+      await login(page);
+      await openReview(page);
+      for (const i of [0, 1]) {
+        const cell = page.locator(".dgrid .cell").nth(i);
+        await expect(cell.locator(".smoothed-mark")).toBeVisible();
+        // really seen: what is under the mark's centre is the mark, not the cell's edge or a cut line
+        const seen = await cell.locator(".smoothed-mark").evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest(".smoothed-mark") === el && r.width > 0;
+        });
+        expect(seen).toBe(true);
+      }
+    });
+  } finally {
+    await desk(page, "group.put", { group });
+    await ctx.close();
+  }
+});
+
+test("T7: a momentary look and Blackout let go when the key is held and the focus moves on", async ({ page }) => {
+  const sent: string[] = [];
+  page.on("request", (r) => {
+    const m = /\/commands\/(look\.go|look\.stop|blackout)$/.exec(r.url());
+    if (m) sent.push(`${m[1]}${m[1] === "blackout" ? (JSON.parse(r.postData() ?? "{}") as { on?: boolean }).on : ""}`);
+  });
+  await withDashboards(page, async () => {
+    await reviewDashboard(page, [
+      { kind: "look", target: "masks", mode: "momentary", x: 0, y: 0, w: 2, h: 1 },
+      { kind: "blackout", mode: "momentary", x: 2, y: 0, w: 2, h: 1 },
+    ]);
+    await login(page);
+    await openReview(page);
+    await page.locator('[data-widget="w0"] button').focus();
+    await page.keyboard.down("Space");
+    await expect.poll(() => sent).toEqual(["look.go"]);
+    await page.keyboard.press("Tab"); // the key comes up on another control
+    await expect.poll(() => sent).toEqual(["look.go", "look.stop"]);
+    await page.keyboard.up("Space");
+    await expect(page.locator('[data-widget="w0"] button')).not.toHaveAttribute("data-held", /.*/);
+    sent.length = 0;
+    await page.locator('[data-widget="w1"] button').focus();
+    await page.keyboard.down("Space");
+    await expect.poll(() => sent).toEqual(["blackouttrue"]);
+    await page.keyboard.press("Tab");
+    await expect.poll(() => sent).toEqual(["blackouttrue", "blackoutfalse"]);
+    await page.keyboard.up("Space");
+  });
+});
 
 test("T5: the Tap's microphone is 44 px wide on a finger", async ({ browser }) => {
   for (const [width, height] of [
