@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { cmd, lightState } from "../api";
 import { useT } from "../i18n-context";
-import { stream } from "../ws";
+import { control, stream } from "../ws";
 import { quoted } from "../typography";
 import { FixtureReset } from "../components/FixtureReset";
 import type { ChannelExplanation, ResetPreview } from "../../../src/plugins/light/show/runtime";
@@ -235,8 +235,10 @@ export function ConsolePage(): ReactElement {
   const [count, setCount] = useState(1);
   /** The last output values received, kept with their universe: another universe never shows them. */
   const [frame, setFrame] = useState<{ universe: number; values: Uint8Array } | null>(null);
-  /** The forced channels, kept with the universe they were read for: another universe never shows them. */
-  const [forced, setForced] = useState<{ universe: number; channels: Record<number, number> }>({ universe: 1, channels: {} });
+  /** What the server says is forced, per universe (light:parked), whoever forced it; null until its first message. */
+  const [published, setPublished] = useState<Record<number, Record<number, number>> | null>(null);
+  /** Gestures made here and not yet confirmed by a message: shown at once, dropped at the next one (null: let go). */
+  const [optimistic, setOptimistic] = useState<Record<number, Record<number, number | null>>>({});
   const [patch, setPatch] = useState<Patched[] | null>(null);
   const [patchedOnly, setPatchedOnly] = useState(() => {
     try {
@@ -280,61 +282,21 @@ export function ConsolePage(): ReactElement {
   /** The fader moves waiting for the next frame, by universe then channel. */
   const pending = useRef(new Map<number, Map<number, number>>());
   const timer = useRef<number | null>(null);
-  /** The universe on screen now: a reply about another universe must not touch what is shown. */
+  /** The universe on screen now: an answer about another universe must not touch what is shown. */
   const shown = useRef(universe);
   shown.current = universe;
-  const parked = forced.universe === universe ? forced.channels : {};
+  const parked = useMemo(() => {
+    const forced = { ...published?.[universe] };
+    for (const [channel, value] of Object.entries(optimistic[universe] ?? {})) if (value === null) delete forced[Number(channel)];
+    else forced[Number(channel)] = value;
+    return forced;
+  }, [published, optimistic, universe]);
   const values = frame?.universe === universe ? frame.values : null;
-  /** The gestures made while a request about a universe is out: a channel moved (its value) or let go (null). */
-  type Later = { cleared: boolean; moves: Map<number, number | null> };
-  const flights = useRef(new Map<number, Set<Later>>());
-  const startFlight = (u: number): Later => {
-    const later: Later = { cleared: false, moves: new Map() };
-    flights.current.set(u, (flights.current.get(u) ?? new Set()).add(later));
-    return later;
-  };
-  const noteGesture = (u: number, channel: number, value: number | null) => {
-    for (const later of flights.current.get(u) ?? []) later.moves.set(channel, value);
-  };
-  /** The whole universe let go: what a request out reports as forced is stale, only the gestures after this one count. */
-  const noteCleared = (u: number) => {
-    for (const later of flights.current.get(u) ?? []) {
-      later.cleared = true;
-      later.moves.clear();
-    }
-  };
-  /** What a reply says about the forced channels, with the gestures made since the request kept on top. */
-  const withLater = (p: Record<number, number>, later: Later): Record<number, number> => {
-    const merged = later.cleared ? {} : { ...p };
-    for (const [channel, value] of later.moves) if (value === null) delete merged[channel];
-    else merged[channel] = value;
-    return merged;
-  };
-  /** Changes the forced channels of a universe; nothing happens if another universe is on screen by now. */
-  const changeParked = (u: number, change: (p: Record<number, number>) => Record<number, number>) => {
-    if (shown.current === u) setForced((f) => ({ universe: u, channels: change(f.universe === u ? f.channels : {}) }));
-  };
-  /** A refusal or a failed read of a universe: said if it is on screen, and its forced channels read again. */
-  const failed = (u: number, e: Error) => {
+  const guess = (u: number, moves: Record<number, number | null>) => setOptimistic((o) => ({ ...o, [u]: { ...o[u], ...moves } }));
+  /** A refusal: said if its universe is on screen, and the gestures it refused are no longer shown. */
+  const refused = (u: number, e: Error) => {
     if (shown.current === u) setError(e.message);
-    reloadParked(u);
-  };
-  /** Reads a universe again: its forced channels (a failed read shows none, and says so) and, if no frame came yet, its values. */
-  const reloadParked = (u: number) => {
-    const later = startFlight(u);
-    const done = () => flights.current.get(u)?.delete(later);
-    void cmd<{ values?: number[]; parked: Record<number, number> }>("dmx.get", { universe: u }).then(
-      (r) => {
-        done();
-        changeParked(u, () => withLater(r.parked, later));
-        if (shown.current === u && r.values) setFrame((f) => (f?.universe === u ? f : { universe: u, values: Uint8Array.from(r.values!) }));
-      },
-      (e: Error) => {
-        done();
-        changeParked(u, () => withLater({}, later));
-        if (shown.current === u) setError(e.message);
-      },
-    );
+    setOptimistic((o) => Object.fromEntries(Object.entries(o).filter(([key]) => Number(key) !== u)));
   };
   useEffect(() => {
     void lightState()
@@ -349,7 +311,7 @@ export function ConsolePage(): ReactElement {
   }, []);
   useEffect(() => {
     setError(""); // a refusal about the universe left is not news about this one
-    reloadParked(universe);
+    setFrame(null); // nor are its output values: none shown until this universe's first frame
     return stream.subscribe(
       "light:dmx",
       (d) => {
@@ -359,43 +321,41 @@ export function ConsolePage(): ReactElement {
       },
       { universes: [universe] },
     );
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reloadParked is a new closure on every render; `universe` is what says when to read again
   }, [universe]);
+  useEffect(
+    () =>
+      control.subscribe("light:parked", (d) => {
+        setPublished((d as { universes: Record<number, Record<number, number>> }).universes);
+        setOptimistic({}); // the server has spoken: what it says is what is shown
+      }),
+    [],
+  );
 
   /** Coalesces fader moves into one dmx.set per animation frame. */
   const park = (channel: number, value: number) => {
     const queue = pending.current.get(universe) ?? new Map<number, number>();
     pending.current.set(universe, queue);
     queue.set(channel, value);
-    noteGesture(universe, channel, value);
-    changeParked(universe, (p) => ({ ...p, [channel]: value }));
+    guess(universe, { [channel]: value });
     if (timer.current !== null) return;
     timer.current = requestAnimationFrame(() => {
       timer.current = null;
       const batches = [...pending.current];
       pending.current.clear();
       // one dmx.set per universe: a value goes to the universe it was moved in; a batch emptied by a release is not sent (the server refuses it)
-      for (const [u, moves] of batches) if (moves.size > 0) void cmd("dmx.set", { universe: u, values: Object.fromEntries(moves) }).catch((e: Error) => failed(u, e));
+      for (const [u, moves] of batches) if (moves.size > 0) void cmd("dmx.set", { universe: u, values: Object.fromEntries(moves) }).catch((e: Error) => refused(u, e));
     });
   };
-  /** Lets go of some channels (all of the universe when none is given) once the server says so; a refusal is shown and the forced channels read again. Resolves to whether it worked. */
+  /** Lets go of some channels (all of the universe when none is given); the server's next message confirms, a refusal is shown. Resolves to whether it worked. */
   const releaseChannels = (channels?: number[]): Promise<boolean> => {
+    const letGo = channels ?? Object.keys(parked).map(Number);
     const queue = pending.current.get(universe);
-    if (channels) for (const ch of channels) queue?.delete(ch);
-    else queue?.clear();
-    if (channels) for (const ch of channels) noteGesture(universe, ch, null);
-    else noteCleared(universe);
-    const later = startFlight(universe);
-    const done = () => flights.current.get(universe)?.delete(later);
+    for (const ch of letGo) queue?.delete(ch);
+    guess(universe, Object.fromEntries(letGo.map((ch) => [ch, null])));
     return cmd("dmx.release", { universe, ...(channels && { channels }) }).then(
-      () => {
-        done();
-        changeParked(universe, (p) => withLater(channels ? Object.fromEntries(Object.entries(p).filter(([ch]) => !channels.includes(Number(ch)))) : {}, later));
-        return true;
-      },
+      () => true,
       (e: Error) => {
-        done();
-        failed(universe, e);
+        refused(universe, e);
         return false;
       },
     );
@@ -490,7 +450,7 @@ export function ConsolePage(): ReactElement {
         )}
       </section>
       {patch !== null && fixtures.length === 0 && <p className="hint">{t.noPatchHere}</p>}
-      {why && why.channel === explained && why.universe === universe && <WhyPanel key={`${why.universe}.${why.channel}`} why={why} onClose={closeWhy} onError={setError} onRelease={why.parked !== undefined ? () => release(why.channel) : undefined} />}
+      {why && why.channel === explained && why.universe === universe && <WhyPanel key={`${why.universe}.${why.channel}`} why={why} onClose={closeWhy} onError={(message) => shown.current === why.universe && setError(message)} onRelease={why.parked !== undefined ? () => release(why.channel) : undefined} />}
       {(!why || why.channel !== explained || why.universe !== universe) && <p className="hint">{t.whyChannelHelp}</p>}
       {byFixture ? (
         <div className="channels by-fixture">
