@@ -89,6 +89,13 @@ describe("venue.fixture.put create (B1)", () => {
     expect(plugin.runtime.settings.absentFixtures).to.not.include("head");
   });
 
+  it("deleting a fixture with nothing to keep drops an entry left for that id (an import or an archive restore can leave one)", async () => {
+    await run("venue.fixture.put", { fixture: fixture("plain", "Plain", 100), create: true });
+    plugin.runtime.saveSettings({ forgottenFixtures: { plain: { absent: true }, other: { absent: true } } });
+    await run("venue.fixture.delete", { id: "plain", force: true });
+    expect(plugin.runtime.settings.forgottenFixtures).to.deep.equal({ other: { absent: true } });
+  });
+
   it("show.settings.set refuses the internal forgottenFixtures state", async () => {
     let code = "";
     await run("show.settings.set", { forgottenFixtures: { x: { absent: true } } }).catch((e: { code?: string }) => (code = e.code ?? ""));
