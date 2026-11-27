@@ -361,11 +361,13 @@ test.describe("on a finger", () => {
     const ctx = await browser.newContext({ hasTouch: true, viewport: { width: 1024, height: 768 }, baseURL: `http://127.0.0.1:${PORT}`, locale: "fr-FR" });
     const page = await ctx.newPage();
     await login(page);
-    const label = page.locator(".dgrid .fader label").first();
-    await label.scrollIntoViewIfNeeded();
-    const box = (await label.boundingBox())!;
+    // beside the rail, in the cell's margin: off the track (a finger there drags it) and off the buttons, which a touch
+    // near them would snap to
+    const cell = page.locator(".dgrid .cell:has(.fader)").first();
+    await cell.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    const box = (await cell.boundingBox())!;
     const cdp = await ctx.newCDPSession(page);
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x + 4, y: box.y + box.height / 2 }] });
     await page.waitForTimeout(800);
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await expect(page.getByRole("dialog", { name: "Réglages du widget" })).toBeVisible();
@@ -1010,6 +1012,160 @@ test("S10: closing an editor opened by « Avancé » (look, DCA, channel fader) 
     });
   } finally {
     await desk(page, "fader.delete", { id: "revue-fader" });
+  }
+});
+
+// ---- fourth round
+
+test("T1: closing an editor with Enter does not stop a momentary look, and a right-click on it plays nothing", async ({ page }) => {
+  const sent: string[] = [];
+  page.on("request", (r) => {
+    const m = /\/commands\/(look\.go|look\.stop)$/.exec(r.url());
+    if (m) sent.push(m[1]!);
+  });
+  await withDashboards(page, async () => {
+    await reviewDashboard(page, [{ kind: "look", target: "masks", mode: "momentary", x: 0, y: 0, w: 2, h: 1 }]);
+    await login(page);
+    await openReview(page);
+    // a right-click opens the menu: neither started nor stopped
+    await page.locator('[data-widget="w0"]').click({ button: "right" });
+    await page.getByRole("dialog", { name: "Réglages du widget" }).getByRole("button", { name: "✎ Avancé" }).click();
+    const editor = page.locator(".modal[role=dialog]");
+    await expect(editor).toBeVisible();
+    expect(sent).toEqual([]);
+    // Enter on « Fermer » closes it on the key down: the key comes up on the look the focus went back to
+    const close = editor.getByRole("button", { name: "Fermer" }).first();
+    await close.focus();
+    await page.keyboard.press("Enter");
+    await expect(editor).toHaveCount(0);
+    await page.waitForTimeout(300);
+    expect(sent).toEqual([]);
+    // a real hold still plays and lets go
+    await page.locator('[data-widget="w0"] button').focus();
+    await page.keyboard.down("Space");
+    await expect.poll(() => sent).toEqual(["look.go"]);
+    await page.keyboard.up("Space");
+    await expect.poll(() => sent).toEqual(["look.go", "look.stop"]);
+  });
+});
+
+test("T2: an id with a quote does not take the page down when an editor closes", async ({ page }) => {
+  const errors = watchErrors(page);
+  await withDashboards(page, async () => {
+    await desk(page, "dashboard.put", { dashboard: { id: "revue", name: "Revue", columns: 12, widgets: [{ id: 'w"5', kind: "look", target: "masks", x: 0, y: 0, w: 2, h: 1 }] } });
+    await login(page);
+    await openReview(page);
+    await page.locator(".dgrid .cell").first().click({ button: "right" });
+    await page.getByRole("dialog", { name: "Réglages du widget" }).getByRole("button", { name: "✎ Avancé" }).click();
+    const editor = page.locator(".modal[role=dialog]");
+    await editor.getByRole("button", { name: "Fermer" }).first().click();
+    await expect(editor).toHaveCount(0);
+    await expect(page.locator(".dgrid")).toBeVisible(); // the page is still there
+    await expect.poll(() => page.evaluate(() => document.activeElement?.closest("[data-widget]") !== null)).toBe(true);
+  });
+  expect(errors).toEqual([]);
+});
+
+test("T3: a DCA cannot be made shorter than 3 rows by its corner or by ⇡, and a limit pressed adds no step to undo", async ({ page }) => {
+  await withDashboards(page, async () => {
+    const target = ((await desk(page, "dashboard.list")) as Dashboard[])[0]!.widgets.find((w) => w.kind === "group-fader" && w.target)!.target;
+    await reviewDashboard(page, [{ kind: "group-fader", target, x: 0, y: 0, w: 1, h: 4 }]);
+    await login(page);
+    await openReview(page);
+    await page.getByRole("button", { name: "Modifier la disposition" }).click();
+    const cell = page.locator('[data-widget="w0"]');
+    await cell.evaluate((e) => e.scrollIntoView({ block: "center" }));
+    await cell.click();
+    const place = page.locator(".editor .hint");
+    await expect(place).toHaveText("0,0 · 1×4");
+    const undo = page.getByRole("button", { name: "Défaire", exact: true });
+    while (await undo.isEnabled()) await undo.click(); // the selecting click already left a step: start from none
+    // the bottom corner pulled up out of the grid: 3 rows is where it stops
+    const handle = (await cell.locator(".handle.se").boundingBox())!;
+    const from = { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 };
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x, from.y - 120, { steps: 6 });
+    await page.mouse.move(from.x, from.y - 300, { steps: 6 });
+    await page.mouse.up();
+    await expect(place).toHaveText("0,0 · 1×3");
+    // ⇡ at the limit changes nothing and leaves nothing to undo beyond the drag
+    await undo.click(); // the drag undone: back to 4 rows, nothing left to undo
+    await expect(place).toHaveText("0,0 · 1×4");
+    await expect(undo).toBeDisabled();
+    await page.getByRole("button", { name: "Raccourcir" }).click();
+    await expect(place).toHaveText("0,0 · 1×3");
+    await undo.click();
+    await expect(undo).toBeDisabled(); // that ⇡ was one step, and only it
+    await page.getByRole("button", { name: "Raccourcir" }).click();
+    await page.getByRole("button", { name: "Raccourcir" }).click(); // already at 3: not a step
+    await page.getByRole("button", { name: "Raccourcir" }).click();
+    await expect(place).toHaveText("0,0 · 1×3");
+    await undo.click();
+    await expect(place).toHaveText("0,0 · 1×4");
+    await expect(undo).toBeDisabled();
+  });
+});
+
+for (const [width, height] of [
+  [820, 1180],
+  [1024, 768],
+  [1280, 800],
+] as const) {
+  test(`T4 (${width}): a DCA's long name is on two lines where the cell has the room, else on one cut by an ellipsis, never cut in a line`, async ({ browser }) => {
+    const { ctx, page } = await touchPage(browser, width, height);
+    const dash = ((await desk(page, "dashboard.list")) as Dashboard[])[0]!;
+    const target = dash.widgets.find((w) => w.kind === "group-fader" && w.target)!.target;
+    const group = ((await desk(page, "group.list")) as { id: string; name: string }[]).find((g) => g.id === target)!;
+    const long = "Un groupe au nom vraiment tres long pour le voir";
+    try {
+      await desk(page, "group.put", { group: { ...group, name: long } });
+      await withDashboards(page, async () => {
+        await reviewDashboard(page, [
+          { kind: "group-fader", target, x: 0, y: 0, w: 1, h: 3 }, // one line: no room for a second
+          { kind: "group-fader", target, x: 2, y: 0, w: 1, h: 4 }, // two lines: the rail stays long
+          { kind: "group-fader", target, x: 4, y: 0, w: 2, h: 3 }, // two lines: M and F side by side
+        ]);
+        await login(page);
+        await openReview(page);
+        const read = (i: number) =>
+          page.locator(".dgrid .cell").nth(i).evaluate((cell) => {
+            const label = cell.querySelector("label")!;
+            const line = Number.parseFloat(getComputedStyle(label).lineHeight);
+            return {
+              lines: Math.round(label.getBoundingClientRect().height / line),
+              clipped: label.scrollHeight > label.clientHeight + 1, // text left out, ended by « … »
+              inside: label.getBoundingClientRect().bottom <= cell.getBoundingClientRect().bottom + 0.5,
+              title: label.getAttribute("title"),
+              rail: cell.querySelector(".track")!.getBoundingClientRect().height,
+            };
+          });
+        const [a, b, c] = [await read(0), await read(1), await read(2)];
+        expect([a.lines, a.clipped, a.inside]).toEqual([1, true, true]);
+        expect([b.lines, b.clipped, b.inside]).toEqual([2, true, true]);
+        expect([c.lines, c.inside]).toEqual([2, true]);
+        expect(Math.min(a.rail, b.rail, c.rail)).toBeGreaterThanOrEqual(39.5);
+        for (const x of [a, b, c]) expect(x.title).toBe(long); // the whole name, in the title
+        await expect(page.locator(".dgrid .cell").first().getByText(long)).toHaveCount(1); // and for a screen reader: the text itself
+      });
+    } finally {
+      await desk(page, "group.put", { group });
+      await ctx.close();
+    }
+  });
+}
+
+test("T5: the Tap's microphone is 44 px wide on a finger", async ({ browser }) => {
+  for (const [width, height] of [
+    [1280, 800],
+    [390, 844],
+  ] as const) {
+    const { ctx, page } = await touchPage(browser, width, height);
+    await login(page);
+    const mic = page.locator(".dgrid .tap-cell > .mic").first();
+    await mic.scrollIntoViewIfNeeded();
+    expect((await mic.boundingBox())!.width).toBeGreaterThanOrEqual(43.5);
+    await ctx.close();
   }
 });
 
