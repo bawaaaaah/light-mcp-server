@@ -1,9 +1,10 @@
 import { expect } from "chai";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 // the cleanup of the mocha setup (test/setup/temp-dir.ts): a small child loads it, makes files, keeps a grandchild writing
 // into its temporary directory, and is interrupted; the project's temporary root must then hold no run directory
@@ -14,6 +15,7 @@ const program = `
   import { mkdtempSync, writeFileSync } from "node:fs";
   import { tmpdir } from "node:os";
   import { join } from "node:path";
+import { fileURLToPath } from "node:url";
   writeFileSync(join(mkdtempSync(join(tmpdir(), "x-")), "f"), "1");
   // a grandchild that outlives its directory unless it is killed: it keeps going when a write fails
   const grandchild = spawn(process.execPath, ["-e", "const fs=require('fs'),p=require('path');setTimeout(()=>process.exit(0),8000);setInterval(()=>{try{fs.mkdirSync(process.env.TMPDIR,{recursive:true});fs.writeFileSync(p.join(process.env.TMPDIR,'w'+Date.now()),'x')}catch{}},20)"], { stdio: "ignore" });
@@ -116,5 +118,26 @@ describe("the temporary directory of the mocha setup", function () {
     await once(third, "exit");
     await new Promise((resolve) => setTimeout(resolve, 800));
     expect(entries().includes(old)).to.equal(false);
+  });
+
+  it("leaves nothing after SIGINT on a real `mocha --parallel` run whose workers started a child", async function () {
+    this.timeout(60_000);
+    const pids = join(base, "pids");
+    mkdirSync(pids);
+    const mocha = fileURLToPath(new URL("../node_modules/mocha/bin/mocha.js", import.meta.url));
+    const launcher = spawn(process.execPath, [mocha, "--parallel", "--jobs", "2", "--timeout", "60000", "test/fixtures/temp-dir-parallel-a.ts", "test/fixtures/temp-dir-parallel-b.ts"], {
+      cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, TMPDIR: base, PIDS_DIR: pids }, stdio: "ignore",
+    });
+    children.push(launcher);
+    for (let i = 0; i < 200 && readdirSync(pids).length < 2; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    const started = readdirSync(pids).map((name) => Number(readFileSync(join(pids, name), "utf8")));
+    grandchildren.push(...started);
+    expect(started, "both workers started their child").to.have.length(2);
+    expect(runs().length, "the workers and the coordinator each have a run directory").to.be.greaterThan(0);
+    launcher.kill("SIGINT");
+    await once(launcher, "exit");
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(started.filter(alive), "the children of the workers").to.deep.equal([]);
+    expect(runs()).to.deep.equal([]);
   });
 });
