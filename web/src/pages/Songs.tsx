@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { cmd, saveBlob } from "../api";
 import { useT } from "../i18n-context";
 import { useDomainEvents, useTopicState } from "../hooks/useTopic";
@@ -27,11 +27,19 @@ export function SongsPage(): ReactElement {
   const [setlists, setSetlists] = useState<Setlist[]>([]);
   const [sheet, setSheet] = useState<string | null>(null);
   const [board, setBoard] = useState<{ title: string; svg: string; url: string } | null>(null);
+  // the shown board's blob URL, let go when another board replaces it, when it is closed and when the page leaves
+  const boardUrl = useRef<string | null>(null);
+  const dropBoard = (): void => {
+    if (boardUrl.current) URL.revokeObjectURL(boardUrl.current);
+    boardUrl.current = null;
+  };
+  useEffect(() => dropBoard, []);
   const showBoard = (song: Song) =>
     void cmd<string>("export.board", { song: song.id })
       .then((svg) => {
-        if (board) URL.revokeObjectURL(board.url);
-        setBoard({ title: song.title, svg, url: URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" })) });
+        dropBoard();
+        boardUrl.current = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+        setBoard({ title: song.title, svg, url: boardUrl.current });
       })
       .catch((e: Error) => setError(e.message));
   const [error, setError] = useState("");
@@ -225,14 +233,7 @@ export function SongsPage(): ReactElement {
             <a href={board.url} download={`${board.title}.svg`}>
               ⤓ SVG
             </a>{" "}
-            <button
-              className="ghost"
-              aria-label={t.closeBoard}
-              onClick={() => {
-                URL.revokeObjectURL(board.url);
-                setBoard(null);
-              }}
-            >
+            <button className="ghost" aria-label={t.closeBoard} onClick={() => (dropBoard(), setBoard(null))}>
               ✕
             </button>
           </h2>

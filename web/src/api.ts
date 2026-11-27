@@ -348,16 +348,16 @@ async function saveResponseDownload(res: Response, fallback: string): Promise<vo
   saveBlob(await res.blob(), name);
 }
 
-/** How long a download's blob URL (and its link) stays valid: a slow device may start the download long after the click. */
+/**
+ * How long a download's blob URL (and its link) stays valid. Chromium and WebKit read it as soon as the link is clicked,
+ * so this is only a precaution: Safari on iOS asks "Download?" in a sheet, and the blob must outlive the tap on it.
+ * N clicks in a burst keep N blobs for this long, which is fine for files of this size.
+ */
 const BLOB_URL_LIFETIME_MS = 60_000;
-const liveBlobDownloads = new Set<() => void>();
-let releaseOnLeave = false;
 
 /**
  * Saves a file made in the page (a Blob) under `name`, as a download. The link is put in the page for the click
- * (some browsers ignore a click on a detached one). The browser reads the blob URL when the download really starts,
- * which on a loaded or slow device can be well after the click: revoking it too early cancels the download without
- * a word. So the URL and the link are kept for a long while, and released at once when the page goes away.
+ * (some browsers ignore a click on a detached one), and the link and the URL are let go after BLOB_URL_LIFETIME_MS.
  */
 export function saveBlob(blob: Blob, name: string): void {
   const url = URL.createObjectURL(blob);
@@ -366,19 +366,11 @@ export function saveBlob(blob: Blob, name: string): void {
   a.download = name;
   a.hidden = true;
   document.body.append(a);
-  const release = (): void => {
-    window.clearTimeout(timer);
-    liveBlobDownloads.delete(release);
+  a.click();
+  window.setTimeout(() => {
     a.remove();
     URL.revokeObjectURL(url);
-  };
-  const timer = window.setTimeout(release, BLOB_URL_LIFETIME_MS);
-  liveBlobDownloads.add(release);
-  if (!releaseOnLeave) {
-    releaseOnLeave = true;
-    window.addEventListener("pagehide", () => [...liveBlobDownloads].forEach((fn) => fn()));
-  }
-  a.click();
+  }, BLOB_URL_LIFETIME_MS);
 }
 
 /** What `fixture.definition.export` returns: the .qxf file and, with corrections, what was written and what could not be. */
