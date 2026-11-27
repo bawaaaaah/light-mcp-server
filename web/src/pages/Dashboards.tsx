@@ -189,8 +189,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     const cw = grid.getBoundingClientRect().width / dash.columns;
     const rh = Number.parseFloat(getComputedStyle(grid).gridAutoRows) * SUB;
     drag.current = { id: w.id, mode, x0: w.x, y0: w.y, w0: w.w, h0: w.h, px: e.clientX, py: e.clientY, cw, rh, minH: minHeight(w.kind) };
-    remember();
-    dragging.current = true;
+    dragging.current = true; // the undo step is kept at the first real change: a click that only selects leaves none
     setSelected(w.id);
   };
   const moveDrag = (e: React.PointerEvent) => {
@@ -198,7 +197,13 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     if (!g || !dash) return;
     const { x, y, w, h } = dragged(g, e.clientX, e.clientY, step, dash.columns);
     const cur = dash.widgets.find((c) => c.id === g.id);
-    if (cur && (cur.x !== x || cur.y !== y || cur.w !== w || cur.h !== h)) updateWidget(g.id, { x, y, w, h });
+    if (cur && (cur.x !== x || cur.y !== y || cur.w !== w || cur.h !== h)) {
+      if (!g.remembered) {
+        remember();
+        g.remembered = true;
+      }
+      updateWidget(g.id, { x, y, w, h });
+    }
   };
   const endDrag = () => {
     const g = drag.current;
