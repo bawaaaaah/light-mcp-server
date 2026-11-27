@@ -68,10 +68,11 @@ for (const device of ["iPhone 15", "iPad (gen 7)"]) {
     await expect(drawer(page)).toBeHidden();
     await expect(burger(page)).toBeFocused();
     await expect(page.locator(".page-title")).toHaveText("Réglages");
-    await expect(live).not.toHaveAttribute("aria-current", "page");
-    await live.click();
+    await expect(live).toHaveCount(0); // the fixed « ◉ Live » at the bottom takes over on the other pages
+    await page.locator("button.live-fab").click();
     await expect(page.locator(".page-title")).toHaveCount(0); // « ◉ Live » says it, the show's name keeps the room
     await expect(live).toHaveAttribute("aria-current", "page");
+    await expect(page.locator("button.live-fab")).toHaveCount(0);
 
     // a tap on the backdrop closes it
     await burger(page).click();
@@ -184,12 +185,14 @@ test("iPhone 15: the Live's sticky bar follows the header, in play and in edit m
       const bar = document.querySelector(".dash-top.pinned, .dash-top > .bar")?.getBoundingClientRect();
       return bar ? Math.round(bar.top - h.bottom) : null;
     });
-  await page.evaluate("document.body.style.minHeight = '4000px'"); // something to scroll
+  await page.evaluate("document.querySelector('.dash-top').parentElement.style.minHeight = '4000px'"); // something to scroll, in the sticky bar's own container
   await page.evaluate("window.scrollTo(0, 600)");
-  expect(await gap()).toBeGreaterThanOrEqual(0);
-  expect(await gap()).toBeLessThanOrEqual(1);
+  // WebKit settles a sticky bar a frame after the scroll
+  await expect.poll(gap).toBeGreaterThanOrEqual(0);
+  await expect.poll(gap).toBeLessThanOrEqual(1);
   await page.locator(".dash-top button", { hasText: "✎" }).click();
   await page.evaluate("window.scrollTo(0, 600)");
-  expect(await gap()).toBeLessThanOrEqual(1);
+  await expect.poll(gap).toBeGreaterThanOrEqual(0);
+  await expect.poll(gap).toBeLessThanOrEqual(1);
   await page.context().close();
 });

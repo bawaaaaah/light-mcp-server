@@ -3,7 +3,7 @@ import { expect, type Page } from "@playwright/test";
 /**
  * Goes to a page by its name in the navigation: straight from the side bar on a computer, through the
  * ☰ drawer below 1000 px (which closes on the choice), or, for a role left with Live and its account,
- * through the « ◉ Live » and « Compte » buttons of the header. Waits for the header, so that it can be
+ * through the fixed « ◉ Live » and the header's « Compte ». Waits for the header, so that it can be
  * called right after the sign-in, and retries if the window was just resized under it.
  */
 export async function openPage(page: Page, name: string, exact = false): Promise<void> {
@@ -14,8 +14,9 @@ export async function openPage(page: Page, name: string, exact = false): Promise
     if (!(await tab.isVisible())) {
       if (await page.locator("button.account-direct").isVisible()) {
         // no drawer for this role: the two pages are one tap away in the header
-        const direct = /^live$/i.test(name) ? page.locator("button.live-button") : page.locator("button.account-direct");
-        await direct.click({ timeout: 2000 });
+        if (/^live$/i.test(name)) {
+          if (await page.locator("button.live-fab").count()) await page.locator("button.live-fab").click({ timeout: 2000 });
+        } else await page.locator("button.account-direct").click({ timeout: 2000 });
         return;
       }
       if (await burger.isVisible()) await burger.click({ timeout: 2000 });
