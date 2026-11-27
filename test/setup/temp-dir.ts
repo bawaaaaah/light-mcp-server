@@ -11,8 +11,8 @@
  *   children are not killed, the removal may fail on a locked file, and the next run sweeps the directory (its pid is dead).
  * - Under `--parallel` the coordinator has its own SIGINT handler that stops the pool and exits: this one then only kills
  *   and leaves the exit to it.
- * - The marker is next to the directory and is left at exit: a survivor (a child started after the process list was read,
- *   or `ps` failing) may recreate the directory after its removal, and the next run, seeing the pid dead, removes both.
+ * - The marker is next to the directory and is left at exit when the descendants could not be listed (Windows, `ps`
+ *   failing): a survivor may recreate the directory, and the next sweeps, seeing the pid dead, remove it again for an hour.
  * - In --watch mode this file is loaded once: `afterAll` empties the directory at the end of every cycle.
  */
 import { execFileSync } from "node:child_process";
@@ -22,8 +22,9 @@ import { clearRunDir, makeRunDir, removeRunDir } from "./temp-root.js";
 const runDir = makeRunDir("mocha");
 process.env.TMPDIR = process.env.TEMP = process.env.TMP = runDir;
 
-function descendants(): number[] {
-  if (process.platform === "win32") return [];
+/** The descendants of this process, or undefined when they cannot be listed (Windows, `ps` failing). */
+function descendants(): number[] | undefined {
+  if (process.platform === "win32") return undefined;
   try {
     const children = new Map<number, number[]>();
     for (const line of execFileSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8", timeout: 2000 }).split("\n")) {
@@ -38,22 +39,25 @@ function descendants(): number[] {
     }
     return found;
   } catch {
-    return [];
+    return undefined;
   }
 }
-const killDescendants = (): void => {
-  for (const pid of descendants()) {
+/** Kills them; false when they could not be listed, so a survivor may still write into the directory. */
+const killDescendants = (): boolean => {
+  const pids = descendants();
+  for (const pid of pids ?? []) {
     try {
       process.kill(pid, "SIGKILL");
     } catch {
       // already gone
     }
   }
+  return pids !== undefined;
 };
 
 process.on("exit", () => {
-  killDescendants();
-  removeRunDir(runDir, true);
+  // the marker stays unless every descendant is known to be dead: the next sweep then removes what a survivor recreates
+  removeRunDir(runDir, !killDescendants());
 });
 // `on`, not `once`: a second signal (mocha's launcher forwards SIGINT and then SIGTERM) must not kill the process by default
 // in the middle of the cleanup
