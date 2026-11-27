@@ -4439,7 +4439,7 @@ test("venue: export a definition as a .qxf, from the library and from a fixture'
   await library.getByRole("searchbox").fill("Wash Zones");
   await library.getByRole("combobox", { name: "Définition" }).selectOption("Test|Wash Zones");
   // every wait is awaited together with the click: one that expires with nobody awaiting it would be an unhandled rejection, fatal for the run (and its teardown)
-  const [file, plainReply] = await Promise.all([page.waitForEvent("download", { timeout: 10_000 }), exportReply(), library.getByRole("button", { name: "Exporter le .qxf" }).click()]);
+  const [file, plainReply] = await Promise.all([page.waitForEvent("download", { timeout: 10_000 }), exportReply(), library.getByRole("button", { name: "Exporter le .qxf" }).click({ timeout: 5_000 })]);
   expect(file.suggestedFilename()).toBe("Test-Wash-Zones.qxf");
   expect(await exportedXml(plainReply)).toBe(original);
   await expect(library.getByRole("status")).toContainText("Test-Wash-Zones.qxf téléchargé.");
@@ -4448,7 +4448,7 @@ test("venue: export a definition as a .qxf, from the library and from a fixture'
   const menu = page.getByRole("dialog", { name: "Réglages de l'appareil" });
   const box = menu.getByTestId("qxf-export");
   await box.getByRole("checkbox", { name: "avec les corrections de ce lieu" }).check();
-  const [, correctedReply] = await Promise.all([page.waitForEvent("download", { timeout: 10_000 }), exportReply(), box.getByRole("button", { name: "Exporter le .qxf" }).click()]);
+  const [, correctedReply] = await Promise.all([page.waitForEvent("download", { timeout: 10_000 }), exportReply(), box.getByRole("button", { name: "Exporter le .qxf" }).click({ timeout: 5_000 })]);
   const xml = await exportedXml(correctedReply);
   expect(xml.match(/<Head>\s*<Channel>/g)).toHaveLength(4); // (the file's comment names <Head> too)
   await expect(box.getByRole("status")).toContainText("4 têtes déclarées");
@@ -8509,7 +8509,7 @@ test("song MIDI file downloaded from the songs page", async ({ page }) => {
   const [download, reply] = await Promise.all([
     page.waitForEvent("download", { timeout: 10_000 }),
     page.waitForResponse((r) => r.url().endsWith("/export.mid") && r.request().method() === "POST", { timeout: 10_000 }),
-    page.getByRole("button", { name: "MIDI Chant test" }).click(),
+    page.getByRole("button", { name: "MIDI Chant test" }).click({ timeout: 5_000 }),
   ]); // awaited together: an expired wait nobody awaits would be an unhandled rejection
   expect(download.suggestedFilename()).toBe("Chant test.mid");
   const { result } = (await reply.json()) as { result: { base64: string } };
