@@ -46,7 +46,8 @@ describe("the temporary directory of the mocha setup", function () {
     await new Promise((resolve) => setTimeout(resolve, 200)); // the grandchild is writing
     return child;
   }
-  const runs = (): string[] => (existsSync(join(base, rootName)) ? readdirSync(join(base, rootName)) : []);
+  const entries = (): string[] => (existsSync(join(base, rootName)) ? readdirSync(join(base, rootName)) : []);
+  const runs = (): string[] => entries().filter((name) => !name.endsWith(".owner")); // the markers stay until the next run sweeps them
 
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
     it(`removes the run directory, with a child still writing, on ${signal}`, async () => {
@@ -67,11 +68,13 @@ describe("the temporary directory of the mocha setup", function () {
     mkdirSync(decoy);
     writeFileSync(join(decoy, "keep"), "1");
     expect(runs()).to.have.length(2);
+    expect(entries().filter((name) => name.endsWith(".owner"))).to.have.length(1); // the killed run only
     const second = await start();
     expect(runs().filter((name) => name !== "mocha-ABCDEF")).to.have.length(1); // only the second run is left besides the decoy
     expect(existsSync(join(decoy, "keep"))).to.equal(true);
     second.kill("SIGTERM");
     await once(second, "exit");
     expect(runs()).to.deep.equal(["mocha-ABCDEF"]);
+    expect(entries().filter((name) => name.endsWith(".owner"))).to.have.length(1); // the killed run's marker is gone, the second's stays
   });
 });
