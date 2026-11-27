@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { bootstrap, type Running } from "../../src/index.js";
 import { systemContext } from "../../src/plugins/light/commands/registry.js";
 import { FakeSerial } from "../fakes/serial.js";
-import { assertRunDir, makeRunDir, removeRunDir } from "../setup/temp-root.js";
+import { assertRunDir, lockRunDir, makeRunDir, removeRunDir } from "../setup/temp-root.js";
 
 const port = Number(process.env.PORT ?? 8799);
 const artnetPort = Number(process.env.UI_ARTNET_PORT ?? 16455);
@@ -20,6 +20,8 @@ const artnetPort = Number(process.env.UI_ARTNET_PORT ?? 16455);
 // what it wrote itself. A manual launch makes its own directory and removes it.
 const given = process.env.UI_RUN_DIR !== undefined && process.env.UI_RUN_DIR !== "";
 const dir = given ? assertRunDir(process.env.UI_RUN_DIR!) : makeRunDir("ui");
+// one server at a time in a given directory: a second one fails here instead of erasing the state of the first
+const release = given ? lockRunDir(dir) : () => undefined;
 const own = (): void => {
   rmSync(join(dir, "data"), { recursive: true, force: true });
   rmSync(join(dir, "config.json"), { force: true });
@@ -27,7 +29,11 @@ const own = (): void => {
 own(); // a previous server of this run left its state behind
 // the directory goes on every way out: "exit" covers a failed start (a rejected top-level await) and the handlers below
 // turn a signal into an exit, so one that arrives while the server is still starting leaves nothing behind either
-process.on("exit", () => (given ? own() : removeRunDir(dir)));
+process.on("exit", () => {
+  if (given) own();
+  else removeRunDir(dir);
+  release(); // last: the reservation lasts until the cleanup is done
+});
 let running: Running | undefined; // eslint-disable-line prefer-const -- set once started
 const stop = (): void => {
   if (!running) process.exit(0); // still starting: the "exit" handler removes the directory
