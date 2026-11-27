@@ -5656,6 +5656,35 @@ test("DMX console: reset submits the preview signature and reports refusal witho
   }
 });
 
+test("DMX console: a reset refused after the universe was changed is not shown under the other universe", async ({ page }) => {
+  let refuse: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => (refuse = resolve));
+  await page.route("**/commands/fixture.reset", async (route) => {
+    await held;
+    await route.fulfill({ status: 422, json: { error: "Réinitialisation refusée tard." } });
+  });
+  await login(page);
+  await api(page, "fixture.definition.add", { name: "test-reset-head.qxf", xml: resetHeadXml, replace: true });
+  await api(page, "venue.fixture.put", { fixture: { id: "console-reset-head", name: "Tête reset console", manufacturer: "Test", model: "Reset Head", mode: "4 Channel", universe: 1, address: 100 } });
+  try {
+    await page.getByRole("button", { name: "Console DMX" }).click();
+    await page.getByRole("region", { name: "Tête reset console" }).getByRole("button", { name: "Pourquoi ce canal 103" }).click();
+    const why = page.getByRole("region", { name: "Pourquoi ce canal 103" });
+    page.once("dialog", (d) => void d.accept());
+    const asked = page.waitForRequest("**/commands/fixture.reset");
+    await why.getByRole("button", { name: "Réinitialiser l'appareil" }).click();
+    await asked;
+    await page.locator(".console select").selectOption("2");
+    refuse();
+    const answered = page.waitForResponse((r) => r.url().endsWith("/fixture.reset"));
+    await answered;
+    await page.waitForTimeout(400);
+    await expect(page.getByText("Réinitialisation refusée tard.")).toHaveCount(0);
+  } finally {
+    await api(page, "venue.fixture.delete", { id: "console-reset-head" });
+  }
+});
+
 test("venue: the fixture menu scrolls inside a narrow visual viewport, including after zoom", async ({ browser }) => {
   const context = await browser.newContext({
     baseURL: `http://127.0.0.1:${PORT}`, locale: "fr-FR",
