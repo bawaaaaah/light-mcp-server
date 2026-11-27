@@ -79,7 +79,7 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
         <button className={g.master?.mute ? "mute on" : "mute"} title={t.muteHelp} aria-label={`${t.muteHelp} ${w.label ?? g.name}`} {...locked("commands:level")} onClick={() => void run("group.mute", { id: g.id, mute: !g.master?.mute })}>
           M
         </button>
-        <button className={flashing ? "flash on" : "flash"} aria-pressed={flashing} title={t.flashHelp} aria-label={`${t.flashHelp} ${w.label ?? g.name}`} {...locked("commands:trigger")} {...pressHandlers(env, "momentary", flashing, () => setFlash(g.id, true), () => setFlash(g.id, false))} onBlur={release}>
+        <button className={flashing ? "flash on" : "flash"} aria-pressed={flashing} title={t.flashHelp} aria-label={`${t.flashHelp} ${w.label ?? g.name}`} {...locked("commands:trigger")} {...pressHandlers(env, "momentary", flashing, () => setFlash(g.id, true), () => setFlash(g.id, false))}>
           F
         </button>
         {/* a saved colour on the group's fixtures (T41) */}
@@ -90,8 +90,8 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
         )}
       </div>
       {/* two lines where the cell has the room, else one, cut by « … »: the whole name stays in its title and its accessible name */}
-      <label className="dca-name" title={w.label ?? g.name}>
-        {w.label ?? g.name}
+      <label className="dca-label" title={w.label ?? g.name}>
+        <span className="dca-name">{w.label ?? g.name}</span>
         <SmoothedMark on={Boolean(g.master?.smoothing)} />
       </label>
     </div>

@@ -7440,44 +7440,64 @@ button.position-button.on {
     padding-inline: 0.6em;
   }
 }
-/* a DCA's name: never cut in the middle of a line. One line ended by « … »; two where the cell has the room to keep a
-   rail of 40 px or more (a phone's cells grow with their content, so always two) */
-.cell .fader label.dca-name {
+/* a DCA's name: never cut in the middle of a line. One line ended by « … »; two only where the cell keeps a rail of 40 px
+   or more with them, the line of limits (« 10–90 % ») counted (a phone's cells grow with their content: always two). The
+   smoothing mark « ≈ » is beside the name, not in what is cut. */
+.cell .fader label.dca-label {
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  gap: 0.2em;
+  max-width: 100%;
+  line-height: 1.2;
+}
+.cell .fader .dca-name {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 1;
   line-clamp: 1;
   overflow: hidden;
   overflow-wrap: anywhere;
-  max-width: 100%;
-  line-height: 1.2;
+  min-width: 0;
 }
-.dgrid:not(.fine) .cell .fader label.dca-name {
+.dgrid:not(.fine) .cell .fader .dca-name {
   -webkit-line-clamp: 2;
   line-clamp: 2;
 }
 .dgrid.fine > .cell:has(> .fader) {
   container: dca / size;
 }
-/* measured: a one-column 3-row DCA on a finger-tall grid has no room for a second line (its rail is at 40 px already);
-   a 4-row one, or one two columns wide (M and F side by side), has */
+/* measured: a 4-row DCA on a finger-tall grid has the room for two lines, limits or not; a one-column 3-row one has not */
 @container dca (min-height: 300px) {
-  .cell .fader label.dca-name {
+  .cell .fader .dca-name {
     -webkit-line-clamp: 2;
     line-clamp: 2;
   }
 }
+/* two columns wide, M and F sit side by side and there is room: unless a line of limits takes it */
 @container dca (min-width: 120px) {
-  .cell .fader label.dca-name {
+  .cell .fader:not(:has(.limits)) .dca-name {
     -webkit-line-clamp: 2;
     line-clamp: 2;
   }
 }
-/* a mouse's rows are short and its buttons small: two lines fit at any size */
+/* a mouse's rows are short (3 rows: 164 px) and its buttons small: two lines fit without limits, with them from 4 rows */
 @media (pointer: fine) and (min-width: 601px) {
-  .dgrid.fine .cell .fader label.dca-name {
+  .dgrid.fine .cell .fader:not(:has(.limits)) .dca-name {
     -webkit-line-clamp: 2;
     line-clamp: 2;
+  }
+  @container dca (min-height: 200px) {
+    .cell .fader .dca-name {
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+    }
+  }
+  /* under that, the line of limits would take the rail under 40 px: the marks on the rail still say them */
+  @container dca (max-height: 199px) {
+    .cell .fader .limits {
+      display: none;
+    }
   }
 }
 @media (pointer: coarse), (max-width: 600px) {
