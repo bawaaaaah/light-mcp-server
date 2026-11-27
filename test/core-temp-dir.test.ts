@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { killPid } from "./fixtures/kill-pid.js";
 
 // the cleanup of the mocha setup (test/setup/temp-dir.ts): a small child loads it, makes files, keeps a grandchild writing
 // into its temporary directory, and is interrupted; the project's temporary root must then hold no run directory
@@ -15,7 +16,6 @@ const program = `
   import { mkdtempSync, writeFileSync } from "node:fs";
   import { tmpdir } from "node:os";
   import { join } from "node:path";
-import { fileURLToPath } from "node:url";
   writeFileSync(join(mkdtempSync(join(tmpdir(), "x-")), "f"), "1");
   // a grandchild that outlives its directory unless it is killed: it keeps going when a write fails
   const grandchild = spawn(process.execPath, ["-e", "const fs=require('fs'),p=require('path');setTimeout(()=>process.exit(0),8000);setInterval(()=>{try{fs.mkdirSync(process.env.TMPDIR,{recursive:true});fs.writeFileSync(p.join(process.env.TMPDIR,'w'+Date.now()),'x')}catch{}},20)"], { stdio: "ignore" });
@@ -38,28 +38,28 @@ describe("the temporary directory of the mocha setup", function () {
   });
   afterEach(() => {
     for (const child of children.splice(0)) child.kill("SIGKILL");
-    for (const pid of grandchildren.splice(0)) {
-      try {
-        process.kill(pid, "SIGKILL"); // a fallback: the setup is what must have killed them
-      } catch {
-        // already dead
-      }
-    }
+    for (const pid of grandchildren.splice(0)) killPid(pid, "SIGKILL"); // a fallback: the setup is what must have killed them
     rmSync(base, { recursive: true, force: true });
   });
 
   const grandchildren: number[] = [];
+  /** Remembers a pid for the cleanup, only if it is one: a bad read (0, NaN) must never become a kill of a process group. */
+  function track(pid: number): void {
+    expect(Number.isInteger(pid) && pid > 1, `a process id, got ${pid}`).to.equal(true);
+    grandchildren.push(pid);
+  }
   async function start(extra: NodeJS.ProcessEnv = {}): Promise<ChildProcess> {
     const child = spawn(process.execPath, ["--import=tsx", "--input-type=module", "-e", program], { env: { ...process.env, TMPDIR: base, ...extra }, stdio: ["ignore", "pipe", "pipe"] });
     children.push(child);
     let stderr = "";
     child.stderr!.on("data", (data) => { stderr += data; });
     const [chunk] = (await Promise.race([once(child.stdout!, "data"), once(child, "exit").then(() => { throw new Error(`child exited at start: ${stderr}`); })])) as [Buffer];
-    grandchildren.push(Number(/ready (\d+)/.exec(String(chunk))?.[1]));
+    track(Number(/ready (\d+)/.exec(String(chunk))?.[1]));
     await new Promise((resolve) => setTimeout(resolve, 200)); // the grandchild is writing
     return child;
   }
   const alive = (pid: number): boolean => {
+    if (!Number.isInteger(pid) || pid <= 1) return false;
     try {
       process.kill(pid, 0);
       return true;
@@ -97,7 +97,7 @@ describe("the temporary directory of the mocha setup", function () {
     const first = await start();
     first.kill("SIGKILL");
     await once(first, "exit");
-    process.kill(grandchildren[0]!, "SIGKILL"); // the survivor of a SIGKILLed parent: it would recreate the directory the sweep removes
+    killPid(grandchildren[0]!, "SIGKILL"); // the survivor of a SIGKILLed parent: it would recreate the directory the sweep removes
     const decoy = join(base, rootName, "mocha-ABCDEF"); // same shape, no marker: not ours
     mkdirSync(decoy);
     writeFileSync(join(decoy, "keep"), "1");
@@ -129,15 +129,19 @@ describe("the temporary directory of the mocha setup", function () {
       cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, TMPDIR: base, PIDS_DIR: pids }, stdio: "ignore",
     });
     children.push(launcher);
-    for (let i = 0; i < 200 && readdirSync(pids).length < 2; i++) await new Promise((resolve) => setTimeout(resolve, 100));
-    const started = readdirSync(pids).map((name) => Number(readFileSync(join(pids, name), "utf8")));
-    grandchildren.push(...started);
-    expect(started, "both workers started their child").to.have.length(2);
+    const deadline = Date.now() + 45_000; // one deadline for every wait of the test
+    const until = async (condition: () => boolean): Promise<boolean> => {
+      while (!condition() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+      return condition();
+    };
+    const published = (): string[] => readdirSync(pids).filter((name) => !name.startsWith(".")); // published whole, by rename
+    expect(await until(() => published().length === 2), "both workers published the pid of their child").to.equal(true);
+    for (const name of published()) track(Number(readFileSync(join(pids, name), "utf8")));
+    const started = [...grandchildren];
+    expect(started.filter(alive), "the children are alive just before the signal").to.deep.equal(started);
     expect(runs().length, "the workers and the coordinator each have a run directory").to.be.greaterThan(0);
     launcher.kill("SIGINT");
     await once(launcher, "exit");
-    await new Promise((resolve) => setTimeout(resolve, 800));
-    expect(started.filter(alive), "the children of the workers").to.deep.equal([]);
-    expect(runs()).to.deep.equal([]);
+    expect(await until(() => started.every((pid) => !alive(pid)) && runs().length === 0), `children still alive: ${JSON.stringify(started.filter(alive))}, run directories: ${JSON.stringify(runs())}`).to.equal(true);
   });
 });
