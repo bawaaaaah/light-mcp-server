@@ -1227,6 +1227,12 @@ describe("heads: a cautious deduction", () => {
       ["Reset", undefined, "function"],
       ["Green or Fade Time", undefined, "mixed"],
       ["Red / Strobe", undefined, "mixed"],
+      // review round 19: a ramp to a number or a rate per second is a function again (« No strobe to 10 per second »), a negation widened by « at any speed » is not;
+      // a reset switched off is a level (« Tilt reset off »), a reset the preset confirms with an unrecognised label is a function.
+      ["No strobe to 10 per second", undefined, "function"], ["No strobe 10 /s", undefined, "function"], ["No strobe to 10 /s", undefined, "function"], ["No strobe 5 per sec", undefined, "function"], ["No strobe 8 fps", undefined, "function"], ["No strobe to 10", undefined, "function"],
+      ["No strobe to 100%", undefined, "level"], ["No strobe at any speed", undefined, "level"], ["No strobe at any level", undefined, "level"], ["No strobe at all", undefined, "level"], ["No strobe at any speed to fast strobe", undefined, "function"],
+      ["Tilt reset off", undefined, "level"], ["Reset P/T fade off", undefined, "level"], ["Pan tilt reset off", undefined, "level"], ["Reset", undefined, "function"], ["Reset pan/tilt", undefined, "function"],
+      ["Machine Restoration", "ResetAll", "function"], ["Rest pan/tilt", "ResetPanTilt", "function"], ["Machine Restoration", undefined, "unknown"],
     ];
     it("reads every label of the corpus the same way for one range, and for the ceiling", () => {
       for (const [label, preset, kind] of CORPUS) {
@@ -1322,6 +1328,13 @@ describe("heads: a cautious deduction", () => {
       const ranges: [number, number, string][] = [[0, 127, "Red"], [128, 220, "Sound"], [128, 160, "Strobe"]];
       expect(functionAt(channel("Red", ranges), 150)).to.equal("Strobe");
       expect(functionAt(channel("Red", [...ranges].reverse()), 150)).to.equal("Strobe");
+    });
+
+    it("orders the first function of a stretch as the function at a value: the narrowest of two that start together, then the name", () => {
+      const ranges: [number, number, string][] = [[0, 127, "Red"], [128, 220, "Sound"], [128, 160, "Strobe"]];
+      expect(functionBetween(channel("Red", ranges), 150, 150)).to.equal("Strobe");
+      expect(functionBetween(channel("Red", [...ranges].reverse()), 150, 150)).to.equal("Strobe");
+      expect(functionBetween(channel("Red", ranges), 150, 150)).to.equal(functionAt(channel("Red", ranges), 150));
     });
 
     it("keeps « No strobe » out of the strobe preview on a channel without ceiling too", () => {
