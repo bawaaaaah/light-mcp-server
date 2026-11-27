@@ -327,7 +327,7 @@ export function App(): ReactElement | null {
       <Me.Provider value={role}>
       <ShowGeneration.Provider value={output?.showGeneration}>
       <ShowSession.Provider value={output?.showSession}>
-      <div className={["app", narrow && "narrow", drawer.open && "drawer-open", narrow && shown !== "live" && "with-live-fab"].filter(Boolean).join(" ")} ref={keepChromeTop}>
+      <div className={["app", narrow && "narrow", drawer.open && "drawer-open", drawer.animate && "drawer-anim", narrow && shown !== "live" && "with-live-fab"].filter(Boolean).join(" ")} ref={keepChromeTop}>
       {/* below 1000 px this is the drawer; above, the side bar */}
       <aside
         className="sidebar"

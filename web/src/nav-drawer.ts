@@ -20,6 +20,8 @@ export interface Drawer {
   open: boolean;
   toggle: () => void;
   close: () => void;
+  /** True once the user has toggled it on this screen: only then does it slide (a rotation must not make it sweep across). */
+  animate: boolean;
   /** ☰: the focus comes back to it when the drawer closes. */
   opener: RefObject<HTMLButtonElement | null>;
   panel: RefObject<HTMLElement | null>;
@@ -35,11 +37,21 @@ export function useDrawer(narrow: boolean): Drawer {
   const [wanted, setWanted] = useState(false);
   const open = settleDrawer(wanted, narrow);
   // a rotation to a computer's width closes it for good: it must not come back with the next portrait
-  useEffect(() => setWanted((w) => settleDrawer(w, narrow)), [narrow]);
+  const [animate, setAnimate] = useState(false);
+  useEffect(() => {
+    setWanted((w) => settleDrawer(w, narrow));
+    setAnimate(false);
+  }, [narrow]);
   const opener = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
-  const close = useCallback(() => setWanted(false), []);
-  const toggle = useCallback(() => setWanted((o) => !o), []);
+  const close = useCallback(() => {
+    setAnimate(true);
+    setWanted(false);
+  }, []);
+  const toggle = useCallback(() => {
+    setAnimate(true);
+    setWanted((o) => !o);
+  }, []);
   // the open page first, else the first item
   useDialogBehaviour(panel, { active: open, onClose: close, returnFocus: opener, initialFocus: () => panel.current?.querySelector<HTMLElement>("[aria-current]") ?? panel.current?.querySelector<HTMLElement>("button, select") });
   const start = useRef<{ x: number; y: number } | null>(null);
@@ -56,5 +68,5 @@ export function useDrawer(narrow: boolean): Drawer {
       start.current = null;
     },
   };
-  return { open, toggle, close, opener, panel, swipe };
+  return { open, animate, toggle, close, opener, panel, swipe };
 }
