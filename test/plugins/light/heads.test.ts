@@ -726,17 +726,13 @@ describe("heads: a cautious deduction", () => {
       expect(plainColour(red)).to.equal("red");
       expect(functionAt(red, 200)).to.equal("1-20 Hz");
       expect(functionAbove(red, 127)).to.equal("1-20 Hz");
-      // a name that looks like a level does not hide the preset, and a rotation preset or a user tag is a function too
+      // a name that looks like a level does not hide the preset, and a rotation preset is a function too
       expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "Red 1-20 Hz", "StrobeSlowToFast"]]))).to.equal(127);
       expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "Slow", "RotationClockwiseSlowToFast"]]))).to.equal(127);
+      // tags are not read: they are deduced from the same label, without its negations (a « Full on / no strobe » carries the strobe tag)
       const tagged = channel("Red", [[0, 127, "Red"], [128, 255, "Mode 2"]])!;
-      expect(colourCeiling(tagged)).to.equal(255);
       tagged.capabilities[1]!.tags = ["soundActive"];
-      expect(colourCeiling(tagged)).to.equal(127);
-      // a colour name beside the tag keeps the range a colour: the tag alone is not enough
-      const named = channel("Red", [[0, 127, "Red"], [128, 255, "Red mode"]])!;
-      named.capabilities[1]!.tags = ["soundActive"];
-      expect(colourCeiling(named)).to.equal(255);
+      expect(colourCeiling(tagged)).to.equal(255);
       // the same label without the preset names no function
       expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "Mode 2"]]))).to.equal(255);
       // a speed preset is a function too, and a lone percentage on a function preset is no level; a level name keeps it painted
@@ -786,6 +782,81 @@ describe("heads: a cautious deduction", () => {
       ["Slow", "RotationClockwiseSlowToFast", "function"], ["1-20 Hz", "SlowToFast", "function"], ["Level", "FastToSlow", "function"],
       // a function beside a colour name
       ["Green or Fade Time", undefined, "mixed"], ["Red 1 / Program color select", undefined, "mixed"], ["Cyan color fading", undefined, "mixed"], ["Blue, auto colour change", undefined, "mixed"],
+      // Fable's 73 tricky labels (review round 14), as the reading answers them. « Runway » is not an effect: the root « run » is tightened to running / runs / runner.
+      // Bare speed qualifiers (« Slow », « Fast », « Slow -> fast », « Faster ») are unknown: no function of their own on a colour channel.
+      ["Strobe open", undefined, "level"],
+      ["Strobe off", undefined, "level"],
+      ["Strobe disabled", undefined, "level"],
+      ["Strobe stop", undefined, "level"],
+      ["Shutter open", undefined, "unknown"],
+      ["Shutter", undefined, "unknown"],
+      ["Open", undefined, "unknown"],
+      ["On", undefined, "unknown"],
+      ["LED on", undefined, "unknown"],
+      ["Color wheel", undefined, "unknown"],
+      ["Dimmer curve", undefined, "level"],
+      ["Off (black out) / Red", undefined, "level"],
+      ["Fade in", undefined, "function"],
+      ["Pulse", undefined, "function"],
+      ["Random strobe", undefined, "function"],
+      ["1-20Hz", undefined, "function"],
+      ["1-20 Hz", undefined, "function"],
+      ["Red (strobe)", undefined, "mixed"],
+      ["Red, no strobe", undefined, "level"],
+      ["Sound-to-light", undefined, "function"],
+      ["Music control", undefined, "function"],
+      ["Red + Green", undefined, "level"],
+      ["Warm white 3200K", undefined, "level"],
+      ["Slow -> fast", undefined, "unknown"],
+      ["Speed slow to fast", undefined, "function"],
+      ["Macro 1", undefined, "function"],
+      ["Stroboscope", undefined, "function"],
+      ["Flash", undefined, "function"],
+      ["Show 1", undefined, "function"],
+      ["Color jumping", undefined, "function"],
+      ["Colour temperature 2700K-6500K", undefined, "unknown"],
+      ["Dimmer 0-100% - Strobe 1-25Hz", undefined, "function"],
+      ["Intensity / Speed", undefined, "function"],
+      ["Gobo shake", undefined, "function"],
+      ["Wave", undefined, "function"],
+      ["Ripple", undefined, "unknown"],
+      ["Brightness 0–100%", undefined, "level"],
+      ["Full on / no strobe", undefined, "level"],
+      ["Red intensity", undefined, "level"],
+      ["Linear dimming", undefined, "level"],
+      ["Dimming with strobe", undefined, "function"],
+      ["Blackout", undefined, "level"],
+      ["Black out", undefined, "level"],
+      ["Constant on", undefined, "unknown"],
+      ["Mode 2", undefined, "unknown"],
+      ["Auto", undefined, "function"],
+      ["Automatic", undefined, "function"],
+      ["Autumn orange", undefined, "unknown"],
+      ["Red (auto)", undefined, "mixed"],
+      ["Program", undefined, "function"],
+      ["Pre-programmed 1", undefined, "function"],
+      ["Chase 3", undefined, "function"],
+      ["Chaser", undefined, "function"],
+      ["Spin", undefined, "function"],
+      ["Scan", undefined, "function"],
+      ["Jump", undefined, "function"],
+      ["Alternate", undefined, "function"],
+      ["Random", undefined, "function"],
+      ["Sound", undefined, "function"],
+      ["Music", undefined, "function"],
+      ["Fading", undefined, "function"],
+      ["Faster", undefined, "unknown"],
+      ["Running light", undefined, "function"],
+      ["Rate", undefined, "function"],
+      ["Moderate", undefined, "unknown"],
+      ["Separate", undefined, "unknown"],
+      ["Slow", undefined, "unknown"],
+      ["Fast", undefined, "unknown"],
+      ["Runway", undefined, "unknown"],
+      ["Orange", undefined, "unknown"],
+      ["Pink", undefined, "unknown"],
+      ["Purple", undefined, "unknown"],
+      ["Lavender", undefined, "unknown"],
     ];
     it("reads every label of the corpus the same way for one range, and for the ceiling", () => {
       for (const [label, preset, kind] of CORPUS) {
@@ -832,6 +903,17 @@ describe("heads: a cautious deduction", () => {
       };
       // 192-255 reads as a level but 128-191 is the function; the ceiling is 127: « No strobe » is the level range
       expect([active(64), active(160), active(220)]).to.deep.equal([[], ["f"], []]);
+    });
+
+    it("reads a negation after the word, a frequency without space, and a show, apart from the tags", () => {
+      for (const off of ["Strobe off", "Strobe open", "Strobe disabled", "Strobe stop", "Strobe closed", "Sound none"])
+        expect(colourCeiling(channel("Red", [[0, 10, off], [11, 127, "Red"], [128, 255, "Strobe"]])), off).to.equal(127);
+      expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "1-20Hz"]]))).to.equal(127);
+      expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "Show 1"]]))).to.equal(127);
+      // the strobe tag is deduced from the label whatever its negation: it decides nothing
+      expect(readRange(channel("Red", [[0, 255, "Full on / no strobe"]])!.capabilities[0]!).function).to.equal(false);
+      expect(readRange(channel("Red", [[0, 255, "Red, no strobe"]])!.capabilities[0]!).function).to.equal(false);
+      expect(readRange(channel("Red", [[0, 255, "Runway"]])!.capabilities[0]!).function).to.equal(false);
     });
 
     it("takes the lowest bound of overlapping ranges, whatever their order", () => {
