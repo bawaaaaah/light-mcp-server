@@ -377,7 +377,13 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     if (edit && !dragging.current) remember();
     setDashboards((ds) => ds.map((d, i) => (i === current ? fn(d) : d)));
   };
-  const updateWidget = (id: string, patch: Partial<Widget>) => update((d) => ({ ...d, widgets: d.widgets.map((w) => (w.id === id ? { ...w, ...patch } : w)) }));
+  const updateWidget = (id: string, patch: Partial<Widget>) => {
+    // nothing changes (an arrow at its limit): no step to undo
+    const now = dash?.widgets.find((w) => w.id === id);
+    if (now && (Object.keys(patch) as (keyof Widget)[]).every((k) => now[k] === patch[k])) return;
+    updateWidgetNow(id, patch);
+  };
+  const updateWidgetNow = (id: string, patch: Partial<Widget>) => update((d) => ({ ...d, widgets: d.widgets.map((w) => (w.id === id ? { ...w, ...patch } : w)) }));
   /** A change from the right-click menu: applied and saved at once (no edit mode needed). */
   const persist = (fn: (d: Dashboard) => Dashboard) => {
     if (!dash) return;
