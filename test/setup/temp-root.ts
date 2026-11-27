@@ -48,8 +48,8 @@ const remove = (dir: string): void => rmSync(dir, { recursive: true, force: true
 /** The pid in a marker file, or undefined when it is not a valid marker. */
 function ownerPid(file: string): number | undefined {
   try {
-    const marker = JSON.parse(readFileSync(file, "utf8")) as { pid?: unknown; token?: unknown };
-    return typeof marker.pid === "number" && Number.isInteger(marker.pid) && marker.pid > 0 && typeof marker.token === "string" ? marker.pid : undefined;
+    const owner = JSON.parse(readFileSync(file, "utf8")) as { pid?: unknown; token?: unknown };
+    return typeof owner.pid === "number" && Number.isInteger(owner.pid) && owner.pid > 0 && typeof owner.token === "string" ? owner.pid : undefined;
   } catch {
     return undefined;
   }
