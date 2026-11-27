@@ -133,6 +133,15 @@ describe("dashboard layout", () => {
     expect(minimal(fixed)).to.equal(fixed); // nothing to do: the same one
   });
 
+  it("stops a DCA's top corners at 3 rows too: pulled down, the widget does not slide", () => {
+    for (const mode of ["nw", "ne"] as const) {
+      const pulled = { id: "f", mode, x0: 0, y0: 2, w0: 1, h0: 3, px: 0, py: 0, cw: 80, rh: 20, minH: 3 };
+      expect(dragged(pulled, 0, 200, 1, 12), mode).to.include({ y: 2, h: 3 }); // 10 rows down: still where it was, 3 high
+      expect(dragged({ ...pulled, minH: undefined }, 0, 200, 1, 12), mode).to.include({ y: 4, h: 1 }); // another kind: down to one step
+      expect(dragged({ ...pulled, h0: 4 }, 0, 200, 1, 12), mode).to.include({ y: 3, h: 3 }); // taller: shortened to 3
+    }
+  });
+
   it("says which widgets do nothing without a target, and which faders open their menu off the track", () => {
     expect((["look", "section", "snapshot", "position", "target", "group-fader", "channel-fader"] as const).map(targetRequired)).to.deep.equal([true, true, true, true, true, true, true]);
     expect((["xy", "colours", "zones", "motion-lock", "panic", "label"] as const).map(targetRequired)).to.deep.equal([false, false, false, false, false, false]);

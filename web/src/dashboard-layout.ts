@@ -128,7 +128,8 @@ export function dragged(g: Drag, clientX: number, clientY: number, step: number,
       w = g.w0 + g.x0 - x;
     }
     if (g.mode.includes("n")) {
-      y = Math.min(q(g.y0 + dy), g.y0 + g.h0 - step);
+      // the top edge stops where the least height is left: pulled down, it never slides the widget
+      y = Math.min(q(g.y0 + dy), g.y0 + g.h0 - Math.max(step, g.minH ?? 0));
       h = g.h0 + g.y0 - y;
     }
   }
