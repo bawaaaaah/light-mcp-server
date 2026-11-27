@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, KeyboardEvent, PointerEvent, ReactElement } from "react";
+import type { ButtonHTMLAttributes, FocusEvent, KeyboardEvent, PointerEvent, ReactElement } from "react";
 import { useT } from "../i18n-context";
 import { noKeyRepeat } from "../hooks/useArm";
 import type { ButtonMode } from "../dashboard-layout";
@@ -10,7 +10,7 @@ import type { WidgetEnv } from "./env";
  * first press arms the button for a few seconds, the second fires; only switching on asks, stopping a look or leaving
  * a Blackout is never delayed. Nothing plays while arranging the widgets.
  */
-type PressProps = Pick<ButtonHTMLAttributes<HTMLButtonElement>, "onPointerDown" | "onPointerUp" | "onPointerCancel" | "onKeyDown" | "onKeyUp" | "onClick">;
+type PressProps = Pick<ButtonHTMLAttributes<HTMLButtonElement>, "onPointerDown" | "onPointerUp" | "onPointerCancel" | "onKeyDown" | "onKeyUp" | "onBlur" | "onClick">;
 
 export function pressHandlers(env: Pick<WidgetEnv, "edit" | "confirmed">, mode: ButtonMode, active: boolean, on: () => void, off: () => void, confirm?: string): PressProps {
   const { edit } = env;
@@ -33,6 +33,8 @@ export function pressHandlers(env: Pick<WidgetEnv, "edit" | "confirmed">, mode: 
           on();
         },
         onKeyUp: (e: KeyboardEvent<HTMLButtonElement>) => !edit && (e.key === " " || e.key === "Enter") && releaseHeld(e.currentTarget, "key", off),
+        // a key held then Tab: the keyup goes to the next control, the button would stay on
+        onBlur: (e: FocusEvent<HTMLButtonElement>) => !edit && releaseHeld(e.currentTarget, "key", off),
       }
     : { onClick: () => ((mode === "latch" || mode === "toggle") && active ? off() : env.confirmed(confirm, on)), ...noKeyRepeat };
 }
