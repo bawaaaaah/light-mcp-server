@@ -29,7 +29,7 @@ export function askConfirm(t: Texts, message: string, options: { yes?: string; d
     try {
       document.body.appendChild(host);
       // an error while the window is drawn answers « non » and frees the flag: later questions are not lost
-      root = createRoot(host, { onUncaughtError: () => answer(false) });
+      root = createRoot(host, { onUncaughtError: (error) => { console.error(error); answer(false); } });
     } catch (e) {
       // a window that cannot be shown must not leave every later question answered « non » without a word
       open = false;
