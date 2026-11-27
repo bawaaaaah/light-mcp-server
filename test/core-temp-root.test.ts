@@ -1,13 +1,13 @@
 import { expect } from "chai";
 import { randomBytes } from "node:crypto";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { killPid } from "./fixtures/kill-pid.js";
-import { assertRunDir, clearRunDir, lockRunDir, makeRunDir, refreshTimerCount, removeRunDir, sweepDeadRuns, testRoot, writeNewFile } from "./setup/temp-root.js";
+import { killPid } from "./setup/kill-pid.js";
+import { assertRunDir, clearRunDir, lockRunDir, makeRunDir, refreshTimerCount, removeRunDir, socketPath, sweepDeadRuns, testRoot, writeNewFile } from "./setup/temp-root.js";
 
 // the project's temporary root (test/setup/temp-root.ts): what it removes, and what it must never touch
 describe("the project's temporary root", () => {
@@ -42,7 +42,7 @@ describe("the project's temporary root", () => {
     rmSync(outside, { recursive: true, force: true });
   });
 
-  it("sweeps a symlink whose marker is dead, never its target", () => {
+  it("sweeps a symlink whose marker is dead, never its target", async () => {
     const outside = mkdtempSync(join(tmpdir(), "outside-"));
     writeFileSync(join(outside, "witness"), "1");
     const dir = run();
@@ -51,24 +51,27 @@ describe("the project's temporary root", () => {
     writeFileSync(`${dir}.owner`, JSON.stringify({ pid: 2147483000, started: "x", token: "t" }));
     const aged = new Date(Date.now() - 2 * 3600_000);
     utimesSync(`${dir}.owner`, aged, aged);
-    sweepDeadRuns(testRoot());
+    await sweepDeadRuns(testRoot());
     expect(existsSync(dir) || existsSync(`${dir}.owner`)).to.equal(false);
     expect(existsSync(join(outside, "witness"))).to.equal(true);
     rmSync(outside, { recursive: true, force: true });
   });
 
-  it("reserves a directory for one process at a time, and lets a sequential restart in", function () {
-    this.timeout(10_000);
+  it("reserves a directory for one process at a time, and lets a sequential restart in", async function () {
+    this.timeout(20_000);
     const dir = run();
-    lockRunDir(dir)();
-    expect(readdirSync(dir).filter((name) => name.startsWith("server.lock"))).to.deep.equal([]);
-    writeFileSync(join(dir, `server.lock.${process.ppid}`), String(process.ppid)); // a live holder (the parent): refused
-    expect(() => lockRunDir(dir)).to.throw(/in use by process/);
-    expect(readdirSync(dir).filter((name) => name.startsWith("server.lock") && name !== `server.lock.${process.ppid}`)).to.deep.equal([]);
-    rmSync(join(dir, `server.lock.${process.ppid}`));
-    writeFileSync(join(dir, "server.lock.2147483000"), "2147483000"); // a holder that died
-    lockRunDir(dir)();
-    expect(readdirSync(dir).filter((name) => name.startsWith("server.lock"))).to.deep.equal([]);
+    (await lockRunDir(dir))();
+    expect(readdirSync(dir)).to.deep.equal([]); // neither lock file nor socket is left
+    writeFileSync(join(dir, "server.lock.2147483000"), "2147483000"); // a claimant that died: no socket answers for it
+    const child = await holder(dir);
+    try {
+      await lockRunDir(dir).then(() => expect.fail("a second claimant got a held directory"), (error: Error) => expect(error.message).to.match(/in use by process/));
+      expect(readdirSync(dir).filter((name) => name.includes(String(process.pid))), "a refused claimant leaves nothing").to.deep.equal([]);
+    } finally {
+      killPid(child.pid!, "SIGKILL");
+      await once(child, "exit");
+    }
+    (await lockRunDir(dir))(); // the holder is dead: the next server takes it
   });
 
   it("stops refreshing the marker once the run directory is removed", () => {
@@ -79,14 +82,14 @@ describe("the project's temporary root", () => {
     expect(refreshTimerCount()).to.equal(before);
   });
 
-  it("sweeps an interrupted creation (a temporary marker of a dead pid) and leaves a marker-less look-alike alone", () => {
+  it("sweeps an interrupted creation (a temporary marker of a dead pid) and leaves a marker-less look-alike alone", async () => {
     const root = testRoot();
     const unique = randomBytes(6).toString("hex"); // not fixed names: two runs may share the root
     const stale = join(root, `tst-${unique.slice(0, 6)}.owner.2147483000.tmp`);
     writeFileSync(stale, "{");
     const decoy = join(root, `tst-${unique.slice(6)}`);
     mkdirSync(decoy);
-    sweepDeadRuns(root);
+    await sweepDeadRuns(root);
     expect(existsSync(stale)).to.equal(false);
     expect(existsSync(decoy)).to.equal(true);
     rmSync(decoy, { recursive: true });
@@ -94,36 +97,58 @@ describe("the project's temporary root", () => {
 
   const rootEnv = (): NodeJS.ProcessEnv => ({ ...process.env, TMPDIR: dirname(testRoot()), TEMP: dirname(testRoot()), TMP: dirname(testRoot()) }); // the same root in a child, on any platform
 
-  it("leaves a run directory alone while a real holder keeps its lock, and sweeps it once the holder is gone", async function () {
-    this.timeout(20_000);
+  /** A child that holds the run directory (see lockRunDir) until it is killed. */
+  async function holder(dir: string): Promise<ChildProcess> {
+    const code = `const m = await import(${JSON.stringify(new URL("./setup/temp-root.ts", import.meta.url).href)}); await m.lockRunDir(${JSON.stringify(dir)}); console.log("locked"); setInterval(() => {}, 1000);`;
+    const child = spawn(process.execPath, ["--import=tsx", "--input-type=module", "-e", code], { env: rootEnv(), stdio: ["ignore", "pipe", "inherit"] });
+    await once(child.stdout!, "data");
+    return child;
+  }
+  const deadRunner = (dir: string): void => writeFileSync(`${dir}.owner`, JSON.stringify({ pid: 2147483000, started: "x", token: "t" }));
+
+  it("leaves a run directory alone while a real holder keeps it, a suspended one included, and sweeps it once the holder is dead", async function () {
+    this.timeout(30_000);
     const dir = run();
-    writeFileSync(`${dir}.owner`, JSON.stringify({ pid: 2147483000, started: "x", token: "t" })); // its runner is dead
+    deadRunner(dir);
     writeFileSync(join(dir, "state"), "1");
-    const code = `const m = await import(${JSON.stringify(new URL("./setup/temp-root.ts", import.meta.url).href)}); m.lockRunDir(${JSON.stringify(dir)}); console.log("locked"); setInterval(() => {}, 1000);`;
-    const holder = spawn(process.execPath, ["--import=tsx", "--input-type=module", "-e", code], { env: rootEnv(), stdio: ["ignore", "pipe", "inherit"] });
+    const child = await holder(dir);
     try {
-      await once(holder.stdout, "data");
-      sweepDeadRuns(testRoot());
+      await sweepDeadRuns(testRoot());
       expect(existsSync(join(dir, "state")), "held by a live server").to.equal(true);
+      // suspended: it still holds, however long (the old heartbeat gave it up after a minute); the delay is simulated
+      killPid(child.pid!, "SIGSTOP");
+      await sweepDeadRuns(testRoot(), Date.now() + 3 * 3600_000);
+      expect(existsSync(join(dir, "state")), "held by a suspended server").to.equal(true);
+      await lockRunDir(dir).then(() => expect.fail("a second claimant got a suspended holder's directory"), (error: Error) => expect(error.message).to.match(/in use by process/));
     } finally {
-      holder.kill("SIGKILL");
-      await once(holder, "exit");
+      killPid(child.pid!, "SIGCONT");
+      killPid(child.pid!, "SIGKILL");
+      await once(child, "exit");
     }
-    sweepDeadRuns(testRoot()); // the holder died without releasing: its lock names a dead pid
-    expect(existsSync(dir)).to.equal(false);
+    const orphan = socketPath(dir, child.pid!);
+    expect(existsSync(orphan), "the killed holder leaves its socket file").to.equal(true);
+    await sweepDeadRuns(testRoot()); // the kernel freed the socket: it refuses the connection, so nobody holds the directory
+    expect(existsSync(dir), "released by the death of its holder").to.equal(false);
+    expect(existsSync(orphan), "the orphan socket is cleaned").to.equal(false);
     rmSync(`${dir}.owner`, { force: true }); // a dead run's marker stays for an hour
   });
 
-  it("does not let a recycled pid hold a run directory for ever: the lock must have been refreshed", () => {
+  it("does not let a recycled pid hold a run directory: a live pid that listens nowhere holds nothing", async () => {
     const dir = run();
-    writeFileSync(`${dir}.owner`, JSON.stringify({ pid: 2147483000, started: "x", token: "t" }));
-    const lock = join(dir, `server.lock.${process.ppid}`); // a live pid, but nothing refreshes this file: its holder is long dead
-    writeFileSync(lock, String(process.ppid));
-    const old = new Date(Date.now() - 5 * 60_000);
-    utimesSync(lock, old, old);
-    sweepDeadRuns(testRoot());
+    deadRunner(dir);
+    writeFileSync(join(dir, `server.lock.${process.ppid}`), String(process.ppid)); // a live pid, but it never held this directory
+    await sweepDeadRuns(testRoot());
     expect(existsSync(dir)).to.equal(false);
     rmSync(`${dir}.owner`, { force: true });
+  });
+
+  it("names a short socket for a long run path", () => {
+    const long = join("/", "x".repeat(120), "ui-AbCdEf");
+    const path = socketPath(long, 4242);
+    expect(Buffer.byteLength(path)).to.be.at.most(100);
+    expect(path).to.equal(socketPath(long, 4242)); // the same name every time: the sweep finds it again
+    expect(socketPath(long, 4243)).to.not.equal(path);
+    expect(socketPath(join(tmpdir(), "ui-AbCdEf"), 4242, 10_000)).to.equal(join(tmpdir(), "ui-AbCdEf", "s4242.sock"));
   });
 
   it("only takes a run directory of the asked kind", () => {

@@ -17,7 +17,8 @@
  */
 import { execFileSync } from "node:child_process";
 import { constants } from "node:os";
-import { clearRunDir, makeRunDir, removeRunDir } from "./temp-root.js";
+import { killPid } from "./kill-pid.js";
+import { clearRunDir, makeRunDir, removeRunDir, sweepDeadRuns, testRoot } from "./temp-root.js";
 
 const runDir = makeRunDir("mocha");
 process.env.TMPDIR = process.env.TEMP = process.env.TMP = runDir;
@@ -45,13 +46,7 @@ function descendants(): number[] | undefined {
 /** Kills them; false when they could not be listed, so a survivor may still write into the directory. */
 const killDescendants = (): boolean => {
   const pids = descendants();
-  for (const pid of pids ?? []) {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // already gone
-    }
-  }
+  for (const pid of pids ?? []) killPid(pid, "SIGKILL");
   return pids !== undefined;
 };
 
@@ -77,6 +72,9 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
 }
 
 export const mochaHooks = {
+  async beforeAll(): Promise<void> {
+    await sweepDeadRuns(testRoot()); // the runs of dead processes (asynchronous: a held directory is told by a connection)
+  },
   afterAll(): void {
     clearRunDir(runDir);
   },

@@ -6,7 +6,8 @@
  * dead is ever removed recursively, and only from this root: nothing here ever lists or sweeps the system temporary directory, which
  * can hold a huge number of entries and files that are not ours.
  */
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { connect, createServer } from "node:net";
 import { chmodSync, closeSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync, openSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -17,8 +18,6 @@ const OWNER = ".owner";
  * Windows) may recreate the directory, and the next sweep must still find the marker to remove it again. */
 const MARKER_GRACE_MS = 60 * 60 * 1000;
 const MARKER_REFRESH_MS = 10 * 60 * 1000;
-const LOCK_REFRESH_MS = 10 * 1000;
-const LOCK_STALE_MS = 60 * 1000;
 const marker = (dir: string): string => `${dir}${OWNER}`;
 const RUN_DIR = /^[a-z]+-[A-Za-z0-9]{6}$/;
 
@@ -68,27 +67,53 @@ function ownerPid(file: string): number | undefined {
   }
 }
 
+const MAX_SOCKET_PATH = 100; // sun_path holds 104 bytes on macOS, 108 on Linux
+
 /**
- * Is this lock file held? Its pid must be alive AND its mtime recent: the holder refreshes the file every LOCK_REFRESH_MS,
- * so a pid recycled by an unrelated process, after the holder died without removing it, does not keep a directory for ever.
+ * Where the process `pid` listens to say it holds `dir`. In the run directory when the path is short enough for a Unix
+ * socket; else a short name derived from a hash of it, in /tmp (a named pipe `\\.\pipe\...` on Windows). A pure function of
+ * (dir, pid): the sweep finds the same path again to clean an orphan up.
  */
-function lockHeld(file: string, pid: number, now = Date.now()): boolean {
-  try {
-    return alive(pid) && now - statSync(file).mtimeMs < LOCK_STALE_MS;
-  } catch {
-    return false;
-  }
+export function socketPath(dir: string, pid: number, limit = MAX_SOCKET_PATH): string {
+  const inside = join(dir, `s${pid}.sock`);
+  const hash = createHash("sha1").update(`${dir}\0${pid}`).digest("hex").slice(0, 16);
+  if (process.platform === "win32") return `\\\\.\\pipe\\light-mcp-server-tests-${hash}`;
+  return Buffer.byteLength(inside) <= limit ? inside : `/tmp/lmst-${process.getuid?.() ?? 0}-${hash}.sock`;
 }
 
-/** A live process holding the run directory (see lockRunDir), if any. */
-function liveLockHolder(dir: string): number | undefined {
+/**
+ * Does someone listen at this socket? A process that is merely suspended still accepts the connection (the kernel queues
+ * it), so a stopped server counts as holding; a dead one leaves a file that refuses the connection (ECONNREFUSED), and a
+ * pid recycled by an unrelated process listens nowhere. Anything else (a full queue, no answer for a while) counts as held:
+ * deleting a directory in use is worse than keeping one.
+ */
+function reachable(path: string): Promise<boolean> {
+  return new Promise((done) => {
+    const socket = connect(path);
+    const timer = setTimeout(() => finish(true), 2000);
+    const finish = (held: boolean): void => {
+      clearTimeout(timer);
+      socket.destroy();
+      done(held);
+    };
+    socket.once("connect", () => finish(true));
+    socket.once("error", (error: NodeJS.ErrnoException) => finish(error.code !== "ECONNREFUSED" && error.code !== "ENOENT"));
+  });
+}
+
+const LOCK_FILE = /^server\.lock\.(\d+)$/;
+
+/** A process that holds the run directory (see lockRunDir), if any. */
+async function liveLockHolder(dir: string): Promise<number | undefined> {
+  let names: string[];
   try {
-    for (const name of readdirSync(dir)) {
-      const pid = Number(/^server\.lock\.(\d+)$/.exec(name)?.[1]);
-      if (pid > 0 && lockHeld(join(dir, name), pid)) return pid;
-    }
+    names = readdirSync(dir);
   } catch {
-    // not a readable directory: nobody holds it
+    return undefined; // not a readable directory: nobody holds it
+  }
+  for (const name of names) {
+    const pid = Number(LOCK_FILE.exec(name)?.[1]);
+    if (pid > 0 && (await reachable(socketPath(dir, pid)))) return pid;
   }
   return undefined;
 }
@@ -98,7 +123,7 @@ function liveLockHolder(dir: string): number | undefined {
  * gone for longer than MARKER_GRACE_MS; the temporary files of a creation that was interrupted go too. The root holds only
  * our own entries, so listing it is cheap.
  */
-export function sweepDeadRuns(root: string, now = Date.now()): void {
+export async function sweepDeadRuns(root: string, now = Date.now()): Promise<void> {
   for (const entry of readdirSync(root, { withFileTypes: true })) {
     if (!entry.isFile()) continue;
     try {
@@ -113,7 +138,11 @@ export function sweepDeadRuns(root: string, now = Date.now()): void {
       const pid = ownerPid(file);
       if (pid === undefined || alive(pid) || !RUN_DIR.test(name)) continue;
       const dir = join(root, name);
-      if (liveLockHolder(dir) !== undefined) continue; // a server of a dead runner is still using it; it removes it on its way out
+      if ((await liveLockHolder(dir)) !== undefined) continue; // a server of a dead runner is still using it; it removes it on its way out
+      for (const lock of existsSync(dir) ? readdirSync(dir) : []) {
+        const dead = Number(LOCK_FILE.exec(lock)?.[1]);
+        if (dead > 0) rmSync(socketPath(dir, dead), { force: true }); // an orphan socket outside the directory (a long path) goes with it
+      }
       const entryStat = lstatSync(dir, { throwIfNoEntry: false });
       if (entryStat?.isSymbolicLink()) unlinkSync(dir); // the link only, never its target
       else if (entryStat?.isDirectory()) remove(dir);
@@ -132,13 +161,13 @@ const ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789
 const suffix = (): string => Array.from(randomBytes(6), (byte) => ALPHABET[byte % ALPHABET.length]).join("");
 
 /**
- * A new run directory `<kind>-XXXXXX` in the root, owned by this process; dead runs are swept first. The name is reserved
+ * A new run directory `<kind>-XXXXXX` in the root, owned by this process (dead runs are swept by `sweepDeadRuns`, which is
+ * asynchronous). The name is reserved
  * by creating its marker first, exclusively (written whole to a temporary file, then hard-linked: it never exists half
  * written, and never over another), and only then the directory: whatever interrupts this, a directory has its marker.
  */
 export function makeRunDir(kind: string): string {
   const root = testRoot();
-  sweepDeadRuns(root);
   for (let attempt = 0; attempt < 20; attempt++) {
     const dir = join(root, `${kind}-${suffix()}`);
     const temporary = `${marker(dir)}.${process.pid}.tmp`;
@@ -208,52 +237,50 @@ export function clearRunDir(dir: string): void {
   for (const name of readdirSync(full)) remove(join(full, name));
 }
 
-const sleep = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-
 /**
- * Reserves a directory for one process at a time, with one file per claimant: `server.lock.<pid>`, written whole to a
- * temporary file and renamed into place. Files of dead pids are removed. A claimant holds the directory only when its own
- * is the only file left of a live holder (a live pid whose file is refreshed: see lockHeld); otherwise (a live holder, or several claimants at once) it removes its own,
+ * Reserves a directory for one process at a time. Holding means listening on `socketPath(dir, pid)`: the kernel frees it
+ * when the holder dies and keeps it through a suspension (see `reachable`), and it cannot be mistaken for a recycled pid.
+ * One `server.lock.<pid>` file per claimant lists who is claiming. A claimant listens, writes its file, and holds only if
+ * no other file belongs to a reachable socket; otherwise (a live holder, or several claimants at once) it steps aside,
  * waits 10 to 50 ms at random and tries again, up to 20 times, then throws. Two claimants cannot both hold: whichever
- * wrote its file last sees the other's. A tie costs nobody the lock for good, as the random waits break it. A sequential
- * restart finds the lock released. Returns the release function (it removes this process's file).
+ * wrote its file last sees the other's, whose socket was listening before its file existed. The only thing a claimant
+ * removes is its own stale socket and file (nobody else's, so no claimant can remove a live one). Returns the release
+ * function.
  */
-export function lockRunDir(dir: string): () => void {
+export async function lockRunDir(dir: string): Promise<() => void> {
   const full = assertRunDir(dir);
   const mine = join(full, `server.lock.${process.pid}`);
-  const release = (): void => rmSync(mine, { force: true });
+  const path = socketPath(full, process.pid);
   let other = 0;
   for (let attempt = 0; attempt < 20; attempt++) {
-    if (attempt > 0) sleep(10 + Math.random() * 40);
+    if (attempt > 0) await new Promise((wake) => setTimeout(wake, 10 + Math.random() * 40));
+    rmSync(path, { force: true }); // left by an earlier process that had this pid
+    const server = createServer((client) => client.destroy());
+    await new Promise<void>((listening, failed) => {
+      server.once("error", failed);
+      server.listen(path, listening);
+    });
+    server.unref();
+    const release = (): void => {
+      server.close();
+      rmSync(path, { force: true });
+      rmSync(mine, { force: true });
+    };
     writeFileSync(`${mine}.tmp`, String(process.pid), { mode: 0o600 });
     renameSync(`${mine}.tmp`, mine);
-    const others: number[] = [];
-    for (const name of readdirSync(full)) {
-      const pid = Number(/^server\.lock\.(\d+)$/.exec(name)?.[1]);
-      if (!(pid > 0) || pid === process.pid) continue;
-      if (lockHeld(join(full, name), pid)) others.push(pid);
-      else rmSync(join(full, name), { force: true });
-    }
-    if (others.length === 0) {
-      // the heartbeat that tells a living holder from a recycled pid (see lockHeld)
-      const beat = setInterval(() => {
-        try {
-          const now = new Date();
-          utimesSync(mine, now, now);
-        } catch {
-          // the lock is gone
-        }
-      }, LOCK_REFRESH_MS);
-      beat.unref();
-      return () => {
-        clearInterval(beat);
-        release();
-      };
-    }
-    other = others[0]!;
+    other = (await claimedByAnother(full)) ?? 0;
+    if (other === 0) return release;
     release(); // a holder, or a tie: step aside and try again
   }
   throw new Error(`${dir} is in use by process ${other}`);
+}
+
+async function claimedByAnother(dir: string): Promise<number | undefined> {
+  for (const name of readdirSync(dir)) {
+    const pid = Number(LOCK_FILE.exec(name)?.[1]);
+    if (pid > 0 && pid !== process.pid && (await reachable(socketPath(dir, pid)))) return pid;
+  }
+  return undefined;
 }
 
 /**

@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { bootstrap, type Running } from "../../src/index.js";
 import { systemContext } from "../../src/plugins/light/commands/registry.js";
 import { FakeSerial } from "../fakes/serial.js";
-import { assertRunDir, lockRunDir, makeRunDir, removeRunDir } from "../setup/temp-root.js";
+import { assertRunDir, lockRunDir, makeRunDir, removeRunDir, sweepDeadRuns, testRoot } from "../setup/temp-root.js";
 
 const port = Number(process.env.PORT ?? 8799);
 const artnetPort = Number(process.env.UI_ARTNET_PORT ?? 16455);
@@ -21,7 +21,8 @@ const artnetPort = Number(process.env.UI_ARTNET_PORT ?? 16455);
 const given = process.env.UI_RUN_DIR !== undefined && process.env.UI_RUN_DIR !== "";
 const dir = given ? assertRunDir(process.env.UI_RUN_DIR!, "ui") : makeRunDir("ui");
 // one server at a time in a given directory: a second one fails here instead of erasing the state of the first
-const release = given ? lockRunDir(dir) : () => undefined;
+const release = given ? await lockRunDir(dir) : () => undefined;
+await sweepDeadRuns(testRoot()); // the runs of dead processes, which only a server may sweep without delaying a config load
 const own = (): void => {
   rmSync(join(dir, "data"), { recursive: true, force: true });
   rmSync(join(dir, "config.json"), { force: true });

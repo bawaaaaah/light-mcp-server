@@ -5,13 +5,16 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { killPid } from "./fixtures/kill-pid.js";
+import { killPid } from "./setup/kill-pid.js";
 
 // the cleanup of the mocha setup (test/setup/temp-dir.ts): a small child loads it, makes files, keeps a grandchild writing
 // into its temporary directory, and is interrupted; the project's temporary root must then hold no run directory
 const setup = new URL("./setup/temp-dir.ts", import.meta.url).href;
+const root = new URL("./setup/temp-root.ts", import.meta.url).href;
 const program = `
   import ${JSON.stringify(setup)};
+  import { sweepDeadRuns, testRoot } from ${JSON.stringify(root)};
+  await sweepDeadRuns(testRoot()); // what the setup's beforeAll hook does in a mocha run
   import { spawn } from "node:child_process";
   import { mkdtempSync, writeFileSync } from "node:fs";
   import { tmpdir } from "node:os";
@@ -36,8 +39,15 @@ describe("the temporary directory of the mocha setup", function () {
   beforeEach(() => {
     base = mkdtempSync(join(tmpdir(), "setup-check-"));
   });
+  let pidsDir: string | undefined;
   afterEach(() => {
     for (const child of children.splice(0)) child.kill("SIGKILL");
+    // the pids the workers published, read again here: when the test failed before it tracked them (one worker only was up
+    // in time), they would otherwise keep running for ever. A file read half written gives 0 or NaN, which killPid refuses.
+    if (pidsDir) {
+      for (const name of readdirSync(pidsDir)) killPid(Number(readFileSync(join(pidsDir, name), "utf8")), "SIGKILL");
+      pidsDir = undefined;
+    }
     for (const pid of grandchildren.splice(0)) killPid(pid, "SIGKILL"); // a fallback: the setup is what must have killed them
     rmSync(base, { recursive: true, force: true });
   });
@@ -124,6 +134,7 @@ describe("the temporary directory of the mocha setup", function () {
     this.timeout(60_000);
     const pids = join(base, "pids");
     mkdirSync(pids);
+    pidsDir = pids;
     const mocha = fileURLToPath(new URL("../node_modules/mocha/bin/mocha.js", import.meta.url));
     const launcher = spawn(process.execPath, [mocha, "--parallel", "--jobs", "2", "--timeout", "60000", "test/fixtures/temp-dir-parallel-a.ts", "test/fixtures/temp-dir-parallel-b.ts"], {
       cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, TMPDIR: base, PIDS_DIR: pids }, stdio: "ignore",
