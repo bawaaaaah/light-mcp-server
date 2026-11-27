@@ -90,6 +90,10 @@ export function sweepDeadRuns(root: string, now = Date.now()): void {
   }
 }
 
+const refreshTimers = new Map<string, NodeJS.Timeout>();
+/** How many run directories of this process still have their marker refreshed (for the tests). */
+export const refreshTimerCount = (): number => refreshTimers.size;
+
 const ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 const suffix = (): string => Array.from(randomBytes(6), (byte) => ALPHABET[byte % ALPHABET.length]).join("");
 
@@ -116,14 +120,16 @@ export function makeRunDir(kind: string): string {
     try {
       mkdirSync(dir, { mode: 0o700 });
       // the marker's mtime says when its owner was last alive: the grace period of a dead run starts from there
-      setInterval(() => {
+      const timer = setInterval(() => {
         try {
           const now = new Date();
           utimesSync(marker(dir), now, now);
         } catch {
           // the marker is gone: the run was removed
         }
-      }, MARKER_REFRESH_MS).unref();
+      }, MARKER_REFRESH_MS);
+      timer.unref();
+      refreshTimers.set(dir, timer);
       return dir;
     } catch (error) {
       rmSync(marker(dir), { force: true }); // the name was taken by something that is not ours
@@ -149,6 +155,9 @@ export function assertRunDir(dir: string): string {
  * recreate the directory, and the next run's sweep, seeing the pid dead, removes it and then the marker.
  */
 export function removeRunDir(dir: string, keepMarker = false): void {
+  const timer = refreshTimers.get(resolve(dir));
+  if (timer) clearInterval(timer);
+  refreshTimers.delete(resolve(dir));
   try {
     const full = assertRunDir(dir);
     remove(full);
@@ -164,58 +173,35 @@ export function clearRunDir(dir: string): void {
   for (const name of readdirSync(full)) remove(join(full, name));
 }
 
+const sleep = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
 /**
- * Reserves a directory for one process at a time. The claim is written whole (pid) to `server.lock.<pid>.tmp`, then
- * hard-linked to `server.lock`: exclusive and atomic, and the lock never exists empty. A live holder makes a second
- * claimant throw; a sequential restart finds the lock released. A dead holder's lock is taken over by renaming it away
- * first (atomic: one claimant wins), and is only deleted if it still holds the dead pid that was read, so a lock taken
- * meanwhile by a live process is put back. Returns the release function (it removes the lock only if it is still ours).
+ * Reserves a directory for one process at a time, with one file per claimant: `server.lock.<pid>`, written whole to a
+ * temporary file and renamed into place. Files of dead pids are removed. A claimant holds the directory only when its own
+ * is the only file left of a live process; otherwise (a live holder, or several claimants at once) it removes its own,
+ * waits 10 to 50 ms at random and tries again, up to 20 times, then throws. Two claimants cannot both hold: whichever
+ * wrote its file last sees the other's. A tie costs nobody the lock for good, as the random waits break it. A sequential
+ * restart finds the lock released. Returns the release function (it removes this process's file).
  */
 export function lockRunDir(dir: string): () => void {
-  const file = join(assertRunDir(dir), "server.lock");
-  const claim = `${file}.${process.pid}.tmp`;
-  const pidIn = (path: string): number => Number(readFileSync(path, "utf8"));
-  writeFileSync(claim, String(process.pid), { mode: 0o600 });
-  try {
-    for (let attempt = 0; attempt < 5; attempt++) {
-      try {
-        linkSync(claim, file);
-        return () => {
-          try {
-            if (pidIn(file) === process.pid) rmSync(file, { force: true });
-          } catch {
-            // already gone
-          }
-        };
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      }
-      let holder: number;
-      try {
-        holder = pidIn(file);
-      } catch {
-        continue; // released between the two calls
-      }
-      if (holder > 0 && alive(holder)) throw new Error(`${dir} is in use by process ${holder}`);
-      const stale = `${file}.stale.${process.pid}`;
-      try {
-        renameSync(file, stale);
-      } catch {
-        continue; // another claimant took it over first
-      }
-      if (pidIn(stale) === holder) rmSync(stale, { force: true });
-      else {
-        try {
-          linkSync(stale, file); // not the dead lock we read: somebody's live one, put it back
-        } catch {
-          // somebody has already taken the lock again; theirs stands
-        }
-        rmSync(stale, { force: true });
-        throw new Error(`${dir} is in use`);
-      }
+  const full = assertRunDir(dir);
+  const mine = join(full, `server.lock.${process.pid}`);
+  const release = (): void => rmSync(mine, { force: true });
+  let other = 0;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    if (attempt > 0) sleep(10 + Math.random() * 40);
+    writeFileSync(`${mine}.tmp`, String(process.pid), { mode: 0o600 });
+    renameSync(`${mine}.tmp`, mine);
+    const others: number[] = [];
+    for (const name of readdirSync(full)) {
+      const pid = Number(/^server\.lock\.(\d+)$/.exec(name)?.[1]);
+      if (!(pid > 0) || pid === process.pid) continue;
+      if (alive(pid)) others.push(pid);
+      else rmSync(join(full, name), { force: true });
     }
-    throw new Error(`${dir}: could not take the lock`);
-  } finally {
-    rmSync(claim, { force: true });
+    if (others.length === 0) return release;
+    other = others[0]!;
+    release(); // a holder, or a tie: step aside and try again
   }
+  throw new Error(`${dir} is in use by process ${other}`);
 }

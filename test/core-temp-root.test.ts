@@ -1,9 +1,9 @@
 import { expect } from "chai";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { clearRunDir, lockRunDir, makeRunDir, removeRunDir, sweepDeadRuns, testRoot } from "./setup/temp-root.js";
+import { clearRunDir, lockRunDir, makeRunDir, refreshTimerCount, removeRunDir, sweepDeadRuns, testRoot } from "./setup/temp-root.js";
 
 // the project's temporary root (test/setup/temp-root.ts): what it removes, and what it must never touch
 describe("the project's temporary root", () => {
@@ -53,18 +53,26 @@ describe("the project's temporary root", () => {
     rmSync(outside, { recursive: true, force: true });
   });
 
-  it("reserves a directory for one process at a time, and lets a sequential restart in", () => {
+  it("reserves a directory for one process at a time, and lets a sequential restart in", function () {
+    this.timeout(10_000);
     const dir = run();
-    const release = lockRunDir(dir);
-    // the holder is this very process, which is alive: another claimant (here a lock written by a live parent) is refused
-    release();
-    writeFileSync(join(dir, "server.lock"), String(process.ppid));
+    lockRunDir(dir)();
+    expect(readdirSync(dir).filter((name) => name.startsWith("server.lock"))).to.deep.equal([]);
+    writeFileSync(join(dir, `server.lock.${process.ppid}`), String(process.ppid)); // a live holder (the parent): refused
     expect(() => lockRunDir(dir)).to.throw(/in use by process/);
-    rmSync(join(dir, "server.lock"));
+    expect(readdirSync(dir).filter((name) => name.startsWith("server.lock") && name !== `server.lock.${process.ppid}`)).to.deep.equal([]);
+    rmSync(join(dir, `server.lock.${process.ppid}`));
+    writeFileSync(join(dir, "server.lock.2147483000"), "2147483000"); // a holder that died
     lockRunDir(dir)();
-    expect(existsSync(join(dir, "server.lock"))).to.equal(false);
-    writeFileSync(join(dir, "server.lock"), "2147483000"); // a holder that died
-    lockRunDir(dir)();
+    expect(readdirSync(dir).filter((name) => name.startsWith("server.lock"))).to.deep.equal([]);
+  });
+
+  it("stops refreshing the marker once the run directory is removed", () => {
+    const before = refreshTimerCount();
+    const dir = run();
+    expect(refreshTimerCount()).to.equal(before + 1);
+    removeRunDir(dir);
+    expect(refreshTimerCount()).to.equal(before);
   });
 
   it("sweeps an interrupted creation (a temporary marker of a dead pid) and leaves a marker-less look-alike alone", () => {
