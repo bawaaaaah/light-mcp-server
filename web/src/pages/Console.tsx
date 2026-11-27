@@ -286,20 +286,27 @@ export function ConsolePage(): ReactElement {
   const parked = forced.universe === universe ? forced.channels : {};
   const values = frame?.universe === universe ? frame.values : null;
   /** The gestures made while a request about a universe is out: a channel moved (its value) or let go (null). */
-  type Later = Map<number, number | null>;
+  type Later = { cleared: boolean; moves: Map<number, number | null> };
   const flights = useRef(new Map<number, Set<Later>>());
   const startFlight = (u: number): Later => {
-    const later: Later = new Map();
+    const later: Later = { cleared: false, moves: new Map() };
     flights.current.set(u, (flights.current.get(u) ?? new Set()).add(later));
     return later;
   };
   const noteGesture = (u: number, channel: number, value: number | null) => {
-    for (const later of flights.current.get(u) ?? []) later.set(channel, value);
+    for (const later of flights.current.get(u) ?? []) later.moves.set(channel, value);
+  };
+  /** The whole universe let go: what a request out reports as forced is stale, only the gestures after this one count. */
+  const noteCleared = (u: number) => {
+    for (const later of flights.current.get(u) ?? []) {
+      later.cleared = true;
+      later.moves.clear();
+    }
   };
   /** What a reply says about the forced channels, with the gestures made since the request kept on top. */
   const withLater = (p: Record<number, number>, later: Later): Record<number, number> => {
-    const merged = { ...p };
-    for (const [channel, value] of later) if (value === null) delete merged[channel];
+    const merged = later.cleared ? {} : { ...p };
+    for (const [channel, value] of later.moves) if (value === null) delete merged[channel];
     else merged[channel] = value;
     return merged;
   };
@@ -375,7 +382,8 @@ export function ConsolePage(): ReactElement {
     const queue = pending.current.get(universe);
     if (channels) for (const ch of channels) queue?.delete(ch);
     else queue?.clear();
-    for (const ch of channels ?? []) noteGesture(universe, ch, null);
+    if (channels) for (const ch of channels) noteGesture(universe, ch, null);
+    else noteCleared(universe);
     const later = startFlight(universe);
     const done = () => flights.current.get(universe)?.delete(later);
     return cmd("dmx.release", { universe, ...(channels && { channels }) }).then(

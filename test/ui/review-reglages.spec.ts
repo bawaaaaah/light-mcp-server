@@ -756,3 +756,24 @@ test("console: another universe's values are not shown while its own have not ar
     await api(page, "dmx.release", { universe: 1 });
   }
 });
+
+test("console: a late read does not show again the channels « release all » has just let go", async ({ page }) => {
+  await adminLogin(page);
+  await api(page, "dmx.set", { universe: 2, channel: 20, value: 120 });
+  await page.getByRole("button", { name: "Console DMX" }).click();
+  await page.getByRole("radio", { name: "Les 512 canaux" }).click();
+  try {
+    const read = await holdAnswer(page, "**/dmx.get", (b) => b?.universe === 2); // answers with channel 20 forced
+    await page.locator(".console select").selectOption("2");
+    await read.executed;
+    const released = page.waitForResponse((r) => r.url().endsWith("/dmx.release"));
+    await page.getByRole("button", { name: "Tout relâcher" }).click();
+    await released; // accepted, while the read is still held
+    read.open();
+    await page.waitForTimeout(500);
+    await expect(consoleChannel(page, 20)).not.toHaveClass(/parked/);
+  } finally {
+    await page.unroute("**/dmx.get").catch(() => undefined);
+    await api(page, "dmx.release", { universe: 2 });
+  }
+});
