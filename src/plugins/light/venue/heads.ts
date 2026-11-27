@@ -57,7 +57,7 @@ const TEMPERATURE = /(warm|cold|cool)|\b(ww|cw|chaud|froid)\b/;
 /** Colour channels that tune the colour rather than light a zone (« Color balancing red », « Red Tone »): never a zone. */
 const TUNING = /(balanc|saturation|\btone\b|temperature|macro|preset|select|speed|program|correction)/;
 /** A range of a colour channel that runs a function rather than sets a level (« Strobe slow-fast », « Sound active », « Fade in »). */
-const FUNCTION = /strob|sound|music|\bauto\b|program|macro|chase|spin|scan|jump|random|pulse|flash|fade (in|out)|alternat/;
+const FUNCTION = /strob|sound|music|\bauto(?:matic)?\b|program|macro|chase|spin|scan|jump|random|pulse|flash|fade (in|out)|alternat|\bshow\b/;
 
 const plain = (name: string) =>
   name
@@ -94,9 +94,9 @@ const COLOUR_NAME = /\b(red|green|blue|white|amber|uv|ultra ?violet|lime|warm|co
 /** A function by itself: a strobe, a sound or auto program, a macro, a chase… The word wins over a colour name in its own segment (« Red strobe »). */
 // FUNCTION (above) is that table.
 /** An effect by its root (« Rainbow », « Colour fade », « Red pulsing »): a function, unless a colour or level name stands in the same segment (« Cyan color fading »). */
-const EFFECT = /\b(rainbow|effect|blink|wave|speed|gradient|fad|puls|cycl|chang|chas|twinkl|flicker|breath|shak|run|sweep|pattern|audio|rate|hz)/;
+const EFFECT = /\b(rainbow|effect|blink|wave|speed|gradient|fad|puls|cycl|chang|chas|twinkl|flicker|breath|shak|run(?:s|ning|ner)?\b|sweep|pattern|audio|rate|hz)|\d\s*hz\b/;
 /** A segment that says nothing runs: the negation bears on the function itself (« No effect », « No strobe », « No function »), or it is unused. */
-const NEUTRAL = /^(no|not|without)\s+(\w+\s+)?(strob\w*|function|effect|macro|program|chase|sound|music|auto|pulse|flash|fade\w*|rotation|spin|change|light|colou?r|output)\b|\b(unused|nothing)\b|^not used\b/;
+const NEUTRAL = /^(strob\w*|function|effect|macro|program|chase|sound|music|auto|pulse|flash|fade\w*|rotation|spin)\s+(off|open|disabled?|stop(?:ped)?|closed?|none|inactive)\b|^(no|not|without)\s+(\w+\s+)?(strob\w*|function|effect|macro|program|chase|sound|music|auto|pulse|flash|fade\w*|rotation|spin|change|light|colou?r|output)\b|\b(unused|nothing)\b|^not used\b/;
 /** Nothing but numbers, a percentage or an interval. */
 const NUMERIC = /^[\d\s%.,\u2013~to-]+$/;
 /** What separates the segments of a label: « / », « , », « ; », « + », « & », « | », and a spaced « - », « or », « and ». */
@@ -134,9 +134,9 @@ export interface RangeReading {
 /**
  * How a range of a colour channel is read, the single place the ceiling, the preview and the messages share.
  * The label is cut into segments outside brackets; what brackets hold is an aside: an alternative « (or FADE TIME…) » is ignored, any other can only add a function, never a level (« Strobe speed (min to max) »).
- * It is a function when a segment is a function that is not negated, or when its preset says so; its tags count only
- * when no segment names a colour (a tag deduced from the label would repeat the aside). It is a level only when every
- * segment is neutral, a level name, a number, a percentage or an interval, and nothing says function.
+ * It is a function when a segment is a function that is not negated, or when its preset says so. Tags are not read:
+ * they are deduced from the same label, without its negations. It is a level only when every segment is neutral, a
+ * level name, a number, a percentage or an interval, and nothing says function.
  * `mixed`: a function beside a colour name, which no preset contradicts: for a channel with that one range the colour stays.
  */
 export function readRange(c: Range): RangeReading {
@@ -148,8 +148,7 @@ export function readRange(c: Range): RangeReading {
   const resting = kinds.length > 0 && !kinds.some((k) => k !== "neutral");
   const namesColour = kinds.includes("colour") || kinds.includes("effectOfColour");
   const byPreset = !resting && presetFunction(c);
-  const byTag = !resting && !label.includes("(") && !!c.tags?.some((t) => t === "strobe" || t === "soundActive" || t === "autoProgram");
-  const isFunction = byPreset || asideFunction || kinds.includes("function") || kinds.includes("effectOfColour") || (byTag && !namesColour);
+  const isFunction = byPreset || asideFunction || kinds.includes("function") || kinds.includes("effectOfColour");
   return {
     function: isFunction,
     level: !isFunction && !kinds.some((k) => k === "unknown"),
