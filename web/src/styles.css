@@ -3613,171 +3613,231 @@ select:disabled,
   opacity: 0.45;
   cursor: not-allowed;
 }
-/* Below 1000 px (a phone, a tablet in portrait) the side bar becomes a drawer from the left, opened by ☰
-   in a one-line header (components in App.tsx, behaviour in nav-drawer.ts). */
-@media (max-width: 999px) {
-  .app {
-    grid-template-columns: minmax(0, 1fr);
+/* Below 1000 px (a phone, a tablet in portrait) the side bar becomes a drawer from the left, opened by ☰ in a
+   one-line header (App.tsx, nav-drawer.ts). The threshold lives in nav.ts: the app puts `narrow` on its root. */
+.drawer-body {
+  display: contents;
+}
+.app.narrow {
+  grid-template-columns: minmax(0, 1fr);
+}
+.app.narrow .sidebar {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 81;
+  width: min(360px, 88vw);
+  height: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+  border-right: 1px solid var(--line);
+  padding: env(safe-area-inset-top, 0px) 0.6em 0 max(0.6em, env(safe-area-inset-left, 0px));
+  transform: translateX(-100%);
+  visibility: hidden;
+  transition: transform 0.2s ease, visibility 0s linear 0.2s;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+.app.narrow.drawer-open .sidebar {
+  transform: none;
+  visibility: visible;
+  transition-delay: 0s;
+  box-shadow: 0 0 40px rgba(0, 0, 0, 0.5);
+}
+@media (prefers-reduced-motion: reduce) {
+  .app.narrow .sidebar {
+    transition: none;
   }
-  .sidebar {
-    position: fixed;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 81;
-    width: min(320px, 86vw);
-    height: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 0.6em;
-    border-right: 1px solid var(--line);
-    padding: env(safe-area-inset-top, 0px) 0.6em env(safe-area-inset-bottom, 0px) max(0.6em, env(safe-area-inset-left, 0px));
-    transform: translateX(-100%);
-    visibility: hidden;
-    transition: transform 0.2s ease, visibility 0s linear 0.2s;
-    overscroll-behavior: contain;
-    touch-action: pan-y;
+}
+.app.narrow .sidebar .brand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.4em 0 0.2em 0.4em;
+}
+/* the list and the foot scroll together: the foot never takes room from the pages */
+.app.narrow .drawer-body {
+  display: block;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.app.narrow nav.pages {
+  gap: 0.5em;
+}
+/* the groups as a grid of tiles: all the pages show at once, whatever the height */
+.app.narrow .nav-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(6.8em, 1fr));
+  gap: 0.3em;
+}
+.app.narrow .nav-title {
+  grid-column: 1 / -1;
+}
+.app.narrow nav.pages .tab {
+  min-height: 48px;
+  padding: 0.3em 0.4em;
+  font-size: 0.9rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+  border-color: var(--line);
+}
+.app.narrow nav.pages .tab.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.app.narrow .drawer-close,
+.app.narrow .menu-button,
+.app.narrow .live-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+.app.narrow .menu-button {
+  font-size: 1.5rem;
+  padding: 0;
+}
+.app.narrow .menu-button.account-direct {
+  font-size: 1rem;
+  padding: 0 0.8em;
+  white-space: nowrap;
+}
+.app.narrow .menu-button.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.app.narrow .live-button {
+  padding: 0 0.7em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.app.narrow .live-button.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.app.narrow .drawer-foot {
+  display: grid;
+  gap: 0.5em;
+  border-top: 1px solid var(--line);
+  margin-top: 0.8em;
+  padding: 0.6em 0.2em 0.8em;
+}
+.app.narrow .drawer-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  margin: 0;
+  gap: 0.1em 0.6em;
+  overflow-wrap: anywhere;
+}
+.app.narrow .drawer-actions {
+  display: flex;
+  gap: 0.5em;
+}
+.app.narrow .drawer-actions select,
+.app.narrow .drawer-actions button {
+  min-height: 44px;
+}
+.app.narrow .drawer-actions button {
+  flex: 1;
+}
+/* on the account page of a role without a drawer, the same foot sits in the page */
+.app.narrow main > .drawer-foot {
+  margin-top: 1.5em;
+}
+.app.narrow .drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(0, 0, 0, 0.55);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+.app.narrow.drawer-open .drawer-backdrop {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* one line: ☰, the page, the show and its badges, the link, ◉ Live */
+.app.narrow header.top {
+  gap: 0.4em;
+  flex-wrap: nowrap;
+  padding: env(safe-area-inset-top, 0px) max(0.5em, env(safe-area-inset-right, 0px)) 0 max(0.5em, env(safe-area-inset-left, 0px));
+  min-height: 48px;
+}
+.app.narrow header.top .page-title {
+  display: block;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.app.narrow header.top .status {
+  flex: 1 1 0;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+.app.narrow header.top .status .badge,
+.app.narrow header.top .status .motion-lock {
+  flex-shrink: 0;
+}
+/* the lock is a `.bar` (padding for the Live's bars): none here, or the header grows by 24 px */
+.app.narrow header.top .status .motion-lock {
+  padding: 0;
+}
+/* the show's badge opens Files: a finger-sized target, kept apart from ☰ */
+.app.narrow header.top .status .show-name {
+  flex-shrink: 1;
+  min-width: 3em;
+  min-height: 44px;
+  max-width: 100%;
+  padding-inline: 0.8em;
+  margin-left: 0.4em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app.narrow header.top .right {
+  margin-left: 0;
+}
+/* « ◉ Live » under the thumb on every page but the Live, over the page, clear of the home indicator */
+.app.narrow .live-fab {
+  position: fixed;
+  z-index: 45;
+  right: max(12px, env(safe-area-inset-right, 0px));
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  min-height: 48px;
+  min-width: 96px;
+  padding: 0 1.1em;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+}
+/* room under the last line of a page, so the button never hides it */
+.app.narrow.with-live-fab main {
+  padding-bottom: calc(5.5em + env(safe-area-inset-bottom, 0px));
+}
+/* a phone on its side: a wider drawer (more tiles per row), a thinner header */
+@media (max-height: 500px) {
+  .app.narrow .sidebar {
+    width: min(560px, 80vw);
   }
-  .drawer-open .sidebar {
-    transform: none;
-    visibility: visible;
-    transition-delay: 0s;
-    box-shadow: 0 0 40px rgba(0, 0, 0, 0.5);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .sidebar {
-      transition: none;
-    }
-  }
-  .sidebar .brand {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0.4em 0 0.2em 0.4em;
-  }
-  .drawer-close,
-  .menu-button,
-  .live-button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 44px;
+  .app.narrow header.top {
     min-height: 44px;
-  }
-  .menu-button {
-    font-size: 1.5rem;
-    padding: 0;
-  }
-  .live-button {
-    padding: 0 0.7em;
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-  .live-button.active {
-    border-color: var(--accent);
-    color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 16%, transparent);
-  }
-  nav.pages {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    align-content: start;
-    gap: 0.5em;
-  }
-  .nav-group {
-    gap: 0;
-  }
-  nav.pages .tab {
-    min-height: 44px;
-    font-size: 1rem;
-  }
-  .drawer-foot {
-    display: grid;
-    gap: 0.5em;
-    border-top: 1px solid var(--line);
-    padding: 0.6em 0.2em 0.8em;
-  }
-  .drawer-who {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    margin: 0;
-    gap: 0.1em 0.6em;
-    overflow-wrap: anywhere;
-  }
-  .drawer-actions {
-    display: flex;
-    gap: 0.5em;
-  }
-  .drawer-actions select,
-  .drawer-actions button {
-    min-height: 44px;
-  }
-  .drawer-actions button {
-    flex: 1;
-  }
-  .drawer-backdrop {
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: 80;
-    background: rgba(0, 0, 0, 0.55);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.2s ease;
-  }
-  .drawer-open .drawer-backdrop {
-    opacity: 1;
-    pointer-events: auto;
-  }
-  /* one line: ☰, the page, the show and its badges, the link, ◉ Live */
-  header.top {
-    gap: 0.4em;
-    flex-wrap: nowrap;
-    padding: env(safe-area-inset-top, 0px) max(0.5em, env(safe-area-inset-right, 0px)) 0 max(0.5em, env(safe-area-inset-left, 0px));
-    min-height: 48px;
-  }
-  header.top .page-title {
-    display: block;
-    font-weight: 600;
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-  header.top .status {
-    flex: 1 1 0;
-    flex-wrap: nowrap;
-    overflow: hidden;
-  }
-  header.top .status .badge,
-  header.top .status .motion-lock {
-    flex-shrink: 0;
-  }
-  /* the lock is a `.bar` (padding for the Live's bars): none here, or the header grows by 24 px */
-  header.top .status .motion-lock {
-    padding: 0;
-  }
-  header.top .status .show-name {
-    flex-shrink: 1;
-    min-width: 3em;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  header.top .right {
-    margin-left: 0;
   }
 }
 @media (max-width: 600px) {
   main {
     padding: 0.6em;
-  }
-}
-@media (max-width: 999px) and (max-height: 500px) {
-  /* a phone on its side: the header stays as thin as the touch targets allow */
-  header.top {
-    min-height: 44px;
   }
 }
 

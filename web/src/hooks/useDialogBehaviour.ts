@@ -1,0 +1,57 @@
+import { useEffect, useRef, type RefObject } from "react";
+import { wrappedFocus } from "../focus-trap";
+
+const FOCUSABLE = "input, select, textarea, button, summary, [href], [tabindex]";
+
+/**
+ * What an overlay owns while it is open, shared by the editors' Modal and the page drawer: the page behind
+ * does not scroll; the focus goes in (`initialFocus`, else the first field); with `onClose`, Escape closes it
+ * and Tab goes round inside it, wherever the focus is; and the focus goes back to what opened it
+ * (`returnFocus`, else what had it when the overlay opened) once it closes.
+ *
+ * Without `onClose` only the scroll lock and the first focus apply (an editor closes by its own buttons).
+ */
+export function useDialogBehaviour(
+  box: RefObject<HTMLElement | null>,
+  { active = true, onClose, initialFocus, returnFocus }: { active?: boolean; onClose?: () => void; initialFocus?: () => HTMLElement | null | undefined; returnFocus?: RefObject<HTMLElement | null> },
+): void {
+  const close = useRef(onClose);
+  close.current = onClose;
+  const first = useRef(initialFocus);
+  first.current = initialFocus;
+  useEffect(() => {
+    if (!active) return;
+    const before = document.body.style.overflow;
+    const opener = close.current ? (document.activeElement as HTMLElement | null) : null;
+    const back = returnFocus?.current ?? null;
+    document.body.style.overflow = "hidden";
+    (first.current?.() ?? box.current?.querySelector<HTMLElement>("input, select, textarea, button"))?.focus({ preventScroll: true });
+    // a quick choice owns the keyboard wherever the focus is (a press on the backdrop sends it to the page): at the document, before
+    // the page behind sees a key (the digits switch dashboards there)
+    const keys = (e: KeyboardEvent) => {
+      // Keys from inside must reach controls such as trees and radio groups before their propagation stops.
+      if (e.key !== "Escape" && e.key !== "Tab" && e.target instanceof Node && box.current?.contains(e.target)) return;
+      e.stopPropagation();
+      if (e.key === "Escape") {
+        close.current?.();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      // the focus goes round inside the dialog, and comes back into it when it was outside
+      const items = [...(box.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((el) => el.tabIndex >= 0 && !el.matches(":disabled") && el.getClientRects().length > 0);
+      if (!items.length) return;
+      const to = items.includes(document.activeElement as HTMLElement) ? wrappedFocus(items, document.activeElement, e.shiftKey) : items[e.shiftKey ? items.length - 1 : 0];
+      if (to) {
+        e.preventDefault();
+        to.focus();
+      }
+    };
+    if (close.current) document.addEventListener("keydown", keys, true);
+    return () => {
+      document.removeEventListener("keydown", keys, true);
+      document.body.style.overflow = before;
+      (back ?? opener)?.focus?.({ preventScroll: true });
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the refs are read once per opening; `active` is what restarts it
+  }, [active]);
+}
