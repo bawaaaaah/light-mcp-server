@@ -224,6 +224,13 @@ function WhyPanel({ why, onClose, onError, onRelease }: { why: Explain; onClose:
   );
 }
 
+/** A gesture shown before the server confirms it: its value (null: let go), its number, and whether its own answer came. */
+interface Guess {
+  value: number | null;
+  id: number;
+  answered: boolean;
+}
+
 /**
  * DMX console: one fader per channel, live output values, park/release (docs/specs/ui-dashboards.md).
  * By default it shows the patched channels grouped by fixture, with their names, as a console's
@@ -237,8 +244,13 @@ export function ConsolePage(): ReactElement {
   const [frame, setFrame] = useState<{ universe: number; values: Uint8Array } | null>(null);
   /** What the server says is forced, per universe (light:parked), whoever forced it; null until its first message. */
   const [published, setPublished] = useState<Record<number, Record<number, number>> | null>(null);
-  /** Gestures made here and not yet confirmed by a message: shown at once, dropped at the next one (null: let go). */
-  const [optimistic, setOptimistic] = useState<Record<number, Record<number, number | null>>>({});
+  /**
+   * Gestures made here, shown at once (value null: let go). A channel keeps its latest gesture until the server has answered it
+   * and has spoken since: a message sent before the answer (or before a later press) must not put the old value back.
+   */
+  const [optimistic, setOptimistic] = useState<Record<number, Record<number, Guess>>>({});
+  const publishedNow = useRef<Record<number, Record<number, number>> | null>(null);
+  const gestures = useRef(0);
   const [patch, setPatch] = useState<Patched[] | null>(null);
   const [patchedOnly, setPatchedOnly] = useState(() => {
     try {
@@ -280,23 +292,40 @@ export function ConsolePage(): ReactElement {
     };
   }, [explained, universe]);
   /** The fader moves waiting for the next frame, by universe then channel. */
-  const pending = useRef(new Map<number, Map<number, number>>());
+  const pending = useRef(new Map<number, Map<number, { value: number; id: number }>>());
   const timer = useRef<number | null>(null);
   /** The universe on screen now: an answer about another universe must not touch what is shown. */
   const shown = useRef(universe);
   shown.current = universe;
   const parked = useMemo(() => {
     const forced = { ...published?.[universe] };
-    for (const [channel, value] of Object.entries(optimistic[universe] ?? {})) if (value === null) delete forced[Number(channel)];
+    for (const [channel, { value }] of Object.entries(optimistic[universe] ?? {})) if (value === null) delete forced[Number(channel)];
     else forced[Number(channel)] = value;
     return forced;
   }, [published, optimistic, universe]);
   const values = frame?.universe === universe ? frame.values : null;
-  const guess = (u: number, moves: Record<number, number | null>) => setOptimistic((o) => ({ ...o, [u]: { ...o[u], ...moves } }));
-  /** A refusal: said if its universe is on screen, and the gestures it refused are no longer shown. */
-  const refused = (u: number, e: Error) => {
+  /** Shows gestures at once; returns each channel's gesture number, to settle it when the server answers. */
+  const guess = (u: number, moves: Record<number, number | null>): Record<number, number> => {
+    const ids = Object.fromEntries(Object.keys(moves).map((ch) => [ch, ++gestures.current]));
+    setOptimistic((o) => ({ ...o, [u]: { ...o[u], ...Object.fromEntries(Object.entries(moves).map(([ch, value]) => [ch, { value, id: ids[Number(ch)]!, answered: false }])) } }));
+    return ids;
+  };
+  /** The server answered these gestures: they stay shown until a message that follows (or until it already says the same). */
+  const settled = (u: number, ids: Record<number, number>) =>
+    setOptimistic((o) => {
+      const mine = { ...o[u] };
+      for (const [ch, id] of Object.entries(ids)) {
+        const g = mine[Number(ch)];
+        if (g?.id !== id) continue; // a later gesture of this channel took over
+        if ((publishedNow.current?.[u]?.[Number(ch)] ?? null) === g.value) delete mine[Number(ch)];
+        else mine[Number(ch)] = { ...g, answered: true };
+      }
+      return { ...o, [u]: mine };
+    });
+  /** A refusal: said if its universe is on screen, and the gestures it refused are no longer shown (a later gesture of a channel stays). */
+  const refused = (u: number, e: Error, ids: Record<number, number>) => {
     if (shown.current === u) setError(e.message);
-    setOptimistic((o) => Object.fromEntries(Object.entries(o).filter(([key]) => Number(key) !== u)));
+    setOptimistic((o) => ({ ...o, [u]: Object.fromEntries(Object.entries(o[u] ?? {}).filter(([ch, g]) => ids[Number(ch)] !== g.id)) }));
   };
   useEffect(() => {
     void lightState()
@@ -325,25 +354,34 @@ export function ConsolePage(): ReactElement {
   useEffect(
     () =>
       control.subscribe("light:parked", (d) => {
-        setPublished((d as { universes: Record<number, Record<number, number>> }).universes);
-        setOptimistic({}); // the server has spoken: what it says is what is shown
+        const universes = (d as { universes: Record<number, Record<number, number>> }).universes;
+        publishedNow.current = universes;
+        setPublished(universes);
+        // the server has spoken: what it says is shown, for every channel whose latest gesture it has already answered
+        setOptimistic((o) => Object.fromEntries(Object.entries(o).map(([u, mine]) => [u, Object.fromEntries(Object.entries(mine).filter(([, g]) => !g.answered))])));
       }),
     [],
   );
 
   /** Coalesces fader moves into one dmx.set per animation frame. */
   const park = (channel: number, value: number) => {
-    const queue = pending.current.get(universe) ?? new Map<number, number>();
+    const queue = pending.current.get(universe) ?? new Map<number, { value: number; id: number }>();
     pending.current.set(universe, queue);
-    queue.set(channel, value);
-    guess(universe, { [channel]: value });
+    queue.set(channel, { value, id: guess(universe, { [channel]: value })[channel]! });
     if (timer.current !== null) return;
     timer.current = requestAnimationFrame(() => {
       timer.current = null;
       const batches = [...pending.current];
       pending.current.clear();
       // one dmx.set per universe: a value goes to the universe it was moved in; a batch emptied by a release is not sent (the server refuses it)
-      for (const [u, moves] of batches) if (moves.size > 0) void cmd("dmx.set", { universe: u, values: Object.fromEntries(moves) }).catch((e: Error) => refused(u, e));
+      for (const [u, moves] of batches) {
+        if (moves.size === 0) continue;
+        const ids = Object.fromEntries([...moves].map(([ch, move]) => [ch, move.id]));
+        cmd("dmx.set", { universe: u, values: Object.fromEntries([...moves].map(([ch, move]) => [ch, move.value])) }).then(
+          () => settled(u, ids),
+          (e: Error) => refused(u, e, ids),
+        );
+      }
     });
   };
   /** Lets go of some channels (all of the universe when none is given); the server's next message confirms, a refusal is shown. Resolves to whether it worked. */
@@ -351,11 +389,14 @@ export function ConsolePage(): ReactElement {
     const letGo = channels ?? Object.keys(parked).map(Number);
     const queue = pending.current.get(universe);
     for (const ch of letGo) queue?.delete(ch);
-    guess(universe, Object.fromEntries(letGo.map((ch) => [ch, null])));
+    const ids = guess(universe, Object.fromEntries(letGo.map((ch) => [ch, null])));
     return cmd("dmx.release", { universe, ...(channels && { channels }) }).then(
-      () => true,
+      () => {
+        settled(universe, ids);
+        return true;
+      },
       (e: Error) => {
-        refused(universe, e);
+        refused(universe, e, ids);
         return false;
       },
     );

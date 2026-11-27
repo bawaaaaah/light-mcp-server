@@ -778,3 +778,37 @@ test("console: a refusal about universe 1 is not left on screen under universe 2
     await api(page, "dmx.release", { universe: 1 });
   }
 });
+
+for (const delay of [10, 30])
+  test(`console: sixty arrow presses ${delay} ms apart move a fader sixty steps, whatever the server's messages do`, async ({ page }) => {
+    await openConsoleAllChannels(page);
+    try {
+      const input = consoleChannel(page, 40).locator("input");
+      await input.focus();
+      for (let i = 0; i < 60; i++) {
+        await page.keyboard.press("ArrowUp");
+        await page.waitForTimeout(delay);
+      }
+      await expect(input).toHaveValue("60");
+      await expect.poll(async () => (await parkedOf(page, 1))[40]).toBe(60);
+      await page.waitForTimeout(500); // the messages that follow do not move it back
+      await expect(input).toHaveValue("60");
+    } finally {
+      await api(page, "dmx.release", { universe: 1 });
+    }
+  });
+
+test("console: a channel forced by another client stays marked while this one's gestures settle", async ({ page }) => {
+  await openConsoleAllChannels(page);
+  try {
+    await consoleChannel(page, 40).locator("input").fill("30");
+    await api(page, "dmx.set", { universe: 1, channel: 41, value: 80 }); // another client
+    await expect(consoleChannel(page, 41)).toHaveClass(/parked/);
+    await consoleChannel(page, 40).locator("input").fill("31");
+    await page.waitForTimeout(300);
+    await expect(consoleChannel(page, 41)).toHaveClass(/parked/);
+    await expect(consoleChannel(page, 40).locator("input")).toHaveValue("31");
+  } finally {
+    await api(page, "dmx.release", { universe: 1 });
+  }
+});
