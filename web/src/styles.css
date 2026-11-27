@@ -7440,3 +7440,48 @@ button.position-button.on {
     padding-inline: 0.6em;
   }
 }
+/* a DCA's name: never cut in the middle of a line. One line ended by « … »; two where the cell has the room to keep a
+   rail of 40 px or more (a phone's cells grow with their content, so always two) */
+.cell .fader label.dca-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  line-height: 1.2;
+}
+.dgrid:not(.fine) .cell .fader label.dca-name {
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.dgrid.fine > .cell:has(> .fader) {
+  container: dca / size;
+}
+/* measured: a one-column 3-row DCA on a finger-tall grid has no room for a second line (its rail is at 40 px already);
+   a 4-row one, or one two columns wide (M and F side by side), has */
+@container dca (min-height: 300px) {
+  .cell .fader label.dca-name {
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+}
+@container dca (min-width: 120px) {
+  .cell .fader label.dca-name {
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+}
+/* a mouse's rows are short and its buttons small: two lines fit at any size */
+@media (pointer: fine) and (min-width: 601px) {
+  .dgrid.fine .cell .fader label.dca-name {
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+}
+@media (pointer: coarse), (max-width: 600px) {
+  .tap-cell > .mic {
+    min-width: 44px;
+  }
+}

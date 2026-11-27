@@ -89,7 +89,8 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
           </ColourPresetPicker>
         )}
       </div>
-      <label>
+      {/* two lines where the cell has the room, else one, cut by « … »: the whole name stays in its title and its accessible name */}
+      <label className="dca-name" title={w.label ?? g.name}>
         {w.label ?? g.name}
         <SmoothedMark on={Boolean(g.master?.smoothing)} />
       </label>
