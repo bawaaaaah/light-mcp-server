@@ -4419,44 +4419,51 @@ test("venue: the fixture menu shows the zones deduced for a wash and corrects it
   expect(errors).toEqual([]);
 });
 
-test("venue: export a definition as a .qxf, from the library and from a fixture's menu, with this venue's corrections", async ({ page }) => {
+test("venue: export a definition as a .qxf, from the library and from a fixture's menu, with this venue's corrections", async ({ page, desk, restore }) => {
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1400, height: 900 });
   await login(page);
-  await api(page, "venue.fixture.put", { fixture: { id: "wash-qxf", name: "Wash qxf", manufacturer: "Test", model: "Wash Zones", mode: "18 Channel", universe: 2, address: 300 } });
+  const own = "ui-test-wash-qxf"; // a free id: the test never touches a fixture that was there
+  expect(((await desk.call("venue.fixture.list")) as { id: string }[]).some((f) => f.id === own), `a fixture «${own}» exists already: not ours to remove`).toBe(false);
+  restore("wash gone", async (d) => expect(((await d.call("venue.fixture.list")) as { id: string }[]).some((f) => f.id === own)).toBe(false));
+  restore("wash", (d) => d.call("venue.fixture.delete", { id: own })); // registered before the put, whatever happens after it
+  await desk.call("venue.fixture.put", { fixture: { id: own, name: "Wash qxf", manufacturer: "Test", model: "Wash Zones", mode: "18 Channel", universe: 2, address: 300 } });
   const original = readFileSync(new URL("../fixtures/wash-zones.qxf", import.meta.url), "utf8");
-  try {
-    await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
-    // the library: pick the model, download its file as it is, under QLC+'s name
-    const library = page.locator("section", { has: page.getByRole("heading", { name: /^Bibliothèque/ }) });
-    await library.getByRole("searchbox").fill("Wash Zones");
-    await library.getByRole("combobox", { name: "Définition" }).selectOption("Test|Wash Zones");
-    const plain = page.waitForEvent("download");
-    await library.getByRole("button", { name: "Exporter le .qxf" }).click();
-    const file = await plain;
-    expect(file.suggestedFilename()).toBe("Test-Wash-Zones.qxf");
-    expect(readFileSync(await file.path(), "utf8")).toBe(original);
-    await expect(library.getByRole("status")).toContainText("Test-Wash-Zones.qxf téléchargé.");
-    // the fixture's menu, with the corrections: the deduced heads written, said
-    await page.locator("tr", { hasText: "Wash qxf" }).click({ button: "right" });
-    const menu = page.getByRole("dialog", { name: "Réglages de l'appareil" });
-    const box = menu.getByTestId("qxf-export");
-    await box.getByRole("checkbox", { name: "avec les corrections de ce lieu" }).check();
-    const corrected = page.waitForEvent("download");
-    await box.getByRole("button", { name: "Exporter le .qxf" }).click();
-    const xml = readFileSync(await (await corrected).path(), "utf8");
-    expect(xml.match(/<Head>\s*<Channel>/g)).toHaveLength(4); // (the file's comment names <Head> too)
-    await expect(box.getByRole("status")).toContainText("4 têtes déclarées");
-    await page.screenshot({ path: "test-results/qxf-export-menu.png" });
-    // an error is said where the button is, the report region kept (emptied)
-    await page.route("**/api/plugins/light/commands/fixture.definition.export", (route) => route.fulfill({ status: 500, json: { ok: false, error: "export en échec pour le test" } }));
-    await box.getByRole("button", { name: "Exporter le .qxf" }).click();
-    await expect(box.getByRole("alert")).toContainText("export en échec pour le test");
-    await expect(box.getByRole("status")).toBeEmpty();
-    await page.unroute("**/api/plugins/light/commands/fixture.definition.export");
-  } finally {
-    await api(page, "venue.fixture.delete", { id: "wash-qxf" });
-  }
+  // The file's content is read from the command's reply, not from the finished download (which can stay unfinished on a loaded machine, and has no time limit);
+  // the download event only gives the name, and both waits are bounded.
+  const exportReply = () => page.waitForResponse((r) => r.url().endsWith("/fixture.definition.export") && r.request().method() === "POST", { timeout: 10_000 });
+  const exportedXml = async (reply: Promise<import("@playwright/test").Response>) => ((await (await reply).json()) as { result: { xml: string } }).result.xml;
+  await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
+  // the library: pick the model, download its file as it is, under QLC+'s name
+  const library = page.locator("section", { has: page.getByRole("heading", { name: /^Bibliothèque/ }) });
+  await library.getByRole("searchbox").fill("Wash Zones");
+  await library.getByRole("combobox", { name: "Définition" }).selectOption("Test|Wash Zones");
+  const plain = page.waitForEvent("download", { timeout: 10_000 });
+  const plainReply = exportReply();
+  await library.getByRole("button", { name: "Exporter le .qxf" }).click();
+  const file = await plain;
+  expect(file.suggestedFilename()).toBe("Test-Wash-Zones.qxf");
+  expect(await exportedXml(plainReply)).toBe(original);
+  await expect(library.getByRole("status")).toContainText("Test-Wash-Zones.qxf téléchargé.");
+  // the fixture's menu, with the corrections: the deduced heads written, said
+  await page.locator("tr", { hasText: "Wash qxf" }).click({ button: "right" });
+  const menu = page.getByRole("dialog", { name: "Réglages de l'appareil" });
+  const box = menu.getByTestId("qxf-export");
+  await box.getByRole("checkbox", { name: "avec les corrections de ce lieu" }).check();
+  const corrected = page.waitForEvent("download", { timeout: 10_000 });
+  const correctedReply = exportReply();
+  await box.getByRole("button", { name: "Exporter le .qxf" }).click();
+  await corrected;
+  const xml = await exportedXml(correctedReply);
+  expect(xml.match(/<Head>\s*<Channel>/g)).toHaveLength(4); // (the file's comment names <Head> too)
+  await expect(box.getByRole("status")).toContainText("4 têtes déclarées");
+  await page.screenshot({ path: "test-results/qxf-export-menu.png" });
+  // an error is said where the button is, the report region kept (emptied)
+  await page.route("**/api/plugins/light/commands/fixture.definition.export", (route) => route.fulfill({ status: 500, json: { ok: false, error: "export en échec pour le test" } }));
+  await box.getByRole("button", { name: "Exporter le .qxf" }).click();
+  await expect(box.getByRole("alert")).toContainText("export en échec pour le test");
+  await expect(box.getByRole("status")).toBeEmpty();
+  await page.unroute("**/api/plugins/light/commands/fixture.definition.export");
   expect(errors.filter((e) => !/fixture\.definition\.export/.test(e))).toEqual([]);
 });
 
@@ -8503,10 +8510,12 @@ test("song MIDI file downloaded from the songs page", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
   await page.locator("nav.pages button", { hasText: "Chants" }).click();
-  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "MIDI Chant test" }).click()]);
+  // the file is read from the command's reply (the finished download has no time limit and can stay unfinished on a loaded machine); the event gives the name
+  const reply = page.waitForResponse((r) => r.url().endsWith("/export.mid") && r.request().method() === "POST", { timeout: 10_000 });
+  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 10_000 }), page.getByRole("button", { name: "MIDI Chant test" }).click()]);
   expect(download.suggestedFilename()).toBe("Chant test.mid");
-  const path = await download.path();
-  expect(readFileSync(path!).subarray(0, 4).toString()).toBe("MThd");
+  const { result } = (await (await reply).json()) as { result: { base64: string } };
+  expect(Buffer.from(result.base64, "base64").subarray(0, 4).toString()).toBe("MThd");
   expect(errors).toEqual([]);
 });
 
