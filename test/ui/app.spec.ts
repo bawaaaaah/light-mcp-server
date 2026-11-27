@@ -4432,16 +4432,14 @@ test("venue: export a definition as a .qxf, from the library and from a fixture'
   // The file's content is read from the command's reply, not from the finished download (which can stay unfinished on a loaded machine, and has no time limit);
   // the download event only gives the name, and both waits are bounded.
   const exportReply = () => page.waitForResponse((r) => r.url().endsWith("/fixture.definition.export") && r.request().method() === "POST", { timeout: 10_000 });
-  const exportedXml = async (reply: Promise<import("@playwright/test").Response>) => ((await (await reply).json()) as { result: { xml: string } }).result.xml;
+  const exportedXml = async (reply: import("@playwright/test").Response) => ((await reply.json()) as { result: { xml: string } }).result.xml;
   await page.locator("nav.pages").getByRole("button", { name: "Lieu" }).click();
   // the library: pick the model, download its file as it is, under QLC+'s name
   const library = page.locator("section", { has: page.getByRole("heading", { name: /^Bibliothèque/ }) });
   await library.getByRole("searchbox").fill("Wash Zones");
   await library.getByRole("combobox", { name: "Définition" }).selectOption("Test|Wash Zones");
-  const plain = page.waitForEvent("download", { timeout: 10_000 });
-  const plainReply = exportReply();
-  await library.getByRole("button", { name: "Exporter le .qxf" }).click();
-  const file = await plain;
+  // every wait is awaited together with the click: one that expires with nobody awaiting it would be an unhandled rejection, fatal for the run (and its teardown)
+  const [file, plainReply] = await Promise.all([page.waitForEvent("download", { timeout: 10_000 }), exportReply(), library.getByRole("button", { name: "Exporter le .qxf" }).click()]);
   expect(file.suggestedFilename()).toBe("Test-Wash-Zones.qxf");
   expect(await exportedXml(plainReply)).toBe(original);
   await expect(library.getByRole("status")).toContainText("Test-Wash-Zones.qxf téléchargé.");
@@ -4450,10 +4448,7 @@ test("venue: export a definition as a .qxf, from the library and from a fixture'
   const menu = page.getByRole("dialog", { name: "Réglages de l'appareil" });
   const box = menu.getByTestId("qxf-export");
   await box.getByRole("checkbox", { name: "avec les corrections de ce lieu" }).check();
-  const corrected = page.waitForEvent("download", { timeout: 10_000 });
-  const correctedReply = exportReply();
-  await box.getByRole("button", { name: "Exporter le .qxf" }).click();
-  await corrected;
+  const [, correctedReply] = await Promise.all([page.waitForEvent("download", { timeout: 10_000 }), exportReply(), box.getByRole("button", { name: "Exporter le .qxf" }).click()]);
   const xml = await exportedXml(correctedReply);
   expect(xml.match(/<Head>\s*<Channel>/g)).toHaveLength(4); // (the file's comment names <Head> too)
   await expect(box.getByRole("status")).toContainText("4 têtes déclarées");
@@ -8511,10 +8506,13 @@ test("song MIDI file downloaded from the songs page", async ({ page }) => {
   await login(page);
   await page.locator("nav.pages button", { hasText: "Chants" }).click();
   // the file is read from the command's reply (the finished download has no time limit and can stay unfinished on a loaded machine); the event gives the name
-  const reply = page.waitForResponse((r) => r.url().endsWith("/export.mid") && r.request().method() === "POST", { timeout: 10_000 });
-  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 10_000 }), page.getByRole("button", { name: "MIDI Chant test" }).click()]);
+  const [download, reply] = await Promise.all([
+    page.waitForEvent("download", { timeout: 10_000 }),
+    page.waitForResponse((r) => r.url().endsWith("/export.mid") && r.request().method() === "POST", { timeout: 10_000 }),
+    page.getByRole("button", { name: "MIDI Chant test" }).click(),
+  ]); // awaited together: an expired wait nobody awaits would be an unhandled rejection
   expect(download.suggestedFilename()).toBe("Chant test.mid");
-  const { result } = (await (await reply).json()) as { result: { base64: string } };
+  const { result } = (await reply.json()) as { result: { base64: string } };
   expect(Buffer.from(result.base64, "base64").subarray(0, 4).toString()).toBe("MThd");
   expect(errors).toEqual([]);
 });
