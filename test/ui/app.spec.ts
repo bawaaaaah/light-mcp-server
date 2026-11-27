@@ -6416,6 +6416,9 @@ test("song editor: the sections heard in a recording become the song's sections"
 test("timeline action: placed in the song editor, fired by ▶ playback", async ({ page, desk, restore }) => {
   const errors = watchErrors(page);
   await login(page);
+  // the preconditions come first, before anything is changed: no song plays (the test would stop it)
+  const transport = async (d: Desk) => ((await d.call("song.state")) as { transport?: { playing: boolean } }).transport?.playing ?? false;
+  expect(await transport(desk), "a song is playing already: this test would stop it").toBe(false);
   await stopWhatStarts(desk, restore);
   const master = async (d: Desk) => ((await d.call("group.list")) as { id: string; master?: { level: number } }[]).find((g) => g.id === "master")?.master?.level;
   const masterBefore = await master(desk);
@@ -6438,8 +6441,6 @@ test("timeline action: placed in the song editor, fired by ▶ playback", async 
   await page.screenshot({ path: "test-results/song-cues.png", fullPage: true });
   await editor.getByRole("button", { name: "Enregistrer", exact: true }).click();
   await expect(editor).toHaveCount(0);
-  const transport = async (d: Desk) => ((await d.call("song.state")) as { transport?: { playing: boolean } }).transport?.playing ?? false;
-  expect(await transport(desk), "a song is playing already: this test would stop it").toBe(false);
   restore("song transport stopped", (d) => d.call("song.stop")); // armed last, just before the play: it runs first, before the restoring a song action could undo
   await page.getByRole("button", { name: "Lecture Chant test" }).click();
   await expect(page.locator("section.song.current .position")).toContainText("mesure 1.");
