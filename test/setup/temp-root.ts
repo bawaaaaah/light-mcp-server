@@ -7,7 +7,7 @@
  * can hold a huge number of entries and files that are not ours.
  */
 import { randomBytes, randomUUID } from "node:crypto";
-import { closeSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync, openSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync, openSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -17,6 +17,8 @@ const OWNER = ".owner";
  * Windows) may recreate the directory, and the next sweep must still find the marker to remove it again. */
 const MARKER_GRACE_MS = 60 * 60 * 1000;
 const MARKER_REFRESH_MS = 10 * 60 * 1000;
+const LOCK_REFRESH_MS = 10 * 1000;
+const LOCK_STALE_MS = 60 * 1000;
 const marker = (dir: string): string => `${dir}${OWNER}`;
 const RUN_DIR = /^[a-z]+-[A-Za-z0-9]{6}$/;
 
@@ -38,7 +40,10 @@ function createRoot(): string {
   // A root that already existed and that group or others can write to may hold entries they planted (a name, a dead pid and
   // a marker are all it takes to have a directory removed). Tightening the mode would not make its content ours: it is
   // refused, before anything is swept. The user removes it by hand.
-  if (uid !== undefined && created === undefined && (stat.mode & 0o022) !== 0) throw new Error(`${root} is writable by others: refusing to use or sweep it`);
+  if (uid !== undefined && created === undefined && (stat.mode & 0o022) !== 0) {
+    throw new Error(`${root} is writable by others, so what it holds cannot be trusted: refusing to use or sweep it. Stop the test runs in progress, move it aside (mv it to another name) to look at its content, then run again: a private one is created.`);
+  }
+  if (uid !== undefined && created !== undefined && (stat.mode & 0o777) !== 0o700) chmodSync(root, 0o700); // just made by us, with an umask that took rights from its owner
   return root;
 }
 
@@ -63,12 +68,24 @@ function ownerPid(file: string): number | undefined {
   }
 }
 
+/**
+ * Is this lock file held? Its pid must be alive AND its mtime recent: the holder refreshes the file every LOCK_REFRESH_MS,
+ * so a pid recycled by an unrelated process, after the holder died without removing it, does not keep a directory for ever.
+ */
+function lockHeld(file: string, pid: number, now = Date.now()): boolean {
+  try {
+    return alive(pid) && now - statSync(file).mtimeMs < LOCK_STALE_MS;
+  } catch {
+    return false;
+  }
+}
+
 /** A live process holding the run directory (see lockRunDir), if any. */
 function liveLockHolder(dir: string): number | undefined {
   try {
     for (const name of readdirSync(dir)) {
       const pid = Number(/^server\.lock\.(\d+)$/.exec(name)?.[1]);
-      if (pid > 0 && alive(pid)) return pid;
+      if (pid > 0 && lockHeld(join(dir, name), pid)) return pid;
     }
   } catch {
     // not a readable directory: nobody holds it
@@ -196,7 +213,7 @@ const sleep = (ms: number): void => void Atomics.wait(new Int32Array(new SharedA
 /**
  * Reserves a directory for one process at a time, with one file per claimant: `server.lock.<pid>`, written whole to a
  * temporary file and renamed into place. Files of dead pids are removed. A claimant holds the directory only when its own
- * is the only file left of a live process; otherwise (a live holder, or several claimants at once) it removes its own,
+ * is the only file left of a live holder (a live pid whose file is refreshed: see lockHeld); otherwise (a live holder, or several claimants at once) it removes its own,
  * waits 10 to 50 ms at random and tries again, up to 20 times, then throws. Two claimants cannot both hold: whichever
  * wrote its file last sees the other's. A tie costs nobody the lock for good, as the random waits break it. A sequential
  * restart finds the lock released. Returns the release function (it removes this process's file).
@@ -214,10 +231,25 @@ export function lockRunDir(dir: string): () => void {
     for (const name of readdirSync(full)) {
       const pid = Number(/^server\.lock\.(\d+)$/.exec(name)?.[1]);
       if (!(pid > 0) || pid === process.pid) continue;
-      if (alive(pid)) others.push(pid);
+      if (lockHeld(join(full, name), pid)) others.push(pid);
       else rmSync(join(full, name), { force: true });
     }
-    if (others.length === 0) return release;
+    if (others.length === 0) {
+      // the heartbeat that tells a living holder from a recycled pid (see lockHeld)
+      const beat = setInterval(() => {
+        try {
+          const now = new Date();
+          utimesSync(mine, now, now);
+        } catch {
+          // the lock is gone
+        }
+      }, LOCK_REFRESH_MS);
+      beat.unref();
+      return () => {
+        clearInterval(beat);
+        release();
+      };
+    }
     other = others[0]!;
     release(); // a holder, or a tie: step aside and try again
   }
@@ -232,6 +264,9 @@ export function writeNewFile(path: string, data: Buffer | string): () => void {
   const fd = openSync(path, "wx", 0o600);
   try {
     writeFileSync(fd, data);
+  } catch (error) {
+    rmSync(path, { force: true }); // created by this call, half written: nothing else would remove it
+    throw error;
   } finally {
     closeSync(fd);
   }

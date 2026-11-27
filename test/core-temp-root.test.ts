@@ -1,10 +1,12 @@
 import { expect } from "chai";
 import { randomBytes } from "node:crypto";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { killPid } from "./fixtures/kill-pid.js";
 import { assertRunDir, clearRunDir, lockRunDir, makeRunDir, refreshTimerCount, removeRunDir, sweepDeadRuns, testRoot, writeNewFile } from "./setup/temp-root.js";
 
 // the project's temporary root (test/setup/temp-root.ts): what it removes, and what it must never touch
@@ -90,17 +92,38 @@ describe("the project's temporary root", () => {
     rmSync(decoy, { recursive: true });
   });
 
-  it("leaves a run directory alone while a live process holds its lock, and sweeps it afterwards", () => {
+  const rootEnv = (): NodeJS.ProcessEnv => ({ ...process.env, TMPDIR: dirname(testRoot()), TEMP: dirname(testRoot()), TMP: dirname(testRoot()) }); // the same root in a child, on any platform
+
+  it("leaves a run directory alone while a real holder keeps its lock, and sweeps it once the holder is gone", async function () {
+    this.timeout(20_000);
     const dir = run();
     writeFileSync(`${dir}.owner`, JSON.stringify({ pid: 2147483000, started: "x", token: "t" })); // its runner is dead
-    writeFileSync(join(dir, `server.lock.${process.ppid}`), String(process.ppid)); // a live server still holds it
     writeFileSync(join(dir, "state"), "1");
-    sweepDeadRuns(testRoot());
-    expect(existsSync(join(dir, "state"))).to.equal(true);
-    rmSync(join(dir, `server.lock.${process.ppid}`));
-    sweepDeadRuns(testRoot());
+    const code = `const m = await import(${JSON.stringify(new URL("./setup/temp-root.ts", import.meta.url).href)}); m.lockRunDir(${JSON.stringify(dir)}); console.log("locked"); setInterval(() => {}, 1000);`;
+    const holder = spawn(process.execPath, ["--import=tsx", "--input-type=module", "-e", code], { env: rootEnv(), stdio: ["ignore", "pipe", "inherit"] });
+    try {
+      await once(holder.stdout, "data");
+      sweepDeadRuns(testRoot());
+      expect(existsSync(join(dir, "state")), "held by a live server").to.equal(true);
+    } finally {
+      holder.kill("SIGKILL");
+      await once(holder, "exit");
+    }
+    sweepDeadRuns(testRoot()); // the holder died without releasing: its lock names a dead pid
     expect(existsSync(dir)).to.equal(false);
     rmSync(`${dir}.owner`, { force: true }); // a dead run's marker stays for an hour
+  });
+
+  it("does not let a recycled pid hold a run directory for ever: the lock must have been refreshed", () => {
+    const dir = run();
+    writeFileSync(`${dir}.owner`, JSON.stringify({ pid: 2147483000, started: "x", token: "t" }));
+    const lock = join(dir, `server.lock.${process.ppid}`); // a live pid, but nothing refreshes this file: its holder is long dead
+    writeFileSync(lock, String(process.ppid));
+    const old = new Date(Date.now() - 5 * 60_000);
+    utimesSync(lock, old, old);
+    sweepDeadRuns(testRoot());
+    expect(existsSync(dir)).to.equal(false);
+    rmSync(`${dir}.owner`, { force: true });
   });
 
   it("only takes a run directory of the asked kind", () => {
@@ -114,8 +137,10 @@ describe("the project's temporary root", () => {
     mkdirSync(join(mocha, "data"));
     writeFileSync(join(mocha, "config.json"), "{}");
     const server = fileURLToPath(new URL("./ui/server.ts", import.meta.url));
-    const result = spawnSync(process.execPath, ["--import=tsx", server], { env: { ...process.env, TMPDIR: dirname(testRoot()), UI_RUN_DIR: mocha, PORT: "19177", UI_ARTNET_PORT: "16877" }, encoding: "utf8", timeout: 30_000 });
+    const result = spawnSync(process.execPath, ["--import=tsx", server], { env: { ...rootEnv(), UI_RUN_DIR: mocha, PORT: "19177", UI_ARTNET_PORT: "16877" }, encoding: "utf8", timeout: 30_000 });
+    expect(result.error, "the server did not time out or fail to start").to.equal(undefined);
     expect(result.status).to.not.equal(0);
+    expect(result.stderr).to.match(/not a ui run directory/);
     expect(existsSync(join(mocha, "data")) && existsSync(join(mocha, "config.json"))).to.equal(true);
   });
 
@@ -132,19 +157,47 @@ describe("the project's temporary root", () => {
     expect(existsSync(fresh)).to.equal(false);
   });
 
-  it("refuses a root that already existed and that others can write to, without sweeping it", () => {
+  it("refuses a root that already existed and that others can write to, without sweeping it", function () {
+    if (process.getuid === undefined) this.skip(); // permission bits are a POSIX matter
     const base = mkdtempSync(join(tmpdir(), "root-check-"));
     try {
-      const root = join(base, `light-mcp-server-tests-${process.getuid?.() ?? "user"}`);
+      const root = join(base, `light-mcp-server-tests-${process.getuid()}`);
       mkdirSync(join(root, "mocha-ABCDEF"), { recursive: true });
       writeFileSync(join(root, "mocha-ABCDEF.owner"), JSON.stringify({ pid: 2147483000, started: "x", token: "t" })); // planted: dead pid, valid marker
       chmodSync(root, 0o777);
       const code = `const m = await import(${JSON.stringify(new URL("./setup/temp-root.ts", import.meta.url).href)}); try { m.makeRunDir("mocha"); } catch (e) { console.log(String(e)); }`;
-      const out = execFileSync(process.execPath, ["--import=tsx", "--input-type=module", "-e", code], { env: { ...process.env, TMPDIR: base }, encoding: "utf8" });
+      const out = execFileSync(process.execPath, ["--import=tsx", "--input-type=module", "-e", code], { env: { ...process.env, TMPDIR: base, TEMP: base, TMP: base }, encoding: "utf8" });
       expect(out).to.match(/writable by others/);
+      expect(out).to.match(/move it aside/); // and says what to do
       expect(existsSync(join(root, "mocha-ABCDEF"))).to.equal(true);
     } finally {
       rmSync(base, { recursive: true, force: true });
     }
+  });
+
+  it("repairs the mode of a root it has just made when an umask took the owner's rights", function () {
+    if (process.getuid === undefined) this.skip();
+    const base = mkdtempSync(join(tmpdir(), "root-umask-"));
+    try {
+      const code = `const m = await import(${JSON.stringify(new URL("./setup/temp-root.ts", import.meta.url).href)}); const before = process.umask(0o777); m.testRoot(); process.umask(before); console.log(m.makeRunDir("mocha"));`;
+      const out = execFileSync(process.execPath, ["--import=tsx", "--input-type=module", "-e", code], { env: { ...process.env, TMPDIR: base, TEMP: base, TMP: base }, encoding: "utf8" });
+      expect(out.trim()).to.match(/mocha-[A-Za-z0-9]{6}$/);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it("removes the file it created when writing it fails", () => {
+    const file = join(run(), "half.wav");
+    expect(() => writeNewFile(file, {} as unknown as string)).to.throw();
+    expect(existsSync(file)).to.equal(false);
+  });
+
+  it("never signals a pid that is not a process (0 would be the whole process group)", () => {
+    const sent: number[] = [];
+    for (const pid of [0, 1, -1, Number.NaN, 1.5]) expect(killPid(pid, "SIGKILL", (target) => sent.push(target)), String(pid)).to.equal(false);
+    expect(sent).to.deep.equal([]);
+    expect(killPid(4242, "SIGKILL", (target) => sent.push(target))).to.equal(true);
+    expect(sent).to.deep.equal([4242]);
   });
 });
