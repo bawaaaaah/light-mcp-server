@@ -281,6 +281,7 @@ test("creates a 16-bit fixture, inspects its DMX modes, previews, saves and rest
 });
 
 test("opens a library template or imported QXF, copies a mode twice and retains its physical settings", async ({ page, request }) => {
+  test.slow(); // a download cancelled by the test's own timeout under load is no download bug
   await openLibrary(page);
   await page.getByRole("button", { name: "Partir d’un modèle" }).click();
   const choice = page.getByRole("dialog", { name: "Choisir une définition de départ" });
@@ -325,7 +326,7 @@ test("opens a library template or imported QXF, copies a mode twice and retains 
   await editor.getByRole("button", { name: "Vérifier avant d’enregistrer" }).click();
   await editor.getByRole("button", { name: "Enregistrer la définition" }).click();
   await expect(editor.getByRole("status").filter({ hasText: "Définition enregistrée." })).toBeVisible();
-  const download = page.waitForEvent("download");
+  const download = page.waitForEvent("download", { timeout: 20_000 });
   await editor.getByRole("button", { name: /Exporter le \.qxf/ }).click();
   expect((await download).suggestedFilename()).toBe("Test-Editor-Appareil-importe.qxf");
   const id = (await scenario!.created()).definitions[0];

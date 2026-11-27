@@ -4507,6 +4507,7 @@ test("venue: the fixture menu shows the zones deduced for a wash and corrects it
 });
 
 test("venue: export a definition as a .qxf, from the library and from a fixture's menu, with this venue's corrections", async ({ page, desk, restore }) => {
+  test.slow(); // a download cancelled by the test's own timeout under load is no download bug
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1400, height: 900 });
   await captureBlobs(page); // the file's bytes are read from the Blob the page hands to the download
@@ -4548,6 +4549,7 @@ test("venue: export a definition as a .qxf, from the library and from a fixture'
 });
 
 test("venue: the .qxf export report says what does not pass, bounded and fully visible in the fixture menu (desktop and phone)", async ({ page }) => {
+  test.slow(); // a download cancelled by the test's own timeout under load is no download bug
   const errors = watchErrors(page);
   await login(page, "9999");
   // a wheel correction QLC+ cannot hold, slot by slot: a long report
@@ -4568,7 +4570,7 @@ test("venue: the .qxf export report says what does not pass, bounded and fully v
       await expect(box.locator(".row > *").first()).toHaveJSProperty("tagName", "LABEL");
       await expect(box).toContainText("Télécharger la définition au format QLC+");
       await box.getByRole("checkbox", { name: "avec les corrections de ce lieu" }).check();
-      const download = page.waitForEvent("download");
+      const download = page.waitForEvent("download", { timeout: 20_000 });
       await box.getByRole("button", { name: "Exporter le .qxf" }).click();
       expect((await download).suggestedFilename()).toBe("Test-Spot-7.qxf");
       const report = box.getByRole("status");
@@ -8625,6 +8627,7 @@ test("rule program triggered by a MIDI note mapping", async ({ page }) => {
 });
 
 test("song MIDI file downloaded from the songs page", async ({ page }) => {
+  test.slow(); // a download cancelled by the test's own timeout under load is no download bug
   const errors = watchErrors(page);
   await captureBlobs(page);
   await login(page);

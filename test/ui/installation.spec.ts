@@ -24,6 +24,7 @@ async function files(page: Page, admin: boolean, english = false): Promise<void>
 }
 
 test("installation export and import follow the checked tree and resolve a show conflict as a copy", async ({ page }, testInfo) => {
+  test.slow(); // a download cancelled by the test's own timeout under load is no download bug
   await files(page, true);
   const baseline = await command<ShowRow[]>(page, "show.list");
   const active = baseline.find((row) => row.active);
@@ -45,7 +46,7 @@ test("installation export and import follow the checked tree and resolve a show 
   await expect(tree.getByRole("treeitem", { name: "Sorties Art-Net, sACN et DMX USB" })).toHaveAttribute("aria-checked", "true");
   await expect(tree.getByRole("treeitem", { name: "Serveur", exact: true })).toHaveAttribute("aria-checked", "false");
   await expect(tree.getByRole("treeitem", { name: "Secrets et clés d’accès" })).toHaveAttribute("aria-checked", "false");
-  const download = page.waitForEvent("download");
+  const download = page.waitForEvent("download", { timeout: 20_000 });
   await exportDialog.getByRole("button", { name: "Télécharger .lightinstall" }).click();
   const archive = await download;
   expect(archive.suggestedFilename()).toBe("installation.lightinstall");

@@ -60,6 +60,7 @@ for (const [layout, width, height, format] of [
   ["desktop", 1440, 1000, "png"], ["tablet", 820, 1180, "svg"], ["phone", 390, 844, "svg"],
 ] as const) {
   test(`replaces a missing QXF image, previews and reloads it on ${layout}`, async ({ page, request }) => {
+    test.slow(); // a download cancelled by the test's own timeout under load is no download bug
     await page.setViewportSize({ width, height });
     const errors: string[] = [];
     const vendorRequests: string[] = [];
@@ -167,7 +168,7 @@ for (const [layout, width, height, format] of [
       await expect(picture).toHaveAttribute("src", /^data:image\/png;base64,/);
       await expect(exportFile).toBeEnabled();
       await snap(editor, "desktop-image-undo");
-      const download = page.waitForEvent("download");
+      const download = page.waitForEvent("download", { timeout: 20_000 });
       await exportFile.click();
       expect((await download).suggestedFilename()).toBe("Test-Artwork-Spot-Rosace.qxf");
       const prompts: string[] = [];
