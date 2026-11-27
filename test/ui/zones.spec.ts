@@ -48,7 +48,8 @@ const REF = { id: "t27-ref", name: "Repère T27", type: "stage", polygon: [[-4, 
 /** Metres → screen pixels, read from where the reference zone is drawn (never fixed pixels). */
 async function frame(page: Page): Promise<(x: number, y: number) => { x: number; y: number }> {
   const ref = page.locator(`.stage-plan g.zone[data-zone="${REF.id}"] polygon`).first();
-  await ref.scrollIntoViewIfNeeded();
+  // centred, not left at the window's edge: on a phone the fixed « ◉ Live » button sits over the bottom corner
+  await ref.evaluate((el) => el.scrollIntoView({ block: "center" }));
   const b = (await ref.boundingBox())!;
   return (x, y) => ({ x: b.x + ((x + 4) / 8) * b.width, y: b.y + b.height - (y / 5) * b.height });
 }
