@@ -348,6 +348,7 @@ export function ConsolePage(): ReactElement {
       .catch(() => undefined);
   }, []);
   useEffect(() => {
+    setError(""); // a refusal about the universe left is not news about this one
     reloadParked(universe);
     return stream.subscribe(
       "light:dmx",

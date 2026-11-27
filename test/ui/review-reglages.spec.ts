@@ -777,3 +777,18 @@ test("console: a late read does not show again the channels « release all » ha
     await api(page, "dmx.release", { universe: 2 });
   }
 });
+
+test("console: a refusal about universe 1 is not left on screen under universe 2", async ({ page }) => {
+  await openConsoleAllChannels(page);
+  await page.route("**/dmx.release", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "release refused" }) }));
+  try {
+    await consoleChannel(page, 10).locator("input").fill("200");
+    await consoleChannel(page, 10).locator("input").dblclick();
+    await expect(page.getByText("release refused")).toBeVisible();
+    await page.locator(".console select").selectOption("2");
+    await expect(page.getByText("release refused")).toHaveCount(0);
+  } finally {
+    await page.unroute("**/dmx.release");
+    await api(page, "dmx.release", { universe: 1 });
+  }
+});
