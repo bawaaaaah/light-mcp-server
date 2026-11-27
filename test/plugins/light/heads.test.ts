@@ -857,6 +857,71 @@ describe("heads: a cautious deduction", () => {
       ["Pink", undefined, "unknown"],
       ["Purple", undefined, "unknown"],
       ["Lavender", undefined, "unknown"],
+      // review rounds 14 and 15: negations after the word count only when they are the whole label (« Strobe off »), anything after one (« Strobe off to fast ») is a function;
+      // the words a negation can bear on are the function words themselves (« Random off », « No show », « Automatic off »).
+      ["Shutter closed", undefined, "level"],
+      ["Fade off", undefined, "level"],
+      ["Effect off", undefined, "level"],
+      ["Sound off", undefined, "level"],
+      ["Auto off", undefined, "level"],
+      ["Automatic off", undefined, "level"],
+      ["Random off", undefined, "level"],
+      ["Show off", undefined, "level"],
+      ["Scan off", undefined, "level"],
+      ["Jump off", undefined, "level"],
+      ["Alternate off", undefined, "level"],
+      ["Program stop", undefined, "level"],
+      ["Rotation stop", undefined, "level"],
+      ["Macro none", undefined, "level"],
+      ["Red strobe off", undefined, "function"],
+      ["LED strobe off", undefined, "function"],
+      ["Strobe off, slow to fast", undefined, "function"],
+      ["Strobe open to closed", undefined, "function"],
+      ["Strobe closed", undefined, "level"],
+      ["Strobe on", undefined, "function"],
+      ["Strobe enabled", undefined, "function"],
+      ["No show", undefined, "level"],
+      ["No random", undefined, "level"],
+      ["No automatic", undefined, "level"],
+      ["No scan", undefined, "level"],
+      ["Not automatic", undefined, "level"],
+      ["Strobe (off)", undefined, "function"],
+      ["Off (strobe)", undefined, "function"],
+      ["Strobe: off", undefined, "function"],
+      ["Strobe OFF", undefined, "level"],
+      ["Sound inactive", undefined, "level"],
+      ["Music off", undefined, "level"],
+      ["Flash off", undefined, "level"],
+      ["Pulse off", undefined, "level"],
+      ["Chase stop", undefined, "level"],
+      ["Spin stop", undefined, "level"],
+      ["Function off", undefined, "level"],
+      ["20hz", undefined, "function"],
+      ["Run", undefined, "function"],
+      ["Runs", undefined, "function"],
+      ["Runner", undefined, "function"],
+      ["Runway", undefined, "unknown"],
+      ["Showtime", undefined, "unknown"],
+      ["Show", undefined, "function"],
+      ["10 Hz strobe", undefined, "function"],
+      ["Automatic", undefined, "function"],
+      ["Strobe off to fast", undefined, "function"],
+      ["Strobe off -> fast", undefined, "function"],
+      ["Strobe off - fast", undefined, "function"],
+      ["Strobe off/slow/fast", undefined, "function"],
+      ["Strobe stop to fast", undefined, "function"],
+      ["Strobe off, slow to fast", undefined, "function"],
+      ["Strobe off slow fast", undefined, "function"],
+      ["Sound off or on", undefined, "function"],
+      ["Program stop/start", undefined, "function"],
+      ["Auto off / on", undefined, "function"],
+      ["Effect off to max", undefined, "function"],
+      ["Strobe off", undefined, "level"],
+      ["Strobe slow to fast", undefined, "function"],
+      ["Strobe", undefined, "function"],
+      ["Strobe open", undefined, "level"],
+      ["Strobe disabled", undefined, "level"],
+      ["Strobe stop", undefined, "level"],
     ];
     it("reads every label of the corpus the same way for one range, and for the ceiling", () => {
       for (const [label, preset, kind] of CORPUS) {
@@ -914,6 +979,11 @@ describe("heads: a cautious deduction", () => {
       expect(readRange(channel("Red", [[0, 255, "Full on / no strobe"]])!.capabilities[0]!).function).to.equal(false);
       expect(readRange(channel("Red", [[0, 255, "Red, no strobe"]])!.capabilities[0]!).function).to.equal(false);
       expect(readRange(channel("Red", [[0, 255, "Runway"]])!.capabilities[0]!).function).to.equal(false);
+    });
+
+    it("reads « No <word> <function> » as a negated function, from the one list of function words", () => {
+      for (const label of ["No show active", "No random mode", "No automatic mode", "No scan active", "No very bright strobe"])
+        expect(readRange(channel("Red", [[0, 255, label]])!.capabilities[0]!).level, label).to.equal(label !== "No very bright strobe");
     });
 
     it("takes the lowest bound of overlapping ranges, whatever their order", () => {
