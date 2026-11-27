@@ -12,7 +12,7 @@
  */
 import type { ColorComponent, FixtureChannel, FixtureDefinition, FixtureMode } from "./qxf-import.js";
 import type { HeadOverrides } from "./overrides.js";
-import { capabilityKind, type CapabilityTag } from "./qxf-capabilities.js";
+import { capabilityKind } from "./qxf-capabilities.js";
 
 export type HeadComponents = Partial<Record<ColorComponent, number>>;
 
@@ -57,7 +57,7 @@ const TEMPERATURE = /(warm|cold|cool)|\b(ww|cw|chaud|froid)\b/;
 /** Colour channels that tune the colour rather than light a zone (« Color balancing red », « Red Tone »): never a zone. */
 const TUNING = /(balanc|saturation|\btone\b|temperature|macro|preset|select|speed|program|correction)/;
 /** A range of a colour channel that runs a function rather than sets a level (« Strobe slow-fast », « Sound active », « Fade in »). */
-const FUNCTION_STEMS = ["strob", "sound", "music", "\\bauto(?:matic)?\\b", "program", "macro", "chase", "spin", "scan", "jump", "random", "pulse", "flash", "alternat", "\\bshow\\b", "rotat", "\\bprog\\b", "\\bprg\\b", "\\bauto-?(?:run|mode)\\b", "built[- ]?in", "sequenc", "\\bscene(?:s|\\s*\\d+)?\\b", "preset", "\\bfx\\b", "crossfad", "transition", "blinder", "\\bbeat", "\\bs2l\\b", "sound2light", "microphone", "\\bmic\\b"];
+const FUNCTION_STEMS = ["strob", "sound", "music", "\\bauto(?:matic)?\\b", "program", "macro", "chase", "spin", "scan", "jump", "random", "pulse", "flash", "alternat", "\\bshow\\b", "rotat", "\\bprog\\b", "\\bprg\\b", "\\bauto-?(?:run|mode)\\b", "\\bbuilt[- ]?in\\b", "sequenc", "\\bscene(?:s|\\s*\\d+)?\\b", "preset", "\\bfx\\b", "crossfad", "transition", "blinder", "\\bbeat", "\\bs2l\\b", "sound2light", "microphone", "\\bmic\\b", "\\breset"];
 const FUNCTION = new RegExp([...FUNCTION_STEMS, "fade (in|out)"].join("|"));
 
 const plain = (name: string) =>
@@ -83,8 +83,8 @@ export function partOf(channelName: string): { words: string; number?: number } 
   return { words, ...(first ? { number: Number(first) } : {}) };
 }
 
-/** What the reading of a range needs: its label, and its QLC+ preset and tags (the same capability the import produces). */
-type Range = { name: string; preset?: string | undefined; tags?: readonly CapabilityTag[] | undefined };
+/** What the reading of a range needs: its label and its QLC+ preset. Its colour and its tags are never read (the tags are deduced from the same label). */
+type Range = { name: string; preset?: string | undefined };
 
 // ---- How a range of a colour channel is read: ONE pure function, `readRange`, and the tables it reads --------------------
 
@@ -96,14 +96,13 @@ const COLOUR_NAME = /\b(red|green|blue|white|amber|uv|ultra ?violet|lime|warm|co
 // FUNCTION (above) is that table.
 /** An effect by its root (« Rainbow », « Colour fade », « Red pulsing »): a function, unless a colour or level name stands in the same segment (« Cyan color fading »). */
 const EFFECT = /\b(rainbow|effect|blink|wave|speed|gradient|fad|puls|cycl|chang|chas|twinkl|flicker|breath|shak|run(?:s|ning|ner)?\b|sweep|pattern|audio|rate|hz)|\d\s*hz\b/;
-/** A segment that says nothing runs: the negation bears on the function itself (« No effect », « No strobe », « No function »), or it is unused. */
+/** A segment that says nothing runs because it is unused. A negated function is read in `segmentKind`: neutral unless what follows names a function. */
 const NEGATABLE = [...FUNCTION_STEMS.map((stem) => `${stem.replace(/\\b/g, "")}\\w*`), "effect\\w*", "function", "fade\\w*", "change"].join("|");
-/** What may follow a negated word without making it a description of more: punctuation, numbers, percentages, intervals (« No function. », « No effect 1 », « No function 0-10 »). */
-const NEGATION_TAIL = "[\\s.,;:!?\\d%~\\u2013-]*";
-const NEUTRAL = new RegExp(`^(?:no|not|without)\\s+(?:\\w+\\s+)?(?:${NEGATABLE}|light|colou?r|output)${NEGATION_TAIL}$|^(?:unused|nothing|not used)$`);
+const NEUTRAL = /^(?:unused|nothing|not used)$/;
 /** « Strobe off », « Sound inactive »: a negation after the word says nothing runs only when it is the WHOLE label (outside brackets): anything after it (« Strobe off to fast ») is a function. */
 /** A negated function followed by more words (« No strobe to fast strobe », « No strobe ... fast »): the label goes on describing a function, it is no negation of the whole. */
 const NEGATED_START = new RegExp(`^(?:no|not|without)\\s+(?:\\w+\\s+)?(?:${NEGATABLE})\\b`);
+const FUNCTION_WORD = new RegExp(`(?:${FUNCTION.source})|(?:${EFFECT.source})|\\b(?:slow|fast)`);
 const SUFFIX_NEUTRAL = new RegExp(`^(?:${NEGATABLE})\\s+(?:off|open|disabled?|stop(?:ped)?|closed?|none|inactive|unused)$`);
 /** Nothing but numbers, a percentage or an interval. */
 const NUMERIC = /^[\d\s%.,\u2013~to-]+$/;
@@ -114,7 +113,9 @@ type SegmentKind = "neutral" | "void" | "function" | "effectOfColour" | "colour"
 /** One segment (outside brackets): a negated function is neutral; a negation of anything else says nothing (void); an effect beside a colour name (« Cyan color fading ») is an effect of that colour. */
 function segmentKind(segment: string): SegmentKind {
   if (NEUTRAL.test(segment)) return "neutral";
-  if (NEGATED_START.test(segment)) return "function";
+  const negated = NEGATED_START.exec(segment);
+  // what goes on after a negated function is a function only if it names one (« No strobe to fast strobe »); else it widens the negation (« No strobe at any level »)
+  if (negated) return FUNCTION_WORD.test(segment.slice(negated[0].length)) ? "function" : "neutral";
   const text = segment.replace(/\b(no|not|without)\s+\w+/g, " ").trim();
   if (text === "") return "void";
   const colour = COLOUR_NAME.test(text);
@@ -125,9 +126,9 @@ function segmentKind(segment: string): SegmentKind {
   return NUMERIC.test(text) ? "numeric" : "unknown";
 }
 
-/** The function a QLC+ preset alone names (the label is read apart): a strobe, an effect, a rotation, a speed, a maintenance range. */
+/** The function a QLC+ preset alone names (the label, the colour and the tags are never read): a strobe, an effect, a rotation, a speed, a maintenance range. */
 function presetFunction(c: Range): boolean {
-  const kind = capabilityKind({ ...c, name: "" });
+  const kind = capabilityKind({ name: "", ...(c.preset === undefined ? {} : { preset: c.preset }) });
   return kind === "strobe" || kind === "effect" || kind === "rotation" || kind === "speed" || kind === "maintenance";
 }
 
@@ -157,14 +158,13 @@ export function readRange(c: Range): RangeReading {
   const kinds = segments.length === 1 && asides.length === 0 && SUFFIX_NEUTRAL.test(segments[0]!) ? (["neutral"] as SegmentKind[]) : segments.map(segmentKind);
   // brackets: « (or FADE TIME…) » is an alternative, ignored; any other aside can only add a function (« Strobe speed (min to max) »), never a level
   const asideFunction = asides.some(([, text]) => segmentsOf(text!).some((x) => { const k = segmentKind(x); return k === "function" || k === "effectOfColour"; }));
-  const resting = kinds.length > 0 && !kinds.some((k) => k !== "neutral");
   const namesColour = kinds.includes("colour") || kinds.includes("effectOfColour");
-  const byPreset = !resting && presetFunction(c);
+  const byPreset = presetFunction(c);
   const isFunction = byPreset || asideFunction || kinds.includes("function") || kinds.includes("effectOfColour");
   return {
     function: isFunction,
     level: !isFunction && !kinds.some((k) => k === "unknown"),
-    mixed: isFunction && namesColour && !byPreset,
+    mixed: isFunction && namesColour && !byPreset && !asideFunction,
   };
 }
 
@@ -210,7 +210,7 @@ export const aboveCeiling = (ceilings: ReadonlyMap<number, number>, offset: numb
 
 /** The function ranges of a channel that hold at least one value of `min`..`max`, by priority: the one that starts highest, then the narrowest. */
 function functionRanges(ch: FixtureChannel | undefined, min: number, max: number): FixtureChannel["capabilities"] {
-  return (ch?.capabilities ?? []).filter((c) => c.max >= min && c.min <= max && runsFunction(c)).sort((a, b) => b.min - a.min || a.max - a.min - (b.max - b.min));
+  return (ch?.capabilities ?? []).filter((c) => c.max >= min && c.min <= max && runsFunction(c)).sort((a, b) => b.min - a.min || a.max - a.min - (b.max - b.min) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)); // then by name: the XML order decides nothing
 }
 
 /** The name of the range a value falls in, when that range runs a function (« Sound » for 220 in 0-127 Red / 128-191 Strobe / 192-255 Sound); between overlapping functions, the one that starts highest. */
@@ -220,7 +220,7 @@ export function functionAt(ch: FixtureChannel | undefined, value: number): strin
 
 /** The first function a stretch of values `min`..`max` reaches, by the range that starts lowest (a fader's travel, a look's steps). */
 export function functionBetween(ch: FixtureChannel | undefined, min: number, max: number): string | undefined {
-  return [...functionRanges(ch, min, max)].sort((a, b) => a.min - b.min)[0]?.name;
+  return [...functionRanges(ch, min, max)].sort((a, b) => a.min - b.min || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))[0]?.name;
 }
 
 /** The name of the function a capped colour channel starts above its ceiling (« Strobe »), for the messages that show the cap. */
