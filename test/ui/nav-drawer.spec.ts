@@ -224,7 +224,7 @@ test("iPhone 15 landscape: the open page is scrolled into view when the drawer o
   await burger(page).click();
   await drawer(page).getByRole("button", { name: "Mon compte" }).click();
   await expect(page.locator(".page-title")).toHaveText("Mon compte");
-  await drawer(page).locator(".drawer-body").evaluate((el) => (el.scrollTop = 0)).catch(() => undefined); // the tile click had scrolled it
+  await page.locator(".drawer-body").evaluate((el) => (el.scrollTop = 0)); // the tile click had scrolled it; the closed drawer is still in the page
   await burger(page).click();
   const active = drawer(page).locator("button[aria-current=page]");
   await expect(active).toBeFocused();
