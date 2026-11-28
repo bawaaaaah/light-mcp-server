@@ -7371,8 +7371,7 @@ button.position-button.on {
     flex: 1 1 100px; /* 100 px where the cell has the room (4 rows on a tablet), less in a 3-row DCA: its name is never cut */
   }
   /* one column wide, M, F and the colour dot stack (132 px): the small print goes, the name and the level stay */
-  .cell .fader.narrow .limits,
-  .cell .fader.narrow .value.dca small {
+  .cell .fader.narrow .value.dca small:not(.limits-inline) {
     display: none;
   }
   /* the room a 3-row DCA lacks is taken from the gaps first, then from the rail */
@@ -7440,9 +7439,10 @@ button.position-button.on {
     padding-inline: 0.6em;
   }
 }
-/* a DCA's name: never cut in the middle of a line. One line ended by « … »; two only where the cell keeps a rail of 40 px
-   or more with them, the line of limits (« 10–90 % ») counted (a phone's cells grow with their content: always two). The
-   smoothing mark « ≈ » is beside the name, not in what is cut. */
+/* a DCA's name: never cut in the middle of a line. One line ended by « … », or two when the cell keeps a rail of 40 px
+   with them: GroupFader.tsx measures the cell and sets « two-lines » (a phone's cells grow with their content: always two).
+   The smoothing mark « ≈ » is beside the name, not in what is cut. The limits (« 10–90 % ») have a line of their own, else
+   (« limits-inline-only ») sit beside the level, else (« limits-quiet ») are only in its title. */
 .cell .fader label.dca-label {
   display: flex;
   justify-content: center;
@@ -7460,45 +7460,29 @@ button.position-button.on {
   overflow-wrap: anywhere;
   min-width: 0;
 }
+.cell .fader.two-lines .dca-name,
 .dgrid:not(.fine) .cell .fader .dca-name {
   -webkit-line-clamp: 2;
   line-clamp: 2;
 }
-.dgrid.fine > .cell:has(> .fader) {
-  container: dca / size;
+.cell .fader .level-line {
+  white-space: nowrap;
 }
-/* measured: a 4-row DCA on a finger-tall grid has the room for two lines, limits or not; a one-column 3-row one has not */
-@container dca (min-height: 300px) {
-  .cell .fader .dca-name {
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-  }
+.cell .fader .limits-inline {
+  display: none;
+  white-space: nowrap;
+  font-weight: normal;
+  font-size: 0.7rem;
+  margin-left: 0.2em;
 }
-/* two columns wide, M and F sit side by side and there is room: unless a line of limits takes it */
-@container dca (min-width: 120px) {
-  .cell .fader:not(:has(.limits)) .dca-name {
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-  }
+.cell .fader.limits-inline-only .limits {
+  display: none;
 }
-/* a mouse's rows are short (3 rows: 164 px) and its buttons small: two lines fit without limits, with them from 4 rows */
-@media (pointer: fine) and (min-width: 601px) {
-  .dgrid.fine .cell .fader:not(:has(.limits)) .dca-name {
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-  }
-  @container dca (min-height: 200px) {
-    .cell .fader .dca-name {
-      -webkit-line-clamp: 2;
-      line-clamp: 2;
-    }
-  }
-  /* under that, the line of limits would take the rail under 40 px: the marks on the rail still say them */
-  @container dca (max-height: 199px) {
-    .cell .fader .limits {
-      display: none;
-    }
-  }
+.cell .fader.limits-inline-only:not(.limits-quiet) .limits-inline {
+  display: inline;
+}
+.cell .fader.limits-quiet .limits {
+  display: none;
 }
 @media (pointer: coarse), (max-width: 600px) {
   .tap-cell > .mic {

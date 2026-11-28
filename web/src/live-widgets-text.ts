@@ -63,6 +63,8 @@ export const liveWidgetsFr = {
   place: "Position {x}, {y}, taille {w} sur {h}",
   /** A list still being read, shown on a widget instead of a red frame. */
   reading: "Lecture…",
+  /** In the title of a DCA's level: its limits. */
+  limitsRange: "Limites :",
 };
 
 export const liveWidgetsEn: typeof liveWidgetsFr = {
@@ -112,4 +114,5 @@ export const liveWidgetsEn: typeof liveWidgetsFr = {
   removeWidgetEdit: "Remove the widget",
   place: "Position {x}, {y}, size {w} by {h}",
   reading: "Reading…",
+  limitsRange: "Limits:",
 };
