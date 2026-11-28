@@ -12,17 +12,14 @@ async function openSongs(page: Page): Promise<void> {
     const create = URL.createObjectURL.bind(URL);
     URL.createObjectURL = (obj: Blob | MediaSource) => { const url = create(obj); made.push(url); return url; };
     (window as unknown as { __blobUrls: string[] }).__blobUrls = made;
-    const revoked: string[] = [];
-    const revoke = URL.revokeObjectURL.bind(URL);
-    URL.revokeObjectURL = (url: string) => { revoked.push(url); revoke(url); };
-    (window as unknown as { __blobRevoked: string[] }).__blobRevoked = revoked;
-    // settles once the page has read export.board's answer: what follows in the page is promise jobs only
-    let boardRead!: () => void;
-    (window as unknown as { __boardRead: Promise<void> }).__boardRead = new Promise<void>((done) => { boardRead = done; });
+    // settles, with whether the answer was a success, once the page has read export.board's answer: what follows in the
+    // page is promise jobs only
+    let boardRead!: (ok: boolean) => void;
+    (window as unknown as { __boardRead: Promise<boolean> }).__boardRead = new Promise<boolean>((done) => { boardRead = done; });
     const json = Response.prototype.json;
     Response.prototype.json = async function (this: Response) {
       const body = await json.call(this);
-      if (this.url.includes("/commands/export.board")) boardRead();
+      if (this.url.includes("/commands/export.board")) boardRead(this.ok);
       return body;
     };
   });
@@ -84,11 +81,12 @@ test("a storyboard that arrives after the page left makes no blob URL", async ({
   await page.locator("nav.pages button", { hasText: "Fichiers" }).click();
   release();
   // the answer is read, then a task of its own runs after every promise job it started (showBoard's included)
-  const made = await page.evaluate(async () => {
-    const w = window as unknown as { __boardRead: Promise<void>; __blobUrls: string[] };
-    await w.__boardRead;
+  const { ok, made } = await page.evaluate(async () => {
+    const w = window as unknown as { __boardRead: Promise<boolean>; __blobUrls: string[] };
+    const ok = await w.__boardRead;
     await new Promise<void>((done) => { const c = new MessageChannel(); c.port1.onmessage = () => done(); c.port2.postMessage(0); });
-    return w.__blobUrls.length;
+    return { ok, made: w.__blobUrls.length };
   });
+  expect(ok, "export.board answered with an error: the page would skip the board whatever the guard").toBe(true);
   expect(made).toBe(0);
 });
