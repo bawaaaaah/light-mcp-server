@@ -70,24 +70,29 @@ function ownerPid(file: string): number | undefined {
 const MAX_SOCKET_PATH = 100; // sun_path holds 104 bytes on macOS, 108 on Linux
 
 /**
- * Where the process `pid` listens to say it holds `dir`. In the run directory when the path is short enough for a Unix
- * socket; else a short name derived from a hash of it, in /tmp (a named pipe `\\.\pipe\...` on Windows). A pure function of
- * (dir, pid): the sweep finds the same path again to clean an orphan up.
+ * Where the process `pid` listens to say it holds `dir`: `s<pid>` inside the run directory (a named pipe derived from a hash
+ * of the path on Windows). The run directory is private (0700, in a private root), so nobody else can put an entry there.
+ * A Unix socket path is short-limited: a TMPDIR too deep for it is refused with a clear error rather than worked around
+ * (there is no private short directory to fall back on that is not a shared one).
  */
 export function socketPath(dir: string, pid: number, limit = MAX_SOCKET_PATH): string {
-  const inside = join(dir, `s${pid}.sock`);
-  const hash = createHash("sha1").update(`${dir}\0${pid}`).digest("hex").slice(0, 16);
-  if (process.platform === "win32") return `\\\\.\\pipe\\light-mcp-server-tests-${hash}`;
-  return Buffer.byteLength(inside) <= limit ? inside : `/tmp/lmst-${process.getuid?.() ?? 0}-${hash}.sock`;
+  if (process.platform === "win32") return `\\\\.\\pipe\\light-mcp-server-tests-${createHash("sha1").update(`${dir}\0${pid}`).digest("hex").slice(0, 16)}`;
+  const path = join(dir, `s${pid}`);
+  if (Buffer.byteLength(path) > limit) throw new Error(`${path} is too long for a Unix socket (${Buffer.byteLength(path)} > ${limit} bytes): use a shorter TMPDIR`);
+  return path;
 }
 
 /**
  * Does someone listen at this socket? A process that is merely suspended still accepts the connection (the kernel queues
  * it), so a stopped server counts as holding; a dead one leaves a file that refuses the connection (ECONNREFUSED), and a
- * pid recycled by an unrelated process listens nowhere. Anything else (a full queue, no answer for a while) counts as held:
- * deleting a directory in use is worse than keeping one.
+ * pid recycled by an unrelated process listens nowhere. An entry that is not a socket of this user is nobody's claim.
+ * Anything else (a full queue, no answer for a while) counts as held: deleting a directory in use is worse than keeping one.
  */
 function reachable(path: string): Promise<boolean> {
+  if (process.platform !== "win32") {
+    const entry = lstatSync(path, { throwIfNoEntry: false });
+    if (!entry || !entry.isSocket() || entry.uid !== process.getuid?.()) return Promise.resolve(false);
+  }
   return new Promise((done) => {
     const socket = connect(path);
     const timer = setTimeout(() => finish(true), 2000);
@@ -103,25 +108,14 @@ function reachable(path: string): Promise<boolean> {
 
 const LOCK_FILE = /^server\.lock\.(\d+)$/;
 
-/** A process that holds the run directory (see lockRunDir), if any. */
-async function liveLockHolder(dir: string): Promise<number | undefined> {
-  let names: string[];
-  try {
-    names = readdirSync(dir);
-  } catch {
-    return undefined; // not a readable directory: nobody holds it
-  }
-  for (const name of names) {
-    const pid = Number(LOCK_FILE.exec(name)?.[1]);
-    if (pid > 0 && (await reachable(socketPath(dir, pid)))) return pid;
-  }
-  return undefined;
-}
-
 /**
  * Removes the run directories whose process is dead (also one recreated by a survivor), and the markers of those that are
  * gone for longer than MARKER_GRACE_MS; the temporary files of a creation that was interrupted go too. The root holds only
  * our own entries, so listing it is cheap.
+ *
+ * A directory is only removed by a process that holds it: the sweeper claims it with the protocol of `lockRunDir`, like a
+ * server would, and a server that holds it (or claims it at the same moment) makes it step aside. So the removal is
+ * exclusive with an acquisition, and cannot be decided on a stale look at who holds the directory.
  */
 export async function sweepDeadRuns(root: string, now = Date.now()): Promise<void> {
   for (const entry of readdirSync(root, { withFileTypes: true })) {
@@ -138,14 +132,17 @@ export async function sweepDeadRuns(root: string, now = Date.now()): Promise<voi
       const pid = ownerPid(file);
       if (pid === undefined || alive(pid) || !RUN_DIR.test(name)) continue;
       const dir = join(root, name);
-      if ((await liveLockHolder(dir)) !== undefined) continue; // a server of a dead runner is still using it; it removes it on its way out
-      for (const lock of existsSync(dir) ? readdirSync(dir) : []) {
-        const dead = Number(LOCK_FILE.exec(lock)?.[1]);
-        if (dead > 0) rmSync(socketPath(dir, dead), { force: true }); // an orphan socket outside the directory (a long path) goes with it
-      }
-      const entryStat = lstatSync(dir, { throwIfNoEntry: false });
+      const entryStat = lstatSync(dir, { throwIfNoEntry: false }); // first: a link is never entered, probed or listed
       if (entryStat?.isSymbolicLink()) unlinkSync(dir); // the link only, never its target
-      else if (entryStat?.isDirectory()) remove(dir);
+      else if (entryStat?.isDirectory()) {
+        const release = await lockRunDir(dir).catch(() => undefined); // undefined: a live server holds it
+        if (release === undefined) continue;
+        try {
+          remove(dir);
+        } finally {
+          release();
+        }
+      }
       if (!lstatSync(dir, { throwIfNoEntry: false }) && now - statSync(file).mtimeMs > MARKER_GRACE_MS) rmSync(file, { force: true });
     } catch {
       // this entry only: the sweep goes on
@@ -244,7 +241,7 @@ export function clearRunDir(dir: string): void {
  * no other file belongs to a reachable socket; otherwise (a live holder, or several claimants at once) it steps aside,
  * waits 10 to 50 ms at random and tries again, up to 20 times, then throws. Two claimants cannot both hold: whichever
  * wrote its file last sees the other's, whose socket was listening before its file existed. The only thing a claimant
- * removes is its own stale socket and file (nobody else's, so no claimant can remove a live one). Returns the release
+ * removes is its own stale socket and file (nobody else's, so no claimant can remove a live one); the sweeper is a claimant too. Returns the release
  * function.
  */
 export async function lockRunDir(dir: string): Promise<() => void> {
