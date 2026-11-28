@@ -5,16 +5,14 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { killPid } from "./setup/kill-pid.js";
+import { descendantsOf, killPid } from "./setup/kill-pid.js";
 
 // the cleanup of the mocha setup (test/setup/temp-dir.ts): a small child loads it, makes files, keeps a grandchild writing
 // into its temporary directory, and is interrupted; the project's temporary root must then hold no run directory
 const setup = new URL("./setup/temp-dir.ts", import.meta.url).href;
-const root = new URL("./setup/temp-root.ts", import.meta.url).href;
 const program = `
-  import ${JSON.stringify(setup)};
-  import { sweepDeadRuns, testRoot } from ${JSON.stringify(root)};
-  await sweepDeadRuns(testRoot()); // what the setup's beforeAll hook does in a mocha run
+  import { swept } from ${JSON.stringify(setup)};
+  await swept; // the sweep of dead runs the setup starts when it loads
   import { spawn } from "node:child_process";
   import { mkdtempSync, writeFileSync } from "node:fs";
   import { tmpdir } from "node:os";
@@ -37,15 +35,28 @@ describe("the temporary directory of the mocha setup", function () {
     if (process.platform === "win32") this.skip(); // the setup cannot kill children there
   });
   beforeEach(() => {
-    base = mkdtempSync(join(tmpdir(), "setup-check-"));
+    // short: a socket path is limited (about 100 bytes) and the child makes its root, a run and a socket under it
+    base = mkdtempSync(join(process.platform === "win32" ? tmpdir() : "/tmp", "sc-"));
   });
   let pidsDir: string | undefined;
   afterEach(() => {
-    for (const child of children.splice(0)) child.kill("SIGKILL");
+    // the workers first (killing the launcher alone leaves them and their children running, and a worker still starting could
+    // publish after the last look), then the launcher
+    for (const child of children.splice(0)) {
+      for (const pid of descendantsOf(child.pid!) ?? []) killPid(pid, "SIGKILL");
+      child.kill("SIGKILL");
+    }
     // the pids the workers published, read again here: when the test failed before it tracked them (one worker only was up
-    // in time), they would otherwise keep running for ever. A file read half written gives 0 or NaN, which killPid refuses.
+    // in time), they would otherwise keep running for ever. Only published names (no leading dot); a file that went away or
+    // was half written must not stop the others (a bad read gives 0 or NaN, which killPid refuses).
     if (pidsDir) {
-      for (const name of readdirSync(pidsDir)) killPid(Number(readFileSync(join(pidsDir, name), "utf8")), "SIGKILL");
+      for (const name of readdirSync(pidsDir).filter((entry) => !entry.startsWith("."))) {
+        try {
+          killPid(Number(readFileSync(join(pidsDir, name), "utf8")), "SIGKILL");
+        } catch {
+          // gone already
+        }
+      }
       pidsDir = undefined;
     }
     for (const pid of grandchildren.splice(0)) killPid(pid, "SIGKILL"); // a fallback: the setup is what must have killed them
@@ -135,6 +146,11 @@ describe("the temporary directory of the mocha setup", function () {
     const pids = join(base, "pids");
     mkdirSync(pids);
     pidsDir = pids;
+    // a dead run left in the root by an earlier coordinator: the coordinator of this run, not a worker (whose root is inside
+    // the coordinator's run), must sweep it
+    const staleRun = join(base, rootName, "mocha-ZZZZZZ");
+    mkdirSync(staleRun, { recursive: true, mode: 0o700 });
+    writeFileSync(`${staleRun}.owner`, JSON.stringify({ pid: 2147483000, started: "x", token: "t" }));
     const mocha = fileURLToPath(new URL("../node_modules/mocha/bin/mocha.js", import.meta.url));
     const launcher = spawn(process.execPath, [mocha, "--parallel", "--jobs", "2", "--timeout", "60000", "test/fixtures/temp-dir-parallel-a.ts", "test/fixtures/temp-dir-parallel-b.ts"], {
       cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, TMPDIR: base, PIDS_DIR: pids }, stdio: "ignore",
@@ -151,6 +167,7 @@ describe("the temporary directory of the mocha setup", function () {
     const started = [...grandchildren];
     expect(started.filter(alive), "the children are alive just before the signal").to.deep.equal(started);
     expect(runs().length, "the workers and the coordinator each have a run directory").to.be.greaterThan(0);
+    expect(existsSync(staleRun), "swept by the coordinator").to.equal(false);
     launcher.kill("SIGINT");
     await once(launcher, "exit");
     expect(await until(() => started.every((pid) => !alive(pid)) && runs().length === 0), `children still alive: ${JSON.stringify(started.filter(alive))}, run directories: ${JSON.stringify(runs())}`).to.equal(true);

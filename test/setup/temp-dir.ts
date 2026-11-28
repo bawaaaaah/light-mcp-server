@@ -15,37 +15,17 @@
  *   failing): a survivor may recreate the directory, and the next sweeps, seeing the pid dead, remove it again until an hour after the owner was last seen alive.
  * - In --watch mode this file is loaded once: `afterAll` empties the directory at the end of every cycle.
  */
-import { execFileSync } from "node:child_process";
 import { constants } from "node:os";
-import { killPid } from "./kill-pid.js";
+import { descendantsOf, killPid } from "./kill-pid.js";
 import { clearRunDir, makeRunDir, removeRunDir, sweepDeadRuns, testRoot } from "./temp-root.js";
 
+const outerRoot = testRoot(); // before TMPDIR moves: it is fixed by the first call
 const runDir = makeRunDir("mocha");
 process.env.TMPDIR = process.env.TEMP = process.env.TMP = runDir;
 
-/** The descendants of this process, or undefined when they cannot be listed (Windows, `ps` failing). */
-function descendants(): number[] | undefined {
-  if (process.platform === "win32") return undefined;
-  try {
-    const children = new Map<number, number[]>();
-    for (const line of execFileSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8", timeout: 2000 }).split("\n")) {
-      const [pid, ppid] = line.trim().split(/\s+/).map(Number);
-      if (pid && ppid !== undefined) children.set(ppid, [...(children.get(ppid) ?? []), pid]);
-    }
-    const found: number[] = [];
-    for (let queue = [process.pid]; queue.length; ) {
-      const next = queue.flatMap((pid) => children.get(pid) ?? []);
-      found.push(...next);
-      queue = next;
-    }
-    return found;
-  } catch {
-    return undefined;
-  }
-}
 /** Kills them; false when they could not be listed, so a survivor may still write into the directory. */
 const killDescendants = (): boolean => {
-  const pids = descendants();
+  const pids = descendantsOf(process.pid);
   for (const pid of pids ?? []) killPid(pid, "SIGKILL");
   return pids !== undefined;
 };
@@ -71,10 +51,14 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   });
 }
 
+/**
+ * The runs of dead processes in the root outside this one, swept when the process loads this file (asynchronous: a held
+ * directory is told by a connection). Done at load, not in a hook, because under `--parallel` the hooks run in the workers,
+ * whose root is inside their coordinator's run, and it is the coordinator that must sweep the outer one.
+ */
+export const swept: Promise<void> = sweepDeadRuns(outerRoot).catch(() => undefined);
+
 export const mochaHooks = {
-  async beforeAll(): Promise<void> {
-    await sweepDeadRuns(testRoot()); // the runs of dead processes (asynchronous: a held directory is told by a connection)
-  },
   afterAll(): void {
     clearRunDir(runDir);
   },
