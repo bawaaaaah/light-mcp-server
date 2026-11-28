@@ -333,9 +333,16 @@ test("users: the administrator adds a user with a PIN and a security key, who th
   expect(errors.filter((e) => !e.includes("status of 401"))).toEqual([]);
 });
 
-test("guided import: a .qxf added from the browser, then a QLC+ workspace into a new show of its own", async ({ page }) => {
+test("guided import: a .qxf added from the browser, then a QLC+ workspace into a new show of its own", async ({ page, desk, restore }) => {
   const errors = watchErrors(page);
   await login(page, "9999");
+  // the show the import creates is closed and removed by the teardown too, whatever fails before the end of the test (the body does it in the normal case)
+  const showIds = async (d: Desk) => ((await d.call("show.list")) as { id: string }[]).map((x) => x.id);
+  const showsBefore = await showIds(desk);
+  const activeBefore = ((await desk.call("show.list")) as { id: string; active: boolean }[]).find((x) => x.active)!.id;
+  restore("shows back", async (d) => expect(await showIds(d)).toEqual(showsBefore));
+  restore("import show removed", async (d) => { if ((await showIds(d)).includes("autre-salle")) await d.call("show.delete", { id: "autre-salle" }); });
+  restore("first show reopened", async (d) => { if (((await d.call("show.list")) as { id: string; active: boolean }[]).find((x) => x.active)!.id !== activeBefore) await d.call("show.open", { id: activeBefore }); });
   await page.locator("nav.pages button", { hasText: "Import" }).click();
   const fixture = (name: string) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url));
   // a model the library does not have yet (the server's spot.qxf is « Spot 7 »: the same model would be said already there, T40)
@@ -4181,11 +4188,10 @@ test("venue: the patch reads by address, and fixtures sharing channels are flagg
   expect(errors).toEqual([]);
 });
 
-test("venue: a shared venue says so, asks before deleting a fixture, and detaches", async ({ page, request }) => {
+test("venue: a shared venue says so, asks before deleting a fixture, and detaches", async ({ page, desk, restore }) => {
   const errors = watchErrors(page);
-  // setup and cleanup with the master token, outside the page
-  const call = async (name: string, args: unknown = {}) =>
-    ((await (await request.post(`/api/plugins/light/commands/${name}`, { headers: { authorization: "Bearer ui-test-token" }, data: args })).json()) as { result: unknown }).result;
+  // setup and cleanup outside the page, through the desk (a refusal throws)
+  const call = desk.call;
   const shows = (await call("show.list")) as { id: string; venue: string; active: boolean }[];
   const open = shows.find((s) => s.active)!;
   await login(page);
@@ -4195,33 +4201,34 @@ test("venue: a shared venue says so, asks before deleting a fixture, and detache
   await expect(banner).toHaveCount(0);
   // another show on the same venue, not opened: the page hears it and says so
   const other = (await call("show.create", { name: "Show partagé", venue: "current", open: false })) as { id: string };
-  try {
-    await expect(banner).toContainText("Show partagé");
-    await call("venue.fixture.put", { fixture: { id: "spare", name: "Spare", manufacturer: "Test", model: "Bar 4", mode: "15 Channel", universe: 2, address: 400 } });
-    const del = page.locator("#venue-patch tr", { hasText: "Spare" }).getByRole("button", { name: "Supprimer Spare" });
-    let asked = "";
-    page.once("dialog", (d) => ((asked = d.message()), void d.dismiss()));
-    await del.click();
-    await expect.poll(() => asked).toContain("Show partagé"); // asked after show.references answered
-    expect(asked).toContain("Installé pour ce show");
-    await expect(page.locator("#venue-patch tr", { hasText: "Spare" })).toHaveCount(1); // dismissed: kept
-    page.once("dialog", (d) => void d.accept());
-    await del.click();
-    await expect(page.locator("#venue-patch tr", { hasText: "Spare" })).toHaveCount(0);
-    // detach: the open show gets its own copy (same show, no reload), its patch kept; the banner goes
-    page.once("dialog", (d) => void d.accept());
-    await banner.getByRole("button", { name: "Dissocier" }).click();
-    await expect(banner).toHaveCount(0);
-    await expect(page.locator("#venue-patch tr", { hasText: "Bar 0" })).toHaveCount(1);
-    const venues = (await call("venue.list")) as { id: string; shows: string[]; active: boolean }[];
-    expect(venues.find((v) => v.active)!.id).not.toBe(open.venue);
-    expect(venues.find((v) => v.id === open.venue)!.shows).toEqual([other.id]);
-  } finally {
-    // back on the first venue (same show: no reload), whatever step failed
-    await call("venue.fixture.delete", { id: "spare", force: true });
-    await call("show.venue.set", { venue: open.venue });
-    await call("show.delete", { id: other.id });
-  }
+  restore("other show", (d) => d.call("show.delete", { id: other.id }));
+  restore("venue back", (d) => d.call("show.venue.set", { venue: open.venue })); // back on the first venue (same show: no reload)
+  restore("spare", (d) => d.call("venue.fixture.delete", { id: "spare", force: true }));
+  await expect(banner).toContainText("Show partagé");
+  await call("venue.fixture.put", { fixture: { id: "spare", name: "Spare", manufacturer: "Test", model: "Bar 4", mode: "15 Channel", universe: 2, address: 400 } });
+  const del = page.locator("#venue-patch tr", { hasText: "Spare" }).getByRole("button", { name: "Supprimer Spare" });
+  let asked = "";
+  page.once("dialog", (d) => ((asked = d.message()), void d.dismiss()));
+  await del.click();
+  await expect.poll(() => asked).toContain("Show partagé"); // asked after show.references answered
+  expect(asked).toContain("Installé pour ce show");
+  await expect(page.locator("#venue-patch tr", { hasText: "Spare" })).toHaveCount(1); // dismissed: kept
+  page.once("dialog", (d) => void d.accept());
+  await del.click();
+  await expect(page.locator("#venue-patch tr", { hasText: "Spare" })).toHaveCount(0);
+  // detach: the open show gets its own copy (same show, no reload), its patch kept; the banner goes
+  page.once("dialog", (d) => void d.accept());
+  // the answer of show.venue.detach is awaited with the click: the copy stays hidden (preparing) until it is done, venue.list is read only after
+  const [detached] = await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith("/show.venue.detach") && r.request().method() === "POST", { timeout: 10_000 }),
+    banner.getByRole("button", { name: "Dissocier" }).click({ timeout: 5_000 }),
+  ]);
+  expect(detached.ok(), "show.venue.detach").toBe(true);
+  await expect(banner).toHaveCount(0);
+  await expect(page.locator("#venue-patch tr", { hasText: "Bar 0" })).toHaveCount(1);
+  const venues = (await call("venue.list")) as { id: string; shows: string[]; active: boolean }[];
+  expect(venues.find((v) => v.active)!.id).not.toBe(open.venue);
+  expect(venues.find((v) => v.id === open.venue)!.shows).toEqual([other.id]);
   expect(errors).toEqual([]);
 });
 
@@ -4407,7 +4414,12 @@ test("venue: the fixture menu shows the zones deduced for a wash and corrects it
     expect(await api(page, "venue.fixture.heads", { fixture: "wash-ui" })).toMatchObject({ overrides: { fixture: { accent: [] } } });
     await page.screenshot({ path: "test-results/venue-fixture-heads.png" });
     // the last full zone cannot become the halo: its button says why instead of sending what the server refuses
-    for (const n of [1, 2, 3]) await menu.getByRole("button", { name: new RegExp(`^C'est le halo · Red ${n},`) }).click();
+    // each click is awaited to its answer (aria-pressed): the next one sends the whole list of halos, and would erase a correction still on its way
+    for (const n of [1, 2, 3]) {
+      const toggle = menu.getByRole("button", { name: new RegExp(`^C'est le halo · Red ${n},`) });
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    }
     await expect(rows).toHaveText([/^Halo/, /^Halo/, /^Halo/, /^Zone 4Halo Red.*Dernière zone pleine : un halo a besoin d'une zone à côté de lui\.$/, "Le halo suit le look"]);
     await expect(haloToggle).toHaveAttribute("aria-disabled", "true");
     await expect(haloToggle).toHaveAccessibleDescription("Dernière zone pleine : un halo a besoin d'une zone à côté de lui.");
@@ -4417,7 +4429,9 @@ test("venue: the fixture menu shows the zones deduced for a wash and corrects it
     await expect(haloToggle).toHaveAttribute("aria-pressed", "false");
     await expect(menu.getByRole("alert")).toHaveCount(0);
     // a zone given back: the lock goes
-    await menu.getByRole("button", { name: /^C'est le halo · Red 1,/ }).click();
+    const giveBack = menu.getByRole("button", { name: /^C'est le halo · Red 1,/ });
+    await giveBack.click();
+    await expect(giveBack).toHaveAttribute("aria-pressed", "false");
     await expect(haloToggle).not.toHaveAttribute("aria-disabled", "true");
     // « this model » shows the model's own list, not the fixture's
     await menu.getByRole("radio", { name: "Ce modèle" }).click();
