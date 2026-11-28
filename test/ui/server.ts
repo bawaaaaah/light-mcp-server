@@ -20,19 +20,19 @@ const artnetPort = Number(process.env.UI_ARTNET_PORT ?? 16455);
 // what it wrote itself. A manual launch makes its own directory and removes it.
 const given = process.env.UI_RUN_DIR !== undefined && process.env.UI_RUN_DIR !== "";
 const dir = given ? assertRunDir(process.env.UI_RUN_DIR!, "ui") : makeRunDir("ui");
-// one server at a time in a given directory: a second one fails here instead of erasing the state of the first
-const release = given ? await lockRunDir(dir) : () => undefined;
-await sweepDeadRuns(testRoot()); // the runs of dead processes, which only a server may sweep without delaying a config load
 const own = (): void => {
   rmSync(join(dir, "data"), { recursive: true, force: true });
   rmSync(join(dir, "config.json"), { force: true });
 };
-own(); // a previous server of this run left its state behind
-// the directory goes on every way out: "exit" covers a failed start (a rejected top-level await) and the handlers below
-// turn a signal into an exit, so one that arrives while the server is still starting leaves nothing behind either
+// Every way out is covered from the first resource on: "exit" fires on a rejected top-level await and on a signal turned
+// into an exit (the handlers below), including one that arrives while the server is still starting. What is done at exit
+// follows what has been acquired: the own directory goes (a manual launch), the lock is released, and data and config are
+// emptied only once this process holds the directory (a refused second server must not touch what the first one uses).
+let release: () => void = () => undefined;
+let held = !given;
 process.on("exit", () => {
-  if (given) own();
-  else removeRunDir(dir);
+  if (held && given) own();
+  if (!given) removeRunDir(dir);
   release(); // last: the reservation lasts until the cleanup is done
 });
 let running: Running | undefined; // eslint-disable-line prefer-const -- set once started
@@ -60,6 +60,13 @@ if (parent > 0) {
     }
   }, 1000).unref();
 }
+// one server at a time in a given directory: a second one fails here instead of erasing the state of the first
+if (given) {
+  release = await lockRunDir(dir);
+  held = true;
+}
+await sweepDeadRuns(testRoot()); // the runs of dead processes
+own(); // a previous server of this run left its state behind
 const dataRoot = join(dir, "data");
 mkdirSync(join(dataRoot, "fixtures"), { recursive: true });
 copyFileSync(new URL("../fixtures/bar4.qxf", import.meta.url), join(dataRoot, "fixtures", "bar4.qxf"));
