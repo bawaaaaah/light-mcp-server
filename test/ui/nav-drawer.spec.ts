@@ -143,18 +143,22 @@ test("iPhone 15: a swipe to the left closes the drawer, a short drag does not", 
   await burger(page).click();
   await expect(drawer(page)).toBeVisible();
   await expect.poll(async () => (await drawer(page).boundingBox())!.x).toBe(0); // the slide is over
-  // real pointer input (the events a finger makes in Safari), on the drawer's title bar (no tile to be clicked):
-  // a short drag first, then a clear swipe
-  const drag = async (from: number, to: number) => {
-    await page.mouse.move(from, 30);
-    await page.mouse.down();
-    await page.mouse.move((from + to) / 2, 32, { steps: 4 });
-    await page.mouse.move(to, 34, { steps: 4 });
-    await page.mouse.up();
-  };
-  await drag(250, 220);
+  // Playwright's touchscreen only taps: the swipe is dispatched as the touch pointer events Safari makes for a finger,
+  // on the drawer's title bar (no tile to be clicked)
+  const swipe = (from: number, to: number) =>
+    page.locator("aside.sidebar .brand").evaluate(
+      (el, [x0, x1]) => {
+        const fire = (type: string, x: number) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "touch", pointerId: 7, isPrimary: true, clientX: x, clientY: 30 }));
+        fire("pointerdown", x0!);
+        fire("pointermove", (x0! + x1!) / 2);
+        fire("pointermove", x1!);
+        fire("pointerup", x1!);
+      },
+      [from, to],
+    );
+  await swipe(250, 220);
   await expect(drawer(page)).toBeVisible();
-  await drag(280, 60);
+  await swipe(280, 60);
   await expect(drawer(page)).toBeHidden();
   await page.context().close();
 });
@@ -194,5 +198,84 @@ test("iPhone 15: the Live's sticky bar follows the header, in play and in edit m
   await page.evaluate("window.scrollTo(0, 600)");
   await expect.poll(gap).toBeGreaterThanOrEqual(0);
   await expect.poll(gap).toBeLessThanOrEqual(1);
+  await page.context().close();
+});
+
+test("iPhone 15: with the drawer open the Live's digit keys do not reach the page behind", async () => {
+  const page = await open("iPhone 15", "regisseur", "1234");
+  await page.evaluate(() => {
+    (window as unknown as { seen: string[] }).seen = [];
+    window.addEventListener("keydown", (e) => (window as unknown as { seen: string[] }).seen.push(e.key));
+  });
+  await burger(page).click();
+  await expect(drawer(page).locator(":focus")).toHaveCount(1);
+  await page.keyboard.press("2");
+  await page.keyboard.press("1");
+  expect(await page.evaluate("window.seen.join('')")).toBe("");
+  await page.keyboard.press("Escape");
+  await expect(drawer(page)).toBeHidden();
+  await page.keyboard.press("2"); // closed: the page gets its keys again
+  expect(await page.evaluate("window.seen.join('')")).toBe("2");
+  await page.context().close();
+});
+
+test("iPhone 15 landscape: the open page is scrolled into view when the drawer opens on a page of the last group", async () => {
+  const page = await open("iPhone 15 landscape", "regisseur", "1234");
+  await burger(page).click();
+  await drawer(page).getByRole("button", { name: "Mon compte" }).click();
+  await expect(page.locator(".page-title")).toHaveText("Mon compte");
+  await drawer(page).locator(".drawer-body").evaluate((el) => (el.scrollTop = 0)).catch(() => undefined); // the tile click had scrolled it
+  await burger(page).click();
+  const active = drawer(page).locator("button[aria-current=page]");
+  await expect(active).toBeFocused();
+  const [tile, body] = [(await active.boundingBox())!, (await drawer(page).locator(".drawer-body").boundingBox())!];
+  expect(tile.y).toBeGreaterThanOrEqual(body.y - 1);
+  expect(tile.y + tile.height).toBeLessThanOrEqual(body.y + body.height + 1);
+  await page.context().close();
+});
+
+test("iPhone 15: a turn to landscape, still under the threshold, closes an open drawer", async () => {
+  const page = await open("iPhone 15", "regisseur", "1234");
+  await burger(page).click();
+  await expect(drawer(page)).toBeVisible();
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(drawer(page)).toBeHidden();
+  await expect(page.locator(".app")).toHaveClass(/narrow/);
+  await expect(page.locator(".app")).not.toHaveClass(/drawer-open/);
+  expect(await page.evaluate("document.querySelector('.main-col').inert")).toBe(false);
+  await page.context().close();
+});
+
+test("iPhone 15: every button of the header's status is at least 44 px, whatever badge shows", async () => {
+  const page = await open("iPhone 15", "regisseur", "1234");
+  // the parked-channels and Live AI badges only show in some states: add buttons of the same class to measure the rule
+  await page.locator("header.top .status").evaluate((status) => {
+    for (const cls of ["badge conflict", "badge standby"]) {
+      const b = document.createElement("button");
+      b.className = cls;
+      b.textContent = "🔧 2";
+      status.append(b);
+    }
+  });
+  for (const button of await page.locator("header.top .status button.badge").all()) {
+    const b = (await button.boundingBox())!;
+    expect(b.height).toBeGreaterThanOrEqual(44);
+    expect(b.width).toBeGreaterThanOrEqual(44);
+  }
+  await page.context().close();
+});
+
+test("iPhone 15: the last line of a long page can be scrolled clear of the fixed « ◉ Live »", async () => {
+  const page = await open("iPhone 15", "regisseur", "1234");
+  await openPage(page, "Réglages");
+  await expect(page.locator("main .page-loading")).toHaveCount(0);
+  await page.waitForTimeout(800); // the page's own lists
+  const fab = (await page.locator("button.live-fab").boundingBox())!;
+  await expect
+    .poll(async () => {
+      await page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)");
+      return page.evaluate(() => Math.max(...[...document.querySelectorAll("main *")].filter((e) => e.getBoundingClientRect().height > 0).map((e) => e.getBoundingClientRect().bottom)));
+    })
+    .toBeLessThanOrEqual(fab.y);
   await page.context().close();
 });
