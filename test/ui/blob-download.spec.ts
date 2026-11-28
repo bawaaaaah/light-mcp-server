@@ -16,6 +16,15 @@ async function openSongs(page: Page): Promise<void> {
     const revoke = URL.revokeObjectURL.bind(URL);
     URL.revokeObjectURL = (url: string) => { revoked.push(url); revoke(url); };
     (window as unknown as { __blobRevoked: string[] }).__blobRevoked = revoked;
+    // settles once the page has read export.board's answer: what follows in the page is promise jobs only
+    let boardRead!: () => void;
+    (window as unknown as { __boardRead: Promise<void> }).__boardRead = new Promise<void>((done) => { boardRead = done; });
+    const json = Response.prototype.json;
+    Response.prototype.json = async function (this: Response) {
+      const body = await json.call(this);
+      if (this.url.includes("/commands/export.board")) boardRead();
+      return body;
+    };
   });
   await page.clock.install();
   await page.goto("/");
@@ -65,7 +74,7 @@ test("the storyboard's blob URL is let go when it is closed and when the page le
   expect(await readable(page)).toBe(false);
 });
 
-test("a storyboard that arrives after the page left makes no blob URL to leak", async ({ page }) => {
+test("a storyboard that arrives after the page left makes no blob URL", async ({ page }) => {
   test.slow(); // WebKit starts slowly on a loaded machine
   await openSongs(page);
   let release!: () => void;
@@ -73,14 +82,13 @@ test("a storyboard that arrives after the page left makes no blob URL to leak", 
   await page.route("**/commands/export.board", async (route) => { await held; await route.continue(); });
   await page.getByRole("button", { name: "Planche Chant test" }).click();
   await page.locator("nav.pages button", { hasText: "Fichiers" }).click();
-  const answered = page.waitForResponse("**/commands/export.board");
   release();
-  await (await answered).finished();
-  // let the page's own continuations run (a message is a task of its own, after the promise jobs)
-  for (let i = 0; i < 3; i++) await page.evaluate(() => new Promise<void>((done) => { const c = new MessageChannel(); c.port1.onmessage = () => done(); c.port2.postMessage(0); }));
-  const { made, revoked } = await page.evaluate(() => {
-    const w = window as unknown as { __blobUrls: string[]; __blobRevoked: string[] };
-    return { made: w.__blobUrls.length, revoked: w.__blobRevoked.length };
+  // the answer is read, then a task of its own runs after every promise job it started (showBoard's included)
+  const made = await page.evaluate(async () => {
+    const w = window as unknown as { __boardRead: Promise<void>; __blobUrls: string[] };
+    await w.__boardRead;
+    await new Promise<void>((done) => { const c = new MessageChannel(); c.port1.onmessage = () => done(); c.port2.postMessage(0); });
+    return w.__blobUrls.length;
   });
-  expect(revoked).toBe(made);
+  expect(made).toBe(0);
 });
