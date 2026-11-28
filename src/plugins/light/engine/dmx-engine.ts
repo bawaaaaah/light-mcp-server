@@ -35,6 +35,8 @@ export class DmxEngine {
   readonly output: UniverseStore;
   /** universe (1-based) → channel (1-based) → value */
   private readonly programmer = new Map<number, Map<number, number>>();
+  /** Counts the changes of what is forced (not the output): a client tells which of two views of it is the later. */
+  private parkRev = 0;
   private blackout = false;
   private blackoutKeep: (() => Map<number, number[]>) | undefined;
   private readonly ticker: Ticker;
@@ -198,14 +200,20 @@ export class DmxEngine {
     this.audition?.cancelSlot(universe, channel);
     let u = this.programmer.get(universe);
     if (!u) this.programmer.set(universe, (u = new Map<number, number>()));
-    if (u.get(channel) !== value) this.outputRevision++;
+    if (u.get(channel) !== value) {
+      this.outputRevision++;
+      this.parkRev++;
+    }
     u.set(channel, value);
   }
 
   release(universe?: number, channels?: number[]): number {
     if (universe === undefined) {
       const parked = [...this.programmer.values()].reduce((a, m) => a + m.size, 0);
-      if (parked) this.outputRevision++;
+      if (parked) {
+        this.outputRevision++;
+        this.parkRev++;
+      }
       this.programmer.clear();
       return parked;
     }
@@ -214,13 +222,19 @@ export class DmxEngine {
     if (!u) return 0;
     if (!channels) {
       const parked = u.size;
-      if (parked) this.outputRevision++;
+      if (parked) {
+        this.outputRevision++;
+        this.parkRev++;
+      }
       this.programmer.delete(universe);
       return parked;
     }
     let n = 0;
     for (const c of channels) if (u.delete(c)) n += 1;
-    if (n) this.outputRevision++;
+    if (n) {
+      this.outputRevision++;
+      this.parkRev++;
+    }
     return n;
   }
 
@@ -236,6 +250,11 @@ export class DmxEngine {
 
   parked(universe: number): Record<number, number> {
     return Object.fromEntries(this.programmer.get(universe) ?? []);
+  }
+
+  /** The number of changes of the forced channels so far (see parkRev). */
+  parkRevision(): number {
+    return this.parkRev;
   }
 
   /** What the DMX console forces now, per universe (those with none left out): the light:parked topic. */

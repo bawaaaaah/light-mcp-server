@@ -20,17 +20,18 @@ describe("light:parked topic", () => {
     const topic = plugin.liveTopics().parked!;
     const send = () => topic.encode!({}, {});
     topic.subscribe!(undefined);
-    expect(send()).to.deep.equal({ universes: {} }); // the new subscriber hears the state, even an empty one
+    expect(send()).to.deep.equal({ rev: 0, universes: {} }); // the new subscriber hears the state, even an empty one
     expect(send()).to.equal(null); // unchanged: nothing
-    await run("dmx.set", { universe: 1, values: { "10": 200, "11": 90 } });
-    expect(send()).to.deep.equal({ universes: { 1: { 10: 200, 11: 90 } } });
-    await run("dmx.set", { universe: 1, channel: 10, value: 200 });
-    expect(send()).to.equal(null); // the same value: no news
-    await run("dmx.release", { universe: 1, channels: [10] });
-    expect(send()).to.deep.equal({ universes: { 1: { 11: 90 } } });
-    await run("dmx.release", {});
-    expect(send()).to.deep.equal({ universes: {} });
+    expect(await run("dmx.set", { universe: 1, values: { "10": 200, "11": 90 } })).to.deep.include({ rev: 2 });
+    expect(send()).to.deep.equal({ rev: 2, universes: { 1: { 10: 200, 11: 90 } } });
+    expect(await run("dmx.set", { universe: 1, channel: 10, value: 200 })).to.deep.include({ rev: 2 }); // the same value: no change, no new revision
+    expect(send()).to.equal(null);
+    expect(await run("dmx.release", { universe: 1, channels: [10] })).to.deep.include({ rev: 3 });
+    expect(send()).to.deep.equal({ rev: 3, universes: { 1: { 11: 90 } } });
+    expect(await run("dmx.release", {})).to.deep.include({ rev: 4 });
+    expect(send()).to.deep.equal({ rev: 4, universes: {} });
+    expect(await run("dmx.release", {})).to.deep.include({ rev: 4 }); // nothing left: nothing changed
     topic.subscribe!(undefined);
-    expect(send()).to.deep.equal({ universes: {} }); // a second subscriber is told too
+    expect(send()).to.deep.equal({ rev: 4, universes: {} }); // a second subscriber is told too
   });
 });

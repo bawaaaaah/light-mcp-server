@@ -45,7 +45,7 @@ export function registerCoreCommands(
     titleEn: "Force channels",
     hints: "I",
     changes: ["output"],
-    description: "Parks DMX channels at fixed values (DMX console / programmer). Several channels at once with `values` (channel → value).",
+    description: "Parks DMX channels at fixed values (DMX console / programmer). Several channels at once with `values` (channel → value). Returns the revision of the forced channels after the change (`rev`, the one light:parked carries).",
     right: "commands:dmx",
     profiles: ["setup"],
     schema: z.object({ universe, channel: channel.optional(), value: value.optional(), values: z.record(z.string(), value).optional() }),
@@ -57,7 +57,7 @@ export function registerCoreCommands(
       }
       if (entries.length === 0) throw new Error(say("rien à forcer : donner channel+value ou values", "nothing to force: give channel+value or values"));
       for (const [ch, x] of entries) engine.park(u, ch, x);
-      return { parked: entries.length };
+      return { parked: entries.length, rev: engine.parkRevision() };
     },
   });
 
@@ -67,11 +67,11 @@ export function registerCoreCommands(
     titleEn: "Release channels",
     hints: "I",
     changes: ["output"],
-    description: "Releases parked channels: all of them, one universe, or a list of channels.",
+    description: "Releases parked channels: all of them, one universe, or a list of channels. Returns the revision of the forced channels after the change (`rev`, the one light:parked carries).",
     right: "commands:dmx",
     profiles: ["setup"],
     schema: z.object({ universe: universe.optional(), channels: z.array(channel).optional() }),
-    run: ({ universe: u, channels }) => ({ released: engine.release(u, channels) }),
+    run: ({ universe: u, channels }) => ({ released: engine.release(u, channels), rev: engine.parkRevision() }),
   });
 
   reg.register({
