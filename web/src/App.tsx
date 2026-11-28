@@ -335,6 +335,8 @@ export function App(): ReactElement | null {
         id="nav-drawer"
         {...(drawer.open ? { role: "dialog", "aria-modal": true, "aria-label": t.navigation } : {})}
         inert={narrow && !drawer.open}
+        // what its own controls did not take stays here: the Live's digit keys must not change dashboard behind it
+        onKeyDown={drawer.open ? (e) => e.stopPropagation() : undefined}
         {...drawer.swipe}
       >
         <div className="brand">

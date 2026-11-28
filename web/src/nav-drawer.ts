@@ -42,6 +42,16 @@ export function useDrawer(narrow: boolean): Drawer {
     setWanted((w) => settleDrawer(w, narrow));
     setAnimate(false);
   }, [narrow]);
+  // a turn of the phone (portrait to landscape, still under the threshold) closes it too: its layout is another one
+  useEffect(() => {
+    const turned = window.matchMedia("(orientation: portrait)");
+    const onTurn = () => {
+      setWanted(false);
+      setAnimate(false);
+    };
+    turned.addEventListener("change", onTurn);
+    return () => turned.removeEventListener("change", onTurn);
+  }, []);
   const opener = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const close = useCallback(() => {
@@ -53,7 +63,17 @@ export function useDrawer(narrow: boolean): Drawer {
     setWanted((o) => !o);
   }, []);
   // the open page first, else the first item
-  useDialogBehaviour(panel, { active: open, onClose: close, returnFocus: opener, initialFocus: () => panel.current?.querySelector<HTMLElement>("[aria-current]") ?? panel.current?.querySelector<HTMLElement>("button, select") });
+  useDialogBehaviour(panel, {
+    active: open,
+    onClose: close,
+    returnFocus: opener,
+    initialFocus: () => {
+      const first = panel.current?.querySelector<HTMLElement>("[aria-current]") ?? panel.current?.querySelector<HTMLElement>("button, select");
+      // the open page may sit below the fold of the drawer's own scroll: bring it to the nearest visible edge
+      first?.scrollIntoView({ block: "nearest" });
+      return first;
+    },
+  });
   const start = useRef<{ x: number; y: number } | null>(null);
   const swipe = {
     onPointerDown: (e: PointerEvent) => {
