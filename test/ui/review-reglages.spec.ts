@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/#token=ui-test-token");
@@ -668,17 +668,17 @@ test("console: a refused « release all » says so and shows the channels forced
 });
 
 /** Lets a command run on the server but holds its answer back until `open()`. */
-async function holdAnswer(page: Page, pattern: string, wanted: (body: { universe?: number } | null) => boolean): Promise<{ executed: Promise<void>; open: () => void }> {
+async function holdAnswer(page: Page, pattern: string, wanted: (body: { universe?: number; values?: unknown } | null) => boolean): Promise<{ executed: Promise<void>; open: () => void }> {
   let open: () => void = () => undefined;
   let executed: () => void = () => undefined;
   const gate = new Promise<void>((resolve) => (open = resolve));
   const ran = new Promise<void>((resolve) => (executed = resolve));
   await page.route(pattern, async (route) => {
-    if (!wanted(route.request().postDataJSON() as { universe?: number } | null)) return route.continue();
+    if (!wanted(route.request().postDataJSON() as { universe?: number; values?: unknown } | null)) return route.continue();
     const response = await route.fetch();
     executed();
     await gate;
-    await route.fulfill({ response });
+    await route.fulfill({ response }).catch(() => undefined); // the page may be gone or the route taken off by then
   });
   return { executed: ran, open };
 }
@@ -717,7 +717,7 @@ test("console: letting go before the next frame sends no empty batch", async ({ 
   }
 });
 
-test("console: a channel forced after « release all » keeps its mark when the late acknowledgement arrives", async ({ page }) => {
+test("console: a late acknowledgement of « release all » lets the newer state show, and keeps what was forced since", async ({ page }) => {
   await adminLogin(page);
   await api(page, "dmx.set", { universe: 1, channel: 10, value: 120 });
   await page.getByRole("button", { name: "Console DMX" }).click();
@@ -727,12 +727,104 @@ test("console: a channel forced after « release all » keeps its mark when the 
     const ack = await holdAnswer(page, "**/dmx.release", () => true);
     await page.getByRole("button", { name: "Tout relâcher" }).click();
     await ack.executed;
+    await api(page, "dmx.set", { universe: 1, channel: 10, value: 70 }); // another client forces it again while the answer is held
     await consoleChannel(page, 11).locator("input").fill("90");
+    await page.waitForTimeout(300); // the message about it has reached this tab
+    await expect(consoleChannel(page, 10)).not.toHaveClass(/parked/); // still the guess of the release
     await expect(consoleChannel(page, 11)).toHaveClass(/parked/);
     ack.open();
-    await expect(consoleChannel(page, 10)).not.toHaveClass(/parked/); // let go: the witness that the answer was handled
-    await expect(consoleChannel(page, 11)).toHaveClass(/parked/); // forced since: kept
+    await expect(consoleChannel(page, 10)).toHaveClass(/parked/); // the answer is handled: the server's word shows
+    await expect(consoleChannel(page, 10).locator("input")).toHaveValue("70");
+    await expect(consoleChannel(page, 11)).toHaveClass(/parked/);
   } finally {
+    await page.unroute("**/dmx.release").catch(() => undefined);
+    await api(page, "dmx.release", { universe: 1 });
+  }
+});
+
+test("console: another tab's release that came before this tab's own answer is not overridden by it", async ({ page }) => {
+  await openConsoleAllChannels(page);
+  const answer = await holdAnswer(page, "**/dmx.set", (b) => b?.values !== undefined); // this tab's set: run, its answer held
+  try {
+    await consoleChannel(page, 10).locator("input").fill("200");
+    await answer.executed;
+    await api(page, "dmx.release", { universe: 1 }); // the other tab lets it go
+    await page.waitForTimeout(300); // and this tab has been told
+    await expect(consoleChannel(page, 10)).toHaveClass(/parked/); // its own guess, not yet answered
+    answer.open();
+    await expect(consoleChannel(page, 10)).not.toHaveClass(/parked/, { timeout: 2500 }); // well before the time limit of a gesture
+    expect(await parkedOf(page, 1)).toEqual({});
+  } finally {
+    answer.open();
+    await page.unroute("**/dmx.set").catch(() => undefined);
+    await api(page, "dmx.release", { universe: 1 });
+  }
+});
+
+test("console: an answer that never comes does not keep a gesture shown past a few seconds", async ({ page }) => {
+  await openConsoleAllChannels(page);
+  const never = await holdAnswer(page, "**/dmx.set", (b) => b?.values !== undefined);
+  try {
+    await consoleChannel(page, 10).locator("input").fill("200");
+    await never.executed;
+    await api(page, "dmx.release", { universe: 1 });
+    await page.waitForTimeout(1000);
+    await expect(consoleChannel(page, 10)).toHaveClass(/parked/);
+    await expect(consoleChannel(page, 10)).not.toHaveClass(/parked/, { timeout: 8000 }); // 5 s after the gesture
+  } finally {
+    never.open();
+    await page.unroute("**/dmx.set").catch(() => undefined);
+    await api(page, "dmx.release", { universe: 1 });
+  }
+});
+
+test("console: after the link came back, the server's state wins over a gesture whose answer is lost", async ({ page }) => {
+  const sockets: WebSocketRoute[] = [];
+  let down = false;
+  await page.routeWebSocket(/\/api\/ws/, (ws) => {
+    if (down) return void ws.close();
+    ws.connectToServer();
+    sockets.push(ws);
+  });
+  await openConsoleAllChannels(page);
+  const never = await holdAnswer(page, "**/dmx.set", (b) => b?.values !== undefined);
+  try {
+    await consoleChannel(page, 10).locator("input").fill("200");
+    await never.executed;
+    await api(page, "dmx.release", { universe: 1 });
+    down = true;
+    for (const ws of sockets) await ws.close();
+    await page.waitForTimeout(300);
+    down = false;
+    // back within the time limit of a gesture: it is the reconnection that settles it
+    await expect(consoleChannel(page, 10)).not.toHaveClass(/parked/, { timeout: 3500 });
+  } finally {
+    never.open();
+    await page.unroute("**/dmx.set").catch(() => undefined);
+    await api(page, "dmx.release", { universe: 1 });
+  }
+});
+
+test("console: a release held back and a press on the same channel run in the order they were made", async ({ page }) => {
+  await openConsoleAllChannels(page);
+  let opened: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => (opened = resolve));
+  try {
+    await consoleChannel(page, 10).locator("input").fill("200");
+    await expect.poll(async () => (await parkedOf(page, 1))[10]).toBe(200);
+    // the release request is held before it reaches the server
+    await page.route("**/dmx.release", async (route) => {
+      await gate;
+      await route.continue();
+    });
+    await consoleChannel(page, 10).locator("input").dblclick();
+    await consoleChannel(page, 10).locator("input").fill("90"); // forced again meanwhile
+    await page.waitForTimeout(300);
+    opened();
+    await expect.poll(async () => (await parkedOf(page, 1))[10], { timeout: 5000 }).toBe(90); // the press ran last
+    await expect(consoleChannel(page, 10)).toHaveClass(/parked/);
+  } finally {
+    opened();
     await page.unroute("**/dmx.release").catch(() => undefined);
     await api(page, "dmx.release", { universe: 1 });
   }

@@ -224,12 +224,15 @@ function WhyPanel({ why, onClose, onError, onRelease }: { why: Explain; onClose:
   );
 }
 
-/** A gesture shown before the server confirms it: its value (null: let go), its number, and whether its own answer came. */
+/** A gesture shown before the server confirms it: its value (null: let go), its number, and the revision its answer carried once it came. */
 interface Guess {
   value: number | null;
   id: number;
-  answered: boolean;
+  rev?: number;
 }
+
+/** How long a gesture may stay shown without the server's word: past it, the console shows what the server says (a lost answer, a link cut). */
+const GUESS_TTL_MS = 5000;
 
 /**
  * DMX console: one fader per channel, live output values, park/release (docs/specs/ui-dashboards.md).
@@ -245,11 +248,22 @@ export function ConsolePage(): ReactElement {
   /** What the server says is forced, per universe (light:parked), whoever forced it; null until its first message. */
   const [published, setPublished] = useState<Record<number, Record<number, number>> | null>(null);
   /**
-   * Gestures made here, shown at once (value null: let go). A channel keeps its latest gesture until the server has answered it
-   * and has spoken since: a message sent before the answer (or before a later press) must not put the old value back.
+   * Gestures made here, shown at once (value null: let go). A channel keeps its latest gesture until a message of light:parked is at
+   * least as recent as the answer to it (the revision both carry): an older message must not put the old value back, and a newer
+   * one is the server's word, whatever it says. After GUESS_TTL_MS, or on the first message after the link came back, the server is
+   * believed anyway.
    */
   const [optimistic, setOptimistic] = useState<Record<number, Record<number, Guess>>>({});
-  const publishedNow = useRef<Record<number, Record<number, number>> | null>(null);
+  const publishedNow = useRef<{ rev: number; universes: Record<number, Record<number, number>> } | null>(null);
+  /** The control link was lost: the next message of light:parked is the state after the reconnection, and wins over every guess. */
+  const linkLost = useRef(false);
+  /** The commands that change what is forced, one after the other: two requests in flight could run on the server in the other order. */
+  const chain = useRef<Promise<unknown>>(Promise.resolve());
+  function enqueue<T>(op: () => Promise<T>): Promise<T> {
+    const done = chain.current.then(op, op);
+    chain.current = done.catch(() => undefined);
+    return done;
+  }
   const gestures = useRef(0);
   const [patch, setPatch] = useState<Patched[] | null>(null);
   const [patchedOnly, setPatchedOnly] = useState(() => {
@@ -307,25 +321,29 @@ export function ConsolePage(): ReactElement {
   /** Shows gestures at once; returns each channel's gesture number, to settle it when the server answers. */
   const guess = (u: number, moves: Record<number, number | null>): Record<number, number> => {
     const ids = Object.fromEntries(Object.keys(moves).map((ch) => [ch, ++gestures.current]));
-    setOptimistic((o) => ({ ...o, [u]: { ...o[u], ...Object.fromEntries(Object.entries(moves).map(([ch, value]) => [ch, { value, id: ids[Number(ch)]!, answered: false }])) } }));
+    setOptimistic((o) => ({ ...o, [u]: { ...o[u], ...Object.fromEntries(Object.entries(moves).map(([ch, value]) => [ch, { value, id: ids[Number(ch)]!, rev: undefined }])) } }));
+    window.setTimeout(() => forget(u, ids), GUESS_TTL_MS);
     return ids;
   };
-  /** The server answered these gestures: they stay shown until a message that follows (or until it already says the same). */
-  const settled = (u: number, ids: Record<number, number>) =>
+  /** Stops showing these gestures (a later gesture of a channel stays). */
+  const forget = (u: number, ids: Record<number, number>) =>
+    setOptimistic((o) => (o[u] ? { ...o, [u]: Object.fromEntries(Object.entries(o[u]).filter(([ch, g]) => ids[Number(ch)] !== g.id)) } : o));
+  /** The server answered these gestures with this revision: shown until a message at least as recent (or one already is). */
+  const settled = (u: number, ids: Record<number, number>, rev: number) =>
     setOptimistic((o) => {
       const mine = { ...o[u] };
       for (const [ch, id] of Object.entries(ids)) {
         const g = mine[Number(ch)];
         if (g?.id !== id) continue; // a later gesture of this channel took over
-        if ((publishedNow.current?.[u]?.[Number(ch)] ?? null) === g.value) delete mine[Number(ch)];
-        else mine[Number(ch)] = { ...g, answered: true };
+        if ((publishedNow.current?.rev ?? -1) >= rev) delete mine[Number(ch)];
+        else mine[Number(ch)] = { ...g, rev };
       }
       return { ...o, [u]: mine };
     });
-  /** A refusal: said if its universe is on screen, and the gestures it refused are no longer shown (a later gesture of a channel stays). */
+  /** A refusal: said if its universe is on screen, and the gestures it refused are no longer shown. */
   const refused = (u: number, e: Error, ids: Record<number, number>) => {
     if (shown.current === u) setError(e.message);
-    setOptimistic((o) => ({ ...o, [u]: Object.fromEntries(Object.entries(o[u] ?? {}).filter(([ch, g]) => ids[Number(ch)] !== g.id)) }));
+    forget(u, ids);
   };
   useEffect(() => {
     void lightState()
@@ -354,16 +372,26 @@ export function ConsolePage(): ReactElement {
   useEffect(
     () =>
       control.subscribe("light:parked", (d) => {
-        const universes = (d as { universes: Record<number, Record<number, number>> }).universes;
-        publishedNow.current = universes;
-        setPublished(universes);
-        // the server has spoken: what it says is shown, for every channel whose latest gesture it has already answered
-        setOptimistic((o) => Object.fromEntries(Object.entries(o).map(([u, mine]) => [u, Object.fromEntries(Object.entries(mine).filter(([, g]) => !g.answered))])));
+        const message = d as { rev: number; universes: Record<number, Record<number, number>> };
+        publishedNow.current = message;
+        setPublished(message.universes);
+        // the server has spoken: what it says is shown for every channel whose latest gesture it has answered no later than this message,
+        // and for all of them when the link came back (their answers may never come)
+        const reconnected = linkLost.current;
+        linkLost.current = false;
+        setOptimistic((o) => (reconnected ? {} : Object.fromEntries(Object.entries(o).map(([u, mine]) => [u, Object.fromEntries(Object.entries(mine).filter(([, g]) => g.rev === undefined || g.rev > message.rev))]))));
+      }),
+    [],
+  );
+  useEffect(
+    () =>
+      control.onStatus((up) => {
+        if (!up) linkLost.current = true;
       }),
     [],
   );
 
-  /** Coalesces fader moves into one dmx.set per animation frame. */
+  /** Coalesces fader moves into one dmx.set per universe, sent when the commands before it are done (so presses made meanwhile share it). */
   const park = (channel: number, value: number) => {
     const queue = pending.current.get(universe) ?? new Map<number, { value: number; id: number }>();
     pending.current.set(universe, queue);
@@ -371,35 +399,41 @@ export function ConsolePage(): ReactElement {
     if (timer.current !== null) return;
     timer.current = requestAnimationFrame(() => {
       timer.current = null;
-      const batches = [...pending.current];
-      pending.current.clear();
-      // one dmx.set per universe: a value goes to the universe it was moved in; a batch emptied by a release is not sent (the server refuses it)
-      for (const [u, moves] of batches) {
-        if (moves.size === 0) continue;
-        const ids = Object.fromEntries([...moves].map(([ch, move]) => [ch, move.id]));
-        cmd("dmx.set", { universe: u, values: Object.fromEntries([...moves].map(([ch, move]) => [ch, move.value])) }).then(
-          () => settled(u, ids),
-          (e: Error) => refused(u, e, ids),
-        );
-      }
+      void enqueue(sendMoves);
     });
   };
-  /** Lets go of some channels (all of the universe when none is given); the server's next message confirms, a refusal is shown. Resolves to whether it worked. */
+  /** Sends what is waiting; a batch emptied by a release is not sent (the server refuses it). Never rejects. */
+  const sendMoves = async (): Promise<void> => {
+    const batches = [...pending.current];
+    pending.current.clear();
+    for (const [u, moves] of batches) {
+      if (moves.size === 0) continue;
+      const ids = Object.fromEntries([...moves].map(([ch, move]) => [ch, move.id]));
+      try {
+        const { rev } = await cmd<{ rev: number }>("dmx.set", { universe: u, values: Object.fromEntries([...moves].map(([ch, move]) => [ch, move.value])) });
+        settled(u, ids, rev);
+      } catch (e) {
+        refused(u, e as Error, ids);
+      }
+    }
+  };
+  /** Lets go of some channels (all of the universe when none is given), after the commands before it; the server's message confirms, a refusal is shown. Resolves to whether it worked. */
   const releaseChannels = (channels?: number[]): Promise<boolean> => {
     const letGo = channels ?? Object.keys(parked).map(Number);
     const queue = pending.current.get(universe);
     for (const ch of letGo) queue?.delete(ch);
     const ids = guess(universe, Object.fromEntries(letGo.map((ch) => [ch, null])));
-    return cmd("dmx.release", { universe, ...(channels && { channels }) }).then(
-      () => {
-        settled(universe, ids);
+    const u = universe;
+    return enqueue(async () => {
+      try {
+        const { rev } = await cmd<{ rev: number }>("dmx.release", { universe: u, ...(channels && { channels }) });
+        settled(u, ids, rev);
         return true;
-      },
-      (e: Error) => {
-        refused(universe, e, ids);
+      } catch (e) {
+        refused(u, e as Error, ids);
         return false;
-      },
-    );
+      }
+    });
   };
   const release = (ch: number) => releaseChannels([ch]);
   const showPatchedOnly = (on: boolean) => {
