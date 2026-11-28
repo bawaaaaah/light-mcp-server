@@ -343,6 +343,15 @@ test("guided import: a .qxf added from the browser, then a QLC+ workspace into a
   restore("shows back", async (d) => expect(await showIds(d)).toEqual(showsBefore));
   restore("import show removed", async (d) => { if ((await showIds(d)).includes("autre-salle")) await d.call("show.delete", { id: "autre-salle" }); });
   restore("first show reopened", async (d) => { if (((await d.call("show.list")) as { id: string; active: boolean }[]).find((x) => x.active)!.id !== activeBefore) await d.call("show.open", { id: activeBefore }); });
+  // the .qxf the test adds (and replaces, which trashes the first version): the library and its trash are read first, put back by the teardown, and verified
+  const definitionIds = async (d: Desk) => ((await d.call("library.list")) as { definitions: { id: string }[] }).definitions.map((x) => x.id).sort();
+  const trashIds = async (d: Desk) => ((await d.call("library.trash")) as { id: string }[]).map((x) => x.id).sort();
+  const definitionsBefore = await definitionIds(desk);
+  const trashBefore = await trashIds(desk);
+  expect(definitionsBefore.filter((id) => id.endsWith("/test-spot.qxf")), "test-spot.qxf is in the library already: not ours to remove").toEqual([]);
+  restore("library back", async (d) => { expect(await definitionIds(d)).toEqual(definitionsBefore); expect(await trashIds(d)).toEqual(trashBefore); });
+  restore("trash emptied of ours", async (d) => { const ours = (await trashIds(d)).filter((id) => !trashBefore.includes(id)); if (ours.length) await d.call("library.trash.empty", { ids: ours }); });
+  restore("added definition", async (d) => { for (const id of (await definitionIds(d)).filter((x) => !definitionsBefore.includes(x))) await d.call("library.delete", { id, force: true }); });
   await page.locator("nav.pages button", { hasText: "Import" }).click();
   const fixture = (name: string) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url));
   // a model the library does not have yet (the server's spot.qxf is « Spot 7 »: the same model would be said already there, T40)
