@@ -16,8 +16,9 @@ async function openSongs(page: Page): Promise<void> {
     // page is promise jobs only
     let boardRead!: (ok: boolean) => void;
     (window as unknown as { __boardRead: Promise<boolean> }).__boardRead = new Promise<boolean>((done) => { boardRead = done; });
-    const json = Response.prototype.json;
-    Response.prototype.json = async function (this: Response) {
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called back with its Response as `this`
+    const json: (this: Response) => Promise<unknown> = Response.prototype.json;
+    Response.prototype.json = async function (this: Response): Promise<unknown> {
       const body = await json.call(this);
       if (this.url.includes("/commands/export.board")) boardRead(this.ok);
       return body;
@@ -83,9 +84,9 @@ test("a storyboard that arrives after the page left makes no blob URL", async ({
   // the answer is read, then a task of its own runs after every promise job it started (showBoard's included)
   const { ok, made } = await page.evaluate(async () => {
     const w = window as unknown as { __boardRead: Promise<boolean>; __blobUrls: string[] };
-    const ok = await w.__boardRead;
+    const answeredOk = await w.__boardRead;
     await new Promise<void>((done) => { const c = new MessageChannel(); c.port1.onmessage = () => done(); c.port2.postMessage(0); });
-    return { ok, made: w.__blobUrls.length };
+    return { ok: answeredOk, made: w.__blobUrls.length };
   });
   expect(ok, "export.board answered with an error: the page would skip the board whatever the guard").toBe(true);
   expect(made).toBe(0);
