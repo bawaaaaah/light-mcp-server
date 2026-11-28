@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactElement } from "react";
 import { useT } from "../i18n-context";
 import { FaderTrack } from "../components/FaderTrack";
 import { applyColour, ColourPresetPicker, releaseColour } from "../components/ColourFavorites";
@@ -45,15 +45,22 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
   // the rail keeps 40 px, else on one; the limits on their own line if that fits, else beside the level, else only in
   // the titles. Measured on the cell as it is, again whenever it or what it says changes.
   const fader = useRef<HTMLDivElement>(null);
+  const rangeId = useId();
+  const present = Boolean(g);
+  // one observer for the life of the cell: it measures when the cell's size changes
   useLayoutEffect(() => {
     const el = fader.current;
-    if (!el) return;
-    const fit = () => fitDcaCell(el);
-    fit();
-    const watch = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(fit);
-    watch?.observe(el);
-    return () => watch?.disconnect();
-  });
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(() => fitDcaCell(el));
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [present]);
+  // and when what it says changes (the name, the limits, the mode, the width in columns): not at each level of a drag
+  const nameNow = w.label ?? g?.name;
+  const limitsNow = g?.limits ? `${g.limits.min}|${g.limits.max}|${g.limits.mode}` : "";
+  useLayoutEffect(() => {
+    if (fader.current) fitDcaCell(fader.current);
+  }, [present, nameNow, limitsNow, w.w, w.h, edit]);
   if (!g) return <MissingCell target={w.target} read={env.listsRead.groups} canChoose={env.may("show:write")} />;
   // stop mode: the fader is shown where the DCA really is (on the mark when pushed past it)
   const shown = g.limits?.mode === "scale" ? (g.master?.level ?? 1) : Math.min(g.limits?.max ?? 1, Math.max(g.limits?.min ?? 0, g.master?.level ?? 1));
@@ -67,6 +74,7 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
         sent={sent}
         disabled={!may("commands:level")}
         interactive={!edit}
+        describedBy={range ? rangeId : undefined}
         onChange={(raw) => {
           // clamp mode: the fader stops at the DCA limits (position = level)
           const level = g.limits?.mode === "scale" ? raw : Math.min(g.limits?.max ?? 1, Math.max(g.limits?.min ?? 0, raw));
@@ -77,9 +85,15 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
         {g.limits?.mode !== "scale" && g.limits?.max !== undefined && <span className="mark max" style={{ bottom: `${g.limits.max * 100}%` }} title={`max ${Math.round(g.limits.max * 100)} %`} />}
         {g.limits?.mode !== "scale" && g.limits?.min !== undefined && <span className="mark min" style={{ bottom: `${g.limits.min * 100}%` }} title={`min ${Math.round(g.limits.min * 100)} %`} />}
       </FaderTrack>
+      {/* the limits, always there for a screen reader (the fader is described by them), whatever the cell shows */}
+      {range && (
+        <span id={rangeId} className="sr-only">
+          {t.liveWidgets.limitsRange} {range}
+        </span>
+      )}
       <span className="value dca" title={range ? `${t.liveWidgets.limitsRange} ${range}` : undefined}>
-        <span className="level-line">
-          {Math.round(shown * 100)}%
+        <span className="level-line" role={range ? "group" : undefined} aria-label={range ? `${Math.round(shown * 100)} % — ${t.liveWidgets.limitsRange} ${range}` : undefined}>
+          <span className="level-num">{Math.round(shown * 100)}%</span>
           {/* the limits when their own line does not fit (see fitDcaCell) */}
           {range && (
             <small className="limits-inline" aria-hidden="true">
@@ -117,26 +131,37 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
 }
 
 /**
- * Sets the classes of a DCA's cell from what it really holds: « two-lines » (the name on two lines), then if that leaves
- * less than 40 px of rail or cuts something, one line; if the line of limits still does not fit, « limits-inline-only »
- * (the range beside the level); if even that is wider than the cell, « limits-quiet » (the range in the titles only).
+ * Sets the classes of a DCA's cell from what it really holds, trying in this order: the name on two lines (« two-lines »)
+ * with the limits on their own line; the name on one; the limits beside the level (« limits-inline-only »); the limits
+ * only in the titles, and shown in place of the level when it is focused or touched (« limits-quiet », the last resort).
+ * A presentation is kept when nothing visible goes past the cell's left, right or bottom edge and the rail keeps 40 px.
  */
 function fitDcaCell(fader: HTMLElement): void {
   const cell = fader.closest(".cell");
   const label = fader.querySelector(".dca-label");
   const track = fader.querySelector(".track");
   const level = fader.querySelector<HTMLElement>(".level-line");
-  if (!cell || !label || !track) return;
-  const set = (two: boolean, inline: boolean, quiet: boolean) => {
+  if (!cell || !label || !track || !level) return;
+  const parts = [label, level, fader.querySelector(".limits"), fader.querySelector(".limits-inline")];
+  const inside = (el: Element | null) => {
+    if (!el || getComputedStyle(el).display === "none") return true;
+    const [r, c] = [el.getBoundingClientRect(), cell.getBoundingClientRect()];
+    return r.left >= c.left && r.right <= c.right && r.bottom <= c.bottom;
+  };
+  const fits = () => parts.every(inside) && track.getBoundingClientRect().height >= 40;
+  const choices: [boolean, boolean, boolean][] = [
+    [true, false, false],
+    [false, false, false],
+    [false, true, false],
+    [false, true, true],
+  ];
+  for (const [i, [two, inline, quiet]] of choices.entries()) {
     fader.classList.toggle("two-lines", two);
     fader.classList.toggle("limits-inline-only", inline);
     fader.classList.toggle("limits-quiet", quiet);
-  };
-  const fits = () => label.getBoundingClientRect().bottom <= cell.getBoundingClientRect().bottom + 0.5 && track.getBoundingClientRect().height >= 39.5;
-  set(true, false, false);
-  if (fits()) return;
-  set(false, false, false);
-  if (fits()) return;
-  set(false, true, false);
-  if (!level || level.getBoundingClientRect().width > cell.getBoundingClientRect().width - 2) set(false, true, true);
+    if (fits() || i === choices.length - 1) break;
+  }
+  // the last resort says the range when the level is focused: it is then a stop of the keyboard, and takes a touch
+  if (fader.classList.contains("limits-quiet")) level.tabIndex = 0;
+  else level.removeAttribute("tabindex");
 }
