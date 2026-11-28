@@ -3644,17 +3644,17 @@ select:disabled,
   visibility: visible;
   box-shadow: 0 0 40px rgba(0, 0, 0, 0.5);
 }
-/* it slides only once someone has opened or closed it, never when the screen turns narrow */
-.app.narrow.drawer-anim .sidebar {
-  transition: transform 0.2s ease, visibility 0s linear 0.2s;
-}
-.app.narrow.drawer-anim.drawer-open .sidebar {
-  transition-delay: 0s;
-}
-@media (prefers-reduced-motion: reduce) {
-  .app.narrow.drawer-anim .sidebar,
-  .app.narrow .drawer-backdrop {
-    transition: none;
+/* it slides only once someone has opened or closed it, never when the screen turns narrow, and never for someone
+   who asked for less motion */
+@media (prefers-reduced-motion: no-preference) {
+  .app.narrow.drawer-anim .sidebar {
+    transition: transform 0.2s ease, visibility 0s linear 0.2s;
+  }
+  .app.narrow.drawer-anim.drawer-open .sidebar {
+    transition-delay: 0s;
+  }
+  .app.narrow.drawer-anim .drawer-backdrop {
+    transition: opacity 0.2s ease;
   }
 }
 .app.narrow .sidebar .brand {
@@ -3766,9 +3766,6 @@ select:disabled,
   opacity: 0;
   pointer-events: none;
 }
-.app.narrow.drawer-anim .drawer-backdrop {
-  transition: opacity 0.2s ease;
-}
 .app.narrow.drawer-open .drawer-backdrop {
   opacity: 1;
   pointer-events: auto;
@@ -3804,7 +3801,7 @@ select:disabled,
 /* the show's badge opens Files: a finger-sized target, kept apart from ☰ */
 .app.narrow header.top .status .show-name {
   flex-shrink: 1;
-  min-width: 3em;
+  min-width: 44px;
   min-height: 44px;
   max-width: 100%;
   padding-inline: 0.8em;
@@ -3815,6 +3812,13 @@ select:disabled,
 }
 .app.narrow header.top .right {
   margin-left: 0;
+}
+/* every button of the header's status (show, parked channels, Live AI) is a finger-sized target on a touch screen */
+@media (pointer: coarse) {
+  header.top .status button.badge {
+    min-height: 44px;
+    min-width: 44px;
+  }
 }
 /* « ◉ Live » under the thumb on every page but the Live, over the page, clear of the home indicator */
 .app.narrow .live-fab {
