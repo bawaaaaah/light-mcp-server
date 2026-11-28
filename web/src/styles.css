@@ -7484,6 +7484,14 @@ button.position-button.on {
 .cell .fader.limits-quiet .limits {
   display: none;
 }
+/* the last resort: the range takes the level's place while the level is focused or touched */
+.cell .fader.limits-quiet .level-line:focus .level-num {
+  display: none;
+}
+.cell .fader.limits-quiet .level-line:focus .limits-inline {
+  display: inline;
+  margin-left: 0;
+}
 @media (pointer: coarse), (max-width: 600px) {
   .tap-cell > .mic {
     min-width: 44px;

@@ -41,6 +41,8 @@ export function RangeLadder({ ranges, value, label }: { ranges: readonly NamedRa
  *  the one it is in; `travel` is the fader's own range of DMX values (the whole travel by default). */
 export function FaderTrack({ label, value, displayValue = value, sent, disabled, interactive, onChange, children, ranges, travel, rangesLabel, ladder = true, valueText, keyStep = 0.001, pageStep, describedBy }: {
   label: string;
+  /** The id of a text that describes the fader (its limits), read with it. */
+  describedBy?: string;
   value: number;
   /** Effective level shown on the track when another layer holds the output. */
   displayValue?: number;
