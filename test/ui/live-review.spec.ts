@@ -1111,60 +1111,100 @@ const NAME_SIZES: Record<"touch" | "mouse", [number, number][]> = {
   mouse: [[1, 3], [1, 4], [2, 3]],
 };
 const LIMITS = { none: undefined, clamp: { min: 0.1, max: 0.9 }, scale: { min: 0.1, max: 0.9, mode: "scale" } } as const;
+/** What each DCA of the page shows, and whether each earlier way of showing it would have kept 40 px of rail without cutting. */
+const READ_CELLS = `(() => {
+  const choices = [[true, false, false], [false, false, false], [false, true, false], [false, true, true]];
+  return [...document.querySelectorAll(".dgrid .cell")].map((cell) => {
+    const fader = cell.querySelector(".fader");
+    const parts = () => [fader.querySelector(".dca-label"), fader.querySelector(".level-line"), fader.querySelector(".limits"), fader.querySelector(".limits-inline")];
+    const inside = (el) => {
+      if (!el || getComputedStyle(el).display === "none") return true;
+      const r = el.getBoundingClientRect(), c = cell.getBoundingClientRect();
+      return r.left >= c.left && r.right <= c.right && r.bottom <= c.bottom;
+    };
+    const fits = () => parts().every(inside) && fader.querySelector(".track").getBoundingClientRect().height >= 40;
+    const classes = [...fader.classList];
+    const current = choices.findIndex(([two, inline, quiet]) => fader.classList.contains("two-lines") === two && fader.classList.contains("limits-inline-only") === inline && fader.classList.contains("limits-quiet") === quiet);
+    const now = { fits: fits(), rail: fader.querySelector(".track").getBoundingClientRect().height };
+    const earlierFit = [];
+    for (let k = 0; k < current; k++) {
+      fader.classList.toggle("two-lines", choices[k][0]);
+      fader.classList.toggle("limits-inline-only", choices[k][1]);
+      fader.classList.toggle("limits-quiet", choices[k][2]);
+      earlierFit.push(fits());
+    }
+    fader.className = classes.join(" ");
+    const visible = (el) => !!el && getComputedStyle(el).display !== "none" && el.getBoundingClientRect().width > 0 && inside(el);
+    const shownLimits = [fader.querySelector(".limits"), fader.querySelector(".limits-inline")].find(visible);
+    const described = fader.querySelector("input[type=range]").getAttribute("aria-describedby");
+    return { ...now, current, earlierFit, shownText: shownLimits ? shownLimits.textContent.trim() : null, quiet: current === 3, describedText: described ? document.getElementById(described)?.textContent.trim() : null, level: fader.querySelector(".level-line").tabIndex, title: fader.querySelector(".dca-label").getAttribute("title") };
+  });
+})()`;
 for (const [kind, width, height] of [
   ["touch", 820, 1180],
   ["touch", 1024, 768],
   ["touch", 1280, 800],
   ["mouse", 1440, 900],
 ] as const) {
-  test(`T4 (${kind} ${width}): a DCA's long name takes two lines exactly when the rail keeps 40 px with them, and its limits stay readable`, async ({ browser }) => {
+  test(`T4 (${kind} ${width}): a DCA's name takes two lines exactly when the rail keeps 40 px with them, and its limits stay readable`, async ({ browser }) => {
     const ctx = await browser.newContext({ hasTouch: kind === "touch", viewport: { width, height }, baseURL: `http://127.0.0.1:${PORT}`, locale: "fr-FR" });
     const page = await ctx.newPage();
     const dash = ((await desk(page, "dashboard.list")) as Dashboard[])[0]!;
     const target = dash.widgets.find((w) => w.kind === "group-fader" && w.target)!.target;
     const group = ((await desk(page, "group.list")) as { id: string; name: string }[]).find((g) => g.id === target)!;
     const long = "Contres bleus et rouges du fond et encore quelques mots pour le voir";
+    const sizes = NAME_SIZES[kind];
+    const check = async (mode: string, limits: unknown, at: string) => {
+      const cells = (await page.evaluate(READ_CELLS)) as { fits: boolean; current: number; earlierFit: boolean[]; shownText: string | null; quiet: boolean; describedText: string | null; level: number; title: string }[];
+      for (const [i, [w, h]] of sizes.entries()) {
+        const got = cells[i]!;
+        const where = `${w}x${h}, limits ${mode}, ${at}`;
+        expect(got.fits, `${where}: nothing past the cell's edges, a rail of 40 px`).toBe(true);
+        expect(got.earlierFit.some(Boolean), `${where}: each earlier presentation would not have fit`).toBe(false);
+        expect(got.title, where).toBe(long);
+        if (!limits) continue;
+        const text = mode === "scale" ? "10–90 % ↕" : "10–90 %";
+        expect(got.describedText, `${where}: the fader is described by its range`).toContain(text);
+        if (got.quiet) {
+          expect(got.level, `${where}: the range is reachable by the keyboard`).toBe(0);
+          expect(got.shownText, where).toBeNull();
+        } else expect(got.shownText, `${where}: the range as written, ↕ included`).toBe(text);
+        // the last resort exists only where there is no room; at its full width a mouse's cell always shows the range
+        if (kind === "mouse" && at.startsWith(String(width))) expect(got.quiet, where).toBe(false); // (narrower, the last resort is allowed)
+      }
+    };
     try {
       await withDashboards(page, async () => {
         for (const [mode, limits] of Object.entries(LIMITS)) {
           await desk(page, "group.put", { group: { ...group, name: long, ...(limits ? { limits } : {}) } });
-          const sizes = NAME_SIZES[kind];
           await reviewDashboard(page, sizes.map(([w, h], k) => ({ kind: "group-fader", target, x: [0, 2, 4, 7][k]!, y: 0, w, h })));
           await page.goto("/");
           if (!(await page.locator("header.top").count())) await login(page);
           await openReview(page);
-          for (const [i, [w, h]] of sizes.entries()) {
-            const where = `${w}x${h}, limits ${mode}`;
-            const got = await page.locator(".dgrid .cell").nth(i).evaluate((cell) => {
-              const fader = cell.querySelector<HTMLElement>(".fader")!;
-              const label = fader.querySelector(".dca-label")!;
-              const track = fader.querySelector(".track")!;
-              const fits = () => label.getBoundingClientRect().bottom <= cell.getBoundingClientRect().bottom + 0.5 && track.getBoundingClientRect().height >= 39.5;
-              const name = fader.querySelector(".dca-name")!;
-              const line = Number.parseFloat(getComputedStyle(label).lineHeight);
-              const lines = Math.round(name.getBoundingClientRect().height / line);
-              const now = { fits: fits(), lines, rail: track.getBoundingClientRect().height };
-              // the rule itself: with the other choice (two lines, the limits on their own line), would the rail keep 40 px?
-              const kept = [...fader.classList];
-              fader.classList.add("two-lines");
-              fader.classList.remove("limits-inline-only", "limits-quiet");
-              const twoFits = fits();
-              fader.className = kept.join(" ");
-              const limitsLine = fader.querySelector<HTMLElement>(".limits");
-              const inline = fader.querySelector<HTMLElement>(".limits-inline");
-              const shown = (el: HTMLElement | null) => !!el && getComputedStyle(el).display !== "none" && el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().bottom <= cell.getBoundingClientRect().bottom + 0.5;
-              return { ...now, twoFits, limitsSeen: shown(limitsLine) || shown(inline), title: label.getAttribute("title"), valueTitle: fader.querySelector(".value.dca")!.getAttribute("title") };
-            });
-            expect(got.fits, `${where}: nothing cut, a rail of 40 px`).toBe(true);
-            if (got.lines === 2) expect(got.twoFits, `${where}: two lines only where they fit`).toBe(true);
-            else expect(got.twoFits, `${where}: one line only where two would not keep the rail`).toBe(false);
-            expect(got.title, where).toBe(long);
-            if (limits) {
-              expect(got.valueTitle, `${where}: the range in the title`).toContain("10–90 %");
-              // seen on its own line or beside the level; only a one-column DCA on a finger (no room at all) keeps it to the title
-              if (!(kind === "touch" && w === 1 && h === 3)) expect(got.limitsSeen, `${where}: the range is visible`).toBe(true);
-              if (mode === "scale" && kind === "mouse") expect(got.limitsSeen, `${where}: scale mode keeps its range visible`).toBe(true);
-            }
+          await check(mode, limits, `${width} px`);
+          // the same cells, the window made narrower: the observer measures again
+          await page.setViewportSize({ width: width - 180, height });
+          await page.waitForTimeout(250);
+          await check(mode, limits, `${width - 180} px`);
+          await page.setViewportSize({ width, height });
+          await page.waitForTimeout(250);
+          await check(mode, limits, `${width} px again`);
+          // what the cell says changes while the page stays: the limits become wider (a ↕), the cell is measured again
+          if (mode === "clamp") {
+            await desk(page, "group.put", { group: { ...group, name: long, limits: LIMITS.scale } });
+            await page.waitForTimeout(400);
+            await check("scale", LIMITS.scale, `${width} px, limits changed live`);
+            await desk(page, "group.put", { group: { ...group, name: long, limits } });
+            await page.waitForTimeout(400);
+          }
+          // the last resort says the range when the level is focused
+          const quiet = page.locator(".dgrid .cell .fader.limits-quiet .level-line").first();
+          if (await quiet.count()) {
+            await quiet.focus();
+            await expect(quiet.locator(".limits-inline")).toBeVisible();
+            await expect(quiet.locator(".level-num")).toBeHidden();
+            await page.evaluate("document.activeElement.blur()");
+            await expect(quiet.locator(".limits-inline")).toBeHidden();
           }
         }
       });
