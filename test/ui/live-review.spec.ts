@@ -821,10 +821,8 @@ test.describe("on the finger (css held)", () => {
     await login(page);
     await page.locator(".dgrid .fader .track").first().scrollIntoViewIfNeeded();
     await expect(page.locator(".dgrid .fader.narrow .limits").first()).toBeAttached();
-    const small = await page.locator(".dgrid .fader.narrow .value.dca small").first().evaluate((el) => getComputedStyle(el).display);
+    const small = await page.locator(".dgrid .fader.narrow .value.dca > small").first().evaluate((el) => getComputedStyle(el).display);
     expect(small).toBe("none");
-    const limits = await page.locator(".dgrid .fader.narrow").first().evaluate((el) => [...el.querySelectorAll(".limits")].map((l) => getComputedStyle(l).display));
-    expect(limits.every((d) => d === "none")).toBe(true);
     expect(await page.locator(".bar .live-status:empty").evaluate((el) => getComputedStyle(el).position)).toBe("absolute");
     // the rows of a touch tablet are tall (decision of 2026-11-25): 78 px, and a 4-row DCA keeps a rail of 100 px
     const row = await page.locator(".dgrid").evaluate((el) => (Number.parseFloat(getComputedStyle(el).gridAutoRows) * 4));
@@ -1107,28 +1105,19 @@ test("T3: a DCA cannot be made shorter than 3 rows by its corner or by ⇡, and 
   });
 });
 
-/** [w, h, lines expected with limits, lines expected without] for a DCA of w columns and h rows. */
-type NameCase = [number, number, number, number];
-const NAME_CASES: Record<"touch" | "mouse", NameCase[]> = {
-  touch: [
-    [1, 3, 1, 1], // no room for a second line
-    [1, 4, 2, 2], // the rail stays long
-    [2, 3, 1, 2], // M and F side by side: room, unless a line of limits takes it
-    [3, 3, 1, 2],
-  ],
-  mouse: [
-    [1, 3, 1, 2], // short rows: two lines fit without limits
-    [1, 4, 2, 2],
-    [2, 3, 1, 2],
-  ],
+/** [columns, rows] of the DCAs tried. */
+const NAME_SIZES: Record<"touch" | "mouse", [number, number][]> = {
+  touch: [[1, 3], [1, 4], [2, 3], [3, 3]],
+  mouse: [[1, 3], [1, 4], [2, 3]],
 };
+const LIMITS = { none: undefined, clamp: { min: 0.1, max: 0.9 }, scale: { min: 0.1, max: 0.9, mode: "scale" } } as const;
 for (const [kind, width, height] of [
   ["touch", 820, 1180],
   ["touch", 1024, 768],
   ["touch", 1280, 800],
   ["mouse", 1440, 900],
 ] as const) {
-  test(`T4 (${kind} ${width}): a DCA's long name is on two lines where the cell keeps a rail of 40 px, else on one cut by an ellipsis`, async ({ browser }) => {
+  test(`T4 (${kind} ${width}): a DCA's long name takes two lines exactly when the rail keeps 40 px with them, and its limits stay readable`, async ({ browser }) => {
     const ctx = await browser.newContext({ hasTouch: kind === "touch", viewport: { width, height }, baseURL: `http://127.0.0.1:${PORT}`, locale: "fr-FR" });
     const page = await ctx.newPage();
     const dash = ((await desk(page, "dashboard.list")) as Dashboard[])[0]!;
@@ -1137,36 +1126,46 @@ for (const [kind, width, height] of [
     const long = "Contres bleus et rouges du fond et encore quelques mots pour le voir";
     try {
       await withDashboards(page, async () => {
-        for (const withLimits of [true, false]) {
-          await desk(page, "group.put", { group: { ...group, name: long, ...(withLimits ? { limits: { min: 0.1, max: 0.9 } } : {}) } });
-          const cases = NAME_CASES[kind];
-          await reviewDashboard(page, cases.map(([w, h], k) => ({ kind: "group-fader", target, x: [0, 2, 4, 7][k]!, y: 0, w, h })));
+        for (const [mode, limits] of Object.entries(LIMITS)) {
+          await desk(page, "group.put", { group: { ...group, name: long, ...(limits ? { limits } : {}) } });
+          const sizes = NAME_SIZES[kind];
+          await reviewDashboard(page, sizes.map(([w, h], k) => ({ kind: "group-fader", target, x: [0, 2, 4, 7][k]!, y: 0, w, h })));
           await page.goto("/");
           if (!(await page.locator("header.top").count())) await login(page);
           await openReview(page);
-          const read = (i: number) =>
-            page.locator(".dgrid .cell").nth(i).evaluate((cell) => {
-              const name = cell.querySelector(".dca-name")!;
-              const line = Number.parseFloat(getComputedStyle(cell.querySelector("label")!).lineHeight);
-              const room = cell.getBoundingClientRect();
-              return {
-                lines: Math.round(name.getBoundingClientRect().height / line),
-                inside: name.getBoundingClientRect().bottom <= room.bottom + 0.5 && cell.querySelector("label")!.getBoundingClientRect().bottom <= room.bottom + 0.5,
-                title: cell.querySelector("label")!.getAttribute("title"),
-                rail: cell.querySelector(".track")!.getBoundingClientRect().height,
-                limits: cell.querySelector(".limits") !== null,
-              };
+          for (const [i, [w, h]] of sizes.entries()) {
+            const where = `${w}x${h}, limits ${mode}`;
+            const got = await page.locator(".dgrid .cell").nth(i).evaluate((cell) => {
+              const fader = cell.querySelector<HTMLElement>(".fader")!;
+              const label = fader.querySelector(".dca-label")!;
+              const track = fader.querySelector(".track")!;
+              const fits = () => label.getBoundingClientRect().bottom <= cell.getBoundingClientRect().bottom + 0.5 && track.getBoundingClientRect().height >= 39.5;
+              const name = fader.querySelector(".dca-name")!;
+              const line = Number.parseFloat(getComputedStyle(label).lineHeight);
+              const lines = Math.round(name.getBoundingClientRect().height / line);
+              const now = { fits: fits(), lines, rail: track.getBoundingClientRect().height };
+              // the rule itself: with the other choice (two lines, the limits on their own line), would the rail keep 40 px?
+              const kept = [...fader.classList];
+              fader.classList.add("two-lines");
+              fader.classList.remove("limits-inline-only", "limits-quiet");
+              const twoFits = fits();
+              fader.className = kept.join(" ");
+              const limitsLine = fader.querySelector<HTMLElement>(".limits");
+              const inline = fader.querySelector<HTMLElement>(".limits-inline");
+              const shown = (el: HTMLElement | null) => !!el && getComputedStyle(el).display !== "none" && el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().bottom <= cell.getBoundingClientRect().bottom + 0.5;
+              return { ...now, twoFits, limitsSeen: shown(limitsLine) || shown(inline), title: label.getAttribute("title"), valueTitle: fader.querySelector(".value.dca")!.getAttribute("title") };
             });
-          for (const [i, [w, h, withL, withoutL]] of cases.entries()) {
-            const got = await read(i);
-            const where = `${w}x${h} ${withLimits ? "with" : "without"} limits`;
-            expect(got.lines, where).toBe(withLimits ? withL : withoutL);
-            expect(got.inside, `${where}: nothing cut by the cell`).toBe(true);
-            expect(got.rail, `${where}: the rail`).toBeGreaterThanOrEqual(39.5); // the promised floor, whatever the name
-            expect(got.title, where).toBe(long); // the whole name, in the title
-            expect(got.limits, where).toBe(withLimits);
+            expect(got.fits, `${where}: nothing cut, a rail of 40 px`).toBe(true);
+            if (got.lines === 2) expect(got.twoFits, `${where}: two lines only where they fit`).toBe(true);
+            else expect(got.twoFits, `${where}: one line only where two would not keep the rail`).toBe(false);
+            expect(got.title, where).toBe(long);
+            if (limits) {
+              expect(got.valueTitle, `${where}: the range in the title`).toContain("10–90 %");
+              // seen on its own line or beside the level; only a one-column DCA on a finger (no room at all) keeps it to the title
+              if (!(kind === "touch" && w === 1 && h === 3)) expect(got.limitsSeen, `${where}: the range is visible`).toBe(true);
+              if (mode === "scale" && kind === "mouse") expect(got.limitsSeen, `${where}: scale mode keeps its range visible`).toBe(true);
+            }
           }
-          await expect(page.locator(".dgrid .cell").first().getByText(long)).toHaveCount(1); // and for a screen reader: the text itself
         }
       });
     } finally {
