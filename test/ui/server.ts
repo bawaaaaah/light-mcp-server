@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { bootstrap, type Running } from "../../src/index.js";
 import { systemContext } from "../../src/plugins/light/commands/registry.js";
 import { FakeSerial } from "../fakes/serial.js";
-import { assertRunDir, lockRunDir, makeRunDir, removeRunDir, sweepDeadRuns, testRoot } from "../setup/temp-root.js";
+import { assertRunDir, makeRunDir, removeRunDir } from "../setup/temp-root.js";
 
 const port = Number(process.env.PORT ?? 8799);
 const artnetPort = Number(process.env.UI_ARTNET_PORT ?? 16455);
@@ -25,16 +25,8 @@ const own = (): void => {
   rmSync(join(dir, "config.json"), { force: true });
 };
 // Every way out is covered from the first resource on: "exit" fires on a rejected top-level await and on a signal turned
-// into an exit (the handlers below), including one that arrives while the server is still starting. What is done at exit
-// follows what has been acquired: the own directory goes (a manual launch), the lock is released, and data and config are
-// emptied only once this process holds the directory (a refused second server must not touch what the first one uses).
-let release: () => void = () => undefined;
-let held = !given;
-process.on("exit", () => {
-  if (held && given) own();
-  if (!given) removeRunDir(dir);
-  release(); // last: the reservation lasts until the cleanup is done
-});
+// into an exit (the handlers below), including one that arrives while the server is still starting.
+process.on("exit", () => (given ? own() : removeRunDir(dir)));
 let running: Running | undefined; // eslint-disable-line prefer-const -- set once started
 const stop = (): void => {
   if (!running) process.exit(0); // still starting: the "exit" handler removes the directory
@@ -60,12 +52,6 @@ if (parent > 0) {
     }
   }, 1000).unref();
 }
-// one server at a time in a given directory: a second one fails here instead of erasing the state of the first
-if (given) {
-  release = await lockRunDir(dir);
-  held = true;
-}
-await sweepDeadRuns(testRoot()); // the runs of dead processes
 own(); // a previous server of this run left its state behind
 const dataRoot = join(dir, "data");
 mkdirSync(join(dataRoot, "fixtures"), { recursive: true });

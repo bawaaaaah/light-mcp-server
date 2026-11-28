@@ -11,8 +11,7 @@ import { descendantsOf, killPid } from "./setup/kill-pid.js";
 // into its temporary directory, and is interrupted; the project's temporary root must then hold no run directory
 const setup = new URL("./setup/temp-dir.ts", import.meta.url).href;
 const program = `
-  import { swept } from ${JSON.stringify(setup)};
-  await swept; // the sweep of dead runs the setup starts when it loads
+  import ${JSON.stringify(setup)};
   import { spawn } from "node:child_process";
   import { mkdtempSync, writeFileSync } from "node:fs";
   import { tmpdir } from "node:os";
@@ -114,7 +113,7 @@ describe("the temporary directory of the mocha setup", function () {
     expect(alive(grandchildren[0]!)).to.equal(false);
   });
 
-  it("leaves a killed run for the next one to sweep, and only runs that carry a marker of a dead pid", async () => {
+  it("leaves a killed run for the next start to sweep once it is old, and only runs that carry a marker", async () => {
     const first = await start();
     first.kill("SIGKILL");
     await once(first, "exit");
@@ -123,22 +122,50 @@ describe("the temporary directory of the mocha setup", function () {
     mkdirSync(decoy);
     writeFileSync(join(decoy, "keep"), "1");
     expect(runs()).to.have.length(2);
-    expect(entries().filter((name) => name.endsWith(".owner"))).to.have.length(1); // the killed run only
+    const killed = entries().find((name) => name.endsWith(".owner"))!;
     const second = await start();
-    expect(runs().filter((name) => name !== "mocha-ABCDEF")).to.have.length(1); // only the second run is left besides the decoy
-    expect(existsSync(join(decoy, "keep"))).to.equal(true);
+    expect(runs().filter((name) => name !== "mocha-ABCDEF"), "dead for less than an hour: kept, with the second run").to.have.length(2);
     second.kill("SIGTERM");
     await once(second, "exit");
-    expect(runs()).to.deep.equal(["mocha-ABCDEF"]);
-    // the killed run's marker stays for an hour (a survivor could recreate its directory); aged, the next run removes it
-    const old = entries().find((name) => name.endsWith(".owner") && name !== "mocha-ABCDEF.owner")!;
     const aged = new Date(Date.now() - 2 * 3600_000);
-    utimesSync(join(base, rootName, old), aged, aged);
+    utimesSync(join(base, rootName, killed), aged, aged); // an hour has passed since the killed run began
     const third = await start();
+    expect(runs().filter((name) => name !== "mocha-ABCDEF"), "only the third run is left besides the decoy").to.have.length(1);
+    expect(entries().includes(killed), "the killed run and its marker").to.equal(false);
+    expect(existsSync(join(decoy, "keep"))).to.equal(true);
     third.kill("SIGTERM");
     await once(third, "exit");
-    await new Promise((resolve) => setTimeout(resolve, 800));
-    expect(entries().includes(old)).to.equal(false);
+  });
+
+  it("sweeps again at the second cycle of a `mocha --watch`", async function () {
+    this.timeout(60_000);
+    const mocha = fileURLToPath(new URL("../node_modules/mocha/bin/mocha.js", import.meta.url));
+    const rootDir = join(base, rootName);
+    mkdirSync(rootDir, { recursive: true, mode: 0o700 });
+    const deadRun = (name: string): string => {
+      const dir = join(rootDir, name);
+      mkdirSync(dir);
+      writeFileSync(`${dir}.owner`, JSON.stringify({ pid: 2147483000, started: "x", token: "t" }));
+      const aged = new Date(Date.now() - 2 * 3600_000);
+      utimesSync(`${dir}.owner`, aged, aged);
+      return dir;
+    };
+    const first = deadRun("mocha-FIRST1");
+    const launcher = spawn(process.execPath, [mocha, "--watch", "test/fixtures/temp-dir-watch.ts"], { cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, TMPDIR: base }, stdio: ["pipe", "pipe", "pipe"] });
+    children.push(launcher);
+    let out = "";
+    launcher.stdout!.on("data", (data) => { out += data; });
+    const passes = (): number => (out.match(/1 passing/g) ?? []).length;
+    const until = async (condition: () => boolean): Promise<boolean> => {
+      for (let i = 0; i < 400 && !condition(); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+      return condition();
+    };
+    expect(await until(() => passes() === 1), `the first cycle ran: ${out}`).to.equal(true);
+    expect(existsSync(first), "swept before the first cycle").to.equal(false);
+    const second = deadRun("mocha-SECND2");
+    launcher.stdin!.write("rs\n");
+    expect(await until(() => passes() === 2), "the second cycle ran").to.equal(true);
+    expect(existsSync(second), "swept at the second cycle").to.equal(false);
   });
 
   it("leaves nothing after SIGINT on a real `mocha --parallel` run whose workers started a child", async function () {
@@ -151,6 +178,8 @@ describe("the temporary directory of the mocha setup", function () {
     const staleRun = join(base, rootName, "mocha-ZZZZZZ");
     mkdirSync(staleRun, { recursive: true, mode: 0o700 });
     writeFileSync(`${staleRun}.owner`, JSON.stringify({ pid: 2147483000, started: "x", token: "t" }));
+    const aged = new Date(Date.now() - 2 * 3600_000);
+    utimesSync(`${staleRun}.owner`, aged, aged);
     const mocha = fileURLToPath(new URL("../node_modules/mocha/bin/mocha.js", import.meta.url));
     const launcher = spawn(process.execPath, [mocha, "--parallel", "--jobs", "2", "--timeout", "60000", "test/fixtures/temp-dir-parallel-a.ts", "test/fixtures/temp-dir-parallel-b.ts"], {
       cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, TMPDIR: base, PIDS_DIR: pids }, stdio: "ignore",

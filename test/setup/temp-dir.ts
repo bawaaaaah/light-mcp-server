@@ -11,9 +11,11 @@
  *   children are not killed, the removal may fail on a locked file, and the next run sweeps the directory (its pid is dead).
  * - Under `--parallel` the coordinator has its own SIGINT handler that stops the pool and exits: this one then only kills
  *   and leaves the exit to it.
- * - The marker is next to the directory and is left at exit after a signal, or when the descendants could not be listed (Windows, `ps`
- *   failing): a survivor may recreate the directory, and the next sweeps, seeing the pid dead, remove it again until an hour after the owner was last seen alive.
- * - In --watch mode this file is loaded once: `afterAll` empties the directory at the end of every cycle.
+ * - The marker is next to the directory and is left at exit after a signal, or when the descendants could not be listed
+ *   (Windows, `ps` failing): a survivor may recreate the directory, and the sweep, once the marker is an hour old and its
+ *   pid dead, removes it again.
+ * - In --watch mode this file is loaded once: `afterAll` empties the directory at the end of every cycle, and `beforeAll`
+ *   sweeps dead runs again.
  */
 import { constants } from "node:os";
 import { descendantsOf, killPid } from "./kill-pid.js";
@@ -51,14 +53,20 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   });
 }
 
-/**
- * The runs of dead processes in the root outside this one, swept when the process loads this file (asynchronous: a held
- * directory is told by a connection). Done at load, not in a hook, because under `--parallel` the hooks run in the workers,
- * whose root is inside their coordinator's run, and it is the coordinator that must sweep the outer one.
- */
-export const swept: Promise<void> = sweepDeadRuns(outerRoot).catch(() => undefined);
+// The runs of dead processes in the root outside this one, swept when the process loads this file, before any test.
+// Under `--parallel` the hooks run in the workers, whose root is inside their coordinator's run: the coordinator, which
+// loads this file first, is the one that sweeps the outer root. `--watch` sweeps again at every cycle (see the hook).
+const sweep = (): void => {
+  try {
+    sweepDeadRuns(outerRoot);
+  } catch {
+    // an unreadable root only means no sweep
+  }
+};
+sweep();
 
 export const mochaHooks = {
+  beforeAll: sweep,
   afterAll(): void {
     clearRunDir(runDir);
   },
