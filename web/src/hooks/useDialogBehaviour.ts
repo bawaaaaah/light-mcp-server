@@ -34,7 +34,8 @@ export function useDialogBehaviour(
       if (!close.current && e.key !== "Tab") return;
       // Keys from inside must reach controls such as trees and radio groups before their propagation stops.
       if (e.key !== "Escape" && e.key !== "Tab" && e.target instanceof Node && box.current?.contains(e.target)) return;
-      e.stopPropagation();
+      // an editor's own Tab handlers (a picker that wraps inside it) still get the key: only a way-out dialog owns it
+      if (close.current) e.stopPropagation();
       if (e.key === "Escape") {
         close.current?.();
         return;
