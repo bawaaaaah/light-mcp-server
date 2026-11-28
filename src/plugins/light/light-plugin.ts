@@ -963,8 +963,8 @@ export class LightPlugin implements McpPlugin {
         },
       },
       /**
-       * What the DMX console forces, per universe (`{ rev, universes: { "1": { "10": 200 } } }`, those with none left out; `rev`
-       * is the number of changes so far, which dmx.set and dmx.release answer with too), whenever it changes (dmx.set, dmx.release, a release of everything) and once at every subscription: the consoles show this, whoever forced.
+       * What the DMX console forces, per universe (`{ universes: { "1": { "10": 200 } } }`, those with none left out), whenever it
+       * changes (dmx.set, dmx.release, a release of everything) and once at every subscription: the consoles show this, whoever forced.
        */
       parked: {
         channel: "control",
@@ -974,11 +974,11 @@ export class LightPlugin implements McpPlugin {
           return { key: "all", params: {} };
         },
         encode: () => {
-          const message = { rev: this.engine.parkRevision(), universes: this.engine.parkedAll() };
-          const key = JSON.stringify(message);
+          const universes = this.engine.parkedAll();
+          const key = JSON.stringify(universes);
           if (key === lastParked) return null;
           lastParked = key;
-          return message;
+          return { universes };
         },
       },
       state: { channel: "control" },
