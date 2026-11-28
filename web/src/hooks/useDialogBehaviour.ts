@@ -9,7 +9,8 @@ const FOCUSABLE = "input, select, textarea, button, summary, [href], [tabindex]"
  * and Tab goes round inside it, wherever the focus is; and the focus goes back to what opened it
  * (`returnFocus`, else what had it when the overlay opened) once it closes.
  *
- * Without `onClose` only the scroll lock and the first focus apply (an editor closes by its own buttons).
+ * Without `onClose` (an editor closes by its own buttons) Escape is left alone, but Tab still goes round inside
+ * (a dialog that says `aria-modal` keeps the keyboard in), with the scroll lock and the first focus.
  */
 export function useDialogBehaviour(
   box: RefObject<HTMLElement | null>,
@@ -29,6 +30,8 @@ export function useDialogBehaviour(
     // a quick choice owns the keyboard wherever the focus is (a press on the backdrop sends it to the page): at the document, before
     // the page behind sees a key (the digits switch dashboards there)
     const keys = (e: KeyboardEvent) => {
+      // without a way out, only the Tab trap applies: Escape and the page's own keys are not ours to take
+      if (!close.current && e.key !== "Tab") return;
       // Keys from inside must reach controls such as trees and radio groups before their propagation stops.
       if (e.key !== "Escape" && e.key !== "Tab" && e.target instanceof Node && box.current?.contains(e.target)) return;
       e.stopPropagation();
@@ -46,7 +49,7 @@ export function useDialogBehaviour(
         to.focus();
       }
     };
-    if (close.current) document.addEventListener("keydown", keys, true);
+    document.addEventListener("keydown", keys, true);
     return () => {
       document.removeEventListener("keydown", keys, true);
       document.body.style.overflow = before;

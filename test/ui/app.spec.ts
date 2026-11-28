@@ -5581,6 +5581,28 @@ test("DCA: a raw scene follows its DCA once, a fader's DCA and the grand master,
   expect(errors).toEqual([]);
 });
 
+test("an editor window with no way out keeps Tab inside, and Escape does not close it", async ({ page }) => {
+  const errors = watchErrors(page);
+  await login(page);
+  await openPage(page, "Show");
+  await page.getByRole("button", { name: "+ Nouveau groupe" }).click();
+  const editor = page.locator(".group-editor");
+  await expect(editor).toBeVisible();
+  // past the last control of the window, forwards and then backwards
+  const controls = await page.evaluate<number>("document.querySelectorAll('[role=dialog] button, [role=dialog] input, [role=dialog] select, [role=dialog] textarea').length");
+  for (const key of ["Tab", "Shift+Tab"]) {
+    for (let i = 0; i < controls + 4; i++) {
+      await page.keyboard.press(key);
+      expect(await page.evaluate<boolean>("Boolean(document.activeElement?.closest('[role=dialog]'))"), `${key} ${i} left the window`).toBe(true);
+    }
+  }
+  await page.keyboard.press("Escape");
+  await expect(editor).toBeVisible(); // an edit is never lost to a key
+  await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("DCA: the group editor, the fader editor and the raw channels say what a DCA doses (T35)", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
