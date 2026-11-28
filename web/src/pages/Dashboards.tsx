@@ -358,7 +358,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   const setOf = (look: string | undefined) => sets.find((g) => look !== undefined && g.looks.includes(look));
   const groupById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
 
-  /** Keeps the layout as it is, before a change (undo); a drag remembers once, at its start. */
+  /** Keeps the layout as it is, before a change (undo); a drag remembers once, at its first change of geometry. */
   const remember = () => {
     if (!dash) return;
     past.current.push(clone(dash));
