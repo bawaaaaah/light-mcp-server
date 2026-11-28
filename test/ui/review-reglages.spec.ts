@@ -683,61 +683,18 @@ async function holdAnswer(page: Page, pattern: string, wanted: (body: { universe
   return { executed: ran, open };
 }
 
-test("console: letting go before the next frame sends no empty batch", async ({ page }) => {
+test("console: letting go right after a press leaves the channel free, with no error", async ({ page }) => {
   await openConsoleAllChannels(page);
-  const sets: string[] = [];
-  page.on("request", (r) => r.url().endsWith("/dmx.set") && sets.push(r.postData() ?? ""));
   try {
-    await page.clock.install({ time: 0 });
-    await page.clock.pauseAt(1000);
-    // one channel let go before its frame: nothing to send, no error, and it is not shown as forced
     await consoleChannel(page, 10).locator("input").fill("200");
     await consoleChannel(page, 10).locator("input").dblclick();
-    await page.clock.runFor(100);
     await expect(consoleChannel(page, 10)).not.toHaveClass(/parked/);
-    await page.waitForTimeout(300);
-    expect(sets).toEqual([]);
-    await expect(page.locator(".console .error")).toHaveCount(0);
-    // all of it, the same way
+    await expect.poll(async () => await parkedOf(page, 1)).toEqual({});
     await consoleChannel(page, 11).locator("input").fill("90");
     await page.getByRole("button", { name: "Tout relâcher" }).click();
-    await page.clock.runFor(100);
-    await page.waitForTimeout(300);
-    expect(sets).toEqual([]);
+    await expect.poll(async () => await parkedOf(page, 1)).toEqual({});
     await expect(page.locator(".console .error")).toHaveCount(0);
-    // and a channel let go leaves the others of its frame alone
-    await consoleChannel(page, 12).locator("input").fill("50");
-    await consoleChannel(page, 13).locator("input").fill("60");
-    await consoleChannel(page, 12).locator("input").dblclick();
-    await page.clock.runFor(100);
-    await expect.poll(() => sets.length).toBe(1);
-    expect(JSON.parse(sets[0]!)).toEqual({ universe: 1, values: { 13: 60 } });
   } finally {
-    await api(page, "dmx.release", { universe: 1 });
-  }
-});
-
-test("console: a late acknowledgement of « release all » lets the newer state show, and keeps what was forced since", async ({ page }) => {
-  await adminLogin(page);
-  await api(page, "dmx.set", { universe: 1, channel: 10, value: 120 });
-  await page.getByRole("button", { name: "Console DMX" }).click();
-  await page.getByRole("radio", { name: "Les 512 canaux" }).click();
-  try {
-    await expect(consoleChannel(page, 10)).toHaveClass(/parked/);
-    const ack = await holdAnswer(page, "**/dmx.release", () => true);
-    await page.getByRole("button", { name: "Tout relâcher" }).click();
-    await ack.executed;
-    await api(page, "dmx.set", { universe: 1, channel: 10, value: 70 }); // another client forces it again while the answer is held
-    await consoleChannel(page, 11).locator("input").fill("90");
-    await page.waitForTimeout(300); // the message about it has reached this tab
-    await expect(consoleChannel(page, 10)).not.toHaveClass(/parked/); // still the guess of the release
-    await expect(consoleChannel(page, 11)).toHaveClass(/parked/);
-    ack.open();
-    await expect(consoleChannel(page, 10)).toHaveClass(/parked/); // the answer is handled: the server's word shows
-    await expect(consoleChannel(page, 10).locator("input")).toHaveValue("70");
-    await expect(consoleChannel(page, 11)).toHaveClass(/parked/);
-  } finally {
-    await page.unroute("**/dmx.release").catch(() => undefined);
     await api(page, "dmx.release", { universe: 1 });
   }
 });
@@ -749,10 +706,7 @@ test("console: another tab's release that came before this tab's own answer is n
     await consoleChannel(page, 10).locator("input").fill("200");
     await answer.executed;
     await api(page, "dmx.release", { universe: 1 }); // the other tab lets it go
-    await page.waitForTimeout(300); // and this tab has been told
-    await expect(consoleChannel(page, 10)).toHaveClass(/parked/); // its own guess, not yet answered
-    answer.open();
-    await expect(consoleChannel(page, 10)).not.toHaveClass(/parked/, { timeout: 2500 }); // well before the time limit of a gesture
+    await expect(consoleChannel(page, 10)).not.toHaveClass(/parked/, { timeout: 2500 }); // the server's word, answer or not
     expect(await parkedOf(page, 1)).toEqual({});
   } finally {
     answer.open();
@@ -761,24 +715,99 @@ test("console: another tab's release that came before this tab's own answer is n
   }
 });
 
-test("console: an answer that never comes does not keep a gesture shown past a few seconds", async ({ page }) => {
-  await openConsoleAllChannels(page);
-  const never = await holdAnswer(page, "**/dmx.set", (b) => b?.values !== undefined);
+test("console: a late acknowledgement of « release all » does not hide a channel another client forced meanwhile", async ({ page }) => {
+  await adminLogin(page);
+  await api(page, "dmx.set", { universe: 1, channel: 10, value: 120 });
+  await page.getByRole("button", { name: "Console DMX" }).click();
+  await page.getByRole("radio", { name: "Les 512 canaux" }).click();
+  const ack = await holdAnswer(page, "**/dmx.release", () => true);
   try {
-    await consoleChannel(page, 10).locator("input").fill("200");
-    await never.executed;
-    await api(page, "dmx.release", { universe: 1 });
-    await page.waitForTimeout(1000);
     await expect(consoleChannel(page, 10)).toHaveClass(/parked/);
-    await expect(consoleChannel(page, 10)).not.toHaveClass(/parked/, { timeout: 8000 }); // 5 s after the gesture
+    await page.getByRole("button", { name: "Tout relâcher" }).click();
+    await ack.executed;
+    await expect(consoleChannel(page, 10)).not.toHaveClass(/parked/);
+    await api(page, "dmx.set", { universe: 1, channel: 10, value: 70 }); // forced again while the answer is held
+    await expect(consoleChannel(page, 10)).toHaveClass(/parked/);
+    ack.open();
+    await page.waitForTimeout(300);
+    await expect(consoleChannel(page, 10)).toHaveClass(/parked/);
+    await expect(consoleChannel(page, 10).locator("input")).toHaveValue("70");
+  } finally {
+    ack.open();
+    await page.unroute("**/dmx.release").catch(() => undefined);
+    await api(page, "dmx.release", { universe: 1 });
+  }
+});
+
+test("console: an answer that never comes does not block the commands for another universe", async ({ page }) => {
+  await openConsoleAllChannels(page);
+  const never = await holdAnswer(page, "**/dmx.set", (b) => b?.universe === 1 && b.values !== undefined);
+  try {
+    await api(page, "dmx.set", { universe: 2, channel: 30, value: 80 });
+    await consoleChannel(page, 10).locator("input").fill("200"); // universe 1: its answer is held
+    await never.executed;
+    await page.locator(".console select").selectOption("2");
+    await expect(consoleChannel(page, 30)).toHaveClass(/parked/);
+    await consoleChannel(page, 30).locator("input").dblclick(); // universe 2: waits behind it, up to the time limit of a command
+    await expect.poll(async () => await parkedOf(page, 2), { timeout: 9000 }).toEqual({});
+    await expect(consoleChannel(page, 30)).not.toHaveClass(/parked/);
   } finally {
     never.open();
+    await page.unroute("**/dmx.set").catch(() => undefined);
+    await api(page, "dmx.release", { universe: 1 });
+    await api(page, "dmx.release", { universe: 2 });
+  }
+});
+
+test("console: a press after a release keeps its place when a batch of presses was already waiting in front of the release", async ({ page }) => {
+  await openConsoleAllChannels(page);
+  const first = await holdAnswer(page, "**/dmx.set", (b) => b?.values !== undefined && "20" in (b.values as Record<string, number>)); // blocks the queue
+  try {
+    await consoleChannel(page, 20).locator("input").fill("5");
+    await first.executed;
+    await consoleChannel(page, 10).locator("input").fill("40"); // a batch waits in the queue
+    await consoleChannel(page, 10).locator("input").dblclick(); // the release goes behind it
+    await consoleChannel(page, 10).locator("input").fill("90"); // and this press behind the release
+    first.open();
+    await expect.poll(async () => (await parkedOf(page, 1))[10], { timeout: 5000 }).toBe(90);
+    await page.waitForTimeout(500); // and it stays: no release comes after it
+    expect((await parkedOf(page, 1))[10]).toBe(90);
+    await expect(consoleChannel(page, 10)).toHaveClass(/parked/);
+  } finally {
+    first.open();
     await page.unroute("**/dmx.set").catch(() => undefined);
     await api(page, "dmx.release", { universe: 1 });
   }
 });
 
-test("console: after the link came back, the server's state wins over a gesture whose answer is lost", async ({ page }) => {
+test("console: a release held back stays ahead of a press made after leaving the page and coming back", async ({ page }) => {
+  await openConsoleAllChannels(page);
+  let opened: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => (opened = resolve));
+  try {
+    await consoleChannel(page, 10).locator("input").fill("200");
+    await expect.poll(async () => (await parkedOf(page, 1))[10]).toBe(200);
+    await page.route("**/dmx.release", async (route) => {
+      await gate;
+      await route.continue();
+    });
+    await consoleChannel(page, 10).locator("input").dblclick(); // held before it reaches the server
+    await page.locator("nav.pages button", { hasText: "Live" }).first().click();
+    await page.getByRole("button", { name: "Console DMX" }).click();
+    await consoleChannel(page, 10).locator("input").fill("90");
+    await page.waitForTimeout(300);
+    opened();
+    await expect.poll(async () => (await parkedOf(page, 1))[10], { timeout: 5000 }).toBe(90);
+    await page.waitForTimeout(500); // and it stays: no release comes after it
+    expect((await parkedOf(page, 1))[10]).toBe(90);
+  } finally {
+    opened();
+    await page.unroute("**/dmx.release").catch(() => undefined);
+    await api(page, "dmx.release", { universe: 1 });
+  }
+});
+
+test("console: after the link came back, a channel forced meanwhile is marked", async ({ page, context }) => {
   const sockets: WebSocketRoute[] = [];
   let down = false;
   await page.routeWebSocket(/\/api\/ws/, (ws) => {
@@ -787,21 +816,19 @@ test("console: after the link came back, the server's state wins over a gesture 
     sockets.push(ws);
   });
   await openConsoleAllChannels(page);
-  const never = await holdAnswer(page, "**/dmx.set", (b) => b?.values !== undefined);
+  const other = await context.newPage(); // a second client: the topic keeps being built while this one is away
+  await adminLogin(other);
+  await other.getByRole("button", { name: "Console DMX" }).click();
   try {
-    await consoleChannel(page, 10).locator("input").fill("200");
-    await never.executed;
-    await api(page, "dmx.release", { universe: 1 });
     down = true;
     for (const ws of sockets) await ws.close();
-    await page.waitForTimeout(300);
+    await api(page, "dmx.set", { universe: 1, channel: 12, value: 70 });
+    await expect(consoleChannel(other, 12)).toHaveClass(/parked/);
     down = false;
-    // back within the time limit of a gesture: it is the reconnection that settles it
-    await expect(consoleChannel(page, 10)).not.toHaveClass(/parked/, { timeout: 3500 });
+    await expect(consoleChannel(page, 12)).toHaveClass(/parked/, { timeout: 8000 });
   } finally {
-    never.open();
-    await page.unroute("**/dmx.set").catch(() => undefined);
     await api(page, "dmx.release", { universe: 1 });
+    await other.close();
   }
 });
 
@@ -821,7 +848,9 @@ test("console: a release held back and a press on the same channel run in the or
     await consoleChannel(page, 10).locator("input").fill("90"); // forced again meanwhile
     await page.waitForTimeout(300);
     opened();
-    await expect.poll(async () => (await parkedOf(page, 1))[10], { timeout: 5000 }).toBe(90); // the press ran last
+    await expect.poll(async () => (await parkedOf(page, 1))[10], { timeout: 5000 }).toBe(90);
+    await page.waitForTimeout(500); // and it stays: no release comes after it
+    expect((await parkedOf(page, 1))[10]).toBe(90); // the press ran last
     await expect(consoleChannel(page, 10)).toHaveClass(/parked/);
   } finally {
     opened();
