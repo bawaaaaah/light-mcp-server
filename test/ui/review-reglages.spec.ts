@@ -674,7 +674,7 @@ async function holdAnswer(page: Page, pattern: string, wanted: (body: { universe
   const gate = new Promise<void>((resolve) => (open = resolve));
   const ran = new Promise<void>((resolve) => (executed = resolve));
   await page.route(pattern, async (route) => {
-    if (!wanted(route.request().postDataJSON() as { universe?: number; values?: unknown } | null)) return route.continue();
+    if (!wanted(route.request().postDataJSON() as { universe?: number; values?: unknown } | null)) return route.fallback(); // another hold may take it
     const response = await route.fetch();
     executed();
     await gate;
@@ -973,10 +973,13 @@ test("console: a command waiting in the queue is not sent under the next session
     await page.getByPlaceholder(/PIN/).fill("9999");
     await page.locator("form.pin-login button").click(); // another session, same document
     await expect(page.locator("header.top")).toBeVisible();
+    await page.getByRole("button", { name: "Console DMX" }).click();
+    await page.getByRole("radio", { name: "Les 512 canaux" }).click();
+    await consoleChannel(page, 30).locator("input").fill("77"); // the second session's own press, behind the first's
     first.open();
-    await page.waitForTimeout(800);
+    await expect.poll(async () => (await parkedOf(page, 1))[30], { timeout: 5000 }).toBe(77); // it arrived: the first session's commands have had their turn
     expect(releases).toEqual([]);
-    expect(sets).toHaveLength(1); // only the one that was already on its way
+    expect(sets.map((b) => Object.keys((JSON.parse(b) as { values: Record<string, number> }).values))).toEqual([["20"], ["30"]]); // none of the first session's
   } finally {
     first.open();
     await page.unroute("**/dmx.set").catch(() => undefined);
@@ -1020,6 +1023,112 @@ test("console: a refusal of a press made after leaving the page and coming back 
     await consoleChannel(page, 10).locator("input").fill("50"); // joins it, from the new page
     first.open();
     await expect(page.getByText("press refused")).toBeVisible();
+  } finally {
+    first.open();
+    await page.unroute("**/dmx.set").catch(() => undefined);
+    await api(page, "dmx.release", { universe: 1 });
+  }
+});
+
+test("console: a batch of two universes does not go on under the next session after its first request", async ({ page }) => {
+  await openConsoleAllChannels(page);
+  const sets: { universe: number }[] = [];
+  page.on("request", (r) => r.url().endsWith("/dmx.set") && sets.push(r.postDataJSON() as { universe: number }));
+  const first = await holdAnswer(page, "**/dmx.set", (b) => b?.values !== undefined && "20" in (b.values as Record<string, number>));
+  const second = await holdAnswer(page, "**/dmx.set", (b) => b?.universe === 1 && b.values !== undefined && "10" in (b.values as Record<string, number>));
+  try {
+    await consoleChannel(page, 20).locator("input").fill("5"); // blocks the queue
+    await first.executed;
+    await consoleChannel(page, 10).locator("input").fill("40"); // a batch: universe 1…
+    await page.locator(".console select").selectOption("2");
+    await consoleChannel(page, 11).locator("input").fill("60"); // …and universe 2
+    first.open();
+    await second.executed; // the batch has started: its first request is on its way, its answer held
+    await page.getByRole("button", { name: "Quitter" }).click();
+    await page.locator("form.pin-login select").selectOption("admin");
+    await page.getByPlaceholder(/PIN/).fill("9999");
+    await page.locator("form.pin-login button").click();
+    await expect(page.locator("header.top")).toBeVisible();
+    second.open();
+    await page.waitForTimeout(800);
+    expect(sets.filter((b) => b.universe === 2)).toEqual([]); // the second request of that batch never leaves
+  } finally {
+    first.open();
+    second.open();
+    await page.unroute("**/dmx.set").catch(() => undefined);
+    await api(page, "dmx.release", { universe: 1 });
+    await api(page, "dmx.release", { universe: 2 });
+  }
+});
+
+test("console: a late refusal (401) of a signed-out session does not sign the next one out", async ({ page }) => {
+  await openConsoleAllChannels(page);
+  let refuse: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => (refuse = resolve));
+  let held = false;
+  await page.route("**/dmx.set", async (route) => {
+    held = true;
+    await gate;
+    await route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "session ended" }) }).catch(() => undefined);
+  });
+  try {
+    await consoleChannel(page, 20).locator("input").fill("5");
+    await expect.poll(() => held).toBe(true);
+    await page.getByRole("button", { name: "Quitter" }).click();
+    await page.locator("form.pin-login select").selectOption("admin");
+    await page.getByPlaceholder(/PIN/).fill("9999");
+    await page.locator("form.pin-login button").click();
+    await expect(page.locator("header.top")).toBeVisible();
+    refuse();
+    await page.waitForTimeout(600);
+    await expect(page.locator("header.top")).toBeVisible(); // the new session is still signed in
+    await expect(page.locator("form.pin-login")).toHaveCount(0);
+  } finally {
+    refuse();
+    await page.unroute("**/dmx.set").catch(() => undefined);
+    await api(page, "dmx.release", { universe: 1 });
+  }
+});
+
+test("console: a key step on a fader starts from its own waiting value, after another fader moved", async ({ page }) => {
+  await openConsoleAllChannels(page);
+  const first = await holdAnswer(page, "**/dmx.set", (b) => b?.values !== undefined && "20" in (b.values as Record<string, number>));
+  try {
+    await consoleChannel(page, 20).locator("input").fill("5");
+    await first.executed;
+    const input = consoleChannel(page, 10).locator("input");
+    await input.fill("90");
+    await consoleChannel(page, 11).locator("input").fill("50"); // another fader, meanwhile
+    await page.waitForTimeout(900);
+    expect(await input.inputValue()).toBe("90");
+    await input.focus();
+    await page.keyboard.press("ArrowUp");
+    first.open();
+    await expect.poll(async () => (await parkedOf(page, 1))[10], { timeout: 5000 }).toBe(91);
+  } finally {
+    first.open();
+    await page.unroute("**/dmx.set").catch(() => undefined);
+    await api(page, "dmx.release", { universe: 1 });
+  }
+});
+
+test("console: a release in another universe leaves a waiting value of this one to the key steps", async ({ page }) => {
+  await openConsoleAllChannels(page);
+  const first = await holdAnswer(page, "**/dmx.set", (b) => b?.values !== undefined && "20" in (b.values as Record<string, number>));
+  try {
+    await consoleChannel(page, 20).locator("input").fill("5");
+    await first.executed;
+    const input = consoleChannel(page, 10).locator("input");
+    await input.fill("90");
+    await page.locator(".console select").selectOption("2");
+    await page.getByRole("button", { name: "Tout relâcher" }).click(); // universe 2's
+    await page.locator(".console select").selectOption("1");
+    await page.waitForTimeout(900);
+    expect(await input.inputValue()).toBe("90");
+    await input.focus();
+    await page.keyboard.press("ArrowUp");
+    first.open();
+    await expect.poll(async () => (await parkedOf(page, 1))[10], { timeout: 5000 }).toBe(91);
   } finally {
     first.open();
     await page.unroute("**/dmx.set").catch(() => undefined);

@@ -244,7 +244,7 @@ function enqueue<T>(op: () => Promise<T>): Promise<T> {
 }
 /** A command's failure, for the Consoles on screen to say (each keeps what concerns its session and its universe). */
 const failureListeners = new Set<(session: string | null, universe: number, e: Error) => void>();
-const send = (name: string, args: unknown) => cmd(name, args, { signal: AbortSignal.timeout(COMMAND_TIMEOUT_MS) });
+const send = (name: string, args: unknown, session: string | null) => cmd(name, args, { signal: AbortSignal.timeout(COMMAND_TIMEOUT_MS), token: session });
 /** Adds a press to the open batch; resolves when the batch is done (sent and answered, or given up). */
 function queueMove(universe: number, channel: number, value: number): Promise<void> {
   const session = getToken();
@@ -252,8 +252,10 @@ function queueMove(universe: number, channel: number, value: number): Promise<vo
     const batch: NonNullable<typeof openBatch> = (openBatch = { session, moves: new Map(), done: Promise.resolve() });
     batch.done = enqueue(async () => {
       if (openBatch === batch) openBatch = null;
-      if (getToken() !== session) return;
-      for (const [u, entries] of batch.moves) await send("dmx.set", { universe: u, values: Object.fromEntries(entries) }).catch((e: Error) => failureListeners.forEach((l) => l(session, u, e)));
+      for (const [u, entries] of batch.moves) {
+        if (getToken() !== session) return; // before each request: a session may end while the one before is on its way
+        await send("dmx.set", { universe: u, values: Object.fromEntries(entries) }, session).catch((e: Error) => failureListeners.forEach((l) => l(session, u, e)));
+      }
     });
   }
   const moves = openBatch.moves.get(universe) ?? new Map<number, number>();
@@ -275,9 +277,10 @@ export function ConsolePage(): ReactElement {
   const [frame, setFrame] = useState<{ universe: number; values: Uint8Array } | null>(null);
   /** What the server says is forced, per universe (light:parked), whoever forced it; null until its first message. */
   const [published, setPublished] = useState<Record<number, Record<number, number>> | null>(null);
-  /** The fader being moved, shown with the cursor's own value while it moves (the server's word follows ACTIVE_MS after the last move). */
-  const [active, setActive] = useState<{ universe: number; channel: number; value: number } | null>(null);
-  const lastMove = useRef(0);
+  /** The faders being moved ("universe:channel" → the cursor's own value), kept until the last move is old and its batch answered. */
+  const [local, setLocal] = useState<Record<string, number>>({});
+  const lastMove = useRef(new Map<string, number>());
+  const moveCount = useRef(0);
   const [patch, setPatch] = useState<Patched[] | null>(null);
   const [patchedOnly, setPatchedOnly] = useState(() => {
     try {
@@ -358,25 +361,29 @@ export function ConsolePage(): ReactElement {
 
   /** A press or a drag: the cursor's value shows at once and goes to the server in the next batch. */
   const park = (channel: number, value: number) => {
-    setActive({ universe, channel, value });
-    const move = ++lastMove.current;
+    const key = `${universe}:${channel}`;
+    setLocal((l) => ({ ...l, [key]: value }));
+    const move = ++moveCount.current;
+    lastMove.current.set(key, move);
     // the cursor's value goes on showing until the last move is old enough and its batch answered: a key step starts from it
     void Promise.all([queueMove(universe, channel, value), new Promise((resolve) => setTimeout(resolve, ACTIVE_MS))]).then(() => {
-      if (lastMove.current === move) setActive(null);
+      if (lastMove.current.get(key) !== move) return;
+      lastMove.current.delete(key);
+      setLocal((l) => Object.fromEntries(Object.entries(l).filter(([k]) => k !== key)));
     });
   };
   /** Lets go of some channels (all of the universe when none is given), after the commands before it; the server's message shows it. Resolves to whether it worked. */
   const releaseChannels = (channels?: number[]): Promise<boolean> => {
     openBatch = null;
-    if (active && (!channels || channels.includes(active.channel))) {
-      lastMove.current++;
-      setActive(null);
-    }
     const u = universe;
+    // only this universe's faders let go of their cursor value
+    const gone = (key: string) => (channels ? channels.some((ch) => key === `${u}:${ch}`) : key.startsWith(`${u}:`));
+    for (const key of [...lastMove.current.keys()]) if (gone(key)) lastMove.current.delete(key);
+    setLocal((l) => Object.fromEntries(Object.entries(l).filter(([key]) => !gone(key))));
     const session = getToken();
     return enqueue(async () => {
       if (getToken() !== session) return false;
-      return send("dmx.release", { universe: u, ...(channels && { channels }) }).then(
+      return send("dmx.release", { universe: u, ...(channels && { channels }) }, session).then(
         () => true,
         (e: Error) => {
           failureListeners.forEach((l) => l(session, u, e));
@@ -414,7 +421,7 @@ export function ConsolePage(): ReactElement {
         </div>
       );
     const isParked = parked[ch] !== undefined;
-    const local = active?.universe === universe && active.channel === ch ? active.value : undefined; // the cursor's own value while it moves
+    const own = local[`${universe}:${ch}`]; // the cursor's own value while it moves
     const v = values ? (values[ch - 1] ?? 0) : null; // none until this universe's values arrive
     return (
       <div key={ch} className={`ch${isParked ? " parked" : ""}${explained === ch ? " explained" : ""}`} title={name ? `${name.fixture} · ${name.channel}` : undefined}>
@@ -426,7 +433,7 @@ export function ConsolePage(): ReactElement {
           min={0}
           max={255}
           aria-label={name ? `${ch} ${name.fixture} ${name.channel}` : String(ch)}
-          value={local ?? (isParked ? parked[ch] : (v ?? 0))}
+          value={own ?? (isParked ? parked[ch] : (v ?? 0))}
           onChange={(e) => park(ch, Number(e.target.value))}
           onDoubleClick={() => void release(ch)}
           title={isParked ? t.releaseHint : ""}
