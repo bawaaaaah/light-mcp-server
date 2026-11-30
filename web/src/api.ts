@@ -128,18 +128,22 @@ export function onSignedOut(fn: () => void): () => void {
   return () => signedOutListeners.delete(fn);
 }
 
-async function json<T>(res: Response): Promise<T> {
+/** `sent`: the token the request carried, when it may not be the current one (a command queued by an earlier session). */
+async function json<T>(res: Response, sent: string | null = token): Promise<T> {
   // an unreadable body is an empty one, but a wait cut short (timeout, abort) is not: the answer never came, whatever the status line said
+  let cut: DOMException | undefined;
   const body = (await res.json().catch((e: unknown) => {
-    if (e instanceof DOMException && (e.name === "AbortError" || e.name === "TimeoutError")) throw e;
+    if (e instanceof DOMException && (e.name === "AbortError" || e.name === "TimeoutError")) cut = e;
     return {};
   })) as { error?: string; detail?: ApiError["detail"] };
   // A 401 on a signed-in call means the session is gone: back to the sign-in page, rather than
-  // buttons that silently fail (a wrong PIN is a 401 too, but on the sign-in routes).
-  if (res.status === 401 && token && !/\/api\/auth\/(login|passkeys\/login)/.test(res.url)) {
+  // buttons that silently fail (a wrong PIN is a 401 too, but on the sign-in routes). Whatever the body did; and only
+  // for the session that is current: a late refusal of an earlier session must not sign the next one out.
+  if (res.status === 401 && token && sent === token && !/\/api\/auth\/(login|passkeys\/login)/.test(res.url)) {
     setToken(null);
     for (const l of signedOutListeners) l();
   }
+  if (cut) throw cut;
   if (!res.ok) throw new ApiError(res.status, body.error ?? res.statusText, body.detail);
   return body as T;
 }
@@ -255,13 +259,14 @@ export async function wsTicket(): Promise<string> {
 
 export type VenueCorrectionCommand = <T = unknown>(name: string, args: object) => Promise<T>;
 
-type CommandScope = { showGeneration?: string; showSession?: string; signal?: AbortSignal };
+/** `token`: the session the command belongs to (a queued command goes out under the token of the session that made it, never the current one). */
+type CommandScope = { showGeneration?: string; showSession?: string; signal?: AbortSignal; token?: string | null };
 
 function commandRequest(name: string, args: unknown, scope?: CommandScope): Promise<Response> {
   return fetch(`/api/plugins/light/commands/${name}`, {
     method: "POST",
     headers: {
-      authorization: `Bearer ${token}`,
+      authorization: `Bearer ${scope && "token" in scope ? scope.token : token}`,
       "content-type": "application/json",
       ...(scope?.showGeneration ? { "x-light-show-generation": scope.showGeneration } : {}),
       ...(scope?.showSession ? { "x-light-show-session": scope.showSession } : {}),
@@ -272,7 +277,8 @@ function commandRequest(name: string, args: unknown, scope?: CommandScope): Prom
 }
 
 export async function cmd<T = unknown>(name: string, args: unknown = {}, scope?: CommandScope): Promise<T> {
-  const { result } = await json<{ result: T }>(await commandRequest(name, args, scope));
+  const sent = scope && "token" in scope ? (scope.token ?? null) : token;
+  const { result } = await json<{ result: T }>(await commandRequest(name, args, scope), sent);
   return result;
 }
 
