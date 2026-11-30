@@ -440,6 +440,47 @@ test.describe("the badge on the Live buttons", () => {
   });
 });
 
+test.describe("D10: the new movement look of the sub-looks leaves no orphan", () => {
+  test("closing the parent without saving deletes the movement look made from it; saving keeps it linked", async ({ page, request }) => {
+    await put(request, { ...RED, id: "pl-parent", name: "PL Parent" });
+    await login(page);
+    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    const before = (await command<{ id: string }[]>(request, "look.list")).map((l) => l.id);
+    const makeChild = async (name: string) => {
+      const editor = page.locator(".look-editor").first();
+      await editor.getByRole("button", { name: "Nouveau look de mouvement" }).click();
+      const child = page.getByRole("dialog", { name: "Nouveau look de mouvement" });
+      await nameField(child).fill(name);
+      await child.getByRole("button", { name: "Enregistrer", exact: true }).click();
+      await expect(child).toHaveCount(0);
+      await expect(editor.locator(".sub-look-entries")).toContainText(name);
+    };
+    // 1. closed without saving: the look made from it is deleted with it
+    await page.getByRole("button", { name: "Modifier PL Parent" }).click();
+    await makeChild("PL Enfant perdu");
+    expect((await command<{ id: string }[]>(request, "look.list")).map((l) => l.id)).toContain("pl-enfant-perdu"); // saved at once, as before
+    await page.locator(".look-editor").getByRole("button", { name: "Fermer", exact: true }).click();
+    await expect(page.locator(".look-editor")).toHaveCount(0);
+    await expect.poll(async () => (await command<{ id: string }[]>(request, "look.list")).map((l) => l.id)).toEqual(before);
+    // 2. saved: the child stays, linked
+    await page.getByRole("button", { name: "Modifier PL Parent" }).click();
+    await makeChild("PL Enfant gardé");
+    await page.locator(".look-editor").getByRole("button", { name: "Enregistrer", exact: true }).click();
+    await expect(page.locator(".look-editor")).toHaveCount(0);
+    owned.push("pl-enfant-garde");
+    const parent = await command<{ subLooks: { look: string }[] }>(request, "look.get", { id: "pl-parent" });
+    expect(parent.subLooks.map((l) => l.look)).toEqual(["pl-enfant-garde"]);
+    expect((await command<{ id: string }[]>(request, "look.list")).map((l) => l.id)).toContain("pl-enfant-garde");
+    // 3. made, unlinked, saved: no orphan either
+    await page.getByRole("button", { name: "Modifier PL Parent" }).click();
+    await makeChild("PL Enfant retiré");
+    await page.locator(".look-editor").first().getByRole("button", { name: /^Retirer PL Enfant retiré/ }).click();
+    await page.locator(".look-editor").getByRole("button", { name: "Enregistrer", exact: true }).click();
+    await expect(page.locator(".look-editor")).toHaveCount(0);
+    expect((await command<{ id: string }[]>(request, "look.list")).map((l) => l.id)).not.toContain("pl-enfant-retire");
+  });
+});
+
 test.describe("touch and keyboard", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 

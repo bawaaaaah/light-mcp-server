@@ -387,6 +387,17 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   const [look, setLook] = useState<LookDraft>(initial);
   const subLookSection = useRef<HTMLDetailsElement>(null);
   const [movementChild, setMovementChild] = useState<LookDraft | null>(null);
+  /**
+   * The movement looks created from « Nouveau look de mouvement » since the last save (D10): the child editor saves its
+   * look at once, but the link is only part of this draft. Closing this editor without saving, or saving without the
+   * link, deletes the ones left unlinked, so no orphan stays in the Show.
+   */
+  const madeChildren = useRef<string[]>([]);
+  const dropChildren = async (keep: readonly string[] = []): Promise<void> => {
+    const gone = madeChildren.current.filter((made) => !keep.includes(made));
+    madeChildren.current = [];
+    await Promise.all(gone.map((made) => cmd("look.delete", { id: made }).catch(() => undefined)));
+  };
   const isNew = !look.id;
   const [kinds, setKinds] = useState<{ kind: string; schema: JsonSchema }[]>([]);
   const [canvases, setCanvases] = useState<Named[]>([]);
@@ -727,6 +738,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
     try {
       const saved = await cmd<{ warnings?: string[] }>("look.put", { look: draft });
       setSavedId(draft.id);
+      await dropChildren((draft.subLooks ?? []).map((link) => link.look));
       const played = andPlay ? launchMessages(await cmd<LookLaunch>("look.go", { id: draft.id }), t.subLooks) : [];
       // a path said ahead (T28): stops out of reach, a speed rule, a no-aim zone crossed — read before the editor closes
       if (saved?.warnings?.length || played.length) {
@@ -1197,8 +1209,8 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
 
       <EditorActions
         onSave={() => void save()}
-        onClose={() => onClose()}
-        onDelete={isNew ? undefined : () => void confirmDelete("look", initial.id, initial.name, t).then((done) => done && onClose(), (e: Error) => setError(e.message))}
+        onClose={() => void dropChildren().then(() => onClose())}
+        onDelete={isNew ? undefined : () => void confirmDelete("look", initial.id, initial.name, t).then((done) => (done ? dropChildren().then(() => onClose()) : undefined), (e: Error) => setError(e.message))}
         error={error || previewError}
         onDismissError={() => (setError(""), setPreviewError(""))}
         alert
@@ -1228,7 +1240,10 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
         <Modal label={t.subLooks.newMovement} confine>
           <LookEditor initial={movementChild} existing={existing.concat(draft.id, (look.subLooks ?? []).map((link) => link.look))} folders={folders} movementShortcut template="move" onClose={(childId) => {
             setMovementChild(null);
-            if (childId) set({ subLooks: (look.subLooks ?? []).concat({ look: childId, restart: "continue" }) });
+            if (childId) {
+              madeChildren.current.push(childId);
+              set({ subLooks: (look.subLooks ?? []).concat({ look: childId, restart: "continue" }) });
+            }
             subLookSection.current?.querySelector<HTMLElement>("summary")?.focus();
           }} />
         </Modal>
