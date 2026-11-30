@@ -86,121 +86,84 @@ export function partOf(channelName: string): { words: string; number?: number } 
 /** What the reading of a range needs: its label and its QLC+ preset. Its colour and its tags are never read (the tags are deduced from the same label). */
 type Range = { name: string; preset?: string | undefined };
 
-// ---- How a range of a colour channel is read: ONE pure function, `readRange`, and the tables it reads --------------------
+// ---- How a range of a colour channel is read, for the ceiling: SAFETY FIRST, but only what names a function (decision of 2026-11-28) ----
+//
+// A label that NAMES a function is a function for the ceiling, even negated in part, in brackets or in an « (or …) »
+// alternative; so is a range whose preset says function (it wins over any label). The only exception is a label that is
+// WHOLE one of the short, explicit full negations below (« No strobe », « Strobe off »…), optionally ramping to an explicit
+// percentage of level (« No strobe to 10,5% »). A label that names no function at all stays paintable, even unknown (« On »,
+// « R1 », « Percentage », « RGBW mode… »): what is capped is what evokes an effect, not the ordinary channels.
 
-/** Words that name a level of the colour: its component, a dimmer, an intensity, « off »… */
-const LEVEL_NAME = /\b(dimmer|intensity|intensite|level|niveau|off|full|blackout|black|dark|closed?|min)\b|\b(bright|dimm)/;
-/** Words that name a colour component, in a few languages: a label that names one is a colour of the channel. */
-const COLOUR_NAME = /\b(red|green|blue|white|amber|uv|ultra ?violet|lime|warm|cold|cool|rouge|vert|bleu|blanc|ambre|jaune|rot|rojo|azul|blau|grun|gelb|verde|blanco|ambar|cyan|magenta|yellow)\b/;
-/** A function by itself: a strobe, a sound or auto program, a macro, a chase… The word wins over a colour name in its own segment (« Red strobe »). */
-// FUNCTION (above) is that table.
-/** An effect by its root (« Rainbow », « Colour fade », « Red pulsing »): a function, unless a colour or level name stands in the same segment (« Cyan color fading »). */
-const EFFECT = /\b(rainbow|effect|blink|wave|speed|gradient|fad|puls|cycl|chang|chas|twinkl|flicker|breath|shak|run(?:s|ning|ner)?\b|sweep|pattern|audio|rate|hz)|\d\s*hz\b/;
-/** A segment that says nothing runs because it is unused. A negated function is read in `segmentKind`: neutral unless what follows names a function. */
-const NEGATABLE = [...FUNCTION_STEMS.map((stem) => `${stem.replace(/\\b/g, "")}\\w*`), "effect\\w*", "function", "fade\\w*", "change"].join("|");
-const NEUTRAL = /^(?:unused|nothing|not used)$/;
-/** A SEGMENT that says a reset is switched off (« Tilt reset off », « Reset P/T fade off »), as the import's own reset classifier reads it: no function. Only that segment: « Strobe / Reset off » still holds a strobe. */
-const RESET_OFF = /^(?:\w+\s+){0,2}reset\s*off$|^[\w\s]*\breset\b.*\bfade\s*(?:off|on)$/;
-/** « Strobe off », « Sound inactive »: a negation after the word says nothing runs only when it is the WHOLE label (outside brackets): anything after it (« Strobe off to fast ») is a function. */
-/** A negated function followed by more words (« No strobe to fast strobe », « No strobe ... fast »): the label goes on describing a function, it is no negation of the whole. */
-const NEGATED_START = new RegExp(`^(?:no|not|without)\\s+(?:\\w+\\s+)?(?:${NEGATABLE})\\b`);
-/** What, after a negated function, names a function again: a function or an effect word, slow / fast, a frequency (« 1-20 Hz », « 10 per second », « 5 /s », « 8 fps ») or a ramp to a number that is no percentage (« to 10 »). */
-const FUNCTION_WORD = new RegExp(`(?:${FUNCTION.source})|(?:${EFFECT.source})|\\b(?:slow|fast)|per\\s*sec|\\bfps\\b|\\bto\\s+(?!\\d+(?:[.,]\\d+)?\\s*%)\\d`);
-/** « at any level », « at all », « at any speed »: what widens a negation to the whole travel, whatever the word it ends on. */
-const WIDENING = /\bat\s+(?:any|all|every)\s+\w+|\bat\s+all\b|(?<!\bto\s)\b(?:any|every)\s+\w+/g;
-const SUFFIX_NEUTRAL = new RegExp(`^(?:${NEGATABLE})\\s+(?:off|open|disabled?|stop(?:ped)?|closed?|none|inactive|unused)$`);
-/** Nothing but numbers, a percentage or an interval. */
-const NUMERIC = /^[\d\s%.,\u2013~to-]+$/;
-/** What separates the segments of a label: « / », « , », « ; », « + », « & », « | », and a spaced « - », « or », « and ». */
-const SEPARATOR = /\s+(?:-|\u2013|or|and)\s+|[/,;+&|]/;
+/** An effect by its root (« Rainbow », « Colour fade », « Red pulsing », a frequency « 1-20 Hz ») ; with FUNCTION, the words that make a label name a function. Progression words (slow, fast, increasing…) are not here: they only qualify a function the label names already. */
+const EFFECT = /\b(rainbow|effect|blink|wave|speed|gradient|fad|puls|cycl|chang|chas|twinkl|flicker|breath|shak|run(?:s|ning|ner)?\b|sweep|pattern|audio|rate|hz)|\d\s*hz\b|per\s*sec|\bfps\b/;
+/**
+ * The full negations a colour channel may carry, built from the QLC+ library (the labels of that library that name a
+ * function only to say it is off). The label is compared whole, lowercased, without punctuation, accents nor trailing numbers.
+ */
+const SAFE_LABELS = new Set([
+  "no strobe", "no strobing", "no strobe effect", "no function", "no effect", "no effects", "no macro", "no macros", "no program", "no sound", "no auto", "no automatic",
+  "no reset", "not reset", "without reset", "no fade", "no pattern", "no pulse", "no flash", "no rotation", "no spin", "no strobe at any level", "no strobe at any speed",
+  "strobe off", "strobe open", "strobe closed", "strobe disabled", "strobe stop", "strobe inactive", "strobe led off", "strobe effect off",
+  "sound off", "sound control off", "macro off", "effect off", "spin stop", "rotation stop", "reset off", "tilt reset off", "pan reset off", "reset p t fade off", "reset p t fade on",
+]);
+/** The label for the table: lowercase, no accents, a decimal number kept whole, no punctuation, no trailing numbers; a ramp « to <n> % » of level is cut off. */
+const normalise = (name: string): string =>
+  plain(name)
+    .replace(/(\d)[.,](\d)/g, "$1$2")
+    .replace(/\s+to\s+\d+\s*%\s*$/, "")
+    .replace(/[^a-z0-9% ]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/(?:\s[\d%. ]+)+$/, "");
 
-type SegmentKind = "neutral" | "void" | "function" | "effectOfColour" | "colour" | "level" | "numeric" | "unknown";
-/** One segment (outside brackets): a negated function is neutral; a negation of anything else says nothing (void); an effect beside a colour name (« Cyan color fading ») is an effect of that colour. */
-function segmentKind(segment: string): SegmentKind {
-  if (NEUTRAL.test(segment) || RESET_OFF.test(segment)) return "neutral";
-  const negated = NEGATED_START.exec(segment);
-  // what goes on after a negated function is a function only if it names one (« No strobe to fast strobe »); else it widens the negation (« No strobe at any level »)
-  if (negated) return FUNCTION_WORD.test(segment.slice(negated[0].length).replace(WIDENING, " ")) ? "function" : "neutral";
-  const text = segment.replace(/\b(no|not|without)\s+\w+/g, " ").trim();
-  if (text === "") return "void";
-  const colour = COLOUR_NAME.test(text);
-  if (FUNCTION.test(text)) return "function";
-  if (EFFECT.test(text)) return colour ? "effectOfColour" : "function";
-  if (colour) return "colour";
-  if (LEVEL_NAME.test(text)) return "level";
-  return NUMERIC.test(text) ? "numeric" : "unknown";
-}
-
-/** The function a QLC+ preset names (the colour and the tags are never read; the label only to confirm a reset, as the import does): a strobe, an effect, a rotation, a speed, a maintenance range. */
+/** The function a QLC+ preset names (the colour and the tags are never read; the label only to confirm a reset, as the import does). */
 function presetFunction(c: Range): boolean {
   const kind = capabilityKind({ name: "", ...(c.preset === undefined ? {} : { preset: c.preset }) });
   if (kind === "strobe" || kind === "effect" || kind === "rotation" || kind === "speed" || kind === "maintenance") return true;
-  // a reset the preset confirms with the label (« Machine Restoration » + ResetAll): the import's own classifier, which reads the name and the preset only
   return /^Reset/.test(c.preset ?? "") && capabilityTags(c.name, c.preset).includes("reset");
 }
 
 export interface RangeReading {
-  /** The range starts a function or an effect. */
+  /** The label names a function, or its preset says so, and no full negation excuses the label. */
   function: boolean;
-  /** The range sets a level of the colour (the positive list: neutral, level, numeric or nameless segments only). */
+  /** The range is paintable: it names no function (or only to negate it entirely): the colour may reach it. */
   level: boolean;
-  /** A function written beside a colour name, with no preset against it (« Green or Fade Time », « Red 1 / Program color select »): the colour stays. */
-  mixed: boolean;
 }
 
 /**
- * How a range of a colour channel is read, the single place the ceiling, the preview and the messages share.
- * The label is cut into segments outside brackets; what brackets hold is an aside: an alternative « (or FADE TIME…) » is ignored, any other can only add a function, never a level (« Strobe speed (min to max) »).
- * It is a function when a segment is a function that is not negated, or when its preset says so. Tags are not read:
- * they are deduced from the same label, without its negations. It is a level only when every segment is neutral, a
- * level name, a number, a percentage or an interval, and nothing says function.
- * `mixed`: a function beside a colour name, which no preset contradicts: for a channel with that one range the colour stays.
+ * How a range of a colour channel is read, the one classification the ceiling, the preview and the messages share:
+ * a preset of function wins over any label; else a full negation of the SAFE_LABELS is paintable; else a label that
+ * names a function anywhere (brackets and alternatives included) is a function; else it is paintable, known or not.
  */
 export function readRange(c: Range): RangeReading {
-  // « 10 /s » is a rate per second: read before the « / » cuts it into segments
-  // « P/T » (pan / tilt) is one word and « 10 /s » a rate: read before the « / » cuts the label into segments
-  const label = plain(c.name).replace(/(\d)\s*\/\s*s\b/g, "$1 per second").replace(/\bp\s*\/\s*t\b/g, "pt");
-  const segmentsOf = (text: string) => text.split(SEPARATOR).map((x) => x.trim()).filter((x) => x !== "");
-  const segments = segmentsOf(label.replace(/\([^)]*\)/g, " "));
-  // a bracket other than « (or …) » beside a suffix negation can hold the function (« Strobe off (slow to fast) »): then it is no longer the whole label
-  const asides = [...label.matchAll(/\(([^)]*)\)/g)].filter(([, text]) => !/^\s*or\b/.test(text!));
-  const kinds = segments.length === 1 && asides.length === 0 && SUFFIX_NEUTRAL.test(segments[0]!) ? (["neutral"] as SegmentKind[]) : segments.map(segmentKind);
-  // brackets: « (or FADE TIME…) » is an alternative, ignored; any other aside can only add a function (« Strobe speed (min to max) »), never a level
-  const asideFunction = asides.some(([, text]) => segmentsOf(text!).some((x) => { const k = segmentKind(x); return k === "function" || k === "effectOfColour"; }));
-  const namesColour = kinds.includes("colour") || kinds.includes("effectOfColour");
-  const byPreset = presetFunction(c);
-  const isFunction = byPreset || asideFunction || kinds.includes("function") || kinds.includes("effectOfColour");
-  return {
-    function: isFunction,
-    level: !isFunction && !kinds.some((k) => k === "unknown"),
-    mixed: isFunction && namesColour && !byPreset && !asideFunction,
-  };
+  const label = plain(c.name);
+  if (presetFunction(c)) return { function: true, level: false };
+  if (SAFE_LABELS.has(normalise(c.name))) return { function: false, level: true };
+  const names = FUNCTION.test(label) || EFFECT.test(label);
+  return { function: names, level: !names };
 }
 
-/** A range that starts a function or an effect, or is no known level (it bounds the level range): the one classification the ceiling, the preview and the messages share. */
+/** A range the colour must not reach: one that names a function. */
 export const runsFunction = (c: Range): boolean => !readRange(c).level;
 /** Below this DMX value (under a quarter of the travel) a capped colour is too dim to be worth painting: such a channel is not painted. */
 const MIN_COLOUR_CEILING = 63;
 
 /**
- * The highest DMX value a colour channel may be written without starting a function: 255 for a plain intensity, the top of
- * the level range for a channel cut into functions (« Red » 0-127, « Strobe » 128-255 gives 127). Undefined when no colour
- * can be written: a laser (« Red Laser »: Blackout / On / Strobe slow-fast), a channel whose range from 0 is a function
- * (so is one whose only range is a bare function), a ceiling under `MIN_COLOUR_CEILING`, or a subtractive channel (cyan,
- * magenta, yellow) cut into functions: a painted RGB colour does not drive it. Overlapping ranges take the lowest bound,
- * whatever their order. A channel with one range that is `mixed` (« Green or Fade Time ») stays a colour, as it was.
- * Pure: it only reads the ranges.
+ * The highest DMX value a colour channel may be written without reaching a function: 255 when every range is paintable,
+ * else the top of the level range that runs from 0 (« Red » 0-127, « Strobe » 128-255 gives 127). Undefined when no colour
+ * can be written: a laser, a channel whose range from 0 is a function or unknown (so is one whose only range is), a ceiling
+ * under `MIN_COLOUR_CEILING`, or a subtractive channel (cyan, magenta, yellow) with something to avoid: a painted RGB colour
+ * does not drive it. Overlapping ranges take the lowest bound, whatever their order. Pure: it only reads the ranges.
  */
 export function colourCeiling(ch: FixtureChannel | undefined): number | undefined {
   if (!ch?.color || /\blaser/.test(plain(ch.name))) return undefined;
   const readings = ch.capabilities.map((c) => ({ c, read: readRange(c) }));
-  if (!readings.some((r) => r.read.function)) return 255;
-  if (readings.length === 1) return readings[0]!.read.mixed ? 255 : undefined;
+  if (readings.every((r) => r.read.level)) return 255;
   if (/^(cyan|magenta|yellow)$/.test(ch.color)) return undefined;
   const sorted = [...readings].sort((a, b) => a.c.min - b.c.min);
-  // the first range that is no level bounds the level range, even when it overlaps one
+  // the first range the colour must not reach bounds the level range, even when it overlaps one
   const firstOther = Math.min(...sorted.filter((r) => !r.read.level).map((r) => r.c.min));
-  // from -1, so that the first level range has to start at 0 as well
+  // from -1, so that the first range has to start at 0 as well
   let top = -1;
   for (const { c } of sorted) {
     if (c.min > top + 1) break;
