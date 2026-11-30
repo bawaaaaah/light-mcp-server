@@ -53,8 +53,18 @@ export function useDialogBehaviour(
       const items = [...(box.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((el) => el.tabIndex >= 0 && !el.matches(":disabled") && el.getClientRects().length > 0);
       if (!items.length) return;
       const focused = document.activeElement as HTMLElement | null;
-      // inside the window but on something that is not a tab stop (a section focused on purpose): the browser goes on from there
-      if (focused && box.current?.contains(focused) && !items.includes(focused)) return;
+      // inside the window but on something that is not a tab stop (a section focused on purpose, the window itself):
+      // the browser goes on from there, unless no control lies the way the key goes, then the focus goes round
+      if (focused && box.current?.contains(focused) && !items.includes(focused)) {
+        const way = e.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+        if (items.some((item) => focused.compareDocumentPosition(item) & way)) return;
+        const around = items[e.shiftKey ? items.length - 1 : 0];
+        if (around) {
+          e.preventDefault();
+          around.focus();
+        }
+        return;
+      }
       const to = items.includes(focused as HTMLElement) ? wrappedFocus(items, focused, e.shiftKey) : items[e.shiftKey ? items.length - 1 : 0];
       if (to) {
         e.preventDefault();
