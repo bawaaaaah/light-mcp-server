@@ -1122,7 +1122,12 @@ const READ_CELLS = `(() => {
       const r = el.getBoundingClientRect(), c = cell.getBoundingClientRect();
       return r.left >= c.left && r.right <= c.right && r.bottom <= c.bottom;
     };
-    const fits = () => parts().every(inside) && fader.querySelector(".track").getBoundingClientRect().height >= 40;
+    const fits = () => {
+      fader.classList.add("probe-rest");
+      const ok = parts().every(inside) && fader.querySelector(".track").getBoundingClientRect().height >= 40;
+      fader.classList.remove("probe-rest");
+      return ok;
+    };
     const classes = [...fader.classList];
     const current = choices.findIndex(([two, inline, quiet]) => fader.classList.contains("two-lines") === two && fader.classList.contains("limits-inline-only") === inline && fader.classList.contains("limits-quiet") === quiet);
     const now = { fits: fits(), rail: fader.querySelector(".track").getBoundingClientRect().height };
@@ -1184,6 +1189,40 @@ for (const [kind, width, height] of [
         if (kind === "mouse" && at.startsWith(String(width))) expect(got.quiet, where).toBe(false); // (narrower, the last resort is allowed)
       }
     };
+    /** The last resort says the range when the level is focused or touched (or reached by Tab): where it lands, inside the cell. */
+    const consult = async (mode: string, at: string) => {
+      const quiets = page.locator(".dgrid .cell .fader.limits-quiet .level-line");
+      const n = await quiets.count();
+      if (mode === "scale" && kind === "mouse" && at === `${width - 180} px`) expect(n, "a narrowed mouse cell reaches the last resort: the loop below runs").toBeGreaterThan(0);
+      for (let q = 0; q < n; q++) {
+        const level = quiets.nth(q);
+        if (kind === "touch") await level.tap();
+        else await level.focus();
+        await expect(level).toBeFocused();
+        const edges = await level.evaluate((el) => {
+          const cell = el.closest(".cell")!.getBoundingClientRect();
+          const range = el.querySelector(".limits-inline")!;
+          const r = range.getBoundingClientRect();
+          const named = document.getElementById(el.getAttribute("aria-labelledby") ?? "")?.textContent ?? "";
+          const overflowed = el.closest(".fader")!.hasAttribute("data-overflow"); // nothing fits there: the narrowest stays, said
+          return { shown: getComputedStyle(range).display !== "none" && r.width > 0, inside: overflowed || (r.left >= cell.left && r.right <= cell.right && r.bottom <= cell.bottom), levelHidden: getComputedStyle(el.querySelector(".level-num")!).display === "none", named };
+        });
+        expect(edges, `${at}: the range takes the level's place, inside the cell`).toMatchObject({ shown: true, inside: true, levelHidden: true });
+        expect(edges.named, `${at}: the group is named by the range`).toContain("10–90 %");
+        await page.evaluate("document.activeElement.blur()");
+        await expect(level.locator(".limits-inline")).toBeHidden();
+        // and by the keyboard: from the fader, Tab comes to it
+        const slider = level.locator("xpath=ancestor::*[contains(@class,'fader')][1]").locator("input[type=range]");
+        await slider.focus();
+        let reached = false;
+        for (let k = 0; k < 6 && !reached; k++) {
+          await page.keyboard.press("Tab");
+          reached = await level.evaluate((el) => el === document.activeElement);
+        }
+        expect(reached, `${at}: Tab reaches the level in the last resort`).toBe(true);
+        await page.evaluate("document.activeElement.blur()");
+      }
+    };
     try {
       await withDashboards(page, async () => {
         for (const [mode, limits] of Object.entries(LIMITS)) {
@@ -1193,10 +1232,12 @@ for (const [kind, width, height] of [
           if (!(await page.locator("header.top").count())) await login(page);
           await openReview(page);
           await check(mode, limits, `${width} px`);
+          await consult(mode, `${width} px`);
           // the same cells, the window made narrower: the observer measures again
           await page.setViewportSize({ width: width - 180, height });
           await page.waitForTimeout(250);
           await check(mode, limits, `${width - 180} px`);
+          await consult(mode, `${width - 180} px`);
           await page.setViewportSize({ width, height });
           await page.waitForTimeout(250);
           await check(mode, limits, `${width} px again`);
@@ -1217,23 +1258,6 @@ for (const [kind, width, height] of [
             await desk(page, "group.put", { group: { ...group, name: long, limits } });
             await page.waitForTimeout(400);
           }
-          // the last resort says the range when the level is focused or touched: where it lands, inside the cell
-          const quiets = page.locator(".dgrid .cell .fader.limits-quiet .level-line");
-          for (let q = 0; q < (await quiets.count()); q++) {
-            const level = quiets.nth(q);
-            if (kind === "touch") await level.tap();
-            else await level.focus();
-            await expect(level).toBeFocused();
-            const edges = await level.evaluate((el) => {
-              const cell = el.closest(".cell")!.getBoundingClientRect();
-              const range = el.querySelector(".limits-inline")!;
-              const r = range.getBoundingClientRect();
-              return { shown: getComputedStyle(range).display !== "none" && r.width > 0, inside: r.left >= cell.left && r.right <= cell.right && r.bottom <= cell.bottom, levelHidden: getComputedStyle(el.querySelector(".level-num")!).display === "none", text: range.textContent!.trim() };
-            });
-            expect(edges, "the range takes the level's place, inside the cell").toMatchObject({ shown: true, inside: true, levelHidden: true });
-            await page.evaluate("document.activeElement.blur()");
-            await expect(level.locator(".limits-inline")).toBeHidden();
-          }
         }
       });
     } finally {
@@ -1242,6 +1266,88 @@ for (const [kind, width, height] of [
     }
   });
 }
+
+/** A touch tablet page with one DCA of 1 x 3, its group named `name` (and given `limits`), the group put back at the end. */
+async function oneDca(browser: Browser, name: string, limits: object | undefined, body: (page: Page, target: string, ctx: BrowserContext) => Promise<void>): Promise<void> {
+  const { ctx, page } = await touchPage(browser, 1024, 768);
+  const target = ((await desk(page, "dashboard.list")) as Dashboard[])[0]!.widgets.find((w) => w.kind === "group-fader" && w.target)!.target as string;
+  const group = ((await desk(page, "group.list")) as { id: string; name: string }[]).find((g) => g.id === target)!;
+  try {
+    await withDashboards(page, async () => {
+      await desk(page, "group.put", { group: { ...group, name, ...(limits ? { limits } : {}) } });
+      await reviewDashboard(page, [{ kind: "group-fader", target, x: 0, y: 0, w: 1, h: 3 }]);
+      await login(page);
+      await openReview(page);
+      await body(page, target, ctx);
+    });
+  } finally {
+    await desk(page, "group.put", { group });
+    await ctx.close();
+  }
+}
+const FIT_NOW = `(() => { const f = document.querySelector(".dgrid .fader"); return { two: f.classList.contains("two-lines"), quiet: f.classList.contains("limits-quiet"), overflow: f.hasAttribute("data-overflow"), level: f.querySelector(".level-line").tabIndex, role: f.querySelector(".level-line").getAttribute("role") }; })()`;
+
+test("T8: a level that changes while it has the focus keeps the last resort measured at rest and focused", async ({ browser }) => {
+  await oneDca(browser, "Contres bleus et rouges du fond et encore quelques mots", LIMITS.scale, async (page, target) => {
+    const level = page.locator(".dgrid .fader.limits-quiet .level-line");
+    await level.tap();
+    await expect(level).toBeFocused();
+    for (const to of [0.09, 1, 0.5]) {
+      await desk(page, "group.level", { id: target, level: to });
+      await page.waitForTimeout(400);
+      await expect(level).toBeFocused(); // the user's focus was not moved by the measure
+      expect(await page.evaluate(FIT_NOW), `level ${to * 100} % while focused`).toMatchObject({ quiet: true, overflow: false, level: 0 });
+      await expect(level.locator(".limits-inline")).toBeVisible();
+    }
+    await page.evaluate("document.activeElement.blur()");
+    expect(await page.evaluate(FIT_NOW)).toMatchObject({ quiet: true, overflow: false });
+  });
+});
+
+test("T9: a lissage mark that appears on the page changes the presentation when it makes the name wrap", async ({ browser }) => {
+  await oneDca(browser, "i", undefined, async (page, target) => {
+    // a name found by measure: one line without the ≈ mark, two with it
+    const name = await page.evaluate(() => {
+      const fader = document.querySelector(".dgrid .fader")!;
+      const label = fader.querySelector(".dca-label")!;
+      const ctx = document.createElement("canvas").getContext("2d")!;
+      const cs = getComputedStyle(label);
+      ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      const room = (fader as HTMLElement).clientWidth;
+      let text = "i";
+      while (ctx.measureText(text + "i").width <= room) text += "i";
+      return { text, spare: room - ctx.measureText(text).width };
+    });
+    expect(name.spare, "the name fills the line to within a few pixels").toBeLessThan(8);
+    const group = ((await desk(page, "group.list")) as { id: string; name: string; master?: object }[]).find((g) => g.id === target)!;
+    await desk(page, "group.put", { group: { ...group, name: name.text } });
+    await page.waitForTimeout(400);
+    expect(await page.evaluate(FIT_NOW), "one line, no mark: the first presentation").toMatchObject({ two: true });
+    await desk(page, "group.put", { group: { ...group, name: name.text, master: { ...group.master, smoothing: { curve: "linear", msPerStep: 20 } } } });
+    await page.waitForTimeout(400);
+    await expect(page.locator(".dgrid .smoothed-mark")).toBeVisible();
+    // the mark wraps the name onto a second line, which the rail cannot afford: one line
+    expect(await page.evaluate(FIT_NOW), "the mark came: measured again").toMatchObject({ two: false, overflow: false });
+  });
+});
+
+test("T10: leaving the edit mode takes the colour button back, and the cell is measured again", async ({ browser }) => {
+  await oneDca(browser, "Contres bleus et rouges du fond et encore quelques mots", undefined, async (page) => {
+    expect(await page.evaluate(FIT_NOW), "playing: the colour button is there, the rail has no room for two lines").toMatchObject({ two: false });
+    await page.getByRole("button", { name: "Modifier la disposition" }).click();
+    await expect.poll(() => page.evaluate(FIT_NOW)).toMatchObject({ two: true }); // no colour button while editing
+    await page.getByRole("button", { name: "Quitter sans enregistrer" }).click();
+    await expect.poll(() => page.evaluate(FIT_NOW)).toMatchObject({ two: false });
+  });
+});
+
+test("T11: a DCA without limits that nothing fits keeps no focusable level, and says it overflows", async ({ browser }) => {
+  await oneDca(browser, "Contres bleus et rouges du fond", undefined, async (page) => {
+    // a cell too short for a rail of 40 px even with one line
+    await page.addStyleTag({ content: ".dgrid .cell { height: 100px !important; }" });
+    await expect.poll(() => page.evaluate(FIT_NOW)).toMatchObject({ overflow: true, quiet: false, role: null, level: -1 });
+  });
+});
 
 test("T6: the smoothing mark stays beside a truncated DCA name", async ({ browser }) => {
   const { ctx, page } = await touchPage(browser, 1024, 768);
