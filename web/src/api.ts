@@ -246,8 +246,8 @@ export async function me(): Promise<Role | null> {
   try {
     return await json<Role>(await fetch("/api/auth/me", { headers: { authorization: `Bearer ${sent}` } }), sent);
   } catch (e) {
-    if (e instanceof ApiError && e.status < 500 && token === sent) { // a refusal of another session than the current one says nothing about it
-      setToken(null);
+    if (e instanceof ApiError && e.status < 500) {
+      if (token === sent) setToken(null);
       return null;
     }
     throw e;

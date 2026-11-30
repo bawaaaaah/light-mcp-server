@@ -5,6 +5,30 @@ test.beforeEach(async ({ page }) => {
   await expect(page.locator("header.top")).toBeVisible();
 });
 
+test("login: a refused token shows an error and clears the field", async ({ page }) => {
+  await page.getByRole("button", { name: "Quitter" }).click();
+  const form = page.locator("form.token-login");
+  const field = form.locator("input");
+  await field.fill("invalid-ui-test-token");
+  await form.getByRole("button").click();
+
+  await expect(page.getByText("Jeton incorrect", { exact: true })).toBeVisible();
+  await expect(field).toHaveValue("");
+});
+
+test("login: an expired session returns to sign-in without a PIN error on reload", async ({ page }) => {
+  await page.route("**/api/auth/me", (route) => route.fulfill({ status: 401, json: { error: "Unauthorized" } }));
+  const refusal = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === "/api/auth/me" && response.status() === 401,
+  );
+  await page.reload();
+  const refusedResponse = await refusal;
+  expect(refusedResponse.request().headers().authorization).toBe("Bearer ui-test-token");
+
+  await expect(page.locator("form.token-login")).toBeVisible();
+  await expect(page.getByText("PIN incorrect", { exact: true })).toHaveCount(0);
+});
+
 test("mapping editor keeps keyboard focus and restores its opener", async ({ page }) => {
   await page.locator("nav.pages button", { hasText: "MIDI" }).click();
   const opener = page.getByRole("button", { name: "+ Nouveau mapping" });
