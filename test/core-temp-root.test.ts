@@ -1,8 +1,7 @@
 import { expect } from "chai";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { createServer, type AddressInfo } from "node:net";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -32,16 +31,9 @@ describe("the project's temporary root", () => {
     utimesSync(`${dir}.owner`, at, at);
   }
   const HOUR = 3600_000;
-  /** A port nobody listens on now (two suites at once must not share one). */
-  const freePort = (): Promise<number> =>
-    new Promise((found, failed) => {
-      const server = createServer();
-      server.once("error", failed);
-      server.listen(0, "127.0.0.1", () => {
-        const { port } = server.address() as AddressInfo;
-        server.close(() => found(port));
-      });
-    });
+  // HTTP takes PORT=0 (the server keeps the socket the system gives it, nothing to race for). The Art-Net port must be 1 or more
+  // in the server's configuration: a random one in a high range, so two suites at once do not meet.
+  const artnetPort = (): string => String(20_000 + randomInt(40_000));
   const rootEnv = (): NodeJS.ProcessEnv => ({ ...process.env, TMPDIR: dirname(testRoot()), TEMP: dirname(testRoot()), TMP: dirname(testRoot()) }); // the same root in a child, on any platform
 
   it("makes a run directory with its marker beside it, and removes both", () => {
@@ -125,7 +117,7 @@ describe("the project's temporary root", () => {
     try {
       symlinkSync(victim, join(root, `tst-${names[0]}.owner.${process.pid}.tmp`)); // where the first attempt would write
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EPERM") {
+      if (process.platform === "win32" && (error as NodeJS.ErrnoException).code === "EPERM") {
         rmSync(dirname(victim), { recursive: true, force: true });
         this.skip(); // Windows without the privilege to make a link to a file: this test does not apply there
       }
@@ -153,9 +145,14 @@ describe("the project's temporary root", () => {
     expect(dir.endsWith(`tst-homonymB${tag}`)).to.equal(true);
     expect(existsSync(`${homonym}.owner`), "no marker for the homonym").to.equal(false);
     expect(existsSync(join(homonym, "keep"))).to.equal(true);
-    sweepDeadRuns(root, Date.now() + 5 * HOUR);
-    expect(existsSync(join(homonym, "keep")), "not swept").to.equal(true);
     rmSync(homonym, { recursive: true, force: true });
+    // the sweep with an advanced clock runs in a root of this test's own: not on the shared one, where it would take the runs of another suite
+    const own = mkdtempSync(join(tmpdir(), "own-root-"));
+    mkdirSync(join(own, "tst-homonymC"));
+    writeFileSync(join(own, "tst-homonymC", "keep"), "1");
+    sweepDeadRuns(own, Date.now() + 5 * HOUR);
+    expect(existsSync(join(own, "tst-homonymC", "keep")), "a directory without marker is not swept").to.equal(true);
+    rmSync(own, { recursive: true, force: true });
   });
 
   it("removes entries of a run directory only if it is one now: a link that replaced it is not followed", () => {
@@ -192,7 +189,7 @@ describe("the project's temporary root", () => {
     chmodSync(join(dir, "data", "old"), 0o500); // an entry in it cannot be removed (and the server could otherwise go on)
     try {
       const server = fileURLToPath(new URL("./ui/server.ts", import.meta.url));
-      const result = spawnSync(process.execPath, ["--import=tsx", server], { env: { ...rootEnv(), UI_RUN_DIR: dir, PORT: String(await freePort()), UI_ARTNET_PORT: String(await freePort()) }, encoding: "utf8", timeout: 30_000 });
+      const result = spawnSync(process.execPath, ["--import=tsx", server], { env: { ...rootEnv(), UI_RUN_DIR: dir, PORT: "0", UI_ARTNET_PORT: artnetPort() }, encoding: "utf8", timeout: 30_000 });
       expect(result.error, "the server stopped by itself").to.equal(undefined);
       expect(result.status).to.not.equal(0);
       expect(result.stderr).to.match(/EACCES|EPERM|ENOTEMPTY/);
@@ -203,6 +200,7 @@ describe("the project's temporary root", () => {
   });
 
   it("does not follow a link that replaces its directory while a UI server runs", async function () {
+    if (process.platform === "win32") this.skip(); // the scenario stops the server with a signal
     this.timeout(90_000);
     const outside = mkdtempSync(join(tmpdir(), "outside-"));
     mkdirSync(join(outside, "data"));
@@ -210,7 +208,7 @@ describe("the project's temporary root", () => {
     writeFileSync(join(outside, "config.json"), "{}");
     const dir = run("ui");
     const server = fileURLToPath(new URL("./ui/server.ts", import.meta.url));
-    const child = spawn(process.execPath, ["--import=tsx", server], { env: { ...rootEnv(), UI_RUN_DIR: dir, PORT: String(await freePort()), UI_ARTNET_PORT: String(await freePort()) }, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, ["--import=tsx", server], { env: { ...rootEnv(), UI_RUN_DIR: dir, PORT: "0", UI_ARTNET_PORT: artnetPort() }, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     child.stdout.on("data", (data) => { out += data; });
     child.stderr.on("data", (data) => { out += data; });
@@ -221,12 +219,9 @@ describe("the project's temporary root", () => {
       symlinkSync(outside, dir, "junction");
       child.kill("SIGTERM");
       await once(child, "exit");
-    } finally {
-      child.kill("SIGKILL");
-    }
-    try {
       expect(existsSync(join(outside, "data", "witness")) && existsSync(join(outside, "config.json")), "the witnesses outside the run").to.equal(true);
     } finally {
+      child.kill("SIGKILL");
       rmSync(dir, { force: true });
       rmSync(`${dir}.moved`, { recursive: true, force: true });
       rmSync(outside, { recursive: true, force: true });
