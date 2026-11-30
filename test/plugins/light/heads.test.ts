@@ -1309,6 +1309,11 @@ describe("heads: a cautious deduction", () => {
       ["Reset P/T fade on", undefined, "function"],
       ["Reset P/T fade off", undefined, "level"],
       ["Str\u00f4be", undefined, "function"], ["Scandium", undefined, "level"], ["Soundproof", undefined, "level"], ["Changeover", undefined, "level"],
+      // NFKC and no dropped character: full-width forms read as plain, a symbol or a word of another script breaks a negation; a whole unit after « per »; « s2l » only whole
+      ["\uff33\uff34\uff32\uff2f\uff22\uff25", undefined, "function"], ["Red 10\uff28\uff5a", undefined, "function"], ["Red \u3390", undefined, "function"],
+      ["No strobe \u279c 10", undefined, "function"], ["No strobe \u2011 10", undefined, "function"], ["No strobe - (10)", undefined, "function"], ["No strobe \u6700\u5927", undefined, "function"],
+      ["Red \u00b7 Strobe", undefined, "function"], ["No strobe 2.5", undefined, "function"], ["No strobe to 2.5%", undefined, "level"],
+      ["Red per section", undefined, "level"], ["S2Light blue", undefined, "level"], ["Cyclamen pink", undefined, "level"], ["Cycling", undefined, "function"],
       ["Fader", undefined, "level"],
       ["Rotating", undefined, "function"],
       ["Scanner", undefined, "function"],
