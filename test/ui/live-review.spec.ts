@@ -1136,8 +1136,11 @@ const READ_CELLS = `(() => {
     fader.className = classes.join(" ");
     const visible = (el) => !!el && getComputedStyle(el).display !== "none" && el.getBoundingClientRect().width > 0 && inside(el);
     const shownLimits = [fader.querySelector(".limits"), fader.querySelector(".limits-inline")].find(visible);
+    const name = fader.querySelector(".dca-name");
+    const lines = Math.round(name.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(fader.querySelector(".dca-label")).lineHeight));
+    const level = fader.querySelector(".level-line");
     const described = fader.querySelector("input[type=range]").getAttribute("aria-describedby");
-    return { ...now, current, earlierFit, shownText: shownLimits ? shownLimits.textContent.trim() : null, quiet: current === 3, describedText: described ? document.getElementById(described)?.textContent.trim() : null, level: fader.querySelector(".level-line").tabIndex, title: fader.querySelector(".dca-label").getAttribute("title") };
+    return { ...now, overflow: fader.hasAttribute("data-overflow"), lines, role: level.getAttribute("role"), labelledBy: level.getAttribute("aria-labelledby"), hiddenDescription: described ? document.getElementById(described)?.hidden === true : null, current, earlierFit, shownText: shownLimits ? shownLimits.textContent.trim() : null, quiet: current === 3, describedText: described ? document.getElementById(described)?.textContent.trim() : null, level: fader.querySelector(".level-line").tabIndex, title: fader.querySelector(".dca-label").getAttribute("title") };
   });
 })()`;
 for (const [kind, width, height] of [
@@ -1155,14 +1158,22 @@ for (const [kind, width, height] of [
     const long = "Contres bleus et rouges du fond et encore quelques mots pour le voir";
     const sizes = NAME_SIZES[kind];
     const check = async (mode: string, limits: unknown, at: string) => {
-      const cells = (await page.evaluate(READ_CELLS)) as { fits: boolean; current: number; earlierFit: boolean[]; shownText: string | null; quiet: boolean; describedText: string | null; level: number; title: string }[];
+      const cells = (await page.evaluate(READ_CELLS)) as { overflow: boolean; lines: number; role: string | null; labelledBy: string | null; hiddenDescription: boolean | null; fits: boolean; current: number; earlierFit: boolean[]; shownText: string | null; quiet: boolean; describedText: string | null; level: number; title: string }[];
       for (const [i, [w, h]] of sizes.entries()) {
         const got = cells[i]!;
         const where = `${w}x${h}, limits ${mode}, ${at}`;
         expect(got.fits, `${where}: nothing past the cell's edges, a rail of 40 px`).toBe(true);
+        // the focused state too; a window narrowed by 180 px can leave no presentation that fits (the narrowest stays, and says so)
+        if (at.startsWith(String(width))) expect(got.overflow, `${where}: the cell does not report an overflow`).toBe(false);
+        if (kind === "touch" && width === 820 && at === "640 px" && w === 1 && h === 3 && mode === "scale") expect(got.overflow, `${where}: nothing fits, and the cell says so`).toBe(true);
         expect(got.earlierFit.some(Boolean), `${where}: each earlier presentation would not have fit`).toBe(false);
         expect(got.title, where).toBe(long);
+        // the name as drawn: two lines in the first presentation (a name long enough for them), one in the others
+        expect(got.lines, `${where}: the lines of the name`).toBe(got.current === 0 ? 2 : 1);
+        expect(got.role, `${where}: the level is a named group only in the last resort`).toBe(got.quiet ? "group" : null);
         if (!limits) continue;
+        expect(got.hiddenDescription, `${where}: the description is read by reference, not met in the reading order`).toBe(true);
+        if (got.quiet) expect(got.labelledBy, where).not.toBeNull();
         const text = mode === "scale" ? "10–90 % ↕" : "10–90 %";
         expect(got.describedText, `${where}: the fader is described by its range`).toContain(text);
         if (got.quiet) {
@@ -1189,22 +1200,39 @@ for (const [kind, width, height] of [
           await page.setViewportSize({ width, height });
           await page.waitForTimeout(250);
           await check(mode, limits, `${width} px again`);
-          // what the cell says changes while the page stays: the limits become wider (a ↕), the cell is measured again
+          // what the cell says changes while the page stays: the limits become wider (a ↕), the level gets more digits, the
+          // lissage mark appears: each time the cell is measured again, though its size is the same
           if (mode === "clamp") {
             await desk(page, "group.put", { group: { ...group, name: long, limits: LIMITS.scale } });
             await page.waitForTimeout(400);
             await check("scale", LIMITS.scale, `${width} px, limits changed live`);
+            for (const level of [0.09, 1]) {
+              await desk(page, "group.level", { id: target, level });
+              await page.waitForTimeout(400);
+              await check("scale", LIMITS.scale, `${width} px, level ${level * 100} % live`);
+            }
+            await desk(page, "group.put", { group: { ...group, name: long, limits: LIMITS.scale, master: { ...(group as { master?: object }).master, smoothing: { curve: "linear", msPerStep: 20 } } } });
+            await page.waitForTimeout(400);
+            await check("scale", LIMITS.scale, `${width} px, smoothing live`);
             await desk(page, "group.put", { group: { ...group, name: long, limits } });
             await page.waitForTimeout(400);
           }
-          // the last resort says the range when the level is focused
-          const quiet = page.locator(".dgrid .cell .fader.limits-quiet .level-line").first();
-          if (await quiet.count()) {
-            await quiet.focus();
-            await expect(quiet.locator(".limits-inline")).toBeVisible();
-            await expect(quiet.locator(".level-num")).toBeHidden();
+          // the last resort says the range when the level is focused or touched: where it lands, inside the cell
+          const quiets = page.locator(".dgrid .cell .fader.limits-quiet .level-line");
+          for (let q = 0; q < (await quiets.count()); q++) {
+            const level = quiets.nth(q);
+            if (kind === "touch") await level.tap();
+            else await level.focus();
+            await expect(level).toBeFocused();
+            const edges = await level.evaluate((el) => {
+              const cell = el.closest(".cell")!.getBoundingClientRect();
+              const range = el.querySelector(".limits-inline")!;
+              const r = range.getBoundingClientRect();
+              return { shown: getComputedStyle(range).display !== "none" && r.width > 0, inside: r.left >= cell.left && r.right <= cell.right && r.bottom <= cell.bottom, levelHidden: getComputedStyle(el.querySelector(".level-num")!).display === "none", text: range.textContent!.trim() };
+            });
+            expect(edges, "the range takes the level's place, inside the cell").toMatchObject({ shown: true, inside: true, levelHidden: true });
             await page.evaluate("document.activeElement.blur()");
-            await expect(quiet.locator(".limits-inline")).toBeHidden();
+            await expect(level.locator(".limits-inline")).toBeHidden();
           }
         }
       });
