@@ -56,4 +56,13 @@ describe("partial looks: the badge and the « lights » flag of look.list", () =
     const [r] = (await run("look.list")) as Row[];
     expect([r!.partialKind, r!.lights]).to.deep.equal(["partial", true]);
   });
+
+  it("group.list names the fixtures of a group, sub-groups included, for the editor's choice of lyres", async () => {
+    const run = await plugin();
+    await run("group.put", { group: { id: "lyres", name: "Lyres", members: { fixtures: ["spot"] } } });
+    await run("group.put", { group: { id: "tout", name: "Tout", members: { fixtures: ["bar"], groups: ["lyres"] } } });
+    const groups = (await run("group.list")) as { id: string; fixtureIds: string[] }[];
+    expect(groups.find((g) => g.id === "lyres")!.fixtureIds).to.deep.equal(["spot"]);
+    expect(groups.find((g) => g.id === "tout")!.fixtureIds.sort()).to.deep.equal(["bar", "spot"]);
+  });
 });

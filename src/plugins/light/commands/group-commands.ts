@@ -23,9 +23,9 @@ export function registerGroupCommands(common: ShowCommandScope): void {
     }
   };
   // ---- groups
-  reg.register({ name: "group.list", title: "Groupes", titleEn: "Groups", description: "Groups (members, sub-groups, selector, master, exclusive, limits) with their effective level and fixtureCount, the fixtures they gather now (a live selector and sub-groups included).", right: "dashboards:view", readOnly: true, profiles: ["setup", "design", "live"], schema: z.object({}), run: () => {
+  reg.register({ name: "group.list", title: "Groupes", titleEn: "Groups", description: "Groups (members, sub-groups, selector, master, exclusive, limits) with their effective level, fixtureCount and fixtureIds (the fixtures they gather now, a live selector and sub-groups included).", right: "dashboards:view", readOnly: true, profiles: ["setup", "design", "live"], schema: z.object({}), run: () => {
       const index = show.dcaIndex(); // one snapshot for every group's level
-      return show.groups.list().map((g) => ({ ...g, effectiveLevel: show.effectiveLevel(g.id, index), fixtureCount: show.fixturesOf(g.id).size }));
+      return show.groups.list().map((g) => ({ ...g, effectiveLevel: show.effectiveLevel(g.id, index), fixtureCount: show.fixturesOf(g.id).size, fixtureIds: [...show.fixturesOf(g.id)] }));
     },
   });
   reg.register({ name: "group.put", title: "Groupe", titleEn: "Group", hints: "I", changes: ["groups"], description: "Creates or updates a unified group: members (fixtures, looks, sub-groups), selector, optional master, exclusive, limits, included/excluded presets.", right: "show:write", profiles: ["setup", "design"], schema: z.object({ group: GroupSchema }), run: ({ group }) => {

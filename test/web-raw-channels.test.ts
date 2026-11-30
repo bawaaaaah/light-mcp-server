@@ -1,0 +1,61 @@
+import { expect } from "chai";
+import { channelsByName, columnsOf, defaultRawValue, fromPercent, rawClassOfTarget, targetsNamed, toPercent, type FixtureInfo } from "../web/src/raw-channels.js";
+
+const gobo = { offset: 5, name: "Gobo Wheel", attribute: "other", ranges: [{ min: 0, max: 9, name: "Open" }, { min: 10, max: 19, name: "Dots" }, { min: 40, max: 255, name: "Shake" }] };
+const dimmer = { offset: 7, name: "Dimmer", attribute: "intensity" };
+const spot = (id: string, name: string, shift = 0): FixtureInfo => ({ id, name, channels: [{ ...gobo, offset: gobo.offset + shift }, { ...dimmer, offset: dimmer.offset + shift }] });
+const all: FixtureInfo[] = [spot("a", "Lyre A"), spot("b", "Lyre B", 1), { id: "c", name: "Barre", channels: [{ offset: 0, name: "Dimmer", attribute: "intensity" }] }];
+
+describe("raw channels: the value a channel starts with", () => {
+  it("a dimmer starts at full, a wheel on its open slot, anything else at 0", () => {
+    expect(defaultRawValue(dimmer)).to.equal(255);
+    expect(defaultRawValue(gobo)).to.equal(0); // « Open » is 0–9
+    expect(defaultRawValue({ attribute: "other", ranges: [{ min: 0, max: 15, name: "Shake" }, { min: 16, max: 31, name: "Open" }, { min: 32, max: 255, name: "Dots" }] })).to.equal(16);
+    expect(defaultRawValue({ attribute: "other", ranges: [{ min: 0, max: 9, name: "No prism" }, { min: 10, max: 255, name: "3 facets" }] })).to.equal(0);
+    expect(defaultRawValue({ attribute: "other" })).to.equal(0);
+    expect(defaultRawValue(undefined)).to.equal(0);
+  });
+
+  it("never lands on the last byte of a wheel with no open slot", () => {
+    expect(defaultRawValue({ attribute: "other", ranges: [{ min: 0, max: 9, name: "Dots" }, { min: 10, max: 255, name: "Shake" }] })).to.equal(0);
+  });
+});
+
+describe("raw channels: percentages", () => {
+  it("60 % is the byte 153 and back, and the ends are exact", () => {
+    expect(fromPercent(60)).to.equal(153);
+    expect(toPercent(153)).to.equal(60);
+    expect([fromPercent(0), fromPercent(100), fromPercent(150), fromPercent(-5)]).to.deep.equal([0, 255, 255, 0]);
+    for (let p = 0; p <= 100; p++) expect(toPercent(fromPercent(p))).to.equal(p); // the field never drifts from what was typed
+  });
+});
+
+describe("raw channels: by name on several fixtures", () => {
+  it("offers each name once with the number of fixtures that have it", () => {
+    expect(channelsByName(all, ["a", "b", "c"])).to.deep.equal([{ name: "Gobo Wheel", fixtures: 2 }, { name: "Dimmer", fixtures: 3 }]);
+    expect(channelsByName(all, ["c"])).to.deep.equal([{ name: "Dimmer", fixtures: 1 }]);
+  });
+
+  it("gives the channel's own offset on each fixture that has it", () => {
+    expect(targetsNamed(all, ["a", "b", "c"], "Gobo Wheel").map((x) => x.target)).to.deep.equal([{ fixture: "a", offset: 5 }, { fixture: "b", offset: 6 }]);
+    expect(targetsNamed(all, ["a", "b", "c"], "dimmer").map((x) => x.target)).to.deep.equal([{ fixture: "a", offset: 7 }, { fixture: "b", offset: 8 }, { fixture: "c", offset: 0 }]);
+  });
+
+  it("makes one column of the same channel on several fixtures, a column of its own for another function set", () => {
+    const targets = [{ fixture: "a", offset: 5 }, { fixture: "b", offset: 6 }, { fixture: "a", offset: 7 }];
+    const columns = columnsOf(targets, all, "canal");
+    expect(columns.map((c) => [c.name, c.at, c.fixtures])).to.deep.equal([["Gobo Wheel", [0, 1], ["Lyre A", "Lyre B"]], ["Dimmer", [2], ["Lyre A"]]]);
+    const other: FixtureInfo[] = [...all, { id: "d", name: "Lyre D", channels: [{ ...gobo, offset: 5, ranges: [{ min: 0, max: 255, name: "Open" }] }] }];
+    expect(columnsOf([{ fixture: "a", offset: 5 }, { fixture: "d", offset: 5 }], other, "canal")).to.have.length(2);
+  });
+
+  it("a channel of a fixture with no definition is a column by its number", () => {
+    const [column] = columnsOf([{ fixture: "z", offset: 2 }], all, "canal");
+    expect([column!.name, column!.channel]).to.deep.equal(["canal 3", undefined]);
+  });
+
+  it("tells the class of each target for the partial look's badge", () => {
+    const classOf = rawClassOfTarget(all);
+    expect([classOf({ fixture: "a", offset: 5 }), classOf({ fixture: "a", offset: 7 }), classOf({ fixture: "z", offset: 1 })]).to.deep.equal(["machine", "dimmer", "machine"]);
+  });
+});
