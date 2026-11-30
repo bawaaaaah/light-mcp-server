@@ -3540,9 +3540,9 @@ test("canvas editor on a phone: the question about the looks shows on screen, ta
     await expect(impact).toBeFocused(); // on the question, not on a button a key still on its way would press
     // Tab from the question itself goes on into its answers, not back to the top of the editor
     await page.keyboard.press("Tab");
-    expect(await page.evaluate<boolean>("Boolean(document.activeElement?.closest('[role=alertdialog]'))")).toBe(true);
+    await expect(impact.getByLabel(/Adapter aussi les pas aux gestes suivants/)).toBeFocused(); // its first answer, not the top of the editor
     await page.keyboard.press("Shift+Tab");
-    await page.evaluate("document.querySelector('[role=alertdialog]').focus()"); // the state the editor leaves it in
+    await impact.focus(); // the state the editor leaves it in
     await expect(dialog.getByRole("button", { name: "Dupliquer" })).toBeDisabled(); // the gestures wait for the answer
     const [panel, preview] = [(await impact.boundingBox())!, (await impact.locator(".steps-compare").boundingBox())!];
     expect(panel.x + panel.width).toBeLessThanOrEqual(390);
@@ -5593,31 +5593,26 @@ test("an editor window with no way out keeps Tab inside, and Escape does not clo
   await page.getByRole("button", { name: "+ Nouveau groupe" }).click();
   const editor = page.locator(".group-editor");
   await expect(editor).toBeVisible();
-  // the window's tab stops, in order, by name: the last goes to the first on Tab, the first to the last on Shift+Tab
-  const stops = () =>
-    page.evaluate(() => {
-      const box = document.querySelector("[role=dialog]")!;
-      const items = [...box.querySelectorAll<HTMLElement>("input, select, textarea, button, summary, [href], [tabindex]")].filter((el) => el.tabIndex >= 0 && !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0);
-      const name = (el: Element) => el.getAttribute("aria-label") || el.textContent?.trim() || el.id || el.tagName;
-      return { count: items.length, first: name(items[0]!), last: name(items[items.length - 1]!), firstIsActive: document.activeElement === items[0], lastIsActive: document.activeElement === items[items.length - 1] };
-    });
-  const named = (which: "first" | "last") =>
-    page.evaluate((w) => {
-      const items = [...document.querySelector("[role=dialog]")!.querySelectorAll<HTMLElement>("input, select, textarea, button, summary, [href], [tabindex]")].filter((el) => el.tabIndex >= 0 && !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0);
-      (w === "first" ? items[0]! : items[items.length - 1]!).focus();
-    }, which);
-  const before = await stops();
-  expect(before.count).toBeGreaterThan(3);
-  expect(before).toMatchObject({ first: "INPUT", last: "Fermer" }); // the name field first, the close button last
-  await named("last");
+  // the controls by role and label: the name field first, then the DCA box ... the close button last
+  const name = editor.getByRole("textbox", { name: "Nom", exact: true });
+  const dca = editor.getByRole("checkbox", { name: "DCA", exact: true });
+  const close = editor.getByRole("button", { name: "Fermer", exact: true });
+  await close.focus();
   await page.keyboard.press("Tab");
-  expect(await stops(), `Tab from « ${before.last} » did not go to « ${before.first} »`).toMatchObject({ firstIsActive: true });
+  await expect(name, "Tab from the last control goes to the first").toBeFocused();
   await page.keyboard.press("Shift+Tab");
-  expect(await stops(), `Shift+Tab from « ${before.first} » did not go to « ${before.last} »`).toMatchObject({ lastIsActive: true });
-  // and in the middle it simply moves on
-  await named("first");
+  await expect(close, "Shift+Tab from the first control goes to the last").toBeFocused();
+  await name.focus();
   await page.keyboard.press("Tab");
-  expect(await stops()).toMatchObject({ firstIsActive: false, lastIsActive: false });
+  await expect(dca, "in the middle Tab simply moves on").toBeFocused();
+  // from the window itself (it takes the focus, not being a tab stop): in either direction the focus stays inside
+  const box = page.locator("[role=dialog]").last();
+  await box.evaluate((el) => el.focus());
+  await page.keyboard.press("Shift+Tab");
+  await expect(close, "Shift+Tab from the window itself goes round to the last control").toBeFocused();
+  await box.evaluate((el) => el.focus());
+  await page.keyboard.press("Tab");
+  await expect(name, "Tab from the window itself goes to the first control").toBeFocused();
   await page.keyboard.press("Escape");
   await expect(editor).toBeVisible(); // an edit is never lost to a key
   await editor.getByRole("button", { name: "Fermer", exact: true }).click();
