@@ -222,7 +222,7 @@ describe("the project's temporary root", () => {
       expect(existsSync(join(outside, "data", "witness")) && existsSync(join(outside, "config.json")), "the witnesses outside the run").to.equal(true);
     } finally {
       child.kill("SIGKILL");
-      rmSync(dir, { force: true });
+      rmSync(dir, { recursive: true, force: true }); // a directory if the server never started, else the link (never followed)
       rmSync(`${dir}.moved`, { recursive: true, force: true });
       rmSync(outside, { recursive: true, force: true });
     }
