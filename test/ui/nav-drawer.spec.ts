@@ -289,3 +289,38 @@ test("iPhone 15: the last line of a long page can be scrolled clear of the fixed
     .toBeLessThanOrEqual(fab.y);
   await page.context().close();
 });
+
+test("iPhone 15: a session lost behind the open drawer unlocks the page, and the drawer is closed after signing in again", async () => {
+  const context = await browser.newContext({ ...devices["iPhone 15"]!, locale: "fr-FR", baseURL: base });
+  const page = await context.newPage();
+  // the calls the page makes once signed in are held, then refused: the session is gone (revoked, expired)
+  let refuse!: () => void;
+  const held = new Promise<void>((done) => (refuse = done));
+  let holding = true;
+  await page.route("**/api/plugins/light/**", async (route) => {
+    if (!holding) return route.continue();
+    await held;
+    return route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "session ended" }) });
+  });
+  await page.goto("/");
+  await page.locator("form.pin-login select").selectOption("regisseur");
+  await page.getByPlaceholder(/PIN/).fill("1234");
+  await page.locator("form.pin-login button[type=submit]").click();
+  await expect(page.locator("header.top")).toBeVisible();
+  await burger(page).click();
+  await expect(drawer(page)).toBeVisible();
+  expect(await page.evaluate("document.body.style.overflow")).toBe("hidden");
+  holding = false;
+  refuse();
+  await expect(page.locator("form.pin-login")).toBeVisible();
+  // the sign-in page scrolls again (the lock went with the drawer)
+  expect(await page.evaluate("document.body.style.overflow")).not.toBe("hidden");
+  await page.locator("form.pin-login select").selectOption("regisseur");
+  await page.getByPlaceholder(/PIN/).fill("1234");
+  await page.locator("form.pin-login button[type=submit]").click();
+  await expect(page.locator("header.top")).toBeVisible();
+  await expect(drawer(page)).toBeHidden();
+  await expect(page.locator(".app")).not.toHaveClass(/drawer-open/);
+  expect(await page.evaluate("document.body.style.overflow")).not.toBe("hidden");
+  await context.close();
+});
