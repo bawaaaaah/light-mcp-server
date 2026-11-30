@@ -3,7 +3,7 @@ import type { FadeRangesView } from "../../src/plugins/light/venue/fade-ranges.j
 import { parseQxf } from "../../src/plugins/light/venue/qxf-import.js";
 import type { WheelOverrides } from "../../src/plugins/light/venue/overrides.js";
 import type { QxfDraft } from "../../src/plugins/light/venue/qxf-draft.js";
-import { command, trackLibraryTrash } from "./command.js";
+import { command as rawCommand, trackLibrary, type LibraryScenario } from "./command.js";
 
 const manufacturer = "Test Editor";
 const movingModel = "Lyre 16 bits";
@@ -25,21 +25,22 @@ function editorOf(page: Page): Locator {
   return page.getByRole("dialog", { name: "Éditeur de définition", exact: true });
 }
 
-let trash: Awaited<ReturnType<typeof trackLibraryTrash>> | undefined;
+// What a scenario adds to the library is recorded from the answers of its own actions, and removed after it: nothing else (what was there, a definition of the same
+// manufacturer included) is ever touched. The commands the tests make themselves go through `command` below, which records them.
+let scenario: LibraryScenario | undefined;
+const command = <T = unknown>(_request: unknown, name: string, data: unknown = {}): Promise<T> => scenario!.call<T>(name, data);
 test.beforeEach(async ({ request, page }) => {
-  trash = undefined;
-  trash = await trackLibraryTrash(request, page);
+  scenario = undefined;
+  scenario = await trackLibrary(request, page);
+  // the fixture of these scenarios is theirs: it must not be there already (it is removed after them)
+  expect((await rawCommand<{ id: string }[]>(request, "venue.fixture.list")).some(({ id }) => id === fixedId), `a fixture «${fixedId}» exists already: not ours to remove`).toBe(false);
 });
 
 test.afterEach(async ({ request }) => {
-  if (!trash) return;
-  const fixtures = await command<{ id: string }[]>(request, "venue.fixture.list");
-  if (fixtures.some(({ id }) => id === fixedId)) await command(request, "venue.fixture.delete", { id: fixedId });
-  const library = await command<{ definitions: { id: string; manufacturer: string }[] }>(request, "library.list");
-  for (const row of library.definitions.filter((item) => item.manufacturer === manufacturer && item.id.startsWith("venue/"))) {
-    await trash.delete({ id: row.id, force: true });
-  }
-  await trash.purge();
+  if (!scenario) return;
+  const fixtures = await rawCommand<{ id: string }[]>(request, "venue.fixture.list");
+  if (fixtures.some(({ id }) => id === fixedId)) await rawCommand(request, "venue.fixture.delete", { id: fixedId }); // absent before, so it is this scenario's
+  await scenario.cleanup();
 });
 
 async function addChannel(editor: Locator, name: string, group: string, preset?: string): Promise<void> {

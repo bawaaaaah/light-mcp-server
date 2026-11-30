@@ -1,8 +1,8 @@
-import { expect, test, type APIRequestContext, type Dialog, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Dialog, type Locator, type Page } from "@playwright/test";
 import type { GoboReference } from "../../src/plugins/light/venue/gobo-reference.js";
 import { MAX_GOBO_IMAGE_BYTES } from "../../src/plugins/light/venue/gobo-limits.js";
 import type { QxfDraft } from "../../src/plugins/light/venue/qxf-draft.js";
-import { command, trackLibraryTrash } from "./command.js";
+import { trackLibrary, type LibraryScenario } from "./command.js";
 
 const manufacturer = "Test Artwork";
 const model = "Spot Rosace";
@@ -25,8 +25,6 @@ const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="48" heig
   <circle cx="24" cy="24" r="5" fill="#05080c"/>
 </svg>`);
 
-const definitions = (request: APIRequestContext) =>
-  command<{ definitions: { id: string; manufacturer: string }[] }>(request, "library.list");
 
 async function chooseFile(page: Page, button: Locator, name: string, mimeType: string, buffer: Buffer): Promise<void> {
   const chooser = page.waitForEvent("filechooser");
@@ -45,19 +43,17 @@ async function openSavedEditor(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Modifier la définition…" }).click();
 }
 
-let trash: Awaited<ReturnType<typeof trackLibraryTrash>> | undefined;
+// What a scenario adds to the library is recorded from the answers of its own actions, and removed after it: nothing else is ever touched.
+// The commands the tests make themselves go through `command`, which records them.
+let scenario: LibraryScenario | undefined;
+const command = <T = unknown>(_request: unknown, name: string, data: unknown = {}): Promise<T> => scenario!.call<T>(name, data);
 test.beforeEach(async ({ request, page }) => {
-  trash = undefined;
-  trash = await trackLibraryTrash(request, page);
+  scenario = undefined;
+  scenario = await trackLibrary(request, page);
 });
 
-test.afterEach(async ({ request }) => {
-  if (!trash) return;
-  const library = await definitions(request);
-  for (const row of library.definitions.filter((item) => item.manufacturer === manufacturer && item.id.startsWith("venue/"))) {
-    await trash.delete({ id: row.id, force: true });
-  }
-  await trash.purge();
+test.afterEach(async () => {
+  if (scenario) await scenario.cleanup();
 });
 
 for (const [layout, width, height, format] of [
@@ -142,7 +138,7 @@ for (const [layout, width, height, format] of [
     await expect(review.getByRole("heading", { name: "Images modifiées" })).toBeVisible();
     await expect(review.getByRole("img", { name: "Image de Rosace" })).toHaveJSProperty("naturalWidth", 48);
     await snap(editor, `${layout}-save-preview`);
-    expect((await definitions(request)).definitions.some((row) => row.manufacturer === manufacturer)).toBe(false);
+    expect((await scenario!.created()).definitions, "nothing saved yet").toEqual([]); // the scenario's own saves, read from their answers
     await editor.getByRole("button", { name: "Enregistrer la définition" }).click();
     await expect(editor.getByRole("status").filter({ hasText: "Définition enregistrée." })).toBeVisible();
     await channels.click();
@@ -150,7 +146,7 @@ for (const [layout, width, height, format] of [
     await expect(range.getByRole("spinbutton", { name: "Min", exact: true })).toHaveValue("32");
     await expect(range.getByRole("spinbutton", { name: "Max", exact: true })).toHaveValue("255");
 
-    const id = (await definitions(request)).definitions.find((row) => row.manufacturer === manufacturer)?.id;
+    const id = (await scenario!.created()).definitions[0]; // the definition this scenario saved, from the answer of its save
     expect(id).toMatch(/^venue\//);
     const reopened = await command<{ draft: QxfDraft; images: GoboReference[] }>(request, "library.edit.open", { source: { kind: "library", action: "edit", id } });
     const gobo = reopened.draft.channels[0]?.capabilities[1];
@@ -254,7 +250,7 @@ test.describe("generic gobo patterns", () => {
     await editor.getByRole("button", { name: "Vérifier avant d’enregistrer" }).click();
     await editor.getByRole("button", { name: "Enregistrer la définition" }).click();
     await expect(editor.getByRole("status").filter({ hasText: "Définition enregistrée." })).toBeVisible();
-    const id = (await definitions(request)).definitions.find((row) => row.manufacturer === manufacturer)?.id;
+    const id = (await scenario!.created()).definitions[0]; // the definition this scenario saved, from the answer of its save
     const { draft } = await command<{ draft: QxfDraft }>(request, "library.edit.open", { source: { kind: "library", action: "edit", id } });
     const [open, rosette] = draft.channels[0].capabilities;
     expect(open.image).toMatch(/^light-gobos\/[a-f0-9]{64}\.svg$/);
@@ -287,7 +283,7 @@ phoneTest("waits for an artwork attachment before reopening a changed source", a
   await expect(editor.getByRole("status").filter({ hasText: "Définition enregistrée." })).toBeVisible();
   const notes = editor.getByRole("textbox", { name: "Notes", exact: true });
   await notes.fill("Brouillon local");
-  const id = (await definitions(request)).definitions.find((row) => row.manufacturer === manufacturer)?.id;
+  const id = (await scenario!.created()).definitions[0]; // the definition this scenario saved, from the answer of its save
   const source = { kind: "library", action: "edit", id };
   const { draft, version } = await command<{ draft: QxfDraft; version: string }>(request, "library.edit.open", { source });
   const external = { source, version, draft: { ...draft, notes: "Note enregistrée ailleurs" } };

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { command, trackLibraryTrash } from "./command.js";
+import { trackLibrary, type LibraryScenario } from "./command.js";
 
 async function signIn(page: Page): Promise<void> {
   await page.goto("/");
@@ -27,23 +27,17 @@ async function api(page: Page, name: string, args: unknown = {}): Promise<unknow
   );
 }
 
-/** The library as the server starts it: what a test adds (copies, aliases, the trash) goes again after it, passed or not. */
-type Listing = { definitions: { id: string; folder: string }[]; aliases: { id: string }[] };
-let before: { ids: Set<string>; aliases: Set<string> } | undefined;
-let trash: Awaited<ReturnType<typeof trackLibraryTrash>> | undefined;
+/**
+ * What a test adds (copies, aliases, the trash) goes again after it, passed or not: recorded from the answers of the test's own actions, removed
+ * one by one, and the library, its aliases and its trash are checked to be as they were. Nothing else is ever touched.
+ */
+let scenario: LibraryScenario | undefined;
 test.beforeEach(async ({ request, page }) => {
-  before = undefined;
-  trash = undefined;
-  const list = await command<Listing>(request, "library.list");
-  trash = await trackLibraryTrash(request, page);
-  before = { ids: new Set(list.definitions.map((d) => d.id)), aliases: new Set(list.aliases.map((a) => a.id)) };
+  scenario = undefined;
+  scenario = await trackLibrary(request, page);
 });
-test.afterEach(async ({ request }) => {
-  if (!before || !trash) return;
-  const list = await command<Listing>(request, "library.list");
-  for (const a of list.aliases) if (!before.aliases.has(a.id)) await command(request, "library.unalias", { id: a.id });
-  for (const d of list.definitions) if (d.folder !== "builtin" && !before.ids.has(d.id)) await trash.delete({ id: d.id, force: true, dropAliases: true });
-  await trash.purge();
+test.afterEach(async () => {
+  if (scenario) await scenario.cleanup();
 });
 
 const row = (page: Page, model: string) => page.locator("table.library-table tbody tr", { has: page.locator(".model", { hasText: new RegExp(`^${model.replace(/[()]/g, "\\$&")}$`) }) });
@@ -166,6 +160,7 @@ for (const [label, viewport, mobile] of [
   test(`library on a ${label} by touch: 44 px controls, a long press opens the menu, nothing wider than the screen`, async ({ browser, baseURL }) => {
     const ctx = await browser.newContext({ hasTouch: true, isMobile: mobile, viewport, baseURL, locale: "fr-FR" });
     const page = await ctx.newPage();
+    scenario!.watch(page); // this page is the test's own: what it creates is recorded too
     const errors = watchErrors(page);
     await signIn(page);
     // a long model and file name must wrap or scroll inside the table, never widen the page
