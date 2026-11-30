@@ -672,9 +672,9 @@ describe("heads: a cautious deduction", () => {
       for (const off of ["Blackout", "Black", "Dark", "Closed", "No effect", "Not used", "Unused", "Nothing", "Min", "Off"]) expect(first(off), off).to.equal(127);
     });
 
-    it("keeps only the names that say a level: an unknown name ends the level range, and a percentage needs its name or nothing else", () => {
-      expect(colourCeiling(channel("Red", [[0, 99, "Red"], [100, 199, "Pink"], [200, 255, "Strobe"]]))).to.equal(99);
-      expect(colourCeiling(channel("Red", [[0, 99, "Red"], [100, 199, "Master 0-100%"], [200, 255, "Strobe"]]))).to.equal(99);
+    it("keeps paintable every range that names no function, known or not: an unknown name no longer ends the level range", () => {
+      expect(colourCeiling(channel("Red", [[0, 99, "Red"], [100, 199, "Pink"], [200, 255, "Strobe"]]))).to.equal(199);
+      expect(colourCeiling(channel("Red", [[0, 99, "Red"], [100, 199, "Master 0-100%"], [200, 255, "Strobe"]]))).to.equal(199);
       expect(colourCeiling(channel("Cyan", [[0, 128, "0-100%"], [129, 255, "Forward spin"]], "cyan"))).to.equal(undefined);
       expect(colourCeiling(channel("Red", [[0, 128, "0-100%"], [129, 255, "Forward spin"]]))).to.equal(128);
     });
@@ -685,25 +685,18 @@ describe("heads: a cautious deduction", () => {
       expect(functionAbove(channel("Red", [[0, 255, "Red"]]), 100)).to.equal(undefined);
     });
 
-    it("leaves unpainted a channel whose only range is a function, and does not take « No dimmer - Strobe » for a neutral range", () => {
+    it("leaves unpainted a channel whose only range names a function, and keeps painted one that names none", () => {
       const only = channel("Red", [[0, 255, "Strobe"]]);
       expect(colourCeiling(only)).to.equal(undefined);
       expect(plainColour(only)).to.equal(undefined);
-      expect(colourCeiling(channel("Red", [[0, 255, "Red"]]))).to.equal(255);
-      // the same predicate for one range as for several: an effect or « No dimmer - Strobe » alone is no colour
-      for (const name of ["Strength 0-100%", "0-100%", "0 - 100% (or FADE TIME when Custom 1-10 is activated)", "Amount 0-100% (or Strobe)"]) expect(colourCeiling(channel("Red", [[0, 255, name]])), name).to.equal(255);
-      // a function word only inside brackets does not stop a percentage from being a level; without a percentage it names no level
-      expect(colourCeiling(channel("Red", [[0, 255, "Amount 0-100% (or Strobe)"]]))).to.equal(255);
-      expect(colourCeiling(channel("Red", [[0, 255, "Amount (Strobe)"]]))).to.equal(undefined);
-      for (const name of ["Strobe 0-100%", "Strobe speed 0 - 100%", "0-100% Strobe", "0 - 100% strobe speed", "100% strobe"]) expect(colourCeiling(channel("Red", [[0, 255, name]])), name).to.equal(undefined);
-      for (const name of ["Rainbow", "Colour fade", "No dimmer - Strobe", "Sound active"]) expect(colourCeiling(channel("Red", [[0, 255, name]])), name).to.equal(undefined);
-      for (const name of ["Green or Fade Time", "Red 1 / Program color select", "Cyan color fading", "0 - 100% (or FADE TIME when Custom is active)"]) expect(colourCeiling(channel("Red", [[0, 255, name]])), name).to.equal(255);
+      // no function word: paintable, even unknown or ambiguous (« On », « R1 », « Percentage », « Color select », a progression word alone)
+      for (const name of ["Red", "On", "R1", "Percentage", "Color select", "Strength 0-100%", "Amount 0-100%", "0-100%", "Red 0-100% increasing", "RGBW mode: 0-100% / CMY mode: 0-100%", "Slow", "Fast"]) expect(colourCeiling(channel("Red", [[0, 255, name]])), name).to.equal(255);
+      // a function named anywhere, in brackets and « (or …) » alternatives too, partly negated or not, is a function
+      for (const name of ["Amount 0-100% (or Strobe)", "Amount (Strobe)", "Strobe 0-100%", "Strobe speed 0 - 100%", "0-100% Strobe", "0 - 100% strobe speed", "100% strobe", "Rainbow", "Colour fade", "No dimmer - Strobe", "Sound active", "Red (or strobe)", "Red (strobe slow to fast)"])
+        expect(colourCeiling(channel("Red", [[0, 255, name]])), name).to.equal(undefined);
+      // what the library names as a fade or a program on a one-range channel is capped too
+      for (const name of ["Green or Fade Time", "Red 1 / Program color select", "Cyan color fading", "0 - 100% (or FADE TIME when Custom is active)"]) expect(colourCeiling(channel("Red", [[0, 255, name]])), name).to.equal(undefined);
       expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "No dimmer - Strobe"]]))).to.equal(127);
-      expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "No very bright strobe"]]))).to.equal(127);
-      // a single range that only mentions a function beside a colour stays a colour, as before
-      expect(colourCeiling(channel("Red", [[0, 255, "Red 1 / Program color select"]]))).to.equal(255);
-      // the negation of the function itself says nothing runs
-      expect(colourCeiling(channel("Red", [[0, 9, "No strobe"], [10, 255, "Red"]]))).to.equal(255);
     });
 
     it("keeps a cyan channel whose « No effect » range runs nothing, and only drops one with a real function", () => {
@@ -735,13 +728,12 @@ describe("heads: a cautious deduction", () => {
       expect(colourCeiling(tagged)).to.equal(255);
       // the same label without the preset names no function
       expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "Mode 2"]]))).to.equal(255);
-      // a speed preset is a function too, and a lone percentage on a function preset is no level; a level name keeps it painted
+      // a speed preset is a function too, and a lone percentage on a function preset is no level (the preset wins over any label)
       for (const preset of ["SlowToFast", "FastToSlow"]) expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "1-20 Hz", preset]])), preset).to.equal(127);
       expect(colourCeiling(channel("Red", [[0, 255, "0-100%", "StrobeSlowToFast"]]))).to.equal(undefined);
       expect(colourCeiling(channel("Red", [[0, 255, "0-100%"]]))).to.equal(255);
-      const program = channel("Red", [[0, 255, "Red 1 / Program color select"]])!;
-      program.capabilities[0]!.tags = ["autoProgram"];
-      expect(colourCeiling(program)).to.equal(255);
+      // « Program » is a function word: the label names it, with or without a tag
+      expect(colourCeiling(channel("Red", [[0, 255, "Red 1 / Program color select"]]))).to.equal(undefined);
       // a bare function by its preset alone
       expect(colourCeiling(channel("Red", [[0, 255, "1-20 Hz", "StrobeSlowToFast"]]))).to.equal(undefined);
     });
@@ -760,15 +752,15 @@ describe("heads: a cautious deduction", () => {
     // The corpus: hard labels, one row each, read through the real import (preset and tags included).
     // level: a level of the colour; neutral: says nothing runs; unknown: no known word, no function; function: starts one;
     // mixed: a function beside a colour name with no preset against it (a channel with that one range stays a colour).
-    const CORPUS: [label: string, preset: string | undefined, kind: "level" | "neutral" | "unknown" | "function" | "mixed"][] = [
+    const CORPUS: [label: string, preset: string | undefined, kind: "level" | "function"][] = [
       // levels, and what says nothing runs
       ["Red", undefined, "level"], ["0-100%", undefined, "level"], ["Dimmer", undefined, "level"], ["Intensity 0-100%", undefined, "level"],
       ["Full on", undefined, "level"], ["Red full", undefined, "level"], ["Dark to bright", undefined, "level"], ["Brightness", undefined, "level"],
-      ["Off", undefined, "level"], ["Rouge 0-100 %", undefined, "level"], ["Rot", undefined, "level"], ["0 - 100% (or FADE TIME when Custom 1-10 is activated)", undefined, "level"],
-      ["No effect", undefined, "neutral"], ["No strobe", undefined, "neutral"], ["No function", undefined, "neutral"], ["Not used", undefined, "neutral"], ["Nothing", undefined, "neutral"],
-      ["No dimmer", undefined, "level"], ["No rotation / No strobe", undefined, "neutral"], ["No strobe", "StrobeSlowToFast", "function"],
+      ["Off", undefined, "level"], ["Rouge 0-100 %", undefined, "level"], ["Rot", undefined, "level"], ["0 - 100% (or FADE TIME when Custom 1-10 is activated)", undefined, "function"],
+      ["No effect", undefined, "level"], ["No strobe", undefined, "level"], ["No function", undefined, "level"], ["Not used", undefined, "level"], ["Nothing", undefined, "level"],
+      ["No dimmer", undefined, "level"], ["No rotation / No strobe", undefined, "function"], ["No strobe", "StrobeSlowToFast", "function"],
       // unknown words: not a function, not a known level
-      ["Amount 0-100%", undefined, "unknown"], ["Strength 0-100%", undefined, "unknown"], ["Mode 2", undefined, "unknown"], ["Amount 0-100% (or Strobe)", undefined, "unknown"],
+      ["Amount 0-100%", undefined, "level"], ["Strength 0-100%", undefined, "level"], ["Mode 2", undefined, "level"], ["Amount 0-100% (or Strobe)", undefined, "function"],
       // functions, by the label
       ["Strobe", undefined, "function"], ["Rainbow", undefined, "function"], ["Colour fade", undefined, "function"], ["No dimmer - Strobe", undefined, "function"],
       ["Strobe 0-100%", undefined, "function"], ["0-100% Strobe", undefined, "function"], ["100% strobe", undefined, "function"], ["Strobe speed (min to max)", undefined, "function"],
@@ -781,19 +773,19 @@ describe("heads: a cautious deduction", () => {
       ["1-20 Hz", "StrobeSlowToFast", "function"], ["0-100%", "StrobeSlowToFast", "function"], ["Red 1-20 Hz", "StrobeSlowToFast", "function"],
       ["Slow", "RotationClockwiseSlowToFast", "function"], ["1-20 Hz", "SlowToFast", "function"], ["Level", "FastToSlow", "function"],
       // a function beside a colour name
-      ["Green or Fade Time", undefined, "mixed"], ["Red 1 / Program color select", undefined, "mixed"], ["Cyan color fading", undefined, "mixed"], ["Blue, auto colour change", undefined, "mixed"],
+      ["Green or Fade Time", undefined, "function"], ["Red 1 / Program color select", undefined, "function"], ["Cyan color fading", undefined, "function"], ["Blue, auto colour change", undefined, "function"],
       // Fable's 73 tricky labels (review round 14), as the reading answers them. « Runway » is not an effect: the root « run » is tightened to running / runs / runner.
       // Bare speed qualifiers (« Slow », « Fast », « Slow -> fast », « Faster ») are unknown: no function of their own on a colour channel.
       ["Strobe open", undefined, "level"],
       ["Strobe off", undefined, "level"],
       ["Strobe disabled", undefined, "level"],
       ["Strobe stop", undefined, "level"],
-      ["Shutter open", undefined, "unknown"],
-      ["Shutter", undefined, "unknown"],
-      ["Open", undefined, "unknown"],
-      ["On", undefined, "unknown"],
-      ["LED on", undefined, "unknown"],
-      ["Color wheel", undefined, "unknown"],
+      ["Shutter open", undefined, "level"],
+      ["Shutter", undefined, "level"],
+      ["Open", undefined, "level"],
+      ["On", undefined, "level"],
+      ["LED on", undefined, "level"],
+      ["Color wheel", undefined, "level"],
       ["Dimmer curve", undefined, "level"],
       ["Off (black out) / Red", undefined, "level"],
       ["Fade in", undefined, "function"],
@@ -802,36 +794,36 @@ describe("heads: a cautious deduction", () => {
       ["1-20Hz", undefined, "function"],
       ["1-20 Hz", undefined, "function"],
       ["Red (strobe)", undefined, "function"],
-      ["Red, no strobe", undefined, "level"],
+      ["Red, no strobe", undefined, "function"],
       ["Sound-to-light", undefined, "function"],
       ["Music control", undefined, "function"],
       ["Red + Green", undefined, "level"],
       ["Warm white 3200K", undefined, "level"],
-      ["Slow -> fast", undefined, "unknown"],
+      ["Slow -> fast", undefined, "level"],
       ["Speed slow to fast", undefined, "function"],
       ["Macro 1", undefined, "function"],
       ["Stroboscope", undefined, "function"],
       ["Flash", undefined, "function"],
       ["Show 1", undefined, "function"],
       ["Color jumping", undefined, "function"],
-      ["Colour temperature 2700K-6500K", undefined, "unknown"],
+      ["Colour temperature 2700K-6500K", undefined, "level"],
       ["Dimmer 0-100% - Strobe 1-25Hz", undefined, "function"],
       ["Intensity / Speed", undefined, "function"],
       ["Gobo shake", undefined, "function"],
       ["Wave", undefined, "function"],
-      ["Ripple", undefined, "unknown"],
+      ["Ripple", undefined, "level"],
       ["Brightness 0–100%", undefined, "level"],
-      ["Full on / no strobe", undefined, "level"],
+      ["Full on / no strobe", undefined, "function"],
       ["Red intensity", undefined, "level"],
       ["Linear dimming", undefined, "level"],
       ["Dimming with strobe", undefined, "function"],
       ["Blackout", undefined, "level"],
       ["Black out", undefined, "level"],
-      ["Constant on", undefined, "unknown"],
-      ["Mode 2", undefined, "unknown"],
+      ["Constant on", undefined, "level"],
+      ["Mode 2", undefined, "level"],
       ["Auto", undefined, "function"],
       ["Automatic", undefined, "function"],
-      ["Autumn orange", undefined, "unknown"],
+      ["Autumn orange", undefined, "level"],
       ["Red (auto)", undefined, "function"],
       ["Program", undefined, "function"],
       ["Pre-programmed 1", undefined, "function"],
@@ -845,34 +837,34 @@ describe("heads: a cautious deduction", () => {
       ["Sound", undefined, "function"],
       ["Music", undefined, "function"],
       ["Fading", undefined, "function"],
-      ["Faster", undefined, "unknown"],
+      ["Faster", undefined, "level"],
       ["Running light", undefined, "function"],
       ["Rate", undefined, "function"],
-      ["Moderate", undefined, "unknown"],
-      ["Separate", undefined, "unknown"],
-      ["Slow", undefined, "unknown"],
-      ["Fast", undefined, "unknown"],
-      ["Runway", undefined, "unknown"],
-      ["Orange", undefined, "unknown"],
-      ["Pink", undefined, "unknown"],
-      ["Purple", undefined, "unknown"],
-      ["Lavender", undefined, "unknown"],
+      ["Moderate", undefined, "level"],
+      ["Separate", undefined, "level"],
+      ["Slow", undefined, "level"],
+      ["Fast", undefined, "level"],
+      ["Runway", undefined, "level"],
+      ["Orange", undefined, "level"],
+      ["Pink", undefined, "level"],
+      ["Purple", undefined, "level"],
+      ["Lavender", undefined, "level"],
       // review rounds 14 and 15: negations after the word count only when they are the whole label (« Strobe off »), anything after one (« Strobe off to fast ») is a function;
       // the words a negation can bear on are the function words themselves (« Random off », « No show », « Automatic off »).
       ["Shutter closed", undefined, "level"],
-      ["Fade off", undefined, "level"],
+      ["Fade off", undefined, "function"],
       ["Effect off", undefined, "level"],
       ["Sound off", undefined, "level"],
-      ["Auto off", undefined, "level"],
-      ["Automatic off", undefined, "level"],
-      ["Random off", undefined, "level"],
-      ["Show off", undefined, "level"],
-      ["Scan off", undefined, "level"],
-      ["Jump off", undefined, "level"],
-      ["Alternate off", undefined, "level"],
-      ["Program stop", undefined, "level"],
+      ["Auto off", undefined, "function"],
+      ["Automatic off", undefined, "function"],
+      ["Random off", undefined, "function"],
+      ["Show off", undefined, "function"],
+      ["Scan off", undefined, "function"],
+      ["Jump off", undefined, "function"],
+      ["Alternate off", undefined, "function"],
+      ["Program stop", undefined, "function"],
       ["Rotation stop", undefined, "level"],
-      ["Macro none", undefined, "level"],
+      ["Macro none", undefined, "function"],
       ["Red strobe off", undefined, "function"],
       ["LED strobe off", undefined, "function"],
       ["Strobe off, slow to fast", undefined, "function"],
@@ -880,28 +872,28 @@ describe("heads: a cautious deduction", () => {
       ["Strobe closed", undefined, "level"],
       ["Strobe on", undefined, "function"],
       ["Strobe enabled", undefined, "function"],
-      ["No show", undefined, "level"],
-      ["No random", undefined, "level"],
+      ["No show", undefined, "function"],
+      ["No random", undefined, "function"],
       ["No automatic", undefined, "level"],
-      ["No scan", undefined, "level"],
-      ["Not automatic", undefined, "level"],
-      ["Strobe (off)", undefined, "function"],
+      ["No scan", undefined, "function"],
+      ["Not automatic", undefined, "function"],
+      ["Strobe (off)", undefined, "level"],
       ["Off (strobe)", undefined, "function"],
-      ["Strobe: off", undefined, "function"],
+      ["Strobe: off", undefined, "level"],
       ["Strobe OFF", undefined, "level"],
-      ["Sound inactive", undefined, "level"],
-      ["Music off", undefined, "level"],
-      ["Flash off", undefined, "level"],
-      ["Pulse off", undefined, "level"],
-      ["Chase stop", undefined, "level"],
+      ["Sound inactive", undefined, "function"],
+      ["Music off", undefined, "function"],
+      ["Flash off", undefined, "function"],
+      ["Pulse off", undefined, "function"],
+      ["Chase stop", undefined, "function"],
       ["Spin stop", undefined, "level"],
       ["Function off", undefined, "level"],
       ["20hz", undefined, "function"],
       ["Run", undefined, "function"],
       ["Runs", undefined, "function"],
       ["Runner", undefined, "function"],
-      ["Runway", undefined, "unknown"],
-      ["Showtime", undefined, "unknown"],
+      ["Runway", undefined, "level"],
+      ["Showtime", undefined, "level"],
       ["Show", undefined, "function"],
       ["10 Hz strobe", undefined, "function"],
       ["Automatic", undefined, "function"],
@@ -927,22 +919,22 @@ describe("heads: a cautious deduction", () => {
       // Names with no word of any table (« Sparkle », « Lightning », « Tempo », « Swing »…) stay unknown: that door is kept on purpose (it spares 22 library channels).
       ["Strobe off (slow to fast)", undefined, "function"],
       ["Strobe off (to fast)", undefined, "function"],
-      ["Strobe off 0-100%", undefined, "function"],
-      ["Strobe off 1", undefined, "function"],
-      ["Strobes off", undefined, "level"],
-      ["Strobing off", undefined, "level"],
+      ["Strobe off 0-100%", undefined, "level"],
+      ["Strobe off 1", undefined, "level"],
+      ["Strobes off", undefined, "function"],
+      ["Strobing off", undefined, "function"],
       ["Strobe is off", undefined, "function"],
-      ["Strobe - off", undefined, "function"],
-      ["Strobe / off", undefined, "function"],
+      ["Strobe - off", undefined, "level"],
+      ["Strobe / off", undefined, "level"],
       ["Off / strobe", undefined, "function"],
       ["Sound off (active above 200)", undefined, "function"],
-      ["Effects off", undefined, "level"],
-      ["Effect none", undefined, "level"],
-      ["Change off", undefined, "level"],
-      ["Fader off", undefined, "level"],
+      ["Effects off", undefined, "function"],
+      ["Effect none", undefined, "function"],
+      ["Change off", undefined, "function"],
+      ["Fader off", undefined, "function"],
       ["No fade", undefined, "level"],
       ["No very fast strobe", undefined, "function"],
-      ["No red strobe", undefined, "level"],
+      ["No red strobe", undefined, "function"],
       ["Not strobe but pulse", undefined, "function"],
       ["Without strobe, with pulse", undefined, "function"],
       ["No strobe then strobe", undefined, "function"],
@@ -953,7 +945,7 @@ describe("heads: a cautious deduction", () => {
       ["Unused strobe", undefined, "function"],
       ["Nothing / strobe", undefined, "function"],
       ["Red unused", undefined, "level"],
-      ["Strobe unused", undefined, "level"],
+      ["Strobe unused", undefined, "function"],
       ["Not used (strobe)", undefined, "function"],
       ["Level (strobe)", undefined, "function"],
       ["Level, pulse", undefined, "function"],
@@ -975,73 +967,73 @@ describe("heads: a cautious deduction", () => {
       ["FX 1", undefined, "function"],
       ["Fx", undefined, "function"],
       ["Twinkle", undefined, "function"],
-      ["Sparkle", undefined, "unknown"],
-      ["Glitter", undefined, "unknown"],
-      ["Lightning", undefined, "unknown"],
-      ["Thunder", undefined, "unknown"],
-      ["Fire", undefined, "unknown"],
-      ["Flame", undefined, "unknown"],
-      ["Candle", undefined, "unknown"],
-      ["Meteor", undefined, "unknown"],
-      ["Rain", undefined, "unknown"],
-      ["Snow", undefined, "unknown"],
-      ["Party", undefined, "unknown"],
-      ["Disco", undefined, "unknown"],
-      ["Demo", undefined, "unknown"],
-      ["Test", undefined, "unknown"],
-      ["Self test", undefined, "unknown"],
+      ["Sparkle", undefined, "level"],
+      ["Glitter", undefined, "level"],
+      ["Lightning", undefined, "level"],
+      ["Thunder", undefined, "level"],
+      ["Fire", undefined, "level"],
+      ["Flame", undefined, "level"],
+      ["Candle", undefined, "level"],
+      ["Meteor", undefined, "level"],
+      ["Rain", undefined, "level"],
+      ["Snow", undefined, "level"],
+      ["Party", undefined, "level"],
+      ["Disco", undefined, "level"],
+      ["Demo", undefined, "level"],
+      ["Test", undefined, "level"],
+      ["Self test", undefined, "level"],
       ["Reset", undefined, "function"],
-      ["Lamp on", undefined, "unknown"],
-      ["Fan", undefined, "unknown"],
-      ["Hold", undefined, "unknown"],
-      ["Freeze", undefined, "unknown"],
+      ["Lamp on", undefined, "level"],
+      ["Fan", undefined, "level"],
+      ["Hold", undefined, "level"],
+      ["Freeze", undefined, "level"],
       ["Speed", undefined, "function"],
-      ["Tempo", undefined, "unknown"],
-      ["BPM", undefined, "unknown"],
-      ["Time", undefined, "unknown"],
-      ["Delay", undefined, "unknown"],
-      ["Wait", undefined, "unknown"],
-      ["Step", undefined, "unknown"],
-      ["Loop", undefined, "unknown"],
-      ["Bounce", undefined, "unknown"],
-      ["Ping pong", undefined, "unknown"],
-      ["Zig zag", undefined, "unknown"],
-      ["Left to right", undefined, "unknown"],
-      ["Clockwise", undefined, "unknown"],
-      ["CW", undefined, "unknown"],
+      ["Tempo", undefined, "level"],
+      ["BPM", undefined, "level"],
+      ["Time", undefined, "level"],
+      ["Delay", undefined, "level"],
+      ["Wait", undefined, "level"],
+      ["Step", undefined, "level"],
+      ["Loop", undefined, "level"],
+      ["Bounce", undefined, "level"],
+      ["Ping pong", undefined, "level"],
+      ["Zig zag", undefined, "level"],
+      ["Left to right", undefined, "level"],
+      ["Clockwise", undefined, "level"],
+      ["CW", undefined, "level"],
       ["Rotate", undefined, "function"],
       ["Rotation", undefined, "function"],
-      ["Swing", undefined, "unknown"],
-      ["Move", undefined, "unknown"],
-      ["Motion", undefined, "unknown"],
-      ["Slow motion", undefined, "unknown"],
-      ["Color mix", undefined, "unknown"],
+      ["Swing", undefined, "level"],
+      ["Move", undefined, "level"],
+      ["Motion", undefined, "level"],
+      ["Slow motion", undefined, "level"],
+      ["Color mix", undefined, "level"],
       ["Colour change", undefined, "function"],
       ["Color macro", undefined, "function"],
-      ["Color 1", undefined, "unknown"],
-      ["Colour 12", undefined, "unknown"],
-      ["Mix 1", undefined, "unknown"],
+      ["Color 1", undefined, "level"],
+      ["Colour 12", undefined, "level"],
+      ["Mix 1", undefined, "level"],
       ["Gradient", undefined, "function"],
       ["Transition", undefined, "function"],
       ["Crossfade", undefined, "function"],
-      ["Snap", undefined, "unknown"],
-      ["Cut", undefined, "unknown"],
-      ["Smooth", undefined, "unknown"],
-      ["Linear", undefined, "unknown"],
-      ["Square", undefined, "unknown"],
-      ["Curve 2", undefined, "unknown"],
-      ["Gamma", undefined, "unknown"],
+      ["Snap", undefined, "level"],
+      ["Cut", undefined, "level"],
+      ["Smooth", undefined, "level"],
+      ["Linear", undefined, "level"],
+      ["Square", undefined, "level"],
+      ["Curve 2", undefined, "level"],
+      ["Gamma", undefined, "level"],
       ["Open white", undefined, "level"],
-      ["Max", undefined, "unknown"],
-      ["Maximum", undefined, "unknown"],
-      ["Minimum", undefined, "unknown"],
-      ["Half", undefined, "unknown"],
+      ["Max", undefined, "level"],
+      ["Maximum", undefined, "level"],
+      ["Minimum", undefined, "level"],
+      ["Half", undefined, "level"],
       ["50%", undefined, "level"],
-      ["Low", undefined, "unknown"],
-      ["High", undefined, "unknown"],
-      ["Medium", undefined, "unknown"],
+      ["Low", undefined, "level"],
+      ["High", undefined, "level"],
+      ["Medium", undefined, "level"],
       ["Bright", undefined, "level"],
-      ["Dim", undefined, "unknown"],
+      ["Dim", undefined, "level"],
       ["Dark red", undefined, "level"],
       ["Strobe 1", undefined, "function"],
       ["No strobe 1", undefined, "level"],
@@ -1050,8 +1042,8 @@ describe("heads: a cautious deduction", () => {
       ["Strobe-effect", undefined, "function"],
       ["Strobe_fast", undefined, "function"],
       ["STROBE", undefined, "function"],
-      ["Str.", undefined, "unknown"],
-      ["Strb", undefined, "unknown"],
+      ["Str.", undefined, "level"],
+      ["Strb", undefined, "level"],
       ["Stroboscopic", undefined, "function"],
       ["Flashing", undefined, "function"],
       ["Blinking", undefined, "function"],
@@ -1083,7 +1075,7 @@ describe("heads: a cautious deduction", () => {
       // review round 17 (75 labels): punctuation, numbers and intervals after a negated word do not make it a function (« No function. », « No effect 1 »); « scene » and « built in » are bounded.
       ["No strobe", undefined, "level"],
       ["No strobe 1", undefined, "level"],
-      ["No show active", undefined, "neutral"],
+      ["No show active", undefined, "function"],
       ["No function", undefined, "level"],
       ["No function.", undefined, "level"],
       ["No function!", undefined, "level"],
@@ -1096,7 +1088,7 @@ describe("heads: a cautious deduction", () => {
       ["No strobe to fast strobe", undefined, "function"],
       ["No strobe -> strobe", undefined, "function"],
       ["Not strobe but pulse", undefined, "function"],
-      ["No red strobe", undefined, "level"],
+      ["No red strobe", undefined, "function"],
       ["No very fast strobe", undefined, "function"],
       ["No light", undefined, "level"],
       ["No light 1", undefined, "level"],
@@ -1106,28 +1098,28 @@ describe("heads: a cautious deduction", () => {
       ["Not used.", undefined, "level"],
       ["Unused", undefined, "level"],
       ["Unused strobe", undefined, "function"],
-      ["Strobe unused", undefined, "level"],
+      ["Strobe unused", undefined, "function"],
       ["Nothing", undefined, "level"],
       ["Nothing / strobe", undefined, "function"],
       ["No rotation", undefined, "level"],
-      ["Rotation off", undefined, "level"],
+      ["Rotation off", undefined, "function"],
       ["Rotation", undefined, "function"],
       ["Rotation stop", undefined, "level"],
       ["Strobe off (slow to fast)", undefined, "function"],
       ["Strobe off (to fast)", undefined, "function"],
-      ["Strobe off (or sound)", undefined, "level"],
+      ["Strobe off (or sound)", undefined, "function"],
       ["Strobe off", undefined, "level"],
       ["Sound off (active above 200)", undefined, "function"],
       ["Scene 1", undefined, "function"],
-      ["Scenery", undefined, "unknown"],
+      ["Scenery", undefined, "level"],
       ["Mic", undefined, "function"],
-      ["Micro", undefined, "unknown"],
-      ["Microscope", undefined, "unknown"],
+      ["Micro", undefined, "level"],
+      ["Microscope", undefined, "level"],
       ["Microphone", undefined, "function"],
       ["Amber fx", undefined, "function"],
       ["FX", undefined, "function"],
       ["Beat", undefined, "function"],
-      ["Upbeat", undefined, "unknown"],
+      ["Upbeat", undefined, "level"],
       ["Beats", undefined, "function"],
       ["Preset 1", undefined, "function"],
       ["Preset white", undefined, "function"],
@@ -1135,7 +1127,7 @@ describe("heads: a cautious deduction", () => {
       ["Sequence", undefined, "function"],
       ["Prog 1", undefined, "function"],
       ["Prg 3", undefined, "function"],
-      ["Progressive", undefined, "unknown"],
+      ["Progressive", undefined, "level"],
       ["Autorun", undefined, "function"],
       ["Auto-run", undefined, "function"],
       ["Auto mode", undefined, "function"],
@@ -1151,11 +1143,11 @@ describe("heads: a cautious deduction", () => {
       ["No auto", undefined, "level"],
       ["No program", undefined, "level"],
       ["No macro 1", undefined, "level"],
-      ["No strobe / red", undefined, "level"],
-      ["Red / no strobe", undefined, "level"],
-      ["Off, no strobe", undefined, "level"],
-      ["No strobe, no sound", undefined, "level"],
-      ["No strobe and no sound", undefined, "level"],
+      ["No strobe / red", undefined, "function"],
+      ["Red / no strobe", undefined, "function"],
+      ["Off, no strobe", undefined, "function"],
+      ["No strobe, no sound", undefined, "function"],
+      ["No strobe and no sound", undefined, "function"],
       // review round 18: a bracket that qualifies a colour by a function is a function, not an alternative (« Red (strobe slow to fast) »); what follows a negated function makes it a function only if it names one
       // (« No strobe to fast strobe » against « No strobe at any level »); a preset of function wins over a neutral label (« No strobe » on StrobeSlowToFast, above).
       ["No strobe 1-20 Hz", undefined, "function"],
@@ -1185,7 +1177,7 @@ describe("heads: a cautious deduction", () => {
       ["No strobe 1 2 3", undefined, "level"],
       ["No strobe 10hz", undefined, "function"],
       ["No strobe 10 hz", undefined, "function"],
-      ["No strobe1", undefined, "level"],
+      ["No strobe1", undefined, "function"],
       ["No strobe 1 pulse", undefined, "function"],
       ["No strobe 5 sound", undefined, "function"],
       ["No function 0-10 strobe 11-255", undefined, "function"],
@@ -1203,16 +1195,16 @@ describe("heads: a cautious deduction", () => {
       ["No strobe:", undefined, "level"],
       ["No strobe", undefined, "level"],
       ["No function", undefined, "level"],
-      ["Scenery", undefined, "unknown"],
+      ["Scenery", undefined, "level"],
       ["Scene 1", undefined, "function"],
       ["Scenes", undefined, "function"],
       ["Scene", undefined, "function"],
       ["Scene12", undefined, "function"],
-      ["Obscene", undefined, "unknown"],
+      ["Obscene", undefined, "level"],
       ["Built in", undefined, "function"],
       ["Built-in", undefined, "function"],
       ["Builtin", undefined, "function"],
-      ["Rebuilt inside", undefined, "unknown"],
+      ["Rebuilt inside", undefined, "level"],
       ["No 1-20 Hz strobe", undefined, "function"],
       ["No fast strobe 1-20 Hz", undefined, "function"],
       ["Without strobe 1-20 Hz", undefined, "function"],
@@ -1221,48 +1213,48 @@ describe("heads: a cautious deduction", () => {
       ["Red (random flash)", undefined, "function"],
       ["Amber (pulse effect)", undefined, "function"],
       ["No strobe at any level", undefined, "level"],
-      ["No strobe at all", undefined, "level"],
-      ["No strobe mode", undefined, "level"],
+      ["No strobe at all", undefined, "function"],
+      ["No strobe mode", undefined, "function"],
       ["Fixture reset (hold 3 seconds)", undefined, "function"],
       ["Reset", undefined, "function"],
-      ["Green or Fade Time", undefined, "mixed"],
-      ["Red / Strobe", undefined, "mixed"],
+      ["Green or Fade Time", undefined, "function"],
+      ["Red / Strobe", undefined, "function"],
       // review round 19: a ramp to a number or a rate per second is a function again (« No strobe to 10 per second »), a negation widened by « at any speed » is not;
       // a reset switched off is a level (« Tilt reset off »), a reset the preset confirms with an unrecognised label is a function.
       ["No strobe to 10 per second", undefined, "function"], ["No strobe 10 /s", undefined, "function"], ["No strobe to 10 /s", undefined, "function"], ["No strobe 5 per sec", undefined, "function"], ["No strobe 8 fps", undefined, "function"], ["No strobe to 10", undefined, "function"],
-      ["No strobe to 100%", undefined, "level"], ["No strobe at any speed", undefined, "level"], ["No strobe at any level", undefined, "level"], ["No strobe at all", undefined, "level"], ["No strobe at any speed to fast strobe", undefined, "function"],
-      ["Tilt reset off", undefined, "level"], ["Reset P/T fade off", undefined, "level"], ["Pan tilt reset off", undefined, "level"], ["Reset", undefined, "function"], ["Reset pan/tilt", undefined, "function"],
-      ["Machine Restoration", "ResetAll", "function"], ["Rest pan/tilt", "ResetPanTilt", "function"], ["Machine Restoration", undefined, "unknown"],
+      ["No strobe to 100%", undefined, "level"], ["No strobe at any speed", undefined, "level"], ["No strobe at any level", undefined, "level"], ["No strobe at all", undefined, "function"], ["No strobe at any speed to fast strobe", undefined, "function"],
+      ["Tilt reset off", undefined, "level"], ["Reset P/T fade off", undefined, "level"], ["Pan tilt reset off", undefined, "function"], ["Reset", undefined, "function"], ["Reset pan/tilt", undefined, "function"],
+      ["Machine Restoration", "ResetAll", "function"], ["Rest pan/tilt", "ResetPanTilt", "function"], ["Machine Restoration", undefined, "level"],
       // review round 20, the regression table: every label of the review rounds (Astra 1-7, Fable) is a row of this corpus, each read as the spec says;
       // a switched-off reset neutralises only its own segment (« Strobe / Reset P/T fade off » keeps its strobe), « to any … » keeps the ramp's destination
       // (« No strobe to any speed ») unlike « at any … », a reset needs a Reset* preset to be confirmed without its word, decimals are read whole (« to 10.5% »).
-      ["No strobe to max", undefined, "level"],
-      ["No strobe to full", undefined, "level"],
-      ["No strobe -> max", undefined, "level"],
+      ["No strobe to max", undefined, "function"],
+      ["No strobe to full", undefined, "function"],
+      ["No strobe -> max", undefined, "function"],
       ["No strobe -> full strobe", undefined, "function"],
-      ["No strobe up to maximum", undefined, "level"],
-      ["No strobe ... maximum", undefined, "level"],
-      ["No strobe to quick", undefined, "level"],
-      ["No strobe to rapid", undefined, "level"],
-      ["No strobe increasing", undefined, "level"],
-      ["No strobe, increasing", undefined, "unknown"],
+      ["No strobe up to maximum", undefined, "function"],
+      ["No strobe ... maximum", undefined, "function"],
+      ["No strobe to quick", undefined, "function"],
+      ["No strobe to rapid", undefined, "function"],
+      ["No strobe increasing", undefined, "function"],
+      ["No strobe, increasing", undefined, "function"],
       ["No effect to full effect", undefined, "function"],
-      ["No effect to max", undefined, "level"],
-      ["No sound to loud", undefined, "level"],
-      ["No custom color", undefined, "unknown"],
-      ["No fog output", undefined, "unknown"],
-      ["No white light", undefined, "unknown"],
+      ["No effect to max", undefined, "function"],
+      ["No sound to loud", undefined, "function"],
+      ["No custom color", undefined, "level"],
+      ["No fog output", undefined, "level"],
+      ["No white light", undefined, "level"],
       ["No dimmer", undefined, "level"],
       ["Red (0-100%)", undefined, "level"],
-      ["Red (or strobe)", undefined, "level"],
-      ["Red 1 / Program color select", undefined, "mixed"],
-      ["Cyan color fading", undefined, "mixed"],
+      ["Red (or strobe)", undefined, "function"],
+      ["Red 1 / Program color select", undefined, "function"],
+      ["Cyan color fading", undefined, "function"],
       ["Reset off", undefined, "level"],
       ["No reset", undefined, "level"],
       ["Tilt reset off", undefined, "level"],
       ["Preset", undefined, "function"],
       ["Built-in programs", undefined, "function"],
-      ["Slow to fast", undefined, "unknown"],
+      ["Slow to fast", undefined, "level"],
       ["Red slow to fast", undefined, "level"],
       ["Strobe / Reset P/T fade off", undefined, "function"],
       ["Strobe / Reset off", undefined, "function"],
@@ -1271,8 +1263,8 @@ describe("heads: a cautious deduction", () => {
       ["No strobe to any speed", undefined, "function"],
       ["No strobe to any strobe", undefined, "function"],
       ["No strobe at any speed", undefined, "level"],
-      ["No strobe at every speed", undefined, "level"],
-      ["No strobe at every level", undefined, "level"],
+      ["No strobe at every speed", undefined, "function"],
+      ["No strobe at every level", undefined, "function"],
       ["No strobe to every strobe", undefined, "function"],
       ["Without reset", undefined, "level"],
       ["Not reset", undefined, "level"],
@@ -1282,7 +1274,7 @@ describe("heads: a cautious deduction", () => {
       ["No strobe to 10 per second", undefined, "function"],
       ["Reset P/T fade off", undefined, "level"],
       ["Reset P/T Fade On", undefined, "level"],
-      ["Pan tilt reset off", undefined, "level"],
+      ["Pan tilt reset off", undefined, "function"],
       ["Strobe / Reset", undefined, "function"],
     ];
     it("reads every label of the corpus the same way for one range, and for the ceiling", () => {
@@ -1290,16 +1282,14 @@ describe("heads: a cautious deduction", () => {
         const ch = channel("Red", [[0, 255, label, preset]])!;
         const read = readRange(ch.capabilities[0]!);
         const what = `${label}${preset ? ` [${preset}]` : ""}`;
-        expect({ function: read.function, level: read.level, mixed: read.mixed }, what).to.deep.equal(
-          { level: { function: false, level: true, mixed: false }, neutral: { function: false, level: true, mixed: false }, unknown: { function: false, level: false, mixed: false }, function: { function: true, level: false, mixed: false }, mixed: { function: true, level: false, mixed: true } }[kind],
-        );
+        expect({ function: read.function, level: read.level }, what).to.deep.equal(kind === "function" ? { function: true, level: false } : { function: false, level: true });
         expect(colourCeiling(ch), what).to.equal(kind === "function" ? undefined : 255);
       }
     });
 
     it("reads a label by the same rule among several ranges: a function bounds the level range", () => {
       for (const [label, preset, kind] of CORPUS) {
-        if (kind !== "function" && kind !== "mixed") continue;
+        if (kind !== "function") continue;
         // the level range runs to 127, the label's range starts at 128: a function there, a colour name beside it included
         const ch = channel("Red", [[0, 127, "Red"], [128, 255, label, preset]])!;
         expect(colourCeiling(ch), `${label}${preset ? ` [${preset}]` : ""}`).to.equal(127);
@@ -1332,31 +1322,29 @@ describe("heads: a cautious deduction", () => {
       expect([active(64), active(160), active(220)]).to.deep.equal([[], ["f"], []]);
     });
 
-    it("reads a negation after the word, a frequency without space, and a show, apart from the tags", () => {
-      for (const off of ["Strobe off", "Strobe open", "Strobe disabled", "Strobe stop", "Strobe closed", "Sound none"])
+    it("reads the full negations of the white list, a frequency without space, and a show", () => {
+      for (const off of ["Strobe off", "Strobe open", "Strobe disabled", "Strobe stop", "Strobe closed"])
         expect(colourCeiling(channel("Red", [[0, 10, off], [11, 127, "Red"], [128, 255, "Strobe"]])), off).to.equal(127);
       expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "1-20Hz"]]))).to.equal(127);
       expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, "Show 1"]]))).to.equal(127);
-      // the strobe tag is deduced from the label whatever its negation: it decides nothing
-      expect(readRange(channel("Red", [[0, 255, "Full on / no strobe"]])!.capabilities[0]!).function).to.equal(false);
-      expect(readRange(channel("Red", [[0, 255, "Red, no strobe"]])!.capabilities[0]!).function).to.equal(false);
+      // a label that names a function and is no full negation of the list is a function, whatever its negation
+      for (const label of ["Full on / no strobe", "Red, no strobe", "Sound none", "No strobe at all", "No strobe mode", "No red strobe"]) expect(readRange(channel("Red", [[0, 255, label]])!.capabilities[0]!).function, label).to.equal(true);
       expect(readRange(channel("Red", [[0, 255, "Runway"]])!.capabilities[0]!).function).to.equal(false);
     });
 
-    it("reads « No <word> <function> » as a negated function only when the label stops there, from the one list of function words", () => {
-      for (const label of ["No show", "No random", "No automatic", "No scan", "No very scan", "No very sequence"]) expect(readRange(channel("Red", [[0, 255, label]])!.capabilities[0]!).level, label).to.equal(true);
-      // anything after the negated word is read on its own, the negation removed
-      for (const label of ["No very bright strobe", "No strobe to fast strobe", "No strobe -> strobe", "No strobe then strobe", "Not strobe but pulse"]) expect(readRange(channel("Red", [[0, 255, label]])!.capabilities[0]!).function, label).to.equal(true);
-      // a negated function that the label goes on about is a function, not a negation of the whole
-      for (const label of ["No strobe ... fast", "No strobe 1-20 Hz"]) expect(readRange(channel("Red", [[0, 255, label]])!.capabilities[0]!).function, label).to.equal(true);
+    it("lets a negation through only when the WHOLE label is a full negation of the list, optionally ramping to an explicit percentage", () => {
+      for (const label of ["No strobe", "No function", "No effect", "Strobe off", "No strobe at any level", "No strobe at any speed", "No strobe to 10,5%", "No strobe to 10.5%", "No strobe to 100%", "No strobe 1", "No function (0-10)", "No strobe:"])
+        expect(readRange(channel("Red", [[0, 255, label]])!.capabilities[0]!), label).to.deep.equal({ function: false, level: true });
+      // anything else that names a function is a function: a ramp to a word or a plain number, a progression word beside the function
+      for (const label of ["No strobe to max", "No strobe to full", "No strobe to quick", "No strobe to rapid", "No strobe, increasing", "No strobe to 10", "No strobe to 10 per second", "No strobe to any speed", "No strobe to any strobe", "No show", "No random", "No very bright strobe", "No strobe to fast strobe", "Not strobe but pulse", "No show active", "No strobe ... fast", "No strobe 1-20 Hz"])
+        expect(readRange(channel("Red", [[0, 255, label]])!.capabilities[0]!), label).to.deep.equal({ function: true, level: false });
     });
 
-    it("refuses a suffix negation beside an aside that is no alternative", () => {
-      for (const label of ["Strobe off (slow to fast)", "Strobe off (to fast)"]) {
+    it("reads a strobe off with an aside as a function: the aside is part of what the label names", () => {
+      for (const label of ["Strobe off (slow to fast)", "Strobe off (to fast)", "Strobe off (or on)"]) {
         expect(colourCeiling(channel("Red", [[0, 255, label]])), label).to.equal(undefined);
         expect(colourCeiling(channel("Red", [[0, 127, "Red"], [128, 255, label]])), label).to.equal(127);
       }
-      expect(colourCeiling(channel("Red", [[0, 255, "Strobe off (or on)"]]))).to.equal(255);
     });
 
     it("reads the preset alone: an illustration colour on the range hides nothing, a reset is a function by its word", () => {
