@@ -1,12 +1,13 @@
 import { expect } from "chai";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { killPid } from "./setup/kill-pid.js";
-import { assertRunDir, clearRunDir, makeRunDir, removeRunDir, sweepDeadRuns, testRoot, writeNewFile } from "./setup/temp-root.js";
+import { assertRunDir, clearRunDir, makeRunDir, removeInRun, removeRunDir, sweepDeadRuns, testRoot, writeNewFile } from "./setup/temp-root.js";
 
 // the project's temporary root (test/setup/temp-root.ts): what it removes, and what it must never touch
 describe("the project's temporary root", () => {
@@ -98,6 +99,92 @@ describe("the project's temporary root", () => {
     rmSync(decoy, { recursive: true });
   });
 
+  it("names a run with its creator's pid and never gives a name out twice", () => {
+    const names = Array.from({ length: 50 }, () => run());
+    expect(new Set(names).size).to.equal(50);
+    for (const dir of names) expect(dir.slice(dir.lastIndexOf("-") + 1).startsWith(process.pid.toString(36))).to.equal(true);
+  });
+
+  it("opens the marker's temporary file exclusively: a link planted at its name is not written through", () => {
+    const victim = join(mkdtempSync(join(tmpdir(), "victim-")), "witness");
+    writeFileSync(victim, "intact");
+    const root = testRoot();
+    const names = ["fixedone", "fixedtwo"];
+    symlinkSync(victim, join(root, `tst-${names[0]}.owner.${process.pid}.tmp`)); // where the first attempt would write
+    const dir = makeRunDir("tst", () => names.shift()!);
+    made.push(dir);
+    expect(readFileSync(victim, "utf8"), "the target of the planted link").to.equal("intact");
+    expect(dir.endsWith("tst-fixedtwo"), "the first name was refused").to.equal(true);
+    rmSync(join(root, "tst-fixedone"), { recursive: true, force: true }); // the first attempt's directory is removed by it
+    rmSync(join(root, `tst-fixedone.owner.${process.pid}.tmp`), { force: true });
+    rmSync(dirname(victim), { recursive: true, force: true });
+  });
+
+  it("never gives a marker to a directory that was there before: it could then be swept", () => {
+    const root = testRoot();
+    const homonym = join(root, "tst-homonymA");
+    mkdirSync(homonym);
+    writeFileSync(join(homonym, "keep"), "1");
+    const names = ["homonymA", "homonymB"];
+    const dir = makeRunDir("tst", () => names.shift()!);
+    made.push(dir);
+    expect(dir.endsWith("tst-homonymB")).to.equal(true);
+    expect(existsSync(`${homonym}.owner`), "no marker for the homonym").to.equal(false);
+    expect(existsSync(join(homonym, "keep"))).to.equal(true);
+    sweepDeadRuns(root, Date.now() + 5 * HOUR);
+    expect(existsSync(join(homonym, "keep")), "not swept").to.equal(true);
+    rmSync(homonym, { recursive: true, force: true });
+  });
+
+  it("removes entries of a run directory only if it is one now: a link that replaced it is not followed", () => {
+    const outside = mkdtempSync(join(tmpdir(), "outside-"));
+    mkdirSync(join(outside, "data"));
+    writeFileSync(join(outside, "data", "witness"), "1");
+    writeFileSync(join(outside, "config.json"), "{}");
+    const dir = run();
+    mkdirSync(join(dir, "data"));
+    removeInRun(dir, ["data"]);
+    expect(existsSync(join(dir, "data")), "its own entry goes").to.equal(false);
+    renameSync(dir, `${dir}.moved`);
+    symlinkSync(outside, dir, "junction");
+    expect(() => removeInRun(dir, ["data", "config.json"])).to.throw(/not a run directory/);
+    expect(existsSync(join(outside, "data", "witness")) && existsSync(join(outside, "config.json"))).to.equal(true);
+    rmSync(dir, { force: true });
+    rmSync(`${dir}.moved`, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  });
+
+  it("does not follow a link that replaces its directory while a UI server runs", async function () {
+    this.timeout(90_000);
+    const outside = mkdtempSync(join(tmpdir(), "outside-"));
+    mkdirSync(join(outside, "data"));
+    writeFileSync(join(outside, "data", "witness"), "1");
+    writeFileSync(join(outside, "config.json"), "{}");
+    const dir = run("ui");
+    const server = fileURLToPath(new URL("./ui/server.ts", import.meta.url));
+    const child = spawn(process.execPath, ["--import=tsx", server], { env: { ...rootEnv(), UI_RUN_DIR: dir, PORT: "19179", UI_ARTNET_PORT: "16879" }, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    child.stdout.on("data", (data) => { out += data; });
+    child.stderr.on("data", (data) => { out += data; });
+    try {
+      for (let i = 0; i < 300 && !out.includes("ui test server"); i++) await new Promise((wake) => setTimeout(wake, 100));
+      expect(out, "the server started").to.include("ui test server");
+      renameSync(dir, `${dir}.moved`); // replaced while it runs
+      symlinkSync(outside, dir, "junction");
+      child.kill("SIGTERM");
+      await once(child, "exit");
+    } finally {
+      child.kill("SIGKILL");
+    }
+    try {
+      expect(existsSync(join(outside, "data", "witness")) && existsSync(join(outside, "config.json")), "the witnesses outside the run").to.equal(true);
+    } finally {
+      rmSync(dir, { force: true });
+      rmSync(`${dir}.moved`, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
   it("only takes a run directory of the asked kind", () => {
     const mocha = run("mocha");
     expect(() => assertRunDir(mocha, "ui")).to.throw(/not a ui run directory/);
@@ -153,7 +240,7 @@ describe("the project's temporary root", () => {
     try {
       const code = `const m = await import(${JSON.stringify(new URL("./setup/temp-root.ts", import.meta.url).href)}); const before = process.umask(0o777); m.testRoot(); process.umask(before); console.log(m.makeRunDir("mocha"));`;
       const out = execFileSync(process.execPath, ["--import=tsx", "--input-type=module", "-e", code], { env: { ...process.env, TMPDIR: base, TEMP: base, TMP: base }, encoding: "utf8" });
-      expect(out.trim()).to.match(/mocha-[A-Za-z0-9]{6}$/);
+      expect(out.trim()).to.match(/mocha-[A-Za-z0-9]+$/);
     } finally {
       rmSync(base, { recursive: true, force: true });
     }

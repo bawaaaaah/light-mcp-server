@@ -18,7 +18,7 @@ import { join, resolve } from "node:path";
 const OWNER = ".owner";
 const STALE_MS = 60 * 60 * 1000;
 const marker = (dir: string): string => `${dir}${OWNER}`;
-const RUN_DIR = /^[a-z]+-[A-Za-z0-9]{6}$/;
+const RUN_DIR = /^[a-z]+-[A-Za-z0-9]+$/;
 
 /** The project's root. Created private (0700) and refused if it is not a plain directory of this user. */
 export function testRoot(): string {
@@ -31,7 +31,11 @@ let cachedRoot: string | undefined;
 function createRoot(): string {
   const uid = process.getuid?.();
   // resolved: a relative TMPDIR would point somewhere else for a child started with another cwd
-  const root = join(resolve(tmpdir()), `light-mcp-server-tests-${uid ?? "user"}`);
+  const name = `light-mcp-server-tests-${uid ?? "user"}`;
+  // A mocha worker inherits its coordinator's TMPDIR, which is a run of this very root: its own run goes directly under the
+  // same root (judged on its own marker, never inside, and so never swept with, the coordinator's run).
+  const inRun = new RegExp(`^(.*)[\\\\/]${name}[\\\\/][a-z]+-[A-Za-z0-9]+$`).exec(resolve(tmpdir()));
+  const root = join(inRun?.[1] ?? resolve(tmpdir()), name);
   const created = mkdirSync(root, { recursive: true, mode: 0o700 }); // undefined when the root was already there
   const stat = lstatSync(root);
   if (!stat.isDirectory() || (uid !== undefined && stat.uid !== uid)) throw new Error(`${root} is not a directory of this user: refusing to use it`);
@@ -75,7 +79,7 @@ export function sweepDeadRuns(root: string, now = Date.now()): void {
     if (!entry.isFile()) continue;
     try {
       const file = join(root, entry.name);
-      const pending = /^([a-z]+-[A-Za-z0-9]{6})\.owner\.(\d+)\.tmp$/.exec(entry.name); // see makeRunDir
+      const pending = /^([a-z]+-[A-Za-z0-9]+)\.owner\.(\d+)\.tmp$/.exec(entry.name); // see makeRunDir
       if (pending) {
         if (!alive(Number(pending[2]))) rmSync(file, { force: true });
         continue;
@@ -96,33 +100,36 @@ export function sweepDeadRuns(root: string, now = Date.now()): void {
 }
 
 const ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-const suffix = (): string => Array.from(randomBytes(6), (byte) => ALPHABET[byte % ALPHABET.length]).join("");
+/** The creator's pid, the time in ms and some chance: a name is not given out twice, whatever sweeps in between. */
+const suffix = (): string => `${process.pid.toString(36)}${Date.now().toString(36)}${Array.from(randomBytes(4), (byte) => ALPHABET[byte % ALPHABET.length]).join("")}`;
 
 /**
- * A new run directory `<kind>-XXXXXX` in the root, owned by this process. The name is reserved by creating its marker
- * first, exclusively (written whole to a temporary file, then hard-linked: it never exists half written, and never over
- * another), and only then the directory: whatever interrupts this, a directory has its marker.
+ * A new run directory `<kind>-<pid><time><chance>` in the root, owned by this process: the directory is created first and
+ * exclusively (a homonym that exists is never given a marker, which would let it be removed), then its marker, written
+ * whole to a temporary file (created exclusively too) and hard-linked, so it never exists half written or over another.
+ * A creator that dies between the two leaves a directory without marker, which is never swept (accepted: it is empty).
+ * `suffixOf` is for the tests.
  */
-export function makeRunDir(kind: string): string {
+export function makeRunDir(kind: string, suffixOf: () => string = suffix): string {
   const root = testRoot();
   for (let attempt = 0; attempt < 20; attempt++) {
-    const dir = join(root, `${kind}-${suffix()}`);
-    const temporary = `${marker(dir)}.${process.pid}.tmp`;
-    writeFileSync(temporary, JSON.stringify({ pid: process.pid, started: new Date().toISOString(), token: randomUUID() }), { mode: 0o600 });
+    const dir = join(root, `${kind}-${suffixOf()}`);
     try {
-      linkSync(temporary, marker(dir));
+      mkdirSync(dir, { mode: 0o700 });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
       throw error;
-    } finally {
-      unlinkSync(temporary);
     }
+    let discard: (() => void) | undefined;
     try {
-      mkdirSync(dir, { mode: 0o700 });
+      discard = writeNewFile(`${marker(dir)}.${process.pid}.tmp`, JSON.stringify({ pid: process.pid, started: new Date().toISOString(), token: randomUUID() }));
+      linkSync(`${marker(dir)}.${process.pid}.tmp`, marker(dir));
       return dir;
     } catch (error) {
-      rmSync(marker(dir), { force: true }); // the name was taken by something that is not ours
+      rmSync(dir, { recursive: true, force: true }); // ours, just made
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    } finally {
+      discard?.(); // only a temporary file this call created
     }
   }
   throw new Error(`no free run directory name in ${root}`);
@@ -152,6 +159,22 @@ export function removeRunDir(dir: string, keepMarker = false): void {
   } catch {
     // not ours, or already gone
   }
+}
+
+/** Removes the runs made by these processes (mocha workers killed before their own exit could remove them). */
+export function removeRunsOf(pids: Set<number>): void {
+  const root = testRoot();
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith(OWNER)) continue;
+    const pid = ownerPid(join(root, entry.name));
+    if (pid !== undefined && pids.has(pid)) removeRunDir(join(root, entry.name.slice(0, -OWNER.length)));
+  }
+}
+
+/** Removes the given entries of a run directory, which is checked at this moment (never through a link that replaced it). */
+export function removeInRun(dir: string, names: string[]): void {
+  const full = assertRunDir(dir);
+  for (const name of names) rmSync(join(full, name), { recursive: true, force: true });
 }
 
 /** Empties a run directory but keeps it (one watch cycle ends, the run goes on). Refuses a path that is not a run directory, a symlink included. */

@@ -6,12 +6,12 @@
  * tests bind their own ephemeral Art-Net port. DMX USB goes to a fake serial port so the browser tests
  * can run on the stage Mac without sending frames to its lights.
  */
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bootstrap, type Running } from "../../src/index.js";
 import { systemContext } from "../../src/plugins/light/commands/registry.js";
 import { FakeSerial } from "../fakes/serial.js";
-import { assertRunDir, makeRunDir, removeRunDir } from "../setup/temp-root.js";
+import { assertRunDir, makeRunDir, removeInRun, removeRunDir } from "../setup/temp-root.js";
 
 const port = Number(process.env.PORT ?? 8799);
 const artnetPort = Number(process.env.UI_ARTNET_PORT ?? 16455);
@@ -21,8 +21,11 @@ const artnetPort = Number(process.env.UI_ARTNET_PORT ?? 16455);
 const given = process.env.UI_RUN_DIR !== undefined && process.env.UI_RUN_DIR !== "";
 const dir = given ? assertRunDir(process.env.UI_RUN_DIR!, "ui") : makeRunDir("ui");
 const own = (): void => {
-  rmSync(join(dir, "data"), { recursive: true, force: true });
-  rmSync(join(dir, "config.json"), { force: true });
+  try {
+    removeInRun(dir, ["data", "config.json"]); // the directory is checked now: a link that replaced it is not followed
+  } catch {
+    // not a run directory any more: nothing of ours in it
+  }
 };
 // Every way out is covered from the first resource on: "exit" fires on a rejected top-level await and on a signal turned
 // into an exit (the handlers below), including one that arrives while the server is still starting.

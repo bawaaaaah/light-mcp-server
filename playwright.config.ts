@@ -35,6 +35,6 @@ export default defineConfig({
     url: `http://127.0.0.1:${port}/health`,
     timeout: 120_000,
     reuseExistingServer: false,
-    gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 }, // SIGTERM lets the server empty its data and release its lock; the directory itself is removed by this runner at its exit
+    gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 }, // SIGTERM lets the server empty its data; the directory itself is removed by this runner at its exit
   },
 });

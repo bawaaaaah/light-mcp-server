@@ -19,22 +19,28 @@
  */
 import { constants } from "node:os";
 import { descendantsOf, killPid } from "./kill-pid.js";
-import { clearRunDir, makeRunDir, removeRunDir, sweepDeadRuns, testRoot } from "./temp-root.js";
+import { clearRunDir, makeRunDir, removeRunDir, removeRunsOf, sweepDeadRuns, testRoot } from "./temp-root.js";
 
 const outerRoot = testRoot(); // before TMPDIR moves: it is fixed by the first call
 const runDir = makeRunDir("mocha");
 process.env.TMPDIR = process.env.TEMP = process.env.TMP = runDir;
 
 /** Kills them; false when they could not be listed, so a survivor may still write into the directory. */
+const killed = new Set<number>(); // what the pool terminates after this has run does not get to remove its own run
 const killDescendants = (): boolean => {
   const pids = descendantsOf(process.pid);
-  for (const pid of pids ?? []) killPid(pid, "SIGKILL");
+  for (const pid of pids ?? []) if (killPid(pid, "SIGKILL")) killed.add(pid);
   return pids !== undefined;
 };
 
 process.on("exit", () => {
   // the marker stays unless every descendant is known to be dead: the next sweep then removes what a survivor recreates
   removeRunDir(runDir, !killDescendants() || signalled);
+  try {
+    removeRunsOf(killed); // the runs of the workers it killed
+  } catch {
+    // an unreadable root: they are swept later
+  }
 });
 // `on`, not `once`: a second signal (mocha's launcher forwards SIGINT and then SIGTERM) must not kill the process by default
 // in the middle of the cleanup

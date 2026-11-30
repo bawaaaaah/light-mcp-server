@@ -10,6 +10,7 @@ import { descendantsOf, killPid } from "./setup/kill-pid.js";
 // the cleanup of the mocha setup (test/setup/temp-dir.ts): a small child loads it, makes files, keeps a grandchild writing
 // into its temporary directory, and is interrupted; the project's temporary root must then hold no run directory
 const setup = new URL("./setup/temp-dir.ts", import.meta.url).href;
+const workerProgram = `import ${JSON.stringify(setup)}; console.log("worker"); setInterval(() => {}, 1000);`;
 const program = `
   import ${JSON.stringify(setup)};
   import { spawn } from "node:child_process";
@@ -20,7 +21,13 @@ const program = `
   // a grandchild that outlives its directory unless it is killed: it keeps going when a write fails
   const grandchild = spawn(process.execPath, ["-e", "const fs=require('fs'),p=require('path');setTimeout(()=>process.exit(0),8000);setInterval(()=>{try{fs.mkdirSync(process.env.TMPDIR,{recursive:true});fs.writeFileSync(p.join(process.env.TMPDIR,'w'+Date.now()),'x')}catch{}},20)"], { stdio: "ignore" });
   if (process.env.EXTRA_LISTENER) process.on("SIGTERM", () => {}); // another listener that never exits
-  console.log("ready " + grandchild.pid);
+  let worker = "";
+  if (process.env.SPAWN_WORKER) { // a mocha worker: it inherits this process's TMPDIR, a run of the root
+    const w = spawn(process.execPath, ["--import=tsx", "--input-type=module", "-e", ${JSON.stringify(workerProgram)}], { stdio: ["ignore", "pipe", "ignore"], env: process.env });
+    await new Promise((resolve) => w.stdout.once("data", resolve));
+    worker = " " + w.pid;
+  }
+  console.log("ready " + grandchild.pid + worker);
   setInterval(() => {}, 1000);
 `;
 const rootName = `light-mcp-server-tests-${process.getuid?.() ?? "user"}`;
@@ -34,8 +41,7 @@ describe("the temporary directory of the mocha setup", function () {
     if (process.platform === "win32") this.skip(); // the setup cannot kill children there
   });
   beforeEach(() => {
-    // short: a socket path is limited (about 100 bytes) and the child makes its root, a run and a socket under it
-    base = mkdtempSync(join(process.platform === "win32" ? tmpdir() : "/tmp", "sc-"));
+    base = mkdtempSync(join(tmpdir(), "sc-"));
   });
   let pidsDir: string | undefined;
   afterEach(() => {
@@ -74,7 +80,9 @@ describe("the temporary directory of the mocha setup", function () {
     let stderr = "";
     child.stderr!.on("data", (data) => { stderr += data; });
     const [chunk] = (await Promise.race([once(child.stdout!, "data"), once(child, "exit").then(() => { throw new Error(`child exited at start: ${stderr}`); })])) as [Buffer];
-    track(Number(/ready (\d+)/.exec(String(chunk))?.[1]));
+    const ids = /ready (\d+)(?: (\d+))?/.exec(String(chunk));
+    track(Number(ids?.[1]));
+    if (ids?.[2]) track(Number(ids[2])); // the worker, killed with the others at the end
     await new Promise((resolve) => setTimeout(resolve, 200)); // the grandchild is writing
     return child;
   }
@@ -137,6 +145,25 @@ describe("the temporary directory of the mocha setup", function () {
     await once(third, "exit");
   });
 
+  it("does not sweep the run of a live worker with the run of its dead coordinator", async () => {
+    const coordinator = await start({ SPAWN_WORKER: "1" });
+    const owners = (): number[] => entries().filter((name) => name.endsWith(".owner")).map((name) => (JSON.parse(readFileSync(join(base, rootName, name), "utf8")) as { pid: number }).pid);
+    expect(runs(), "the coordinator's run and the worker's, side by side under the root").to.have.length(2);
+    coordinator.kill("SIGKILL");
+    await once(coordinator, "exit");
+    killPid(grandchildren[0]!, "SIGKILL"); // its writer
+    const worker = grandchildren[1]!;
+    const dead = entries().find((name) => name.endsWith(".owner") && (JSON.parse(readFileSync(join(base, rootName, name), "utf8")) as { pid: number }).pid === coordinator.pid)!;
+    const aged = new Date(Date.now() - 2 * 3600_000);
+    utimesSync(join(base, rootName, dead), aged, aged); // an hour has passed since the coordinator began
+    const next = await start(); // its start sweeps
+    expect(existsSync(join(base, rootName, dead.slice(0, -".owner".length))), "the dead coordinator's run").to.equal(false);
+    expect(owners().includes(worker), "the live worker's run is still there").to.equal(true);
+    expect(runs(), "the worker's run and the new one").to.have.length(2);
+    next.kill("SIGTERM");
+    await once(next, "exit");
+  });
+
   it("sweeps again at the second cycle of a `mocha --watch`", async function () {
     this.timeout(60_000);
     const mocha = fileURLToPath(new URL("../node_modules/mocha/bin/mocha.js", import.meta.url));
@@ -166,6 +193,31 @@ describe("the temporary directory of the mocha setup", function () {
     launcher.stdin!.write("rs\n");
     expect(await until(() => passes() === 2), "the second cycle ran").to.equal(true);
     expect(existsSync(second), "swept at the second cycle").to.equal(false);
+  });
+
+  it("sweeps at the second cycle of a `mocha --parallel --watch` too (the workers' hook, on the common root)", async function () {
+    this.timeout(90_000);
+    const mocha = fileURLToPath(new URL("../node_modules/mocha/bin/mocha.js", import.meta.url));
+    const rootDir = join(base, rootName);
+    mkdirSync(rootDir, { recursive: true, mode: 0o700 });
+    const launcher = spawn(process.execPath, [mocha, "--parallel", "--jobs", "2", "--watch", "test/fixtures/temp-dir-watch.ts", "test/fixtures/temp-dir-watch-b.ts"], { cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, TMPDIR: base }, stdio: ["pipe", "pipe", "pipe"] });
+    children.push(launcher);
+    let out = "";
+    launcher.stdout!.on("data", (data) => { out += data; });
+    const passes = (): number => (out.match(/2 passing/g) ?? []).length;
+    const until = async (condition: () => boolean): Promise<boolean> => {
+      for (let i = 0; i < 600 && !condition(); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+      return condition();
+    };
+    expect(await until(() => passes() === 1), `the first cycle ran: ${out}`).to.equal(true);
+    const late = join(rootDir, "mocha-LATE1");
+    mkdirSync(late);
+    writeFileSync(`${late}.owner`, JSON.stringify({ pid: 2147483000, started: "x", token: "t" }));
+    const aged = new Date(Date.now() - 2 * 3600_000);
+    utimesSync(`${late}.owner`, aged, aged);
+    launcher.stdin!.write("rs\n");
+    expect(await until(() => passes() === 2), `the second cycle ran: ${out}`).to.equal(true);
+    expect(existsSync(late), "swept at the second cycle").to.equal(false);
   });
 
   it("leaves nothing after SIGINT on a real `mocha --parallel` run whose workers started a child", async function () {
