@@ -3,7 +3,7 @@ import type { FadeRangesView } from "../../src/plugins/light/venue/fade-ranges.j
 import { parseQxf } from "../../src/plugins/light/venue/qxf-import.js";
 import type { WheelOverrides } from "../../src/plugins/light/venue/overrides.js";
 import type { QxfDraft } from "../../src/plugins/light/venue/qxf-draft.js";
-import { command } from "./command.js";
+import { command, trackLibraryTrash } from "./command.js";
 
 const manufacturer = "Test Editor";
 const movingModel = "Lyre 16 bits";
@@ -25,14 +25,21 @@ function editorOf(page: Page): Locator {
   return page.getByRole("dialog", { name: "Éditeur de définition", exact: true });
 }
 
+let trash: Awaited<ReturnType<typeof trackLibraryTrash>> | undefined;
+test.beforeEach(async ({ request, page }) => {
+  trash = undefined;
+  trash = await trackLibraryTrash(request, page);
+});
+
 test.afterEach(async ({ request }) => {
+  if (!trash) return;
   const fixtures = await command<{ id: string }[]>(request, "venue.fixture.list");
   if (fixtures.some(({ id }) => id === fixedId)) await command(request, "venue.fixture.delete", { id: fixedId });
   const library = await command<{ definitions: { id: string; manufacturer: string }[] }>(request, "library.list");
   for (const row of library.definitions.filter((item) => item.manufacturer === manufacturer && item.id.startsWith("venue/"))) {
-    await command(request, "library.delete", { id: row.id, force: true });
+    await trash.delete({ id: row.id, force: true });
   }
-  await command(request, "library.trash.empty");
+  await trash.purge();
 });
 
 async function addChannel(editor: Locator, name: string, group: string, preset?: string): Promise<void> {

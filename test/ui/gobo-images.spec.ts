@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext, type Dialog, type Locator, type P
 import type { GoboReference } from "../../src/plugins/light/venue/gobo-reference.js";
 import { MAX_GOBO_IMAGE_BYTES } from "../../src/plugins/light/venue/gobo-limits.js";
 import type { QxfDraft } from "../../src/plugins/light/venue/qxf-draft.js";
-import { command } from "./command.js";
+import { command, trackLibraryTrash } from "./command.js";
 
 const manufacturer = "Test Artwork";
 const model = "Spot Rosace";
@@ -45,12 +45,19 @@ async function openSavedEditor(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Modifier la définition…" }).click();
 }
 
+let trash: Awaited<ReturnType<typeof trackLibraryTrash>> | undefined;
+test.beforeEach(async ({ request, page }) => {
+  trash = undefined;
+  trash = await trackLibraryTrash(request, page);
+});
+
 test.afterEach(async ({ request }) => {
+  if (!trash) return;
   const library = await definitions(request);
   for (const row of library.definitions.filter((item) => item.manufacturer === manufacturer && item.id.startsWith("venue/"))) {
-    await command(request, "library.delete", { id: row.id, force: true });
+    await trash.delete({ id: row.id, force: true });
   }
-  await command(request, "library.trash.empty");
+  await trash.purge();
 });
 
 for (const [layout, width, height, format] of [

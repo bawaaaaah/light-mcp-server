@@ -1,8 +1,6 @@
 import { readFileSync } from "node:fs";
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-
-/** The UI test server's port (playwright.config.ts). */
-const PORT = Number(process.env.UI_PORT ?? 8799);
+import { expect, test, type Page } from "@playwright/test";
+import { command, trackLibraryTrash } from "./command.js";
 
 async function signIn(page: Page): Promise<void> {
   await page.goto("/");
@@ -31,23 +29,21 @@ async function api(page: Page, name: string, args: unknown = {}): Promise<unknow
 
 /** The library as the server starts it: what a test adds (copies, aliases, the trash) goes again after it, passed or not. */
 type Listing = { definitions: { id: string; folder: string }[]; aliases: { id: string }[] };
-/** A command as the master token, refused loudly: a clean-up that fails must not pass in silence. */
-async function call(request: APIRequestContext, name: string, args: unknown = {}): Promise<unknown> {
-  const res = await request.post(`http://127.0.0.1:${PORT}/api/plugins/light/commands/${name}`, { headers: { authorization: "Bearer ui-test-token" }, data: args });
-  if (!res.ok()) throw new Error(`${name} answered ${res.status()}: ${await res.text()}`);
-  return ((await res.json()) as { result: unknown }).result;
-}
 let before: { ids: Set<string>; aliases: Set<string> } | undefined;
-test.beforeAll(async ({ request }) => {
-  const list = (await call(request, "library.list")) as Listing;
+let trash: Awaited<ReturnType<typeof trackLibraryTrash>> | undefined;
+test.beforeEach(async ({ request, page }) => {
+  before = undefined;
+  trash = undefined;
+  const list = await command<Listing>(request, "library.list");
+  trash = await trackLibraryTrash(request, page);
   before = { ids: new Set(list.definitions.map((d) => d.id)), aliases: new Set(list.aliases.map((a) => a.id)) };
 });
 test.afterEach(async ({ request }) => {
-  if (!before) return;
-  const list = (await call(request, "library.list")) as Listing;
-  for (const a of list.aliases) if (!before.aliases.has(a.id)) await call(request, "library.unalias", { id: a.id });
-  for (const d of list.definitions) if (d.folder !== "builtin" && !before.ids.has(d.id)) await call(request, "library.delete", { id: d.id, force: true, dropAliases: true });
-  await call(request, "library.trash.empty");
+  if (!before || !trash) return;
+  const list = await command<Listing>(request, "library.list");
+  for (const a of list.aliases) if (!before.aliases.has(a.id)) await command(request, "library.unalias", { id: a.id });
+  for (const d of list.definitions) if (d.folder !== "builtin" && !before.ids.has(d.id)) await trash.delete({ id: d.id, force: true, dropAliases: true });
+  await trash.purge();
 });
 
 const row = (page: Page, model: string) => page.locator("table.library-table tbody tr", { has: page.locator(".model", { hasText: new RegExp(`^${model.replace(/[()]/g, "\\$&")}$`) }) });
@@ -109,12 +105,25 @@ test("library: list and filters, duplicate, forward to another (alias), delete t
   await expect(row(page, "Mode Par (copie)")).toHaveCount(1);
   await row(page, "Mode Par (copie)").click({ button: "right" });
   await page.getByRole("dialog", { name: /Actions sur/ }).getByRole("button", { name: /Supprimer/ }).click();
+  const deletion = page.waitForResponse((response) =>
+    response.ok() && response.url().endsWith("/commands/library.delete") &&
+    response.request().method() === "POST" && !(response.request().postDataJSON() as { dryRun?: boolean }).dryRun,
+  );
   await page.getByRole("dialog", { name: /Supprimer Test Mode Par/ }).getByRole("button", { name: "Mettre à la corbeille" }).click();
+  const { result: { trash: trashId } } = (await (await deletion).json()) as { result: { trash: string } };
+  // Scope the preview to the entry created here so the confirmation sends only its ID.
+  await page.route("**/commands/library.trash.empty", async (route) => {
+    const data = route.request().postDataJSON() as { dryRun?: boolean };
+    await route.continue(data.dryRun ? { postData: JSON.stringify({ ...data, ids: [trashId] }) } : {});
+  });
+  const trashRegion = page.getByRole("region", { name: /^Corbeille/ });
+  const restoreCopy = trashRegion.getByRole("button", { name: "Restaurer Test Mode Par (copie)" });
+  await expect(restoreCopy).toBeVisible();
   await page.getByRole("button", { name: "Vider la corbeille" }).click();
   const empty = page.getByRole("dialog", { name: "Vider la corbeille" });
   await expect(empty).toContainText("Test Mode Par (copie)");
   await empty.getByRole("button", { name: "Vider définitivement" }).click();
-  await expect(page.getByText("La corbeille est vide.")).toBeVisible();
+  await expect(restoreCopy).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -147,7 +156,6 @@ test("library: a definition in use asks before going, and two files of one model
   await pick.getByRole("button", { name: "Garder celle-ci" }).click();
   await expect(card).toHaveCount(0);
   await expect(row(page, "Spot 7")).toHaveCount(1);
-  await api(page, "library.trash.empty");
   expect(errors).toEqual([]);
 });
 
@@ -155,13 +163,13 @@ for (const [label, viewport, mobile] of [
   ["tablet", { width: 1180, height: 820 }, false],
   ["phone", { width: 390, height: 844 }, true],
 ] as const) {
-  test(`library on a ${label} by touch: 44 px controls, a long press opens the menu, nothing wider than the screen`, async ({ browser }) => {
-    const ctx = await browser.newContext({ hasTouch: true, isMobile: mobile, viewport, baseURL: `http://127.0.0.1:${PORT}`, locale: "fr-FR" });
+  test(`library on a ${label} by touch: 44 px controls, a long press opens the menu, nothing wider than the screen`, async ({ browser, baseURL }) => {
+    const ctx = await browser.newContext({ hasTouch: true, isMobile: mobile, viewport, baseURL, locale: "fr-FR" });
     const page = await ctx.newPage();
     const errors = watchErrors(page);
     await signIn(page);
     // a long model and file name must wrap or scroll inside the table, never widen the page
-    const long = (await api(page, "library.duplicate", { id: "shared/mode-par.qxf", model: "Projecteur-a-tres-long-nom-sans-espace-pour-le-test" })) as { id: string };
+    await api(page, "library.duplicate", { id: "shared/mode-par.qxf", model: "Projecteur-a-tres-long-nom-sans-espace-pour-le-test" });
     await page.locator("nav.pages button", { hasText: "Bibliothèque" }).first().click();
     await expect(row(page, "Mode Par")).toHaveCount(1);
     await expect(page.locator(".library-table .model", { hasText: "Projecteur-a-tres-long" })).toHaveCount(1);
@@ -189,8 +197,6 @@ for (const [label, viewport, mobile] of [
     await page.screenshot({ path: `test-results/library-${label}-dialog.png` });
     await dup.getByRole("button", { name: "Annuler" }).click();
     await expect(dup).toHaveCount(0);
-    await api(page, "library.delete", { id: long.id });
-    await api(page, "library.trash.empty");
     expect(errors).toEqual([]);
     await ctx.close();
   });
@@ -240,7 +246,6 @@ test("library: a Latin-1 .qxf imported from the Import page is kept byte for byt
   expect(Buffer.from(got.base64!, "base64").equals(latin)).toBe(true);
   expect(got.modes.map((m) => m.name)).toEqual(["Défaut", "Réduit"]);
   await api(page, "library.delete", { id: "shared/eclat-latin1.qxf" });
-  await api(page, "library.trash.empty");
   expect(errors).toEqual([]);
 });
 
@@ -263,7 +268,6 @@ test("library: a dialog opened from the trash gives the keyboard back to its but
   await page.getByRole("dialog", { name: /^Restaurer/ }).getByRole("button", { name: "Restaurer", exact: true }).click();
   await expect(page.locator("#library-trash")).toBeFocused();
   await api(page, "library.delete", { id: copy.id });
-  await api(page, "library.trash.empty");
 });
 
 /** By the keyboard only: the row's menu (Shift+F10), its last entry « Supprimer », then « Mettre à la corbeille ». */
