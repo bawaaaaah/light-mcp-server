@@ -7485,10 +7485,12 @@ button.position-button.on {
   display: none;
 }
 /* the last resort: the range takes the level's place while the level is focused or touched */
-.cell .fader.limits-quiet .level-line:focus .level-num {
+.cell .fader.limits-quiet .level-line:focus .level-num,
+.cell .fader.limits-quiet.probe-focus .level-num {
   display: none;
 }
-.cell .fader.limits-quiet .level-line:focus .limits-inline {
+.cell .fader.limits-quiet .level-line:focus .limits-inline,
+.cell .fader.limits-quiet.probe-focus .limits-inline {
   display: inline;
   margin-left: 0;
 }
