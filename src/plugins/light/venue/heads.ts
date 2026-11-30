@@ -57,8 +57,15 @@ const TEMPERATURE = /(warm|cold|cool)|\b(ww|cw|chaud|froid)\b/;
 /** Colour channels that tune the colour rather than light a zone (« Color balancing red », « Red Tone »): never a zone. */
 const TUNING = /(balanc|saturation|\btone\b|temperature|macro|preset|select|speed|program|correction)/;
 /** A range of a colour channel that runs a function rather than sets a level (« Strobe slow-fast », « Sound active », « Fade in »). */
-const FUNCTION_STEMS = ["strob", "sound", "music", "\\bauto(?:matic)?\\b", "program", "macro", "chase", "spin", "scan", "jump", "random", "pulse", "flash", "alternat", "\\bshow\\b", "rotat", "\\bprog\\b", "\\bprg\\b", "\\bauto-?(?:run|mode)\\b", "\\bbuilt[- ]?in\\b", "sequenc", "\\bscene(?:s|\\s*\\d+)?\\b", "preset", "\\bfx\\b", "crossfad", "transition", "blinder", "\\bbeat", "\\bs2l\\b", "sound2light", "microphone", "\\bmic\\b", "\\breset"];
-const FUNCTION = new RegExp([...FUNCTION_STEMS, "fade (in|out)"].join("|"));
+// Every family is bounded by a word start and keeps its inflections (strobing, flashes, fading…), never a word it sits inside (Spindle, Wavelength, Prefade).
+const FUNCTION = new RegExp(
+  [
+    "\\bstrob\\w*", "\\bsound\\w*", "\\bmusic\\w*", "\\bauto(?:matic)?\\b", "\\bprogram\\w*", "\\bmacro\\w*", "\\bchase\\w*", "\\bspin(?:s|ning|ner|ners)?\\b", "\\bscan(?:s|ning|ner|ners)?\\b",
+    "\\bjump\\w*", "\\brandom\\w*", "\\bpulse(?:s|d)?\\b", "\\bflash(?:es|ed|ing)?\\b", "\\balternat\\w*", "\\bshows?\\b", "\\brotat\\w*", "\\bprog\\b", "\\bprg\\b",
+    "\\bauto-?(?:run|mode)\\b", "\\bbuilt[- ]?in\\b", "\\bsequenc\\w*", "\\bscene(?:s|\\s*\\d+)?\\b", "\\bpresets?\\b", "\\bfx\\b", "\\bcrossfad\\w*", "\\btransitions?\\b",
+    "\\bblinders?\\b", "\\bbeats?\\b", "\\bs2l\\b", "\\bmicrophones?\\b", "\\bmic\\b", "\\bresets?\\b", "\\breset(?:ting)?\\b", "\\bfade[ -](?:in|out)\\b",
+  ].join("|"),
+);
 
 const plain = (name: string) =>
   name
@@ -95,7 +102,7 @@ type Range = { name: string; preset?: string | undefined };
 // « R1 », « Percentage », « RGBW mode… »): what is capped is what evokes an effect, not the ordinary channels.
 
 /** An effect by its root (« Rainbow », « Colour fade », « Red pulsing », a frequency « 1-20 Hz ») ; with FUNCTION, the words that make a label name a function. Progression words (slow, fast, increasing…) are not here: they only qualify a function the label names already. */
-const EFFECT = /\b(rainbow|effect|blink|wave|speed|gradient|fad|puls|cycl|chang|chas|twinkl|flicker|breath|shak|run(?:s|ning|ner)?\b|sweep|pattern|audio|rate|hz)|\d\s*hz\b|per\s*sec|\bfps\b/;
+const EFFECT = /\b(?:rainbow\w*|effect\w*|blink\w*|waves?|gradient\w*|fad(?:e|es|ed|ing)|puls\w*|cycl\w*|chang\w*|chas\w*|twinkl\w*|flicker\w*|breath\w*|shak\w*|run(?:s|ning|ner)?|sweep\w*|patterns?|audio|rates?|speeds?|hz)\b|\d\s*hz\b|per\s*sec|\bfps\b/;
 /**
  * The full negations a colour channel may carry, built from the QLC+ library (the labels of that library that name a
  * function only to say it is off). The label is compared whole, lowercased, without punctuation, accents nor trailing numbers.
@@ -104,13 +111,19 @@ const SAFE_LABELS = new Set([
   "no strobe", "no strobing", "no strobe effect", "no function", "no effect", "no effects", "no macro", "no macros", "no program", "no sound", "no auto", "no automatic",
   "no reset", "not reset", "without reset", "no fade", "no pattern", "no pulse", "no flash", "no rotation", "no spin", "no strobe at any level", "no strobe at any speed",
   "strobe off", "strobe open", "strobe closed", "strobe disabled", "strobe stop", "strobe inactive", "strobe led off", "strobe effect off",
-  "sound off", "sound control off", "macro off", "effect off", "spin stop", "rotation stop", "reset off", "tilt reset off", "pan reset off", "reset p t fade off", "reset p t fade on",
+  "sound off", "sound control off", "macro off", "effect off", "spin stop", "rotation stop", "reset off", "tilt reset off", "pan reset off", "reset p t fade off",
 ]);
 /** The label for the table: lowercase, no accents, a decimal number kept whole, no punctuation, no trailing numbers; a ramp « to <n> % » of level is cut off. */
 const normalise = (name: string): string =>
   plain(name)
+    // an arrow, or a dash between a word and a number, says « to »: it is a ramp, whatever the number that follows
+    .replace(/([a-z])\s*(?:->|=>|\u2192|\u21d2|[\u2013\u2014])\s*(\d)/g, "$1 to $2")
+    .replace(/([a-z])\s+-\s+(\d)/g, "$1 to $2")
     .replace(/(\d)[.,](\d)/g, "$1$2")
-    .replace(/\s+to\s+\d+\s*%\s*$/, "")
+    // a trailing full stop or an index number (« No strobe 1 ») is no part of the label (a ramp's destination stays visible: the « to » it leaves is no safe label)
+    .replace(/[\s.,;:!?]+$/, "")
+    .replace(/\s+\d+$/, "")
+    .replace(/\s+to\s+\d+\s*%$/, "")
     .replace(/[^a-z0-9% ]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()
@@ -151,7 +164,7 @@ const MIN_COLOUR_CEILING = 63;
 /**
  * The highest DMX value a colour channel may be written without reaching a function: 255 when every range is paintable,
  * else the top of the level range that runs from 0 (« Red » 0-127, « Strobe » 128-255 gives 127). Undefined when no colour
- * can be written: a laser, a channel whose range from 0 is a function or unknown (so is one whose only range is), a ceiling
+ * can be written: a laser, a channel whose range from 0 is a function (so is one whose only range is), a ceiling
  * under `MIN_COLOUR_CEILING`, or a subtractive channel (cyan, magenta, yellow) with something to avoid: a painted RGB colour
  * does not drive it. Overlapping ranges take the lowest bound, whatever their order. Pure: it only reads the ranges.
  */
