@@ -128,8 +128,11 @@ export function onSignedOut(fn: () => void): () => void {
   return () => signedOutListeners.delete(fn);
 }
 
-/** `sent`: the token the request carried, when it may not be the current one (a command queued by an earlier session). */
-async function json<T>(res: Response, sent: string | null = token): Promise<T> {
+/**
+ * `sent`: the token the request carried (null for the sign-in routes, which carry none). It is always given, taken before the request
+ * left: a 401 that comes late signs the user out only if that token is still the current one.
+ */
+async function json<T>(res: Response, sent: string | null): Promise<T> {
   // an unreadable body is an empty one, but a wait cut short (timeout, abort) is not: the answer never came, whatever the status line said
   let cut: DOMException | undefined;
   const body = (await res.json().catch((e: unknown) => {
@@ -149,7 +152,7 @@ async function json<T>(res: Response, sent: string | null = token): Promise<T> {
 }
 
 export async function login(pin: string, user?: string): Promise<Role> {
-  const r = await json<{ token: string; role: Role }>(await fetch("/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin, user }) }));
+  const r = await json<{ token: string; role: Role }>(await fetch("/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin, user }) }), null);
   setToken(r.token);
   return r.role;
 }
@@ -165,9 +168,9 @@ export function keysUsableHere(): boolean {
 
 /** Signs in with a hardware key: the browser offers the keys it holds for this address. */
 export async function loginWithKey(): Promise<Role> {
-  const optionsJSON = await json<Parameters<typeof startAuthentication>[0]["optionsJSON"]>(await fetch("/api/auth/passkeys/login/options", { method: "POST" }));
+  const optionsJSON = await json<Parameters<typeof startAuthentication>[0]["optionsJSON"]>(await fetch("/api/auth/passkeys/login/options", { method: "POST" }), null);
   const response = await startAuthentication({ optionsJSON });
-  const r = await json<{ token: string; role: Role }>(await fetch("/api/auth/passkeys/login/verify", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ response }) }));
+  const r = await json<{ token: string; role: Role }>(await fetch("/api/auth/passkeys/login/verify", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ response }) }), null);
   setToken(r.token);
   return r.role;
 }
@@ -180,14 +183,21 @@ export async function loginWithToken(t: string): Promise<Role | null> {
 
 /** Who can sign in with a PIN, and whether hardware keys are registered at all. */
 export async function loginUsers(): Promise<{ users: { id: string; name: string }[]; keys: boolean }> {
-  return json(await fetch("/api/auth/login-users"));
+  return json(await fetch("/api/auth/login-users"), null);
+}
+
+/** An authenticated call that answers JSON: the token is read before the request leaves and handed to json(). */
+async function authed<T>(route: string, init: RequestInit = {}): Promise<T> {
+  const sent = token;
+  return json<T>(await fetch(route, { ...init, headers: { ...(init.headers as Record<string, string> | undefined), authorization: `Bearer ${sent}` } }), sent);
 }
 
 /** Authenticated JSON call to the core API (users, keys, OAuth clients). */
 export async function api<T = unknown>(route: string, method = "GET", body?: unknown): Promise<T> {
-  const res = await fetch(route, { method, headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const sent = token;
+  const res = await fetch(route, { method, headers: { authorization: `Bearer ${sent}`, ...(body === undefined ? {} : { "content-type": "application/json" }) }, body: body === undefined ? undefined : JSON.stringify(body) });
   if (res.status === 204) return undefined as T;
-  return json<T>(res);
+  return json<T>(res, sent);
 }
 
 export interface UserRow {
@@ -223,7 +233,7 @@ export async function restoreSession(): Promise<Role | null> {
 }
 
 export async function serverInfo(): Promise<{ version: string; publicUrl: string | null; oauth?: boolean }> {
-  return json(await fetch("/api/server", { headers: { authorization: `Bearer ${token}` } }));
+  return authed("/api/server");
 }
 
 /**
@@ -232,10 +242,11 @@ export async function serverInfo(): Promise<{ version: string; publicUrl: string
  */
 export async function me(): Promise<Role | null> {
   if (!token) return null;
+  const sent = token;
   try {
-    return await json<Role>(await fetch("/api/auth/me", { headers: { authorization: `Bearer ${token}` } }));
+    return await json<Role>(await fetch("/api/auth/me", { headers: { authorization: `Bearer ${sent}` } }), sent);
   } catch (e) {
-    if (e instanceof ApiError && e.status < 500) {
+    if (e instanceof ApiError && e.status < 500 && token === sent) { // a refusal of another session than the current one says nothing about it
       setToken(null);
       return null;
     }
@@ -254,7 +265,7 @@ export async function logout(): Promise<void> {
 }
 
 export async function wsTicket(): Promise<string> {
-  return (await json<{ ticket: string }>(await fetch("/api/auth/ws-ticket", { method: "POST", headers: { authorization: `Bearer ${token}` } }))).ticket;
+  return (await authed<{ ticket: string }>("/api/auth/ws-ticket", { method: "POST" })).ticket;
 }
 
 export type VenueCorrectionCommand = <T = unknown>(name: string, args: object) => Promise<T>;
@@ -284,8 +295,9 @@ export async function cmd<T = unknown>(name: string, args: unknown = {}, scope?:
 
 /** Synchronous reads can follow a venue switch without issuing a stale write precondition. */
 export async function readInShow<T>(name: string): Promise<{ result: T; showSession: string | null }> {
+  const sent = token;
   const response = await commandRequest(name, {});
-  const { result } = await json<{ result: T }>(response);
+  const { result } = await json<{ result: T }>(response, sent);
   return { result, showSession: response.headers.get("x-light-show-session") };
 }
 
@@ -318,7 +330,7 @@ export async function lightState(): Promise<{
   /** The installed moving heads, and how many a lock holds. */
   movingHeads?: { total: number; frozen: number; hard: number };
 }> {
-  return json(await fetch("/api/plugins/light/state", { headers: { authorization: `Bearer ${token}` } }));
+  return authed("/api/plugins/light/state");
 }
 
 /** Saves an authenticated download under the name the server gives (or `fallback`). */
@@ -400,10 +412,10 @@ export async function downloadInstallation(selected: ReadonlySet<string>, passwo
 }
 
 export async function installationImport(file: File, options: Partial<InstallOptions>, apply = false): Promise<InstallPreview & { backup?: string }> {
-  const { result } = await json<{ result: InstallPreview & { backup?: string } }>(await fetch(`/api/plugins/light/install/${apply ? "apply" : "preview"}`, {
-    method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": INSTALL_UPLOAD_TYPE },
+  const { result } = await authed<{ result: InstallPreview & { backup?: string } }>(`/api/plugins/light/install/${apply ? "apply" : "preview"}`, {
+    method: "POST", headers: { "content-type": INSTALL_UPLOAD_TYPE },
     body: new Blob([encodeInstallUploadHeader(options), file]),
-  }));
+  });
   return result;
 }
 
@@ -435,7 +447,7 @@ export interface FixtureSummary {
 
 /** What restoring this backup would change; nothing is written. */
 export async function previewArchive(file: File, fixtures: FixturePolicy = "missing"): Promise<{ manifest: { show?: string; venue?: string; createdAt: string }; show: FolderDiff | null; venue: FolderDiff | null; fixtures: FixtureSummary; intentions?: { added: number; changed: number; removed: number } | null; intentionsKnown?: { id: string; label: string }[]; intentionTwins?: IntentionTwin[] }> {
-  return json(await fetch(`/api/plugins/light/archive?dryRun=1&fixtures=${fixtures}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/octet-stream" }, body: file }));
+  return authed(`/api/plugins/light/archive?dryRun=1&fixtures=${fixtures}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file });
 }
 
 /** An intention a backup brings whose label one of this machine's has under another id (T15b: made apart on two machines). */
@@ -450,5 +462,5 @@ export interface IntentionTwin {
 /** `keepMachine`: the backup's intentions (ids) whose twin of this machine is kept instead (T15b). */
 export async function restoreArchive(file: File, fixtures: FixturePolicy = "missing", keepMachine: readonly string[] = []): Promise<{ files: { show: number; venue: number }; backup: string; fixtures: FixtureSummary }> {
   const keep = keepMachine.length ? `&keepMachine=${encodeURIComponent(keepMachine.join(","))}` : "";
-  return json(await fetch(`/api/plugins/light/archive?fixtures=${fixtures}${keep}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/octet-stream" }, body: file }));
+  return authed(`/api/plugins/light/archive?fixtures=${fixtures}${keep}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file });
 }

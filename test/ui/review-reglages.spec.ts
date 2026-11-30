@@ -1049,9 +1049,12 @@ test("console: a batch of two universes does not go on under the next session af
     await page.getByPlaceholder(/PIN/).fill("9999");
     await page.locator("form.pin-login button").click();
     await expect(page.locator("header.top")).toBeVisible();
+    await page.getByRole("button", { name: "Console DMX" }).click();
+    await page.getByRole("radio", { name: "Les 512 canaux" }).click();
+    await consoleChannel(page, 30).locator("input").fill("77"); // the new session's own press, behind the batch
     second.open();
-    await page.waitForTimeout(800);
-    expect(sets.filter((b) => b.universe === 2)).toEqual([]); // the second request of that batch never leaves
+    await expect.poll(async () => (await parkedOf(page, 1))[30], { timeout: 5000 }).toBe(77); // it arrived: the batch has had its turn
+    expect(sets.filter((b) => b.universe === 2)).toEqual([]); // the second request of that batch never left
   } finally {
     first.open();
     second.open();
@@ -1061,31 +1064,72 @@ test("console: a batch of two universes does not go on under the next session af
   }
 });
 
+/** Signs out and in again, in the same document: another session. */
+async function signInAgain(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Quitter" }).click();
+  await page.locator("form.pin-login select").selectOption("admin");
+  await page.getByPlaceholder(/PIN/).fill("9999");
+  await page.locator("form.pin-login button").click();
+  await expect(page.locator("header.top")).toBeVisible();
+}
+
 test("console: a late refusal (401) of a signed-out session does not sign the next one out", async ({ page }) => {
   await openConsoleAllChannels(page);
   let refuse: () => void = () => undefined;
   const gate = new Promise<void>((resolve) => (refuse = resolve));
   let held = false;
   await page.route("**/dmx.set", async (route) => {
-    held = true;
+    if (held) return route.fallback();
+    held = true; // the first command only: the old session's
     await gate;
     await route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "session ended" }) }).catch(() => undefined);
   });
   try {
     await consoleChannel(page, 20).locator("input").fill("5");
     await expect.poll(() => held).toBe(true);
-    await page.getByRole("button", { name: "Quitter" }).click();
-    await page.locator("form.pin-login select").selectOption("admin");
-    await page.getByPlaceholder(/PIN/).fill("9999");
-    await page.locator("form.pin-login button").click();
-    await expect(page.locator("header.top")).toBeVisible();
+    await signInAgain(page);
+    await page.getByRole("button", { name: "Console DMX" }).click();
+    await page.getByRole("radio", { name: "Les 512 canaux" }).click();
+    await consoleChannel(page, 30).locator("input").fill("77"); // the new session's own press, behind the held command
+    const delivered = page.waitForResponse((r) => r.status() === 401 && r.url().endsWith("/dmx.set"));
     refuse();
-    await page.waitForTimeout(600);
-    await expect(page.locator("header.top")).toBeVisible(); // the new session is still signed in
+    await delivered; // the late refusal reached the page
+    await expect.poll(async () => (await parkedOf(page, 1))[30], { timeout: 5000 }).toBe(77); // and the new session went on
+    await expect(page.locator("header.top")).toBeVisible();
     await expect(page.locator("form.pin-login")).toHaveCount(0);
   } finally {
     refuse();
     await page.unroute("**/dmx.set").catch(() => undefined);
+    await api(page, "dmx.release", { universe: 1 });
+  }
+});
+
+test("api: a late refusal (401) of the first session's read of the state does not sign the next one out", async ({ page }) => {
+  await adminLogin(page);
+  let refuse: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => (refuse = resolve));
+  let held = false;
+  await page.route("**/api/plugins/light/state", async (route) => {
+    if (held) return route.fallback();
+    held = true;
+    await gate;
+    await route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "session ended" }) }).catch(() => undefined);
+  });
+  try {
+    await page.getByRole("button", { name: "Console DMX" }).click(); // the Console reads the state when it opens
+    await expect.poll(() => held).toBe(true);
+    await signInAgain(page);
+    await page.getByRole("button", { name: "Console DMX" }).click();
+    await page.getByRole("radio", { name: "Les 512 canaux" }).click();
+    const delivered = page.waitForResponse((r) => r.status() === 401 && r.url().endsWith("/api/plugins/light/state"));
+    refuse();
+    await delivered;
+    await consoleChannel(page, 30).locator("input").fill("77"); // still signed in: its press goes through
+    await expect.poll(async () => (await parkedOf(page, 1))[30], { timeout: 5000 }).toBe(77);
+    await expect(page.locator("form.pin-login")).toHaveCount(0);
+  } finally {
+    refuse();
+    await page.unroute("**/api/plugins/light/state").catch(() => undefined);
     await api(page, "dmx.release", { universe: 1 });
   }
 });
