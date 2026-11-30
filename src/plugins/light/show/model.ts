@@ -93,8 +93,8 @@ export function colorStepSyncIssue(look: Pick<Look, "move" | "channels" | "techn
   const channels = look.channels?.syncColorSteps === true;
   if (!motion && !channels) return undefined;
   if (look.technique.kind !== "pas") return say(
-    "la synchronisation nécessite la technique « Pas de couleur »",
-    "sync requires the colour steps technique",
+    "la synchronisation nécessite la technique « pas exacts »",
+    "sync requires the “exact steps” technique",
   );
   const count = look.technique.steps.length;
   if (motion && look.move?.shape !== "fixe") return say(

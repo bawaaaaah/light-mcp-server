@@ -74,7 +74,7 @@ describe("zones and paths through the commands (T28)", () => {
   it("verifies the synced tables against the authored colour steps", async () => {
     const move = { at: { path: { stops, syncColorSteps: true } } };
     const base = look(move);
-    expect(await refusal("look.put", { look: base })).to.match(/nécessite la technique/);
+    expect(await refusal("look.put", { look: base })).to.match(/nécessite la technique « pas exacts »/); // the name the interface gives it (techniqueNames.pas)
     const channels = { syncColorSteps: true, targets: [{ fixture: "spot", offset: 5 }], steps: [[1]] };
     const sync = { ...base, technique: { kind: "pas", steps: [["#000000"], ["#ffffff"]] } };
     expect(await refusal("look.put", { look: { ...sync, move: { ...move, shape: "cercle" } } })).to.match(/nécessite la forme/);
