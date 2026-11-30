@@ -336,22 +336,25 @@ test("users: the administrator adds a user with a PIN and a security key, who th
 test("guided import: a .qxf added from the browser, then a QLC+ workspace into a new show of its own", async ({ page, desk, restore }) => {
   const errors = watchErrors(page);
   await login(page, "9999");
-  // the show the import creates is closed and removed by the teardown too, whatever fails before the end of the test (the body does it in the normal case)
-  const showIds = async (d: Desk) => ((await d.call("show.list")) as { id: string }[]).map((x) => x.id);
-  const showsBefore = await showIds(desk);
-  const activeBefore = ((await desk.call("show.list")) as { id: string; active: boolean }[]).find((x) => x.active)!.id;
-  restore("shows back", async (d) => expect(await showIds(d)).toEqual(showsBefore));
-  restore("import show removed", async (d) => { if ((await showIds(d)).includes("autre-salle")) await d.call("show.delete", { id: "autre-salle" }); });
-  restore("first show reopened", async (d) => { if (((await d.call("show.list")) as { id: string; active: boolean }[]).find((x) => x.active)!.id !== activeBefore) await d.call("show.open", { id: activeBefore }); });
-  // the .qxf the test adds (and replaces, which trashes the first version): the library and its trash are read first, put back by the teardown, and verified
+  // What the test adds (a .qxf in the library, a show created by the import) is removed by the teardown too, whatever fails first, and only what it created:
+  // the state is read before anything is armed, the ids the test is about to use must be free, and what is removed is what appeared since (never a fixed id).
+  type ShowRow = { id: string; name: string; active: boolean };
+  const shows = async (d: Desk) => (await d.call("show.list")) as ShowRow[];
   const definitionIds = async (d: Desk) => ((await d.call("library.list")) as { definitions: { id: string }[] }).definitions.map((x) => x.id).sort();
-  const trashIds = async (d: Desk) => ((await d.call("library.trash")) as { id: string }[]).map((x) => x.id).sort();
+  const trashRows = async (d: Desk) => (await d.call("library.trash")) as { id: string; file: string }[];
+  const showsBefore = await shows(desk);
+  const active = showsBefore.find((x) => x.active)!;
   const definitionsBefore = await definitionIds(desk);
-  const trashBefore = await trashIds(desk);
+  const trashBefore = (await trashRows(desk)).map((x) => x.id);
+  expect(showsBefore.map((x) => x.id), "a show «autre-salle» exists already: not ours to remove").not.toContain("autre-salle");
   expect(definitionsBefore.filter((id) => id.endsWith("/test-spot.qxf")), "test-spot.qxf is in the library already: not ours to remove").toEqual([]);
-  restore("library back", async (d) => { expect(await definitionIds(d)).toEqual(definitionsBefore); expect(await trashIds(d)).toEqual(trashBefore); });
-  restore("trash emptied of ours", async (d) => { const ours = (await trashIds(d)).filter((id) => !trashBefore.includes(id)); if (ours.length) await d.call("library.trash.empty", { ids: ours }); });
-  restore("added definition", async (d) => { for (const id of (await definitionIds(d)).filter((x) => !definitionsBefore.includes(x))) await d.call("library.delete", { id, force: true }); });
+  // undos, first armed = last run: the library is verified last, in the show that was open (so the first show is reopened first), after the show of the import is gone
+  restore("library back", async (d) => { expect(await definitionIds(d)).toEqual(definitionsBefore); expect((await trashRows(d)).map((x) => x.id).sort()).toEqual([...trashBefore].sort()); });
+  restore("trash emptied of test-spot.qxf", async (d) => { const ours = (await trashRows(d)).filter((x) => x.file === "test-spot.qxf" && !trashBefore.includes(x.id)).map((x) => x.id); if (ours.length) await d.call("library.trash.empty", { ids: ours }); });
+  restore("added definition", async (d) => { for (const id of (await definitionIds(d)).filter((x) => x.endsWith("/test-spot.qxf") && !definitionsBefore.includes(x))) await d.call("library.delete", { id, force: true }); });
+  restore("shows back", async (d) => expect((await shows(d)).map((x) => x.id).sort()).toEqual(showsBefore.map((x) => x.id).sort()));
+  restore("import show removed", async (d) => { for (const x of (await shows(d)).filter((y) => !showsBefore.some((z) => z.id === y.id))) await d.call("show.delete", { id: x.id }); });
+  restore("first show reopened", async (d) => { if ((await shows(d)).find((x) => x.active)!.id !== active.id) await d.call("show.open", { id: active.id }); });
   await page.locator("nav.pages button", { hasText: "Import" }).click();
   const fixture = (name: string) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url));
   // a model the library does not have yet (the server's spot.qxf is « Spot 7 »: the same model would be said already there, T40)
@@ -381,10 +384,12 @@ test("guided import: a .qxf added from the browser, then a QLC+ workspace into a
   // opening a show reloads every page: a command sent while this one reloads is replayed by `api`, and a
   // delete replayed is refused. The reload is waited for before the delete.
   const reloaded = page.waitForEvent("load");
-  await api(page, "show.open", { id: "default" });
+  await api(page, "show.open", { id: active.id });
   await reloaded;
-  await expect(page.locator("header .show-name")).toHaveText("Show");
-  await api(page, "show.delete", { id: "autre-salle" });
+  await expect(page.locator("header .show-name")).toHaveText(active.name);
+  const created = (await shows(desk)).filter((x) => !showsBefore.some((y) => y.id === x.id)); // the show the import really created, whatever its id
+  expect(created).toHaveLength(1);
+  await api(page, "show.delete", { id: created[0]!.id });
   const refused = errors.findIndex((e) => e.includes("status of 422")); // the refused duplicate is one 422 on purpose
   expect(errors.filter((_, i) => i !== refused)).toEqual([]);
 });
@@ -4212,9 +4217,11 @@ test("venue: a shared venue says so, asks before deleting a fixture, and detache
   const other = (await call("show.create", { name: "Show partagé", venue: "current", open: false })) as { id: string };
   restore("other show", (d) => d.call("show.delete", { id: other.id }));
   restore("venue back", (d) => d.call("show.venue.set", { venue: open.venue })); // back on the first venue (same show: no reload)
-  restore("spare", (d) => d.call("venue.fixture.delete", { id: "spare", force: true }));
   await expect(banner).toContainText("Show partagé");
-  await call("venue.fixture.put", { fixture: { id: "spare", name: "Spare", manufacturer: "Test", model: "Bar 4", mode: "15 Channel", universe: 2, address: 400 } });
+  const spareId = "ui-test-spare"; // a free id of the test's own: its removal is armed only after it is put, so a fixture that was there is never removed
+  expect(((await call("venue.fixture.list")) as { id: string }[]).some((f) => f.id === spareId), `a fixture «${spareId}» exists already: not ours to remove`).toBe(false);
+  await call("venue.fixture.put", { fixture: { id: spareId, name: "Spare", manufacturer: "Test", model: "Bar 4", mode: "15 Channel", universe: 2, address: 400 } });
+  restore("spare", (d) => d.call("venue.fixture.delete", { id: spareId, force: true }));
   const del = page.locator("#venue-patch tr", { hasText: "Spare" }).getByRole("button", { name: "Supprimer Spare" });
   let asked = "";
   page.once("dialog", (d) => ((asked = d.message()), void d.dismiss()));
