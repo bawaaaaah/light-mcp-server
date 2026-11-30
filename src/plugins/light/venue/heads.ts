@@ -12,6 +12,7 @@
  */
 import type { ColorComponent, FixtureChannel, FixtureDefinition, FixtureMode } from "./qxf-import.js";
 import type { HeadOverrides } from "./overrides.js";
+import { labelNamesFunction } from "./range-label.js";
 import { capabilityKind, capabilityTags } from "./qxf-capabilities.js";
 
 export type HeadComponents = Partial<Record<ColorComponent, number>>;
@@ -56,17 +57,6 @@ const COLOUR_WORDS =
 const TEMPERATURE = /(warm|cold|cool)|\b(ww|cw|chaud|froid)\b/;
 /** Colour channels that tune the colour rather than light a zone (« Color balancing red », « Red Tone »): never a zone. */
 const TUNING = /(balanc|saturation|\btone\b|temperature|macro|preset|select|speed|program|correction)/;
-/** A range of a colour channel that runs a function rather than sets a level (« Strobe slow-fast », « Sound active », « Fade in »). */
-// Every family is bounded by a word start and keeps its inflections (strobing, flashes, fading…), never a word it sits inside (Spindle, Wavelength, Prefade).
-const FUNCTION = new RegExp(
-  [
-    "\\bstrob\\w*", "\\bsound\\w*", "\\bmusic\\w*", "\\bauto(?:matic)?\\b", "\\bprogram\\w*", "\\bmacro\\w*", "\\bchase\\w*", "\\bspin(?:s|ning|ner|ners)?\\b", "\\bscan(?:s|ning|ner|ners)?\\b",
-    "\\bjump\\w*", "\\brandom\\w*", "\\bpulse(?:s|d)?\\b", "\\bflash(?:es|ed|ing)?\\b", "\\balternat\\w*", "\\bshows?\\b", "\\brotat\\w*", "\\bprog\\b", "\\bprg\\b",
-    "\\bauto-?(?:run|mode)\\b", "\\bbuilt[- ]?in\\b", "\\bsequenc\\w*", "\\bscene(?:s|\\s*\\d+)?\\b", "\\bpresets?\\b", "\\bfx\\b", "\\bcrossfad\\w*", "\\btransitions?\\b",
-    "\\bblinders?\\b", "\\bbeats?\\b", "\\bs2l\\b", "\\bmicrophones?\\b", "\\bmic\\b", "\\bresets?\\b", "\\breset(?:ting)?\\b", "\\bfade[ -](?:in|out)\\b",
-  ].join("|"),
-);
-
 const plain = (name: string) =>
   name
     .normalize("NFD")
@@ -97,37 +87,9 @@ type Range = { name: string; preset?: string | undefined };
 //
 // A label that NAMES a function is a function for the ceiling, even negated in part, in brackets or in an « (or …) »
 // alternative; so is a range whose preset says function (it wins over any label). The only exception is a label that is
-// WHOLE one of the short, explicit full negations below (« No strobe », « Strobe off »…), optionally ramping to an explicit
+// WHOLE one of the short, explicit full negations of range-label.ts (« No strobe », « Strobe off »…), optionally ramping to an explicit
 // percentage of level (« No strobe to 10,5% »). A label that names no function at all stays paintable, even unknown (« On »,
 // « R1 », « Percentage », « RGBW mode… »): what is capped is what evokes an effect, not the ordinary channels.
-
-/** An effect by its root (« Rainbow », « Colour fade », « Red pulsing », a frequency « 1-20 Hz ») ; with FUNCTION, the words that make a label name a function. Progression words (slow, fast, increasing…) are not here: they only qualify a function the label names already. */
-const EFFECT = /\b(?:rainbow\w*|effect\w*|blink\w*|waves?|gradient\w*|fad(?:e|es|ed|ing)|puls\w*|cycl\w*|chang\w*|chas\w*|twinkl\w*|flicker\w*|breath\w*|shak\w*|run(?:s|ning|ner)?|sweep\w*|patterns?|audio|rates?|speeds?|hz)\b|\d\s*hz\b|per\s*sec|\bfps\b/;
-/**
- * The full negations a colour channel may carry, built from the QLC+ library (the labels of that library that name a
- * function only to say it is off). The label is compared whole, lowercased, without punctuation, accents nor trailing numbers.
- */
-const SAFE_LABELS = new Set([
-  "no strobe", "no strobing", "no strobe effect", "no function", "no effect", "no effects", "no macro", "no macros", "no program", "no sound", "no auto", "no automatic",
-  "no reset", "not reset", "without reset", "no fade", "no pattern", "no pulse", "no flash", "no rotation", "no spin", "no strobe at any level", "no strobe at any speed",
-  "strobe off", "strobe open", "strobe closed", "strobe disabled", "strobe stop", "strobe inactive", "strobe led off", "strobe effect off",
-  "sound off", "sound control off", "macro off", "effect off", "spin stop", "rotation stop", "reset off", "tilt reset off", "pan reset off", "reset p t fade off",
-]);
-/** The label for the table: lowercase, no accents, a decimal number kept whole, no punctuation, no trailing numbers; a ramp « to <n> % » of level is cut off. */
-const normalise = (name: string): string =>
-  plain(name)
-    // an arrow, or a dash between a word and a number, says « to »: it is a ramp, whatever the number that follows
-    .replace(/([a-z])\s*(?:->|=>|\u2192|\u21d2|[\u2013\u2014])\s*(\d)/g, "$1 to $2")
-    .replace(/([a-z])\s+-\s+(\d)/g, "$1 to $2")
-    .replace(/(\d)[.,](\d)/g, "$1$2")
-    // a trailing full stop or an index number (« No strobe 1 ») is no part of the label (a ramp's destination stays visible: the « to » it leaves is no safe label)
-    .replace(/[\s.,;:!?]+$/, "")
-    .replace(/\s+\d+$/, "")
-    .replace(/\s+to\s+\d+\s*%$/, "")
-    .replace(/[^a-z0-9% ]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .replace(/(?:\s[\d%. ]+)+$/, "");
 
 /** The function a QLC+ preset names (the colour and the tags are never read; the label only to confirm a reset, as the import does). */
 function presetFunction(c: Range): boolean {
@@ -149,10 +111,8 @@ export interface RangeReading {
  * names a function anywhere (brackets and alternatives included) is a function; else it is paintable, known or not.
  */
 export function readRange(c: Range): RangeReading {
-  const label = plain(c.name);
   if (presetFunction(c)) return { function: true, level: false };
-  if (SAFE_LABELS.has(normalise(c.name))) return { function: false, level: true };
-  const names = FUNCTION.test(label) || EFFECT.test(label);
+  const names = labelNamesFunction(c.name);
   return { function: names, level: !names };
 }
 
