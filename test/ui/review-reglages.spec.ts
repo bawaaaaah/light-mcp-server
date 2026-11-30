@@ -705,6 +705,7 @@ test("console: another tab's release that came before this tab's own answer is n
   try {
     await consoleChannel(page, 10).locator("input").fill("200");
     await answer.executed;
+    await expect(consoleChannel(page, 10)).toHaveClass(/parked/); // the forcing, as the server published it (the answer is still held)
     await api(page, "dmx.release", { universe: 1 }); // the other tab lets it go
     await expect(consoleChannel(page, 10)).not.toHaveClass(/parked/, { timeout: 2500 }); // the server's word, answer or not
     expect(await parkedOf(page, 1)).toEqual({});
@@ -930,6 +931,98 @@ test("console: a channel forced by another client stays marked while this one's 
     await expect(consoleChannel(page, 41)).toHaveClass(/parked/);
     await expect(consoleChannel(page, 40).locator("input")).toHaveValue("31");
   } finally {
+    await api(page, "dmx.release", { universe: 1 });
+  }
+});
+
+test("console: a key step starts from a value still waiting in the queue, not from the published one", async ({ page }) => {
+  await openConsoleAllChannels(page);
+  const first = await holdAnswer(page, "**/dmx.set", (b) => b?.values !== undefined && "20" in (b.values as Record<string, number>)); // blocks the queue
+  try {
+    await consoleChannel(page, 20).locator("input").fill("5");
+    await first.executed;
+    const input = consoleChannel(page, 10).locator("input");
+    await input.fill("90"); // waits in the queue
+    await page.waitForTimeout(900); // longer than the cursor's own-value delay
+    expect(await input.inputValue()).toBe("90"); // read once: a retrying assertion would wait for the queue to give up and publish it
+    await input.focus();
+    await page.keyboard.press("ArrowUp");
+    first.open();
+    await expect.poll(async () => (await parkedOf(page, 1))[10], { timeout: 5000 }).toBe(91);
+  } finally {
+    first.open();
+    await page.unroute("**/dmx.set").catch(() => undefined);
+    await api(page, "dmx.release", { universe: 1 });
+  }
+});
+
+test("console: a command waiting in the queue is not sent under the next session's token", async ({ page }) => {
+  await openConsoleAllChannels(page);
+  const releases: string[] = [];
+  page.on("request", (r) => r.url().endsWith("/dmx.release") && releases.push(r.postData() ?? ""));
+  const sets: string[] = [];
+  page.on("request", (r) => r.url().endsWith("/dmx.set") && sets.push(r.postData() ?? ""));
+  const first = await holdAnswer(page, "**/dmx.set", (b) => b?.values !== undefined);
+  try {
+    await consoleChannel(page, 20).locator("input").fill("5");
+    await first.executed;
+    await consoleChannel(page, 10).locator("input").fill("40"); // this session's batch, waiting behind the held command
+    await page.getByRole("button", { name: "Tout relâcher" }).click(); // and its release
+    await page.getByRole("button", { name: "Quitter" }).click();
+    await page.locator("form.pin-login select").selectOption("admin");
+    await page.getByPlaceholder(/PIN/).fill("9999");
+    await page.locator("form.pin-login button").click(); // another session, same document
+    await expect(page.locator("header.top")).toBeVisible();
+    first.open();
+    await page.waitForTimeout(800);
+    expect(releases).toEqual([]);
+    expect(sets).toHaveLength(1); // only the one that was already on its way
+  } finally {
+    first.open();
+    await page.unroute("**/dmx.set").catch(() => undefined);
+    await api(page, "dmx.release", { universe: 1 });
+  }
+});
+
+test("console: a press is not marked forced before the server has published it", async ({ page }) => {
+  await openConsoleAllChannels(page);
+  let opened: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => (opened = resolve));
+  await page.route("**/dmx.set", async (route) => {
+    await gate;
+    await route.continue();
+  });
+  try {
+    await consoleChannel(page, 10).locator("input").fill("90");
+    await page.waitForTimeout(300);
+    await expect(consoleChannel(page, 10).locator("input")).toHaveValue("90"); // the cursor shows the press
+    await expect(consoleChannel(page, 10)).not.toHaveClass(/parked/); // but nothing is forced yet
+    opened();
+    await expect(consoleChannel(page, 10)).toHaveClass(/parked/);
+  } finally {
+    opened();
+    await page.unroute("**/dmx.set").catch(() => undefined);
+    await api(page, "dmx.release", { universe: 1 });
+  }
+});
+
+test("console: a refusal of a press made after leaving the page and coming back is said on the page", async ({ page }) => {
+  await openConsoleAllChannels(page);
+  const first = await holdAnswer(page, "**/dmx.set", (b) => b?.values !== undefined && "20" in (b.values as Record<string, number>));
+  await page.route("**/dmx.set", (route) => ((route.request().postDataJSON() as { values?: Record<string, number> } | null)?.values?.["10"] !== undefined ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "press refused" }) }) : route.fallback()));
+  try {
+    await consoleChannel(page, 20).locator("input").fill("5");
+    await first.executed;
+    await consoleChannel(page, 10).locator("input").fill("40"); // a batch opens and waits
+    await page.locator("nav.pages button", { hasText: "Live" }).first().click();
+    await page.getByRole("button", { name: "Console DMX" }).click();
+    await page.getByRole("radio", { name: "Les 512 canaux" }).click();
+    await consoleChannel(page, 10).locator("input").fill("50"); // joins it, from the new page
+    first.open();
+    await expect(page.getByText("press refused")).toBeVisible();
+  } finally {
+    first.open();
+    await page.unroute("**/dmx.set").catch(() => undefined);
     await api(page, "dmx.release", { universe: 1 });
   }
 });

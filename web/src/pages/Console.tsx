@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { cmd, lightState } from "../api";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import { cmd, getToken, lightState } from "../api";
 import { useT } from "../i18n-context";
 import { control, stream } from "../ws";
 import { quoted } from "../typography";
@@ -226,33 +226,40 @@ function WhyPanel({ why, onClose, onError, onRelease }: { why: Explain; onClose:
 
 /** The longest a command that changes what is forced may take: past it the next one goes, and the server's next message tells the truth. */
 const COMMAND_TIMEOUT_MS = 5000;
-/** The fader being moved shows the cursor's own value this long after its last move; then the server's word. */
+/** The fader being moved keeps the cursor's own value this long after its last move, and until its batch is answered. */
 const ACTIVE_MS = 500;
 
 /**
  * The commands that change what is forced run one after the other, for the whole app (the queue outlives the page): two requests in
- * flight could reach the server in the other order, a press after a release ending up undone. `openMoves` is the batch of presses
- * not yet sent, shared by those made while the command before it runs; a release closes it, so later presses go after the release.
+ * flight could reach the server in the other order, a press after a release ending up undone. `openBatch` holds the presses not yet
+ * sent, shared by those made while the command before it runs; a release closes it, so later presses go after the release. A command
+ * belongs to the session that made it (its token): it is dropped, not sent, when another has signed in since.
  */
 let queue: Promise<unknown> = Promise.resolve();
-let openMoves: Map<number, Map<number, number>> | null = null;
+let openBatch: { session: string | null; moves: Map<number, Map<number, number>>; done: Promise<void> } | null = null;
 function enqueue<T>(op: () => Promise<T>): Promise<T> {
   const done = queue.then(op, op);
   queue = done.catch(() => undefined);
   return done;
 }
+/** A command's failure, for the Consoles on screen to say (each keeps what concerns its session and its universe). */
+const failureListeners = new Set<(session: string | null, universe: number, e: Error) => void>();
 const send = (name: string, args: unknown) => cmd(name, args, { signal: AbortSignal.timeout(COMMAND_TIMEOUT_MS) });
-function queueMove(universe: number, channel: number, value: number, onError: (universe: number, e: Error) => void): void {
-  if (!openMoves) {
-    const batch = (openMoves = new Map<number, Map<number, number>>());
-    void enqueue(async () => {
-      if (openMoves === batch) openMoves = null;
-      for (const [u, entries] of batch) await send("dmx.set", { universe: u, values: Object.fromEntries(entries) }).catch((e: Error) => onError(u, e));
+/** Adds a press to the open batch; resolves when the batch is done (sent and answered, or given up). */
+function queueMove(universe: number, channel: number, value: number): Promise<void> {
+  const session = getToken();
+  if (!openBatch || openBatch.session !== session) {
+    const batch: NonNullable<typeof openBatch> = (openBatch = { session, moves: new Map(), done: Promise.resolve() });
+    batch.done = enqueue(async () => {
+      if (openBatch === batch) openBatch = null;
+      if (getToken() !== session) return;
+      for (const [u, entries] of batch.moves) await send("dmx.set", { universe: u, values: Object.fromEntries(entries) }).catch((e: Error) => failureListeners.forEach((l) => l(session, u, e)));
     });
   }
-  const moves = openMoves.get(universe) ?? new Map<number, number>();
-  openMoves.set(universe, moves);
+  const moves = openBatch.moves.get(universe) ?? new Map<number, number>();
+  openBatch.moves.set(universe, moves);
   moves.set(channel, value);
+  return openBatch.done;
 }
 
 /**
@@ -270,7 +277,7 @@ export function ConsolePage(): ReactElement {
   const [published, setPublished] = useState<Record<number, Record<number, number>> | null>(null);
   /** The fader being moved, shown with the cursor's own value while it moves (the server's word follows ACTIVE_MS after the last move). */
   const [active, setActive] = useState<{ universe: number; channel: number; value: number } | null>(null);
-  const idle = useRef<number | undefined>(undefined);
+  const lastMove = useRef(0);
   const [patch, setPatch] = useState<Patched[] | null>(null);
   const [patchedOnly, setPatchedOnly] = useState(() => {
     try {
@@ -314,15 +321,15 @@ export function ConsolePage(): ReactElement {
   /** The universe on screen now: an answer about another universe must not touch what is shown. */
   const shown = useRef(universe);
   shown.current = universe;
-  const parked = useMemo(() => {
-    const forced = { ...published?.[universe] };
-    if (active?.universe === universe) forced[active.channel] = active.value;
-    return forced;
-  }, [published, active, universe]);
+  const parked = published?.[universe] ?? {};
   const values = frame?.universe === universe ? frame.values : null;
-  const failed = (u: number, e: Error) => {
-    if (shown.current === u) setError(e.message);
-  };
+  useEffect(() => {
+    const listener = (session: string | null, u: number, e: Error) => {
+      if (session === getToken() && shown.current === u) setError(e.message);
+    };
+    failureListeners.add(listener);
+    return () => void failureListeners.delete(listener);
+  }, []);
   useEffect(() => {
     void lightState()
       .then((s) => setCount(s.universes))
@@ -352,22 +359,31 @@ export function ConsolePage(): ReactElement {
   /** A press or a drag: the cursor's value shows at once and goes to the server in the next batch. */
   const park = (channel: number, value: number) => {
     setActive({ universe, channel, value });
-    window.clearTimeout(idle.current);
-    idle.current = window.setTimeout(() => setActive(null), ACTIVE_MS);
-    queueMove(universe, channel, value, failed);
+    const move = ++lastMove.current;
+    // the cursor's value goes on showing until the last move is old enough and its batch answered: a key step starts from it
+    void Promise.all([queueMove(universe, channel, value), new Promise((resolve) => setTimeout(resolve, ACTIVE_MS))]).then(() => {
+      if (lastMove.current === move) setActive(null);
+    });
   };
   /** Lets go of some channels (all of the universe when none is given), after the commands before it; the server's message shows it. Resolves to whether it worked. */
   const releaseChannels = (channels?: number[]): Promise<boolean> => {
-    openMoves = null;
-    if (active && (!channels || channels.includes(active.channel))) setActive(null);
+    openBatch = null;
+    if (active && (!channels || channels.includes(active.channel))) {
+      lastMove.current++;
+      setActive(null);
+    }
     const u = universe;
-    return enqueue(() => send("dmx.release", { universe: u, ...(channels && { channels }) }).then(
-      () => true,
-      (e: Error) => {
-        failed(u, e);
-        return false;
-      },
-    ));
+    const session = getToken();
+    return enqueue(async () => {
+      if (getToken() !== session) return false;
+      return send("dmx.release", { universe: u, ...(channels && { channels }) }).then(
+        () => true,
+        (e: Error) => {
+          failureListeners.forEach((l) => l(session, u, e));
+          return false;
+        },
+      );
+    });
   };
   const release = (ch: number) => releaseChannels([ch]);
   const showPatchedOnly = (on: boolean) => {
@@ -398,6 +414,7 @@ export function ConsolePage(): ReactElement {
         </div>
       );
     const isParked = parked[ch] !== undefined;
+    const local = active?.universe === universe && active.channel === ch ? active.value : undefined; // the cursor's own value while it moves
     const v = values ? (values[ch - 1] ?? 0) : null; // none until this universe's values arrive
     return (
       <div key={ch} className={`ch${isParked ? " parked" : ""}${explained === ch ? " explained" : ""}`} title={name ? `${name.fixture} · ${name.channel}` : undefined}>
@@ -409,7 +426,7 @@ export function ConsolePage(): ReactElement {
           min={0}
           max={255}
           aria-label={name ? `${ch} ${name.fixture} ${name.channel}` : String(ch)}
-          value={isParked ? parked[ch] : (v ?? 0)}
+          value={local ?? (isParked ? parked[ch] : (v ?? 0))}
           onChange={(e) => park(ch, Number(e.target.value))}
           onDoubleClick={() => void release(ch)}
           title={isParked ? t.releaseHint : ""}
