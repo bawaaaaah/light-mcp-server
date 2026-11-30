@@ -1,6 +1,9 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { wrappedFocus } from "../focus-trap";
 
+/** The overlays open now, the last one on top: only that one answers the keyboard (an editor can open another over itself). */
+const open: object[] = [];
+
 const FOCUSABLE = "input, select, textarea, button, summary, [href], [tabindex]";
 
 /**
@@ -25,11 +28,14 @@ export function useDialogBehaviour(
     const before = document.body.style.overflow;
     const opener = close.current ? (document.activeElement as HTMLElement | null) : null;
     const back = returnFocus?.current ?? null;
+    const me = {};
+    open.push(me);
     document.body.style.overflow = "hidden";
     (first.current?.() ?? box.current?.querySelector<HTMLElement>("input, select, textarea, button"))?.focus({ preventScroll: true });
     // a quick choice owns the keyboard wherever the focus is (a press on the backdrop sends it to the page): at the document, before
     // the page behind sees a key (the digits switch dashboards there)
     const keys = (e: KeyboardEvent) => {
+      if (open[open.length - 1] !== me) return; // another window is over this one: it takes the keys
       // without a way out, only the Tab trap applies: Escape and the page's own keys are not ours to take
       if (!close.current && e.key !== "Tab") return;
       // Keys from inside must reach controls such as trees and radio groups before their propagation stops.
@@ -44,7 +50,10 @@ export function useDialogBehaviour(
       // the focus goes round inside the dialog, and comes back into it when it was outside
       const items = [...(box.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((el) => el.tabIndex >= 0 && !el.matches(":disabled") && el.getClientRects().length > 0);
       if (!items.length) return;
-      const to = items.includes(document.activeElement as HTMLElement) ? wrappedFocus(items, document.activeElement, e.shiftKey) : items[e.shiftKey ? items.length - 1 : 0];
+      const focused = document.activeElement as HTMLElement | null;
+      // inside the window but on something that is not a tab stop (a section focused on purpose): the browser goes on from there
+      if (focused && box.current?.contains(focused) && !items.includes(focused)) return;
+      const to = items.includes(focused as HTMLElement) ? wrappedFocus(items, focused, e.shiftKey) : items[e.shiftKey ? items.length - 1 : 0];
       if (to) {
         e.preventDefault();
         to.focus();
@@ -53,6 +62,7 @@ export function useDialogBehaviour(
     document.addEventListener("keydown", keys, true);
     return () => {
       document.removeEventListener("keydown", keys, true);
+      open.splice(open.indexOf(me), 1);
       document.body.style.overflow = before;
       (back ?? opener)?.focus?.({ preventScroll: true });
     };
