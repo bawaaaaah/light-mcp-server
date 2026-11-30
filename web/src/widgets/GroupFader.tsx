@@ -56,15 +56,14 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
     return () => watch.disconnect();
   }, [present]);
   // and when what it says changes (the name, the limits, the mode, the width in columns): not at each level of a drag
-  // (what changes how much the cell holds without changing its size: the level's digits, the ≈ mark, the colour button)
+  // (what changes how much the cell holds without changing its size: the level's digits, the ≈ mark, the colour button, which only the edit mode takes away: a session's rights do not change)
   const nameNow = w.label ?? g?.name;
   const limitsNow = g?.limits ? `${g.limits.min}|${g.limits.max}|${g.limits.mode}` : "";
   const levelNow = g ? Math.round(shownLevel(g) * 100) : -1;
   const smoothedNow = Boolean(g?.master?.smoothing);
-  const colourNow = !edit && may("commands:trigger");
   useLayoutEffect(() => {
     if (fader.current) fitDcaCell(fader.current);
-  }, [present, nameNow, limitsNow, levelNow, smoothedNow, colourNow, w.w, w.h, edit]);
+  }, [present, nameNow, limitsNow, levelNow, smoothedNow, w.w, w.h, edit]);
   if (!g) return <MissingCell target={w.target} read={env.listsRead.groups} canChoose={env.may("show:write")} />;
   // stop mode: the fader is shown where the DCA really is (on the mark when pushed past it)
   const shown = shownLevel(g);
@@ -156,27 +155,30 @@ function fitDcaCell(fader: HTMLElement): void {
   const track = fader.querySelector(".track");
   const level = fader.querySelector<HTMLElement>(".level-line");
   if (!cell || !label || !track || !level) return;
+  const range = fader.querySelector(".limits-inline") !== null;
   const parts = [label, level, fader.querySelector(".limits"), fader.querySelector(".limits-inline")];
   const inside = (el: Element | null) => {
     if (!el || getComputedStyle(el).display === "none") return true;
     const [r, c] = [el.getBoundingClientRect(), cell.getBoundingClientRect()];
     return r.left >= c.left && r.right <= c.right && r.bottom <= c.bottom;
   };
-  const rested = () => parts.every(inside) && track.getBoundingClientRect().height >= 40;
-  // the last resort has a second state to hold: the level focused or touched, the range in its place
-  const fits = (quiet: boolean) => {
-    if (!rested()) return false;
-    if (!quiet) return true;
-    fader.classList.add("probe-focus");
-    const focused = parts.every(inside);
-    fader.classList.remove("probe-focus");
-    return focused;
+  /** The whole rule on the cell as it is drawn: nothing visible past its left, right or bottom edge, a rail of 40 px. */
+  const whole = () => parts.every(inside) && track.getBoundingClientRect().height >= 40;
+  /** Each state is imposed while it is measured, whatever has the focus (the user's focus is never moved). */
+  const as = (probe: "probe-rest" | "probe-focus") => {
+    fader.classList.add(probe);
+    const ok = whole();
+    fader.classList.remove(probe);
+    return ok;
   };
+  // the last resort has two states to hold, at rest and with the level focused or touched (the range in its place); the
+  // others have one. Without a range there is nothing to swap in: the focused state is the rested one.
+  const fits = (quiet: boolean) => as("probe-rest") && (!quiet || !range || as("probe-focus"));
+  // without a range there are only two presentations to try: the limits' ones would be the same as the second
   const choices: [boolean, boolean, boolean][] = [
     [true, false, false],
     [false, false, false],
-    [false, true, false],
-    [false, true, true], // when none fits, this one stays: the narrowest there is (the name cut, the range in the titles and on focus)
+    ...(range ? ([[false, true, false], [false, true, true]] as [boolean, boolean, boolean][]) : []), // the last: the narrowest there is, kept when none fits
   ];
   for (const [i, [two, inline, quiet]] of choices.entries()) {
     fader.classList.toggle("two-lines", two);
@@ -187,7 +189,7 @@ function fitDcaCell(fader: HTMLElement): void {
   // when even the narrowest presentation goes past the edges (rested or focused) it stays, and says so
   fader.toggleAttribute("data-overflow", !fits(fader.classList.contains("limits-quiet")));
   // the last resort says the range when the level is focused: a stop of the keyboard, named by the range, that takes a touch
-  if (fader.classList.contains("limits-quiet")) {
+  if (fader.classList.contains("limits-quiet") && range) {
     level.tabIndex = 0;
     level.setAttribute("role", "group");
     level.setAttribute("aria-labelledby", level.dataset.rangeId ?? "");
