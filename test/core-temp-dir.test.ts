@@ -225,8 +225,7 @@ describe("the temporary directory of the mocha setup", function () {
     const pids = join(base, "pids");
     mkdirSync(pids);
     pidsDir = pids;
-    // a dead run left in the root by an earlier coordinator: the coordinator of this run, not a worker (whose root is inside
-    // the coordinator's run), must sweep it
+    // a dead run left in the root by an earlier coordinator: swept by the coordinator of this run at its start
     const staleRun = join(base, rootName, "mocha-ZZZZZZ");
     mkdirSync(staleRun, { recursive: true, mode: 0o700 });
     writeFileSync(`${staleRun}.owner`, JSON.stringify({ pid: 2147483000, started: "x", token: "t" }));

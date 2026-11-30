@@ -9,11 +9,14 @@
  * - two UI servers started by hand on the same UI_RUN_DIR are not kept apart;
  * - a run whose pid was taken over by another process stays until that process ends (the pid looks alive);
  * - a server suspended for hours is never touched while its pid lives, and a killed one is swept an hour after its run began.
+ * Threat model: the root is private (0700), so only this same user can swap a path under it, and that user can already delete
+ * everything the tests touch; a link slipped between two removals is therefore not defended against.
+ * A creator that dies between making a run directory and its marker leaves a directory without marker, which is never swept.
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, closeSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 const OWNER = ".owner";
 const STALE_MS = 60 * 60 * 1000;
@@ -28,14 +31,21 @@ export function testRoot(): string {
 }
 let cachedRoot: string | undefined;
 
+/**
+ * The root for a temporary directory `tmp`. A mocha worker inherits its coordinator's TMPDIR, which is a run of this very
+ * root: its own run goes directly under the same root (judged on its own marker, never inside, and so never swept with, the
+ * coordinator's run).
+ */
+export function rootUnder(tmp: string, name: string): string {
+  const parent = dirname(tmp);
+  return join(basename(parent) === name && RUN_DIR.test(basename(tmp)) ? dirname(parent) : tmp, name);
+}
+
 function createRoot(): string {
   const uid = process.getuid?.();
   // resolved: a relative TMPDIR would point somewhere else for a child started with another cwd
   const name = `light-mcp-server-tests-${uid ?? "user"}`;
-  // A mocha worker inherits its coordinator's TMPDIR, which is a run of this very root: its own run goes directly under the
-  // same root (judged on its own marker, never inside, and so never swept with, the coordinator's run).
-  const inRun = new RegExp(`^(.*)[\\\\/]${name}[\\\\/][a-z]+-[A-Za-z0-9]+$`).exec(resolve(tmpdir()));
-  const root = join(inRun?.[1] ?? resolve(tmpdir()), name);
+  const root = rootUnder(resolve(tmpdir()), name);
   const created = mkdirSync(root, { recursive: true, mode: 0o700 }); // undefined when the root was already there
   const stat = lstatSync(root);
   if (!stat.isDirectory() || (uid !== undefined && stat.uid !== uid)) throw new Error(`${root} is not a directory of this user: refusing to use it`);
@@ -163,6 +173,7 @@ export function removeRunDir(dir: string, keepMarker = false): void {
 
 /** Removes the runs made by these processes (mocha workers killed before their own exit could remove them). */
 export function removeRunsOf(pids: Set<number>): void {
+  if (pids.size === 0) return;
   const root = testRoot();
   for (const entry of readdirSync(root, { withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith(OWNER)) continue;

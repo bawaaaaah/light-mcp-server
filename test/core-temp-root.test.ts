@@ -1,13 +1,14 @@
 import { expect } from "chai";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
+import { createServer, type AddressInfo } from "node:net";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { killPid } from "./setup/kill-pid.js";
-import { assertRunDir, clearRunDir, makeRunDir, removeInRun, removeRunDir, sweepDeadRuns, testRoot, writeNewFile } from "./setup/temp-root.js";
+import { assertRunDir, clearRunDir, makeRunDir, removeInRun, removeRunDir, rootUnder, sweepDeadRuns, testRoot, writeNewFile } from "./setup/temp-root.js";
 
 // the project's temporary root (test/setup/temp-root.ts): what it removes, and what it must never touch
 describe("the project's temporary root", () => {
@@ -31,6 +32,16 @@ describe("the project's temporary root", () => {
     utimesSync(`${dir}.owner`, at, at);
   }
   const HOUR = 3600_000;
+  /** A port nobody listens on now (two suites at once must not share one). */
+  const freePort = (): Promise<number> =>
+    new Promise((found, failed) => {
+      const server = createServer();
+      server.once("error", failed);
+      server.listen(0, "127.0.0.1", () => {
+        const { port } = server.address() as AddressInfo;
+        server.close(() => found(port));
+      });
+    });
   const rootEnv = (): NodeJS.ProcessEnv => ({ ...process.env, TMPDIR: dirname(testRoot()), TEMP: dirname(testRoot()), TMP: dirname(testRoot()) }); // the same root in a child, on any platform
 
   it("makes a run directory with its marker beside it, and removes both", () => {
@@ -105,30 +116,41 @@ describe("the project's temporary root", () => {
     for (const dir of names) expect(dir.slice(dir.lastIndexOf("-") + 1).startsWith(process.pid.toString(36))).to.equal(true);
   });
 
-  it("opens the marker's temporary file exclusively: a link planted at its name is not written through", () => {
+  it("opens the marker's temporary file exclusively: a link planted at its name is not written through", function () {
     const victim = join(mkdtempSync(join(tmpdir(), "victim-")), "witness");
     writeFileSync(victim, "intact");
     const root = testRoot();
-    const names = ["fixedone", "fixedtwo"];
-    symlinkSync(victim, join(root, `tst-${names[0]}.owner.${process.pid}.tmp`)); // where the first attempt would write
+    const tag = randomBytes(4).toString("hex"); // this run's own names: two suites of the same user share the root
+    const names = [`first${tag}`, `second${tag}`];
+    try {
+      symlinkSync(victim, join(root, `tst-${names[0]}.owner.${process.pid}.tmp`)); // where the first attempt would write
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EPERM") {
+        rmSync(dirname(victim), { recursive: true, force: true });
+        this.skip(); // Windows without the privilege to make a link to a file: this test does not apply there
+      }
+      throw error;
+    }
     const dir = makeRunDir("tst", () => names.shift()!);
     made.push(dir);
     expect(readFileSync(victim, "utf8"), "the target of the planted link").to.equal("intact");
-    expect(dir.endsWith("tst-fixedtwo"), "the first name was refused").to.equal(true);
-    rmSync(join(root, "tst-fixedone"), { recursive: true, force: true }); // the first attempt's directory is removed by it
-    rmSync(join(root, `tst-fixedone.owner.${process.pid}.tmp`), { force: true });
+    expect(dir.endsWith(`tst-second${tag}`), "the first name was refused").to.equal(true);
+    expect(existsSync(join(root, `tst-first${tag}`)), "the refused attempt's directory is removed").to.equal(false);
+
+    rmSync(join(root, `tst-first${tag}.owner.${process.pid}.tmp`), { force: true });
     rmSync(dirname(victim), { recursive: true, force: true });
   });
 
   it("never gives a marker to a directory that was there before: it could then be swept", () => {
     const root = testRoot();
-    const homonym = join(root, "tst-homonymA");
+    const tag = randomBytes(4).toString("hex"); // this run's own names: two suites of the same user share the root
+    const homonym = join(root, `tst-homonymA${tag}`);
     mkdirSync(homonym);
     writeFileSync(join(homonym, "keep"), "1");
-    const names = ["homonymA", "homonymB"];
+    const names = [`homonymA${tag}`, `homonymB${tag}`];
     const dir = makeRunDir("tst", () => names.shift()!);
     made.push(dir);
-    expect(dir.endsWith("tst-homonymB")).to.equal(true);
+    expect(dir.endsWith(`tst-homonymB${tag}`)).to.equal(true);
     expect(existsSync(`${homonym}.owner`), "no marker for the homonym").to.equal(false);
     expect(existsSync(join(homonym, "keep"))).to.equal(true);
     sweepDeadRuns(root, Date.now() + 5 * HOUR);
@@ -154,6 +176,32 @@ describe("the project's temporary root", () => {
     rmSync(outside, { recursive: true, force: true });
   });
 
+  it("finds the root of a worker whose coordinator's run is directly under /", function () {
+    if (process.platform === "win32") this.skip(); // POSIX paths
+    expect(rootUnder("/light-mcp-server-tests-501/mocha-abc123", "light-mcp-server-tests-501")).to.equal("/light-mcp-server-tests-501");
+    expect(rootUnder("/var/tmp", "light-mcp-server-tests-501")).to.equal("/var/tmp/light-mcp-server-tests-501");
+    expect(rootUnder("/var/tmp/light-mcp-server-tests-501/mocha-abc123", "light-mcp-server-tests-501")).to.equal("/var/tmp/light-mcp-server-tests-501");
+  });
+
+  it("stops the UI server at start when it cannot empty what a previous server left", async function () {
+    if (process.platform === "win32" || process.getuid?.() === 0) this.skip(); // permission bits do not stop a superuser
+    this.timeout(60_000);
+    const dir = run("ui");
+    mkdirSync(join(dir, "data", "old"), { recursive: true });
+    writeFileSync(join(dir, "data", "old", "stuck"), "1");
+    chmodSync(join(dir, "data", "old"), 0o500); // an entry in it cannot be removed (and the server could otherwise go on)
+    try {
+      const server = fileURLToPath(new URL("./ui/server.ts", import.meta.url));
+      const result = spawnSync(process.execPath, ["--import=tsx", server], { env: { ...rootEnv(), UI_RUN_DIR: dir, PORT: String(await freePort()), UI_ARTNET_PORT: String(await freePort()) }, encoding: "utf8", timeout: 30_000 });
+      expect(result.error, "the server stopped by itself").to.equal(undefined);
+      expect(result.status).to.not.equal(0);
+      expect(result.stderr).to.match(/EACCES|EPERM|ENOTEMPTY/);
+      expect(result.stdout, "it did not go on to start").to.not.include("ui test server");
+    } finally {
+      chmodSync(join(dir, "data", "old"), 0o700);
+    }
+  });
+
   it("does not follow a link that replaces its directory while a UI server runs", async function () {
     this.timeout(90_000);
     const outside = mkdtempSync(join(tmpdir(), "outside-"));
@@ -162,7 +210,7 @@ describe("the project's temporary root", () => {
     writeFileSync(join(outside, "config.json"), "{}");
     const dir = run("ui");
     const server = fileURLToPath(new URL("./ui/server.ts", import.meta.url));
-    const child = spawn(process.execPath, ["--import=tsx", server], { env: { ...rootEnv(), UI_RUN_DIR: dir, PORT: "19179", UI_ARTNET_PORT: "16879" }, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, ["--import=tsx", server], { env: { ...rootEnv(), UI_RUN_DIR: dir, PORT: String(await freePort()), UI_ARTNET_PORT: String(await freePort()) }, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     child.stdout.on("data", (data) => { out += data; });
     child.stderr.on("data", (data) => { out += data; });

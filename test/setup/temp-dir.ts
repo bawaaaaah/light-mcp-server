@@ -60,8 +60,8 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
 }
 
 // The runs of dead processes in the root outside this one, swept when the process loads this file, before any test.
-// Under `--parallel` the hooks run in the workers, whose root is inside their coordinator's run: the coordinator, which
-// loads this file first, is the one that sweeps the outer root. `--watch` sweeps again at every cycle (see the hook).
+// Under `--parallel` the coordinator sweeps the root when it loads this file, and each worker's hook sweeps the same common
+// root (a worker's run is made directly under it). `--watch` sweeps again at every cycle (see the hook).
 const sweep = (): void => {
   try {
     sweepDeadRuns(outerRoot);

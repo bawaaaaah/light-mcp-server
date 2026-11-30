@@ -20,16 +20,18 @@ const artnetPort = Number(process.env.UI_ARTNET_PORT ?? 16455);
 // what it wrote itself. A manual launch makes its own directory and removes it.
 const given = process.env.UI_RUN_DIR !== undefined && process.env.UI_RUN_DIR !== "";
 const dir = given ? assertRunDir(process.env.UI_RUN_DIR!, "ui") : makeRunDir("ui");
-const own = (): void => {
-  try {
-    removeInRun(dir, ["data", "config.json"]); // the directory is checked now: a link that replaced it is not followed
-  } catch {
-    // not a run directory any more: nothing of ours in it
-  }
-};
+// the directory is checked now: a link that replaced it is not followed. At start a failure stops the server with its error.
+const own = (): void => removeInRun(dir, ["data", "config.json"]);
 // Every way out is covered from the first resource on: "exit" fires on a rejected top-level await and on a signal turned
 // into an exit (the handlers below), including one that arrives while the server is still starting.
-process.on("exit", () => (given ? own() : removeRunDir(dir)));
+process.on("exit", () => {
+  try {
+    if (given) own();
+    else removeRunDir(dir);
+  } catch {
+    // an exit is no place to fail: what is left is swept later
+  }
+});
 let running: Running | undefined; // eslint-disable-line prefer-const -- set once started
 const stop = (): void => {
   if (!running) process.exit(0); // still starting: the "exit" handler removes the directory
