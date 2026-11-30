@@ -61,6 +61,8 @@ npm run build
 npm test                      # doit être tout vert
 npx playwright install chromium && npm run test:ui   # tests de l'interface dans un navigateur
 ```
+Le serveur des tests UI est jetable et réservé à la suite (décision du 2026-12-01) : il démarre sur un espace de données vide à chaque lancement, avec un seul exécutant, sans second client ni données autres que celles créées par les tests ou leur préparation.
+
 Noter les versions (macOS, Node, Ableton Live) dans le rapport.
 
 ## 1. P1 — MIDI local depuis Node (agent + utilisateur)

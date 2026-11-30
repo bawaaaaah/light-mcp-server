@@ -1,3 +1,5 @@
+// The UI test server is disposable and exclusive to the suite: it starts with empty data on every launch,
+// has a single runner and no second client, and contains only data created by the tests or their setup.
 import type { APIRequestContext, Page, Response } from "@playwright/test";
 
 /** The bearer token test/ui/server.ts configures. */
@@ -38,6 +40,7 @@ export async function trackLibrary(request: APIRequestContext, page: Page): Prom
   const aliases: string[] = [];
   const trash = new Set<string>();
   const pending: Promise<void>[] = [];
+  const readFailures: string[] = [];
   type Answer = { id?: string; review?: { id?: string }; folder?: string; file?: string; unchanged?: boolean; alias?: { id?: string }; trash?: string; trashed?: { trash: string }[] };
   const record = (name: string, args: unknown, result: Answer | undefined): void => {
     if (!result || (args as { dryRun?: boolean } | undefined)?.dryRun) return;
@@ -56,9 +59,10 @@ export async function trackLibrary(request: APIRequestContext, page: Page): Prom
       if (!name || !response.ok() || response.request().method() !== "POST") return;
       let args: unknown;
       try { args = response.request().postDataJSON(); } catch { args = undefined; }
-      const read = response.json().then((body: { result?: Answer }) => record(name, args, body.result));
-      pending.push(read);
-      void read.catch(() => undefined); // cleanup awaits it and reports a body that could not be read
+      if ((args as { dryRun?: boolean } | undefined)?.dryRun) return;
+      pending.push(response.json()
+        .then((body: { result?: Answer }) => record(name, args, body.result))
+        .catch((error: unknown) => { readFailures.push(`could not read ${name} response: ${String(error)}`); }));
     };
     target.on("response", handler);
     listeners.push([target, handler]);
@@ -72,7 +76,11 @@ export async function trackLibrary(request: APIRequestContext, page: Page): Prom
       return result;
     },
     watch,
-    async created() { await settled(); return { definitions: [...definitions], aliases: [...aliases] }; },
+    async created() {
+      await settled();
+      if (readFailures.length) throw new Error(readFailures.join("; "));
+      return { definitions: [...definitions], aliases: [...aliases] };
+    },
     async cleanup() {
       for (const [target, handler] of listeners) target.off("response", handler);
       await settled();
@@ -80,13 +88,13 @@ export async function trackLibrary(request: APIRequestContext, page: Page): Prom
       for (const id of aliases) if (now.aliases.some((a) => a.id === id)) await command(request, "library.unalias", { id });
       for (const id of [...definitions].reverse()) {
         if (!(await list()).definitions.some((d) => d.id === id)) continue;
-        record("library.delete", {}, await command<Answer>(request, "library.delete", { id, force: true, dropAliases: true }));
+        record("library.delete", {}, await command<Answer>(request, "library.delete", { id, force: true }));
       }
       const kept = new Set(await trashIds());
       const ours = [...trash].filter((id) => kept.has(id));
       if (ours.length) await command(request, "library.trash.empty", { ids: ours });
       const after = await list();
-      const problems: string[] = [];
+      const problems = [...readFailures];
       const same = (a: Set<string>, b: string[]) => a.size === b.length && b.every((id) => a.has(id));
       if (!same(beforeDefinitions, after.definitions.map((d) => d.id))) problems.push("the library's definitions are not as they were");
       if (!same(beforeAliases, after.aliases.map((a) => a.id))) problems.push("the library's aliases are not as they were");

@@ -28,9 +28,15 @@ function editorOf(page: Page): Locator {
 // What a scenario adds to the library is recorded from the answers of its own actions, and removed after it: nothing else (what was there, a definition of the same
 // manufacturer included) is ever touched. The commands the tests make themselves go through `command` below, which records them.
 let scenario: LibraryScenario | undefined;
-const command = <T = unknown>(_request: unknown, name: string, data: unknown = {}): Promise<T> => scenario!.call<T>(name, data);
+let fixturePutSucceeded = false;
+const command = async <T = unknown>(_request: unknown, name: string, data: unknown = {}): Promise<T> => {
+  const result = await scenario!.call<T>(name, data);
+  if (name === "venue.fixture.put" && (data as { fixture: { id: string } }).fixture.id === fixedId) fixturePutSucceeded = true;
+  return result;
+};
 test.beforeEach(async ({ request, page }) => {
   scenario = undefined;
+  fixturePutSucceeded = false;
   scenario = await trackLibrary(request, page);
   // the fixture of these scenarios is theirs: it must not be there already (it is removed after them)
   expect((await rawCommand<{ id: string }[]>(request, "venue.fixture.list")).some(({ id }) => id === fixedId), `a fixture «${fixedId}» exists already: not ours to remove`).toBe(false);
@@ -38,8 +44,10 @@ test.beforeEach(async ({ request, page }) => {
 
 test.afterEach(async ({ request }) => {
   if (!scenario) return;
-  const fixtures = await rawCommand<{ id: string }[]>(request, "venue.fixture.list");
-  if (fixtures.some(({ id }) => id === fixedId)) await rawCommand(request, "venue.fixture.delete", { id: fixedId }); // absent before, so it is this scenario's
+  if (fixturePutSucceeded) {
+    const fixtures = await rawCommand<{ id: string }[]>(request, "venue.fixture.list");
+    if (fixtures.some(({ id }) => id === fixedId)) await rawCommand(request, "venue.fixture.delete", { id: fixedId });
+  }
   await scenario.cleanup();
 });
 
@@ -191,8 +199,7 @@ test("creates a 16-bit fixture, inspects its DMX modes, previews, saves and rest
   }
   await editor.getByRole("tab", { name: "Identité" }).click();
   await expect(editor.getByRole("textbox", { name: "Notes", exact: true })).toHaveValue("Version d’origine");
-  const library = await command<{ definitions: { id: string; model: string }[] }>(request, "library.list");
-  const id = library.definitions.find((item) => item.model === movingModel)?.id;
+  const id = (await scenario!.created()).definitions[0];
   expect(id).toMatch(/^venue\//);
   const saved = await command<{ draft: QxfDraft }>(request, "library.edit.open", { source: { kind: "library", id, action: "edit" } });
   expect(saved.draft.modes.map((mode) => mode.name)).toEqual(["Standard", "Étendu"]);
@@ -321,8 +328,7 @@ test("opens a library template or imported QXF, copies a mode twice and retains 
   const download = page.waitForEvent("download");
   await editor.getByRole("button", { name: /Exporter le \.qxf/ }).click();
   expect((await download).suggestedFilename()).toBe("Test-Editor-Appareil-importe.qxf");
-  const library = await command<{ definitions: { id: string; model: string }[] }>(request, "library.list");
-  const id = library.definitions.find((item) => item.model === importModel)?.id;
+  const id = (await scenario!.created()).definitions[0];
   const { xml } = await command<{ xml: string }>(request, "library.get", { id });
   const model = parseQxf(xml);
   expect(xml.match(/vendor="mode"/g)?.length).toBe(2);
@@ -381,8 +387,7 @@ test("keeps legacy layout for a note edit and reopens a concurrently changed sou
   await expect(editor.getByRole("status").filter({ hasText: "Définition enregistrée." })).toBeVisible();
   await editor.getByRole("tab", { name: "Identité" }).click();
   await expect(notes).toHaveValue("Note pour la définition historique");
-  const library = await command<{ definitions: { id: string; model: string }[] }>(request, "library.list");
-  const id = library.definitions.find((item) => item.model === legacyModel)?.id;
+  const id = (await scenario!.created()).definitions[0];
   expect(id).toBeDefined();
   const source = { kind: "library", id, action: "edit" };
   const current = await command<{ draft: QxfDraft; version: string }>(request, "library.edit.open", { source });

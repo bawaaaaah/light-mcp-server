@@ -1,4 +1,7 @@
 /**
+ * The UI test server is disposable and exclusive to the suite: it starts with empty data on every launch,
+ * has a single runner and no second client, and contains only data created by the tests or their setup.
+ *
  * Server for the browser tests: temporary data (Test Bar 4 fixtures, a synthetic wash with zones, synthetic QLC+ workspace
  * imported, one moving head on universe 2), PINs set (régisseur 1234, admin 9999, bénévole 5678, lecture 1357), auth token
  * "ui-test-token", built UI served on PORT. The output is bound to loopback (a broadcast or a multicast
