@@ -919,7 +919,8 @@ describe("heads: a cautious deduction", () => {
       // Names with no word of any table (« Sparkle », « Lightning », « Tempo », « Swing »…) stay unknown: that door is kept on purpose (it spares 22 library channels).
       ["Strobe off (slow to fast)", undefined, "function"],
       ["Strobe off (to fast)", undefined, "function"],
-      ["Strobe off 0-100%", undefined, "level"],
+      // a negation followed by an interval is no whole negation (token reading: a dash before a number): the safe side
+      ["Strobe off 0-100%", undefined, "function"],
       ["Strobe off 1", undefined, "level"],
       ["Strobes off", undefined, "function"],
       ["Strobing off", undefined, "function"],
@@ -1166,15 +1167,17 @@ describe("heads: a cautious deduction", () => {
       ["No strobe? Strobe!", undefined, "function"],
       ["No strobe 1-20 fast", undefined, "function"],
       ["No strobe 0 fast 255", undefined, "function"],
-      ["No strobe 0 -> 255", undefined, "level"],
-      ["No strobe 0-255", undefined, "level"],
-      ["No strobe 100%", undefined, "level"],
-      ["No strobe ... 100%", undefined, "level"],
-      ["No strobe - 100%", undefined, "level"],
-      ["No strobe ~ 100%", undefined, "level"],
+      // an arrow is a destination, never an index: not a whole negation
+      ["No strobe 0 -> 255", undefined, "function"],
+      // token reading: after a negation only nothing, an index, or exactly « to <n> % » is a whole negation; an interval, a bare percentage or several numbers are a function (the safe side)
+      ["No strobe 0-255", undefined, "function"],
+      ["No strobe 100%", undefined, "function"],
+      ["No strobe ... 100%", undefined, "function"],
+      ["No strobe - 100%", undefined, "function"],
+      ["No strobe ~ 100%", undefined, "function"],
       ["No strobe to 100%", undefined, "level"],
-      ["No strobe 1-20", undefined, "level"],
-      ["No strobe 1 2 3", undefined, "level"],
+      ["No strobe 1-20", undefined, "function"],
+      ["No strobe 1 2 3", undefined, "function"],
       ["No strobe 10hz", undefined, "function"],
       ["No strobe 10 hz", undefined, "function"],
       ["No strobe1", undefined, "function"],
@@ -1305,11 +1308,20 @@ describe("heads: a cautious deduction", () => {
       ["Prefade", undefined, "level"],
       ["Reset P/T fade on", undefined, "function"],
       ["Reset P/T fade off", undefined, "level"],
+      ["Str\u00f4be", undefined, "function"], ["Scandium", undefined, "level"], ["Soundproof", undefined, "level"], ["Changeover", undefined, "level"],
       ["Fader", undefined, "level"],
       ["Rotating", undefined, "function"],
       ["Scanner", undefined, "function"],
       ["Scanning", undefined, "function"],
       ["Spins", undefined, "function"],
+      // token reading (the label is split in words, numbers and signs; « _ » and punctuation separate words; a negation is whole or it is a function)
+      ["Red_Strobe", undefined, "function"], ["Red-Strobe", undefined, "function"], ["Red.Strobe", undefined, "function"], ["STROBE", undefined, "function"], ["strobe", undefined, "function"],
+      ["No strobe \u2192 (10)", undefined, "function"], ["No strobe-10", undefined, "function"], ["No strobe -10", undefined, "function"], ["No strobe \u2192 max", undefined, "function"],
+      ["No strobe 1-20", undefined, "function"], ["No_strobe", undefined, "level"], ["No-strobe", undefined, "level"],
+      ["Red scanned", undefined, "function"], ["Copper secondary", undefined, "level"], ["Red per sec", undefined, "function"], ["Red 10 / s", undefined, "function"],
+      ["No strobe to 10%. 2", undefined, "level"], ["No strobe to 10% (2)", undefined, "level"], ["No strobe to 10,5%", undefined, "level"], ["No strobe to 10", undefined, "function"],
+      ["CTO 3200 - 5600K", undefined, "level"], ["Red 0 - 100%", undefined, "level"], ["Red - Green", undefined, "level"],
+      ["Fader", undefined, "level"], ["Showroom", undefined, "level"], ["Autumn", undefined, "level"], ["Spindle", undefined, "level"], ["Wavelength", undefined, "level"], ["Prefade", undefined, "level"],
     ];
     it("reads every label of the corpus the same way for one range, and for the ceiling", () => {
       for (const [label, preset, kind] of CORPUS) {
