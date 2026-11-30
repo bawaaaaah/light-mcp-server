@@ -1,27 +1,47 @@
 // How the label of a range of a colour channel is read: a pure, token-based reading (no substring search on the raw label).
 // The label is split in tokens; what names a function is a TOKEN (a whole word, by its root), never a piece of a word.
 
-/** A token of a label: a word (a digit glued to it stays in it: « strobe1 », « r1 »), a number, a percent sign, an arrow, a dash, a slash, a bracket. Any other punctuation (« _ », « . », « , »…) only separates words. */
+/**
+ * A token of a label. The tokenisation drops no character: every non-blank character belongs to a token.
+ * word: Latin letters (a digit glued to it stays in it: « strobe1 », « r1 »); number; percent; arrow; dash; slash; brackets;
+ * sep: ASCII punctuation (« _ », « . », « , »…), which only separates words; other: anything else (a non-Latin word, a symbol).
+ */
 export type Token =
   | { kind: "word"; text: string }
   | { kind: "number"; text: string }
-  | { kind: "percent" | "arrow" | "dash" | "slash" | "open" | "close" };
+  | { kind: "percent" | "arrow" | "dash" | "slash" | "open" | "close" | "sep" | "other" };
 
-const TOKEN = /(\d+(?:[.,]\d+)?)|(s2l|[a-z]+\d*)|(%)|(->|=>|→|⇒)|([-–—])|(\/)|(\()|(\))/g;
+// Order matters: « s2l » only as a whole token, an arrow before a dash (« -> »), the specific signs before the catch-alls.
+const TOKEN = new RegExp(
+  [
+    "(?<number>\\d+(?:[.,]\\d+)?)",
+    "(?<s2l>s2l(?![\\p{L}\\d]))",
+    "(?<word>\\p{L}+\\d*)",
+    "(?<percent>%)",
+    "(?<arrow>->|=>|[\\u2190-\\u21ff\\u2794-\\u27bf\\u27f0-\\u27ff\\u2900-\\u297f\\u2b00-\\u2bff])",
+    "(?<dash>\\p{Pd}|\\u2212)",
+    "(?<slash>\\/)",
+    "(?<open>\\()",
+    "(?<close>\\))",
+    "(?<sep>[!-/:-@\\[-`{-~])",
+    "(?<other>\\S)",
+  ].join("|"),
+  "gu",
+);
 
-/** The label as tokens: lowercase, accents stripped, decimals with a point or a comma kept whole. */
+/** The label as tokens: NFKC (full-width forms and « ㎐ » become plain), accents stripped, lowercase; decimals with a point or a comma kept whole. */
 export function tokenise(label: string): Token[] {
-  const text = label.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const text = label.normalize("NFKC").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
   const out: Token[] = [];
   for (const m of text.matchAll(TOKEN)) {
-    if (m[1] !== undefined) out.push({ kind: "number", text: m[1] });
-    else if (m[2] !== undefined) out.push({ kind: "word", text: m[2] });
-    else if (m[3] !== undefined) out.push({ kind: "percent" });
-    else if (m[4] !== undefined) out.push({ kind: "arrow" });
-    else if (m[5] !== undefined) out.push({ kind: "dash" });
-    else if (m[6] !== undefined) out.push({ kind: "slash" });
-    else if (m[7] !== undefined) out.push({ kind: "open" });
-    else out.push({ kind: "close" });
+    const g = m.groups!;
+    if (g.number !== undefined) out.push({ kind: "number", text: g.number });
+    else if (g.s2l !== undefined) out.push({ kind: "word", text: "s2l" });
+    else if (g.word !== undefined) out.push({ kind: "word", text: g.word });
+    else {
+      const kind = (["percent", "arrow", "dash", "slash", "open", "close", "sep"] as const).find((k) => g[k] !== undefined);
+      out.push({ kind: kind ?? "other" });
+    }
   }
   return out;
 }
@@ -32,7 +52,7 @@ const FUNCTION_WORD = new RegExp(
     [
       // roots that open the word
       "strob\\w*", "sound\\w*", "music\\w*", "program\\w*", "macro\\w*", "chas\\w*", "jump\\w*", "random\\w*", "alternat\\w*", "rotat\\w*", "sequenc\\w*",
-      "crossfad\\w*", "rainbow\\w*", "effect\\w*", "blink\\w*", "gradient\\w*", "puls\\w*", "cycl\\w*", "chang\\w*", "twinkl\\w*", "flicker\\w*", "breath\\w*",
+      "crossfad\\w*", "rainbow\\w*", "effect\\w*", "blink\\w*", "gradient\\w*", "puls\\w*", "cycl(?:e|es|ed|ing|ic|ical)", "chang\\w*", "twinkl\\w*", "flicker\\w*", "breath\\w*",
       "shak\\w*", "sweep\\w*", "persec\\w*",
       // whole words, with their inflections only
       "auto", "automatic", "autorun", "automode", "spin(?:s|ning|ner|ners)?", "scan(?:s|ned|ning|ner|ners)?", "flash(?:es|ed|ing)?", "shows?", "prog", "prg", "builtin", "scenes?", "presets?",
@@ -59,33 +79,36 @@ const SAFE_WORDS = new Set([
 ]);
 
 /** Does the label name a function (a word of a function, or a frequency « per sec », « 1/s »)? */
-export function namesFunction(tokens: readonly Token[]): boolean {
+export function namesFunction(all: readonly Token[]): boolean {
+  const tokens = all.filter((t) => t.kind !== "sep");
+  const word = (t: Token | undefined): string | undefined => (t?.kind === "word" ? t.text : undefined);
   return tokens.some((t, i) => {
+    if (t.kind === "slash") return tokens[i - 1]?.kind === "number" && word(tokens[i + 1]) === "s"; // « 10 / s »
     if (t.kind !== "word") return false;
     if (isFunctionWord(t.text)) return true;
     const next = tokens[i + 1];
-    // « built in », « built-in », « per sec(ond) », « 10 / s » (a number then « / s » is read at the slash)
-    if (t.text === "built") {
-      const after = next?.kind === "dash" ? tokens[i + 2] : next;
-      return after?.kind === "word" && after.text === "in";
-    }
-    if (t.text === "per") return next?.kind === "word" && /^(?:sec\w*|s)$/.test(next.text);
+    // « built in », « built-in »; « per » then a whole unit of time (« per sec », never « per section »)
+    if (t.text === "built") return word(next?.kind === "dash" ? tokens[i + 2] : next) === "in";
+    if (t.text === "per") return /^(?:s|secs?|seconds?)$/.test(word(next) ?? "");
     return false;
-  }) || tokens.some((t, i) => t.kind === "slash" && tokens[i - 1]?.kind === "number" && tokens[i + 1]?.kind === "word" && (tokens[i + 1] as { text: string }).text === "s");
+  });
 }
 
 /**
  * Is the label WHOLE one of the short full negations (« No strobe », « Strobe off »), alone or ramping to a level (« No strobe to 10,5% »)?
- * The words are compared exactly. What follows them is nothing, an index (« No strobe 2 »), or exactly « to <number> % » (and an index):
- * any other number, an arrow, a dash before a number, a destination makes the label no negation, which is the safe side (a function).
- * Brackets, slashes and punctuation separate words and are not read, a dash between words neither.
+ * The words are compared exactly. What follows them is nothing, an integer index (« No strobe 2 »), or exactly « to <number> % » (and an index):
+ * any other number, an arrow, a dash before a number (through brackets too), a symbol or a word of another script, a destination makes
+ * the label no negation, which is the safe side (a function). Brackets, slashes and ASCII punctuation separate words, a dash between words too.
  */
-export function isFullNegation(tokens: readonly Token[]): boolean {
+export function isFullNegation(all: readonly Token[]): boolean {
+  const tokens = all.filter((t) => t.kind !== "sep");
   const kept: Token[] = [];
   for (const [i, t] of tokens.entries()) {
     if (t.kind === "arrow") return false;
     if (t.kind === "dash") {
-      if (tokens[i + 1]?.kind === "number") return false;
+      // the destination, through brackets: « No strobe - (10) »
+      const after = tokens.slice(i + 1).find((x) => x.kind !== "open" && x.kind !== "close");
+      if (after?.kind === "number") return false;
       continue;
     }
     if (t.kind === "slash" || t.kind === "open" || t.kind === "close") continue;
@@ -97,8 +120,10 @@ export function isFullNegation(tokens: readonly Token[]): boolean {
   const rest = kept.slice(n);
   const ramp = words.at(-1) === "to";
   if (ramp) words.pop();
-  const kinds = rest.map((t) => t.kind).join(" ");
-  const tailOk = ramp ? kinds === "number percent" || kinds === "number percent number" : kinds === "" || kinds === "number";
+  const integer = (t: Token | undefined): boolean => t?.kind === "number" && /^\d+$/.test(t.text);
+  const tailOk = ramp
+    ? rest[0]?.kind === "number" && rest[1]?.kind === "percent" && (rest.length === 2 || (rest.length === 3 && integer(rest[2])))
+    : rest.length === 0 || (rest.length === 1 && integer(rest[0]));
   return tailOk && SAFE_WORDS.has(words.join(" "));
 }
 

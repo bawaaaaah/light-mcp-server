@@ -107,7 +107,7 @@ export interface RangeReading {
 
 /**
  * How a range of a colour channel is read, the one classification the ceiling, the preview and the messages share:
- * a preset of function wins over any label; else a full negation of the SAFE_LABELS is paintable; else a label that
+ * a preset of function wins over any label; else a full negation (range-label.ts) is paintable; else a label that
  * names a function anywhere (brackets and alternatives included) is a function; else it is paintable, known or not.
  */
 export function readRange(c: Range): RangeReading {
