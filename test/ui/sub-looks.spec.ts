@@ -109,3 +109,38 @@ for (const [device, viewport] of [["desktop", { width: 1400, height: 960 }], ["p
     });
   });
 }
+
+test("T29: in the movement look opened over a look's editor, Tab and Shift+Tab move through the movement editor's own controls", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 960 });
+  await login(page);
+  await desk(page, "look.put", { look: parent });
+  try {
+    await openPage(page, "Show");
+    await page.getByRole("button", { name: `Modifier ${parent.name}` }).click();
+    await page.getByRole("button", { name: "Nouveau look de mouvement" }).click(); // the sub-looks section is open by default
+    await expect(page.getByRole("dialog", { name: "Nouveau look de mouvement" })).toBeVisible();
+    const stops = (action: "index" | "first" | "last") =>
+      page.evaluate((what) => {
+        const box = document.querySelector('[role=dialog][aria-label="Nouveau look de mouvement"]')!;
+        const items = [...box.querySelectorAll<HTMLElement>("input, select, textarea, button, summary, [href], [tabindex]")].filter((el) => el.tabIndex >= 0 && !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0);
+        if (what === "first") items[0]!.focus();
+        if (what === "last") items[items.length - 1]!.focus();
+        return { at: items.indexOf(document.activeElement as HTMLElement), count: items.length };
+      }, action);
+    const start = await stops("first");
+    expect(start.count).toBeGreaterThan(3);
+    await page.keyboard.press("Tab");
+    const one = await stops("index");
+    await page.keyboard.press("Tab");
+    const two = await stops("index");
+    expect([start.at, one.at, two.at]).toEqual([0, 1, 2]); // two distinct controls of the child, in order
+    await stops("last");
+    await page.keyboard.press("Tab");
+    expect((await stops("index")).at).toBe(0); // the last to the first of the child, not to the parent's
+    await page.keyboard.press("Shift+Tab");
+    expect((await stops("index")).at).toBe(start.count - 1);
+  } finally {
+    await page.keyboard.press("Escape").catch(() => undefined);
+    await clean(page);
+  }
+});

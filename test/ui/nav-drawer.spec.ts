@@ -158,6 +158,16 @@ test("iPhone 15: a swipe to the left closes the drawer, a short drag does not", 
     );
   await swipe(250, 220);
   await expect(drawer(page)).toBeVisible();
+  // WebKit takes the gesture for a scroll and cancels it: the swipe made so far counts for nothing
+  await page.locator("aside.sidebar .brand").evaluate((el) => {
+    const fire = (type: string, x: number) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "touch", pointerId: 8, isPrimary: true, clientX: x, clientY: 30 }));
+    fire("pointerdown", 280);
+    fire("pointermove", 100);
+    fire("pointercancel", 100);
+    fire("pointerup", 60); // a stray end after the cancel closes nothing
+  });
+  await expect(drawer(page)).toBeVisible();
+  expect((await drawer(page).boundingBox())!.x).toBe(0); // in place, not left shifted
   await swipe(280, 60);
   await expect(drawer(page)).toBeHidden();
   await page.context().close();
