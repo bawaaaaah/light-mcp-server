@@ -129,7 +129,11 @@ export function onSignedOut(fn: () => void): () => void {
 }
 
 async function json<T>(res: Response): Promise<T> {
-  const body = (await res.json().catch(() => ({}))) as { error?: string; detail?: ApiError["detail"] };
+  // an unreadable body is an empty one, but a wait cut short (timeout, abort) is not: the answer never came, whatever the status line said
+  const body = (await res.json().catch((e: unknown) => {
+    if (e instanceof DOMException && (e.name === "AbortError" || e.name === "TimeoutError")) throw e;
+    return {};
+  })) as { error?: string; detail?: ApiError["detail"] };
   // A 401 on a signed-in call means the session is gone: back to the sign-in page, rather than
   // buttons that silently fail (a wrong PIN is a 401 too, but on the sign-in routes).
   if (res.status === 401 && token && !/\/api\/auth\/(login|passkeys\/login)/.test(res.url)) {
