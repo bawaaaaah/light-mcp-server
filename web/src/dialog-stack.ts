@@ -1,0 +1,26 @@
+/**
+ * The overlays open now, the last one on top. Only the top one answers the keyboard and takes the focus back when it
+ * closes, and the page's scroll lock is lifted only when the last one goes (whatever the order they close in).
+ */
+export class DialogStack<T> {
+  private readonly items: T[] = [];
+
+  /** `first`: nothing was open before it, so the page's own state (its scroll lock) is the one to keep. */
+  push(item: T): { first: boolean } {
+    const first = this.items.length === 0;
+    this.items.push(item);
+    return { first };
+  }
+
+  /** `wasTop`: it was the top one (only then does the focus go back to what opened it); `last`: none is left open. */
+  remove(item: T): { wasTop: boolean; last: boolean } {
+    const at = this.items.indexOf(item);
+    const wasTop = at >= 0 && at === this.items.length - 1;
+    if (at >= 0) this.items.splice(at, 1);
+    return { wasTop, last: this.items.length === 0 };
+  }
+
+  isTop(item: T): boolean {
+    return this.items[this.items.length - 1] === item;
+  }
+}
