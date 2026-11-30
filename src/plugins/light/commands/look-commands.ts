@@ -9,6 +9,7 @@ import { CommandError, type CommandContext } from "./registry.js";
 import { flashProfile, MAX_FLASHES_PER_SECOND } from "../show/flashes.js";
 import type { Canvas } from "../venue/venue.js";
 import { checkRawSteps, colorStepSyncIssue, LookSchema, PaletteSchema, type Look } from "../show/model.js";
+import { partialSummary, rawClassOf, type RawClass } from "../show/partial-look.js";
 import { subLookExclusiveWriteIssue, subLookIssueMessage, subLookWriteIssue } from "../show/sub-looks.js";
 import { swatchOf } from "../show/swatch.js";
 import { folderOf, isReservedFolder, withFolder } from "../show/folders.js";
@@ -44,16 +45,23 @@ export function registerLookCommands(common: ShowCommandScope): LookCommands {
       return undefined; // a palette gone: no colour to show
     }
   };
+  /** The class of a raw channel, read from its fixture's definition (a fixture without one: a machine channel). */
+  const rawClass = (t: { fixture: string; offset: number }): RawClass => {
+    const r = venue.resolve(t.fixture);
+    const name = "error" in r ? undefined : r.mode.channels[t.offset];
+    return rawClassOf(name && !("error" in r) ? r.def.channels.get(name)?.attribute : undefined);
+  };
   const live = (look: Look) => {
     const heldBy = show.heldBy(look.id);
     const warning = heldBy.length > 1 ? show.collision(look.id) : undefined;
-    return { active: show.isActive(look.id), swatch: swatch(look), ...(heldBy.length ? { heldBy } : {}), ...(warning ? { warnings: [warning] } : {}) };
+    const partial = partialSummary(look, rawClass);
+    return { active: show.isActive(look.id), swatch: swatch(look), ...(partial ? { partialKind: partial.kind, lights: partial.lights } : {}), ...(heldBy.length ? { heldBy } : {}), ...(warning ? { warnings: [warning] } : {}) };
   };
   reg.register({
     name: "look.list",
     title: "Looks",
     titleEn: "Looks",
-    description: "Looks of the show (technique, canvas, palette, timing, flags, sub-looks), whether they play, their active parents (heldBy, latest last) and collision warnings, and the colour that sums each up (swatch, for its button). Brief by default: what only editing needs (technique parameters and steps, raw channels, move details, sub-look settings, notes) is left out, since an imported show's exact steps weigh about a megabyte; look.get gives one look whole, brief: false every look whole.",
+    description: "Looks of the show (technique, canvas, palette, timing, flags, sub-looks), whether they play, their active parents (heldBy, latest last) and collision warnings, and the colour that sums each up (swatch, for its button). A look with no colour technique that writes raw channels or a move is partial: `partialKind` (gobo, dimmer, move, partial) for its badge, and `lights` (it writes a dimmer or a colour: alone, a look without it lights nothing). Brief by default: what only editing needs (technique parameters and steps, raw channels, move details, sub-look settings, notes) is left out, since an imported show's exact steps weigh about a megabyte; look.get gives one look whole, brief: false every look whole.",
     right: "dashboards:view",
     readOnly: true,
     profiles: ["design", "live"],

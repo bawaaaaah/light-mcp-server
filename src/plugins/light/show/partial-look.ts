@@ -1,0 +1,45 @@
+/**
+ * Partial looks (docs/specs/engine-effects-timing.md, « Looks partiels »): a look with the technique « aucune » paints no
+ * colour, so it never takes the colour of another look; it writes raw channels and/or a move. Pure: the class of a
+ * channel is given by the caller (the server reads the definition, the editor its channel list), so the badge of a look
+ * and the editor's warning read the same rule.
+ */
+
+/** What a raw channel is to the light: a dimmer, a colour component, a pan/tilt, or a machine channel (gobo, prism, zoom…). */
+export type RawClass = "dimmer" | "colour" | "motion" | "machine";
+
+/** The badge of a partial look: only its gobo / optic channels, only a dimmer, only a move, or a mix. */
+export type PartialKind = "gobo" | "dimmer" | "move" | "partial";
+
+/** The parts of a look the rule reads. */
+export interface PartialLookParts {
+  technique: { kind: string };
+  channels?: { targets: readonly { fixture: string; offset: number }[] };
+  move?: { enabled?: boolean };
+}
+
+export interface PartialSummary {
+  kind: PartialKind;
+  /** Whether the look writes a colour or a dimmer: alone, it lights nothing otherwise. */
+  lights: boolean;
+}
+
+/** The class of a channel from its definition's attribute (venue.fixture.channels `attribute`). */
+export function rawClassOf(attribute: string | undefined): RawClass {
+  return attribute === "intensity" ? "dimmer" : attribute === "color" ? "colour" : attribute === "pan" || attribute === "tilt" ? "motion" : "machine";
+}
+
+/**
+ * What a look with no colour technique is, or undefined for one that paints (or one that writes nothing at all).
+ * `lights`: it writes a dimmer or a colour component; a wheel, a gobo or a move alone light nothing.
+ */
+export function partialSummary(look: PartialLookParts, classOf: (target: { fixture: string; offset: number }) => RawClass): PartialSummary | undefined {
+  if (look.technique.kind !== "aucune") return undefined;
+  const classes = new Set((look.channels?.targets ?? []).map(classOf));
+  if (look.move && look.move.enabled !== false) classes.add("motion");
+  if (!classes.size) return undefined;
+  const lights = classes.has("dimmer") || classes.has("colour");
+  const only = (c: RawClass) => classes.size === 1 && classes.has(c);
+  const kind: PartialKind = only("machine") ? "gobo" : only("dimmer") ? "dimmer" : only("motion") ? "move" : "partial";
+  return { kind, lights };
+}
