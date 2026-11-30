@@ -336,31 +336,64 @@ test("users: the administrator adds a user with a PIN and a security key, who th
 test("guided import: a .qxf added from the browser, then a QLC+ workspace into a new show of its own", async ({ page, desk, restore }) => {
   const errors = watchErrors(page);
   await login(page, "9999");
-  // What the test adds (a .qxf in the library, a show created by the import) is removed by the teardown too, whatever fails first, and only what it created:
-  // the state is read before anything is armed, the ids the test is about to use must be free, and what is removed is what appeared since (never a fixed id).
   type ShowRow = { id: string; name: string; active: boolean };
+  type AddedDefinition = { folder: "shared" | "venue"; file: string; unchanged?: true; previous?: string };
   const shows = async (d: Desk) => (await d.call("show.list")) as ShowRow[];
   const definitionIds = async (d: Desk) => ((await d.call("library.list")) as { definitions: { id: string }[] }).definitions.map((x) => x.id).sort();
-  const trashRows = async (d: Desk) => (await d.call("library.trash")) as { id: string; file: string }[];
+  const trashIds = async (d: Desk) => ((await d.call("library.trash")) as { id: string }[]).map((x) => x.id).sort();
   const showsBefore = await shows(desk);
   const active = showsBefore.find((x) => x.active)!;
   const definitionsBefore = await definitionIds(desk);
-  const trashBefore = (await trashRows(desk)).map((x) => x.id);
+  const trashBefore = await trashIds(desk);
   expect(showsBefore.map((x) => x.id), "a show «autre-salle» exists already: not ours to remove").not.toContain("autre-salle");
   expect(definitionsBefore.filter((id) => id.endsWith("/test-spot.qxf")), "test-spot.qxf is in the library already: not ours to remove").toEqual([]);
-  // undos, first armed = last run: the library is verified last, in the show that was open (so the first show is reopened first), after the show of the import is gone
-  restore("library back", async (d) => { expect(await definitionIds(d)).toEqual(definitionsBefore); expect((await trashRows(d)).map((x) => x.id).sort()).toEqual([...trashBefore].sort()); });
-  restore("trash emptied of test-spot.qxf", async (d) => { const ours = (await trashRows(d)).filter((x) => x.file === "test-spot.qxf" && !trashBefore.includes(x.id)).map((x) => x.id); if (ours.length) await d.call("library.trash.empty", { ids: ours }); });
-  restore("added definition", async (d) => { for (const id of (await definitionIds(d)).filter((x) => x.endsWith("/test-spot.qxf") && !definitionsBefore.includes(x))) await d.call("library.delete", { id, force: true }); });
+
+  const capture = <T>(name: string) => page.waitForResponse((response) =>
+    response.ok() && response.url().endsWith(`/commands/${name}`) &&
+    response.request().method() === "POST" && !(response.request().postDataJSON() as { dryRun?: boolean }).dryRun,
+  ).then(async (response) => ((await response.json()) as { result: T }).result, () => undefined);
+  const responses: {
+    added?: Promise<AddedDefinition | undefined>;
+    replaced?: Promise<AddedDefinition | undefined>;
+    created?: Promise<{ id: string } | undefined>;
+  } = {};
+  let deletedTrashId: string | undefined;
+  restore("library back", async (d) => {
+    expect(await definitionIds(d)).toEqual(definitionsBefore);
+    expect(await trashIds(d)).toEqual(trashBefore);
+  });
+  restore("import trash purged", async (d) => {
+    const ids = [(await responses.replaced)?.previous, deletedTrashId].filter((id) => id !== undefined);
+    if (ids.length) await d.call("library.trash.empty", { ids });
+  });
+  restore("added definition removed", async (d) => {
+    const definition = await responses.added;
+    if (definition && !definition.unchanged) {
+      const id = `${definition.folder}/${definition.file}`;
+      const { trash } = (await d.call("library.delete", { id, force: true })) as { trash: string };
+      deletedTrashId = trash;
+    }
+  });
   restore("shows back", async (d) => expect((await shows(d)).map((x) => x.id).sort()).toEqual(showsBefore.map((x) => x.id).sort()));
-  restore("import show removed", async (d) => { for (const x of (await shows(d)).filter((y) => !showsBefore.some((z) => z.id === y.id))) await d.call("show.delete", { id: x.id }); });
-  restore("first show reopened", async (d) => { if ((await shows(d)).find((x) => x.active)!.id !== active.id) await d.call("show.open", { id: active.id }); });
+  const createdShow = async () => Promise.race([responses.created ?? Promise.resolve(undefined), new Promise<undefined>((r) => setTimeout(() => r(undefined), 3000))]); // never waits long for a show.create that did not happen
+  restore("import show removed", async (d) => {
+    const show = await createdShow();
+    if (show && (await shows(d)).some((row) => row.id === show.id)) await d.call("show.delete", { id: show.id });
+  });
+  restore("first show reopened", async (d) => {
+    const show = await createdShow();
+    if (show && (await shows(d)).some((row) => row.active && row.id === show.id)) await d.call("show.open", { id: active.id });
+  });
   await page.locator("nav.pages button", { hasText: "Import" }).click();
   const fixture = (name: string) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url));
   // a model the library does not have yet (the server's spot.qxf is « Spot 7 »: the same model would be said already there, T40)
   const spot = fixture("spot.qxf").toString().replace("<Model>Spot 7</Model>", "<Model>Spot T34</Model>");
+  responses.added = capture<AddedDefinition>("fixture.definition.add");
   await page.locator('input[type=file][accept=".qxf"]').setInputFiles({ name: "test-spot.qxf", mimeType: "text/xml", buffer: Buffer.from(spot) });
   await expect(page.locator(".added-definitions")).toContainText("✔ test-spot.qxf");
+  const importedDefinition = await responses.added;
+  expect(importedDefinition).toMatchObject({ folder: "shared", file: "test-spot.qxf" });
+  expect(importedDefinition?.unchanged).toBeUndefined();
   // the same file name with another content is refused, and « Remplacer » overwrites it after a confirmation
   const changed = Buffer.from(spot.replace("</FixtureDefinition>", "<!-- v2 --></FixtureDefinition>"));
   await page.locator('input[type=file][accept=".qxf"]').setInputFiles({ name: "test-spot.qxf", mimeType: "text/xml", buffer: changed });
@@ -369,6 +402,7 @@ test("guided import: a .qxf added from the browser, then a QLC+ workspace into a
   // « Remplacer » shows its plan first (the old version goes to the Library's trash), then replaces on a yes
   const replace = page.getByRole("dialog", { name: "Remplacer par test-spot.qxf" });
   await expect(replace).toContainText("corbeille");
+  responses.replaced = capture<AddedDefinition>("fixture.definition.add");
   await replace.getByRole("button", { name: "Remplacer", exact: true }).click();
   await expect(page.locator(".added-definitions")).toContainText("✔ test-spot.qxf");
   await expect(page.locator('.added-definitions li[data-file="test-spot.qxf"]')).toBeFocused(); // never left on the body
@@ -377,19 +411,26 @@ test("guided import: a .qxf added from the browser, then a QLC+ workspace into a
   await page.getByLabel("un nouveau show").check();
   await expect(page.getByLabel("Nom du show", { exact: true })).toHaveValue("Autre salle");
   await page.screenshot({ path: "test-results/import-guided.png", fullPage: true });
+  expect((await responses.replaced)?.previous).toEqual(expect.any(String));
+  // show.create is answered just before the page reloads onto the new show: the body is read here, in the route, before the page can navigate (a response read afterwards is gone)
+  let createdKnown!: (show: { id: string } | undefined) => void;
+  responses.created = new Promise((resolve) => { createdKnown = resolve; });
+  await page.route("**/commands/show.create", async (route) => {
+    const reply = await route.fetch();
+    createdKnown(reply.ok() ? ((await reply.json().catch(() => undefined)) as { result?: { id: string } } | undefined)?.result : undefined);
+    await route.fulfill({ response: reply });
+  });
   await page.getByRole("button", { name: "Créer le show et importer" }).click();
+  const importedShow = await responses.created;
+  if (!importedShow) throw new Error("Missing show.create response for the guided import");
   await expect(page.locator("header .show-name")).toHaveText("Autre salle"); // opened on every screen
   await expect(page.locator(".import .report")).toContainText("✔"); // the report survived the reload
   // back to the first show, the new one removed
-  // opening a show reloads every page: a command sent while this one reloads is replayed by `api`, and a
-  // delete replayed is refused. The reload is waited for before the delete.
   const reloaded = page.waitForEvent("load");
   await api(page, "show.open", { id: active.id });
   await reloaded;
   await expect(page.locator("header .show-name")).toHaveText(active.name);
-  const created = (await shows(desk)).filter((x) => !showsBefore.some((y) => y.id === x.id)); // the show the import really created, whatever its id
-  expect(created).toHaveLength(1);
-  await api(page, "show.delete", { id: created[0]!.id });
+  await desk.call("show.delete", { id: importedShow.id });
   const refused = errors.findIndex((e) => e.includes("status of 422")); // the refused duplicate is one 422 on purpose
   expect(errors.filter((_, i) => i !== refused)).toEqual([]);
 });
