@@ -5,6 +5,9 @@
  * with an animated preview computed by the server. Everything is saved with `look.put`.
  */
 import { RawChannelsEditor, type LookChannelsDraft } from "./RawChannelsEditor";
+import type { FixtureChannels } from "./FaderEditor";
+import { rawClassOfTarget } from "../raw-channels";
+import { partialSummary } from "../../../src/plugins/light/show/partial-look";
 import { IntentionOrigins } from "./IntentionOrigins";
 import { tagsShown, tagsTyped, type KnowledgeIntentions } from "../intentions";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from "react";
@@ -90,6 +93,15 @@ export function newLook(canvas: string): LookDraft {
 }
 
 const MOVE: Move = { shape: "fixe", center: { pan: 0.5, tilt: 0.5 }, size: { pan: 0.1, tilt: 0.1 }, every: { beats: 4 }, wings: false, reverse: false, fan: 0 };
+
+/** The templates of a partial look: no colour technique, only gobo / optic channels, a dimmer, or a move. */
+export type LookTemplate = "gobo" | "dimmer" | "move";
+
+/** A partial look from a template (docs/specs/ui-dashboards.md): the technique « aucune », the move at the centre for a move. */
+export function newPartialLook(canvas: string, template: LookTemplate, name = ""): LookDraft {
+  const look = { ...newLook(canvas), name, technique: { kind: "aucune" } };
+  return template === "move" ? { ...look, move: { ...MOVE, at: { path: { ...NEW_PATH, stops: [{ axes: { common: MOVE.center } }] } } } } : look;
+}
 
 function EveryInput({ value, onChange }: { value: Every; onChange: (v: Every) => void }) {
   const t = useT();
@@ -370,7 +382,7 @@ function PositionCoverage({ position, moved, unreachable = [], heads }: { positi
   );
 }
 
-export function LookEditor({ initial, existing, folders, onClose, movementShortcut = false }: { initial: LookDraft; existing: string[]; folders?: string[]; onClose: (saved?: string) => void; movementShortcut?: boolean }): ReactElement {
+export function LookEditor({ initial, existing, folders, onClose, movementShortcut = false, template }: { initial: LookDraft; existing: string[]; folders?: string[]; onClose: (saved?: string) => void; movementShortcut?: boolean; template?: LookTemplate }): ReactElement {
   const t = useT();
   const [look, setLook] = useState<LookDraft>(initial);
   const subLookSection = useRef<HTMLDetailsElement>(null);
@@ -381,6 +393,13 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   const [palettes, setPalettes] = useState<Named[]>([]);
   const [groups, setGroups] = useState<Named[]>([]);
   const [fixtures, setFixtures] = useState<Named[]>([]);
+  /** The fixtures' channels (venue.fixture.channels): the raw channels grid and what a partial look is made of. */
+  const [fixtureChannels, setFixtureChannels] = useState<FixtureChannels[]>([]);
+  /** The groups as listed (members, exclusive), and the looks (brief): a partial look in an exclusive group releases the colour looks of that group. */
+  const [groupRows, setGroupRows] = useState<{ id: string; name: string; exclusive?: boolean; members?: { looks: string[] } }[]>([]);
+  const [looksBrief, setLooksBrief] = useState<{ id: string; name: string; partialKind?: string }[]>([]);
+  const [moveStart, setMoveStart] = useState<"center" | "current">("center");
+  const [moveStartNote, setMoveStartNote] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState("");
   /** The live preview's own error: kept apart so a preview that succeeds never wipes a refused save. */
@@ -433,6 +452,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   /** The target list, where a Save refused for want of a target takes the focus. */
   const targetPicker = useRef<HTMLDivElement | null>(null);
   const aimId = useId();
+  const startName = useId();
   const autoWhiteHelpId = useId();
   const aimAtTarget = (): void => {
     setAim("target");
@@ -490,15 +510,17 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   useEffect(() => void cmd<KnowledgeIntentions>("knowledge.get").then(setKnowledge).catch(() => undefined), []);
   /** The tags as typed, while the field has the focus (null: shown from the look, by label). */
   const [tagsText, setTagsText] = useState<string | null>(null);
-  const [rawOpen, setRawOpen] = useState(false);
+  const [rawOpen, setRawOpen] = useState(template === "gobo" || template === "dimmer");
   const tempo = useTopic<{ bpm: number } | null>("light:tempo", null);
 
   useEffect(() => {
     void cmd<{ kind: string; schema: JsonSchema }[]>("look.techniques").then(setKinds);
     void cmd<Named[]>("venue.canvas.list").then(setCanvases);
     void cmd<Named[]>("palette.list").then(setPalettes);
-    void cmd<Named[]>("group.list").then(setGroups);
+    void cmd<(Named & { exclusive?: boolean; members?: { looks: string[] } })[]>("group.list").then((rows) => (setGroups(rows), setGroupRows(rows)));
     void cmd<Named[]>("venue.fixture.list").then(setFixtures).catch(() => undefined);
+    void cmd<FixtureChannels[]>("venue.fixture.channels").then(setFixtureChannels).catch(() => undefined);
+    void cmd<{ id: string; name: string; partialKind?: string }[]>("look.list").then(setLooksBrief).catch(() => undefined);
     void cmd<Named[]>("position.list").then((h) => setHeads(h.map((x) => ({ id: x.id, name: x.name }))));
     void cmd<{ moveFade: MoveFade }>("show.settings").then((settings) => setShowMoveFade(settings.moveFade)).catch(() => undefined);
     void cmd<PathZone[]>("stage.zone.list")
@@ -527,6 +549,47 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
     ? (groupHeads?.group === movementGroup ? groupHeads.heads : [])
     : heads.filter((head) => canvas?.render?.some((range) => range.targets.some((target) => target.fixture === head.id)));
   const cells = canvas?.cells ?? 8;
+  // a template opens its own section (the channels, or the movement) once the editor is up, and a move starts on a canvas that has lyres
+  useEffect(() => {
+    if (!template) return;
+    const section = template === "move" ? movementSection.current : channelsSection.current;
+    const raf = window.requestAnimationFrame(() => (section?.scrollIntoView({ block: "start" }), section?.focus({ preventScroll: true })));
+    return () => window.cancelAnimationFrame(raf);
+  }, [template]);
+  const movingCanvas = template === "move" && !movementGroup && canvases.length > 0 && heads.length > 0 && !canvas?.render?.some((r) => r.targets.some((x) => heads.some((h) => h.id === x.fixture)))
+    ? canvases.find((c) => c.render?.some((r) => r.targets.some((x) => heads.some((h) => h.id === x.fixture))))
+    : undefined;
+  useEffect(() => {
+    if (movingCanvas && isNew && !look.id) set({ canvas: movingCanvas.id });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once the canvases and the heads are read
+  }, [movingCanvas?.id]);
+  /** « Déplacement seul »: the first stop at the centre, or where each head of the look is now (position.list, read again at the choice). */
+  const chooseMoveStart = async (mode: "center" | "current"): Promise<void> => {
+    const from = look.move?.at?.path ?? NEW_PATH;
+    setMoveStartNote("");
+    setMoveStart(mode); // at once: the positions are read next, and the choice falls back to the centre when none is known
+    if (mode === "current") {
+      const now = await cmd<{ id: string; sent?: { pan: number; tilt: number } | null }[]>("position.list").catch(() => []);
+      const known = Object.fromEntries(assignedHeads.flatMap((h) => { const at = now.find((x) => x.id === h.id)?.sent; return at ? [[h.id, { pan: at.pan, tilt: at.tilt }] as const] : []; }));
+      if (!Object.keys(known).length) {
+        setMoveStartNote(t.partial.moveStartNone);
+        mode = "center";
+      } else {
+        setPath({ ...from, stops: [{ axes: { common: MOVE.center, fixtures: known } }] });
+        return;
+      }
+    }
+    setMoveStart("center");
+    setPath({ ...from, stops: [{ axes: { common: MOVE.center } }] });
+  };
+  /** What the editor says about a partial look: it lights nothing alone, and an exclusive group would release the colour looks it shares. */
+  const partial = fixtureChannels.length || !look.channels ? partialSummary(look, rawClassOfTarget(fixtureChannels)) : undefined;
+  const releasing = partial && look.id
+    ? groupRows.flatMap((g) => {
+        const peers = g.exclusive && g.members?.looks.includes(look.id) ? g.members.looks.filter((other) => other !== look.id && looksBrief.some((b) => b.id === other && !b.partialKind)) : [];
+        return peers.length ? [{ name: g.name, peers: peers.length }] : [];
+      })
+    : [];
   const blocks = useMemo(() => canvasBlocks(cells, canvas?.render ?? [], fixtures), [cells, canvas, fixtures]);
   // the cells as the stage shows them (from jardin to cour), or as the canvas numbers them
   const [byStage, setByStage] = useState(false);
@@ -679,7 +742,26 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   return (
     <section className="look-editor" style={grid}>
       <h2>{isNew ? t.newLook : `${t.editLook} · ${initial.name}`}</h2>
-      {!movementShortcut && <SubLookEditor id={draft.id} links={look.subLooks ?? []} bpm={tempo?.bpm ?? 120} section={subLookSection} onChange={(links) => set({ subLooks: links.length ? links : undefined })} onNewMovement={() => setMovementChild({ ...newLook(look.canvas), technique: { kind: "aucune" }, move: { ...MOVE, at: { path: { ...NEW_PATH, stops: [{ axes: { common: MOVE.center } }] } } } })} />}
+      {template && (
+        <div className="partial-banner">
+          <p className="hint"><span className="look-kind-pill">{t.partial.badge[template === "gobo" ? "gobo" : template === "dimmer" ? "dimmer" : "move"]}</span> {t.partial.templateHelp[template]}</p>
+          {template === "move" && (
+            <fieldset className="move-start">
+              <legend>{t.partial.moveStart}</legend>
+              <label className="inline"><input type="radio" name={`${startName}`} checked={moveStart === "center"} onChange={() => void chooseMoveStart("center")} /> {t.partial.moveStartCenter}</label>
+              <label className="inline"><input type="radio" name={`${startName}`} checked={moveStart === "current"} onChange={() => void chooseMoveStart("current")} /> {t.partial.moveStartCurrent}</label>
+              {moveStartNote && <small className="hint" role="status">{moveStartNote}</small>}
+            </fieldset>
+          )}
+        </div>
+      )}
+      {(partial && !partial.lights) || releasing.length > 0 ? (
+        <div className="partial-warnings" role="status" aria-label={t.partial.warnings}>
+          {partial && !partial.lights && <p><span aria-hidden="true">⚠ </span>{t.partial.noLight}</p>}
+          {releasing.map((g) => <p key={g.name}><span aria-hidden="true">⚠ </span>{t.partial.exclusive.replace("{group}", () => g.name).replace("{n}", String(g.peers))}</p>)}
+        </div>
+      ) : null}
+      {!movementShortcut && <SubLookEditor id={draft.id} links={look.subLooks ?? []} bpm={tempo?.bpm ?? 120} section={subLookSection} onChange={(links) => set({ subLooks: links.length ? links : undefined })} onNewMovement={() => setMovementChild(newPartialLook(look.canvas, "move"))} />}
       {preview && (
         <div className="cells-view">
           <div className="row cells-tools">
@@ -1080,7 +1162,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
           <span>{t.rawChannels}</span>
         </label>
       </h3>
-      {(look.channels || rawOpen) && <RawChannelsEditor value={look.channels} selectedStep={selectedStep} colorSteps={colorSteps?.length} onChange={(channels) => set({ channels })} />}
+      {(look.channels || rawOpen) && <RawChannelsEditor value={look.channels} all={fixtureChannels} {...(template === "gobo" || template === "dimmer" ? { preset: template } : {})} selectedStep={selectedStep} colorSteps={colorSteps?.length} onChange={(channels) => set({ channels })} />}
 
       <h3>{t.flags}</h3>
       <div className="fields">
@@ -1143,8 +1225,8 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
         </div>
       )}
       {movementChild && (
-        <Modal label={t.subLooks.newMovement}>
-          <LookEditor initial={movementChild} existing={existing.concat(draft.id, (look.subLooks ?? []).map((link) => link.look))} folders={folders} movementShortcut onClose={(childId) => {
+        <Modal label={t.subLooks.newMovement} confine>
+          <LookEditor initial={movementChild} existing={existing.concat(draft.id, (look.subLooks ?? []).map((link) => link.look))} folders={folders} movementShortcut template="move" onClose={(childId) => {
             setMovementChild(null);
             if (childId) set({ subLooks: (look.subLooks ?? []).concat({ look: childId, restart: "continue" }) });
             subLookSection.current?.querySelector<HTMLElement>("summary")?.focus();

@@ -66,6 +66,7 @@ mkdirSync(join(dataRoot, "fixtures"), { recursive: true });
 copyFileSync(new URL("../fixtures/bar4.qxf", import.meta.url), join(dataRoot, "fixtures", "bar4.qxf"));
 copyFileSync(new URL("../fixtures/spot.qxf", import.meta.url), join(dataRoot, "fixtures", "spot.qxf"));
 copyFileSync(new URL("../fixtures/wash-zones.qxf", import.meta.url), join(dataRoot, "fixtures", "wash-zones.qxf"));
+copyFileSync(new URL("../fixtures/gobo-spot.qxf", import.meta.url), join(dataRoot, "fixtures", "gobo-spot.qxf")); // not patched either: the partial looks tests patch it themselves
 copyFileSync(new URL("../fixtures/mode-par.qxf", import.meta.url), join(dataRoot, "fixtures", "mode-par.qxf")); // not patched: the T6 tests patch it themselves
 copyFileSync(new URL("../fixtures/capped-red.qxf", import.meta.url), join(dataRoot, "fixtures", "capped-red.qxf")); // not patched: the ceiling test patches it itself
 writeFileSync(

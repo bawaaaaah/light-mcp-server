@@ -6016,9 +6016,9 @@ test("illustrated raw ranges keep keyboard focus and follow the button while the
   const editor = page.locator(".look-editor");
   await editor.getByLabel("Technique").selectOption("aucune");
   await editor.getByRole("checkbox", { name: /^Canaux bruts/ }).check();
-  await editor.getByLabel("projecteur", { exact: true }).selectOption("wheel");
+  await editor.getByRole("checkbox", { name: "Roue" }).check();
   for (let offset = 0; offset < channelNames.length; offset++) {
-    await editor.getByLabel("canal", { exact: true }).selectOption(String(offset));
+    await editor.getByLabel("canal", { exact: true }).selectOption({ label: `${offset + 1}. ${channelNames[offset]}` });
     await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
   }
   const grid = editor.getByRole("region", { name: "Pas des canaux bruts" });
@@ -6038,7 +6038,7 @@ test("illustrated raw ranges keep keyboard focus and follow the button while the
     await expect(lastCell).toBeInViewport({ ratio: 1 });
     expect(await grid.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
     const addStep = editor.getByRole("button", { name: "+ Ajouter un pas" });
-    await addStep.scrollIntoViewIfNeeded();
+    await addStep.evaluate((el) => el.scrollIntoView({ block: "center" })); // not scrollIntoViewIfNeeded: a button cut by a pixel counts as seen
     await expect(addStep).toBeInViewport({ ratio: 1 });
   }
   await page.setViewportSize({ width: 390, height: 844 });
@@ -6087,7 +6087,7 @@ test("illustrated raw ranges keep keyboard focus and follow the button while the
   await last.press("Escape");
   await expect(picker).toHaveCount(0);
   await expect(trigger).toBeFocused();
-  await expect(editor.getByLabel("pas 1 · Roue · Gobos", { exact: true })).toHaveValue("255");
+  await expect(editor.getByLabel("pas 1 · Roue · Gobos", { exact: true })).toHaveValue("0"); // a wheel with no open slot starts at 0, never on its last byte
 
   // Switch steps by pointer. The old search must neither stay open nor steal focus from the new one.
   await page.setViewportSize({ width: 1280, height: 1100 });
@@ -6106,7 +6106,7 @@ test("illustrated raw ranges keep keyboard focus and follow the button while the
   await expect(editor.locator(".mode-menu")).toHaveCount(0);
   await expect(trigger).toBeFocused();
   await expect(editor.getByLabel("pas 1 · Roue · Gobos", { exact: true })).toHaveValue("32");
-  await expect(editor.getByLabel("pas 2 · Roue · Gobos", { exact: true })).toHaveValue("255");
+  await expect(editor.getByLabel("pas 2 · Roue · Gobos", { exact: true })).toHaveValue("0");
   await second.click();
   await secondPicker.getByRole("searchbox").press("Escape");
   await expect(editor.locator(".mode-menu")).toHaveCount(0);
@@ -6124,8 +6124,8 @@ test("machine button: a look with raw channels and no colour", async ({ page }) 
   await editor.getByLabel("Nom", { exact: true }).fill("Machine");
   await editor.getByLabel("Technique").selectOption("aucune");
   await editor.getByRole("checkbox", { name: /^Canaux bruts/ }).check();
-  await editor.getByLabel("projecteur").selectOption("bar-0");
-  await editor.getByLabel("canal", { exact: true }).selectOption("2"); // « 3. Program »
+  await editor.getByRole("checkbox", { name: "Bar 0" }).check();
+  await editor.getByLabel("canal", { exact: true }).selectOption({ label: "3. Program" });
   await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
   // a channel cut into functions offers them by name: the value goes to the start of the range
   await editor.getByLabel("pas 1 · Bar 0 · Program · fonction").selectOption({ label: "Sound Control (192–255)" });

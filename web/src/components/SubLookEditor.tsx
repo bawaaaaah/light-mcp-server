@@ -6,10 +6,11 @@ import { useDomainEvents } from "../hooks/useTopic";
 import { useT } from "../i18n-context";
 import { labelOf } from "../util";
 import { SearchPicker } from "./SearchPicker";
+import type { PartialKind } from "../../../src/plugins/light/show/partial-look";
 
 type Fade = SubLook["entryFade"];
 type Tempo = SubLook["tempo"];
-type Candidate = { id: string; name: string; subLooks?: string[]; technique: { kind: string }; move?: { shape: string }; swatch?: string };
+type Candidate = { id: string; name: string; subLooks?: string[]; technique: { kind: string }; move?: { shape: string }; swatch?: string; partialKind?: PartialKind };
 
 function NumberField({ label, value, min, max, onChange }: { label: string; value: number; min: number; max: number; onChange: (value: number) => void }): ReactElement {
   return <label className="field"><span>{label}</span><input type="number" min={min} max={max} step="any" required defaultValue={value} onChange={(e) => { if (e.target.validity.valid) onChange(e.target.valueAsNumber); }} /></label>;
@@ -97,7 +98,7 @@ export function SubLookEditor({ id, links, bpm, section, onChange, onNewMovement
             <li key={link.look}>
               <div className="sub-look-header">
                 {child?.swatch && <span className="swatch-dot" style={{ background: child.swatch }} aria-hidden="true" />}
-                <strong>{name}</strong>{detail(child) && <small className={child ? "hint" : "warn"}>{detail(child)}</small>}
+                <strong>{name}</strong>{child?.partialKind && <small className="look-kind-pill" data-kind={child.partialKind} title={texts.partial.badgeHelp}>{texts.partial.badge[child.partialKind]}</small>}{detail(child) && <small className={child ? "hint" : "warn"}>{detail(child)}</small>}
                 <button type="button" className="ghost" aria-label={t.remove.replace("{name}", name)} title={t.remove.replace("{name}", name)} onClick={() => { onChange(links.filter((_, i) => i !== index)); addButton.current?.focus(); }}><span aria-hidden="true">✕</span></button>
               </div>
               <div className="sub-look-settings" role="group" aria-label={name}>
@@ -116,7 +117,7 @@ export function SubLookEditor({ id, links, bpm, section, onChange, onNewMovement
       </div>
       {links.length >= MAX_SUB_LOOKS && <p className="hint">{t.limit.replace("{n}", String(MAX_SUB_LOOKS))}</p>}
       <div id={pickerId} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); closePicker(); } }}>
-        {picking && (error ? <p className="error" role="alert">{error}</p> : !loaded ? <p className="hint" role="status">{t.loading}</p> : available.length ? <SearchPicker title={t.add} heading={false} focusOnOpen searchFrom={0} searchLabel={t.search} items={available.map((look) => ({ key: look.id, label: look.name, color: look.swatch, detail: detail(look) }))} onPick={(item) => { onChange(links.concat({ look: item.key, restart: "continue" })); closePicker(); }} /> : <p className="hint" role="status">{t.noneAvailable}</p>)}
+        {picking && (error ? <p className="error" role="alert">{error}</p> : !loaded ? <p className="hint" role="status">{t.loading}</p> : available.length ? <SearchPicker title={t.add} heading={false} focusOnOpen searchFrom={0} searchLabel={t.search} items={available.map((look) => ({ key: look.id, label: look.name, color: look.swatch, detail: detail(look), ...(look.partialKind ? { badge: texts.partial.badge[look.partialKind] } : {}) }))} onPick={(item) => { onChange(links.concat({ look: item.key, restart: "continue" })); closePicker(); }} /> : <p className="hint" role="status">{t.noneAvailable}</p>)}
       </div>
     </details>
   );

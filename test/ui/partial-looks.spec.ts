@@ -1,0 +1,496 @@
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { command } from "./command.js";
+
+/**
+ * Partial looks (docs/specs/engine-effects-timing.md, « Looks partiels »; docs/specs/ui-dashboards.md): the template menu
+ * of the Show page, the raw channels grid on several fixtures, the warnings, the badge, and the bytes the output carries.
+ * Three synthetic gobo spots (test/fixtures/gobo-spot.qxf) on universe 2, addresses 100, 120 and 140.
+ */
+const SPOTS = [["pl-a", "Lyre Un", 100], ["pl-b", "Lyre Deux", 120], ["pl-c", "Lyre Trois", 140]] as const;
+const UNIVERSE = 2;
+const [PAN, TILT, WHEEL, GOBO, PRISM, DIM] = [0, 2, 4, 5, 6, 7];
+const RED = { id: "pl-red", name: "PL Rouge", canvas: "pl-canvas", technique: { kind: "plat", color: "#ff0000" } };
+const BLUE = { id: "pl-blue", name: "PL Bleu", canvas: "pl-canvas", technique: { kind: "plat", color: "#0000ff" } };
+const raw = (id: string, name: string, channels: Record<number, number>, fixtures: readonly string[] = ["pl-a", "pl-b", "pl-c"]) => ({
+  id, name, canvas: "pl-canvas", technique: { kind: "aucune" },
+  channels: { targets: fixtures.flatMap((fixture) => Object.keys(channels).map((offset) => ({ fixture, offset: Number(offset) }))), steps: [fixtures.flatMap(() => Object.values(channels))] },
+});
+const owned: string[] = [];
+
+async function bytes(request: APIRequestContext, fixture: string): Promise<{ pan: number; tilt: number; wheel: number; gobo: number; prism: number; dim: number }> {
+  const at = SPOTS.find(([id]) => id === fixture)![2] - 1;
+  await settle(120); // the output frame of the next tick: dmx.get reads what the engine last sent
+  const { values } = await command<{ values: number[] }>(request, "dmx.get", { universe: UNIVERSE });
+  return { pan: values[at + PAN]!, tilt: values[at + TILT]!, wheel: values[at + WHEEL]!, gobo: values[at + GOBO]!, prism: values[at + PRISM]!, dim: values[at + DIM]! };
+}
+const active = async (request: APIRequestContext): Promise<string[]> => ((await command<{ id: string; active: boolean }[]>(request, "look.list")).filter((l) => l.active).map((l) => l.id)).filter((id) => id.startsWith("pl-"));
+function settle(ms = 150): Promise<void> {
+  return new Promise((done) => setTimeout(done, ms));
+}
+/** The name field of a look editor: its label also holds the id, once there is one. */
+const nameField = (editor: ReturnType<Page["locator"]>) => editor.getByRole("textbox", { name: /^Nom/ }).first();
+async function put(request: APIRequestContext, look: { id: string; name: string; [key: string]: unknown }): Promise<void> {
+  await command(request, "look.put", { look });
+  owned.push(look.id);
+}
+async function login(page: Page): Promise<void> {
+  await page.goto("/");
+  await page.locator("form.pin-login select").selectOption("regisseur");
+  await page.getByPlaceholder(/PIN/).fill("1234");
+  await page.locator("form.pin-login button").click();
+  await expect(page.locator("header.top")).toBeVisible();
+}
+async function openTemplate(page: Page, name: string): Promise<void> {
+  await page.locator("nav.pages button", { hasText: "Show" }).click();
+  await page.getByRole("button", { name: "Autres modèles de look" }).click();
+  await page.getByRole("menuitem", { name }).click();
+}
+
+test.beforeAll(async ({ request }) => {
+  for (const [id, name, address] of SPOTS) await command(request, "venue.fixture.put", { fixture: { id, name, manufacturer: "Test", model: "Gobo Spot", mode: "Standard", universe: UNIVERSE, address } });
+  await command(request, "venue.canvas.put", { canvas: { id: "pl-canvas", name: "PL trois lyres", topology: "line", cells: 3, render: SPOTS.map(([id], index) => ({ from: index, to: index, targets: [{ fixture: id, head: -1 }] })) } });
+  await command(request, "group.put", { group: { id: "pl-duo", name: "PL Duo", members: { fixtures: ["pl-a", "pl-b"], looks: [], groups: [] } } });
+  await put(request, RED);
+  await put(request, BLUE);
+});
+
+test.afterEach(async ({ request }) => {
+  await command(request, "look.stopall");
+  await command(request, "position.release", { fixtures: SPOTS.map(([id]) => id) });
+  for (const id of ["pl-dca", "pl-excl"]) await command(request, "group.delete", { id, force: true }).catch(() => undefined); // a test's own DCA must not dose the next one
+});
+
+test.afterAll(async ({ request }) => {
+  await command(request, "look.stopall");
+  const known = new Set((await command<{ id: string }[]>(request, "look.list")).map((l) => l.id));
+  for (const id of new Set([...owned, ...[...known].filter((l) => l.startsWith("pl-") || l.startsWith("gobo-seul") || l.startsWith("gradateur-seul") || l.startsWith("deplacement-seul"))])) if (known.has(id)) await command(request, "look.delete", { id, force: true });
+  for (const id of ["pl-excl", "pl-dca", "pl-duo"]) await command(request, "group.delete", { id, force: true }).catch(() => undefined);
+  await command(request, "dashboard.delete", { id: "pl-board" }).catch(() => undefined);
+  await command(request, "midi.mapping.delete", { id: "pl-note" }).catch(() => undefined);
+  await command(request, "venue.canvas.delete", { id: "pl-canvas", force: true }).catch(() => undefined);
+  for (const [id] of SPOTS) {
+    const faders = await command<{ id: string; channels: { fixture: string }[] }[]>(request, "fader.list");
+    for (const fader of faders.filter((f) => f.channels.some((c) => c.fixture === id))) await command(request, "fader.delete", { id: fader.id });
+    await command(request, "venue.fixture.delete", { id });
+  }
+});
+
+test.describe("the bytes of partial looks (scenarios a to e of the report, and what the last launched wins)", () => {
+  test("a. a gobo look over a colour look: the colour and the dimmer stay, the arrest hands the gobo back", async ({ request }) => {
+    await put(request, raw("pl-gobo-a", "PL Gobo A", { [GOBO]: 20 }));
+    await put(request, raw("pl-gobo-b", "PL Gobo B", { [GOBO]: 30 }));
+    await command(request, "look.go", { id: RED.id });
+    const red = await bytes(request, "pl-a");
+    expect([red.dim, red.gobo]).toEqual([255, 0]);
+    expect(red.wheel).toBeGreaterThan(15); // the red slot
+    await command(request, "look.go", { id: "pl-gobo-a" });
+    expect(await bytes(request, "pl-a")).toEqual({ ...red, gobo: 20 });
+    await command(request, "look.go", { id: "pl-gobo-b" });
+    expect((await bytes(request, "pl-a")).gobo).toBe(30);
+    await command(request, "look.stop", { id: "pl-gobo-b" });
+    expect((await bytes(request, "pl-a")).gobo).toBe(20); // the one before takes it back
+    await command(request, "look.stop", { id: "pl-gobo-a" });
+    expect(await bytes(request, "pl-a")).toEqual(red); // the colour stays, the dimmer too
+    await command(request, "look.stop", { id: RED.id });
+    // alone: it writes its channel, nothing lights
+    await command(request, "look.go", { id: "pl-gobo-a" });
+    const alone = await bytes(request, "pl-a");
+    expect([alone.gobo, alone.dim]).toEqual([20, 0]);
+  });
+
+  test("a. the later gobo wins even with the lower byte (the highest used to win)", async ({ request }) => {
+    await put(request, raw("pl-gobo-a", "PL Gobo A", { [GOBO]: 20 }));
+    await put(request, raw("pl-gobo-b", "PL Gobo B", { [GOBO]: 30 }));
+    await command(request, "look.go", { id: "pl-gobo-b" });
+    await command(request, "look.go", { id: "pl-gobo-a" });
+    expect((await bytes(request, "pl-a")).gobo).toBe(20);
+    await command(request, "look.stop", { id: "pl-gobo-b" });
+    expect((await bytes(request, "pl-a")).gobo).toBe(20);
+    await command(request, "look.stop", { id: "pl-gobo-a" });
+    expect((await bytes(request, "pl-a")).gobo).toBe(0);
+  });
+
+  test("b. a gobo as a sub-look: the parent plays its colour and the gobo, its stop releases it", async ({ request }) => {
+    await put(request, raw("pl-gobo-a", "PL Gobo A", { [GOBO]: 20 }));
+    await put(request, { ...RED, id: "pl-parent", name: "PL Parent", subLooks: [{ look: "pl-gobo-a", restart: "continue" }] });
+    await command(request, "look.go", { id: "pl-parent" });
+    const playing = await bytes(request, "pl-b");
+    expect([playing.gobo, playing.dim]).toEqual([20, 255]);
+    expect(await active(request)).toEqual(expect.arrayContaining(["pl-parent", "pl-gobo-a"]));
+    await command(request, "look.stop", { id: "pl-parent" });
+    expect(await bytes(request, "pl-b")).toMatchObject({ gobo: 0, dim: 0 });
+    // launched by hand first, the sub-look is kept when the parent goes (the existing rule)
+    await command(request, "look.go", { id: "pl-gobo-a" });
+    await command(request, "look.go", { id: "pl-parent" });
+    await command(request, "look.stop", { id: "pl-parent" });
+    expect(await active(request)).toEqual(["pl-gobo-a"]);
+    expect((await bytes(request, "pl-b")).gobo).toBe(20);
+  });
+
+  test("c. a dimmer look: 60 % over the colour, highest between dimmer looks, dosed by a DCA, gives the colour back", async ({ request }) => {
+    await put(request, raw("pl-dim60", "PL Gradateur 60", { [DIM]: 153 }));
+    await put(request, raw("pl-dim40", "PL Gradateur 40", { [DIM]: 102 }));
+    await command(request, "look.go", { id: RED.id });
+    expect((await bytes(request, "pl-a")).dim).toBe(255);
+    await command(request, "look.go", { id: "pl-dim60" });
+    expect(await bytes(request, "pl-a")).toMatchObject({ dim: 153, gobo: 0 }); // it replaces the painted dimmer
+    await command(request, "look.go", { id: "pl-dim40" });
+    expect((await bytes(request, "pl-a")).dim).toBe(153); // the highest between dimmer looks
+    await command(request, "look.stop", { id: "pl-dim60" });
+    expect((await bytes(request, "pl-a")).dim).toBe(102);
+    await command(request, "look.go", { id: "pl-dim60" });
+    await command(request, "group.put", { group: { id: "pl-dca", name: "PL DCA", members: { fixtures: ["pl-a"], looks: [], groups: [] }, master: { level: 0.5, mute: false } } });
+    const dosed = await bytes(request, "pl-a");
+    expect(dosed.dim).toBe(77); // 153 × 0.5
+    expect((await bytes(request, "pl-b")).dim).toBe(153); // the DCA covers Lyre Un only
+    await command(request, "group.delete", { id: "pl-dca", force: true });
+    await command(request, "look.stop", { id: "pl-dim60" });
+    await command(request, "look.stop", { id: "pl-dim40" });
+    expect((await bytes(request, "pl-a")).dim).toBe(255); // the colour's dimmer is back
+  });
+
+  test("d. a movement look over colour and gobo: last launched wins, the stop gives the position back", async ({ request }) => {
+    await put(request, raw("pl-gobo-a", "PL Gobo A", { [GOBO]: 20 }));
+    const move = (id: string, pan: number, tilt: number) => ({ id, name: id, canvas: "pl-canvas", technique: { kind: "aucune" }, move: { shape: "fixe", center: { pan, tilt } } });
+    await put(request, move("pl-move-a", 0.25, 0.75));
+    await put(request, move("pl-move-b", 0.75, 0.25));
+    await command(request, "look.go", { id: RED.id });
+    await command(request, "look.go", { id: "pl-gobo-a" });
+    await command(request, "look.go", { id: "pl-move-a" });
+    await expect.poll(async () => (await bytes(request, "pl-a")).pan, { timeout: 8000 }).toBeCloseTo(64, -1);
+    await command(request, "look.go", { id: "pl-move-b" });
+    await expect.poll(async () => (await bytes(request, "pl-a")).pan, { timeout: 8000 }).toBeCloseTo(191, -1);
+    const there = await bytes(request, "pl-a");
+    expect([there.dim, there.gobo]).toEqual([255, 20]); // colour and gobo untouched
+    expect(there.wheel).toBeGreaterThan(15);
+    await command(request, "look.stop", { id: "pl-move-b" });
+    await expect.poll(async () => (await bytes(request, "pl-a")).pan, { timeout: 8000 }).toBeCloseTo(64, -1);
+    // alone, a move leaves the lyre dark
+    await command(request, "look.stopall");
+    await command(request, "look.go", { id: "pl-move-a" });
+    await settle(300);
+    expect((await bytes(request, "pl-a")).dim).toBe(0);
+  });
+
+  test("e. the prism and the gobo of two looks: last launched wins; a colour look lit by another colour look still goes last", async ({ request }) => {
+    await put(request, raw("pl-prism", "PL Prisme", { [PRISM]: 100 }));
+    await put(request, raw("pl-prism2", "PL Prisme 2", { [PRISM]: 50 }));
+    await command(request, "look.go", { id: "pl-prism" });
+    await command(request, "look.go", { id: "pl-prism2" });
+    expect((await bytes(request, "pl-a")).prism).toBe(50);
+    await command(request, "look.stop", { id: "pl-prism2" });
+    expect((await bytes(request, "pl-a")).prism).toBe(100);
+    await command(request, "look.go", { id: RED.id });
+    await command(request, "look.go", { id: BLUE.id });
+    const blue = (await bytes(request, "pl-a")).wheel;
+    await command(request, "look.stop", { id: BLUE.id });
+    expect((await bytes(request, "pl-a")).wheel).not.toBe(blue); // the red is back
+  });
+});
+
+test.describe("launching a partial look never releases a colour look (Show, dashboard, MIDI), except in an exclusive group", () => {
+  test("from the Show page, a dashboard button and a MIDI note, the colour look keeps playing", async ({ page, request }) => {
+    await put(request, raw("pl-gobo-a", "PL Gobo A", { [GOBO]: 20 }));
+    await put(request, raw("pl-dim60", "PL Gradateur 60", { [DIM]: 153 }));
+    await put(request, { id: "pl-move-c", name: "PL Mouvement", canvas: "pl-canvas", technique: { kind: "aucune" }, move: { shape: "fixe" } });
+    await command(request, "dashboard.put", { dashboard: { id: "pl-board", name: "PL Tableau", widgets: ["pl-dim60", "pl-move-c"].map((look, x) => ({ id: `pl-w${x}`, kind: "look", x, y: 0, w: 1, h: 1, target: look })) } });
+    await command(request, "midi.mapping.put", { mapping: { id: "pl-note", label: "PL note", input: { type: "note", channel: 1, number: 61 }, mode: "trigger", threshold: 0, on: { command: "look.go", args: { id: "pl-gobo-a" } } } });
+    await login(page);
+    await command(request, "look.go", { id: RED.id });
+    // the Show page
+    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await page.locator('[data-look="pl-gobo-a"] button.look').click();
+    await expect.poll(() => active(request)).toEqual(expect.arrayContaining(["pl-red", "pl-gobo-a"]));
+    await command(request, "look.stop", { id: "pl-gobo-a" });
+    // a dashboard button, on the Live page
+    await page.locator("nav.pages button", { hasText: "Live" }).click();
+    await page.getByRole("button", { name: /PL Tableau/ }).click();
+    await page.locator(".dgrid button.look", { hasText: "PL Gradateur 60" }).click();
+    await expect.poll(() => active(request)).toEqual(expect.arrayContaining(["pl-red", "pl-dim60"]));
+    await page.locator(".dgrid button.look", { hasText: "PL Mouvement" }).click();
+    await expect.poll(() => active(request)).toEqual(expect.arrayContaining(["pl-red", "pl-dim60", "pl-move-c"]));
+    expect(await bytes(request, "pl-a")).toMatchObject({ dim: 153 });
+    // a MIDI note
+    await command(request, "midi.in", { bytes: [0x90, 61, 100] });
+    await expect.poll(() => active(request)).toEqual(expect.arrayContaining(["pl-red", "pl-dim60", "pl-move-c", "pl-gobo-a"]));
+    expect((await bytes(request, "pl-a")).gobo).toBe(20);
+  });
+
+  test("in an exclusive group the colour look is released: the editor says so beforehand (D8)", async ({ page, request }) => {
+    await put(request, raw("pl-gobo-a", "PL Gobo A", { [GOBO]: 20 }));
+    await command(request, "group.put", { group: { id: "pl-excl", name: "PL Exclusif", exclusive: true, members: { fixtures: [], looks: [RED.id, "pl-gobo-a"], groups: [] } } });
+    await command(request, "look.go", { id: RED.id });
+    await command(request, "look.go", { id: "pl-gobo-a" });
+    expect(await active(request)).toEqual(["pl-gobo-a"]); // the user put them in one group: the engine obeys
+    await login(page);
+    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await page.getByRole("button", { name: "Modifier PL Gobo A" }).click();
+    const warnings = page.locator(".look-editor .partial-warnings");
+    await expect(warnings).toContainText("groupe exclusif « PL Exclusif »");
+    await expect(warnings).toContainText("le lancer les relâcherait");
+    await page.locator(".look-editor").getByRole("button", { name: "Fermer", exact: true }).click();
+    await command(request, "group.put", { group: { id: "pl-excl", name: "PL Exclusif", exclusive: true, members: { fixtures: [], looks: [RED.id, BLUE.id], groups: [] } } });
+    await page.getByRole("button", { name: "Modifier PL Gobo A" }).click();
+    await expect(page.locator(".look-editor .partial-warnings")).toContainText("n'éclaire pas"); // out of the group: only the light warning is left
+    await expect(page.locator(".look-editor .partial-warnings")).not.toContainText("exclusif");
+  });
+});
+
+test.describe("the editor: templates, several fixtures, percentages, names", () => {
+  test.use({ viewport: { width: 1280, height: 1000 } });
+
+  test("Gobo / optique seul: a group, the channel by its name, the slot by its name, saved and played beside a colour", async ({ page, request }) => {
+    await login(page);
+    await openTemplate(page, "Gobo / optique seul");
+    const editor = page.locator(".look-editor");
+    await expect(editor.getByLabel("Technique")).toHaveValue("aucune");
+    await expect(nameField(editor)).toHaveValue("Gobo seul");
+    await nameField(editor).fill("PL Gobo seul");
+    await expect(editor.getByRole("checkbox", { name: /^Canaux bruts/ })).toBeChecked();
+    await expect(editor.locator(".partial-banner")).toContainText("Lancez-le avec un look couleur ou gradateur");
+    await expect(editor.locator(".raw-pick-hint")).toContainText("Cochez les projecteurs");
+    // a group: its fixtures are ticked, the others are not
+    await editor.getByLabel("Groupe de projecteurs").selectOption({ label: "PL Duo (2)" });
+    await expect(editor.getByRole("checkbox", { name: "Lyre Un" })).toBeChecked();
+    await expect(editor.getByRole("checkbox", { name: "Lyre Deux" })).toBeChecked();
+    await expect(editor.getByRole("checkbox", { name: "Lyre Trois" })).not.toBeChecked();
+    // the gobo wheel is offered first, by its name, with how many fixtures have it
+    await expect(editor.getByLabel("canal", { exact: true })).toHaveValue("Gobo Wheel");
+    await expect(editor.locator(".raw-pick-hint")).toContainText("2 projecteurs sur 2 ont ce canal");
+    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
+    const cell = editor.getByLabel("pas 1 · Gobo Wheel (2 projecteurs)", { exact: true });
+    await expect(cell).toHaveValue("0"); // D1: the open slot, never 255 (« Shake »)
+    await expect(editor.locator(".raw-column-fixtures")).toHaveText("Lyre Un, Lyre Deux");
+    // the slot by its name; the byte is visible and editable beside it
+    await editor.getByLabel("pas 1 · Gobo Wheel (2 projecteurs) · fonction").selectOption({ label: "Star (20–29)" });
+    await expect(cell).toHaveValue("20");
+    await cell.fill("25");
+    await expect(editor.getByLabel("pas 1 · Gobo Wheel (2 projecteurs) · fonction")).toHaveValue("2");
+    await cell.fill("20");
+    // nothing here paints or writes a dimmer: the editor says it
+    await expect(editor.locator(".partial-warnings")).toContainText("Ce look n'éclaire pas : lancez-le avec un look couleur ou gradateur.");
+    await editor.getByRole("button", { name: "Enregistrer", exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    const saved = await command<{ technique: { kind: string }; channels: { targets: object[]; steps: number[][] } }>(request, "look.get", { id: "pl-gobo-seul" });
+    owned.push("pl-gobo-seul");
+    expect(saved.technique.kind).toBe("aucune");
+    expect(saved.channels).toEqual({ targets: [{ fixture: "pl-a", offset: GOBO }, { fixture: "pl-b", offset: GOBO }], steps: [[20, 20]] });
+    // the badge on its card, and it plays beside a colour look
+    const row = page.locator('[data-look="pl-gobo-seul"]');
+    await expect(row.locator(".look-kind-pill")).toHaveText("gobo");
+    await command(request, "look.go", { id: RED.id });
+    await row.locator("button.look").click();
+    await expect.poll(async () => (await bytes(request, "pl-a")).gobo).toBe(20);
+    expect(await bytes(request, "pl-b")).toMatchObject({ gobo: 20, dim: 255 });
+    expect(await bytes(request, "pl-c")).toMatchObject({ gobo: 0, dim: 255 }); // not in the group
+    expect(await active(request)).toEqual(expect.arrayContaining(["pl-red", "pl-gobo-seul"]));
+  });
+
+  test("Gradateur seul: every fixture at once, 100 % to start, typed in per cent, the byte beside it, dosed by a DCA", async ({ page, request }) => {
+    await login(page);
+    await openTemplate(page, "Gradateur seul");
+    const editor = page.locator(".look-editor");
+    await nameField(editor).fill("PL Gradateur seul");
+    for (const [, name] of SPOTS) await editor.getByRole("checkbox", { name }).check();
+    await expect(editor.getByLabel("canal", { exact: true })).toHaveValue("Dimmer");
+    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
+    const byte = editor.getByLabel("pas 1 · Dimmer (3 projecteurs)", { exact: true });
+    const percent = editor.getByLabel("pas 1 · Dimmer (3 projecteurs) · en %", { exact: true });
+    await expect(byte).toHaveValue("255"); // D1: a dimmer starts at full
+    await expect(percent).toHaveValue("100");
+    await percent.fill("60");
+    await expect(byte).toHaveValue("153");
+    await byte.fill("128");
+    await expect(percent).toHaveValue("50");
+    await percent.fill("60");
+    await expect(editor.locator(".partial-warnings")).toHaveCount(0); // it writes a dimmer: it lights, nothing to warn
+    await editor.getByRole("button", { name: "Enregistrer", exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    owned.push("pl-gradateur-seul");
+    const saved = await command<{ channels: { targets: { fixture: string; offset: number }[]; steps: number[][] } }>(request, "look.get", { id: "pl-gradateur-seul" });
+    expect(saved.channels.targets).toEqual(SPOTS.map(([fixture]) => ({ fixture, offset: DIM })));
+    expect(saved.channels.steps).toEqual([[153, 153, 153]]);
+    await expect(page.locator('[data-look="pl-gradateur-seul"] .look-kind-pill')).toHaveText("gradateur");
+    await command(request, "look.go", { id: RED.id });
+    await command(request, "look.go", { id: "pl-gradateur-seul" });
+    expect(await bytes(request, "pl-a")).toMatchObject({ dim: 153 });
+    await command(request, "group.put", { group: { id: "pl-dca", name: "PL DCA", members: { fixtures: ["pl-c"], looks: [], groups: [] }, master: { level: 0.5, mute: false } } });
+    expect(await bytes(request, "pl-c")).toMatchObject({ dim: 77 });
+    expect(await bytes(request, "pl-a")).toMatchObject({ dim: 153 });
+  });
+
+  test("Déplacement seul: the centre by default, or where the heads are now", async ({ page, request }) => {
+    await login(page);
+    await openTemplate(page, "Déplacement seul");
+    const editor = page.locator(".look-editor");
+    await expect(editor.getByLabel("Technique")).toHaveValue("aucune");
+    await expect(editor.getByRole("checkbox", { name: /^Mouvement/ })).toBeChecked();
+    await expect(editor.getByRole("radio", { name: "Centre" })).toBeChecked();
+    await nameField(editor).fill("PL Mouvement centre");
+    await editor.locator("label.field", { hasText: /^Canevas/ }).locator("select").selectOption("pl-canvas");
+    await editor.getByRole("button", { name: "Enregistrer", exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    owned.push("pl-mouvement-centre");
+    const centre = await command<{ technique: { kind: string }; move: { at: { path: { stops: { axes: object }[] } } } }>(request, "look.get", { id: "pl-mouvement-centre" });
+    expect(centre.technique.kind).toBe("aucune");
+    expect(centre.move.at.path.stops).toEqual([{ axes: { common: { pan: 0.5, tilt: 0.5 } } }]);
+    await expect(page.locator('[data-look="pl-mouvement-centre"] .look-kind-pill')).toHaveText("déplacement");
+    // two heads are moved by hand: « position actuelle » takes them where they are
+    await command(request, "position.set", { fixtures: ["pl-a"], pan: 0.25, tilt: 0.75 });
+    await command(request, "position.set", { fixtures: ["pl-b"], pan: 0.75, tilt: 0.25 });
+    await expect.poll(async () => (await command<{ id: string; sent: { pan: number } | null }[]>(request, "position.list", { fixtures: ["pl-a"] }))[0]?.sent?.pan, { timeout: 8000 }).toBeCloseTo(0.25, 1);
+    await expect.poll(async () => (await command<{ id: string; sent: { pan: number } | null }[]>(request, "position.list", { fixtures: ["pl-b"] }))[0]?.sent?.pan, { timeout: 8000 }).toBeCloseTo(0.75, 1);
+    await openTemplate(page, "Déplacement seul");
+    const second = page.locator(".look-editor");
+    await nameField(second).fill("PL Mouvement ici");
+    await second.locator("label.field", { hasText: /^Canevas/ }).locator("select").selectOption("pl-canvas");
+    await second.getByRole("radio", { name: "Position actuelle des lyres" }).check();
+    await expect(second.getByRole("radio", { name: "Position actuelle des lyres" })).toBeChecked();
+    await second.getByRole("button", { name: "Enregistrer", exact: true }).click();
+    await expect(second).toHaveCount(0);
+    owned.push("pl-mouvement-ici");
+    const here = await command<{ move: { at: { path: { stops: { axes: { common?: object; fixtures: Record<string, { pan: number; tilt: number }> } }[] } } } }>(request, "look.get", { id: "pl-mouvement-ici" });
+    const fixtures = here.move.at.path.stops[0]!.axes.fixtures;
+    expect(Object.keys(fixtures).sort()).toEqual(["pl-a", "pl-b", "pl-c"]);
+    expect(fixtures["pl-a"]!.pan).toBeCloseTo(0.25, 1);
+    expect(fixtures["pl-a"]!.tilt).toBeCloseTo(0.75, 1);
+    expect(fixtures["pl-b"]!.pan).toBeCloseTo(0.75, 1);
+    // played alone later (the hand released), the heads go back to where they were taken
+    await command(request, "position.release", { fixtures: ["pl-a", "pl-b"] });
+    await command(request, "look.go", { id: RED.id });
+    await command(request, "look.go", { id: "pl-mouvement-ici" });
+    await expect.poll(async () => (await bytes(request, "pl-a")).pan, { timeout: 8000 }).toBeCloseTo(64, -1);
+    expect(await bytes(request, "pl-a")).toMatchObject({ dim: 255 });
+  });
+
+  test("Look couleur stays the default of « + Nouveau look »", async ({ page }) => {
+    await login(page);
+    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await page.getByRole("button", { name: "+ Nouveau look" }).click();
+    const editor = page.locator(".look-editor");
+    await expect(editor.getByLabel("Technique")).toHaveValue("plat");
+    await expect(editor.locator(".partial-banner")).toHaveCount(0);
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+    await page.getByRole("button", { name: "Autres modèles de look" }).click();
+    await expect(page.getByRole("menuitem")).toHaveText(["Look couleur", "Gobo / optique seul", "Gradateur seul", "Déplacement seul"]);
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Autres modèles de look" })).toBeFocused();
+  });
+
+  test("mixed channels: one value per column, a fixture without the channel is told", async ({ page }) => {
+    await login(page);
+    await openTemplate(page, "Gobo / optique seul");
+    const editor = page.locator(".look-editor");
+    await editor.getByRole("checkbox", { name: "Lyre Un" }).check();
+    await editor.getByLabel("canal", { exact: true }).selectOption({ label: "6. Gobo Wheel" });
+    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
+    await expect(editor.locator(".raw-pick-hint")).toContainText("Déjà ajouté");
+    await expect(editor.getByRole("button", { name: "+ Ajouter le canal" })).toBeDisabled();
+    await editor.getByRole("checkbox", { name: "Lyre Deux" }).check();
+    await expect(editor.getByRole("button", { name: "+ Ajouter le canal" })).toBeEnabled(); // Lyre Deux is new
+    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
+    await expect(editor.getByLabel("pas 1 · Gobo Wheel (2 projecteurs)", { exact: true })).toHaveValue("0");
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+});
+
+test.describe("sub-looks: the partial looks are proposed with their badge", () => {
+  test("the picker offers a partial look with its badge, the parent plays it", async ({ page, request }) => {
+    await put(request, raw("pl-gobo-a", "PL Gobo A", { [GOBO]: 20 }));
+    await put(request, { ...RED, id: "pl-parent", name: "PL Parent" });
+    await login(page);
+    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await page.getByRole("button", { name: "Modifier PL Parent" }).click();
+    const editor = page.locator(".look-editor");
+    const section = editor.locator(".sub-look-editor");
+    await section.getByRole("button", { name: /Ajouter un sous-look/ }).click();
+    const search = section.getByRole("searchbox", { name: "Rechercher un sous-look" });
+    await search.fill("gobo");
+    await expect(section.locator(".search-list")).toContainText("PL Gobo A");
+    await expect(section.locator(".search-list")).toContainText("gobo"); // its badge
+    await section.locator(".search-list").getByRole("button", { name: /PL Gobo A/ }).click();
+    await expect(section.locator(".look-kind-pill")).toHaveText("gobo");
+    await editor.getByRole("button", { name: "Enregistrer", exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    await command(request, "look.go", { id: "pl-parent" });
+    expect(await bytes(request, "pl-c")).toMatchObject({ gobo: 20, dim: 255 });
+    await command(request, "look.stop", { id: "pl-parent" });
+    expect(await bytes(request, "pl-c")).toMatchObject({ gobo: 0, dim: 0 });
+  });
+});
+
+test.describe("the badge on the Live buttons", () => {
+  test("a dashboard button carries the badge of its partial look", async ({ page, request }) => {
+    await put(request, raw("pl-gobo-a", "PL Gobo A", { [GOBO]: 20 }));
+    await put(request, raw("pl-dim60", "PL Gradateur 60", { [DIM]: 153 }));
+    await put(request, raw("pl-mix", "PL Mélange", { [GOBO]: 20, [DIM]: 100 }));
+    await put(request, { id: "pl-move-c", name: "PL Mouvement", canvas: "pl-canvas", technique: { kind: "aucune" }, move: { shape: "fixe" } });
+    await command(request, "dashboard.put", { dashboard: { id: "pl-board", name: "PL Tableau", widgets: [RED.id, "pl-gobo-a", "pl-dim60", "pl-move-c", "pl-mix"].map((look, x) => ({ id: `pl-w${x}`, kind: "look", x, y: 0, w: 1, h: 1, target: look })) } });
+    await login(page);
+    await page.locator("nav.pages button", { hasText: "Live" }).click();
+    await page.getByRole("button", { name: /PL Tableau/ }).click();
+    const pill = (name: string) => page.locator(".dgrid button.look", { hasText: name }).locator(".look-kind-pill");
+    await expect(pill("PL Gobo A")).toHaveText("gobo");
+    await expect(pill("PL Gradateur 60")).toHaveText("gradateur");
+    await expect(pill("PL Mouvement")).toHaveText("déplacement");
+    await expect(pill("PL Mélange")).toHaveText("partiel");
+    await expect(page.locator(".dgrid button.look", { hasText: "PL Rouge" }).locator(".look-kind-pill")).toHaveCount(0);
+  });
+});
+
+test.describe("touch and keyboard", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("every control of the template flow is at least 44 px to the finger", async ({ page }) => {
+    await login(page);
+    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    const small = async (locators: ReturnType<Page["locator"]>[]) => {
+      const out: string[] = [];
+      for (const locator of locators) for (const box of await locator.evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { name: (el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 40), w: r.width, h: r.height }; }))) if (box.h < 43.5 || box.w < 43.5) out.push(`${box.name} ${Math.round(box.w)}×${Math.round(box.h)}`);
+      return out;
+    };
+    await page.getByRole("button", { name: "Autres modèles de look" }).click();
+    expect(await small([page.getByRole("button", { name: "Autres modèles de look" }), page.getByRole("menuitem")])).toEqual([]);
+    await page.getByRole("menuitem", { name: "Gradateur seul" }).click();
+    const editor = page.locator(".look-editor");
+    await editor.getByRole("button", { name: "Tous", exact: true }).click();
+    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
+    expect(await small([
+      editor.getByLabel("Groupe de projecteurs"), editor.getByRole("button", { name: "Tous", exact: true }), editor.getByRole("button", { name: "Aucun", exact: true }),
+      editor.locator(".raw-fixture"), editor.getByLabel("canal", { exact: true }), editor.getByRole("button", { name: "+ Ajouter le canal" }),
+      editor.locator(".raw-steps input[type=number]"), editor.locator(".raw-steps button"), editor.getByRole("button", { name: "+ Ajouter un pas" }),
+    ])).toEqual([]);
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
+  test("the keyboard stays in the editor window, and in the one over it", async ({ page, request }) => {
+    await put(request, { ...RED, id: "pl-parent", name: "PL Parent" });
+    await login(page);
+    await openTemplate(page, "Gradateur seul");
+    const editor = page.getByRole("dialog", { name: "Gradateur seul" });
+    const inside = (dialog: ReturnType<Page["locator"]>) => dialog.evaluate((el) => el.contains(document.activeElement));
+    // forward from the last control: back inside; many presses either way never leave the window
+    await editor.getByRole("button", { name: "Fermer", exact: true }).focus();
+    await page.keyboard.press("Tab");
+    expect(await inside(editor)).toBe(true);
+    for (let i = 0; i < 60; i++) await page.keyboard.press("Tab");
+    expect(await inside(editor)).toBe(true);
+    for (let i = 0; i < 60; i++) await page.keyboard.press("Shift+Tab");
+    expect(await inside(editor)).toBe(true);
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+    // the editor over an editor (the movement look of the sub-looks): the keys stay in the top one
+    await page.getByRole("button", { name: "Modifier PL Parent" }).click();
+    await page.locator(".look-editor").first().getByRole("button", { name: "Nouveau look de mouvement" }).click();
+    const child = page.getByRole("dialog", { name: "Nouveau look de mouvement" });
+    await expect(child).toBeVisible();
+    for (let i = 0; i < 40; i++) await page.keyboard.press("Tab");
+    expect(await inside(child)).toBe(true);
+    for (let i = 0; i < 40; i++) await page.keyboard.press("Shift+Tab");
+    expect(await inside(child)).toBe(true);
+    await child.getByRole("button", { name: "Fermer", exact: true }).click();
+    await expect(child).toHaveCount(0);
+    await page.locator(".look-editor").getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+});

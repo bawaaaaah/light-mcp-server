@@ -3,7 +3,10 @@
  * the canvas — smoke, hazer, a lamp — with a DMX value per step, stepped with the look's clock.
  * A channel is picked by name from the fixture's definition, or by number without one; a channel
  * cut into functions (a bar's mode, its colour presets) also offers them by name, setting the value
- * to the start of the range.
+ * to the start of the range. Several fixtures at once, a group or ticked ones: the channel is picked by its name and
+ * added on each fixture that has it, the grid keeping one column for the same channel (one value for all of them) while
+ * the look stores one target per fixture and offset. A channel without named functions (a dimmer, a zoom) is typed in
+ * per cent, one with functions (a wheel) by the name of its slot; the byte stays visible and editable beside either.
  */
 import { useEffect, useState, type ReactElement } from "react";
 import type { NamedRange } from "../fader-functions";
@@ -12,6 +15,7 @@ import { FloatingSearchPicker } from "./SearchPicker";
 import { cmd } from "../api";
 import { useT } from "../i18n-context";
 import type { FixtureChannels } from "./FaderEditor";
+import { channelsByName, columnsOf, defaultRawValue, fromPercent, targetsNamed, toPercent, type RawColumn } from "../raw-channels";
 
 export interface LookChannelsDraft {
   targets: { fixture: string; offset: number }[];
@@ -41,37 +45,76 @@ function IllustratedRangePicker({ ranges, at, label, anchor, setAnchor, onPick }
   </>;
 }
 
-export function RawChannelsEditor({ value, selectedStep, colorSteps, onChange }: {
+interface GroupInfo {
+  id: string;
+  name: string;
+  fixtureIds?: string[];
+}
+
+export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset, onChange }: {
   value?: LookChannelsDraft;
   selectedStep?: number;
   colorSteps?: number;
+  /** The fixtures and their channels (venue.fixture.channels), read once by the editor. */
+  all: FixtureChannels[];
+  /** A partial look's template: the channel offered first (the dimmer, the gobo wheel) and its help. */
+  preset?: "gobo" | "dimmer";
   onChange: (v: LookChannelsDraft | undefined) => void;
 }): ReactElement {
   const t = useT();
-  const [all, setAll] = useState<FixtureChannels[]>([]);
-  const [fixture, setFixture] = useState("");
+  const [picked, setPicked] = useState<string[]>([]);
+  const [groups, setGroups] = useState<GroupInfo[]>([]);
+  const [group, setGroup] = useState("");
+  const [channelName, setChannelName] = useState("");
   const [offset, setOffset] = useState(0);
   const [picker, setPicker] = useState<{ step: number; column: number; anchor: HTMLButtonElement }>();
-  useEffect(() => void cmd<FixtureChannels[]>("venue.fixture.channels").then(setAll).catch(() => undefined), []);
+  useEffect(() => void cmd<GroupInfo[]>("group.list").then(setGroups).catch(() => undefined), []);
 
-  const picked = all.find((f) => f.id === fixture);
-  const rangesOf = (c: { fixture: string; offset: number }) => all.find((x) => x.id === c.fixture)?.channels.find((x) => x.offset === c.offset)?.ranges;
-  const label = (c: { fixture: string; offset: number }) => {
-    const f = all.find((x) => x.id === c.fixture);
-    return `${f?.name ?? c.fixture} · ${f?.channels.find((x) => x.offset === c.offset)?.name ?? `${t.channel} ${c.offset + 1}`}`;
+  const names = channelsByName(all, picked);
+  /** The channel asked for when it is offered, else the template's (the dimmer, the gobo wheel), else the first. */
+  const chosen = (() => {
+    if (names.some((n) => n.name === channelName)) return channelName;
+    const wantedName = preset === "dimmer"
+      ? all.flatMap((f) => (picked.includes(f.id) ? f.channels : [])).find((c) => c.attribute === "intensity")?.name
+      : preset === "gobo" ? names.find((n) => /gobo/i.test(n.name))?.name : undefined;
+    return wantedName ?? names[0]?.name ?? "";
+  })();
+  const byNumber = picked.length > 0 && names.length === 0;
+  const columns = value ? columnsOf(value.targets, all, t.channel) : [];
+  const columnLabel = (c: RawColumn) => (c.fixtures.length === 1 ? `${c.fixtures[0]} · ${c.name}` : `${c.name} (${t.partial.fixtureCount.replace("{n}", String(c.fixtures.length))})`);
+
+  const chooseGroup = (id: string) => {
+    setGroup(id);
+    const ids = groups.find((g) => g.id === id)?.fixtureIds;
+    if (ids) setPicked(all.filter((f) => ids.includes(f.id)).map((f) => f.id));
   };
+  const toggle = (id: string, on: boolean) => {
+    setGroup("");
+    setPicked((now) => (on ? [...now, id] : now.filter((x) => x !== id)));
+  };
+  /** The targets the choice gives, each with the channel its start value reads. */
+  const wanted = byNumber
+    ? picked.map((id) => ({ target: { fixture: id, offset }, channel: undefined }))
+    : targetsNamed(all, picked, chosen);
+  const fresh = wanted.filter(({ target }) => !value?.targets.some((x) => x.fixture === target.fixture && x.offset === target.offset));
   const add = () => {
-    if (!fixture) return;
-    const target = { fixture, offset };
-    if (value?.targets.some((x) => x.fixture === fixture && x.offset === offset)) return;
-    onChange(value ? { ...value, targets: [...value.targets, target], steps: value.steps.map((row) => [...row, 0]) } : { targets: [target], steps: [[255]] });
+    if (!fresh.length) return;
+    const starts = fresh.map(({ channel }) => defaultRawValue(channel));
+    const targets = fresh.map((x) => x.target);
+    onChange(value ? { ...value, targets: [...value.targets, ...targets], steps: value.steps.map((row) => [...row, ...starts]) } : { targets, steps: [starts] });
   };
-  const removeTarget = (k: number) => {
+  const removeColumn = (c: RawColumn) => {
     if (!value) return;
-    const targets = value.targets.filter((_, i) => i !== k);
-    onChange(targets.length ? { ...value, targets, steps: value.steps.map((row) => row.filter((_, i) => i !== k)) } : undefined);
+    const drop = new Set(c.at);
+    const targets = value.targets.filter((_, i) => !drop.has(i));
+    onChange(targets.length ? { ...value, targets, steps: value.steps.map((row) => row.filter((_, i) => !drop.has(i))) } : undefined);
   };
-  const setCell = (s: number, k: number, v: number) => value && onChange({ ...value, steps: value.steps.map((row, i) => (i === s ? row.map((x, j) => (j === k ? Math.max(0, Math.min(255, Math.round(v))) : x)) : row)) });
+  /** One value for every target of a column: the same channel on each fixture. */
+  const setCell = (s: number, c: RawColumn, v: number) => {
+    if (!value) return;
+    const byte = Math.max(0, Math.min(255, Math.round(v)));
+    onChange({ ...value, steps: value.steps.map((row, i) => (i === s ? row.map((x, j) => (c.at.includes(j) ? byte : x)) : row)) });
+  };
   const addStep = () => value && onChange({ ...value, steps: [...value.steps, [...value.steps[value.steps.length - 1]!]] });
   const removeStep = (s: number) => value && value.steps.length > 1 && onChange({ ...value, steps: value.steps.filter((_, i) => i !== s) });
 
@@ -89,47 +132,59 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, onChange }:
     }
   };
   const rows = value?.steps.entries();
+  const single = picked.length === 1 ? all.find((f) => f.id === picked[0]) : undefined;
   return (
     <div className="raw-channels">
       <p className="hint">{t.rawChannelsHelp}</p>
       <p className="hint raw-dca">{t.rawChannelsDcaHelp}</p>
+      {preset && <p className="hint partial-hint">{t.partial.templateHelp[preset]}</p>}
+      <fieldset className="raw-fixtures">
+        <legend>{t.partial.fixtures}</legend>
+        <div className="fields">
+          <label className="field">
+            <span>{t.partial.group}</span>
+            <select aria-label={t.partial.group} value={group} onChange={(e) => chooseGroup(e.target.value)}>
+              <option value="">—</option>
+              {groups.filter((g) => g.fixtureIds?.length).map((g) => (
+                <option key={g.id} value={g.id}>{g.name} ({g.fixtureIds!.length})</option>
+              ))}
+            </select>
+          </label>
+          <button type="button" className="ghost" onClick={() => (setGroup(""), setPicked(all.map((f) => f.id)))}>{t.partial.all}</button>
+          <button type="button" className="ghost" onClick={() => (setGroup(""), setPicked([]))}>{t.partial.none}</button>
+        </div>
+        <div className="raw-fixture-list" role="group" aria-label={t.partial.fixtures}>
+          {all.map((f) => (
+            <label key={f.id} className="raw-fixture">
+              <input type="checkbox" checked={picked.includes(f.id)} onChange={(e) => toggle(f.id, e.target.checked)} /> <span>{f.name}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
       <div className="fields">
         <label className="field">
-          <span>{t.fixture}</span>
-          <select
-            aria-label={t.fixture}
-            value={fixture}
-            onChange={(e) => {
-              setFixture(e.target.value);
-              setOffset(0);
-            }}
-          >
-            <option value="">—</option>
-            {all.map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field">
           <span>{t.channel}</span>
-          {picked?.channels.length ? (
-            <select aria-label={t.channel} value={offset} onChange={(e) => setOffset(Number(e.target.value))}>
-              {picked.channels.map((c) => (
-                <option key={c.offset} value={c.offset}>
-                  {c.offset + 1}. {c.name}
+          {byNumber ? (
+            <input aria-label={t.channel} type="number" min={1} max={512} value={offset + 1} onChange={(e) => setOffset(Math.max(0, Number(e.target.value) - 1))} />
+          ) : (
+            <select aria-label={t.channel} value={chosen} disabled={!names.length} onChange={(e) => setChannelName(e.target.value)}>
+              {!names.length && <option value="">—</option>}
+              {names.map((n) => (
+                <option key={n.name} value={n.name}>
+                  {single ? `${single.channels.find((c) => c.name === n.name)!.offset + 1}. ${n.name}` : `${n.name} (${n.fixtures}/${picked.length})`}
                 </option>
               ))}
             </select>
-          ) : (
-            <input aria-label={t.channel} type="number" min={1} max={512} value={offset + 1} onChange={(e) => setOffset(Math.max(0, Number(e.target.value) - 1))} />
           )}
         </label>
-        <button onClick={add} disabled={!fixture}>
+        <button type="button" onClick={add} disabled={!fresh.length}>
           + {t.addChannel}
         </button>
       </div>
+      <p className="hint raw-pick-hint" role="status">
+        {picked.length === 0 ? t.partial.nobody : !wanted.length ? t.partial.noChannel : picked.length > 1 ? t.partial.haveChannel.replace("{n}", String(wanted.length)).replace("{total}", String(picked.length)) : ""}
+        {picked.length > 0 && wanted.length > 0 && !fresh.length ? ` ${t.partial.alreadyThere}` : ""}
+      </p>
       {value && (
         <label className="field">
           <span>{t.stepSync.rawMode}</span>
@@ -147,12 +202,13 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, onChange }:
             <thead>
               <tr>
                 <th>{t.step}</th>
-                {value.targets.map((c, k) => (
-                  <th key={`${c.fixture}:${c.offset}`}>
-                    {label(c)}{" "}
-                    <button className="ghost" aria-label={`${t.delete} ${label(c)}`} onClick={() => removeTarget(k)}>
+                {columns.map((c) => (
+                  <th key={c.key}>
+                    {columnLabel(c)}{" "}
+                    <button className="ghost" aria-label={`${t.delete} ${columnLabel(c)}`} onClick={() => removeColumn(c)}>
                       ×
                     </button>
+                    {c.fixtures.length > 1 && <small className="raw-column-fixtures">{c.fixtures.join(", ")}</small>}
                   </th>
                 ))}
                 <th />
@@ -162,20 +218,30 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, onChange }:
               {Array.from(rows).filter(([index]) => !sync || index === selectedStep).map(([s, row]) => (
                 <tr key={s}>
                   <td>{s + 1}</td>
-                  {row.map((v, k) => {
-                    const ranges = rangesOf(value.targets[k]!);
+                  {columns.map((c, k) => {
+                    const v = row[c.at[0]!] ?? 0;
+                    const mixed = c.at.some((i) => row[i] !== v);
+                    const ranges = c.channel?.ranges as NamedRange[] | undefined;
                     const at = ranges?.findIndex((r) => v >= r.min && v <= r.max) ?? -1;
-                    const rangeLabel = `${t.step} ${s + 1} · ${label(value.targets[k]!)} · ${t.rangeName}`;
+                    const cellLabel = `${t.step} ${s + 1} · ${columnLabel(c)}`;
+                    const rangeLabel = `${cellLabel} · ${t.rangeName}`;
                     return (
-                      <td key={k}>
-                        <input aria-label={`${t.step} ${s + 1} · ${label(value.targets[k]!)}`} type="number" min={0} max={255} value={v} onChange={(e) => setCell(s, k, Number(e.target.value))} />
+                      <td key={c.key}>
+                        <input aria-label={cellLabel} type="number" min={0} max={255} value={v} onChange={(e) => setCell(s, c, Number(e.target.value))} />
+                        {mixed && <small className="raw-mixed" title={t.partial.mixed} aria-label={t.partial.mixed}>≠</small>}
+                        {!ranges && (
+                          <label className="raw-percent">
+                            <input aria-label={`${cellLabel} · ${t.partial.percent}`} type="number" min={0} max={100} value={toPercent(v)} onChange={(e) => setCell(s, c, fromPercent(Number(e.target.value)))} />
+                            <span aria-hidden>%</span>
+                          </label>
+                        )}
                         {ranges?.some((r) => r.artwork) ? (
                           <IllustratedRangePicker ranges={ranges} at={at} label={rangeLabel}
                             anchor={picker?.step === s && picker.column === k ? picker.anchor : undefined}
                             setAnchor={(anchor) => setPicker(anchor ? { step: s, column: k, anchor } : undefined)}
-                            onPick={(dmx) => setCell(s, k, dmx)} />
+                            onPick={(dmx) => setCell(s, c, dmx)} />
                         ) : ranges && (
-                          <select className="range" aria-label={rangeLabel} value={at} onChange={(e) => setCell(s, k, ranges[Number(e.target.value)]!.min)}>
+                          <select className="range" aria-label={rangeLabel} value={at} onChange={(e) => setCell(s, c, ranges[Number(e.target.value)]!.min)}>
                             {at < 0 && <option value={-1}>—</option>}
                             {ranges.map((r, i) => (
                               <option key={i} value={i}>

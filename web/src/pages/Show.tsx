@@ -7,7 +7,8 @@ import { labelOf } from "../util";
 import { folderLabel, folderOf, foldersOf, inTree, withParents, withoutFolderTag } from "../../../src/plugins/light/show/folders.js";
 import { plural, tagNames, tagsShown } from "../intentions";
 import { pick } from "../selection";
-import { LookEditor, MoveFadeInput, newLook, type LookDraft, type MoveFade } from "../components/LookEditor";
+import { LookEditor, MoveFadeInput, newLook, newPartialLook, type LookDraft, type LookTemplate, type MoveFade } from "../components/LookEditor";
+import { NewLookMenu } from "../components/NewLookMenu";
 import { Modal } from "../components/Modal";
 import { FolderMenu } from "../components/FolderMenu";
 import { LookMenu } from "../components/LookMenu";
@@ -108,6 +109,8 @@ export function ShowPage(): ReactElement {
   const [editing, setEditing] = useState<LookDraft | null>(null);
   /** The look whose menu opened the editor (a copy has no id yet): where the focus goes back when it closes. */
   const editOrigin = useRef<{ draft: LookDraft; id: string } | null>(null);
+  /** The template a new look was started from (partial looks): only read while the look has no id yet. */
+  const [template, setTemplate] = useState<LookTemplate | undefined>(undefined);
   /** The look whose right-click menu is open, and where. */
   const [lookMenu, setLookMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const rowMenu = useContextMenu<string>((at, id) => setLookMenu({ id, ...at }));
@@ -727,6 +730,7 @@ export function ShowPage(): ReactElement {
           <LookEditor
             key={editing.id || "new"}
             initial={editing}
+            {...(!editing.id && template ? { template } : {})}
             existing={looks.map((l) => l.id)}
             folders={folders}
             onClose={() => {
@@ -740,9 +744,13 @@ export function ShowPage(): ReactElement {
       <section>
         <h2>
           {t.looks} ({shownLooks.length === looks.length ? looks.length : `${shownLooks.length} / ${looks.length}`}){" "}
-          <button className="ghost" onClick={() => setEditing(newLook(canvases[0]?.id ?? ""))}>
-            + {t.newLook}
-          </button>{" "}
+          <NewLookMenu
+            onPick={(picked) => {
+              const canvas = canvases[0]?.id ?? "";
+              setTemplate(picked === "colour" ? undefined : picked);
+              setEditing(picked === "colour" ? newLook(canvas) : newPartialLook(canvas, picked, t.partial.names[picked]));
+            }}
+          />{" "}
           <button className="ghost" title={t.folderCreateHelp} aria-pressed={folderBar} onClick={() => setFolderBar(!folderBar)}>
             📁 {t.newFolder}
           </button>
@@ -804,7 +812,7 @@ export function ShowPage(): ReactElement {
       </section>
 
       {editingGroup && (
-        <Modal label={editingGroup.name || t.newGroup}>
+        <Modal label={editingGroup.name || t.newGroup} confine>
           <GroupEditor
             key={editingGroup.id || "new-group"}
             initial={editingGroup}
@@ -882,7 +890,7 @@ export function ShowPage(): ReactElement {
         </table>
       </section>
       {editingFader && (
-        <Modal label={editingFader.name || t.newFader}>
+        <Modal label={editingFader.name || t.newFader} confine>
           <FaderEditor
             key={editingFader.id || "new-fader"}
             initial={editingFader}

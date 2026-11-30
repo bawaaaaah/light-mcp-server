@@ -45,7 +45,7 @@ for (const [device, viewport] of [["desktop", { width: 1400, height: 960 }], ["p
         const rawSync = editor.getByRole("combobox", { name: /Lecture des canaux bruts/ });
         const select = (step: number) => editor.getByRole("button", { name: `Sélectionner le pas couleur ${step}`, exact: true });
         const pad = editor.getByRole("slider", { name: "Pad X/Y de l’arrêt" });
-        const rawRow = (step: number) => editor.locator(".raw-steps tbody").getByRole("spinbutton", { name: new RegExp(`^pas ${step} ·`, "i") });
+        const rawRow = (step: number) => editor.locator(".raw-steps tbody").getByRole("spinbutton", { name: new RegExp(`^pas ${step} ·(?!.*· en %$)`, "i") });
         const row = (step: number) => editor.locator(".steps-editor .step-row").filter({
           has: page.getByRole("button", { name: `Sélectionner le pas couleur ${step}`, exact: true }),
         });
