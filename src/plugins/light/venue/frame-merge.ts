@@ -122,8 +122,14 @@ export function rawLevelApplies(channel: "dimmer" | "colour" | "machine", look: 
   return false;
 }
 
-/** The strongest value written on a raw channel: a machine channel holds it verbatim. */
-export const rawValue = (writes: readonly RawWrite[]): number => writes.reduce((top, x) => Math.max(top, x.value), 0);
+/**
+ * The value a machine channel (a wheel, a prism, a macro, a speed) holds, verbatim: the last launched wins, like a colour
+ * and the movement (decision of 2026-11-30). The writes come in composition order — the looks fading out first, then
+ * those leaving under an incoming look, then the playing ones in launch order — so the last write is the last launched
+ * look still playing, and a look that is leaving never takes the channel back. When it stops, the one before it holds
+ * it again. A dimmer or a colour offset is not read here (rawOver: the highest wins, dosed by its weight).
+ */
+export const rawValue = (writes: readonly RawWrite[]): number => writes.at(-1)?.value ?? 0;
 
 /** fixtureId → head (-1 = whole fixture) → colour: the colours of a frame (AttributeFrame.colors) or of one look. */
 export type FrameColors = Map<string, Map<number, Color>>;
