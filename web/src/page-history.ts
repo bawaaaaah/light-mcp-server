@@ -3,7 +3,7 @@
  * (the back or forward button, a swipe, an address typed in this tab). The wiring is `hooks/usePageHistory.ts`.
  *
  * Every entry the app writes carries a stamp in `history.state`: its place `n` in the tab's history, counted from the
- * entry the app was opened on. A traversal then says how far it went (`n` against the entry shown), and an entry
+ * first entry the app stamped (0; a reload keeps the stamps, so it stays the first). A traversal then says how far it went (`n` against the entry shown), and an entry
  * without a stamp is an address typed by hand. The guard is a second entry with the same address, written only when a
  * window opens on the first entry of the app: there, back would leave the document without any event, so the guard
  * gives it an entry of the app to come back from (and a window to close first).
@@ -20,6 +20,30 @@ export function stampOf(state: unknown): Stamp | undefined {
   const { n, guard } = state as { n?: unknown; guard?: unknown };
   if (typeof n !== "number" || !Number.isInteger(n)) return undefined;
   return guard === true ? { n, guard: true } : { n };
+}
+
+/**
+ * Where the app opens: on the stamp of the entry (a reload keeps it), else on a first entry (`write`, stamped 0). A
+ * guard found there was left by the page before the reload, no window is open over it any more: it is to be dropped.
+ */
+export function startAt(state: unknown): { here: number; write?: Stamp; drop: boolean } {
+  const stamp = stampOf(state);
+  if (!stamp) return { here: 0, write: { n: 0 }, drop: false };
+  return { here: stamp.n, drop: stamp.guard === true };
+}
+
+/**
+ * Whether a window opening needs the guard: only on the first entry (back from there leaves the document, with no event
+ * to close the window), when no guard is there yet, no traversal of the app's own is under way, and the address is not
+ * a sign-in link (never rewritten).
+ */
+export function needsGuard(at: { here: number; onGuard: boolean; awaiting: boolean; signIn: boolean }): boolean {
+  return at.here === 0 && !at.onGuard && !at.awaiting && !at.signIn;
+}
+
+/** The guard goes once no window is open over it: back to the entry under it (the same address, the same page). */
+export function guardToDrop(stamp: Stamp | undefined, windowOpen: boolean): boolean {
+  return stamp?.guard === true && !windowOpen;
 }
 
 export interface HistoryPlace {

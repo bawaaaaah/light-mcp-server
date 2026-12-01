@@ -2,15 +2,14 @@ import { useEffect } from "react";
 import { SIGN_IN_LINK } from "../api";
 import type { Page } from "../app-context";
 import { isPage } from "../nav";
-import { moveOn, stampOf, type Stamp } from "../page-history";
+import { guardToDrop, moveOn, needsGuard, stampOf, startAt, type Stamp } from "../page-history";
 import { closeTopDialog, watchWindows, windowOpen } from "./useDialogBehaviour";
 
 /** The tab's history as the app wrote it (the rules are in `page-history.ts`): one per document. */
 const place = {
   started: false,
-  /** The place of the entry shown, and of the entry the app was opened on (back from it leaves the document). */
+  /** The place of the entry shown (0: the first entry the app stamped, back from it leaves the document). */
   here: 0,
-  origin: 0,
   /** A traversal of the app's own is under way, back to this place. */
   expect: undefined as number | undefined,
 };
@@ -28,30 +27,32 @@ function goBackTo(go: number): void {
 
 /** The guard has done its work once no window is open: back to the entry under it (the same address, the same page). */
 function dropGuard(): void {
-  if (!stampOf(history.state)?.guard || windowOpen()) return;
+  if (!guardToDrop(stampOf(history.state), windowOpen())) return;
   place.expect = place.here - 1;
   history.back();
+}
+
+/** A window open on the first entry: the guard is pushed over it, so that back has an entry of the app to come back from. */
+function ensureGuard(): void {
+  if (!needsGuard({ here: place.here, onGuard: stampOf(history.state)?.guard === true, awaiting: place.expect !== undefined, signIn: SIGN_IN_LINK.test(location.hash) })) return;
+  place.here += 1;
+  write("push", { n: place.here, guard: true });
 }
 
 function start(): void {
   if (place.started) return;
   place.started = true;
-  // a reload keeps the stamps: the entry it reloaded is where the app opens, and a guard left there is a page again
-  const stamp = stampOf(history.state);
-  const n = stamp?.n ?? 0;
-  if (!stamp || stamp.guard) write("replace", { n });
-  place.here = place.origin = n;
+  // a reload keeps the stamps: the entry it reloaded is where the app opens, and the first entry stays the first
+  const at = startAt(history.state);
+  if (at.write) write("replace", at.write);
+  place.here = at.here;
   watchWindows((open) => {
-    if (open) {
-      // only the first entry needs a guard: from any other, back stays in the app and its event closes the window
-      if (place.here !== place.origin || place.expect !== undefined || stampOf(history.state)?.guard || SIGN_IN_LINK.test(location.hash)) return;
-      place.here += 1;
-      write("push", { n: place.here, guard: true });
-      return;
-    }
+    if (open) ensureGuard();
     // after the effects of the same commit: a page chosen in the drawer has taken the guard's place by then
-    queueMicrotask(dropGuard);
+    else queueMicrotask(dropGuard);
   });
+  // a guard reloaded has no window over it any more
+  if (at.drop) dropGuard();
 }
 
 /**

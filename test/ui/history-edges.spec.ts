@@ -33,6 +33,57 @@ test("opened straight on the library from another site: back asks before a defin
   await expect.poll(() => page.url()).toBe("about:blank");
 });
 
+/** Opens the definition editor of the library and types a draft into it. */
+async function draftDefinition(page: Page) {
+  await page.getByRole("button", { name: "Nouvelle définition" }).click();
+  const editor = page.getByRole("dialog", { name: "Éditeur de définition", exact: true });
+  await expect(editor).toBeVisible();
+  await editor.getByRole("textbox", { name: "Fabricant" }).fill("Brouillon de retour");
+  return editor;
+}
+const discardQuestion = (page: Page) => page.getByRole("dialog", { name: /abandonner les modifications/ });
+
+test("a reload on the guard drops it: the draft is still asked about, and one back after it leaves the app", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await login(page, "9999");
+  await page.goto("about:blank");
+  await page.goto("/#library");
+  await page.locator("header.top").waitFor();
+  await draftDefinition(page);
+  // the reload lands on the guard pushed by the editor
+  await page.reload();
+  await page.locator("header.top").waitFor();
+  const editor = await draftDefinition(page);
+  await page.goBack();
+  await expect(discardQuestion(page)).toBeVisible();
+  await expect(editor).toBeVisible();
+  await discardQuestion(page).getByRole("button", { name: "Confirmer" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(editor).toBeHidden();
+  await page.goBack();
+  await expect.poll(() => page.url()).toBe("about:blank");
+});
+
+test("after a reload further on, the first entry is still guarded", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await login(page, "9999");
+  await page.goto("about:blank");
+  await page.goto("/#library");
+  await page.locator("header.top").waitFor();
+  await openPage(page, "Chants");
+  await expect(current(page)).toHaveText(/Chants/);
+  // the app reloads itself on a show switch or a new version: the entries before keep their places
+  await page.reload();
+  await page.locator("header.top").waitFor();
+  await page.goBack();
+  await expect(current(page)).toHaveText(/Bibliothèque/);
+  const editor = await draftDefinition(page);
+  await page.goBack();
+  await expect(discardQuestion(page)).toBeVisible();
+  await expect(editor).toBeVisible();
+  await expect.poll(() => page.url()).toMatch(/#library$/);
+});
+
 test("forward with the drawer open keeps the history as it was: back is Live, forward is still Show", async ({ page }) => {
   await page.setViewportSize({ width: 820, height: 1000 });
   await login(page);
