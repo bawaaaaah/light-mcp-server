@@ -4,6 +4,7 @@ import { canvasPass, canvasQuestion } from "./Versions";
 import { useT } from "../i18n-context";
 import { useDomainEvents } from "../hooks/useTopic";
 import { quoted, beforeMark } from "../typography";
+import { askConfirm } from "./AskConfirm";
 
 interface Entry {
   at: number;
@@ -90,17 +91,19 @@ export function ActivityPanel(): ReactElement {
   const undo = (e: Entry) => {
     const since = (entries ?? []).filter((x) => x.target === e.target && x.undo?.collection === e.undo?.collection && x.at > e.until).reverse();
     const question = [`${quoted(t, e.target ?? "")}${t.colon} ${t.undoQuestion} (${time(e.at)})${beforeMark(t)}?`, ...(since.length ? [`\n${t.undoAlso}`, ...since.map((x) => `• ${time(x.at)} · ${x.who ?? "—"} · ${x.title}`)] : [])].join("\n");
-    if (!confirm(question)) return;
-    setError("");
     const args = { ...e.undo, at: e.at, until: e.until };
-    void cmd("history.undo", args)
+    void askConfirm(t, question).then((yes) => {
+      if (!yes) return;
+      setError("");
+      return cmd("history.undo", args)
       // a canvas put back is checked like any canvas put: the refusal is said, and passed on a yes (shared, or force when looks are left out of line)
       .catch((err: unknown) => {
         const forced = canvasQuestion(t, err);
         if (forced === undefined) throw err;
-        return confirm(forced) ? cmd("history.undo", { ...args, ...canvasPass(err) }) : undefined;
+        return askConfirm(t, forced).then((again) => (again ? cmd("history.undo", { ...args, ...canvasPass(err) }) : undefined));
       })
       .then(load, (err: Error) => setError(err.message));
+    });
   };
   useDomainEvents("any", () => {
     if (timer.current !== null) return;

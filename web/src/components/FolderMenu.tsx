@@ -3,6 +3,7 @@ import { cmd } from "../api";
 import { useT } from "../i18n-context";
 import { useFloatingMenu } from "./menu";
 import { folderLabel } from "../../../src/plugins/light/show/folders.js";
+import { askConfirm } from "./AskConfirm";
 
 /**
  * Right-click (or a long press) on a folder header of the Show list: rename it (its `dossier:` tag
@@ -33,7 +34,7 @@ export function FolderMenu({ folder, at, onChanged, onClose }: { folder: string;
           <button onClick={() => (setMode("sub"), setName(`${folder}/`))}>
             {t.newSub}
           </button>
-          <button className="danger" onClick={() => confirm(t.disbandFolderConfirm.replace("{name}", folder)) && void act(cmd("show.folder.delete", { folder }))}>
+          <button className="danger" onClick={() => void askConfirm(t, t.disbandFolderConfirm.replace("{name}", folder), { danger: true }).then((yes) => yes && act(cmd("show.folder.delete", { folder })))}>
             {t.disbandFolder}
           </button>
         </div>

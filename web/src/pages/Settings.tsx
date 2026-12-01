@@ -10,6 +10,7 @@ import { broadcastTest } from "../broadcast";
 import { MAX_ARTNET_PORT_ADDRESS } from "../../../src/core/input-limits.js";
 import { fill } from "../intentions";
 import { isFrench } from "../typography";
+import { askConfirm } from "../components/AskConfirm";
 
 interface Node {
   key: string;
@@ -350,8 +351,11 @@ export function SettingsPage({ role }: { role: Role }): ReactElement {
     return () => clearInterval(timer);
   }, [load, loadPorts, showSettings]);
   // the light moves at once: asked first, unless nothing is sent (standby)
-  const route = (universe: number, change: RouteChange, question = t.routeConfirm) => {
-    if (!output?.standby && !confirm(question)) return;
+  const route = (universe: number, change: RouteChange, question = t.routeConfirm): void => {
+    // the ask answers true at once when nothing is sent (standby)
+    void (output?.standby ? Promise.resolve(true) : askConfirm(t, question)).then((yes) => (yes ? send(universe, change) : undefined));
+  };
+  const send = (universe: number, change: RouteChange) => {
     setError("");
     const { artnet, sacn, usb } = change;
     void cmd("output.route", {
@@ -382,11 +386,11 @@ export function SettingsPage({ role }: { role: Role }): ReactElement {
           {output && (
             <div className="row standby-bar">
               {output.standby ? (
-                <button className="primary" onClick={() => confirm(t.takeOverConfirm) && void cmd("output.standby", { on: false }).then(() => cmd<Output>("output.status").then(setOutput))}>
+                <button className="primary" onClick={() => void askConfirm(t, t.takeOverConfirm).then((yes) => (yes ? cmd("output.standby", { on: false }).then(() => cmd<Output>("output.status").then(setOutput)) : undefined))}>
                   ▶ {t.takeOver}
                 </button>
               ) : (
-                <button onClick={() => confirm(t.standbyConfirm) && void cmd("output.standby", { on: true }).then(() => cmd<Output>("output.status").then(setOutput))}>⏸ {t.goStandby}</button>
+                <button onClick={() => void askConfirm(t, t.standbyConfirm).then((yes) => (yes ? cmd("output.standby", { on: true }).then(() => cmd<Output>("output.status").then(setOutput)) : undefined))}>⏸ {t.goStandby}</button>
               )}
               {output.standby && <span className="badge standby">{t.standby}</span>}
             </div>
