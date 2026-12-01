@@ -9,7 +9,7 @@ import { systemContext } from "../../../src/plugins/light/commands/registry.js";
 /**
  * look.put carries the colour choice per fixture (look.fixtureColour, docs/specs/engine-effects-timing.md, « Couleur par
  * appareil »): kept as given, refused on a look without a colour technique or for a fixture off its canvas; look.preview
- * shows a fixture turned off black and one left to the others untouched; show.references names the look for the fixture.
+ * shows a fixture turned off black and one left to the others untouched; deleting a fixture drops its choice.
  * MCP, HTTP and the CLI are thin adapters on these commands.
  */
 describe("look.put and look.preview: the colour choice per fixture", () => {
@@ -29,6 +29,7 @@ describe("look.put and look.preview: the colour choice per fixture", () => {
     const dataRoot = join(mkdtempSync(join(tmpdir(), "light-fixture-colour-")), "data");
     mkdirSync(join(dataRoot, "fixtures"), { recursive: true });
     copyFileSync(new URL("../../fixtures/bar4.qxf", import.meta.url), join(dataRoot, "fixtures", "bar4.qxf"));
+    copyFileSync(new URL("../../fixtures/gobo-spot.qxf", import.meta.url), join(dataRoot, "fixtures", "gobo-spot.qxf"));
     const cfg = { discovery: false, output: { routes: [] }, osc: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } };
     plugin = new LightPlugin({ eventBus: new EventBus(), config: { get: () => cfg, set: async () => undefined }, dataRoot, midiNative: null });
     const venue = plugin.runtime.venue;
@@ -69,9 +70,30 @@ describe("look.put and look.preview: the colour choice per fixture", () => {
     expect(svg).to.contain('fill="#ff0000"');
   });
 
-  it("names the look among the uses of a fixture it makes a choice on", async () => {
-    await run("look.put", { look: look({ fixtureColour: { b: "others" } }) });
-    const uses = (await run("show.references", { kind: "fixture", id: "b" })) as unknown;
-    expect(JSON.stringify(uses)).to.match(/couleur par appareil|colour per fixture/);
+  it("drops the choice on a fixture deleted from the patch instead of refusing the delete", async () => {
+    await run("look.put", { look: look({ fixtureColour: { a: "off", b: "others" } }) });
+    // the canvas no longer names b: only the look's choice still does, and it never blocks the delete
+    plugin.runtime.venue.canvases.put({ id: "c", name: "c", topology: "line", cells: 2, render: ["a", "c"].map((fixture, i) => ({ from: i, to: i, targets: [{ fixture, head: -1 }] })) });
+    expect(((await run("venue.fixture.delete", { id: "b" })) as { deleted: boolean }).deleted).to.equal(true);
+    expect(((await run("look.get", { id: "l" })) as { fixtureColour?: object }).fixtureColour).to.deep.equal({ a: "off" });
+    await run("venue.fixture.delete", { id: "a", force: true }); // the canvas still names it
+    expect((await run("look.get", { id: "l" })) as object).to.not.have.property("fixtureColour");
+  });
+
+  it("stores an empty choice as no field", async () => {
+    await run("look.put", { look: look({ fixtureColour: {} }) });
+    expect((await run("look.get", { id: "l" })) as object).to.not.have.property("fixtureColour");
+  });
+
+  it("a fixture turned off is no light for a gobo look beside it, and the raw dimmer it drops neither", async () => {
+    const venue = plugin.runtime.venue;
+    venue.fixtures.put({ id: "spot", name: "spot", manufacturer: "Test", model: "Gobo Spot", mode: "Standard", universe: 1, address: 80 });
+    venue.canvases.put({ id: "lyre", name: "lyre", topology: "line", cells: 1, render: [{ from: 0, to: 0, targets: [{ fixture: "spot", head: -1 }] }] });
+    await run("look.put", { look: { id: "gobo", name: "Gobo", canvas: "lyre", technique: { kind: "aucune" }, channels: { targets: [{ fixture: "spot", offset: 5 }], steps: [[20]] } } });
+    await run("look.put", { look: { id: "off", name: "Off", canvas: "lyre", technique: { kind: "plat", color: "#ff0000" }, fixtureColour: { spot: "off" }, channels: { targets: [{ fixture: "spot", offset: 7 }], steps: [[200]] } } });
+    await run("look.go", { id: "off" });
+    const gobo = ((await run("look.list")) as { id: string; lit?: boolean }[]).find((l) => l.id === "gobo")!;
+    expect(gobo.lit).to.equal(false);
+    expect(((await run("look.go", { id: "gobo" })) as { notes?: string[] }).notes?.join()).to.match(/Gobo.*(n'éclaire pas seul|does not light)/);
   });
 });

@@ -211,6 +211,8 @@ interface ComposePass {
   readonly wheelAttack: Map<LookPlayer, FrameColors | null>;
   /** Colour maps painted at fade 1 and masters 1: already at full, no second paint needed. */
   readonly full1: WeakSet<FrameColors>;
+  /** The raw writes each row of a look's colour choices take out (rawSkipped), once per row and frame. */
+  readonly rawSkip: Map<readonly number[], ReadonlySet<number> | undefined>;
 }
 
 /** What `ShowRuntime.explainChannel` answers: `intensity` is absent when no fixture owns the channel. */
@@ -1106,9 +1108,14 @@ export class ShowRuntime {
           // an unknown canvas paints nothing
         }
         for (const f of this.excludedFrom(look)) lit.delete(f);
+        // a fixture it turns off is not lit by it (look.fixtureColour « off »)
+        for (const [f, choice] of Object.entries(look.fixtureColour ?? {})) if (choice === "off") lit.delete(f);
       }
-      // a look staying dark without a colour (dimmerAlone « dark »): its raw dimmer is no light, its colours are
-      for (const t of look.channels?.targets ?? []) {
+      // a look staying dark without a colour (dimmerAlone « dark »): its raw dimmer is no light, its colours are; the raw
+      // writes its colour choices take out are none
+      const skipped = this.rawSkipped(look, this.rawRowNow(look, player));
+      for (const [k, t] of (look.channels?.targets ?? []).entries()) {
+        if (skipped?.has(k)) continue;
         const c = classOf(t);
         if (c === "colour" || (c === "dimmer" && look.dimmerAlone !== "dark")) lit.add(t.fixture);
       }
@@ -1590,7 +1597,7 @@ export class ShowRuntime {
         return { id: f.id, name: f.name, level: f.level, sent: this.faderLevel(f), travel, dca: f.dca, effective: v.level, dcas: named(v.dcas), ...(v.grandMaster ? { grandMaster: doses.grandMaster } : {}), ...(v.doses ? { doses: true as const } : {}) };
       });
     // a raw write the look's colour choices take out (rawSkipped) is not written: not told either
-    const writes = (look: Look) => look.channels?.targets.some((t, k) => t.fixture === fixture.id && t.offset === offset && !this.rawSkipped(look)?.has(k)) ?? false;
+    const writes = (look: Look) => look.channels?.targets.some((t, k) => t.fixture === fixture.id && t.offset === offset && !this.rawSkipped(look, this.rawRowNow(look))?.has(k)) ?? false;
     const leaving = [...this.releasing.values(), ...[...this.crossfades.values()].flatMap((x) => x.outgoing)].map(({ look }) => look);
     const light = doses.light(fixture.id);
     // what this channel is to the doses: the fixture's dimmer, one of its colours, or a machine channel (not light: never dosed)
@@ -1619,7 +1626,8 @@ export class ShowRuntime {
       if (coloured !== undefined || "error" in r) return coloured ?? false;
       const givers = { body: bodyColours, wheel: r.wheel?.offset, isFunction: (o: number, v: number) => aboveCeiling(r.colourCeil, o, v) };
       const playing = [...[...this.active.values()].map(({ look }) => look), ...leaving];
-      coloured = this.paintingLooks(fixture.id, (heads) => this.venue.lightsBody(fixture.id, heads)).length > 0
+      // a look turning the fixture off paints black: no colour (look.fixtureColour « off »)
+      coloured = this.paintingLooks(fixture.id, (heads) => this.venue.lightsBody(fixture.id, heads)).some((l) => this.looks.get(l.id)?.fixtureColour?.[fixture.id] !== "off")
         || playing.some((look) => (look.channels?.targets ?? []).some((t, k) => t.fixture === fixture.id && givesColour(givers, t.offset, writtenNow(look, k) ?? 0)));
       return coloured;
     };
@@ -1698,7 +1706,7 @@ export class ShowRuntime {
   /** The fixtures a look leaves out: those it leaves to the other looks, and those of the groups whose presets exclude it. */
   private excludedFrom(look: Look): Set<string> {
     // the fixtures it leaves to the other looks (look.fixtureColour « others ») take the path of a group's exclusion
-    const excluded = new Set<string>(Object.keys(look.fixtureColour ?? {}).filter((f) => look.fixtureColour![f] === "others"));
+    const excluded = new Set<string>(Object.entries(look.fixtureColour ?? {}).flatMap(([f, choice]) => (choice === "others" ? [f] : [])));
     for (const g of this.groups.list()) if (g.presets.excluded.includes(look.id)) for (const f of this.fixturesOf(g.id)) excluded.add(f);
     return excluded;
   }
@@ -2379,7 +2387,7 @@ export class ShowRuntime {
       trackFixtures.set(f.id, verbatimOffsets(r));
       trackColours.set(f.id, new Set([...r.heads.values()].flatMap((c) => Object.values(c))));
     }
-    return { now, beats, frame: emptyFrame(), errors: [], doses, lookChannels, trackFixtures, trackColours, reachesTracks: new Map(), ranks: new Map(), full: new Map(), wheelAttack: new Map(), full1: new WeakSet() };
+    return { now, beats, frame: emptyFrame(), errors: [], doses, lookChannels, trackFixtures, trackColours, reachesTracks: new Map(), ranks: new Map(), full: new Map(), wheelAttack: new Map(), full1: new WeakSet(), rawSkip: new Map() };
   }
 
   /** The looks fading out on exit, first: under every other. */
@@ -2550,7 +2558,7 @@ export class ShowRuntime {
     const painted = this.touchesTracks(pass, look.canvas) ? this.atFull(pass, look, player) : undefined;
     const excluded = painted ? this.excludedFrom(look) : new Set<string>();
     const raw = new Map<string, Map<number, number>>();
-    const skipped = row ? this.rawSkipped(look) : undefined;
+    const skipped = this.rawSkipped(look, row, pass);
     if (row) look.channels?.targets.forEach((t, k) => {
       const verbatim = trackFixtures.get(t.fixture);
       if (!verbatim || verbatim(t.offset) || skipped?.has(k)) return;
@@ -2569,7 +2577,7 @@ export class ShowRuntime {
           const l = doses.lookLevel(look.id, f, o);
           if (l !== 1) (level ??= new Map()).set(o, l);
         }
-      const layer: TrackLayer = { ...(queued ? { queued } : {}), ...(queued && leftFrom !== undefined ? { leftFrom } : {}), ...(look.dimmerAlone === "dark" ? { darkAlone: true } : {}), look: look.id, sheet, weight, raw: own ?? new Map(), ...(colors ? { colors } : {}), ...(level ? { level } : {}) };
+      const layer: TrackLayer = { ...(queued ? { queued } : {}), ...(queued && leftFrom !== undefined ? { leftFrom } : {}), ...(look.dimmerAlone === "dark" ? { darkAlone: true } : {}), ...(colors && look.fixtureColour?.[f] === "off" ? { off: true } : {}), look: look.id, sheet, weight, raw: own ?? new Map(), ...(colors ? { colors } : {}), ...(level ? { level } : {}) };
       pass.ranks.set(layer, rank);
       const stack = frame.tracks.get(f);
       if (stack) stack.push(layer);
@@ -2577,13 +2585,29 @@ export class ShowRuntime {
     }
   }
 
+  /** The raw row a look plays now (its player: the playing one, else the one leaving), or undefined. */
+  private rawRowNow(look: Look, player = this.active.get(look.id)?.player ?? [...this.releasing.values(), ...[...this.crossfades.values()].flatMap((x) => x.outgoing)].find((x) => x.look.id === look.id)?.player): readonly number[] | undefined {
+    const ch = look.channels;
+    if (!ch || !player) return undefined;
+    const step = player.rawStep(this.now(), this.tempo.state().beats, ch.steps.length, ch.syncColorSteps);
+    return step === undefined ? undefined : ch.steps[step];
+  }
+
   /**
    * The raw channels a look's colour choices take out (look.fixtureColour, by index in `channels.targets`): on a fixture
    * it turns off, its dimmers and colour channels (levels, colour wheel); on one it leaves to the other looks, its colour
    * channels. Its machine channels (gobo, prism, pan/tilt…) stay. Undefined when it makes no such choice.
    */
-  private rawSkipped(look: Look): ReadonlySet<number> | undefined {
-    if (!look.fixtureColour || !look.channels) return undefined;
+  private rawSkipped(look: Look, row: readonly number[] | undefined, pass?: ComposePass): ReadonlySet<number> | undefined {
+    if (!look.fixtureColour || !look.channels || !row) return undefined;
+    if (pass?.rawSkip.has(row)) return pass.rawSkip.get(row);
+    const found = this.rawSkippedNow(look, row);
+    pass?.rawSkip.set(row, found);
+    return found;
+  }
+
+  private rawSkippedNow(look: Look, row: readonly number[]): ReadonlySet<number> | undefined {
+    if (!look.channels) return undefined;
     let cells: { fixture: string }[][];
     try {
       cells = this.venue.cellTargets(look.canvas);
@@ -2595,7 +2619,7 @@ export class ShowRuntime {
     const out = new Set<number>();
     look.channels.targets.forEach((t, k) => {
       if (!off.has(t.fixture) && !others.has(t.fixture)) return;
-      const kind = this.venue.lightChannel(t.fixture, t.offset);
+      const kind = this.venue.lightChannel(t.fixture, t.offset, row[k] ?? 0);
       if (kind === "colour" || (kind === "dimmer" && off.has(t.fixture))) out.add(k);
     });
     return out.size ? out : undefined;
@@ -2622,7 +2646,7 @@ export class ShowRuntime {
     const included = doses.isIncluded(look.id);
     const rank = this.launchOrder.get(player) ?? 0;
     const queued = this.active.get(look.id)?.player !== player;
-    const skipped = this.rawSkipped(look);
+    const skipped = this.rawSkipped(look, row, pass);
     look.channels.targets.forEach((t, k) => {
       if (skipped?.has(k)) return;
       // a fixture with tracks keeps only its raw pan/tilt and offsets past its mode here (verbatim): the rest rides on its layers
@@ -2641,6 +2665,9 @@ export class ShowRuntime {
    */
   private paints(pass: ComposePass, colors: FrameColors, weight: number, look: Look, player: LookPlayer, sheet: string): FrameColors {
     const { frame } = pass;
+    // the fixtures it turns off (look.fixtureColour « off »): its black is told apart from a colour
+    if (look.fixtureColour)
+      for (const [f, choice] of Object.entries(look.fixtureColour)) if (choice === "off" && colors.has(f)) frame.turnedOff?.set(f, (frame.turnedOff.get(f) ?? new Set()).add(look.id));
     for (const [f, heads] of colors) {
       if (!this.venue.lightsBody(f, heads.keys())) continue;
       const byLook = frame.painted.get(f) ?? new Map<string, number>();

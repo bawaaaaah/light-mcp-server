@@ -569,6 +569,13 @@ export function registerVenueCommands(common: ShowCommandScope): void {
       // out of the patch, out of the show's absent list: a fixture patched later under this id is installed
       // and its rest position goes with it (not a use: it never blocks the delete). Other shows of a shared venue keep a stale id, which is ignored (only movingHeads() are read)
       if (deleted) {
+        // and out of the looks' colour choices (look.fixtureColour): a choice never blocks the delete, its key goes with the fixture
+        for (const look of show.looks.list()) {
+          if (!look.fixtureColour || !Object.hasOwn(look.fixtureColour, i)) continue;
+          const { [i]: _choice, ...kept } = look.fixtureColour;
+          const { fixtureColour: _all, ...rest } = look;
+          show.looks.put(Object.keys(kept).length ? { ...rest, fixtureColour: kept } : rest);
+        }
         // and out of the motion lock (T26): a fixture patched later under this id is not frozen by a stale entry
         const lock = show.settings.motionLock?.heads[i];
         show.forgetLockedHead(i);

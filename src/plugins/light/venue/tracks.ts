@@ -162,6 +162,8 @@ export interface TrackLayer {
   leftFrom?: number;
   /** Its look stays dark without a colour (look.dimmerAlone « dark »): its raw dimmer counts only as far as a layer colours the fixture. */
   darkAlone?: boolean;
+  /** Its look turns the fixture off (look.fixtureColour « off »): it paints black, gives no colour, and holds the dimmers at 0. */
+  off?: boolean;
 }
 
 /** One layer's value on one channel, with what places it: its sheet, its weight and its paint order. */
@@ -317,7 +319,7 @@ function darkAloneLayers(r: TrackFixture, given: readonly TrackLayer[]): { layer
     isFunction: (o, v) => aboveCeiling(r.colourCeil, o, v),
   };
   const weights = new Map<string, number>();
-  for (const l of given) if (paintsBody(l.colors, r.accent) || [...l.raw].some(([o, v]) => givesColour(givers, o, v))) weights.set(l.look, (weights.get(l.look) ?? 0) + Math.max(0, l.weight));
+  for (const l of given) if ((!l.off && paintsBody(l.colors, r.accent)) || [...l.raw].some(([o, v]) => givesColour(givers, o, v))) weights.set(l.look, (weights.get(l.look) ?? 0) + Math.max(0, l.weight));
   const cover = colourCover(weights);
   const layers = given.map((l) => {
     if (!l.darkAlone || !r.dimmers.some((d) => l.raw.has(d))) return l;
@@ -395,6 +397,7 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, given: re
       // the show holds a colour fixture's dimmer at full (« scènes sans intensité »): the layer lighting it brings it
       // up; a lamp's dimmer is its painted level
       let v = raw;
+      if (v === undefined && l.off) v = 0; // turned off: the look's dimmer is 0, weighed like any look's value
       if (v === undefined && lit(l)) {
         const body = r.levelDimmer ? bodyLevel(l) : 1;
         if (body !== undefined) v = body * 255;
