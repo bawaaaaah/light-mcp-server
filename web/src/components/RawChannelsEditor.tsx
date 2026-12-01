@@ -172,11 +172,11 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
     const fixture = all.find((f) => f.id === x.fixture);
     return fixture && fixture.channels.find((c) => c.offset === x.offset)?.attribute === "intensity" ? [{ fixture, offset: x.offset }] : [];
   });
-  const dimmerKey = dimmerTargets.map(({ fixture, offset }) => `${fixture.id}:${offset}`).join(",");
+  const dimmerKey = dimmerTargets.map(({ fixture, offset: at }) => `${fixture.id}:${at}`).join(",");
   const [doses, setDoses] = useState<{ id: string; name: string; level: number; fixtures: string[] }[]>([]);
   useEffect(() => {
     let current = true;
-    void Promise.all(dimmerTargets.map(({ fixture, offset }) => cmd<{ intensity?: { dcas?: { id: string; name: string; effective: number }[] } }>("dmx.explain", { universe: fixture.universe, channel: fixture.address + offset })
+    void Promise.all(dimmerTargets.map(({ fixture, offset: at }) => cmd<{ intensity?: { dcas?: { id: string; name: string; effective: number }[] } }>("dmx.explain", { universe: fixture.universe, channel: fixture.address + at })
       .then((e) => (e.intensity?.dcas ?? []).map((d) => ({ ...d, fixture: fixture.name }))).catch(() => [])))
       .then((per) => {
         if (!current) return;
