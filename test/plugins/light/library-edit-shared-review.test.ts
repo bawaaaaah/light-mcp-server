@@ -257,6 +257,33 @@ describe("shared definitions: review, history and venue settings", () => {
       expect(json(venueFile(elsewhere, `models/${oldKey}.json`)).overrides?.wheel?.slots).to.deep.equal({ 64: { off: true } });
     });
 
+    it("keeps a record changed since its version was saved when that version is restored", async () => {
+      plugin.venue.models.put({ ...settings(), overrides: slot });
+      const opened = await open();
+      withOrange(opened);
+      const saved = await run<Plan>("library.edit", { source: shared, draft: opened.draft, version: opened.version, token: (await plan(opened, confirmAll)).token, ...confirmAll });
+      plugin.venue.models.put({ ...settings(), overrides: { wheel: { slots: { 0: { off: true } } } } });
+      const undo = { id: "shared/wash.qxf", previous: saved.previous, ...confirmAll };
+      await run("library.edit.restore", { ...undo, token: (await run<Plan>("library.edit.restore", { ...undo, dryRun: true })).token });
+      expect(plugin.venue.models.get(key)?.overrides.wheel?.slots).to.deep.equal({ 0: { off: true } });
+    });
+
+    it("brings a dropped wheel key back when its version is restored", async () => {
+      plugin.venue.models.put({ ...settings(), overrides: slot });
+      const opened = await open();
+      withOrange(opened);
+      const reviewed = await plan(opened, confirmAll);
+      const saved = await run<Plan>("library.edit", { source: shared, draft: opened.draft, version: opened.version, token: reviewed.token, ...confirmAll });
+      expect(plugin.venue.models.get(key)?.overrides.wheel?.slots).to.deep.equal({});
+      const undo = { id: "shared/wash.qxf", previous: saved.previous, ...confirmAll };
+      const restore = await run<Plan>("library.edit.restore", { ...undo, dryRun: true });
+      expect(restore.blockers).to.deep.equal([]);
+      await run("library.edit.restore", { ...undo, token: restore.token });
+      expect(readFileSync(sharedFile(), "utf8")).to.equal(wash);
+      expect(plugin.venue.models.get(key)?.overrides.wheel?.slots).to.deep.equal({ 64: { off: true } });
+      expect(json(venueFile("default", `models/${key}.json`)).overrides?.wheel?.slots).to.deep.equal({ 64: { off: true } });
+    });
+
     it("carries the model record of a venue where no fixture is patched with the file", async () => {
       const elsewhere = await venueWith("Unpatched elsewhere", { [`models/${key}.json`]: { id: key, manufacturer: "Synthetic", model: "Review Wash", overrides: slot } });
       const opened = await open();

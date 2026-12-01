@@ -38,6 +38,12 @@ interface Publication {
   assertSource(): void;
 }
 
+/** A venue's model or fixture record, as the corrections write them. */
+const correctionRecord = (file: string): boolean => {
+  const [scope, , collection] = file.split("/");
+  return scope === "venues" && (collection === "models" || collection === "fixtures");
+};
+
 export type CorrectionGroup = { dir: string; live: boolean } & (
   { kind: "models"; changes: Replacement<ModelOverrides>[] } | { kind: "fixtures"; changes: Replacement<PatchedFixture>[] });
 
@@ -165,12 +171,18 @@ export function prepareDefinitionMigration(input: Publication): PreparedPublicat
       const encoded = JSON.stringify(patched, null, 2) + "\n";
       if (stableStringify(schema.parse(JSON.parse(encoded))) !== stableStringify(after)) throw new Error("Cannot safely migrate legacy entity: " + file);
       let next: Buffer = Buffer.from(encoded);
+      let adopted = after;
       if (input.restore) {
         const prior = input.restore.get(file);
         // A current fader level can differ from the one that was on disk before the
         // migration. Only restore original bytes when they implement today's reviewed plan.
         if (prior?.after?.equals(bytes) && prior.before && stableStringify(schema.parse(JSON.parse(prior.before.toString("utf8")))) === stableStringify(after)) {
           next = prior.before;
+          restored.add(file);
+        } else if (prior?.after?.equals(bytes) && prior.before && correctionRecord(file)) {
+          // A venue correction untouched since: its exact earlier state, a wheel key dropped then included.
+          next = prior.before;
+          adopted = schema.parse(JSON.parse(prior.before.toString("utf8")));
           restored.add(file);
         } else {
           remapped.push(file);
@@ -180,7 +192,7 @@ export function prepareDefinitionMigration(input: Publication): PreparedPublicat
       addFile({ file, before: bytes, after: next, ...(exact && project && {
         exact: true, bindings: bindings(file, [...project.fixtures(before), ...project.fixtures(after)]),
       }) });
-      if (live) adopt.push(() => live.adoptPersisted(after));
+      if (live) adopt.push(() => live.adoptPersisted(adopted));
     }
   };
   const acceptHistorical = <T extends { id: string }>(dir: string, codec: ReferenceImages<T>, live?: Collection<T>) => {
@@ -292,6 +304,28 @@ export function prepareDefinitionMigration(input: Publication): PreparedPublicat
     if (scope === "venues" && collection === "canvases") exactCanvases.add(leaf!.slice(0, -5));
   }
 
+  // The venue corrections a receipt carried that today's plan leaves alone come back as they were, when nobody
+  // changed them since; a correction changed since keeps its current state.
+  for (const prior of input.restore?.values() ?? []) {
+    const { file } = prior;
+    if (prior.exact || !correctionRecord(file) || files.some(member => member.file === file) || !prior.before || !prior.after) continue;
+    const current = readMigrationImage(dataRoot, file);
+    if (!current?.equals(prior.after)) {
+      remapped.push(file);
+      continue;
+    }
+    const [, owner, collection] = file.split("/");
+    if (owner === venueId) {
+      const live = collection === "models" ? venue.models : venue.fixtures;
+      const schema = collection === "models" ? ModelOverridesSchema : PatchedFixtureSchema;
+      const desired = schema.parse(JSON.parse(prior.before.toString("utf8")));
+      const now = schema.parse(JSON.parse(current.toString("utf8")));
+      if (live.hasPendingLive(now.id) || stableStringify(live.get(now.id)) !== stableStringify(now)) conflict(file);
+      adopt.push(() => (live as Collection<typeof desired>).adoptPersisted(desired));
+    } else if (folder !== "shared") conflict(file);
+    addFile({ file, before: current, after: prior.before });
+    restored.add(file);
+  }
   for (const member of historical) if (!restored.has(member.file)) conflict(member.file);
   const adoptPlayback = runtime.prepareDefinitionPlayback(remaps, input.inverse, exactLooks, exactCanvases);
   const sourceRevision = (input.restore || files.some(member => member.exact)) ? createHash("sha256").update(JSON.stringify(files.map(file =>

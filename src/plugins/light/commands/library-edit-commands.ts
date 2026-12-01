@@ -432,7 +432,8 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     const { target, copy, review: fixture, writes, corrections, remaps, inverse, relabelled } = savePlan(file, read, bytes, check);
     // A report, or corrections to carry over, publish the definition with them in one recoverable journal.
     // « Copie pour ce lieu » creates its file in the journal too: a crash leaves either no copy or the final one.
-    const journal = remaps.size > 0 || corrections.length > 0 || copy;
+    // A receipt that carried venue corrections restores them in the journal too.
+    const journal = remaps.size > 0 || corrections.length > 0 || copy || Boolean(receipt && [...receipt.files.keys()].some((member) => /^venues\/[^/]+\/(models|fixtures)\//.test(member)));
     const verify = () => {
       assertSource();
       checkShowVenue(path.basename(s.runtime.store.root));
