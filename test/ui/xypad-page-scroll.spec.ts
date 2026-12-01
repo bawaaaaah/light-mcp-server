@@ -169,6 +169,6 @@ async function switchingTarget(page: Page): Promise<void> {
   const rest = await scrollable(page, pad);
   const { cx, cy } = await dragFrom(page, pad, rest);
   await heads.selectOption(options[1]!); // the pad's target changes under the held mouse
-  await page.mouse.up(); // its pointerup no longer ends a drag the pad has dropped
-  await wheelScrolls(page, cx, cy, rest);
+  await wheelScrolls(page, cx, cy, rest); // the button still down: the dropped drag holds the wheel no more
+  await page.mouse.up();
 }
