@@ -107,6 +107,27 @@ test.describe("edge autoscroll", () => {
     expect(await savedY(page, "grab")).toBe(FLOOR);
   });
 
+  test("a widget held up just under the pinned edit tools scrolls the page back up (the top zone starts under them)", async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 640 });
+    await login(page);
+    await tallDashboard(page, [{ id: "low", kind: "label", label: "Remonte-moi", x: 0, y: 30, w: 3, h: 1 }]);
+    await editLayout(page);
+    const low = page.locator(".dgrid .cell", { hasText: "Remonte-moi" });
+    await low.scrollIntoViewIfNeeded();
+    const start = await scrollY(page);
+    expect(start, "scrolled down to it").toBeGreaterThan(500);
+    // the bottom of what sticks at the top (header, Live bar, pinned tools): what the page leaves out
+    const covered = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop));
+    expect(covered, "the pinned tools cover the top").toBeGreaterThan(100);
+    const box = (await low.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    // 8 px under the pinned tools: in the top zone, yet over the grid, never over the tools
+    await page.mouse.move(box.x + box.width / 2, covered + 8, { steps: 12 });
+    await expect.poll(() => scrollY(page), { message: "the page scrolls back up" }).toBeLessThan(start - 300);
+    await page.mouse.up();
+  });
+
   test("a lower corner held near the bottom edge stretches the widget down to 8 rows under the others, no further", async ({ page }) => {
     await page.setViewportSize({ width: 1200, height: 640 });
     await login(page);

@@ -19,18 +19,31 @@ function scrollChain(el: Element | null): { el: Element; x: boolean; y: boolean 
 
 const roomOf = (pos: number, size: number, shown: number) => (size - shown > 1 ? { before: pos, after: Math.max(0, size - shown - pos) } : null);
 
-/** One area as the loop sees it: its box on screen (the page's: the window), its room along each axis it may scroll. */
-function measure(link: { el: Element; x: boolean; y: boolean }): ScrollArea {
+/**
+ * The band of the window the page really shows: what sticks at its top or bottom (the header, the Live's bar, the
+ * pinned tools) is left out, as the page's scroll-padding says (--chrome-top, --live-top). The top zone starts under
+ * them: a drag held over the sticky bars scrolls at the top speed, one just under them slowly.
+ */
+function shownBand(): { top: number; bottom: number } {
+  const root = document.documentElement;
+  const s = getComputedStyle(root);
+  const px = (v: string) => (Number.isFinite(Number.parseFloat(v)) ? Number.parseFloat(v) : 0);
+  const vh = root.clientHeight;
+  const top = Math.min(vh - 1, Math.max(0, px(s.scrollPaddingTop))); // pinned tools may cover most of the window
+  return { top, bottom: Math.max(top, vh - Math.max(0, px(s.scrollPaddingBottom))) };
+}
+
+/** One area as the loop sees it: its box on screen (the page's: the band it shows), its room along each axis it may scroll. */
+function measure(link: { el: Element; x: boolean; y: boolean }, band: { top: number; bottom: number }): ScrollArea {
   const el = link.el;
   const page = el === (document.scrollingElement ?? document.documentElement);
   const vw = document.documentElement.clientWidth;
-  const vh = document.documentElement.clientHeight;
-  let view: EdgeBox = { left: 0, top: 0, right: vw, bottom: vh };
+  let view: EdgeBox = { left: 0, top: band.top, right: vw, bottom: band.bottom };
   if (!page) {
     const r = el.getBoundingClientRect();
     const left = r.left + el.clientLeft;
     const top = r.top + el.clientTop;
-    view = { left: Math.max(0, left), top: Math.max(0, top), right: Math.min(vw, left + el.clientWidth), bottom: Math.min(vh, top + el.clientHeight) };
+    view = { left: Math.max(0, left), top: Math.max(band.top, top), right: Math.min(vw, left + el.clientWidth), bottom: Math.min(band.bottom, top + el.clientHeight) };
   }
   return {
     view,
@@ -62,6 +75,7 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
   /** One drag's loop: its chain of areas, measured from where the drag is. */
   const session = (onScrolled: (x: number, y: number) => void): EdgeAutoscroller => {
     const chain = scrollChain(ref.current);
+    const band = shownBand(); // read once per drag: the sticky bars do not change while one is held
     // no scroll anchoring while it lasts: the browser would scroll again by what the dragged element moves (it is often
     // the anchor), which moves it again, and so on: a scroll ten times as fast as asked
     // the top speed read once per drag (a media query per frame is a style lookup each time)
@@ -71,7 +85,7 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
       now: () => performance.now(),
       frame: (fn) => requestAnimationFrame(fn),
       cancelFrame: (h) => cancelAnimationFrame(h),
-      areas: () => chain.map(measure),
+      areas: () => chain.map((link) => measure(link, band)),
       scroll: (i, dx, dy) => chain[i]?.el.scrollBy({ left: dx, top: dy, behavior: "instant" }),
       scrolled: onScrolled,
       maxSpeed: () => maxSpeed,
