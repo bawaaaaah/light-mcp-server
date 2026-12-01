@@ -23,6 +23,20 @@ describe("range-label: the token reading of a range's label", () => {
     for (const label of ["Fader", "Showroom", "Autumn", "Spindle", "Wavelength", "Prefade", "Copper secondary", "Red", "CTO 3200 - 5600K", "Red per section", "S2Light blue", "Cyclamen pink"]) expect(namesFunction(tokenise(label)), label).to.equal(false);
   });
 
+  it("recognises time phrases and complete speed ramps as functions", () => {
+    for (const label of [
+      "Red or Step Time when Custom 1-10 in Channel 8 is active",
+      "0 - 100% (or STEP TIME when Custom 1-10 is activated)",
+      "Red 0 - 100 % / slow → fast",
+      "Green 0 - 100 % / slow → fast",
+      "Fade time", "Run time", "Running time", "Hold time", "Chase time",
+      "slow - fast", "slow to fast", "fast → slow",
+    ]) expect(labelNamesFunction(label), label).to.equal(true);
+    for (const label of ["Red 0 - 100%", "Time", "Red slow", "Fast red", "Hold", "Step", "slow / fast", "slow - slow"]) {
+      expect(labelNamesFunction(label), label).to.equal(false);
+    }
+  });
+
   it("accepts a full negation alone, with an index, or ramping to a percentage: nothing else", () => {
     for (const label of ["No strobe", "NO STROBE", "No-strobe", "No strobe 2", "No strobe to 10%", "No strobe to 10,5% (2)", "No strobe to 10%. 2", "Reset P/T fade off"]) expect(isFullNegation(tokenise(label)), label).to.equal(true);
     for (const label of ["No strobe 1-20", "No strobe-10", "No strobe -10", "No strobe → (10)", "No strobe → max", "No strobe to 10", "No strobe 100%", "No strobe 1 2", "No strobe - (10)", "No strobe \u279c 10", "No strobe \u2011 10", "No strobe \u6700\u5927", "No strobe 2.5", "Red_Strobe", "Strobe"]) expect(isFullNegation(tokenise(label)), label).to.equal(false);

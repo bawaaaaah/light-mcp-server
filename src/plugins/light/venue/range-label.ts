@@ -1,10 +1,10 @@
 // How the label of a range of a colour channel is read: a pure, token-based reading (no substring search on the raw label).
-// The label is split in tokens; what names a function is a TOKEN (a whole word, by its root), never a piece of a word.
+// The label is split in tokens; functions are named by whole tokens or token sequences.
 
 /**
  * A token of a label. The tokenisation drops no character: every non-blank character belongs to a token.
- * word: Latin letters (a digit glued to it stays in it: « strobe1 », « r1 »); number; percent; arrow; dash; slash; brackets;
- * sep: ASCII punctuation (« _ », « . », « , »…), which only separates words; other: anything else (a non-Latin word, a symbol).
+ * word: letters from any script (trailing digits stay in the word: « strobe1 », « r1 »); number; percent; arrow; dash; slash; brackets;
+ * sep: ASCII punctuation (« _ », « . », « , »…), which only separates words; other: remaining non-blank characters.
  */
 export type Token =
   | { kind: "word"; text: string }
@@ -78,7 +78,7 @@ const SAFE_WORDS = new Set([
   "sound off", "sound control off", "macro off", "effect off", "spin stop", "rotation stop", "reset off", "tilt reset off", "pan reset off", "reset p t fade off",
 ]);
 
-/** Does the label name a function (a word of a function, or a frequency « per sec », « 1/s »)? */
+/** Does the label name a function by a word, a phrase, a frequency or a speed ramp? */
 export function namesFunction(all: readonly Token[]): boolean {
   const tokens = all.filter((t) => t.kind !== "sep");
   const word = (t: Token | undefined): string | undefined => (t?.kind === "word" ? t.text : undefined);
@@ -90,6 +90,10 @@ export function namesFunction(all: readonly Token[]): boolean {
     // « built in », « built-in »; « per » then a whole unit of time (« per sec », never « per section »)
     if (t.text === "built") return word(next?.kind === "dash" ? tokens[i + 2] : next) === "in";
     if (t.text === "per") return /^(?:s|secs?|seconds?)$/.test(word(next) ?? "");
+    if (word(next) === "time" && /^(?:step|fade|run|running|hold|chase)$/.test(t.text)) return true;
+    if ((t.text === "slow" || t.text === "fast") && (next?.kind === "arrow" || next?.kind === "dash" || word(next) === "to")) {
+      return word(tokens[i + 2]) === (t.text === "slow" ? "fast" : "slow");
+    }
     return false;
   });
 }

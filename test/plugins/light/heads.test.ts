@@ -775,7 +775,7 @@ describe("heads: a cautious deduction", () => {
       // a function beside a colour name
       ["Green or Fade Time", undefined, "function"], ["Red 1 / Program color select", undefined, "function"], ["Cyan color fading", undefined, "function"], ["Blue, auto colour change", undefined, "function"],
       // Fable's 73 tricky labels (review round 14), as the reading answers them. « Runway » is not an effect: the root « run » is tightened to running / runs / runner.
-      // Bare speed qualifiers (« Slow », « Fast », « Slow -> fast », « Faster ») are unknown: no function of their own on a colour channel.
+      // Bare speed qualifiers (« Slow », « Fast », « Faster ») remain levels; a complete speed ramp names a function.
       ["Strobe open", undefined, "level"],
       ["Strobe off", undefined, "level"],
       ["Strobe disabled", undefined, "level"],
@@ -799,7 +799,7 @@ describe("heads: a cautious deduction", () => {
       ["Music control", undefined, "function"],
       ["Red + Green", undefined, "level"],
       ["Warm white 3200K", undefined, "level"],
-      ["Slow -> fast", undefined, "level"],
+      ["Slow -> fast", undefined, "function"],
       ["Speed slow to fast", undefined, "function"],
       ["Macro 1", undefined, "function"],
       ["Stroboscope", undefined, "function"],
@@ -1221,6 +1221,10 @@ describe("heads: a cautious deduction", () => {
       ["Fixture reset (hold 3 seconds)", undefined, "function"],
       ["Reset", undefined, "function"],
       ["Green or Fade Time", undefined, "function"],
+      ["Red or Step Time when Custom 1-10 in Channel 8 is active", undefined, "function"],
+      ["0 - 100% (or STEP TIME when Custom 1-10 is activated)", undefined, "function"],
+      ["Red 0 - 100 % / slow → fast", undefined, "function"],
+      ["Green 0 - 100 % / slow → fast", undefined, "function"],
       ["Red / Strobe", undefined, "function"],
       // review round 19: a ramp to a number or a rate per second is a function again (« No strobe to 10 per second »), a negation widened by « at any speed » is not;
       // a reset switched off is a level (« Tilt reset off »), a reset the preset confirms with an unrecognised label is a function.
@@ -1257,8 +1261,10 @@ describe("heads: a cautious deduction", () => {
       ["Tilt reset off", undefined, "level"],
       ["Preset", undefined, "function"],
       ["Built-in programs", undefined, "function"],
-      ["Slow to fast", undefined, "level"],
-      ["Red slow to fast", undefined, "level"],
+      ["Slow to fast", undefined, "function"],
+      ["Red slow to fast", undefined, "function"],
+      ["Red slow", undefined, "level"],
+      ["Fast red", undefined, "level"],
       ["Strobe / Reset P/T fade off", undefined, "function"],
       ["Strobe / Reset off", undefined, "function"],
       ["Reset off / Strobe", undefined, "function"],
