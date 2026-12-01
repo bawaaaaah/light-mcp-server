@@ -115,6 +115,17 @@ const test = base.extend<{ context_: APIRequestContext; gate: { closing: boolean
   ],
 });
 
+/** The ids of the venues on the machine. */
+const venueIds = async (d: Desk): Promise<string[]> => ((await d.call("venue.list")) as { id: string }[]).map((v) => v.id);
+
+/** Deletes the venues a test left behind (an import or a detach makes one): those not in `before` that no show plays on (venue.delete refuses any other). */
+async function deleteNewVenues(d: Desk, before: readonly string[]): Promise<void> {
+  for (const venue of (await d.call("venue.list")) as { id: string; shows: string[] }[]) {
+    if (!before.includes(venue.id) && venue.shows.length === 0) await d.call("venue.delete", { id: venue.id });
+  }
+  expect((await venueIds(d)).sort(), "no venue left behind").toEqual([...before].sort());
+}
+
 /** The ids of the looks being played now. */
 const activeLooks = async (desk: Desk): Promise<string[]> => ((await desk.call("look.list")) as { id: string; active?: boolean }[]).filter((l) => l.active).map((l) => l.id);
 
@@ -355,6 +366,7 @@ test("guided import: a .qxf added from the browser, then a QLC+ workspace into a
   const definitionIds = async (d: Desk) => ((await d.call("library.list")) as { definitions: { id: string }[] }).definitions.map((x) => x.id).sort();
   const trashIds = async (d: Desk) => ((await d.call("library.trash")) as { id: string }[]).map((x) => x.id).sort();
   const showsBefore = await shows(desk);
+  const venuesBefore = await venueIds(desk);
   const active = showsBefore.find((x) => x.active)!;
   const definitionsBefore = await definitionIds(desk);
   const trashBefore = await trashIds(desk);
@@ -387,6 +399,7 @@ test("guided import: a .qxf added from the browser, then a QLC+ workspace into a
       deletedTrashId = trash;
     }
   });
+  restore("import venue removed", (d) => deleteNewVenues(d, venuesBefore)); // after the show that played on it is gone
   restore("shows back", async (d) => expect((await shows(d)).map((x) => x.id).sort()).toEqual(showsBefore.map((x) => x.id).sort()));
   const createdShow = async () => Promise.race([responses.created ?? Promise.resolve(undefined), new Promise<undefined>((r) => setTimeout(() => r(undefined), 3000))]); // never waits long for a show.create that did not happen
   restore("import show removed", async (d) => {
@@ -4274,6 +4287,7 @@ test("venue: a shared venue says so, asks before deleting a fixture, and detache
   const call = desk.call;
   const shows = (await call("show.list")) as { id: string; venue: string; active: boolean }[];
   const open = shows.find((s) => s.active)!;
+  const venuesBefore = await venueIds(desk);
   await login(page);
   await openPage(page, "Lieu");
   const banner = page.locator(".venue p.hint", { hasText: "Ce lieu est partagé" });
@@ -4281,6 +4295,7 @@ test("venue: a shared venue says so, asks before deleting a fixture, and detache
   await expect(banner).toHaveCount(0);
   // another show on the same venue, not opened: the page hears it and says so
   const other = (await call("show.create", { name: "Show partagé", venue: "current", open: false })) as { id: string };
+  restore("detached venue removed", (d) => deleteNewVenues(d, venuesBefore)); // after the show is back on the first venue and the other deleted
   restore("other show", (d) => d.call("show.delete", { id: other.id }));
   restore("venue back", (d) => d.call("show.venue.set", { venue: open.venue })); // back on the first venue (same show: no reload)
   await expect(banner).toContainText("Show partagé");
@@ -4938,6 +4953,7 @@ test("venue: on a shared venue the DMX mode change offers a venue of this show's
   const call = async (name: string, args: unknown = {}) =>
     ((await (await request.post(`/api/plugins/light/commands/${name}`, { headers: { authorization: "Bearer ui-test-token" }, data: args })).json()) as { result: unknown }).result;
   const open = ((await call("show.list")) as { id: string; venue: string; active: boolean }[]).find((s) => s.active)!;
+  const venuesBefore = ((await call("venue.list")) as { id: string }[]).map((v) => v.id);
   await call("venue.fixture.put", { fixture: modePar() });
   const other = (await call("show.create", { name: "Show voisin", venue: "current", open: false })) as { id: string };
   const modeIn = async (venue: string) => ((await call("venue.fixture.list")) as { id: string; mode: string }[]).find((f) => f.id === "mode-par")?.mode + `@${((await call("venue.list")) as { id: string; active: boolean }[]).find((v) => v.active)!.id === venue ? "open" : "other"}`;
@@ -4976,6 +4992,8 @@ test("venue: on a shared venue the DMX mode change offers a venue of this show's
     await call("show.venue.set", { venue: open.venue });
     await call("show.delete", { id: other.id });
     await call("venue.fixture.delete", { id: "mode-par", force: true });
+    for (const v of (await call("venue.list")) as { id: string; shows: string[] }[]) if (!venuesBefore.includes(v.id) && v.shows.length === 0) await call("venue.delete", { id: v.id }); // the copy the show detached to
+    expect((await call("venue.list")) as unknown[], "no venue left behind").toHaveLength(venuesBefore.length);
   }
   expect(errors).toEqual([]);
 });
