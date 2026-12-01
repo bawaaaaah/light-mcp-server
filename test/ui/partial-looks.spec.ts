@@ -1,5 +1,7 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { command } from "./command.js";
+import { openPage } from "./nav.js";
+import { onceDialog } from "./dialogs.js";
 
 /**
  * Partial looks (docs/specs/engine-effects-timing.md, « Looks partiels »; docs/specs/ui-dashboards.md): the template menu
@@ -41,7 +43,7 @@ async function login(page: Page): Promise<void> {
   await expect(page.locator("header.top")).toBeVisible();
 }
 async function openTemplate(page: Page, name: string): Promise<void> {
-  await page.locator("nav.pages button", { hasText: "Show" }).click();
+  await openPage(page, "Show");
   await page.getByRole("button", { name: "Autres modèles de look" }).click();
   await page.getByRole("menuitem", { name }).click();
 }
@@ -227,12 +229,12 @@ test.describe("launching a partial look never releases a colour look (Show, dash
     await login(page);
     await command(request, "look.go", { id: RED.id });
     // the Show page
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     await page.locator('[data-look="pl-gobo-a"] button.look').click();
     await expect.poll(() => active(request)).toEqual(expect.arrayContaining(["pl-red", "pl-gobo-a"]));
     await command(request, "look.stop", { id: "pl-gobo-a" });
     // a dashboard button, on the Live page
-    await page.locator("nav.pages button", { hasText: "Live" }).click();
+    await openPage(page, "Live");
     await page.getByRole("button", { name: /PL Tableau/ }).click();
     await page.locator(".dgrid button.look", { hasText: "PL Gradateur 60" }).click();
     await expect.poll(() => active(request)).toEqual(expect.arrayContaining(["pl-red", "pl-dim60"]));
@@ -252,7 +254,7 @@ test.describe("launching a partial look never releases a colour look (Show, dash
     await command(request, "look.go", { id: "pl-gobo-a" });
     expect(await active(request)).toEqual(["pl-gobo-a"]); // the user put them in one group: the engine obeys
     await login(page);
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     await page.getByRole("button", { name: "Modifier PL Gobo A" }).click();
     const warnings = page.locator(".look-editor .partial-warnings");
     await expect(warnings).toContainText("groupe exclusif « PL Exclusif »");
@@ -269,7 +271,7 @@ test.describe("launching a partial look never releases a colour look (Show, dash
     await put(request, { id: "pl-empty", name: "PL Vide", canvas: "pl-canvas", technique: { kind: "aucune" } });
     await command(request, "group.put", { group: { id: "pl-excl", name: "PL Exclusif", exclusive: true, members: { looks: ["pl-empty", "pl-gobo-a"] } } });
     await login(page);
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     const loaded = Promise.all(["group.list", "look.list"].map((name) => page.waitForResponse((response) => response.url().endsWith(`/commands/${name}`))));
     await page.getByRole("button", { name: "Modifier PL Gobo A" }).click();
     await Promise.all((await loaded).map((response) => response.finished()));
@@ -448,7 +450,7 @@ test.describe("the editor: templates, several fixtures, percentages, names", () 
 
   test("Look couleur stays the default of « + Nouveau look »", async ({ page }) => {
     await login(page);
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     await page.getByRole("button", { name: "+ Nouveau look" }).click();
     const editor = page.locator(".look-editor");
     await expect(editor.getByLabel("Technique")).toHaveValue("plat");
@@ -484,7 +486,7 @@ test.describe("a value per fixture", () => {
     await put(request, { ...raw("pl-gobo-diff", "PL Gobo différent", { [GOBO]: 20 }, ["pl-a", "pl-b"]), channels: { targets: [{ fixture: "pl-a", offset: GOBO }, { fixture: "pl-b", offset: GOBO }], steps: [[20, 30]] } });
     await put(request, raw("pl-gobo-same", "PL Gobo commun", { [GOBO]: 20 }, ["pl-a", "pl-b"]));
     await login(page);
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     await page.getByRole("button", { name: "Modifier PL Gobo différent" }).click();
     const editor = page.locator(".look-editor");
     const one = editor.getByLabel("pas 1 · Lyre Un · Gobo Wheel", { exact: true });
@@ -506,7 +508,7 @@ test.describe("a value per fixture", () => {
   test("typing key by key never merges two lyres whose values meet on the way", async ({ page, request }) => {
     await put(request, { ...raw("pl-dim-typing", "PL Gradateurs", { [DIM]: 153 }, ["pl-a", "pl-b"]), channels: { targets: [{ fixture: "pl-a", offset: DIM }, { fixture: "pl-b", offset: DIM }], steps: [[153, 13]] } }); // 60 % and 5 %
     await login(page);
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     await page.getByRole("button", { name: "Modifier PL Gradateurs" }).click();
     const editor = page.locator(".look-editor");
     const percentOne = editor.getByLabel("pas 1 · Lyre Un · Dimmer · en %", { exact: true });
@@ -535,7 +537,7 @@ test.describe("a value per fixture", () => {
   test("a lyre added with another value keeps its own column, through the typing", async ({ page, request }) => {
     await put(request, { ...raw("pl-dim-add", "PL Ajout", { [DIM]: 64 }, ["pl-a"]) });
     await login(page);
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     await page.getByRole("button", { name: "Modifier PL Ajout" }).click();
     const editor = page.locator(".look-editor");
     await editor.getByRole("checkbox", { name: "Lyre Deux" }).check();
@@ -560,7 +562,7 @@ test.describe("a value per fixture", () => {
   test("adding another channel leaves the columns the user merged merged", async ({ page, request }) => {
     await put(request, { ...raw("pl-dim-merge", "PL Fusion", { [DIM]: 153 }, ["pl-a", "pl-b"]), channels: { targets: [{ fixture: "pl-a", offset: DIM }, { fixture: "pl-b", offset: DIM }], steps: [[64, 255]] } });
     await login(page);
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     await page.getByRole("button", { name: "Modifier PL Fusion" }).click();
     const editor = page.locator(".look-editor");
     const split = editor.getByRole("checkbox", { name: "Une valeur par projecteur" });
@@ -595,7 +597,7 @@ test.describe("a value per fixture", () => {
     ] } }));
     await put(request, { ...raw("pl-dim-twin", "PL Jumeaux", { [DIM]: 153 }, ["pl-a", "pl-b"]), channels: { targets: [{ fixture: "pl-a", offset: DIM }, { fixture: "pl-b", offset: DIM }], steps: [[64, 255]] } });
     await login(page);
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     await page.getByRole("button", { name: "Modifier PL Jumeaux" }).click();
     const editor = page.locator(".look-editor");
     const split = editor.getByRole("checkbox", { name: "Une valeur par projecteur" });
@@ -613,7 +615,7 @@ test.describe("a value per fixture", () => {
   test("the badge of the Show list is at least 12 px", async ({ page, request }) => {
     await put(request, raw("pl-gobo-a", "PL Gobo A", { [GOBO]: 20 }));
     await login(page);
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     const size = await page.locator('[data-look="pl-gobo-a"] .look-kind-pill').evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
     expect(size).toBeGreaterThanOrEqual(12);
   });
@@ -624,7 +626,7 @@ test.describe("sub-looks: the partial looks are proposed with their badge", () =
     await put(request, raw("pl-gobo-a", "PL Gobo A", { [GOBO]: 20 }));
     await put(request, { ...RED, id: "pl-parent", name: "PL Parent" });
     await login(page);
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     await page.getByRole("button", { name: "Modifier PL Parent" }).click();
     const editor = page.locator(".look-editor");
     const section = editor.locator(".sub-look-editor");
@@ -652,7 +654,7 @@ test.describe("the badge on the Live buttons", () => {
     await put(request, { id: "pl-move-c", name: "PL Mouvement", canvas: "pl-canvas", technique: { kind: "aucune" }, move: { shape: "fixe" } });
     await command(request, "dashboard.put", { dashboard: { id: "pl-board", name: "PL Tableau", widgets: [RED.id, "pl-gobo-a", "pl-dim60", "pl-move-c", "pl-mix"].map((look, x) => ({ id: `pl-w${x}`, kind: "look", x, y: 0, w: 1, h: 1, target: look })) } });
     await login(page);
-    await page.locator("nav.pages button", { hasText: "Live" }).click();
+    await openPage(page, "Live");
     await page.getByRole("button", { name: /PL Tableau/ }).click();
     const pill = (name: string) => page.locator(".dgrid button.look", { hasText: name }).locator(".look-kind-pill");
     await expect(pill("PL Gobo A")).toHaveText("gobo");
@@ -667,7 +669,7 @@ test.describe("D10: the new movement look of the sub-looks leaves no orphan", ()
   test("closing the parent without saving deletes the movement look made from it; saving keeps it linked", async ({ page, request }) => {
     await put(request, { ...RED, id: "pl-parent", name: "PL Parent" });
     await login(page);
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     const before = (await command<{ id: string }[]>(request, "look.list")).map((l) => l.id);
     const makeChild = async (name: string) => {
       const editor = page.locator(".look-editor").first();
@@ -721,7 +723,7 @@ test.describe("D10: the new movement look of the sub-looks leaves no orphan", ()
     owned.push("pl-enfant-restauration");
     const versions = page.locator(".look-editor .versions");
     await versions.getByText("Versions précédentes", { exact: true }).click();
-    page.once("dialog", (dialog) => void dialog.accept());
+    onceDialog(page, (dialog) => void dialog.accept());
     await versions.getByRole("button", { name: "Restaurer", exact: true }).first().click();
     await expect(page.locator(".look-editor")).toHaveCount(0);
     expect((await command<{ id: string }[]>(request, "look.list")).map((l) => l.id)).not.toContain("pl-enfant-restauration");
@@ -732,7 +734,7 @@ test.describe("D10: a deletion refused for good", () => {
   test("Fermer says the movement look stays, then leaves anyway", async ({ page, request }) => {
     await put(request, { ...RED, id: "pl-parent", name: "PL Parent" });
     await login(page);
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     await page.getByRole("button", { name: "Modifier PL Parent" }).click();
     const editor = page.locator(".look-editor").first();
     await editor.getByRole("button", { name: "Nouveau look de mouvement" }).click();
@@ -756,7 +758,7 @@ test.describe("D10: a restoration followed by a refused cleanup", () => {
     await put(request, { ...RED, id: "pl-parent", name: "PL Parent" });
     await put(request, { ...RED, id: "pl-parent", name: "PL Parent", technique: { kind: "plat", color: "#00ff00" } }); // a version to restore
     await login(page);
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     await page.getByRole("button", { name: "Modifier PL Parent" }).click();
     const editor = page.locator(".look-editor").first();
     await editor.getByRole("button", { name: "Nouveau look de mouvement" }).click();
@@ -768,7 +770,7 @@ test.describe("D10: a restoration followed by a refused cleanup", () => {
     await page.route("**/commands/look.delete", (route) => route.fulfill({ status: 409, json: { error: "Suppression refusée" } }));
     const versions = editor.locator(".versions");
     await versions.getByText("Versions précédentes", { exact: true }).click();
-    page.once("dialog", (dialog) => void dialog.accept());
+    onceDialog(page, (dialog) => void dialog.accept());
     await versions.getByRole("button", { name: "Restaurer", exact: true }).first().click();
     await expect(editor.getByRole("alert")).toContainText("reste dans le Show");
     // the restoration is done: the old draft must not be saved over it
@@ -790,7 +792,7 @@ test.describe("touch and keyboard", () => {
 
   test("every control of the template flow is at least 44 px to the finger", async ({ page }) => {
     await login(page);
-    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await openPage(page, "Show");
     const small = async (locators: ReturnType<Page["locator"]>[]) => {
       const out: string[] = [];
       for (const locator of locators) for (const box of await locator.evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { name: (el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 40), w: r.width, h: r.height }; }))) if (box.h < 43.5 || box.w < 43.5) out.push(`${box.name} ${Math.round(box.w)}×${Math.round(box.h)}`);
@@ -863,7 +865,7 @@ test("Tab wraps in the look editor opened from the Live widget menu", async ({ p
   await put(request, raw("pl-gobo-a", "PL Gobo A", { [GOBO]: 20 }));
   await command(request, "dashboard.put", { dashboard: { id: "pl-board", name: "PL Tableau", widgets: [{ id: "pl-w0", kind: "look", x: 0, y: 0, w: 1, h: 1, target: "pl-gobo-a" }] } });
   await login(page);
-  await page.locator("nav.pages button", { hasText: "Live" }).click();
+  await openPage(page, "Live");
   await page.getByRole("button", { name: /PL Tableau/ }).click();
   await page.locator(".dgrid button.look", { hasText: "PL Gobo A" }).click({ button: "right" });
   await page.getByRole("dialog", { name: "Réglages du widget" }).getByRole("button", { name: "✎ Avancé" }).click();

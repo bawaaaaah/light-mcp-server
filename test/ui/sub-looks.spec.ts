@@ -133,7 +133,10 @@ test("T29: in the movement look opened over a look's editor, Tab and Shift+Tab m
     const one = await stops("index");
     await page.keyboard.press("Tab");
     const two = await stops("index");
-    expect([start.at, one.at, two.at]).toEqual([0, 1, 2]); // two distinct controls of the child, in order
+    // two distinct controls of the child, in order (the browser goes from a radio group to the next control, not to its other radio)
+    expect(start.at).toBe(0);
+    expect(one.at).toBeGreaterThan(start.at);
+    expect(two.at).toBeGreaterThan(one.at);
     await stops("last");
     await page.keyboard.press("Tab");
     expect((await stops("index")).at).toBe(0); // the last to the first of the child, not to the parent's
