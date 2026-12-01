@@ -4,7 +4,7 @@
  * backups kept on the server. A show is a folder under <dataRoot>/shows and plays on the venue its
  * show.json names; everything is saved as it changes, so « Enregistrer sous » is a copy.
  */
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { withArchivePacker, readArchive, type ArchiveManifest, type RestorePreview, type RestoreResult } from "../data/archive.js";
@@ -160,12 +160,20 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
     ));
   };
   /** Venue folders, and the shows that play on each. */
+  /** A venue is a folder (a link to one counts), as venue.list shows them; a plain file or a broken link is not one. */
+  const isVenueDir = (id: string) => {
+    try {
+      return statSync(path.join(venuesDir, id)).isDirectory();
+    } catch {
+      return false;
+    }
+  };
   const venueIds = () => (existsSync(venuesDir) ? readdirSync(venuesDir)
-    .filter((id) => ID_RE.test(id) && !preparingVenues.has(id) && statSync(path.join(venuesDir, id)).isDirectory()) : []);
+    .filter((id) => ID_RE.test(id) && !preparingVenues.has(id) && isVenueDir(id)) : []);
   const showsOn = (venueId: string, except?: string) => showsOnVenueOrThrow(s.dataRoot, venueId, except).map((x) => x.id);
   const knownVenue = (id: string) => {
     requirePublishedVenue(id);
-    if (!ID_RE.test(id) || !existsSync(path.join(venuesDir, id))) throw new Error(say(`lieu inconnu : ${id}`, `unknown venue: ${id}`));
+    if (!ID_RE.test(id) || !isVenueDir(id)) throw new Error(say(`lieu inconnu : ${id}`, `unknown venue: ${id}`));
   };
   /** The venue a show.json names, refused when it is not an id (a hand-edited or restored file must not reach outside data/venues). */
   const venueOf = (showId: string) => {
@@ -321,7 +329,17 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
       knownVenue(id); // before the lock: a venue still being copied says so, rather than « another write is in progress »
       if (id === s.current().venue) throw new CommandError("failed", say("impossible de supprimer le lieu du show ouvert : ouvrir un autre show d'abord", "the open show's venue cannot be deleted: open another show first"));
       return withDefinitionLocks(sharedDefinitions, false, () => {
-        const users = showsOnVenueOrThrow(s.dataRoot, id).map(({ id: show, settings }) => (settings.name && settings.name !== show ? `${settings.name} (${show})` : show));
+        const label = ({ id: show, settings }: { id: string; settings: ShowSettings }) => (settings.name && settings.name !== show ? `${settings.name} (${show})` : show);
+      const users = showsOnVenueOrThrow(s.dataRoot, id).map(label);
+      // a venue reached under another id by a link (data/venues/tour -> salle) is used through that id: moving the folder would break those shows.
+      // A link itself is moved alone (rename and the copy fallback both keep it a link), so it has no such alias.
+      if (!lstatSync(path.join(venuesDir, id)).isSymbolicLink()) {
+        const real = realpathSync(path.join(venuesDir, id));
+        for (const other of readdirSync(venuesDir)) {
+          if (other === id || !ID_RE.test(other) || !isVenueDir(other) || realpathSync(path.join(venuesDir, other)) !== real) continue;
+          users.push(...showsOnVenueOrThrow(s.dataRoot, other).map((x) => `${label(x)} via ${other}`));
+        }
+      }
         if (users.length) {
           throw new CommandError("failed", say(
             `le lieu « ${id} » sert encore à ${users.length > 1 ? "des shows" : "un show"} : ${users.join(", ")}. Les rattacher à un autre lieu (show.venue.set) ou les supprimer d'abord.`,

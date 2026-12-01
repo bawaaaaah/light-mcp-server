@@ -1,7 +1,7 @@
 import express from "express";
 import { EventEmitter, once } from "node:events";
 import { expect } from "chai";
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, lstatSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { errorHandler } from "../../../src/core/http-errors.js";
@@ -357,6 +357,28 @@ describe("show files (new, open, duplicate, reset, backups)", () => {
       writeFileSync(join(dataRoot, "shows", "brouillon_2", "show.json"), JSON.stringify({ name: "B", venue: "default" }));
       const moved = (await run("show.delete", { id: "brouillon_2" })) as { movedTo: string };
       expect(moved.movedTo.endsWith("-brouillon_2")).to.equal(true);
+    });
+
+    it("refuses a plain file under data/venues, which venue.list does not show", async () => {
+      writeFileSync(join(dataRoot, "venues", "notes"), "not a venue");
+      expect((await venues()).map((v) => v.id)).to.not.include("notes");
+      const refused = await run("venue.delete", { id: "notes" }).then(() => "deleted", (e: Error) => e.message);
+      expect(refused).to.match(/lieu inconnu|unknown venue/);
+      expect(readFileSync(join(dataRoot, "venues", "notes"), "utf8")).to.equal("not a venue");
+    });
+
+    it("refuses a venue a show uses through a link, and moves a link alone", async () => {
+      await emptyDefault();
+      symlinkSync("default", join(dataRoot, "venues", "tour"));
+      await run("show.venue.set", { show: "default", venue: "tour" });
+      const refused = await run("venue.delete", { id: "default" }).then(() => "deleted", (e: Error) => e.message);
+      expect(refused).to.contain("via tour");
+      expect(existsSync(join(dataRoot, "venues", "default", "fixtures"))).to.equal(true);
+      await run("show.venue.set", { show: "default", venue: "default" }); // the show is back on the real folder: only the link is free to go
+      const moved = (await run("venue.delete", { id: "tour" })) as { movedTo: string };
+      expect(lstatSync(join(dataRoot, moved.movedTo)).isSymbolicLink()).to.equal(true); // the link, not the folder it points to
+      expect(existsSync(join(dataRoot, "venues", "tour"))).to.equal(false);
+      expect(existsSync(join(dataRoot, "venues", "default", "fixtures"))).to.equal(true);
     });
 
     it("needs the administrator right, as show.delete does", () => {
