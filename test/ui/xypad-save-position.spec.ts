@@ -411,6 +411,46 @@ test("a zone aim still on its way counts as the pad sending: nothing saved until
   }
 });
 
+test("while the dashboard is arranged, neither a click nor Enter on the button opens the window", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await login(page);
+  await withPad(page, async (cell) => {
+    await page.getByRole("button", { name: "Modifier la disposition" }).click();
+    const button = cell.getByRole("button", { name: "Enregistrer la position" });
+    await expect(button, "not disabled: the widget is still selected and moved").toBeEnabled();
+    try {
+      // the arranged grid lays its own layer over the cells: the click is sent to the button itself
+      await button.dispatchEvent("click");
+      await button.focus();
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(300);
+      await expect(page.getByRole("form", { name: "Enregistrer la position" })).toHaveCount(0);
+    } finally {
+      await page.getByRole("button", { name: "Quitter sans enregistrer" }).click();
+    }
+  });
+});
+
+test("a save the server refuses is said in the window, which stays open with the name", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await login(page);
+  await withPad(page, async (cell) => {
+    await page.route("**/commands/position.preset.save", (route) => route.fulfill({ status: 422, contentType: "application/json", body: JSON.stringify({ error: "Refusé par le serveur (essai)" }) }));
+    try {
+      await tapPad(page, cell, 0.6, 0.4);
+      await cell.getByRole("button", { name: "Enregistrer la position" }).click();
+      const dialog = saveWindow(page);
+      await dialog.getByRole("textbox", { name: "Nom" }).fill("Refus XY");
+      await dialog.getByRole("button", { name: "Enregistrer", exact: true }).click();
+      await expect(dialog.getByRole("alert")).toHaveText("Refusé par le serveur (essai)");
+      await expect(dialog.getByRole("textbox", { name: "Nom" })).toHaveValue("Refus XY");
+      await expect(dialog, "still open").toBeVisible();
+    } finally {
+      await page.unroute("**/commands/position.preset.save");
+    }
+  });
+});
+
 test("on a phone the button and the window are finger-sized and nothing spills sideways", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await login(page);
