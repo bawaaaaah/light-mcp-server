@@ -12,6 +12,7 @@ import { XyPad } from "./XyPad";
 import { ManualCalibration, type Mark } from "./ManualCalibration";
 import { useMotionLock } from "../hooks/useMotionLock";
 import { useTopicRead } from "../hooks/useTopic";
+import { control } from "../ws";
 import { stricter } from "../motionLock";
 import { onManualCalibration } from "../calibrationLink";
 import { parseNumber } from "../manualCalibration";
@@ -42,6 +43,9 @@ function useStandby(): {
     void attempt; // a new attempt is a new read
     setFailed(false);
     setKnown(false);
+    // only an answer that an event can follow: with the live link down, nothing would say that the output went live
+    // afterwards, so what HTTP answers is not taken (the state stays unknown until the link is back and read again)
+    if (!control.online) return Promise.reject(new Error("live link down"));
     return lightState();
   }, [attempt]);
   const state = useTopicRead<{ standby?: boolean } | null>("light:state", read, null, {

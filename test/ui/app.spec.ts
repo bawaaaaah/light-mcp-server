@@ -7434,6 +7434,48 @@ test("manual calibration: a live output said by a refused aim is not kept when t
   expect(errors.filter((e) => !/Failed to load resource.*position\.aim/.test(e))).toEqual([]);
 });
 
+test("manual calibration: with the link cut, « Réessayer » reads nothing that could be taken for a standby", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  let down = false;
+  const sockets: WebSocketRoute[] = [];
+  await page.routeWebSocket(/\/api\/ws/, (ws) => {
+    if (down) {
+      void ws.close();
+      return;
+    }
+    sockets.push(ws);
+    ws.connectToServer();
+  });
+  let reads = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/plugins/light/state")) reads++;
+  });
+  await login(page);
+  const spot = await calSetup(page);
+  try {
+    await asDesk(page, "output.standby", { on: true });
+    const box = await calOpenManual(page, { confirm: false, aim: false });
+    await expect(box.getByTestId("cal-output")).toContainText("Sortie en veille");
+    down = true;
+    for (const ws of sockets) void ws.close();
+    await expect(box.getByRole("button", { name: "Réessayer" })).toBeVisible();
+    reads = 0;
+    // HTTP still answers (standby), but no event could say that the output goes live afterwards: not taken
+    await box.getByRole("button", { name: "Réessayer" }).click();
+    await page.waitForTimeout(700);
+    expect(await box.getByTestId("cal-output").innerText()).not.toContain("Sortie en veille");
+    await expect(box.getByRole("button", { name: "Réessayer" })).toBeVisible();
+    await expect(box.getByRole("group", { name: "La lyre va bouger en direct" })).toBeVisible();
+    expect(reads).toBe(0);
+  } finally {
+    down = false;
+    await asDesk(page, "output.standby", { on: false }).catch(() => undefined);
+    await calRestore(page, spot);
+  }
+  expect(errors).toEqual([]);
+});
+
 test("manual calibration: the correction pad moves the head around the aim, then the gap is corrected on the mark", async ({ page }) => {
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1400, height: 900 });
