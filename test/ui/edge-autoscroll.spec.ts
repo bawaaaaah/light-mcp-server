@@ -177,6 +177,16 @@ test.describe("edge autoscroll", () => {
       await page.waitForTimeout(500);
       expect(await stripTop(), "the strip scrolls under the still mouse").toBeGreaterThan(0);
       await expect.poll(() => strip.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop), { timeout: 10_000 }).toBeLessThan(2);
+      // the strip at its stop, then held on the window's bottom edge: the dialog may scroll, never the page behind it
+      await page.evaluate(() => {
+        const spacer = document.createElement("div");
+        spacer.style.height = "3000px";
+        document.body.appendChild(spacer); // the page behind has room to scroll
+      });
+      const behind = await scrollY(page);
+      await page.mouse.move(x, 898, { steps: 4 });
+      await page.waitForTimeout(1200);
+      expect(await scrollY(page), "the page behind the dialog stays still").toBe(behind);
       // dropped on the strip, after its last square (a drop away from the strip cancels)
       const lastCell = (await editor.locator("[data-cell]").last().boundingBox())!;
       await page.mouse.move(lastCell.x + lastCell.width - 2, lastCell.y + lastCell.height / 2, { steps: 4 });

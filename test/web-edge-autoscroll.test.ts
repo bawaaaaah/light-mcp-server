@@ -42,6 +42,8 @@ describe("edge autoscroll: which area scrolls", () => {
     const areas = [area(100, 500, { before: 0, after: 300 }), area(0, 800, { before: 0, after: 2000 })];
     expect(chooseScroll(areas, "y", 50, 495, MAX)?.area).to.equal(0); // near the list's bottom
     expect(chooseScroll(areas, "y", 50, 300, MAX)).to.equal(null); // in the middle of both
+    // in the zones of both (a list ending near the window's bottom): the list first
+    expect(chooseScroll([area(100, 795, { before: 0, after: 300 }), area(0, 800, { before: 0, after: 2000 })], "y", 50, 790, MAX)?.area).to.equal(0);
   });
 
   it("an inner area against its stop hands over to the next one, and none at all stops", () => {

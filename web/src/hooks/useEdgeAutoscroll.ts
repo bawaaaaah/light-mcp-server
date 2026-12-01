@@ -1,16 +1,5 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, type RefObject } from "react";
 import { AUTOSCROLL_TUNING, createEdgeAutoscroller, type EdgeAutoscroller, type EdgeBox, type ScrollArea } from "../edge-autoscroll";
-
-export interface EdgeAutoscrollOptions {
-  /**
-   * After a scroll step, what is dragged is placed again under the still pointer. By default the last pointer move is
-   * played again where it went (a captured element, or the element under the pointer): the drag's own move handler
-   * reads the new layout, nothing else to wire.
-   */
-  onScroll?: (x: number, y: number) => void;
-  /** An HTML5 drag (draggable, dataTransfer) that starts with this event is one of ours: it scrolls too. */
-  html5?: (e: DragEvent) => boolean;
-}
 
 const SCROLLS = /^(auto|scroll|overlay)$/;
 
@@ -22,7 +11,10 @@ function scrollChain(el: Element | null): { el: Element; x: boolean; y: boolean 
     const s = getComputedStyle(at);
     const x = SCROLLS.test(s.overflowX);
     const y = SCROLLS.test(s.overflowY);
-    if (x || y) chain.push({ el: at, x, y });
+    if (!x && !y) continue;
+    chain.push({ el: at, x, y });
+    // a scroll boundary (a dialog's backdrop: overscroll-behavior contain): the page behind it never scrolls
+    if (s.overscrollBehaviorX !== "auto" || s.overscrollBehaviorY !== "auto") return chain;
   }
   chain.push({ el: page, x: true, y: true });
   return chain;
@@ -53,15 +45,14 @@ function measure(link: { el: Element; x: boolean; y: boolean }): ScrollArea {
 const reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /**
- * Scrolls what holds `ref` while one of its drags nears an edge (edge-autoscroll.ts): while `active` (a pointer drag,
- * mouse, pen or finger), and for each HTML5 drag `options.html5` recognises. The pointer is followed on the window;
- * a release, a `pointercancel` or Escape ends it. Opt-in: only the drags that call it scroll (a pad never does).
+ * Scrolls what holds `ref` while one of its drags nears an edge (edge-autoscroll.ts), for as long as `active` says the
+ * pointer drag lasts (mouse, pen or finger). The pointer is followed on the window; a release, a `pointercancel` or
+ * Escape ends it. After each scroll step the last pointer move is played again where it went (a captured element, or
+ * the element under the pointer): the drag's own move handler places what it carries under the still pointer, nothing
+ * else to wire. Opt-in: only the drags that call it scroll (a pad never does). Not for HTML5 drags (draggable): the
+ * browser already scrolls near the edges during those, and both together went twice as fast.
  */
-export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolean, options: EdgeAutoscrollOptions = {}): void {
-  const opts = useRef(options);
-  opts.current = options;
-  const html5Wanted = options.html5 !== undefined;
-
+export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolean): void {
   /** One drag's loop: its chain of areas, measured from where the drag is. */
   const session = (onScrolled: (x: number, y: number) => void): EdgeAutoscroller => {
     const chain = scrollChain(ref.current);
@@ -96,7 +87,6 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
     let lastMove: PointerEvent | null = null;
     let done = false;
     const loop = session((x, y) => {
-      if (opts.current.onScroll) return opts.current.onScroll(x, y);
       const e = lastMove;
       if (!e) return;
       // where the last move went (a captured element keeps it), or what is under the pointer once that one is gone
@@ -148,38 +138,6 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
       window.removeEventListener("keydown", key, true);
       window.removeEventListener("touchmove", touch, true);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- one session per drag; the ref and options are read live
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one session per drag; the ref is read when it starts
   }, [active]);
-
-  // an HTML5 drag: no pointer events while it lasts, the browser's dragover says where it is (and fires by itself,
-  // the pointer still: nothing to play again)
-  useEffect(() => {
-    if (!html5Wanted) return;
-    let loop: EdgeAutoscroller | null = null;
-    const over = (e: DragEvent) => loop?.point(e.clientX, e.clientY);
-    const end = () => {
-      loop?.stop();
-      loop = null;
-      window.removeEventListener("dragover", over, true);
-      window.removeEventListener("drop", end, true);
-      window.removeEventListener("dragend", end, true);
-      window.removeEventListener("keydown", key, true);
-    };
-    const key = (e: KeyboardEvent) => e.key === "Escape" && end();
-    // heard after the element's own handler (React listens below the document): its dataTransfer is filled
-    const start = (e: DragEvent) => {
-      if (loop || !opts.current.html5?.(e)) return;
-      loop = session(() => undefined);
-      window.addEventListener("dragover", over, true);
-      window.addEventListener("drop", end, true);
-      window.addEventListener("dragend", end, true);
-      window.addEventListener("keydown", key, true);
-    };
-    document.addEventListener("dragstart", start);
-    return () => {
-      document.removeEventListener("dragstart", start);
-      end();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the predicate is read live
-  }, [html5Wanted]);
 }

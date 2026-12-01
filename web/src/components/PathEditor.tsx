@@ -19,7 +19,6 @@ import { SegmentedRadio } from "./SegmentedRadio";
 import { moveStop, typedNumber } from "../path-edit";
 import type { PositionRow } from "../hooks/usePositions";
 import { PathAxesPad } from "./PathAxesPad";
-import { useEdgeAutoscroll } from "../hooks/useEdgeAutoscroll";
 import type { Position } from "../hooks/useMotionHeads";
 import type { TargetRow } from "../hooks/useTargets";
 
@@ -210,8 +209,6 @@ export function PathEditor({
   const dragged = useRef<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
   const list = useRef<HTMLOListElement | null>(null);
-  // a stop dragged near the top or the bottom of the editor's window scrolls it (edge-autoscroll.ts)
-  useEdgeAutoscroll(list, false, { html5: (e) => e.target instanceof Node && Boolean(list.current?.contains(e.target)) });
   const heading = useRef<HTMLHeadingElement | null>(null);
   const zoneById = useMemo(() => new Map(zones.map((z) => [z.id, z])), [zones]);
   remember("zone", zones);

@@ -186,8 +186,8 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   const gridAt = useRef({ left: 0, top: 0 });
   /** A widget is held (moved or resized): near an edge, what holds the grid scrolls (edge-autoscroll.ts). */
   const [holding, setHolding] = useState(false);
-  // a palette chip dragged over the grid scrolls it as well
-  useEdgeAutoscroll(gridRef, holding, { html5: (e) => edit && Boolean(e.dataTransfer?.types.includes(DRAG_TYPE)) });
+  // (a palette chip is an HTML5 drag: the browser scrolls near the edges by itself)
+  useEdgeAutoscroll(gridRef, holding);
   const startDrag = (e: React.PointerEvent, w: Widget, mode: Handle) => {
     const grid = gridRef.current;
     if (!edit || !grid || !dash || e.button !== 0) return;
