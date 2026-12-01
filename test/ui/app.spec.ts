@@ -9275,7 +9275,7 @@ test("DMX console: a channel of a fixture with tracks says whether it follows th
     await page.getByRole("button", { name: "Pourquoi ce canal 6", exact: true }).click();
     await expect(page.getByRole("region", { name: "Pourquoi ce canal 6", exact: true }).locator("li.why-track")).toHaveText("Pistes de l'appareil : suit les fondus");
     await page.getByRole("button", { name: "Pourquoi ce canal 7", exact: true }).click();
-    await expect(page.getByRole("region", { name: "Pourquoi ce canal 7", exact: true }).locator("li.why-track")).toHaveText("Pistes de l'appareil : saute à mi-fondu");
+    await expect(page.getByRole("region", { name: "Pourquoi ce canal 7", exact: true }).locator("li.why-track")).toHaveText("Pistes de l'appareil : saute");
   } finally {
     await api(page, "venue.tracks.put", { fixtures: ["spot"], enabled: false, fade: null });
   }

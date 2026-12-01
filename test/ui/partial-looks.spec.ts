@@ -149,6 +149,35 @@ test.describe("the bytes of partial looks (scenarios a to e of the report, and w
     expect((await bytes(request, "pl-a")).dim).toBe(255); // the colour's dimmer is back
   });
 
+  test("the grand master doses the raw dimmer on every fixture without dosing the gobo", async ({ request }) => {
+    const { grandMaster } = await command<{ grandMaster: number }>(request, "show.settings");
+    await put(request, raw("pl-master", "PL Grand master", { [DIM]: 153, [GOBO]: 20 }));
+    try {
+      await command(request, "grandmaster.set", { level: 1 });
+      await command(request, "look.go", { id: "pl-master" });
+      await expect.poll(() => bytes(request, "pl-a")).toMatchObject({ dim: 153, gobo: 20 });
+      await command(request, "grandmaster.set", { level: 0.25 });
+      for (const id of ["pl-a", "pl-b"]) {
+        await expect.poll(() => bytes(request, id)).toMatchObject({ dim: 38, gobo: 20 });
+      }
+    } finally {
+      await command(request, "grandmaster.set", { level: grandMaster });
+    }
+  });
+
+  test("the raw dimmer releases through intermediate values before the painted level returns", async ({ request }) => {
+    await put(request, { ...raw("pl-fading-dim", "PL Gradateur avec sortie", { [DIM]: 153 }), timing: { exitFade: 2 } });
+    await command(request, "look.go", { id: RED.id });
+    await command(request, "look.go", { id: "pl-fading-dim" });
+    await expect.poll(async () => (await bytes(request, "pl-a")).dim).toBe(153);
+    await command(request, "look.stop", { id: "pl-fading-dim" });
+    await expect.poll(async () => {
+      const { dim } = await bytes(request, "pl-a");
+      return dim > 153 && dim < 255;
+    }).toBe(true);
+    await expect.poll(async () => (await bytes(request, "pl-a")).dim).toBe(255);
+  });
+
   test("d. a movement look over colour and gobo: last launched wins, the stop gives the position back", async ({ request }) => {
     await put(request, raw("pl-gobo-a", "PL Gobo A", { [GOBO]: 20 }));
     const move = (id: string, pan: number, tilt: number) => ({ id, name: id, canvas: "pl-canvas", technique: { kind: "aucune" }, move: { shape: "fixe", center: { pan, tilt } } });
@@ -233,6 +262,21 @@ test.describe("launching a partial look never releases a colour look (Show, dash
     await page.getByRole("button", { name: "Modifier PL Gobo A" }).click();
     await expect(page.locator(".look-editor .partial-warnings")).toContainText("n'éclaire pas"); // out of the group: only the light warning is left
     await expect(page.locator(".look-editor .partial-warnings")).not.toContainText("exclusif");
+  });
+
+  test("an empty no-technique peer does not trigger the colour warning", async ({ page, request }) => {
+    await put(request, raw("pl-gobo-a", "PL Gobo A", { [GOBO]: 20 }));
+    await put(request, { id: "pl-empty", name: "PL Vide", canvas: "pl-canvas", technique: { kind: "aucune" } });
+    await command(request, "group.put", { group: { id: "pl-excl", name: "PL Exclusif", exclusive: true, members: { looks: ["pl-empty", "pl-gobo-a"] } } });
+    await login(page);
+    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    const loaded = Promise.all(["group.list", "look.list"].map((name) => page.waitForResponse((response) => response.url().endsWith(`/commands/${name}`))));
+    await page.getByRole("button", { name: "Modifier PL Gobo A" }).click();
+    await Promise.all((await loaded).map((response) => response.finished()));
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    const warning = page.locator(".look-editor .partial-warnings");
+    await expect(warning).toContainText("n'éclaire pas");
+    await expect(warning).not.toContainText("groupe exclusif");
   });
 });
 
@@ -363,6 +407,45 @@ test.describe("the editor: templates, several fixtures, percentages, names", () 
     expect(await bytes(request, "pl-a")).toMatchObject({ dim: 255 });
   });
 
+  test("a late current-position response cannot replace the center", async ({ page, request }) => {
+    await login(page);
+    const initial = page.waitForResponse((response) => response.url().endsWith("/commands/position.list"));
+    await openTemplate(page, "Déplacement seul");
+    await (await initial).finished();
+    const editor = page.locator(".look-editor");
+    await nameField(editor).fill("PL Centre après requête");
+    await editor.locator("label.field", { hasText: /^Canevas/ }).locator("select").selectOption("pl-canvas");
+
+    const url = "**/commands/position.list";
+    let notifyArrival!: () => void;
+    let releaseResponse!: () => void;
+    const arrived = new Promise<void>((resolve) => { notifyArrival = resolve; });
+    const release = new Promise<void>((resolve) => { releaseResponse = resolve; });
+    await page.route(url, async (route) => {
+      notifyArrival();
+      await release;
+      await route.fulfill({ json: { result: SPOTS.map(([id]) => ({ id, sent: { pan: 0.25, tilt: 0.75 } })) } });
+    }, { times: 1 });
+    try {
+      await editor.getByRole("radio", { name: "Position actuelle des lyres" }).check();
+      await arrived;
+      await editor.getByRole("radio", { name: "Centre", exact: true }).check();
+      const response = page.waitForResponse((res) => res.url().endsWith("/commands/position.list"));
+      releaseResponse();
+      await (await response).finished();
+      await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    } finally {
+      releaseResponse();
+    }
+
+    await expect(editor.getByRole("radio", { name: "Centre", exact: true })).toBeChecked();
+    owned.push("pl-centre-apres-requete");
+    await editor.getByRole("button", { name: "Enregistrer", exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    const saved = await command<{ move: { at: { path: { stops: unknown[] } } } }>(request, "look.get", { id: "pl-centre-apres-requete" });
+    expect(saved.move.at.path.stops).toEqual([{ axes: { common: { pan: 0.5, tilt: 0.5 } } }]);
+  });
+
   test("Look couleur stays the default of « + Nouveau look »", async ({ page }) => {
     await login(page);
     await page.locator("nav.pages button", { hasText: "Show" }).click();
@@ -462,6 +545,19 @@ test.describe("D10: the new movement look of the sub-looks leaves no orphan", ()
     await page.locator(".look-editor").getByRole("button", { name: "Fermer", exact: true }).click();
     await expect(page.locator(".look-editor")).toHaveCount(0);
     await expect.poll(async () => (await command<{ id: string }[]>(request, "look.list")).map((l) => l.id)).toEqual(before);
+    // A refused deletion keeps the editor open and the same child is retried on close.
+    await page.getByRole("button", { name: "Modifier PL Parent" }).click();
+    await makeChild("PL Enfant à réessayer");
+    owned.push("pl-enfant-a-reessayer");
+    await page.route("**/commands/look.delete", (route) => route.fulfill({ status: 409, json: { error: "Suppression temporairement refusée" } }), { times: 1 });
+    const retryEditor = page.locator(".look-editor");
+    await retryEditor.getByRole("button", { name: "Fermer", exact: true }).click();
+    await expect(retryEditor.getByRole("alert")).toContainText("Suppression temporairement refusée");
+    expect((await command<{ id: string }[]>(request, "look.list")).map((l) => l.id)).toContain("pl-enfant-a-reessayer");
+    await retryEditor.getByRole("button", { name: "Fermer", exact: true }).click();
+    await expect(retryEditor).toHaveCount(0);
+    expect((await command<{ id: string }[]>(request, "look.list")).map((l) => l.id)).not.toContain("pl-enfant-a-reessayer");
+
     // 2. saved: the child stays, linked
     await page.getByRole("button", { name: "Modifier PL Parent" }).click();
     await makeChild("PL Enfant gardé");
@@ -478,6 +574,17 @@ test.describe("D10: the new movement look of the sub-looks leaves no orphan", ()
     await page.locator(".look-editor").getByRole("button", { name: "Enregistrer", exact: true }).click();
     await expect(page.locator(".look-editor")).toHaveCount(0);
     expect((await command<{ id: string }[]>(request, "look.list")).map((l) => l.id)).not.toContain("pl-enfant-retire");
+
+    // Restoring an existing version also discards the parent draft and its newly made child.
+    await page.getByRole("button", { name: "Modifier PL Parent" }).click();
+    await makeChild("PL Enfant restauration");
+    owned.push("pl-enfant-restauration");
+    const versions = page.locator(".look-editor .versions");
+    await versions.getByText("Versions précédentes", { exact: true }).click();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await versions.getByRole("button", { name: "Restaurer", exact: true }).first().click();
+    await expect(page.locator(".look-editor")).toHaveCount(0);
+    expect((await command<{ id: string }[]>(request, "look.list")).map((l) => l.id)).not.toContain("pl-enfant-restauration");
   });
 });
 
@@ -504,6 +611,25 @@ test.describe("touch and keyboard", () => {
       editor.locator(".raw-steps input[type=number]"), editor.locator(".raw-steps button"), editor.getByRole("button", { name: "+ Ajouter un pas" }),
     ])).toEqual([]);
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+
+    await openTemplate(page, "Déplacement seul");
+    const startChoices = editor.locator(".move-start label");
+    await expect(startChoices).toHaveCount(2);
+    expect(await small([startChoices])).toEqual([]);
+    await startChoices.filter({ hasText: "Position actuelle des lyres" }).tap();
+    await startChoices.filter({ hasText: "Centre" }).tap();
+    await expect(editor.getByRole("radio", { name: "Centre", exact: true })).toBeChecked();
+    await editor.getByRole("button", { name: "Fermer", exact: true }).tap();
+
+    await openTemplate(page, "Gobo / optique seul");
+    await editor.getByRole("checkbox", { name: "Lyre Un" }).check();
+    await editor.getByRole("button", { name: "+ Ajouter le canal" }).tap();
+    const goboSlot = editor.getByLabel("pas 1 · Lyre Un · Gobo Wheel · fonction", { exact: true });
+    await expect(goboSlot).toBeVisible();
+    expect(await small([goboSlot])).toEqual([]);
+    await goboSlot.selectOption({ label: "Star (20–29)" });
+    await expect(editor.getByLabel("pas 1 · Lyre Un · Gobo Wheel", { exact: true })).toHaveValue("20");
+    await editor.getByRole("button", { name: "Fermer", exact: true }).tap();
   });
 
   test("the keyboard stays in the editor window, and in the one over it", async ({ page, request }) => {
@@ -534,4 +660,27 @@ test.describe("touch and keyboard", () => {
     await expect(child).toHaveCount(0);
     await page.locator(".look-editor").getByRole("button", { name: "Fermer", exact: true }).click();
   });
+});
+
+test("Tab wraps in the look editor opened from the Live widget menu", async ({ page, request }) => {
+  await put(request, raw("pl-gobo-a", "PL Gobo A", { [GOBO]: 20 }));
+  await command(request, "dashboard.put", { dashboard: { id: "pl-board", name: "PL Tableau", widgets: [{ id: "pl-w0", kind: "look", x: 0, y: 0, w: 1, h: 1, target: "pl-gobo-a" }] } });
+  await login(page);
+  await page.locator("nav.pages button", { hasText: "Live" }).click();
+  await page.getByRole("button", { name: /PL Tableau/ }).click();
+  await page.locator(".dgrid button.look", { hasText: "PL Gobo A" }).click({ button: "right" });
+  await page.getByRole("dialog", { name: "Réglages du widget" }).getByRole("button", { name: "✎ Avancé" }).click();
+  const dialog = page.getByRole("dialog", { name: "PL Gobo A" });
+  await expect(dialog.locator(".look-editor")).toBeVisible();
+  const controls = dialog.locator(":is(input, select, textarea, button, summary, [href], [tabindex]):not(:disabled, [tabindex='-1'])").filter({ visible: true });
+  const first = controls.first();
+  const last = controls.last();
+  await last.focus();
+  await page.keyboard.press("Tab");
+  await expect(first).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(last).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Fermer", exact: true }).click();
 });

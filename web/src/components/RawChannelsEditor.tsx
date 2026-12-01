@@ -15,7 +15,7 @@ import { FloatingSearchPicker } from "./SearchPicker";
 import { cmd } from "../api";
 import { useT } from "../i18n-context";
 import type { FixtureChannels } from "./FaderEditor";
-import { channelsByName, columnsOf, defaultRawValue, fromPercent, targetsNamed, toPercent, type RawColumn } from "../raw-channels";
+import { channelsByName, columnsOf, defaultRawValue, fromPercent, numberedChannelName, targetsNamed, toPercent, type RawColumn } from "../raw-channels";
 
 export interface LookChannelsDraft {
   targets: { fixture: string; offset: number }[];
@@ -75,7 +75,7 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
   const chosen = (() => {
     if (names.some((n) => n.name === channelName)) return channelName;
     const wantedName = preset === "dimmer"
-      ? all.flatMap((f) => (picked.includes(f.id) ? f.channels : [])).find((c) => c.attribute === "intensity")?.name
+      ? names.find((n) => targetsNamed(all, picked, n.name).some(({ channel }) => channel.attribute === "intensity"))?.name
       : preset === "gobo" ? names.find((n) => /gobo/i.test(n.name))?.name : undefined;
     return wantedName ?? names[0]?.name ?? "";
   })();
@@ -169,11 +169,11 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
           ) : (
             <select aria-label={t.channel} value={chosen} disabled={!names.length} onChange={(e) => setChannelName(e.target.value)}>
               {!names.length && <option value="">—</option>}
-              {names.map((n) => (
-                <option key={n.name} value={n.name}>
-                  {single ? `${single.channels.find((c) => c.name === n.name)!.offset + 1}. ${n.name}` : `${n.name} (${n.fixtures}/${picked.length})`}
-                </option>
-              ))}
+              {names.map((n) => {
+                const channel = single?.channels.find((c) => c.name === n.name);
+                const label = single ? (channel ? numberedChannelName(channel) : n.name) : `${n.name} (${n.fixtures}/${picked.length})`;
+                return <option key={n.name} value={n.name}>{label}</option>;
+              })}
             </select>
           )}
         </label>

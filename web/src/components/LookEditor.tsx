@@ -389,14 +389,27 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   const [movementChild, setMovementChild] = useState<LookDraft | null>(null);
   /**
    * The movement looks created from « Nouveau look de mouvement » since the last save (D10): the child editor saves its
-   * look at once, but the link is only part of this draft. Closing this editor without saving, or saving without the
-   * link, deletes the ones left unlinked, so no orphan stays in the Show.
+   * look at once, but the link is only part of this draft. Discarding the draft (including after a version restore), or saving without the link,
+   * deletes unlinked children. Failed deletions stay pending for the next attempt.
    */
   const madeChildren = useRef<string[]>([]);
+  const deletingChildren = useRef(new Map<string, Promise<void>>());
   const dropChildren = async (keep: readonly string[] = []): Promise<void> => {
-    const gone = madeChildren.current.filter((made) => !keep.includes(made));
-    madeChildren.current = [];
-    await Promise.all(gone.map((made) => cmd("look.delete", { id: made }).catch(() => undefined)));
+    madeChildren.current = madeChildren.current.filter((childId) => !keep.includes(childId));
+    const results = await Promise.allSettled(madeChildren.current.map((childId) => {
+      const pending = deletingChildren.current.get(childId);
+      if (pending) return pending;
+      const deletion = cmd("look.delete", { id: childId }).then(() => {
+        madeChildren.current = madeChildren.current.filter((made) => made !== childId);
+      }).finally(() => deletingChildren.current.delete(childId));
+      deletingChildren.current.set(childId, deletion);
+      return deletion;
+    }));
+    const failed = results.filter((result) => result.status === "rejected");
+    if (failed.length) throw new Error(failed.map(({ reason }) => reason instanceof Error ? reason.message : String(reason)).join(" · "));
+  };
+  const closeDraft = (): void => {
+    void dropChildren().then(() => onClose(), (e: Error) => setError(e.message));
   };
   const isNew = !look.id;
   const [kinds, setKinds] = useState<{ kind: string; schema: JsonSchema }[]>([]);
@@ -408,8 +421,9 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   const [fixtureChannels, setFixtureChannels] = useState<FixtureChannels[]>([]);
   /** The groups as listed (members, exclusive), and the looks (brief): a partial look in an exclusive group releases the colour looks of that group. */
   const [groupRows, setGroupRows] = useState<{ id: string; name: string; exclusive?: boolean; members?: { looks: string[] } }[]>([]);
-  const [looksBrief, setLooksBrief] = useState<{ id: string; name: string; partialKind?: string }[]>([]);
+  const [looksBrief, setLooksBrief] = useState<{ id: string; technique: { kind: string } }[]>([]);
   const [moveStart, setMoveStart] = useState<"center" | "current">("center");
+  const moveStartRequest = useRef(0);
   const [moveStartNote, setMoveStartNote] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState("");
@@ -531,7 +545,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
     void cmd<(Named & { exclusive?: boolean; members?: { looks: string[] } })[]>("group.list").then((rows) => (setGroups(rows), setGroupRows(rows)));
     void cmd<Named[]>("venue.fixture.list").then(setFixtures).catch(() => undefined);
     void cmd<FixtureChannels[]>("venue.fixture.channels").then(setFixtureChannels).catch(() => undefined);
-    void cmd<{ id: string; name: string; partialKind?: string }[]>("look.list").then(setLooksBrief).catch(() => undefined);
+    void cmd<{ id: string; technique: { kind: string } }[]>("look.list").then(setLooksBrief).catch(() => undefined);
     void cmd<Named[]>("position.list").then((h) => setHeads(h.map((x) => ({ id: x.id, name: x.name }))));
     void cmd<{ moveFade: MoveFade }>("show.settings").then((settings) => setShowMoveFade(settings.moveFade)).catch(() => undefined);
     void cmd<PathZone[]>("stage.zone.list")
@@ -576,11 +590,13 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   }, [movingCanvas?.id]);
   /** « Déplacement seul »: the first stop at the centre, or where each head of the look is now (position.list, read again at the choice). */
   const chooseMoveStart = async (mode: "center" | "current"): Promise<void> => {
+    const request = ++moveStartRequest.current;
     const from = look.move?.at?.path ?? NEW_PATH;
     setMoveStartNote("");
     setMoveStart(mode); // at once: the positions are read next, and the choice falls back to the centre when none is known
     if (mode === "current") {
       const now = await cmd<{ id: string; sent?: { pan: number; tilt: number } | null }[]>("position.list").catch(() => []);
+      if (request !== moveStartRequest.current) return;
       const known = Object.fromEntries(assignedHeads.flatMap((h) => { const at = now.find((x) => x.id === h.id)?.sent; return at ? [[h.id, { pan: at.pan, tilt: at.tilt }] as const] : []; }));
       if (!Object.keys(known).length) {
         setMoveStartNote(t.partial.moveStartNone);
@@ -593,11 +609,11 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
     setMoveStart("center");
     setPath({ ...from, stops: [{ axes: { common: MOVE.center } }] });
   };
-  /** What the editor says about a partial look: it lights nothing alone, and an exclusive group would release the colour looks it shares. */
+  /** The partial look’s light channels and the colour looks an exclusive group would release. */
   const partial = fixtureChannels.length || !look.channels ? partialSummary(look, rawClassOfTarget(fixtureChannels)) : undefined;
   const releasing = partial && look.id
     ? groupRows.flatMap((g) => {
-        const peers = g.exclusive && g.members?.looks.includes(look.id) ? g.members.looks.filter((other) => other !== look.id && looksBrief.some((b) => b.id === other && !b.partialKind)) : [];
+        const peers = g.exclusive && g.members?.looks.includes(look.id) ? g.members.looks.filter((other) => other !== look.id && looksBrief.some((b) => b.id === other && b.technique.kind !== "aucune")) : [];
         return peers.length ? [{ name: g.name, peers: peers.length }] : [];
       })
     : [];
@@ -1209,13 +1225,13 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
 
       <EditorActions
         onSave={() => void save()}
-        onClose={() => void dropChildren().then(() => onClose())}
-        onDelete={isNew ? undefined : () => void confirmDelete("look", initial.id, initial.name, t).then((done) => (done ? dropChildren().then(() => onClose()) : undefined), (e: Error) => setError(e.message))}
+        onClose={closeDraft}
+        onDelete={isNew ? undefined : () => void confirmDelete("look", initial.id, initial.name, t).then((done) => (done ? closeDraft() : undefined), (e: Error) => setError(e.message))}
         error={error || previewError}
         onDismissError={() => (setError(""), setPreviewError(""))}
         alert
         errorRef={errorEl}
-        versions={isNew ? undefined : { collection: "looks", id: initial.id, onRestored: () => onClose() }}
+        versions={isNew ? undefined : { collection: "looks", id: initial.id, onRestored: closeDraft }}
       >
         <button onClick={() => void save(true)}>{t.saveAndPlay}</button>
         {!isNew && <button onClick={() => setLook({ ...look, id: "", name: `${look.name} (${t.copySuffix})` })}>{t.duplicate}</button>}

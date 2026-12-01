@@ -49,6 +49,18 @@ describe("raw channels: by name on several fixtures", () => {
     expect(columnsOf([{ fixture: "a", offset: 5 }, { fixture: "d", offset: 5 }], other, "canal")).to.have.length(2);
   });
 
+  it("offers each homonymous offset and targets precisely the selected one", () => {
+    const fixtures = [{ id: "a", name: "Lyre A", channels: [gobo, { ...gobo, offset: 8 }] }];
+    expect(channelsByName(fixtures, ["a"])).to.deep.equal([{ name: "6. Gobo Wheel", fixtures: 1 }, { name: "9. Gobo Wheel", fixtures: 1 }]);
+    expect(targetsNamed(fixtures, ["a"], "9. Gobo Wheel").map(({ target }) => target)).to.deep.equal([{ fixture: "a", offset: 8 }]);
+  });
+
+  it("keeps homonymous offsets in separate existing columns even with identical ranges", () => {
+    const fixtures = [{ id: "a", name: "Lyre A", channels: [gobo, { ...gobo, offset: 8 }] }];
+    expect(columnsOf([{ fixture: "a", offset: 5 }, { fixture: "a", offset: 8 }], fixtures, "canal").map(({ name, at }) => [name, at]))
+      .to.deep.equal([["6. Gobo Wheel", [0]], ["9. Gobo Wheel", [1]]]);
+  });
+
   it("a channel of a fixture with no definition is a column by its number", () => {
     const [column] = columnsOf([{ fixture: "z", offset: 2 }], all, "canal");
     expect([column!.name, column!.channel]).to.deep.equal(["canal 3", undefined]);

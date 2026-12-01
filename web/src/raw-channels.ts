@@ -47,11 +47,24 @@ const channelOf = (all: readonly FixtureInfo[], t: RawTarget): ChannelInfo | und
 /** The class of each target of a look, read from the definitions (a fixture without one: a machine channel). */
 export const rawClassOfTarget = (all: readonly FixtureInfo[]) => (t: RawTarget): RawClass => rawClassOf(channelOf(all, t)?.attribute);
 
-/** The key two targets share when they are one column: the channel's name and its functions. */
-function keyOf(all: readonly FixtureInfo[], t: RawTarget): string {
-  const c = channelOf(all, t);
-  return c ? `${c.name.trim().toLowerCase()}|${(c.ranges ?? []).map((r) => `${r.min}-${r.max}-${r.name}`).join(",")}` : `#${t.offset}`;
+const normalizedName = (name: string): string => name.trim().toLowerCase();
+export const numberedChannelName = (channel: ChannelInfo): string => `${channel.offset + 1}. ${channel.name}`;
+
+function homonymsOf(fixtures: readonly FixtureInfo[]): Set<string> {
+  const homonyms = new Set<string>();
+  for (const fixture of fixtures) {
+    const seen = new Set<string>();
+    for (const channel of fixture.channels) {
+      const key = normalizedName(channel.name);
+      if (seen.has(key)) homonyms.add(key);
+      seen.add(key);
+    }
+  }
+  return homonyms;
 }
+
+const choiceName = (channel: ChannelInfo, homonyms: ReadonlySet<string>): string =>
+  homonyms.has(normalizedName(channel.name)) ? numberedChannelName(channel) : channel.name;
 
 export interface RawColumn {
   key: string;
@@ -68,10 +81,13 @@ export interface RawColumn {
 /** The grid's columns for the targets of a look, in the order of their first target. */
 export function columnsOf(targets: readonly RawTarget[], all: readonly FixtureInfo[], channelWord: string): RawColumn[] {
   const columns = new Map<string, RawColumn>();
+  const fixtures = new Set(targets.map((t) => t.fixture));
+  const homonyms = homonymsOf(all.filter((f) => fixtures.has(f.id)));
   targets.forEach((t, index) => {
-    const key = keyOf(all, t);
     const channel = channelOf(all, t);
-    const column = columns.get(key) ?? { key, at: [], ...(channel ? { channel } : {}), fixtures: [], name: channel?.name ?? `${channelWord} ${t.offset + 1}` };
+    const name = channel ? choiceName(channel, homonyms) : `${channelWord} ${t.offset + 1}`;
+    const key = channel ? JSON.stringify([normalizedName(channel.name), homonyms.has(normalizedName(channel.name)) ? t.offset : null, channel.attribute, channel.ranges ?? []]) : `#${t.offset}`;
+    const column = columns.get(key) ?? { key, at: [], ...(channel ? { channel } : {}), fixtures: [], name };
     column.at.push(index);
     column.fixtures.push(all.find((f) => f.id === t.fixture)?.name ?? t.fixture);
     columns.set(key, column);
@@ -79,20 +95,16 @@ export function columnsOf(targets: readonly RawTarget[], all: readonly FixtureIn
   return [...columns.values()];
 }
 
-/**
- * The targets a channel picked by name gives on the fixtures ticked: on each fixture that has it, the first channel of
- * that name. `names`: the distinct names offered, in the order of the first fixture to have them, with how many fixtures
- * of the selection have each.
- */
+/** Common channel names across fixtures; homonyms are distinguished by their numbered offsets. */
 export function channelsByName(all: readonly FixtureInfo[], picked: readonly string[]): { name: string; fixtures: number }[] {
+  const selected = picked.flatMap((id) => all.filter((f) => f.id === id));
+  const homonyms = homonymsOf(selected);
   const out = new Map<string, { name: string; fixtures: number }>();
-  for (const id of picked) {
-    const seen = new Set<string>();
-    for (const c of all.find((f) => f.id === id)?.channels ?? []) {
-      const key = c.name.trim().toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const entry = out.get(key) ?? { name: c.name, fixtures: 0 };
+  for (const fixture of selected) {
+    for (const channel of fixture.channels) {
+      const name = choiceName(channel, homonyms);
+      const key = normalizedName(name);
+      const entry = out.get(key) ?? { name, fixtures: 0 };
       entry.fixtures++;
       out.set(key, entry);
     }
@@ -100,11 +112,13 @@ export function channelsByName(all: readonly FixtureInfo[], picked: readonly str
   return [...out.values()];
 }
 
-/** The targets of the channel called `name` on each ticked fixture that has it. */
+/** The targets of the chosen channel on each selected fixture. */
 export function targetsNamed(all: readonly FixtureInfo[], picked: readonly string[], name: string): { target: RawTarget; channel: ChannelInfo }[] {
-  const key = name.trim().toLowerCase();
-  return picked.flatMap((id) => {
-    const channel = all.find((f) => f.id === id)?.channels.find((c) => c.name.trim().toLowerCase() === key);
+  const selected = picked.flatMap((id) => all.filter((f) => f.id === id));
+  const homonyms = homonymsOf(selected);
+  const key = normalizedName(name);
+  return selected.flatMap(({ id, channels }) => {
+    const channel = channels.find((c) => normalizedName(choiceName(c, homonyms)) === key);
     return channel ? [{ target: { fixture: id, offset: channel.offset }, channel }] : [];
   });
 }
