@@ -176,20 +176,23 @@ test("iPhone 15: a swipe to the left closes the drawer, a short drag does not", 
   await page.context().close();
 });
 
-test("iPhone 15, volunteer: « Compte » replaces ☰, with language and sign out at the foot of the account page", async () => {
+// A volunteer reaches Live, Lieu and Bibliothèque besides their account (Lieu review), so they keep the drawer; the « Compte »
+// shortcut that replaces ☰ is for a role with no more than the Live and its account (unit-tested in web-nav.test.ts).
+test("iPhone 15, volunteer: ☰ opens a drawer of their four pages, with language and sign out at its foot", async () => {
   const page = await open("iPhone 15", "benevole", "5678");
-  await expect(burger(page)).toHaveCount(0);
-  const account = page.getByRole("button", { name: "Compte", exact: true });
-  expect((await account.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  await account.click();
+  await expect(page.getByRole("button", { name: "Compte", exact: true })).toHaveCount(0);
+  await burger(page).click();
+  const names = await drawer(page).locator("nav.pages button").allTextContents();
+  expect(names.map((n) => n.trim())).toEqual(["Live", "Lieu", "Bibliothèque", "Mon compte"]);
+  await expect(drawer(page).getByLabel("Langue")).toBeVisible();
+  await drawer(page).getByRole("button", { name: "Mon compte", exact: true }).click();
+  await expect(drawer(page)).toBeHidden();
   await expect(page.locator(".page-title")).toHaveText("Mon compte");
-  await expect(account).toHaveAttribute("aria-current", "page");
-  await expect(page.locator("main").getByLabel("Langue")).toBeVisible();
   await expect(page.locator("button.live-fab")).toBeVisible();
   await page.locator("button.live-fab").click();
   await expect(page.locator("button.live-fab")).toHaveCount(0);
-  await account.click();
-  await page.locator("main").getByRole("button", { name: "Quitter" }).click();
+  await burger(page).click();
+  await drawer(page).getByRole("button", { name: "Quitter" }).click();
   await expect(page.locator("form.pin-login")).toBeVisible();
   await page.context().close();
 });
@@ -332,7 +335,7 @@ test("iPhone 15, volunteer: on its account page the state badge and the lock sho
   await states(true);
   try {
     const page = await open("iPhone 15", "benevole", "5678");
-    await page.getByRole("button", { name: "Compte", exact: true }).click();
+    await openPage(page, "Mon compte", true);
     await expect(page.locator(".page-title")).toHaveText("Mon compte");
     const parts = await shown(page, "header.top .status > button, header.top .status .motion-lock > button, header.top .status > .status-compact");
     expect(parts.length).toBeGreaterThanOrEqual(3);
@@ -392,14 +395,14 @@ test("the page's name in the header is read in full, or with an ellipsis, or not
   try {
     // the volunteer's account page at 320 px with a state: the name has almost no room left
     const narrow = await open("iPhone 15", "benevole", "5678", { width: 320, height: 568 });
-    await narrow.getByRole("button", { name: "Compte", exact: true }).click();
+    await openPage(narrow, "Mon compte", true);
     await expect(narrow.locator(".page-title")).toHaveText("Mon compte"); // still in the page for a screen reader
     const tight = await narrow.locator(".page-title").evaluate((el) => ({ w: Math.round(el.getBoundingClientRect().width), clip: getComputedStyle(el).clipPath }));
     expect(tight.w >= 36 || tight.clip === "inset(50%)", `the name shows as a stub: ${tight.w} px, clip ${tight.clip}`).toBe(true);
     await narrow.context().close();
     // with some room it shows, whole or with an ellipsis
     const wide = await open("iPhone 15", "benevole", "5678");
-    await wide.getByRole("button", { name: "Compte", exact: true }).click();
+    await openPage(wide, "Mon compte", true);
     const roomy = await wide.locator(".page-title").evaluate((el) => ({ w: Math.round(el.getBoundingClientRect().width), clip: getComputedStyle(el).clipPath }));
     expect(roomy.clip).toBe("none");
     expect(roomy.w).toBeGreaterThanOrEqual(36);

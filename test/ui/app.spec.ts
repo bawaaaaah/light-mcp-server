@@ -12794,7 +12794,7 @@ test.describe("Show, Songs and Notes review", () => {
   const phone = { width: 390, height: 844 };
   const open = async (page: Page, name: string) => {
     await login(page);
-    await page.locator("nav.pages").getByRole("button", { name, exact: true }).click();
+    await openPage(page, name, true);
   };
   const editSong = async (page: Page) => {
     await open(page, "Chants");
