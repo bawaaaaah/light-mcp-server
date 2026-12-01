@@ -365,18 +365,23 @@ export function StagePlan({
   // the height the drawing may take: the one chosen for it, else the page's cap (the pinned stage of the Live is at most 42vh), else none.
   // Neither depends on the frame below, so the scale is worked out from them without a loop (the rendered height would depend on it)
   const [capHeight, setCapHeight] = useState(Infinity);
+  const measure = useCallback(() => {
+    const el = svg.current;
+    if (!el) return;
+    const width = el.getBoundingClientRect().width;
+    if (width > 0) setDrawnWidth(width);
+    const capped = parseFloat(getComputedStyle(el).maxHeight);
+    setCapHeight(Number.isFinite(capped) ? capped : Infinity);
+  }, []);
+  // measured before the first paint: until it is, the scale is the one of a default width, and names and touch zones come out at the wrong size
+  useLayoutEffect(measure, [measure]);
   useEffect(() => {
     const el = svg.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const watch = new ResizeObserver(() => {
-      const width = el.getBoundingClientRect().width;
-      if (width > 0) setDrawnWidth(width);
-      const capped = parseFloat(getComputedStyle(el).maxHeight);
-      setCapHeight(Number.isFinite(capped) ? capped : Infinity);
-    });
+    const watch = new ResizeObserver(measure);
     watch.observe(el);
     return () => watch.disconnect();
-  }, []);
+  }, [measure]);
   const maxHeight = Math.min(height ?? Infinity, capHeight);
 
   /** Each fixture's body as drawn: its heads, size, turn, and the room it takes around its centre. */

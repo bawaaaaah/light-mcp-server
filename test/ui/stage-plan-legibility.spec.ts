@@ -76,12 +76,10 @@ test.describe("stage plan", () => {
     } finally { await dropEdge(page); }
   });
 
-  test("phone: a fixture with no neighbour close by has a 44 px touch zone", async ({ browser }) => {
+  test("phone: every fixture has a 44 px touch zone", async ({ browser }) => {
     const page = await planPage(browser, {});
     try {
-      // the one placed far from the others: a zone is cut back where the next fixture's body begins (a crowded row of fixtures not
-      // placed yet, or whatever an earlier spec left in the venue, has smaller ones), so only a fixture with room has the full 44 px
-      const zones = await page.locator(`.stage-plan g.fixture[data-fixture="${edge.id}"]`).evaluateAll((groups) =>
+      const zones = await page.locator(".stage-plan g.fixture").evaluateAll((groups) =>
         groups.map((group) => {
           const hit = group.querySelector<SVGGraphicsElement>(".fixture-hit");
           const box = hit?.getBoundingClientRect();
@@ -93,6 +91,33 @@ test.describe("stage plan", () => {
         expect(zone.w, `${zone.name} width`).toBeGreaterThanOrEqual(43.5);
         expect(zone.h, `${zone.name} height`).toBeGreaterThanOrEqual(43.5);
       }
+    } finally { await dropEdge(page); }
+  });
+
+  test("phone: the touch zones are 44 px from the first paint of the plan, not after a later measure", async ({ browser }) => {
+    const page = await phone(browser);
+    try {
+      await command(page.request, "venue.fixture.put", { fixture: edge });
+      await page.reload();
+      await expect(page.locator("header.top")).toBeVisible();
+      // read the zones in the very task that puts the plan in the page, before any observer of its size has answered
+      await page.evaluate(() => {
+        const first: { sizes: number[] } = { sizes: [] };
+        (window as unknown as { __firstPaint: typeof first }).__firstPaint = first;
+        const watch = new MutationObserver(() => {
+          const hits = document.querySelectorAll<SVGGraphicsElement>(".stage-plan svg .fixture-hit");
+          if (!hits.length) return;
+          first.sizes = [...hits].map((hit) => Math.min(hit.getBoundingClientRect().width, hit.getBoundingClientRect().height));
+          watch.disconnect();
+        });
+        watch.observe(document.body, { childList: true, subtree: true });
+      });
+      await openPage(page, "Lieu", true);
+      await expect(page.locator(".stage-plan g.fixture").first()).toBeVisible();
+      const sizes = await page.evaluate(() => (window as unknown as { __firstPaint: { sizes: number[] } }).__firstPaint.sizes);
+      expect(sizes.length).toBeGreaterThan(0);
+      // the fixture placed far from the others has its whole zone at once
+      expect(Math.max(...sizes)).toBeGreaterThanOrEqual(43.5);
     } finally { await dropEdge(page); }
   });
 
