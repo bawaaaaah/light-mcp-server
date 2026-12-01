@@ -84,10 +84,10 @@ describe("edge autoscroll: the chain of areas", () => {
 });
 
 /** A clock and a frame queue run by hand; one page of `height` px shown 800 px high. */
-function rig(opts: { frameMs: number; room?: number; armed?: boolean }) {
+function rig(opts: { frameMs: number; room?: number; armed?: boolean; start?: number }) {
   let t = 0;
   let pending: (() => void) | null = null;
-  let scrollTop = 0;
+  let scrollTop = opts.start ?? 0;
   const total = opts.room ?? 100_000;
   const scrolledAt: { x: number; y: number }[] = [];
   const loop = createEdgeAutoscroller<number>({
@@ -207,6 +207,43 @@ describe("edge autoscroll: the loop", () => {
     expect(r.scrollTop).to.be.greaterThan(at + 100);
   });
 
+  it("a press that travelled 5 px is not a drag yet (8 px)", () => {
+    const r = rig({ frameMs: 16 });
+    r.loop.point(500, 795);
+    r.loop.point(503, 799); // 5 px
+    r.run(500);
+    expect(r.scrollTop).to.equal(0);
+    r.loop.point(500, 803); // 8 px from where it began
+    r.run(100);
+    expect(r.scrollTop).to.be.greaterThan(0);
+  });
+
+  it("after a stop, the next drag must travel its 8 px again before it scrolls", () => {
+    const r = rig({ frameMs: 16 });
+    holdAtEdge(r);
+    r.run(100);
+    r.loop.stop();
+    const at = r.scrollTop;
+    r.loop.point(500, 799); // a new press, on the edge
+    r.run(300);
+    expect(r.scrollTop).to.equal(at);
+    r.loop.point(500, 790); // 9 px: a drag
+    r.run(100);
+    expect(r.scrollTop).to.be.greaterThan(at);
+  });
+
+  it("drops the fraction of a pixel carried when the direction turns", () => {
+    // 21.9 px/s at 120 frames a second: 0.18 px a frame, a whole pixel every 5.5 frames
+    const r = rig({ frameMs: 1000 / 120, start: 100 });
+    r.loop.point(500, 400);
+    r.loop.point(500, 800 - 56);
+    r.run((1000 / 120) * 5); // 0.91 px carried down, none scrolled
+    expect(r.scrollTop).to.equal(100);
+    r.loop.point(500, 56); // as slow, upwards
+    r.run((1000 / 120) * 6.5); // from zero: -1.09 after 6 frames (the 0.91 kept, it would take 11)
+    expect(r.scrollTop).to.equal(99);
+  });
+
   it("a press that has not travelled never scrolls, even on the edge", () => {
     const r = rig({ frameMs: 16 });
     r.loop.point(500, 798);
@@ -263,5 +300,33 @@ describe("edge autoscroll: scroll anchoring off while dragging", () => {
     expect(styles.get("strip")).to.equal("");
     second();
     expect(styles.get("page")).to.equal("auto");
+  });
+});
+
+describe("edge autoscroll: sideways", () => {
+  it("scrolls along x when the area scrolls that way, at the same speed as up and down", () => {
+    let t = 0;
+    let pending: (() => void) | null = null;
+    let left = 0;
+    let top = 0;
+    const loop = createEdgeAutoscroller<number>({
+      now: () => t,
+      frame: (fn) => ((pending = fn), 1),
+      cancelFrame: () => (pending = null),
+      areas: () => [{ view: { left: 0, top: 0, right: 1000, bottom: 800 }, x: { before: left, after: 5000 - left }, y: null }],
+      scroll: (_i, dx, dy) => ((left += dx), (top += dy)),
+      scrolled: () => undefined,
+      maxSpeed: () => MAX,
+    });
+    loop.point(500, 400);
+    loop.point(1000, 400); // on the right edge
+    for (let i = 0; i < 60 && pending; i++) {
+      t += 1000 / 60;
+      const fn: () => void = pending;
+      pending = null;
+      fn();
+    }
+    expect(left).to.be.closeTo(MAX, MAX * 0.03);
+    expect(top).to.equal(0); // the area does not scroll up and down
   });
 });

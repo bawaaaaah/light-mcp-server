@@ -49,6 +49,27 @@ async function editLayout(page: Page): Promise<void> {
 }
 
 const scrollY = (page: Page) => page.evaluate(() => window.scrollY);
+/** Resolves, with where the page is, once it has not scrolled for 20 frames in a row: a running scroll never settles. */
+const settled = (page: Page) =>
+  page.evaluate(() => new Promise<number>((done) => {
+    let last = window.scrollY;
+    let still = 0;
+    const f = () => {
+      if (window.scrollY === last) still++;
+      else [still, last] = [0, window.scrollY];
+      if (still >= 20) done(last);
+      else requestAnimationFrame(f);
+    };
+    requestAnimationFrame(f);
+  }));
+/** How fast the page scrolls now (px/s), measured frame by frame in the page over `ms`. */
+const speedOver = (page: Page, ms: number) =>
+  page.evaluate((span) => new Promise<number>((done) => {
+    const t0 = performance.now();
+    const y0 = window.scrollY;
+    const f = () => (performance.now() - t0 < span ? requestAnimationFrame(f) : done(((window.scrollY - y0) / (performance.now() - t0)) * 1000));
+    requestAnimationFrame(f);
+  }), ms);
 const saved = async (page: Page, id: string) => (await api<{ id: string; widgets: W[] }[]>(page, "dashboard.list")).find((d) => d.id === DASH)?.widgets.find((w) => w.id === id);
 const savedY = async (page: Page, id: string) => (await saved(page, id))?.y;
 
@@ -82,24 +103,15 @@ test.describe("edge autoscroll", () => {
       const r = el.getBoundingClientRect();
       return y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
     }, vh - 4);
-    await page.waitForTimeout(300);
-    const first = await scrollY(page);
-    const t1 = Date.now();
-    expect(first, "the page scrolls under the still mouse").toBeGreaterThan(start + 150);
+    await expect.poll(() => scrollY(page), { message: "the page scrolls under the still mouse" }).toBeGreaterThan(start + 150);
     expect(await gap(), "the widget stays under the mouse").toBeLessThan(150);
-    await page.waitForTimeout(300);
-    const second = await scrollY(page);
-    expect(second).toBeGreaterThan(first + 150);
     // never faster than the top speed (1400 px/s; with room for the timing): the browser's scroll anchoring, following
     // the widget it anchors on, once made it ten times as fast
-    expect(((second - first) / (Date.now() - t1)) * 1000, "px/s").toBeLessThan(1800);
+    const v = await speedOver(page, 300);
+    expect(v, "px/s").toBeGreaterThan(500);
+    expect(v, "px/s").toBeLessThan(1600);
     expect(await gap(), "the widget stays under the mouse").toBeLessThan(150);
-    // held long enough to reach the bottom: the page stops there, the widget still under the mouse
-    await expect.poll(async () => {
-      const a = await scrollY(page);
-      await page.waitForTimeout(300);
-      return (await scrollY(page)) === a;
-    }, { timeout: 15_000 }).toBe(true);
+    await settled(page); // held long enough to reach the bottom: the page stops there
     await expect(grab).toBeInViewport(); // at the bottom: 8 rows under the others, in view
     await page.mouse.up();
     await saveLayout(page);
@@ -145,7 +157,8 @@ test.describe("edge autoscroll", () => {
     await expect.poll(rowOf, { message: "back on the first row" }).toMatch(/^1 \//);
     const stopped = await scrollY(page);
     await page.mouse.move(box.x + box.width / 2, 637); // still held at the edge: nothing more
-    await expect.poll(async () => (await scrollY(page)) - stopped, { message: "the scroll stopped" }).toBeLessThan(60);
+    expect((await settled(page)) - stopped, "the scroll stopped").toBeLessThan(60);
+    expect(await settled(page), "and stays stopped").toBe(await scrollY(page));
     await page.mouse.up();
     expect(await rowOf(), "the release drops nothing").toMatch(/^1 \//);
     await saveLayout(page);
@@ -163,11 +176,7 @@ test.describe("edge autoscroll", () => {
     await page.mouse.down();
     await page.mouse.move(box.x + box.width / 2, 636, { steps: 12 });
     await expect.poll(() => scrollY(page), { message: "the page scrolls" }).toBeGreaterThan(300);
-    await expect.poll(async () => {
-      const a = await scrollY(page);
-      await page.waitForTimeout(300);
-      return (await scrollY(page)) === a;
-    }, { timeout: 15_000 }).toBe(true);
+    await settled(page); // down to the limit
     await page.mouse.up();
     await saveLayout(page);
     const w = (await saved(page, "grab"))!;
@@ -183,14 +192,9 @@ test.describe("edge autoscroll", () => {
     const grab = page.locator(".dgrid .cell", { hasText: "Attrape-moi" });
     const stillAfter = async (why: string) => {
       const at = await scrollY(page);
-      await expect.poll(async () => {
-        const a = await scrollY(page);
-        await page.waitForTimeout(200);
-        return (await scrollY(page)) - a;
-      }, { message: why }).toBe(0);
-      await page.waitForTimeout(500);
-      expect(await scrollY(page) - at, why).toBeLessThan(120); // stopped at once, not at the bottom
-      return scrollY(page);
+      const still = await settled(page);
+      expect(still - at, why).toBeLessThan(120); // stopped at once, not at the bottom
+      return still;
     };
     const holdAtEdge = async () => {
       const box = (await grab.boundingBox())!;
@@ -204,8 +208,7 @@ test.describe("edge autoscroll", () => {
     await holdAtEdge();
     await page.evaluate(() => window.dispatchEvent(new Event("blur")));
     const rest = await stillAfter("blur stops it");
-    await page.waitForTimeout(400);
-    expect(await scrollY(page), "and it stays stopped").toBe(rest);
+    expect(await settled(page), "and it stays stopped").toBe(rest);
     await page.mouse.up();
     await tallDashboard(page); // the widget back at the top
     await editLayout(page);
@@ -226,13 +229,7 @@ test.describe("edge autoscroll", () => {
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
     await page.mouse.move(box.x + box.width / 2, 639, { steps: 12 }); // on the edge: the top speed
-    // measured in the page, frame by frame, once it runs
-    const speed = await page.evaluate(() => new Promise<number>((done) => {
-      const t0 = performance.now();
-      const y0 = window.scrollY;
-      const f = () => (performance.now() - t0 < 600 ? requestAnimationFrame(f) : done(((window.scrollY - y0) / (performance.now() - t0)) * 1000));
-      requestAnimationFrame(f);
-    }));
+    const speed = await speedOver(page, 600);
     await page.mouse.up();
     expect(speed, "px/s").toBeGreaterThan(300);
     expect(speed, "px/s").toBeLessThan(600);
@@ -308,8 +305,7 @@ test.describe("edge autoscroll", () => {
       const x = s.x + s.width - 6;
       const y = s.y + s.height - 3; // on its bottom edge, at its right end
       await page.mouse.move(x, y, { steps: 12 });
-      await page.waitForTimeout(500);
-      expect(await stripTop(), "the strip scrolls under the still mouse").toBeGreaterThan(0);
+      await expect.poll(stripTop, { message: "the strip scrolls under the still mouse" }).toBeGreaterThan(0);
       await expect.poll(() => strip.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop), { timeout: 10_000 }).toBeLessThan(2);
       // the strip at its stop, then held on the window's bottom edge: the dialog may scroll, never the page behind it
       await page.evaluate(() => {
@@ -354,17 +350,11 @@ touchTest("a widget held by a finger near the bottom edge scrolls the page once 
     const start = await scrollY(page);
     await touch("touchStart", x, y);
     for (; y < 450; y += 20) await touch("touchMove", x, y); // down the middle: neither a native pan nor an autoscroll
-    await page.waitForTimeout(300);
-    expect(await scrollY(page), "a finger carrying a widget pans nothing").toBe(start);
+    expect(await settled(page), "a finger carrying a widget pans nothing").toBe(start);
     for (; y < 696; y += 20) await touch("touchMove", x, y);
     await touch("touchMove", x, 696); // on the bottom edge, then the finger stays still
-    await page.waitForTimeout(800);
-    expect(await scrollY(page), "the page scrolls under the still finger").toBeGreaterThan(start + 300);
-    await expect.poll(async () => {
-      const a = await scrollY(page);
-      await page.waitForTimeout(300);
-      return (await scrollY(page)) === a;
-    }, { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => scrollY(page), { message: "the page scrolls under the still finger" }).toBeGreaterThan(start + 300);
+    await settled(page); // down to the limit
     await touch("touchEnd", x, 696);
     await saveLayout(page);
     expect(await savedY(page, "grab")).toBe(FLOOR);
