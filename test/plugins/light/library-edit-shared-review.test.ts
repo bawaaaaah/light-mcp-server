@@ -196,6 +196,33 @@ describe("shared definitions: review, history and venue settings", () => {
       expect(range.blockers.join("\n")).to.include("shows qui le partagent");
     });
 
+    it("reviews a rename that changes what the engine reads: an open shutter, a slot without filter", async () => {
+      const shutter = `<?xml version="1.0" encoding="UTF-8"?>
+<FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition">
+ <Manufacturer>Synthetic</Manufacturer>
+ <Model>Review Shutter</Model>
+ <Type>Moving Head</Type>
+ <Channel Name="Shutter"><Group Byte="0">Shutter</Group><Capability Min="0" Max="31">Open</Capability><Capability Min="32" Max="255">Strobe</Capability></Channel>
+ <Channel Name="Wheel"><Group Byte="0">Colour</Group><Capability Min="0" Max="63">Clear</Capability><Capability Min="64" Max="255" Color="#0000ff">Blue</Capability></Channel>
+ <Mode Name="2 Channel"><Channel Number="0">Shutter</Channel><Channel Number="1">Wheel</Channel></Mode>
+</FixtureDefinition>
+`;
+      writeFileSync(path.join(root, "fixtures", "shutter.qxf"), shutter);
+      plugin.venue.refreshDefinitions(true);
+      plugin.venue.fixtures.put({ id: "shutter", name: "Shutter", manufacturer: "Synthetic", model: "Review Shutter", mode: "2 Channel", universe: 1, address: 20 });
+      const source: QxfEditSource = { kind: "library", id: "shared/shutter.qxf", action: "edit" };
+      for (const [name, from, to] of [["Shutter", "Open", "Ouverture"], ["Wheel", "Clear", "Vide"]] as const) {
+        const opened = await open(source);
+        const range = channel(opened, name).capabilities.find((cap) => cap.name === from)!;
+        range.name = to;
+        const reviewed = await plan(opened, { everyone: true }, source);
+        expect(reviewed.migration.fixtures.map((row) => row.id), `${from} → ${to}`).to.deep.equal(["shutter"]);
+      }
+      const plain = await open(source);
+      channel(plain, "Shutter").capabilities.find((cap) => cap.name === "Strobe")!.name = "Strobe rapide";
+      expect((await plan(plain, { everyone: true }, source)).migration.fixtures).to.deep.equal([]);
+    });
+
     it("names the modes a type change touches in another venue without blocking it", async () => {
       await otherVenue();
       const opened = await open();

@@ -7,7 +7,9 @@ import { answersTo, legacyNamesOf, type DefinitionEncoding } from "../venue/defi
 import { headsOf } from "../venue/heads.js";
 import { remapByName, type Remap, type ModeLayout, type ChannelFate } from "../venue/mode-change.js";
 import { patchOverlaps, patchBeyondUniverse, overlapMessage, beyondMessage, type PatchOverlap, type PatchBeyond } from "../venue/patch-check.js";
-import { findMode, type FixtureDefinition, type FixtureMode } from "../venue/qxf-import.js";
+import { findMode, type FixtureCapability, type FixtureDefinition, type FixtureMode } from "../venue/qxf-import.js";
+import { capabilityKind, isShutterOpen } from "../venue/qxf-capabilities.js";
+import { isOpenName } from "../venue/color-wheel.js";
 import type { PatchedFixture } from "../venue/venue.js";
 import type { Replacement } from "./library-edit-migration.js";
 import type { HeadOverrides } from "../venue/overrides.js";
@@ -51,14 +53,17 @@ export function touchedModes(old: FixtureDefinition | undefined, definition: Fix
   }))].sort();
 }
 
-/** Engine values with the names of functions (capabilities) left out. */
+/** What the engine reads in a range's name: a slot without filter, the shutter opening, its kind for the rules. */
+const nameMeaning = (cap: FixtureCapability) => ({ open: isOpenName(cap.name), shutterOpen: isShutterOpen(cap), kind: capabilityKind(cap) });
+
+/** Engine values with the names of functions (capabilities) replaced by what the engine reads in them. */
 function valuesBesideLabels(def: FixtureDefinition, mode: FixtureMode): string {
   return stableStringify({
     manufacturer: def.manufacturer, model: def.model, type: def.type,
     panMax: def.panMax, tiltMax: def.tiltMax, beamAngle: def.beamAngle, beamAngleMin: def.beamAngleMin,
     mode, channels: mode.channels.map((name) => {
       const channel = def.channels.get(name);
-      return channel && { ...channel, capabilities: channel.capabilities.map(({ name: _label, ...rest }) => rest) };
+      return channel && { ...channel, capabilities: channel.capabilities.map((cap) => ({ ...cap, name: nameMeaning(cap) })) };
     }),
   });
 }

@@ -21,6 +21,7 @@ import type { GoboImageKey } from "./gobo-image.js";
 import { isPhysicalModeObservation, physicalMode, physicalModeSignature, nextFreeAddresses, unconfirmedModeNote, type PhysicalMode, type UnconfirmedMode } from "./physical-mode.js";
 import { projectedGobo, type GoboSlots, type GoboWheel } from "./gobo-projection.js";
 import type { RangeArtwork } from "./gobo-reference.js";
+import { isShutterOpen } from "./qxf-capabilities.js";
 import { findDefinition, findMode, parseLibraryQxf, strobeHz, type FixtureCapability, type FixtureChannel, type ColorComponent, type FixtureDefinition, type FixtureMode } from "./qxf-import.js";
 import type { Position } from "../engine/move.js";
 import { displayHex } from "../engine/display.js";
@@ -826,7 +827,7 @@ export class Venue {
           if (ch?.attribute === "intensity") dimmers.push(offset);
           if (ch?.attribute === "strobe") {
             strobes.push(offset);
-            const open = ch.capabilities.find((c) => /ShutterOpen/.test(c.preset ?? "") || /^(shutter )?open$/i.test(c.name));
+            const open = ch.capabilities.find(isShutterOpen);
             if (open) shutterOpen.set(offset, open.min);
             const closed = ch.capabilities.find((c) => /ShutterClose/.test(c.preset ?? "") || /^(shutter )?(clos(ed|e)|blackout)$|^(closed?|blackout) shutter$|^shutter closed$/i.test(c.name.trim()));
             if (closed) shutterClosed.set(offset, closed.min);

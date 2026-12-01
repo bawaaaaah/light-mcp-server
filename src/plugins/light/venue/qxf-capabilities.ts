@@ -32,6 +32,9 @@ export function capabilityKind(c: { name: string; preset?: string; color?: strin
 const isNeutral = (name: string, preset: string) =>
   /^(NoFunction|ShutterOpen|ShutterClose|PrismEffectOff|RotationStop|LampOn|LampOff)$/.test(preset) || /^(no function|nothing|off|open|closed?|blackout|stop)$/i.test(name);
 
+/** The range a strobe channel opens its shutter with, by its QLC+ preset or its name. */
+export const isShutterOpen = (c: { name: string; preset?: string }): boolean => /ShutterOpen/.test(c.preset ?? "") || /^(shutter )?open$/i.test(c.name);
+
 /** Modes where a native QLC+ capability alias can change the meaning of a DMX slot. */
 export function capabilityAliasModes(modeNames: Iterable<string>, aliases: Iterable<string | undefined>): Set<string> {
   const modes = new Set(modeNames);
