@@ -16,7 +16,7 @@ let open = false;
 export function askConfirm(t: Texts, message: string, options: { yes?: string; danger?: boolean } = {}): Promise<boolean> {
   if (open) return Promise.resolve(false);
   open = true;
-  // the second press of a double click on the button that asked lands on « Confirmer »: a « oui » before the guard is that press
+  // the second press of a double click on the button that asked lands on « Confirmer »: a « oui » before the guard is that press (a key press, detail 0, is deliberate)
   const openedAt = performance.now();
   return new Promise((resolve) => {
     const host = document.createElement("div");
@@ -60,7 +60,7 @@ export function askConfirm(t: Texts, message: string, options: { yes?: string; d
         <p className="ask-confirm-text">{message}</p>
         <div className="row">
           <button type="button" onClick={() => answer(false)}>{t.cancel}</button>
-          <button type="button" className={options.danger ? "danger" : "primary"} onClick={() => guardPassed(performance.now(), openedAt) && answer(true)}>{options.yes ?? t.lieu.confirmYes}</button>
+          <button type="button" className={options.danger ? "danger" : "primary"} onClick={(e) => (e.detail === 0 || guardPassed(performance.now(), openedAt)) && answer(true)}>{options.yes ?? t.lieu.confirmYes}</button>
         </div>
       </Modal>,
     );

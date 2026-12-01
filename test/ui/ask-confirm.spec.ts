@@ -34,6 +34,16 @@ test("a press that lands on « Confirmer » right as the question opens is ignor
   await expect.poll(() => standby(request)).toBe(true);
 });
 
+test("Enter on « Confirmer » right as the question opens confirms: the guard is for presses, not keys", async ({ page, request }) => {
+  await standbyButton(page).click();
+  await question(page).getByRole("button", { name: "Annuler" }).waitFor();
+  await page.keyboard.press("Tab"); // the focus starts on « Annuler »
+  await expect(question(page).getByRole("button", { name: "Confirmer" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(question(page)).toHaveCount(0);
+  await expect.poll(() => standby(request)).toBe(true);
+});
+
 test("a route change asks first, except on standby where nothing is sent", async ({ page, request }) => {
   const routed: unknown[] = [];
   await page.route("**/api/plugins/light/commands/output.route", async (route) => {
