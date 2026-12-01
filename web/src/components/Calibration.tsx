@@ -30,17 +30,24 @@ function useStandby(): {
 } {
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
+  // what was remembered is not known again until an answer or an event comes: a read that fails (the link came back and
+  // the output may have gone live meanwhile) must not leave an old « standby » standing, which skips the confirmation
+  const [known, setKnown] = useState(true);
   // a new `read` (« Réessayer ») follows the topic again; a read that came back clears the failure
   const read = useCallback(() => {
     void attempt; // a new attempt is a new read
     setFailed(false);
+    setKnown(false);
     return lightState();
   }, [attempt]);
   const state = useTopicRead<{ standby?: boolean } | null>("light:state", read, null, () => setFailed(true));
   useEffect(() => {
-    if (state) setFailed(false);
+    if (state) {
+      setFailed(false);
+      setKnown(true);
+    }
   }, [state]);
-  const standby = state ? Boolean(state.standby) : null;
+  const standby = state && known ? Boolean(state.standby) : null;
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   return { standby, failed, retry };
 }

@@ -7268,6 +7268,48 @@ test("manual calibration: a late answer of the output state does not undo the st
   expect(errors).toEqual([]);
 });
 
+test("manual calibration: a standby remembered across a lost link is not kept when the read that follows fails", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  let down = false;
+  const sockets: WebSocketRoute[] = [];
+  await page.routeWebSocket(/\/api\/ws/, (ws) => {
+    if (down) {
+      void ws.close();
+      return;
+    }
+    sockets.push(ws);
+    ws.connectToServer();
+  });
+  await login(page);
+  const spot = await calSetup(page);
+  try {
+    await asDesk(page, "output.standby", { on: true });
+    const box = await calOpenManual(page, { confirm: false, aim: false });
+    await expect(box.getByTestId("cal-output")).toContainText("Sortie en veille");
+    // the link is lost, the output goes live meanwhile (nothing announces it), and the read when the link is back fails
+    down = true;
+    for (const ws of sockets) void ws.close();
+    await asDesk(page, "output.standby", { on: false });
+    await page.route("**/api/plugins/light/state", (route) => route.abort()); // the read fails
+    down = false;
+    // what was remembered is not said any more: the output is unknown, aiming asks for the confirmation again
+    await expect(box.getByTestId("cal-output")).not.toContainText("Sortie en veille");
+    await expect(box.getByTestId("cal-output")).toContainText("Réessayer");
+    await expect(box.getByRole("group", { name: "La lyre va bouger en direct" })).toBeVisible();
+    // « Réessayer » reads again: the answer is read, live
+    await page.unroute("**/api/plugins/light/state");
+    await box.getByRole("button", { name: "Réessayer" }).click();
+    await expect(box.getByTestId("cal-output")).toContainText("Sortie en direct");
+  } finally {
+    await page.unroute("**/api/plugins/light/state").catch(() => undefined);
+    await asDesk(page, "output.standby", { on: false }).catch(() => undefined);
+    await calRestore(page, spot);
+  }
+  // the only errors are the reads the test makes fail
+  expect(errors.filter((e) => !/net::ERR_FAILED \(.*\/api\/plugins\/light\/state\)/.test(e))).toEqual([]);
+});
+
 test("manual calibration: the correction pad moves the head around the aim, then the gap is corrected on the mark", async ({ page }) => {
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1400, height: 900 });
