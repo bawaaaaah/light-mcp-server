@@ -371,6 +371,8 @@ test.describe("edge autoscroll", () => {
       await page.mouse.move(x, y, { steps: 12 });
       await expect.poll(stripTop, { message: "the strip scrolls under the still mouse" }).toBeGreaterThan(0);
       await expect.poll(() => strip.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop), { timeout: 10_000 }).toBeLessThan(2);
+      // the gap aimed again as the squares went by under the still mouse: after the last one, where it stands now
+      await expect(editor.locator(".canvas-gap.after"), "the gap follows the scroll").toHaveCount(1);
       // the strip at its stop, then held on the window's bottom edge: the dialog may scroll, never the page behind it
       await page.evaluate(() => {
         const spacer = document.createElement("div");

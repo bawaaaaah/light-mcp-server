@@ -625,6 +625,8 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
       if (!p) return;
       if (p.kind === "frame") return setFrame({ x1: p.x, y1: p.y, x2: e.clientX, y2: e.clientY });
       if (!dragRef.current && Math.hypot(e.clientX - p.x, e.clientY - p.y) < 8) return;
+      // a move played again right after a scroll step (useEdgeAutoscroll): the squares moved before any scroll event
+      if (!e.isTrusted) p.rects = null;
       last = { x: e.clientX, y: e.clientY };
       if (ghost.current) {
         ghost.current.style.left = `${e.clientX + 14}px`;
@@ -648,6 +650,7 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
       if (!dragRef.current) return void (press.current = null);
       // let go away from the strip: nothing moves
       if (!near(e.clientX, e.clientY)) return cancel();
+      p.rects = null; // where the squares are at the drop, whatever scrolled since the last measure
       const to = gapAt(e.clientX, e.clientY, rects(p));
       stop();
       afterDrag.current = true;
