@@ -31,6 +31,12 @@ export default defineConfig({
   // the suite runs in Chromium; the specs that must hold in Safari's engine too run again in WebKit
   projects: [{ name: "chromium" }, { name: "webkit", use: { browserName: "webkit" }, testMatch: "blob-download.spec.ts" }],
   outputDir: "test-results",
+  projects: [
+    { name: "chromium", use: { browserName: "chromium" } },
+    // Firefox runs only the specs written for a gap between the browsers. On a Mac that protects the data folder of an
+    // installed Firefox, Playwright's Firefox stops with « Could not find profile folder »: give it another one with MOZ_APP_DATA=<dir>
+    { name: "firefox", testMatch: "hover-peek-browsers.spec.ts", use: { browserName: "firefox" } },
+  ],
   webServer: {
     command: `${skipBuild ? "" : "npm run build -w web && "}npx tsx test/ui/server.ts`,
     env: { UI_RUN_DIR: process.env.UI_RUN_DIR, UI_PARENT_PID: String(process.pid), PORT: String(port), UI_ARTNET_PORT: process.env.UI_ARTNET_PORT ?? "16455" },
