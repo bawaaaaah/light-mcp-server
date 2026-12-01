@@ -1313,17 +1313,23 @@ test("T8: a level that changes while it has the focus is still measured at rest 
   });
 });
 
-test("T12: a drag of the level from 0 to 100 % measures the cell only when the digits change", async ({ browser }) => {
+test("T12: a drag of the level from 0 to 100 % measures the cell exactly when the digits change", async ({ browser }) => {
   await oneDca(browser, "Contres bleus et rouges du fond", undefined, async (page, target) => {
     await desk(page, "group.level", { id: target, level: 0 });
+    await expect(page.locator(".dgrid .fader .level-num")).toHaveText("0%");
     await page.waitForTimeout(500);
     const runs = () => page.evaluate(() => Number(document.querySelector(".dgrid .fader")!.getAttribute("data-fits") ?? 0));
     const before = await runs();
-    for (let percent = 1; percent <= 100; percent++) await desk(page, "group.level", { id: target, level: percent / 100 });
-    await expect(page.locator(".dgrid .fader .level-num")).toHaveText("100%");
-    await page.waitForTimeout(300);
-    // 9 -> 10 and 99 -> 100 widen the level: three measures at most (and none for the other steps)
-    expect((await runs()) - before).toBeLessThanOrEqual(3);
+    expect(before, "the cell was measured at least once: the counter counts").toBeGreaterThan(0);
+    let percent = 0;
+    // the steps of a drag, every one sent; the count read at 9, 10, 99 and 100 %, each shown before it is read
+    for (const [stop, extra] of [[9, 0], [10, 1], [99, 1], [100, 2]] as const) {
+      for (percent += 1; percent <= stop; percent++) await desk(page, "group.level", { id: target, level: percent / 100 });
+      percent = stop;
+      await expect(page.locator(".dgrid .fader .level-num")).toHaveText(`${stop}%`);
+      await page.waitForTimeout(300);
+      expect((await runs()) - before, `measures from 0 % to ${stop} %`).toBe(extra); // 9 -> 10 and 99 -> 100 widen the level
+    }
   });
 });
 
