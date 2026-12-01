@@ -242,6 +242,10 @@ Revue de la structure après T43 à T51 (commit 7f341c1) : jscpd 0,05 % de ligne
 
 ## 🟠 Patch et lieu
 
+### T58 — Supprimer un lieu
+- **Constat** : aucune commande ne permet de supprimer un lieu. Les tests d’import et de dissociation laissent des lieux orphelins après leur nettoyage.
+- **À faire** : ajouter une commande qui supprime un lieu sans show associé, puis l’utiliser dans le nettoyage des tests d’import et de dissociation. Vérifier qu’un lieu encore associé à un show est protégé.
+
 ### T11 — Menu d'un appareil (clic droit) : gestion complète
 - **Fait et revu (2026-11-11, menu complet, suppression forcée, clé de modèle migrée)** : déplacer dans le patch depuis le menu (univers et adresse, `venue.fixture.move` ; les chevauchements sont nommés) ; supprimer depuis le menu et depuis le ✕ de la liste par la même confirmation (`confirmDelete`, qui dit où l'appareil sert et avertit d'un lieu partagé) ; `venue.fixture.delete` refuse sans `force` tant que l'appareil sert ou que le lieu est partagé ; genre `fixture` dans `show.references`. **Reste** : ~~changer le mode (T6)~~ fait avec T6 (section « Mode DMX » du menu). Piège : un appareil importé d'un `.qxw` sert au canevas d'import, donc sa suppression demande confirmation (et `force` par MCP/CLI).
 - ◐ Le clic droit renomme et colore déjà. Ajouter : **déplacer dans le patch** (adresse/univers), **changer le mode** (T6), supprimer.
