@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { command } from "./command.js";
 import { loginWithPin, openPage } from "./nav.js";
 
@@ -164,8 +164,17 @@ test("3. DMX console: the function sits under each value of a channel with funct
     // a dimmer and a colour: nothing
     await expect(channel(0).locator(".active-function")).toHaveCount(0);
     await expect(channel(RED).locator(".active-function")).toHaveCount(0);
-    // a slider: the function follows it, and is said while it moves
+    // a slider: the function follows the cursor at once, even before the output has moved (the command is held back), and is said while it moves
+    let held: Route | undefined;
+    let holding = true;
+    await page.route("**/commands/dmx.set", (route) => (holding ? void (held = route) : void route.continue()));
     await channel(GOBO).locator("input[type=range]").fill("35");
+    await expect(channel(GOBO).locator(".val")).toHaveText("200");
+    await expect(channel(GOBO).locator(".active-function-text")).toHaveText("Gobo 3");
+    await expect.poll(() => held).toBeDefined();
+    holding = false;
+    await held!.continue();
+    await expect(channel(GOBO).locator(".val")).toHaveText("35");
     await expect(channel(GOBO).locator(".active-function-text")).toHaveText("Gobo 3");
     await expect(channel(GOBO).locator("[aria-live=polite]")).toContainText("Gobo 3 (30–39)");
     await snap(block, "console-fixture");
