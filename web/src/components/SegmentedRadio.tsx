@@ -16,6 +16,8 @@ export interface SegmentedOption<V> {
   /** Not choosable now (`aria-disabled`, still focusable by a click to say why in its title): the arrows skip it. */
   disabled?: boolean;
   title?: string;
+  /** The choice's accessible name when its visible label is shortened (a narrow screen shows a short word). */
+  ariaLabel?: string;
   className?: string;
   testId?: string;
 }
@@ -78,6 +80,7 @@ export function SegmentedRadio<V extends string | number>({
           tabIndex={value === o.value ? 0 : -1}
           {...(o.disabled ? { "aria-disabled": true } : {})}
           {...(o.title ? { title: o.title } : {})}
+          {...(o.ariaLabel ? { "aria-label": o.ariaLabel } : {})}
           {...(o.testId ? { "data-testid": o.testId } : {})}
           onKeyDown={(e) => move(e, o.value)}
           onClick={() => !o.disabled && onChange(o.value)}

@@ -1,26 +1,13 @@
 /**
- * « Couleur par appareil » (docs/specs/ui-dashboards.md, look editor): for each fixture of the look's canvas, the look's
- * colour, « Éteint » (black in this look) or « Laisser aux autres looks » (this look does not touch its colour), written
- * as `look.fixtureColour`. The preview (look.preview) shows the choices.
+ * « Couleur par appareil » (docs/specs/ui-dashboards.md, look editor): a frame closed by default whose summary counts
+ * the choices; inside, for each fixture of the look's canvas, the look's colour, « Éteint » (off in this look) or
+ * « Laisser aux autres looks » (this look does not touch its colour), written as `look.fixtureColour`, and a button that
+ * puts every fixture back to the look's colour. The preview (look.preview) shows the choices.
  */
 import { useId, type ReactElement } from "react";
 import { useT } from "../i18n-context";
 import { SegmentedRadio } from "./SegmentedRadio";
-import type { CanvasRender } from "../canvas-blocks";
-
-export type FixtureColour = Record<string, "off" | "others">;
-
-/** The fixtures a canvas's cells drive, in the order of their first cell. */
-export function canvasFixtures(render: readonly CanvasRender[]): string[] {
-  return [...new Set([...render].sort((a, b) => a.from - b.from).flatMap((r) => r.targets.map((t) => t.fixture)))];
-}
-
-/** The choices kept for a draft: those on fixtures of the canvas (once known), none when it leaves no choice. */
-export function keptChoices(choices: FixtureColour | undefined, fixtures: readonly string[] | undefined): FixtureColour | undefined {
-  if (!choices) return undefined;
-  const kept = Object.entries(choices).filter(([f]) => !fixtures || fixtures.includes(f));
-  return kept.length ? Object.fromEntries(kept) : undefined;
-}
+import { choiceCounts, type FixtureColour } from "../fixture-colour";
 
 export function FixtureColourChoices({ fixtures, names, value, onChange }: {
   fixtures: readonly string[];
@@ -29,7 +16,8 @@ export function FixtureColourChoices({ fixtures, names, value, onChange }: {
   onChange: (value: FixtureColour | undefined) => void;
 }): ReactElement | null {
   const t = useT();
-  const legend = useId();
+  const tc = t.fixtureColour;
+  const help = useId();
   if (!fixtures.length) return null;
   const choose = (fixture: string, choice: "look" | "off" | "others"): void => {
     const next: FixtureColour = { ...value };
@@ -37,28 +25,36 @@ export function FixtureColourChoices({ fixtures, names, value, onChange }: {
     else next[fixture] = choice;
     onChange(Object.keys(next).length ? next : undefined);
   };
+  const { off, others } = choiceCounts(value);
+  const counted = [off ? (off === 1 ? tc.countOff1 : tc.countOff.replace("{n}", String(off))) : "", others ? (others === 1 ? tc.countOthers1 : tc.countOthers.replace("{n}", String(others))) : ""].filter(Boolean);
+  const option = (v: "look" | "off" | "others", long: string, short: string) => ({
+    value: v,
+    ariaLabel: long,
+    title: long,
+    label: <><span className="choice-long">{long}</span><span className="choice-short" aria-hidden="true">{short}</span></>,
+  });
   return (
-    <fieldset className="fixture-colour">
-      <legend id={legend}>{t.fixtureColour.title}</legend>
-      <p className="hint">{t.fixtureColour.help}</p>
-      {fixtures.map((f) => {
-        const name = names.get(f) ?? f;
-        return (
-          <div key={f} className="row fixture-colour-row" data-fixture={f}>
-            <span className="fixture-colour-name">{name}</span>
-            <SegmentedRadio
-              label={t.fixtureColour.choice.replace("{name}", () => name)}
-              options={[
-                { value: "look", label: t.fixtureColour.look },
-                { value: "off", label: t.fixtureColour.off },
-                { value: "others", label: t.fixtureColour.others },
-              ]}
-              value={value?.[f] ?? "look"}
-              onChange={(choice) => choose(f, choice)}
-            />
-          </div>
-        );
-      })}
-    </fieldset>
+    <details className="fixture-colour">
+      <summary>{tc.title} — {counted.length ? counted.join(", ") : tc.allLook}</summary>
+      <p className="hint" id={help}>{tc.help}</p>
+      <div className="fixture-colour-list" role="group" aria-label={tc.title} aria-describedby={help}>
+        {fixtures.map((f) => {
+          const name = names.get(f) ?? f;
+          return (
+            <div key={f} className="fixture-colour-row" data-fixture={f}>
+              <span className="fixture-colour-name">{name}</span>
+              <SegmentedRadio
+                label={tc.choice.replace("{name}", () => name)}
+                className="swatches fixture-colour-choice"
+                options={[option("look", tc.look, tc.lookShort), option("off", tc.off, tc.offShort), option("others", tc.others, tc.othersShort)]}
+                value={value?.[f] ?? "look"}
+                onChange={(choice) => choose(f, choice)}
+              />
+            </div>
+          );
+        })}
+      </div>
+      <button type="button" className="fixture-colour-reset" disabled={!off && !others} onClick={() => onChange(undefined)}>{tc.reset}</button>
+    </details>
   );
 }

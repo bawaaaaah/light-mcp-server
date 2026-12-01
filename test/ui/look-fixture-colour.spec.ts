@@ -60,7 +60,9 @@ test("choose « Éteint » then « Laisser aux autres looks » for a fixture, sa
   const edit = async () => {
     await page.getByRole("button", { name: `Modifier ${BLUE.name}` }).click();
     const dialog = page.getByRole("dialog", { name: BLUE.name });
-    const group = dialog.getByRole("group", { name: "Couleur par appareil" });
+    // closed by default: its summary opens it
+    await dialog.locator("details.fixture-colour > summary").click();
+    const group = dialog.getByRole("group", { name: "Couleur par appareil", exact: true });
     await expect(group).toBeVisible();
     return { editor: dialog, choices: group, lyreChoice: group.getByRole("radiogroup", { name: `Couleur de ${LYRE.name}` }) };
   };
@@ -72,6 +74,8 @@ test("choose « Éteint » then « Laisser aux autres looks » for a fixture, sa
   await lyreChoice.getByRole("radio", { name: "Éteint" }).click();
   await expect(lyreChoice.getByRole("radio", { name: "Éteint" })).toHaveAttribute("aria-checked", "true");
   await expect(previewCells(editor).nth(0)).toHaveCSS("background-color", "rgb(0, 0, 0)");
+  await expect(previewCells(editor).nth(0), "an outlined cell, apart from the page").toHaveClass(/choice-off/);
+  await expect(editor.locator(".fixture-colour-legend")).toContainText("éteint");
   await expect(previewCells(editor).nth(1)).toHaveCSS("background-color", "rgb(0, 0, 255)");
   await choices.scrollIntoViewIfNeeded();
   await shot(page, "editor-off");
@@ -112,4 +116,75 @@ test("choose « Éteint » then « Laisser aux autres looks » for a fixture, sa
   await command(request, "look.go", { id: RED.id });
   await command(request, "look.go", { id: BLUE.id });
   expect((await lyre(request)).wheel).toBe(BLUE_SLOT);
+});
+
+test.describe("fourteen fixtures", () => {
+  const MANY = Array.from({ length: 14 }, (_, i) => ({ id: `nc-many-${i + 1}`, name: `NC Projecteur de face numéro ${i + 1}`, address: 330 + 3 * i }));
+  const LOOK = { id: "nc-many", name: "NC Quatorze", canvas: "nc-many", technique: { kind: "plat", color: "#ff8000" } };
+  test.beforeAll(async ({ request }) => {
+    for (const f of MANY) await command(request, "venue.fixture.put", { fixture: { ...f, manufacturer: "Test", model: "Capped Red", mode: "3 Channel", universe: UNIVERSE } });
+    await command(request, "venue.canvas.put", { canvas: { id: "nc-many", name: "NC quatorze", topology: "line", cells: MANY.length, render: MANY.map((f, i) => ({ from: i, to: i, targets: [{ fixture: f.id, head: -1 }] })) } });
+    await command(request, "look.put", { look: { ...LOOK, fixtureColour: { [MANY[0]!.id]: "off", [MANY[1]!.id]: "off", [MANY[2]!.id]: "others" } } });
+  });
+  test.afterAll(async ({ request }) => {
+    await command(request, "look.delete", { id: LOOK.id, force: true }).catch(() => undefined);
+    await command(request, "venue.canvas.delete", { id: "nc-many", force: true }).catch(() => undefined);
+    for (const f of MANY) await command(request, "venue.fixture.delete", { id: f.id, force: true }).catch(() => undefined);
+  });
+
+  for (const width of [375, 1280]) {
+    test(`at ${width} px: closed with its summary, one row per fixture, the keyboard, and back to the look's colour`, async ({ page }) => {
+      await page.setViewportSize({ width, height: width < 600 ? 812 : 1000 });
+      await page.goto("/");
+      await page.locator("form.pin-login select").selectOption("regisseur");
+      await page.getByPlaceholder(/PIN/).fill("1234");
+      await page.locator("form.pin-login button").click();
+      await openPage(page, "Show");
+      await page.getByRole("button", { name: `Modifier ${LOOK.name}` }).click();
+      const editor = page.getByRole("dialog", { name: LOOK.name });
+      const frame = editor.locator("details.fixture-colour");
+      const summary = frame.locator("summary");
+      await expect(frame).not.toHaveAttribute("open", /.*/);
+      await expect(summary).toHaveText("Couleur par appareil — 2 éteints, 1 laissé");
+      await summary.scrollIntoViewIfNeeded();
+      await shot(page, `many-${width}-closed`);
+
+      // the keyboard: the summary opens the frame, Tab reaches the first fixture's checked choice, the arrows move it
+      await summary.focus();
+      await page.keyboard.press("Enter");
+      await expect(frame).toHaveAttribute("open", "");
+      const rows = frame.locator(".fixture-colour-row");
+      await expect(rows).toHaveCount(14);
+      const fourth = rows.nth(3).getByRole("radiogroup");
+      await fourth.getByRole("radio", { name: "Couleur du look" }).focus();
+      await page.keyboard.press("ArrowRight");
+      await expect(fourth.getByRole("radio", { name: "Éteint" })).toBeFocused();
+      await expect(fourth.getByRole("radio", { name: "Éteint" })).toHaveAttribute("aria-checked", "true");
+      await expect(summary).toHaveText("Couleur par appareil — 3 éteints, 1 laissé");
+
+      // one row per fixture: the name and its three choices side by side, the choices on one line
+      for (const k of [0, 13]) {
+        const row = rows.nth(k);
+        await row.scrollIntoViewIfNeeded();
+        const name = (await row.locator(".fixture-colour-name").boundingBox())!;
+        const group = (await row.getByRole("radiogroup").boundingBox())!;
+        expect(group.x, "the choices to the right of the name").toBeGreaterThanOrEqual(name.x + name.width - 1);
+        const tops = await row.getByRole("radio").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+        expect(new Set(tops).size, "the three choices on one line").toBe(1);
+        const right = await row.evaluate((el) => el.getBoundingClientRect().right);
+        expect(right, "no row wider than the window").toBeLessThanOrEqual(width);
+      }
+      if (width < 600) {
+        const first = rows.nth(0).getByRole("radio", { name: "Laisser aux autres looks" });
+        expect(await first.evaluate((el) => (el as HTMLElement).innerText.trim()), "a short label shown").toBe("Autres looks");
+        await expect(first, "the full one as its name and title").toHaveAttribute("aria-label", "Laisser aux autres looks");
+        await expect(first).toHaveAttribute("title", "Laisser aux autres looks");
+      }
+      await rows.nth(0).scrollIntoViewIfNeeded();
+      await shot(page, `many-${width}-open`);
+
+      await frame.getByRole("button", { name: "Tout remettre à la couleur du look" }).click();
+      await expect(summary).toHaveText("Couleur par appareil — tous en couleur du look");
+    });
+  }
 });

@@ -7971,10 +7971,34 @@ button.position-button.on {
 /* the dimmer-only option, its warning beside it (look.dimmerAlone) */
 .dimmer-alone { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4em 1.2em; margin: 0.6rem 0; border: 1px solid var(--line); border-radius: 8px; padding: 0.4em 0.8em; min-width: 0; }
 .dimmer-alone-warning { flex-basis: 100%; margin: 0; color: var(--warn); overflow-wrap: anywhere; }
-.fixture-colour { border: 1px solid var(--line); border-radius: 8px; margin: 0.6rem 0; padding: 0.4em 0.8em 0.6em; min-width: 0; }
-.fixture-colour > .hint { margin: 0 0 0.4em; }
-.fixture-colour-row { flex-wrap: wrap; align-items: center; gap: 0.3em 0.8em; padding: 0.2em 0; }
-.fixture-colour-name { min-width: 8em; overflow-wrap: anywhere; }
+/* « Couleur par appareil »: a frame closed by default, its summary styled as the editor's sections */
+.fixture-colour { border: 1px solid var(--line); border-radius: 8px; margin: 0.6rem 0; padding: 0 0.8em; min-width: 0; }
+.fixture-colour > summary { cursor: pointer; padding-block: 0.65rem; font-size: 0.8rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.fixture-colour > .hint { margin: 0 0 0.5em; }
+.fixture-colour-list { max-height: 18em; overflow-y: auto; min-width: 0; }
+/* a fixed name column, the name wrapping; one fixture per row, a line between them */
+.fixture-colour-row { display: grid; grid-template-columns: minmax(6em, 11em) minmax(0, 1fr); align-items: center; gap: 0.3em 0.8em; padding: 0.35em 0; border-top: 1px solid var(--line); }
+.fixture-colour-row:first-child { border-top: none; }
+.fixture-colour-name { overflow-wrap: anywhere; min-width: 0; }
+.fixture-colour-choice { flex-wrap: nowrap; }
+.fixture-colour-choice .choice-short { display: none; }
+.fixture-colour-reset { margin: 0.5em 0 0.7em; }
+@media (max-width: 480px) {
+  .fixture-colour-row { grid-template-columns: minmax(4.5em, 7em) minmax(0, 1fr); gap: 0.3em 0.5em; }
+  .fixture-colour-choice button { padding-inline: 0.45em; }
+  .fixture-colour-choice .choice-long { display: none; }
+  .fixture-colour-choice .choice-short { display: inline; }
+}
+/* the preview: a fixture turned off reads apart from the page (an outline and a ✕), one left to the others keeps its stripes */
+.preview .cell.choice-off,
+.preview-row .cell.choice-off,
+.legend-cell.choice-off { position: relative; outline: 1px dashed var(--muted); outline-offset: -2px; }
+.preview .cell.choice-off::after,
+.preview-row .cell.choice-off::after,
+.legend-cell.choice-off::after { content: "✕"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 0.7rem; line-height: 1; }
+.fixture-colour-legend { display: flex; flex-wrap: wrap; gap: 0.3em 1.2em; margin: 0.2em 0 0.8em; }
+.legend-cell { display: inline-block; width: 1.1em; height: 1.1em; vertical-align: middle; border-radius: 3px; background: #000; }
+.legend-cell.cell.free { background: repeating-linear-gradient(45deg, var(--panel), var(--panel) 3px, var(--line) 3px, var(--line) 6px); }
 .raw-fixtures { border: 1px solid var(--line); border-radius: 8px; margin: 0.5em 0; padding: 0.3em 0.8em 0.6em; min-width: 0; }
 .raw-fixture-list { display: flex; flex-wrap: wrap; gap: 0.2em 1.2em; max-height: 11em; overflow-y: auto; }
 .raw-fixture { display: inline-flex; align-items: center; gap: 0.4em; }
