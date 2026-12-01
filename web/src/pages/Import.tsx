@@ -398,8 +398,9 @@ export function ImportPage(): ReactElement {
           >
             {running ? "…" : t.runSelftest}
           </button>
-          <label className="row">
-            <input type="checkbox" checked={withCadence} onChange={(e) => setWithCadence(e.target.checked)} /> {t.measureCadence}
+          <label className="inline check">
+            <input type="checkbox" checked={withCadence} onChange={(e) => setWithCadence(e.target.checked)} />
+            <span>{t.measureCadence}</span>
           </label>
         </div>
         {selftest && (

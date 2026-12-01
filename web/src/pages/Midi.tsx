@@ -463,8 +463,9 @@ export function MidiPage({ showSession }: { showSession?: string }): ReactElemen
             {status.node.worst && ` · ${t.nodeWorst}${t.colon} ${Math.round(status.node.worst.ms)} ms (${new Date(status.node.worst.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })})`}
           </span>
         )}
-        <label className="row">
-          <input type="checkbox" checked={webMidi} onChange={(e) => setWebMidi(e.target.checked)} /> {t.webMidi}
+        <label className="inline check">
+          <input type="checkbox" checked={webMidi} onChange={(e) => setWebMidi(e.target.checked)} />
+          <span>{t.webMidi}</span>
         </label>
         {webMidi && (
           <span className="hint" role="status">

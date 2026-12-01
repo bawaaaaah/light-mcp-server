@@ -734,6 +734,18 @@ label.inline {
 label.inline input {
   width: 4.5em;
 }
+/* a checkbox with a long text: the box stays at the first line, the text wraps beside it, never under it */
+label.inline.check {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: nowrap;
+}
+label.inline.check > input {
+  flex: none;
+}
+label.inline.check > span {
+  min-width: 0;
+}
 label.inline input[type="checkbox"],
 label.inline input[type="radio"] {
   width: auto;
