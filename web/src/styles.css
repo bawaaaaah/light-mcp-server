@@ -3793,8 +3793,33 @@ select:disabled,
   flex: 1 1 auto;
   flex-wrap: nowrap;
   overflow: hidden;
-  /* never less than its parts: a few letters of the show, the lock (2 x 44), one compact badge, the gaps */
-  min-width: calc(56px + 88px + 44px + 1.5em);
+  /* never less than its parts: a few letters of the show, the lock (2 x 44), the gaps ... */
+  min-width: calc(var(--show-min) + 88px + 1em);
+}
+/* ... and the compact badge, when there is one */
+.app.narrow header.top .status:has(.status-compact) {
+  min-width: calc(var(--show-min) + 88px + 44px + 1.5em);
+}
+.app.narrow {
+  --show-min: 56px;
+}
+/* a 320 px window (a split view, an old phone): tighter gutters and gaps, a shorter show name, « ◉ » alone for the Live mark */
+@media (max-width: 360px) {
+  .app.narrow {
+    --show-min: 44px;
+  }
+  .app.narrow header.top {
+    gap: 0.2em;
+    padding-inline: max(4px, env(safe-area-inset-left, 0px)) max(4px, env(safe-area-inset-right, 0px));
+  }
+  .app.narrow header.top .live-button {
+    font-size: 0;
+    padding: 0;
+  }
+  .app.narrow header.top .live-button::before {
+    content: "◉";
+    font-size: 1.2rem;
+  }
 }
 .app.narrow header.top .status .badge,
 .app.narrow header.top .status .motion-lock {
@@ -3807,7 +3832,7 @@ select:disabled,
 /* the show's badge opens Files: a finger-sized target, kept apart from ☰ */
 .app.narrow header.top .status .show-name {
   flex-shrink: 1;
-  min-width: 56px; /* a few letters stay readable */
+  min-width: var(--show-min); /* a few letters stay readable */
   min-height: 44px;
   max-width: 100%;
   padding-inline: 0.8em;
