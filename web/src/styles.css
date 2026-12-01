@@ -7892,7 +7892,7 @@ button.position-button.on {
     min-width: 0;
   }
 }
-/* a phone held sideways: as many columns of 88 px as fit (8 at 844 px), M and F still side by side in each */
+/* a phone held sideways: as many columns of 88 px as fit (9 in a window of 844 px), M and F still side by side in each */
 @media (pointer: coarse) and (max-height: 500px) {
   .dashboards .dgrid:not(.fine) {
     grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
@@ -7971,16 +7971,22 @@ button.position-button.on {
   line-height: inherit;
   cursor: help;
 }
-/* a target of 44 x 24 px around the glyph without changing the line it sits in (higher, it would take M and F's touches) */
+/* a target of 44 x 24 px over the glyph without changing the line it sits in: it grows upwards, over the level's text,
+   never down onto M and F (a Mute or a Flash taken by it, live, would be worse than no bubble) */
 .cell .fader .scale-mark::before {
   content: "";
   position: absolute;
-  inset: 50% auto auto 50%;
+  inset: auto auto 0 50%;
   width: 44px;
   height: 24px;
-  transform: translate(-50%, -50%);
+  transform: translateX(-50%);
 }
+/* hidden unless open: a browser without popovers (Safari before 17) never shows it in place */
 .scale-tip {
+  display: none;
+}
+.scale-tip:popover-open {
+  display: block;
   position: fixed;
   inset: auto;
   margin: 0;

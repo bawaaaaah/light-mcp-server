@@ -822,7 +822,7 @@ test.describe("on the finger (css held)", () => {
   async function runCss(page: Page): Promise<void> {
     await login(page);
     await page.locator(".dgrid .fader .track").first().scrollIntoViewIfNeeded();
-    await expect(page.locator(".dgrid .fader.narrow .limits").first()).toBeAttached();
+    await expect(page.locator(".dgrid .fader.narrow .limits:not(.empty)").first()).toBeAttached();
     const small = await page.locator(".dgrid .fader.narrow .value.dca > small").first().evaluate((el) => getComputedStyle(el).display);
     expect(small).toBe("none");
     expect(await page.locator(".bar .live-status:empty").evaluate((el) => getComputedStyle(el).position)).toBe("absolute");

@@ -100,6 +100,14 @@ test("a phone held sideways (844 x 390) keeps the phone's layout: a rail of 100 
       // « ↕ » is named in words, and says them to a finger
       const mark = limits.nth(1).getByRole("button", { name: "course réduite" });
       await expect(mark).toBeVisible();
+      // its target never takes a touch meant for M or F, just under it
+      const under = await mark.evaluate((el) => {
+        const fader = el.closest(".fader")!;
+        const g = el.getBoundingClientRect();
+        const top = fader.querySelector("button.mute")!.getBoundingClientRect().top;
+        return [1, 3, 6].map((dy) => document.elementFromPoint(g.left + g.width / 2, top + dy)?.closest("button")?.className ?? "");
+      });
+      for (const hit of under) expect(hit, "under the glyph, the top of M or F").toMatch(/^(mute|flash)/);
       await mark.tap();
       const tip = page.locator(".scale-tip:popover-open");
       await expect(tip).toBeVisible();
