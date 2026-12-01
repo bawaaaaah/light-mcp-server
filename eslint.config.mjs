@@ -233,13 +233,14 @@ export default tseslint.config(
           ["confirm", "alert", "prompt"].map((property) => ({ object, property, message: "Ask with askConfirm (components/AskConfirm.tsx), not the browser's dialog." })),
         ),
       ],
-      // a cast hides the object from the rule above: `(window as Window).confirm(…)`
+      // a cast or a `!` hides the global object from the rule above: `(window as Window).confirm(…)`, `window!.alert(…)`, a double
+      // cast too. Only window, self and globalThis: `labels!.confirm` is a translated text, not a dialog.
       "no-restricted-syntax": [
         "error",
-        {
-          selector: "MemberExpression[object.type=/^TS(As|NonNull|Satisfies)Expression$/][property.name=/^(confirm|alert|prompt)$/]",
-          message: "Ask with askConfirm (components/AskConfirm.tsx), not the browser's dialog.",
-        },
+        ...[
+          "MemberExpression[object.type=/^TS(As|NonNull|Satisfies)Expression$/][object.expression.name=/^(window|self|globalThis)$/][property.name=/^(confirm|alert|prompt)$/]",
+          "MemberExpression[object.type=/^TS(As|NonNull|Satisfies)Expression$/][object.expression.type=/^TS(As|NonNull|Satisfies)Expression$/][object.expression.expression.name=/^(window|self|globalThis)$/][property.name=/^(confirm|alert|prompt)$/]",
+        ].map((selector) => ({ selector, message: "Ask with askConfirm (components/AskConfirm.tsx), not the browser's dialog." })),
       ],
     },
   },
