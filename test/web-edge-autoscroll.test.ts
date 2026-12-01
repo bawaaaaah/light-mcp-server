@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { AUTOSCROLL_TUNING, boundChain, chooseScroll, createDragFollower, createEdgeAutoscroller, edgeSpeed, edgeZone, type ScrollArea } from "../web/src/edge-autoscroll.js";
+import { AUTOSCROLL_TUNING, boundChain, chooseScroll, createDragFollower, replayTarget, createEdgeAutoscroller, edgeSpeed, edgeZone, type ScrollArea } from "../web/src/edge-autoscroll.js";
 
 const MAX = AUTOSCROLL_TUNING.maxSpeed;
 
@@ -239,5 +239,13 @@ describe("edge autoscroll: the pointer followed", () => {
     expect(mouse.feed({ kind: "move", pointerId: 1, pointerType: "mouse", buttons: 0 })).to.equal("end");
     // a finger or a pen reports no button while it touches the glass: never read as a release
     expect(createDragFollower().feed({ kind: "move", pointerId: 1, pointerType: "pen", buttons: 0 })).to.equal("follow");
+  });
+});
+
+describe("edge autoscroll: where the move is played again", () => {
+  it("on the element holding the pointer by capture, otherwise on what is under the pointer now, otherwise the window", () => {
+    expect(replayTarget("cell", true, "other", "window")).to.equal("cell");
+    expect(replayTarget("row 3", false, "row 9", "window")).to.equal("row 9"); // scrolled: another row under the pointer
+    expect(replayTarget(null, false, null, "window")).to.equal("window");
   });
 });

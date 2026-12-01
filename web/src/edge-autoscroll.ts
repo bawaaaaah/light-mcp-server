@@ -249,3 +249,13 @@ export function createDragFollower(): { feed: (signal: DragSignal) => "follow" |
     },
   };
 }
+
+/**
+ * Where the last pointer move is played again after a scroll step: on the element that holds the pointer by capture
+ * (its handler follows the drag), otherwise on what is under the pointer now (the layout moved: the element the move
+ * first went to may be elsewhere, or gone), otherwise on `fallback` (the window).
+ */
+export function replayTarget<T>(last: T | null, captured: boolean, under: T | null, fallback: T): T {
+  if (last !== null && captured) return last;
+  return under ?? fallback;
+}

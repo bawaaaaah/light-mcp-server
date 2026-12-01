@@ -1,5 +1,5 @@
 import { useEffect, type RefObject } from "react";
-import { AUTOSCROLL_TUNING, boundChain, createDragFollower, createEdgeAutoscroller, type EdgeAutoscroller, type EdgeBox, type ScrollArea, type ScrollLink } from "../edge-autoscroll";
+import { AUTOSCROLL_TUNING, boundChain, createDragFollower, createEdgeAutoscroller, replayTarget, type EdgeAutoscroller, type EdgeBox, type ScrollArea, type ScrollLink } from "../edge-autoscroll";
 
 const SCROLLS = /^(auto|scroll|overlay)$/;
 
@@ -92,8 +92,9 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
     const loop = session((x, y) => {
       const e = lastMove;
       if (!e) return;
-      // where the last move went (a captured element keeps it), or what is under the pointer once that one is gone
-      const at = e.target instanceof Node && e.target.isConnected ? e.target : (document.elementFromPoint(x, y) ?? window);
+      // the element holding the pointer by capture, or what is under the pointer now
+      const last = e.target instanceof Element ? e.target : null;
+      const at: EventTarget = replayTarget<EventTarget>(last, Boolean(last?.isConnected && last.hasPointerCapture(e.pointerId)), document.elementFromPoint(x, y), window);
       // the drag's own handler places what it carries again, the layout having moved under the pointer
       at.dispatchEvent(
         new PointerEvent("pointermove", {
