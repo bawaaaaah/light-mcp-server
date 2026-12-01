@@ -59,6 +59,7 @@ export function useHoverPeek(enabled: boolean): HoverPeek {
     };
     /** A move anywhere else than on the button the mouse was on: it left, even if the browser did not say so. */
     const leftByMove = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse") return; // a finger elsewhere is not the mouse leaving (and keeps a dismissal)
       const o = over.current;
       if (o && !(e.target instanceof Node && o.el.contains(e.target))) leave();
     };

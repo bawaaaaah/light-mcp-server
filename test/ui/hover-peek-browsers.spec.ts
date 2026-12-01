@@ -117,5 +117,33 @@ for (const screen of ["windowed", "full screen"] as const) {
       });
       expect(errors).toEqual([]);
     });
+
+    test("a finger moving elsewhere is not the mouse leaving: a closed preview stays closed", async ({ page }) => {
+      const errors = watchErrors(page);
+      await login(page);
+      if (screen === "full screen") await fullScreen(page);
+      const button = lookButton(page);
+      const tip = page.locator(".hover-peek");
+      await mouseOnto(page, button);
+      await expect(tip).toBeVisible();
+      // closed by a click (Escape would also leave the browser's full screen)
+      await page.mouse.down();
+      await page.mouse.up();
+      await expect(tip).toHaveCount(0);
+      // a touch move far from the button (a hybrid laptop's screen), then the mouse moves a little on the same button
+      await page.evaluate(() => {
+        const target = document.querySelector("header.top") ?? document.body;
+        target.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "touch", clientX: 5, clientY: 5 }));
+      });
+      const b = (await button.boundingBox())!;
+      await page.mouse.move(b.x + b.width / 2 + 3, b.y + b.height / 2 + 1, { steps: 2 });
+      await page.waitForTimeout(700); // longer than the hover delay
+      await expect(tip).toHaveCount(0);
+      await page.mouse.move(2, 300);
+      await page.evaluate(async () => {
+        await fetch("/api/plugins/light/commands/look.stopall", { method: "POST", headers: { authorization: `Bearer ${sessionStorage.getItem("token")}`, "content-type": "application/json" }, body: "{}" });
+      });
+      expect(errors).toEqual([]);
+    });
   });
 }

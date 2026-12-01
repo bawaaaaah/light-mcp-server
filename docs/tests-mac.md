@@ -59,7 +59,7 @@ npm install
 npm install-scripts approve esbuild @julusian/midi && npm rebuild esbuild @julusian/midi   # si npm ≥ 12
 npm run build
 npm test                      # doit être tout vert
-npx playwright install chromium && npm run test:ui   # tests de l'interface dans un navigateur
+npx playwright install chromium firefox && npm run test:ui   # tests de l'interface dans un navigateur (Firefox pour quelques specs)
 ```
 Le serveur des tests UI est jetable et réservé à la suite (décision du 2026-12-01) : il démarre sur un espace de données vide à chaque lancement, avec un seul exécutant, sans second client ni données autres que celles créées par les tests ou leur préparation.
 
