@@ -262,6 +262,74 @@ test("the head's panel saves its head only; a read-only account sees the Live bu
   });
 });
 
+test("a pad still sending saves nothing and says so; once its write has landed, the position is where it was let go", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await login(page);
+  await withPad(page, async (cell) => {
+    // the pad's write held on its way (2.5 s at most): the save, asked meanwhile, gives up after its second of waiting
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/commands/position.set", async (route) => {
+      await Promise.race([held, new Promise((resolve) => setTimeout(resolve, 2500))]);
+      await route.continue().catch(() => undefined); // the page may have moved on (the test over)
+    });
+    try {
+      const before = (await listed(page)).length;
+      await tapPad(page, cell, 0.7, 0.3);
+      await cell.getByRole("button", { name: "Enregistrer la position" }).click();
+      const dialog = saveWindow(page);
+      await dialog.getByRole("textbox", { name: "Nom" }).fill("Attente XY");
+      await dialog.getByRole("button", { name: "Enregistrer", exact: true }).click();
+      await expect(dialog.getByRole("alert")).toHaveText("Le pad envoie encore, réessayez.", { timeout: 2000 });
+      expect((await listed(page)).length, "nothing saved").toBe(before);
+      release();
+      await expect.poll(async () => Math.round(((await sentOf(page, "spot-b"))?.pan ?? 0) * 10)).toBe(7);
+      await dialog.getByRole("button", { name: "Enregistrer", exact: true }).click();
+      await expect(page.getByTestId("lock-toast")).toHaveText("Position « Attente XY » enregistrée");
+      const saved = (await listed(page)).find((p) => p.name === "Attente XY")!;
+      for (const id of ["spot", "spot-b"]) expect(saved.values[id]).toEqual({ pan: expect.closeTo(0.7, 2), tilt: expect.closeTo(0.7, 2) });
+    } finally {
+      release();
+      await page.unroute("**/commands/position.set");
+    }
+  });
+});
+
+test("a zone aim still on its way counts as the pad sending: nothing saved until it has landed", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await login(page);
+  const zone = { id: "xysave-zone", name: "Estrade XY", type: "riser", polygon: [[-3, 2], [-1, 2], [-1, 4], [-3, 4]], floorHeight: 0, aim: { height: 1.5, color: "#22c55e" } };
+  const placed = (await desk<Fixture[]>(page, "venue.fixture.list")).find((f) => f.id === "spot")!;
+  await desk(page, "venue.fixture.put", { fixture: { ...placed, position: { x: 0, y: 1, z: 5 }, mount: "hung" } });
+  await desk(page, "stage.zone.put", { zone });
+  try {
+    await withPad(page, async (cell) => {
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      await page.route("**/commands/position.aim", async (route) => {
+        await Promise.race([held, new Promise((resolve) => setTimeout(resolve, 2500))]);
+        await route.continue().catch(() => undefined); // the page may have moved on (the test over)
+      });
+      try {
+        const before = (await listed(page)).length;
+        await cell.getByTestId("xy-zone-chips").getByRole("button", { name: "Estrade XY" }).click();
+        await cell.getByRole("button", { name: "Enregistrer la position" }).click();
+        const dialog = saveWindow(page);
+        await dialog.getByRole("textbox", { name: "Nom" }).fill("Zone XY");
+        await dialog.getByRole("button", { name: "Enregistrer", exact: true }).click();
+        await expect(dialog.getByRole("alert")).toHaveText("Le pad envoie encore, réessayez.", { timeout: 2000 });
+        expect((await listed(page)).length, "nothing saved").toBe(before);
+      } finally {
+        release();
+        await page.unroute("**/commands/position.aim");
+      }
+    });
+  } finally {
+    await desk(page, "stage.zone.delete", { id: zone.id, force: true });
+    await desk(page, "venue.fixture.put", { fixture: placed });
+  }
+});
+
 test("on a phone the button and the window are finger-sized and nothing spills sideways", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await login(page);

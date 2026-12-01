@@ -30,6 +30,11 @@ export interface ThrottledSender<T> {
   /** Nothing pending and nothing on the wire. */
   idle: () => boolean;
   /**
+   * Resolves true once nothing is pending nor on the wire (at once when idle already), false when that has not come
+   * within `timeoutMs` (on the given clock): a save that captures where the pad was let go waits for its last write.
+   */
+  settled: (timeoutMs: number) => Promise<boolean>;
+  /**
    * The pad goes away: the pending value goes out as soon as the wire is free, without waiting for the interval, and
    * no timer is set any more.
    */
@@ -45,6 +50,12 @@ export function createThrottledSender<T, H = unknown>(write: (value: T) => Promi
   let lastStart = -Infinity;
   let timer: { handle: H } | null = null;
   let gone = false;
+  /** Who waits for the loop to go idle (`settled`). */
+  const waiters = new Set<() => void>();
+  const notifyIdle = (): void => {
+    if (pending || inFlight) return;
+    for (const waiter of [...waiters]) waiter();
+  };
 
   const stopTimer = (): void => {
     if (timer) clock.clearTimer(timer.handle);
@@ -74,6 +85,7 @@ export function createThrottledSender<T, H = unknown>(write: (value: T) => Promi
         inFlight = null;
         options.onSettled?.();
         pump();
+        notifyIdle();
       });
   };
 
@@ -86,8 +98,22 @@ export function createThrottledSender<T, H = unknown>(write: (value: T) => Promi
       pending = null;
       stopTimer();
       if (inFlight) await inFlight;
+      notifyIdle();
     },
     idle: () => !pending && !inFlight,
+    settled(timeoutMs) {
+      if (!pending && !inFlight) return Promise.resolve(true);
+      return new Promise<boolean>((resolve) => {
+        const done = (ok: boolean): void => {
+          waiters.delete(onIdle);
+          clock.clearTimer(timeout);
+          resolve(ok);
+        };
+        const onIdle = (): void => done(true);
+        waiters.add(onIdle);
+        const timeout = clock.setTimer(() => done(false), timeoutMs);
+      });
+    },
     flush() {
       gone = true;
       stopTimer();

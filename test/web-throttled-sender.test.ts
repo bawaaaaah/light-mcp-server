@@ -167,4 +167,52 @@ describe("throttled sender (pads)", () => {
     await c.advance(SEND_INTERVAL_MS);
     expect(values).to.deep.equal([1, 2]);
   });
+
+  it("settled: true at once when idle, true once the last pending write has settled, false past its time", async () => {
+    const c = fakeClock();
+    const r = recorder(c.clock);
+    const s = createThrottledSender<number, number>(r.write, c.clock);
+    expect(await s.settled(100)).to.equal(true);
+    s.send(1);
+    await settle();
+    s.send(2); // pending behind the write on the wire
+    let answer: boolean | undefined;
+    void s.settled(500).then((ok) => (answer = ok));
+    r.writes[0]!.done();
+    await c.advance(SEND_INTERVAL_MS);
+    expect(answer, "the pending value still on the wire").to.equal(undefined);
+    r.writes[1]!.done();
+    await settle();
+    expect(answer).to.equal(true);
+    expect(c.timers.size, "its timeout cleared").to.equal(0);
+    // a write that never settles: false once the time is up, and the next answer still comes
+    s.send(3);
+    await settle();
+    let late: boolean | undefined;
+    void s.settled(300).then((ok) => (late = ok));
+    await c.advance(299);
+    expect(late).to.equal(undefined);
+    await c.advance(1);
+    expect(late).to.equal(false);
+    r.writes[2]!.done();
+    await settle();
+    expect(await s.settled(10)).to.equal(true);
+  });
+
+  it("settled: a drop that empties the loop answers true", async () => {
+    const c = fakeClock();
+    const r = recorder(c.clock);
+    const s = createThrottledSender<number, number>(r.write, c.clock);
+    s.send(1);
+    await settle();
+    s.send(2);
+    let answer: boolean | undefined;
+    void s.settled(1000).then((ok) => (answer = ok));
+    const dropped = s.drop();
+    r.writes[0]!.done();
+    await dropped;
+    await settle();
+    expect(answer).to.equal(true);
+    expect(r.writes).to.have.length(1);
+  });
 });

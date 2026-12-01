@@ -1814,6 +1814,7 @@ const fr = {
     padExistsPoint: "{name} est un point de la scène : il ne se remplace pas par des pan/tilt. Choisir un autre nom.",
     padSaved: "Position {name} enregistrée",
     padReplaced: "Position {name} remplacée",
+    padBusy: "Le pad envoie encore, réessayez.",
   },
   motionLock: {
     free: "Lyres libres",
@@ -4740,6 +4741,7 @@ const en: typeof fr = {
     padExistsPoint: "{name} is a stage point: pan/tilt do not replace it. Choose another name.",
     padSaved: "Position {name} saved",
     padReplaced: "Position {name} replaced",
+    padBusy: "The pad is still sending, try again.",
   },
   motionLock: {
     free: "Heads free",

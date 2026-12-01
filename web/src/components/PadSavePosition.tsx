@@ -46,8 +46,8 @@ export function PadSavePosition({
    * au repos »: a square icon, named by `aria-label` (its help in the title, as everywhere).
    */
   compact?: boolean;
-  /** Resolves once the pad's last move has reached the server: the capture is where the pad was let go. */
-  whenIdle: () => Promise<void>;
+  /** True once the pad's last move has reached the server (the capture is where the pad was let go); false: still sending. */
+  whenIdle: () => Promise<boolean>;
 }): ReactElement {
   const t = useT();
   const w = t.positions;
@@ -71,7 +71,7 @@ export function PadSavePosition({
   );
 }
 
-function SaveWindow({ scope, whenIdle, onClose }: { scope: PadSaveScope; whenIdle: () => Promise<void>; onClose: () => void }): ReactElement {
+function SaveWindow({ scope, whenIdle, onClose }: { scope: PadSaveScope; whenIdle: () => Promise<boolean>; onClose: () => void }): ReactElement {
   const t = useT();
   const w = t.positions;
   const ask = useAsk();
@@ -117,7 +117,8 @@ function SaveWindow({ scope, whenIdle, onClose }: { scope: PadSaveScope; whenIdl
     }
     setBusy(true);
     try {
-      await whenIdle();
+      // still sending after a second: nothing is saved, rather than a position the pad has already left
+      if (!(await whenIdle())) return setProblem(w.padBusy);
       const heads = scope.group ? { group: scope.group } : { fixtures: scope.heads.map((h) => h.id) };
       const reply = await cmd<SaveReply>("position.preset.save", taken ? { id: taken.id, ...heads } : { name: typed, ...heads });
       showLockToast((taken ? w.padReplaced : w.padSaved).replace("{name}", () => quoted(t, reply.position.name)), "neutral");

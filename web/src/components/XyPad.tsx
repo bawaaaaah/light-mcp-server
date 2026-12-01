@@ -95,6 +95,8 @@ const POINT_TOLERANCE = 1.5 / 255;
 const KEY_BURST_MS = 1000;
 /** « Rendre la main » turning disabled hands the focus to the pad only if it had it this recently. */
 const RELEASE_FOCUS_MS = 1000;
+/** How long « Enregistrer la position » waits for the pad's writes to settle before it gives up (and says so). */
+const IDLE_WAIT_MS = 1000;
 
 const cloneTarget = (target: MotionTarget): MotionTarget => ({
   ...(target.fixtures ? { fixtures: [...target.fixtures] } : {}),
@@ -227,6 +229,8 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
   const refusedRef = useRef<(ids: string[]) => void>(() => undefined);
   // A direct operation can be waiting for the throttled send before issuing its own command.
   const directPending = useRef(0);
+  /** Who waits for the direct operations to end (`whenIdle`). */
+  const directWaiters = useRef(new Set<() => void>());
 
   /** Latest wins: never enqueued behind an in-flight request; at most one batch every 40 ms (useThrottledSend). */
   const sender = useThrottledSend<WriteBatch>(
@@ -259,6 +263,15 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
   );
 
   const reportWritePending = (): void => onWritePending?.(directPending.current > 0 || !sender.idle());
+  const startDirect = (): void => {
+    directPending.current++;
+    reportWritePending();
+  };
+  const endDirect = (): void => {
+    directPending.current--;
+    reportWritePending();
+    if (directPending.current === 0) for (const waiter of [...directWaiters.current]) waiter();
+  };
 
   const sendBatch = (writes: PositionWrite[], requested: Position | null): void => {
     setPos(requested);
@@ -452,8 +465,7 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
   const runMotion = async (name: "position.releaseTop" | "position.home" | "position.rest.set" | "position.rest.clear", args: Record<string, unknown> = {}): Promise<void> => {
     if (inert) return; // arranging: a key on a button acts no more than a press
     const actionTarget = cloneTarget(targetRef.current);
-    directPending.current++;
-    reportWritePending();
+    startDirect();
     try {
       if (name !== "position.rest.set" && name !== "position.rest.clear") {
         // Discard the trailing gesture and await only the request already on the wire, never a backlog.
@@ -469,14 +481,35 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
     } catch (error) {
       if (!liveRefused(error)) onErrorRef.current((error as Error).message);
     } finally {
-      directPending.current--;
-      reportWritePending();
+      endDirect();
     }
   };
 
-  /** Resolves once the pad's writes have settled (a second at most): a save captures where the pad was let go. */
-  const whenIdle = async (): Promise<void> => {
-    for (let i = 0; i < 50 && (!sender.idle() || directPending.current > 0); i++) await new Promise((resolve) => window.setTimeout(resolve, 20));
+  /**
+   * True once the pad's writes and its direct operations (« Rendre la main », a zone aimed at…) have settled, false when
+   * they have not within IDLE_WAIT_MS: a save captures where the pad was let go, or does not save at all.
+   */
+  const whenIdle = async (): Promise<boolean> => {
+    const until = performance.now() + IDLE_WAIT_MS;
+    for (;;) {
+      if (directPending.current > 0) {
+        const left = until - performance.now();
+        if (left <= 0) return false;
+        const ended = await new Promise<boolean>((resolve) => {
+          const done = (ok: boolean): void => {
+            directWaiters.current.delete(onEnd);
+            window.clearTimeout(timer);
+            resolve(ok);
+          };
+          const onEnd = (): void => done(true);
+          directWaiters.current.add(onEnd);
+          const timer = window.setTimeout(() => done(false), left);
+        });
+        if (!ended) return false;
+      }
+      if (!(await sender.settled(Math.max(0, until - performance.now())))) return false;
+      if (directPending.current === 0 && sender.idle()) return true;
+    }
   };
 
   const head = scopedHeads[0];
@@ -601,9 +634,10 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
     const aimTarget = cloneTarget(targetRef.current);
     keyBurst.current = null;
     setPos(null);
-    // the pad's pending write would land after the aim and undo it: dropped, the one on the wire awaited
-    await sender.drop();
+    startDirect();
     try {
+      // the pad's pending write would land after the aim and undo it: dropped, the one on the wire awaited
+      await sender.drop();
       const reply = await cmd<AimReply>("position.aim", { ...aimTarget, zone: zone.id });
       const unreachable = (reply?.results ?? []).flatMap((r) => (r.error ? [{ fixture: r.fixture, error: r.error, ...(r.unplaced ? { unplaced: true as const } : {}) }] : []));
       const said = leftOut(t, zone.name, { refused: reply.refused ?? [], unreachable }, nameOfHead).concat(aimMisses(t, reply.results, nameOfHead));
@@ -617,6 +651,8 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
       const refused = error instanceof ApiError ? error.detail?.refused : undefined;
       const said = Array.isArray(refused) ? leftOut(t, zone.name, { refused: refused.filter((id): id is string => typeof id === "string") }, nameOfHead) : [];
       showLockToast(said.length ? said.join(" · ") : (error as Error).message);
+    } finally {
+      endDirect();
     }
     refresh();
   };
