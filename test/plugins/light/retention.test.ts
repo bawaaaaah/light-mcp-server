@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, symlinkSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, symlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
@@ -86,6 +86,20 @@ describe("automatic backups and history retention", () => {
       }
       plugin.autoBackup(new Date(2026, 9, 16, 9, 0));
       expect(readdirSync(dir)).to.have.length(500);
+    });
+
+    it("refuses a backups folder that is itself a symbolic link, to write, list or prune", async () => {
+      const elsewhere = join(dataRoot, "..", "elsewhere-backups");
+      mkdirSync(elsewhere, { recursive: true });
+      const old = "default-2026-01-01_09-00-00-auto.lightshow";
+      writeFileSync(join(elsewhere, old), "x");
+      rmSync(join(dataRoot, "backups"), { recursive: true, force: true });
+      symlinkSync(elsewhere, join(dataRoot, "backups"));
+      // the automatic backup reports the refusal and writes nothing
+      expect(plugin.autoBackup(new Date(2026, 9, 16, 9, 0))).to.equal(undefined);
+      expect((await run("backup.create", {}).then(() => "", (error: Error) => error.message))).to.include("Dossier refusé");
+      expect(readdirSync(elsewhere)).to.deep.equal([old]);
+      expect(await run("backup.list")).to.deep.equal([]);
     });
 
     it("never prunes through a symbolic link planted in the history", () => {

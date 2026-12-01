@@ -18,7 +18,7 @@ import { PatchedFixtureSchema, type PatchedFixture } from "../venue/venue.js";
 import type { HeadFlips } from "../show/motion-lock.js";
 import { pairFixtures, placementChange } from "../venue/positions-import.js";
 import { autoBackupDue, autoBackupsOf, autoBackupsToPrune, autoBackupTime, historyToPrune } from "../data/retention.js";
-import { realDirectory } from "../data/real-directory.js";
+import { realDirectory, realFile } from "../data/real-directory.js";
 import { CommandError, type CommandRegistry } from "./registry.js";
 import { say } from "../../../core/lang.js";
 
@@ -81,8 +81,8 @@ function withBackupWriter<T>(s: FileServices, now: Date, work: (save: (label: st
   const { show, venue } = s.current();
   return withArchivePacker(definitionDirsFor(s.dataRoot, venue), pack => work(label => {
     s.flush();
-    const backupsDir = path.join(s.dataRoot, "backups");
-    mkdirSync(backupsDir, { recursive: true });
+    // backups/ itself is checked: a link there must not take an archive into another folder
+    const backupsDir = realDirectory(s.dataRoot, ["backups"], true)!;
     const name = `${show}-${stamp(now)}${label ? `-${slugify(label)}` : ""}.lightshow`;
     writeFileSync(path.join(backupsDir, name), pack({ dataRoot: s.dataRoot, show: { id: show, dir: path.join(s.dataRoot, "shows", show), extra: s.showExtra?.() }, venue: { id: venue, dir: path.join(s.dataRoot, "venues", venue) } }));
     return name;
@@ -95,9 +95,10 @@ function withBackupWriter<T>(s: FileServices, now: Date, work: (save: (label: st
  */
 export function runAutoBackup(s: FileServices, changedSince: boolean, now = new Date()): string | undefined {
   return withBackupWriter(s, now, save => {
-    const backupsDir = path.join(s.dataRoot, "backups");
+    // backups/ itself is checked before it is listed or pruned: a link there leads nowhere this server owns
+    const backupsDir = realDirectory(s.dataRoot, ["backups"], true)!;
     const { show } = s.current();
-    const files = existsSync(backupsDir) ? readdirSync(backupsDir) : [];
+    const files = readdirSync(backupsDir);
     const last = autoBackupsOf(files, show)[0];
     const written = autoBackupDue(now, last ? autoBackupTime(last, show) : undefined, changedSince) ? save("auto") : undefined;
     for (const f of autoBackupsToPrune(written ? [...files, written] : files, show)) rmSync(path.join(backupsDir, f), { force: true });
@@ -161,8 +162,9 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
   };
   const backup = (label?: string): string => writeBackup(s, label);
   const backupFile = (file: string) => {
-    if (!BACKUP_RE.test(file) || !existsSync(path.join(backupsDir, file))) throw new Error(say(`sauvegarde inconnue : ${file}`, `unknown backup: ${file}`));
-    return path.join(backupsDir, file);
+    const full = BACKUP_RE.test(file) ? realFile(s.dataRoot, ["backups", file]) : undefined;
+    if (!full) throw new Error(say(`sauvegarde inconnue : ${file}`, `unknown backup: ${file}`));
+    return full;
   };
 
   const preparingVenues = new Set<string>();
@@ -580,9 +582,11 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
     profiles: ["setup"],
     schema: z.object({}),
     run: () => {
-      if (!existsSync(backupsDir)) return [];
-      return readdirSync(backupsDir)
-        .filter((f) => BACKUP_RE.test(f))
+      let listed: string | undefined;
+      try { listed = realDirectory(s.dataRoot, ["backups"]); } catch { listed = undefined; }
+      if (!listed) return [];
+      return readdirSync(listed)
+        .filter((f) => BACKUP_RE.test(f) && realFile(s.dataRoot, ["backups", f]))
         .map((file) => {
           const full = path.join(backupsDir, file);
           let manifest: Partial<ArchiveManifest> = {};
