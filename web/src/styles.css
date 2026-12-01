@@ -3751,6 +3751,9 @@ select:disabled,
 .app.narrow .drawer-actions button {
   min-height: 44px;
 }
+.app.narrow .drawer-actions select {
+  height: 44px; /* WebKit's native menu ignores min-height */
+}
 .app.narrow .drawer-actions button {
   flex: 1;
 }
@@ -3813,6 +3816,18 @@ select:disabled,
 }
 .app.narrow header.top .right {
   margin-left: 0;
+}
+/* on a touch screen the side bar's tabs and the header's session controls are finger-sized too (a tablet in landscape) */
+@media (pointer: coarse) {
+  nav.pages .tab,
+  header.top .right :is(button, select) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  /* WebKit's native menu ignores min-height: it needs the height itself */
+  header.top .right select {
+    height: 44px;
+  }
 }
 /* every button of the header's status (show, parked channels, Live AI) is a finger-sized target on a touch screen */
 @media (pointer: coarse) {
