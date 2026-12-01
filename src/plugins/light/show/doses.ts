@@ -27,6 +27,17 @@ export const isLight = (light: LightOffsets, offset: number): boolean => light.d
  */
 export const carriesLight = (light: LightOffsets, offset: number): boolean => (light.dimmers.length ? light.dimmers.includes(offset) : light.colours.has(offset));
 
+/**
+ * The channels that carry a fixture's light as its dimmer, for the editors that must name one: its intensity channels
+ * that are not « fine », and when one of them is declared the master dimmer, that one alone (the others dim a cell). The
+ * same set `carriesLight` reads in the frame, narrowed to the coarse channel; no name is looked at.
+ */
+export function dimmerOffsets(channels: readonly { offset: number; attribute: string; fine?: boolean; master?: boolean }[]): number[] {
+  const coarse = channels.filter((c) => c.attribute === "intensity" && !c.fine);
+  const masters = coarse.filter((c) => c.master);
+  return (masters.length ? masters : coarse).map((c) => c.offset);
+}
+
 export interface DosesSource {
   index: DcaIndex;
   faders: readonly ChannelFader[];

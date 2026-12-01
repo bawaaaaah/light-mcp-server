@@ -36,6 +36,8 @@ export interface FixtureChannel {
   attribute: "intensity" | "color" | "colorWheel" | "pan" | "tilt" | "strobe" | "effect" | "speed" | "maintenance" | "other";
   color?: ColorComponent;
   fine?: boolean;
+  /** Declared as the master dimmer (QLC+ preset IntensityMasterDimmer): the one that carries the light beside per-cell dimmers. */
+  master?: boolean;
   capabilities: FixtureCapability[];
   tags: CapabilityTag[];
   /** A lens zoom channel and which way it opens as the value grows (BeamZoomSmallBig / BigSmall). */
@@ -220,7 +222,7 @@ function channelFrom(node: Record<string, unknown>): FixtureChannel {
   const zoom = preset === "BeamZoomSmallBig" ? "opens" : preset === "BeamZoomBigSmall" ? "closes" : undefined;
   const groupNode = node.Group;
   const fineByte = typeof groupNode === "object" && groupNode !== null && "@_Byte" in groupNode && Number(groupNode["@_Byte"]) === 1;
-  return { name, attribute, color, fine: /Fine$/.test(preset ?? "") || /fine/i.test(name) || fineByte, capabilities, tags: [...tags], ...(zoom ? { zoom } : {}) };
+  return { name, attribute, color, fine: /Fine$/.test(preset ?? "") || /fine/i.test(name) || fineByte, ...(preset === "IntensityMasterDimmer" ? { master: true } : {}), capabilities, tags: [...tags], ...(zoom ? { zoom } : {}) };
 }
 
 /** PanMax / TiltMax (<Focus>) and the beam opening (<Lens>: its widest, and its narrowest for a zoom) of a <Physical> section, when present. */

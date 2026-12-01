@@ -9,6 +9,7 @@ import { readGuardedEntity } from "../data/guarded-entity.js";
 import { ANSWERING_ORIGINS, CommandError, type CommandContext } from "./registry.js";
 import { DegreeRangeSchema, FixtureEditSchema, PatchedFixtureSchema, type PatchedFixture } from "../venue/venue.js";
 import { GENERIC_DIMMER, sameName } from "../venue/qxf-import.js";
+import { dimmerOffsets } from "../show/doses.js";
 import { trackNamesProblem } from "../venue/tracks.js";
 import { stopsOutsideTravel } from "../venue/stops-check.js";
 import { channelModes } from "../venue/channel-modes.js";
@@ -183,11 +184,15 @@ export function registerVenueCommands(common: ShowCommandScope): void {
     run: () =>
       venue.fixtures.list().map((f) => {
         const r = venue.resolve(f.id);
+        const listed = "error" in r ? [] : modeChannels(r.def, r.mode);
+        const dimmers = new Set("error" in r ? [] : dimmerOffsets(listed.map((c) => ({ ...c, ...r.def.channels.get(c.name) }))));
         const channels =
           "error" in r
             ? []
-            : modeChannels(r.def, r.mode).map(({ capabilities, ...channel }) => ({
+            : listed.map(({ capabilities, ...channel }) => ({
                 ...channel,
+                // the channel that carries the fixture's light (show/doses.ts), whatever its name
+                ...(dimmers.has(channel.offset) ? { dimmer: true as const } : {}),
                 // a colour channel cut into functions: looks paint it up to here only
                 ...venue.ceilingOf(r, channel.offset),
                 // Grouped variants for the live panel, alongside the original ranges.
