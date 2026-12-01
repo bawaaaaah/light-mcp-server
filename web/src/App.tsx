@@ -11,6 +11,7 @@ import { I18n } from "./i18n-context";
 import { useDrawer, useNarrow } from "./nav-drawer";
 import { directAccount, PAGES } from "./nav";
 import { NavGroups, SessionFoot } from "./components/AppNav";
+import { PageTitle } from "./components/PageTitle";
 import { StatusBadges, type StatusEntry } from "./components/StatusBadges";
 import { Me, Nav, ShowGeneration, ShowSession, type Page } from "./app-context";
 // The Live loads first (a tablet on stage needs nothing else); every other page comes on demand.
@@ -393,7 +394,7 @@ export function App(): ReactElement | null {
             </button>
           ))}
         {/* on the Live the « ◉ Live » button already says it, and the show's name keeps the room */}
-        {narrow && shown !== "live" && <span className="page-title">{t[shown] as string}</span>}
+        {narrow && shown !== "live" && <PageTitle text={t[shown] as string} />}
         <div className="status">
           {output?.show && (
             <button className="badge show-name" title={t.openShow} onClick={() => allowed("files") && setPage("files")}>

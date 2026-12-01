@@ -387,6 +387,28 @@ test("a 320 px window with states: the header stays one line, nothing scrolls si
   }
 });
 
+test("the page's name in the header is read in full, or with an ellipsis, or not shown: never a stub of a letter", async () => {
+  await states(true);
+  try {
+    // the volunteer's account page at 320 px with a state: the name has almost no room left
+    const narrow = await open("iPhone 15", "benevole", "5678", { width: 320, height: 568 });
+    await narrow.getByRole("button", { name: "Compte", exact: true }).click();
+    await expect(narrow.locator(".page-title")).toHaveText("Mon compte"); // still in the page for a screen reader
+    const tight = await narrow.locator(".page-title").evaluate((el) => ({ w: Math.round(el.getBoundingClientRect().width), clip: getComputedStyle(el).clipPath }));
+    expect(tight.w >= 36 || tight.clip === "inset(50%)", `the name shows as a stub: ${tight.w} px, clip ${tight.clip}`).toBe(true);
+    await narrow.context().close();
+    // with some room it shows, whole or with an ellipsis
+    const wide = await open("iPhone 15", "benevole", "5678");
+    await wide.getByRole("button", { name: "Compte", exact: true }).click();
+    const roomy = await wide.locator(".page-title").evaluate((el) => ({ w: Math.round(el.getBoundingClientRect().width), clip: getComputedStyle(el).clipPath }));
+    expect(roomy.clip).toBe("none");
+    expect(roomy.w).toBeGreaterThanOrEqual(36);
+    await wide.context().close();
+  } finally {
+    await states(false);
+  }
+});
+
 test("iPhone 15: one state alone is one compact badge that goes where the wide badge went", async () => {
   for (const channel of [1, 2, 3]) await command("dmx.set", { universe: 1, channel, value: 100 });
   try {

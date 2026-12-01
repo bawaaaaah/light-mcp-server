@@ -3789,6 +3789,10 @@ select:disabled,
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* too little room to read it: not shown (not even a stub of a letter), still there for a screen reader */
+.app.narrow header.top .page-title.title-cut {
+  clip-path: inset(50%);
+}
 .app.narrow header.top .status {
   flex: 1 1 auto;
   flex-wrap: nowrap;
