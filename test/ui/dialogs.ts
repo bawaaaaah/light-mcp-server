@@ -59,7 +59,8 @@ function builtIn(page: Page, handler: (d: Asked) => unknown, once: boolean): Can
       try {
         await handler(asked);
         if (!answered) await asked.dismiss();
-        await handle.waitForElementState("hidden");
+        // a window that is already removed from the page is as closed as a hidden one
+        await handle.waitForElementState("hidden").catch((e: Error) => { if (!/not attached/.test(e.message)) throw e; });
       } catch (e) {
         fail(e);
         if (once) return;
