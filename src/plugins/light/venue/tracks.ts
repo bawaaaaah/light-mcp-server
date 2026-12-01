@@ -438,7 +438,6 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
       const whole = new Map<string, Carried>();
       for (const { l, order } of ordered) {
         if (droppedAt(l, o)) continue;
-        if (rawDimmers.length && !l.raw.has(o)) continue;
         const ownValue = valueOf(l, o);
         if (ownValue !== undefined && eligibleOrders && !eligibleOrders.has(order)) continue;
         const v = ownValue ?? (sheets.has(l.sheet) && present(l) ? rest : undefined);
@@ -446,7 +445,7 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
         // its layers come in paint order: the later one says where the look lies now
         whole.set(l.look, { sheet: l.sheet, weight: (whole.get(l.look)?.weight ?? 0) + Math.max(0, l.weight), value: v, order });
       }
-      const winner = dominantLayer([...whole.values()], rawDimmers.length ? "highest" : merge, isDimmer || isColour ? "value" : "later")!;
+      const winner = dominantLayer([...whole.values()], merge, isDimmer || isColour ? "value" : "later")!;
       out.set(o, winner.value);
       if (fine !== undefined) {
         const raw = ordered[winner.order]!.l.raw;

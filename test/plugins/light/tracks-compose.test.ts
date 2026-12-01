@@ -184,14 +184,14 @@ describe("fadeable tracks: composition (composeTracks)", () => {
     }
   });
 
-  for (const merge of ["last", "highest"] as const) for (const fade of [[], ["Dimmer"]]) {
-    it(`keeps raw dimmers HTP and above painted dimmers (${merge}, ${fade.length ? "ticked" : "unchecked"})`, () => {
+  for (const merge of ["last", "highest"] as const) {
+    it(`keeps raw dimmers HTP and above painted dimmers (${merge}, ticked)`, () => {
       const r = resolved(venue(), "lamp");
       const bright = layer("bright", 1, { colors: [RED] });
       const dark = layer("dark", 1, { colors: [[-1, { red: 0.3 }]] });
       const high = layer("high", 1, { raw: [[3, 153]] });
       const low = layer("low", 1, { raw: [[3, 102]] });
-      const read = (...layers: TrackLayer[]) => composeTracks(r, tracks(r, fade), layers, { ...opts, merge }).get(3);
+      const read = (...layers: TrackLayer[]) => composeTracks(r, tracks(r, ["Dimmer"]), layers, { ...opts, merge }).get(3);
       expect(read(high, low)).to.equal(153);
       expect(read(low, high)).to.equal(153);
       expect(read(high, bright)).to.equal(153);
@@ -199,6 +199,20 @@ describe("fadeable tracks: composition (composeTracks)", () => {
       expect(read(dark, high)).to.equal(153);
       expect(read(bright)).to.equal(255);
       expect(read(dark)).to.be.closeTo(76.5, 1e-9);
+    });
+
+    it(`an unchecked dimmer keeps the weights' dominance, raw writes included (${merge})`, () => {
+      const r = resolved(venue(), "lamp");
+      const read = (...layers: TrackLayer[]) => composeTracks(r, tracks(r, []), layers, { ...opts, merge }).get(3);
+      const high = layer("high", 1, { raw: [[3, 153]] });
+      const low = layer("low", 1, { raw: [[3, 102]] });
+      expect(read(high, low)).to.equal(merge === "last" ? 102 : 153); // equal weights: the last launched, or the highest
+      // an enchaîné from a painted look to a raw dimmer: the painted dimmer holds until half, then the raw one — never at t = 0
+      const at = (w: number) => read(layer("x:b", 1 - w, { look: "a", colors: [RED] }), layer("x:b", w, { look: "b", raw: [[3, 153]] }));
+      expect(at(0)).to.equal(255);
+      expect(at(0.3)).to.equal(255);
+      expect(at(0.7)).to.equal(153);
+      expect(at(1)).to.equal(153);
     });
   }
 
