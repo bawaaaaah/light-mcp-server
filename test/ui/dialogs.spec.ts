@@ -61,6 +61,31 @@ test.describe("the dialog watchers", () => {
     await page.waitForTimeout(1500);
   });
 
+  test("a watcher cancelled while it fetches the window does not claim it", async ({ page }) => {
+    await page.setContent("<body></body>");
+    // the fetch of the window's handle is slowed down, so that the cancel lands exactly between the fetch and the claim
+    const slow = new Proxy(page, {
+      get(target, prop) {
+        if (prop === "locator") {
+          return (selector: string) => {
+            const first = target.locator(selector).first();
+            return { first: () => ({ waitFor: (o?: Parameters<typeof first.waitFor>[0]) => first.waitFor(o), elementHandle: async (o?: Parameters<typeof first.elementHandle>[0]) => { await new Promise((r) => setTimeout(r, 400)); return first.elementHandle(o); } }) };
+          };
+        }
+        const value: unknown = Reflect.get(target, prop);
+        return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    const seen: string[] = [];
+    const cancel = onceDialog(slow, (d) => { seen.push(d.message()); return d.accept(); });
+    await ask(page, "Pour personne");
+    await page.waitForTimeout(150); // the watcher has seen the window and waits for its handle
+    cancel();
+    await page.waitForTimeout(1200);
+    await expect(page.locator(".ask-confirm")).toHaveCount(1);
+    expect(seen).toEqual([]);
+  });
+
   test("a cancelled watcher leaves the next question alone", async ({ page }) => {
     await page.setContent("<body></body>");
     const seen: string[] = [];

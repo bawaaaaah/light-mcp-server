@@ -31,6 +31,7 @@ function builtIn(page: Page, handler: (d: Asked) => unknown, once: boolean): Can
       if (cancelled) return;
       const handle = await fresh.elementHandle({ timeout: 2000 }).catch(() => null);
       if (!handle) continue;
+      if (cancelled) return; // cancelled while the handle was fetched: the window is not ours to claim
       let message: string;
       let buttons: Awaited<ReturnType<typeof handle.$$>>;
       try {
