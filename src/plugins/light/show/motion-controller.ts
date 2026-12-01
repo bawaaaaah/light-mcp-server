@@ -162,6 +162,8 @@ export class MotionController {
   private readonly pathSequences = new WeakMap<Path, Map<number, (i: number) => number>>();
   /** Manual positions (XY pad, aiming): the manual claims of the motion layer, one per head, until released. */
   private readonly manualPositions = new Map<string, ManualPosition>();
+  /** While a look is sampled alone (`preview(…, true)`): its claims only. */
+  private alone = false;
   /**
    * The motion layer (engine/motion.ts, T25): its state from the last frame really rendered, and the logical position
    * each head was really sent then — read back in the output after the rules, and again after the guard (the DMX
@@ -362,20 +364,27 @@ export class MotionController {
     return skipped;
   }
 
-  /** A speculative group of frames owns the target glides and the named-position coverage it discovers. */
-  preview<T>(sample: () => T): T {
+  /**
+   * A speculative group of frames owns the target glides and the named-position coverage it discovers. `alone`: the
+   * looks it plays are the only claims (a look sampled alone, ShowRuntime.sampleLook), no target engaged nor position
+   * set by hand.
+   */
+  preview<T>(sample: () => T, alone = false): T {
     const coverage = this.lookCoverage;
     const glides = this.targetGlide;
     const targets = this.glidingTargets;
+    const wasAlone = this.alone;
     this.lookCoverage = new Map(coverage);
     this.targetGlide = glides.fork();
     this.glidingTargets = new Set(targets);
+    this.alone = alone;
     try {
       return this.withHeads(sample);
     } finally {
       this.lookCoverage = coverage;
       this.targetGlide = glides;
       this.glidingTargets = targets;
+      this.alone = wasAlone;
     }
   }
 
@@ -821,6 +830,8 @@ export class MotionController {
       }
     };
     for (const { look, player, priority } of this.host.claimingLooks(now)) ofLook(look, player, priority);
+    // a look sampled alone (preview `alone`) has the heads to itself: neither the targets engaged nor the pad
+    if (this.alone) return claims;
     // the targets engaged by hand (T24): one claim each at the target layer, ordered by when they were engaged
     for (const t of this.targets.list()) {
       if (!t.engaged) continue;

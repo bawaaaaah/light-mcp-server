@@ -34,6 +34,11 @@ export class ColourLayer {
 
   constructor(private readonly host: ColourHost) {}
 
+  /** The same layer with no colour applied by hand: a look sampled alone (ShowRuntime.sampleLook). */
+  blank(): ColourLayer {
+    return new ColourLayer(this.host);
+  }
+
   /** A launch checked in memory can give the child's fixtures back to it, without releasing a real override. */
   fork(): ColourLayer {
     const next = new ColourLayer(this.host);

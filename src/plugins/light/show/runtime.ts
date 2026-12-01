@@ -25,7 +25,7 @@ import { MANUAL_COLOUR_FADE_MS } from "./manual-colour.js";
 import { ColourLayer } from "./colour-layer.js";
 import { generateSteps, OFF, scaleColor, type Step, type Technique } from "../engine/techniques.js";
 import type { Position } from "../engine/move.js";
-import { FALLBACK_BPM, type HeadStatus, type LockLevel } from "../engine/motion.js";
+import { emptyMotionState, FALLBACK_BPM, type HeadStatus, type LockLevel } from "../engine/motion.js";
 import type { AimOptions } from "../venue/aim.js";
 import type { ColorComponent, FixtureChannel } from "../venue/qxf-import.js";
 import { motionOffsets, verbatimOffsets, type TrackLayer } from "../venue/tracks.js";
@@ -357,6 +357,11 @@ export class ShowRuntime {
   };
   /** The slot each colour wheel holds (venue.toDmx): kept from frame to frame, a slot changes only for one clearly closer (color-wheel.ts). */
   private readonly wheels = new Map<string, WheelChoice>();
+  /**
+   * While a look is sampled alone (`sampleLook`, the look editor's visualizer): the grand master, the DCAs and the channel
+   * faders count as at full, so that the frames show the look itself, whatever the desk holds.
+   */
+  private alone = false;
   lastErrors: string[] = [];
 
   constructor(
@@ -1468,6 +1473,7 @@ export class ShowRuntime {
 
   /** The grand master sent now. */
   grandMasterLevel(): number {
+    if (this.alone) return 1;
     return this.glide.value("gm", this.settings.grandMaster, this.settings.grandMasterSmoothing, this.now());
   }
 
@@ -1481,12 +1487,17 @@ export class ShowRuntime {
    * one per frame and drops it after; the other callers (dmx.explain, group.list) build one on demand.
    */
   dcaIndex(): DcaIndex {
-    return new DcaIndex({ groups: this.groups.list(), isDca: (g) => !!g.master || this.flashes.has(g.id), fixturesOf: (id) => this.fixturesOf(id), own: (g) => this.ownLevel(g) });
+    return new DcaIndex({ groups: this.alone ? [] : this.groups.list(), isDca: (g) => !!g.master || this.flashes.has(g.id), fixturesOf: (id) => this.fixturesOf(id), own: (g) => this.ownLevel(g) });
+  }
+
+  /** The channel faders a frame composes with: none while a look is sampled alone. */
+  private liveFaders(): ChannelFader[] {
+    return this.alone ? [] : this.faders.list();
   }
 
   /** What doses each light channel now (show/doses.ts), on a snapshot of the groups: one per frame, or one on demand. */
   doses(index = this.dcaIndex()): Doses {
-    return new Doses({ index, faders: this.faders.list(), groups: this.groups.list(), light: (id) => this.lightOffsets(id), dosesDimmer: (f, o) => this.dosesDimmer(f, o), grandMaster: this.grandMasterLevel() });
+    return new Doses({ index, faders: this.liveFaders(), groups: this.alone ? [] : this.groups.list(), light: (id) => this.lightOffsets(id), dosesDimmer: (f, o) => this.dosesDimmer(f, o), grandMaster: this.grandMasterLevel() });
   }
 
   /** The DCAs covering a fixture (docs/specs/groups-masters.md, « Calcul »): holding it directly, by selector or through any sub-group. */
@@ -2282,19 +2293,11 @@ export class ShowRuntime {
     // acquire a hold. A queued player shared with the parked table stays one player in that copy.
     const real = this.playback;
     const colours = this.colours;
-    const glides = this.faderGlide;
-    const launches = this.launches;
-    const orphans = this.orphans;
     const fork = () => real.fork((player, copy) => {
       const order = this.launchOrder.get(player);
       if (order !== undefined) this.launchOrder.set(copy, order);
     });
-    let without: Set<string>;
-    let withIt: Set<string>;
-    try {
-      this.playback = fork();
-      this.colours = colours.fork();
-      this.faderGlide = glides.fork();
+    const without = this.aside(fork(), colours.fork(), () => {
       // A look coming back is compared without its old fade. Otherwise the fading copy could
       // already trip the rule, hiding what a fresh launch would do to that same channel.
       const omit = (node: Look, path: string[]): void => {
@@ -2310,10 +2313,9 @@ export class ShowRuntime {
         }
       };
       omit(look, [look.id]);
-      without = this.motion.preview(sample);
-      this.playback = fork();
-      this.colours = colours.fork();
-      this.faderGlide = glides.fork();
+      return this.motion.preview(sample);
+    });
+    const withIt = this.aside(fork(), colours.fork(), () => {
       const walk = this.walk(caller, t0, b0);
       if (!check) walk.root = { id: lookId };
       if (check && "rebuild" in check) {
@@ -2324,14 +2326,8 @@ export class ShowRuntime {
         this.launch(look, walk, ancestors, check?.link);
         this.retryBlocked(walk, ancestors.concat(lookId));
       }
-      withIt = this.motion.preview(sample);
-    } finally {
-      this.playback = real;
-      this.colours = colours;
-      this.faderGlide = glides;
-      this.launches = launches;
-      this.orphans = orphans;
-    }
+      return this.motion.preview(sample);
+    });
     const byRule = new Map<string, Clamp[]>();
     for (const key of withIt) {
       if (without.has(key)) continue;
@@ -2339,6 +2335,94 @@ export class ShowRuntime {
       byRule.set(rule, [...(byRule.get(rule) ?? []), { rule, fixture, channel, from: 0, to: 0 }]);
     }
     return [...byRule].map(([id, clamps]) => ({ rule: strict.find((r) => r.id === id)!, clamps }));
+  }
+
+  /**
+   * Runs `fn` on a playback and a colour layer of its own, with a copy of the faders' glides: whatever it launches,
+   * holds or fades stays there, and the live ones, the launch counter and the orphan counter are put back after.
+   */
+  private aside<T>(playback: Playback, colours: ColourLayer, fn: () => T): T {
+    const [real, realColours, glides, launches, orphans] = [this.playback, this.colours, this.faderGlide, this.launches, this.orphans];
+    this.playback = playback;
+    this.colours = colours;
+    this.faderGlide = glides.fork();
+    try {
+      return fn();
+    } finally {
+      this.playback = real;
+      this.colours = realColours;
+      this.faderGlide = glides;
+      this.launches = launches;
+      this.orphans = orphans;
+    }
+  }
+
+  /**
+   * A look (saved or not) played alone, as if launched now on a stage where nothing plays (the look editor's visualizer,
+   * `look.frames`): its frames at `seconds` after the launch, composed by the show's own code (`compose`: colours,
+   * fades, raw channels, sub-looks, the motion layer and its glide from the rest positions, venue.toDmx) into buffers of
+   * its own. The grand master, the DCAs and the channel faders count as at full; the other looks, the colours and
+   * positions applied by hand, the targets engaged by hand and the motion lock are left out; the rules and the guard are
+   * not applied. Nothing reaches the output and no live state changes. `untouched`: the canvas's fixtures the look
+   * leaves to the other looks on that frame (no cell painted, no raw channel, not moved); `step`: the colour step played
+   * (0-based), for a look of more than one.
+   */
+  sampleLook(look: Look, seconds: readonly number[]): { at: number; step?: number; buffers: Uint8Array[]; untouched: string[]; errors: string[] }[] {
+    this.store.assertAvailable();
+    const universes = Math.max(1, ...this.venue.fixtures.list().map((f) => f.universe));
+    const t0 = this.now();
+    const tempo = this.tempo.state();
+    const bpm = tempo.bpm ?? FALLBACK_BPM;
+    const run: MotionRun = { state: emptyMotionState(), bpm, status: new Map(), bases: new Map() };
+    const wheels = new Map<string, WheelChoice>();
+    const lock = this.motionLock;
+    // the launch frame first: the glides start there, the frames asked are read after it (each glide is a curve of time)
+    const times = [...new Set([0, ...seconds])].sort((a, b) => a - b);
+    const asked = new Set(seconds);
+    return this.aside(new Playback(), this.colours.blank(), () =>
+      this.motion.preview(() => {
+        this.alone = true;
+        this.motionLock = () => "off";
+        try {
+          const walk = this.walk({}, t0, tempo.beats);
+          walk.root = { id: look.id };
+          this.launch(look, walk, []);
+          const player = this.active.get(look.id)?.player;
+          let moved: Set<string>;
+          try {
+            moved = new Set(look.move && look.move.enabled !== false ? this.movedBy(look) : []);
+          } catch {
+            moved = new Set();
+          }
+          const raw = new Set((look.channels?.targets ?? []).map((t) => t.fixture));
+          const cells = this.venue.canvases.has(look.canvas) ? this.venue.cellTargets(look.canvas) : [];
+          const out: { at: number; step?: number; buffers: Uint8Array[]; untouched: string[]; errors: string[] }[] = [];
+          for (const s of times) {
+            const now = t0 + s * 1000;
+            const beats = tempo.beats + (s * bpm) / 60;
+            const buffers = Array.from({ length: universes }, () => new Uint8Array(512));
+            const errors = this.compose(buffers, now, beats, wheels, run);
+            if (!asked.has(s)) continue;
+            const step = player?.state(now, beats) ?? [];
+            const painted = new Set<string>();
+            const all = new Set<string>();
+            cells.forEach((targets, k) => {
+              for (const t of targets) {
+                all.add(t.fixture);
+                if (step[k]) painted.add(t.fixture);
+              }
+            });
+            const untouched = [...all].filter((f) => !painted.has(f) && !raw.has(f) && !moved.has(f));
+            const stepPlayed = player && player.steps.length > 1 ? player.stepAt(Math.floor(Math.max(0, player.position(now, beats)))) : undefined;
+            out.push({ at: s, ...(stepPlayed === undefined ? {} : { step: stepPlayed }), buffers, untouched, errors: [...new Set(errors)] });
+          }
+          return out;
+        } finally {
+          this.alone = false;
+          this.motionLock = lock;
+        }
+      }, true),
+    );
   }
 
   /**
@@ -2473,7 +2557,7 @@ export class ShowRuntime {
     // and is lit at rest where a channel fader holds one of its colours up (applyChannelFaders): its dimmer then composes
     // from full, not from black, or that colour would go dark when a look comes in (venue/tracks.ts composeTracks)
     if (pass.trackFixtures.size)
-      for (const fader of this.faders.list()) {
+      for (const fader of this.liveFaders()) {
         const travel = this.faderTravel(fader);
         for (const c of fader.channels) {
           if (frame.lit.has(c.fixture) || !pass.trackColours.get(c.fixture)?.has(c.offset)) continue;
@@ -2496,7 +2580,7 @@ export class ShowRuntime {
     const dimmerDoses = new Map<Uint8Array, Map<number, number>>();
     const highest = new Map<Uint8Array, Map<number, number>>();
     const showDosed = new Map<Uint8Array, Set<number>>();
-    for (const fader of this.faders.list()) {
+    for (const fader of this.liveFaders()) {
       const travel = this.faderTravel(fader);
       for (const c of fader.channels) {
         const f = this.venue.fixtures.get(c.fixture);
