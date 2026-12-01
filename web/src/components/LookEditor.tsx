@@ -801,13 +801,14 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
           )}
         </div>
       )}
-      {/* also once « dark » is chosen on a look that no longer sets the dimmer alone: the option stays visible while it acts */}
-      {(partial?.kind === "dimmer" || (partial && look.dimmerAlone === "dark")) && (
+      {/* also on any look where « dark » is chosen (a colour technique, other channels): the option stays visible while it acts */}
+      {(partial?.kind === "dimmer" || look.dimmerAlone === "dark") && (
         <fieldset className="dimmer-alone">
           <legend>{t.partial.dimmerAlone}</legend>
-          {look.dimmerAlone !== "dark" && <p className="dimmer-alone-warning" role="status"><span aria-hidden="true">⚠ </span>{t.partial.dimmerWhite}</p>}
           <label className="inline"><input type="radio" name={dimmerAloneName} checked={look.dimmerAlone !== "dark"} onChange={() => set({ dimmerAlone: undefined })} /> {t.partial.dimmerAloneWhite}</label>
           <label className="inline"><input type="radio" name={dimmerAloneName} checked={look.dimmerAlone === "dark"} onChange={() => set({ dimmerAlone: "dark" })} /> {t.partial.dimmerAloneDark}</label>
+          {/* after the radios: showing or hiding it never moves them under the finger */}
+          {look.dimmerAlone !== "dark" && <p className="dimmer-alone-warning" role="status"><span aria-hidden="true">⚠ </span>{t.partial.dimmerWhite}</p>}
         </fieldset>
       )}
       {(partial && !partial.lights) || releasing.length > 0 ? (

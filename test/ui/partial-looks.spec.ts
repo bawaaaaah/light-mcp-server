@@ -506,6 +506,32 @@ test.describe("the editor: templates, several fixtures, percentages, names", () 
     await page.locator(".look-editor").getByRole("button", { name: "Fermer", exact: true }).click();
   });
 
+  test("« Rester éteint sans couleur » stays visible on a colour look that carries it", async ({ page, request }) => {
+    await put(request, { ...RED, id: "pl-red-dark", name: "PL Rouge éteint", dimmerAlone: "dark" });
+    await login(page);
+    await openPage(page, "Show");
+    await page.getByRole("button", { name: "Modifier PL Rouge éteint" }).click();
+    const option = page.locator(".look-editor fieldset.dimmer-alone");
+    await expect(option.getByRole("radio", { name: "Rester éteint sans couleur (il s'allume avec un look couleur)" })).toBeChecked();
+    await page.locator(".look-editor").getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
+  test("the radios of the dimmer-only option stay put when the warning comes and goes", async ({ page, request }) => {
+    await put(request, raw("pl-dim-place", "PL Gradateur place", { [DIM]: 153 }));
+    await login(page);
+    await openPage(page, "Show");
+    await page.getByRole("button", { name: "Modifier PL Gradateur place" }).click();
+    const option = page.locator(".look-editor fieldset.dimmer-alone");
+    const white = option.getByRole("radio", { name: "Allumer en blanc" });
+    const dark = option.getByRole("radio", { name: "Rester éteint sans couleur (il s'allume avec un look couleur)" });
+    await expect(option.locator(".dimmer-alone-warning")).toBeVisible();
+    const before = [(await white.boundingBox())!.y, (await dark.boundingBox())!.y];
+    await dark.check();
+    await expect(option.locator(".dimmer-alone-warning")).toHaveCount(0);
+    expect([(await white.boundingBox())!.y, (await dark.boundingBox())!.y]).toEqual(before);
+    await page.locator(".look-editor").getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
   test("the « Gradateur seul » template warns as soon as its dimmer is added", async ({ page }) => {
     await login(page);
     await openTemplate(page, "Gradateur seul");
@@ -857,7 +883,9 @@ test.describe("touch and keyboard", () => {
     const editor = page.locator(".look-editor");
     await editor.getByRole("button", { name: "Tous", exact: true }).click();
     await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
+    await expect(editor.locator(".dimmer-alone label")).toHaveCount(2); // the dimmer-only option, under a finger too
     expect(await small([
+      editor.locator(".dimmer-alone label"),
       editor.getByLabel("Groupe de projecteurs"), editor.getByRole("button", { name: "Tous", exact: true }), editor.getByRole("button", { name: "Aucun", exact: true }),
       editor.locator(".raw-fixture"), editor.getByLabel("canal", { exact: true }), editor.getByRole("button", { name: "+ Ajouter le canal" }),
       editor.locator(".raw-steps input[type=number]"), editor.locator(".raw-steps button"), editor.getByRole("button", { name: "+ Ajouter un pas" }),
