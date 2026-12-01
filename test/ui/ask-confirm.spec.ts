@@ -57,6 +57,44 @@ test("a route change asks first, except on standby where nothing is sent", async
   await expect(question(page)).toHaveCount(0);
 });
 
+test.describe("a question closes, answering no, when the page that asked goes away", () => {
+  const open = async (page: Page) => {
+    await standbyButton(page).click();
+    await expect(question(page)).toHaveCount(1);
+  };
+  test("when the hash changes", async ({ page, request }) => {
+    await open(page);
+    await page.evaluate(() => { location.hash = "#live"; });
+    await expect(question(page)).toHaveCount(0);
+    expect(await standby(request)).toBe(false);
+  });
+
+  test("on the browser's back button", async ({ page, request }) => {
+    await open(page);
+    await page.goBack();
+    await expect(question(page)).toHaveCount(0);
+    expect(await standby(request)).toBe(false);
+  });
+
+  test("when the page that asked is unmounted without the address changing", async ({ page, request }) => {
+    await open(page);
+    const hash = await page.evaluate(() => location.hash);
+    // what a page leaving does to the DOM: its root goes out of <main>
+    await page.evaluate(() => document.querySelector("main")!.firstElementChild!.remove());
+    await expect(question(page)).toHaveCount(0);
+    expect(await page.evaluate(() => location.hash)).toBe(hash);
+    expect(await standby(request)).toBe(false);
+  });
+
+  test("and the next question is still asked (the flag is freed once)", async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => { location.hash = "#live"; });
+    await expect(question(page)).toHaveCount(0);
+    await openPage(page, "Réglages");
+    await open(page);
+  });
+});
+
 /** The window of a question that destroys something names the action and marks it as one (the red « danger » button). */
 async function expectDestructive(page: Page, label: string): Promise<void> {
   const yes = question(page).getByRole("button", { name: label, exact: true });

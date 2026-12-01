@@ -9,6 +9,7 @@ import { Modal } from "./Modal";
  * Asks a yes or no in the built-in dialog (the Modal of the Library), in place of the browser's `window.confirm`.
  * `message` may hold line breaks (a list of uses); `yes` names the action (default « Confirmer »); `danger` styles it as a
  * deletion. A « oui » in the first moments (SHEET_GUARD_MS) is ignored: it is the second press of a double click. Resolves true on the yes, false on « Annuler », Escape or the backdrop; the focus starts on « Annuler ».
+ * It closes, answering false, when the page that asked goes away (hash or history change, or its root leaving <main>).
  * One question at a time: asked while another is open (a double click), it answers false at once, and the first stays alone.
  */
 let open = false;
@@ -20,7 +21,18 @@ export function askConfirm(t: Texts, message: string, options: { yes?: string; d
   return new Promise((resolve) => {
     const host = document.createElement("div");
     let root: ReturnType<typeof createRoot> | undefined;
+    // the page that asked, and the way of knowing it is gone: the browser's back button (hash or history) or the page unmounted
+    const asker = document.activeElement instanceof Element ? document.activeElement.closest("main > *") : null;
+    const watching = asker ? new MutationObserver(() => asker.isConnected || answer(false)) : undefined;
+    let answered = false;
+    const leave = () => answer(false);
     const answer = (value: boolean) => {
+      // one answer only: a late one must not free the flag of the next question
+      if (answered) return;
+      answered = true;
+      window.removeEventListener("hashchange", leave);
+      window.removeEventListener("popstate", leave);
+      watching?.disconnect();
       open = false;
       resolve(value);
       // after the dialog's own clean-up (the focus goes back to what opened it)
@@ -39,6 +51,10 @@ export function askConfirm(t: Texts, message: string, options: { yes?: string; d
       host.remove();
       throw e;
     }
+    window.addEventListener("hashchange", leave);
+    window.addEventListener("popstate", leave);
+    const main = asker?.parentElement;
+    if (main) watching?.observe(main, { childList: true });
     root.render(
       <Modal label={message.split("\n")[0]!} className="narrow library-dialog ask-confirm" onClose={() => answer(false)}>
         <p className="ask-confirm-text">{message}</p>
