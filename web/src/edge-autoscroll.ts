@@ -228,3 +228,22 @@ export function createEdgeAutoscroller<H>(host: AutoscrollHost<H>, tuning: Autos
     running: () => handle !== null,
   };
 }
+
+/** What the window says during a drag, as the follower reads it. */
+export type DragSignal = { kind: "move"; pointerId: number; pointerType: string; buttons: number } | { kind: "lift"; pointerId: number } | { kind: "escape" };
+
+/**
+ * Which pointer a drag follows: the first one seen, the others ignored (a second finger, a mouse beside a pen); its
+ * lifting ends the drag, another one's does not. Escape ends it.
+ */
+export function createDragFollower(): { feed: (signal: DragSignal) => "follow" | "ignore" | "end" } {
+  let followed: number | null = null;
+  return {
+    feed(signal) {
+      if (signal.kind === "escape") return "end";
+      if (signal.kind === "lift") return followed === null || signal.pointerId === followed ? "end" : "ignore";
+      followed ??= signal.pointerId;
+      return signal.pointerId === followed ? "follow" : "ignore";
+    },
+  };
+}

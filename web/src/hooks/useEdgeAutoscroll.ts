@@ -1,5 +1,5 @@
 import { useEffect, type RefObject } from "react";
-import { AUTOSCROLL_TUNING, boundChain, createEdgeAutoscroller, type EdgeAutoscroller, type EdgeBox, type ScrollArea, type ScrollLink } from "../edge-autoscroll";
+import { AUTOSCROLL_TUNING, boundChain, createDragFollower, createEdgeAutoscroller, type EdgeAutoscroller, type EdgeBox, type ScrollArea, type ScrollLink } from "../edge-autoscroll";
 
 const SCROLLS = /^(auto|scroll|overlay)$/;
 
@@ -119,13 +119,16 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
       done = true;
       loop.stop();
     };
-    const lift = (e: PointerEvent) => (!lastMove || e.pointerId === lastMove.pointerId) && end(); // another finger lifting ends nothing
+    // the first pointer seen is the one followed: another finger moving or lifting changes nothing
+    const follower = createDragFollower();
+    const lift = (e: PointerEvent) => !done && follower.feed({ kind: "lift", pointerId: e.pointerId }) === "end" && end();
     const move = (e: PointerEvent) => {
       if (!e.isTrusted || done) return; // our own replay is not the user moving
+      if (follower.feed({ kind: "move", pointerId: e.pointerId, pointerType: e.pointerType, buttons: e.buttons }) !== "follow") return;
       lastMove = e;
       loop.point(e.clientX, e.clientY);
     };
-    const key = (e: KeyboardEvent) => e.key === "Escape" && end();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && follower.feed({ kind: "escape" }) === "end" && end();
     // a finger that carries something never scrolls the page as well (touch-action does it where supported)
     const touch = (e: TouchEvent) => lastMove?.pointerType === "touch" && !done && e.cancelable && e.preventDefault();
     window.addEventListener("pointermove", move, true);

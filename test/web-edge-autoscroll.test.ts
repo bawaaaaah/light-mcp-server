@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { AUTOSCROLL_TUNING, boundChain, chooseScroll, createEdgeAutoscroller, edgeSpeed, edgeZone, type ScrollArea } from "../web/src/edge-autoscroll.js";
+import { AUTOSCROLL_TUNING, boundChain, chooseScroll, createDragFollower, createEdgeAutoscroller, edgeSpeed, edgeZone, type ScrollArea } from "../web/src/edge-autoscroll.js";
 
 const MAX = AUTOSCROLL_TUNING.maxSpeed;
 
@@ -214,5 +214,23 @@ describe("edge autoscroll: the loop", () => {
     r.run(500);
     expect(r.scrollTop).to.equal(0);
     expect(r.loop.running()).to.equal(false);
+  });
+});
+
+describe("edge autoscroll: the pointer followed", () => {
+  const move = (pointerId: number) => ({ kind: "move" as const, pointerId, pointerType: "touch", buttons: 1 });
+  it("follows the first pointer only: another finger moving or lifting changes nothing", () => {
+    const f = createDragFollower();
+    expect(f.feed(move(1))).to.equal("follow");
+    expect(f.feed(move(2))).to.equal("ignore");
+    expect(f.feed({ kind: "lift", pointerId: 2 })).to.equal("ignore");
+    expect(f.feed(move(1))).to.equal("follow");
+    expect(f.feed({ kind: "lift", pointerId: 1 })).to.equal("end");
+  });
+
+  it("ends on Escape", () => {
+    const f = createDragFollower();
+    f.feed(move(1));
+    expect(f.feed({ kind: "escape" })).to.equal("end");
   });
 });
