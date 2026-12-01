@@ -35,7 +35,7 @@ import type { ChannelFader, Glide, Group, LightState, Look, Tempo, SongState, Wi
 import { WidgetView } from "../widgets/registry";
 import { ManyEditor, WidgetEditor } from "../widgets/WidgetEditor";
 import { DRAG_TYPE, Palette } from "../widgets/Palette";
-import { SubLookWarnings } from "../components/SubLookStatus";
+import { launchNotes, SubLookWarnings, type LookLaunch } from "../components/SubLookStatus";
 import { askConfirm } from "../components/AskConfirm";
 
 /** How long the failed reads of one refresh wait for each other before they are said (ms). */
@@ -217,6 +217,13 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   const [removed, setRemoved] = useState<{ dashboard: string; widget: Widget } | null>(null);
   /** The pointer is on the message, or the user put the focus on it: its time does not run down under the finger. */
   const [messageHeld, setMessageHeld] = useState(false);
+  /** What a launch said (not an error), shown in the status line for a while. */
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    if (!note || messageHeld) return;
+    const timer = window.setTimeout(() => setNote(""), 8000);
+    return () => window.clearTimeout(timer);
+  }, [note, messageHeld]);
   /** « Annuler » took the focus by itself: that is not the user holding the message. */
   const focusGiven = useRef(false);
   const undoButton = useRef<HTMLButtonElement>(null);
@@ -327,11 +334,16 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   });
 
   // a rule may ask before a look is launched (onViolation: confirm): the question, then again with the yes
-  const run = (name: string, args: unknown = {}): Promise<unknown> =>
-    cmd(name, args).catch(async (e: ApiError | Error) => {
-      if (e instanceof ApiError && e.detail?.confirm && (await askConfirm(t, e.message))) return run(name, { ...(args as object), confirm: true });
-      setError(e.message);
-    });
+  const run = (name: string, args: unknown = {}): Promise<unknown> => {
+    return cmd(name, args).then(
+      // what the server says of a launch (a partial look that nothing lights, a conflict): information, not an error
+      (done) => (name === "look.go" && setNote(launchNotes(done as LookLaunch, t.subLooks).join(" · ")), done),
+      async (e: ApiError | Error) => {
+        if (e instanceof ApiError && e.detail?.confirm && (await askConfirm(t, e.message))) return run(name, { ...(args as object), confirm: true });
+        setError(e.message);
+      },
+    );
+  };
   const dash = dashboards[current];
   // the target pads' plan (T24): the venue's fixtures and zones, read once for all of them, only when there is one; the
   // XY pads' zone chips (T27, lot 4) read the same zones
@@ -690,15 +702,20 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
           onFocus={() => !focusGiven.current && setMessageHeld(true)}
           onBlur={() => setMessageHeld(false)}
         >
-          {(error || removedShown) && (
+          {(error || note || removedShown) && (
             <>
-              <span className={error ? "error" : undefined}>{error || t.liveWidgets.widgetRemoved}</span>
-              {!error && (
+              {error ? <span className="error">{error}</span> : (
+                <>
+                  {note && <span>{note}</span>}
+                  {removedShown && <span>{t.liveWidgets.widgetRemoved}</span>}
+                </>
+              )}
+              {!error && removedShown && (
                 <button ref={undoButton} onClick={undoRemove}>
                   {t.liveWidgets.undoRemove}
                 </button>
               )}
-              <button className="ghost" aria-label={t.liveWidgets.closeMessage} title={t.liveWidgets.closeMessage} onClick={() => (error ? setError("") : setRemoved(null))}>
+              <button className="ghost" aria-label={t.liveWidgets.closeMessage} title={t.liveWidgets.closeMessage} onClick={() => (error ? setError("") : (setNote(""), setRemoved(null)))}>
                 ✕
               </button>
             </>

@@ -323,7 +323,7 @@ test.describe("the editor: templates, several fixtures, percentages, names", () 
     expect(saved.channels).toEqual({ targets: [{ fixture: "pl-a", offset: GOBO }, { fixture: "pl-b", offset: GOBO }], steps: [[20, 20]] });
     // the badge on its card, and it plays beside a colour look
     const row = page.locator('[data-look="pl-gobo-seul"]');
-    await expect(row.locator(".look-kind-pill")).toHaveText("gobo");
+    await expect(row.locator(".look-kind-pill")).toContainText("+ gobo");
     await command(request, "look.go", { id: RED.id });
     await row.locator("button.look").click();
     await expect.poll(async () => (await bytes(request, "pl-a")).gobo).toBe(20);
@@ -356,7 +356,7 @@ test.describe("the editor: templates, several fixtures, percentages, names", () 
     const saved = await command<{ channels: { targets: { fixture: string; offset: number }[]; steps: number[][] } }>(request, "look.get", { id: "pl-gradateur-seul" });
     expect(saved.channels.targets).toEqual(SPOTS.map(([fixture]) => ({ fixture, offset: DIM })));
     expect(saved.channels.steps).toEqual([[153, 153, 153]]);
-    await expect(page.locator('[data-look="pl-gradateur-seul"] .look-kind-pill')).toHaveText("gradateur");
+    await expect(page.locator('[data-look="pl-gradateur-seul"] .look-kind-pill')).toContainText("+ gradateur");
     await command(request, "look.go", { id: RED.id });
     await command(request, "look.go", { id: "pl-gradateur-seul" });
     expect(await bytes(request, "pl-a")).toMatchObject({ dim: 153 });
@@ -380,7 +380,7 @@ test.describe("the editor: templates, several fixtures, percentages, names", () 
     const centre = await command<{ technique: { kind: string }; move: { at: { path: { stops: { axes: object }[] } } } }>(request, "look.get", { id: "pl-mouvement-centre" });
     expect(centre.technique.kind).toBe("aucune");
     expect(centre.move.at.path.stops).toEqual([{ axes: { common: { pan: 0.5, tilt: 0.5 } } }]);
-    await expect(page.locator('[data-look="pl-mouvement-centre"] .look-kind-pill')).toHaveText("déplacement");
+    await expect(page.locator('[data-look="pl-mouvement-centre"] .look-kind-pill')).toContainText("+ déplacement");
     // two heads are moved by hand: « position actuelle » takes them where they are
     await command(request, "position.set", { fixtures: ["pl-a"], pan: 0.25, tilt: 0.75 });
     await command(request, "position.set", { fixtures: ["pl-b"], pan: 0.75, tilt: 0.25 });
@@ -743,7 +743,7 @@ test.describe("sub-looks: the partial looks are proposed with their badge", () =
     await expect(section.locator(".search-list")).toContainText("PL Gobo A");
     await expect(section.locator(".search-list")).toContainText("gobo"); // its badge
     await section.locator(".search-list").getByRole("button", { name: /PL Gobo A/ }).click();
-    await expect(section.locator(".look-kind-pill")).toHaveText("gobo");
+    await expect(section.locator(".look-kind-pill")).toContainText("+ gobo");
     await editor.getByRole("button", { name: "Enregistrer", exact: true }).click();
     await expect(editor).toHaveCount(0);
     await command(request, "look.go", { id: "pl-parent" });
@@ -764,10 +764,10 @@ test.describe("the badge on the Live buttons", () => {
     await openPage(page, "Live");
     await page.getByRole("button", { name: /PL Tableau/ }).click();
     const pill = (name: string) => page.locator(".dgrid button.look", { hasText: name }).locator(".look-kind-pill");
-    await expect(pill("PL Gobo A")).toHaveText("gobo");
-    await expect(pill("PL Gradateur 60")).toHaveText("gradateur");
-    await expect(pill("PL Mouvement")).toHaveText("déplacement");
-    await expect(pill("PL Mélange")).toHaveText("partiel");
+    await expect(pill("PL Gobo A")).toContainText("+ gobo");
+    await expect(pill("PL Gradateur 60")).toContainText("+ gradateur");
+    await expect(pill("PL Mouvement")).toContainText("+ déplacement");
+    await expect(pill("PL Mélange")).toContainText("+ partiel");
     await expect(page.locator(".dgrid button.look", { hasText: "PL Rouge" }).locator(".look-kind-pill")).toHaveCount(0);
   });
 });
@@ -991,4 +991,271 @@ test("Tab wraps in the look editor opened from the Live widget menu", async ({ p
   await page.keyboard.press("Escape");
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Fermer", exact: true }).click();
+});
+
+test.describe("a readable preview: the canvas of the ticked fixtures, and the warning of a look that lights nothing", () => {
+  test.use({ viewport: { width: 1280, height: 1000 } });
+
+  for (const [template, name] of [["Gobo / optique seul", "gobo"], ["Gradateur seul", "gradateur"]] as const) {
+    test(`${name}: ticking fixtures moves the look to the canvas that drives them, never a canvas without them`, async ({ page }) => {
+      await login(page);
+      await openTemplate(page, template);
+      const editor = page.locator(".look-editor");
+      await editor.getByLabel("Groupe de projecteurs").selectOption({ label: "PL Duo (2)" });
+      await expect(editor.getByRole("checkbox", { name: "Lyre Un" })).toBeChecked();
+      await editor.getByRole("button", { name: "+ Ajouter le canal" }).click(); // the look now writes a channel of the ticked fixtures
+      await expect(editor.locator("label.field", { hasText: /^Canevas/ }).locator("select")).toHaveValue("pl-canvas");
+    });
+  }
+
+  test("the preview before launch warns that a gobo look lights nothing, and stays quiet for a dimmer look", async ({ page, request }) => {
+    await put(request, raw("pl-peek-gobo", "PL Peek Gobo", { [GOBO]: 20 }));
+    await put(request, raw("pl-peek-dim", "PL Peek Gradateur", { [DIM]: 153 }));
+    await command(request, "dashboard.put", { dashboard: { id: "pl-board", name: "PL Tableau", widgets: ["pl-peek-gobo", "pl-peek-dim"].map((look, x) => ({ id: `pl-w${x}`, kind: "look", x, y: 0, w: 1, h: 1, target: look })) } });
+    await login(page);
+    await openPage(page, "Live");
+    await page.getByRole("button", { name: /PL Tableau/ }).click();
+    await page.getByRole("button", { name: "Voir avant de lancer" }).click();
+    await page.locator(".dgrid button.look", { hasText: "PL Peek Gobo" }).click();
+    const sheet = page.getByRole("dialog", { name: /Aperçu avant lancement : PL Peek Gobo/ });
+    await expect(sheet.getByRole("status")).toContainText("Ce look n'éclaire pas");
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await page.locator(".dgrid button.look", { hasText: "PL Peek Gradateur" }).click();
+    const dim = page.getByRole("dialog", { name: /Aperçu avant lancement : PL Peek Gradateur/ });
+    await expect(dim.locator(".look-peek")).toBeVisible();
+    await expect(dim.getByText("Ce look n'éclaire pas")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+  });
+});
+
+test.describe("a partial look launched alone with nothing that lights its fixtures: a message and a « éteint » mark", () => {
+  test.use({ viewport: { width: 1280, height: 1000 } });
+
+  test("the Show list marks the look dark until a colour look covers it, and says so at the launch", async ({ page, request }) => {
+    await put(request, raw("pl-dark-gobo", "PL Gobo éteint", { [GOBO]: 20 }));
+    await put(request, raw("pl-dark-dim", "PL Gradateur clair", { [DIM]: 153 }));
+    await login(page);
+    await openPage(page, "Show");
+    const row = page.locator('[data-look="pl-dark-gobo"]');
+    await expect(row.locator(".look-kind-pill[data-dark]")).toContainText("éteint");
+    await expect(page.locator('[data-look="pl-dark-dim"] .look-kind-pill[data-dark]')).toHaveCount(0); // a dimmer lights by itself
+    await row.locator("button.look").click();
+    // information, in a status line of its own, not in the red error
+    const note = page.locator(".launch-note");
+    await expect(note).toHaveText("« PL Gobo éteint » n'éclaire pas seul : lancez un look couleur");
+    await expect(page.locator("span.error")).toHaveCount(0);
+    await command(request, "look.stopall");
+    // a colour look on the same fixtures lights them: the mark goes, and so does the message
+    await command(request, "look.go", { id: RED.id });
+    await expect(row.locator(".look-kind-pill[data-dark]")).toHaveCount(0);
+    await page.reload();
+    await openPage(page, "Show");
+    await row.locator("button.look").click();
+    await expect(row.locator("button.look.on")).toHaveCount(1);
+    await expect(page.locator(".launch-note")).toHaveText(""); // lit by the colour look: nothing to say
+    await command(request, "look.stopall");
+    await expect(row.locator(".look-kind-pill[data-dark]")).toContainText("éteint");
+  });
+
+  test("a Live button carries the mark and says it at the launch", async ({ page, request }) => {
+    await put(request, raw("pl-dark-live", "PL Gobo Live", { [GOBO]: 20 }));
+    await command(request, "dashboard.put", { dashboard: { id: "pl-board", name: "PL Tableau", widgets: [{ id: "pl-w0", kind: "look", x: 0, y: 0, w: 1, h: 1, target: "pl-dark-live" }] } });
+    await login(page);
+    await openPage(page, "Live");
+    await page.getByRole("button", { name: /PL Tableau/ }).click();
+    const button = page.locator(".dgrid button.look", { hasText: "PL Gobo Live" });
+    await expect(button.locator(".look-kind-pill[data-dark]")).toContainText("éteint"); // read, even where the cell has no room to show it
+    await button.click();
+    await expect(page.locator(".live-status")).toContainText("n'éclaire pas seul : lancez un look couleur");
+    await expect(page.locator(".live-status .error")).toHaveCount(0);
+  });
+});
+
+/** The WCAG contrast of a pill's text over what is behind it: its own background, else the first opaque one up the tree. */
+async function pillContrast(pill: ReturnType<Page["locator"]>): Promise<number> {
+  return pill.evaluate((el) => {
+    const parse = (css: string): number[] => (css.match(/[\d.]+/g) ?? []).map(Number);
+    const luminance = ([r, g, b]: number[]): number => {
+      const lin = (v: number) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * lin(r!) + 0.7152 * lin(g!) + 0.0722 * lin(b!);
+    };
+    let behind: number[] | undefined;
+    for (let node: Element | null = el; node && !behind; node = node.parentElement) {
+      const c = parse(getComputedStyle(node).backgroundColor);
+      if (c.length >= 3 && (c.length === 3 || c[3]! > 0.99)) behind = c;
+    }
+    const a = luminance(parse(getComputedStyle(el).color));
+    const back = luminance(behind ?? [0, 0, 0]);
+    return (Math.max(a, back) + 0.05) / (Math.min(a, back) + 0.05);
+  });
+}
+
+test.describe("the badge of a partial look: « + type », explained without a hover, readable on a playing button", () => {
+  test.use({ viewport: { width: 1280, height: 1000 } });
+
+  test("the plus is short text in a button and its explanation is the button's description; the pill reads on a playing button", async ({ page, request }) => {
+    await put(request, raw("pl-pill-gobo", "PL Pastille Gobo", { [GOBO]: 20 }));
+    await command(request, "dashboard.put", { dashboard: { id: "pl-board", name: "PL Tableau", widgets: [{ id: "pl-w0", kind: "look", x: 0, y: 0, w: 1, h: 1, target: "pl-pill-gobo" }] } });
+    await login(page);
+    await openPage(page, "Show");
+    const row = page.locator('[data-look="pl-pill-gobo"]');
+    await expect(row.locator(".look-kind-pill")).toContainText("+ gobo");
+    const listButton = row.locator("button.look");
+    await expect(listButton.locator(".look-kind-pill")).not.toHaveAttribute("role", /.*/); // no role, no label of its own in a button
+    await expect(listButton.locator(".look-kind-pill")).not.toHaveAttribute("aria-label", /.*/);
+    await expect(listButton).toHaveAccessibleDescription(/s'ajoute à un autre look/); // no hover needed, said once
+    expect(await listButton.evaluate((el) => (el.getAttribute("aria-describedby") ?? "").split(" ").length)).toBe(1);
+    await expect.poll(() => pillContrast(row.locator(".look-kind-pill"))).toBeGreaterThanOrEqual(4.5); // at rest
+    await command(request, "look.go", { id: "pl-pill-gobo" });
+    await expect(row.locator("button.look.on")).toHaveCount(1);
+    await expect.poll(() => pillContrast(row.locator(".look-kind-pill"))).toBeGreaterThanOrEqual(4.5); // playing: green behind
+    await openPage(page, "Live");
+    await page.getByRole("button", { name: /PL Tableau/ }).click();
+    const live = page.locator(".dgrid button.look.on", { hasText: "PL Pastille Gobo" });
+    await expect(live.locator(".look-kind-pill")).toContainText("+ gobo");
+    await expect(live).toHaveAccessibleDescription(/s'ajoute à un autre look/);
+    await expect.poll(() => pillContrast(live.locator(".look-kind-pill"))).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+test.describe("the Show list: a partial look says what it writes, not a technique, a cadence and an order it does not have", () => {
+  test.use({ viewport: { width: 1280, height: 1000 } });
+
+  test("« Lyre Un · Gobo Wheel », and a dash in the columns that do not apply; a colour look keeps its columns", async ({ page, request }) => {
+    await put(request, raw("pl-cols-one", "PL Colonnes une", { [GOBO]: 20 }, ["pl-a"]));
+    await put(request, raw("pl-cols-all", "PL Colonnes trois", { [GOBO]: 20 }));
+    await put(request, { id: "pl-cols-move", name: "PL Colonnes mouvement", canvas: "pl-canvas", technique: { kind: "aucune" }, move: { shape: "fixe" } });
+    await login(page);
+    await openPage(page, "Show");
+    const cells = async (id: string) => (await page.locator(`[data-look="${id}"] td`).allInnerTexts()).slice(1, 5).map((text) => text.trim());
+    await expect.poll(() => cells("pl-cols-one")).toEqual(["Lyre Un · Gobo Wheel", "—", "—", "—"]);
+    expect((await cells("pl-cols-all"))[0]).toBe("Lyre Un, Lyre Deux +1 · Gobo Wheel");
+    expect(await cells("pl-cols-move")).toEqual(["— · ↻ fixe", "—", "—", "—"]);
+    const red = await cells(RED.id);
+    expect(red[0]).toBe("plat");
+    expect(red.slice(1)).not.toContain("—");
+    expect((await cells("pl-cols-one")).join(" ")).not.toMatch(/aucune|claque|boucle/);
+  });
+});
+
+test.describe("a one-cell Live button, and the canvas choice of the editor", () => {
+  test.use({ viewport: { width: 1280, height: 1000 } });
+
+  test("in a 1x1 cell the pill, its dark state and the other marks stay inside the button, at 12 px or more", async ({ page, request }) => {
+    await put(request, { id: "pl-narrow-dim", name: "PL Un gobo à nom très long", canvas: "pl-canvas", technique: { kind: "aucune" }, move: { shape: "fixe" } }); // « + déplacement », the longest badge, and dark
+    await put(request, raw("pl-narrow-mix", "PL Mélange étroit", { [GOBO]: 20, [DIM]: 100 }));
+    await command(request, "dashboard.put", { dashboard: { id: "pl-board", name: "PL Tableau", widgets: ["pl-narrow-dim", "pl-narrow-mix"].map((look, x) => ({ id: `pl-w${x}`, kind: "look", x, y: 0, w: 1, h: 1, target: look })) } });
+    await login(page);
+    await openPage(page, "Live");
+    await page.getByRole("button", { name: /PL Tableau/ }).click();
+    for (const name of ["PL Un gobo à nom très long", "PL Mélange étroit"]) {
+      const button = page.locator(".dgrid button.look", { hasText: name });
+      const inside = await button.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return [...el.querySelectorAll(".sub-look-marks, .sub-look-marks > *")].map((m) => {
+          const r = m.getBoundingClientRect();
+          const style = getComputedStyle(m);
+          // what a box holds must not spill out of it: cut inside (overflow hidden), or whole
+          const spills = m.scrollWidth > m.clientWidth + 1 && style.overflowX !== "hidden";
+          return { right: r.right <= box.right + 0.5, bottom: r.bottom <= box.bottom + 0.5, spills, size: parseFloat(style.fontSize) };
+        });
+      });
+      expect(inside.length).toBeGreaterThan(0);
+      for (const m of inside) expect(m).toMatchObject({ right: true, bottom: true, spills: false });
+      for (const m of inside) expect(m.size).toBeGreaterThanOrEqual(12);
+    }
+  });
+
+  test("the editor adapts the canvas to the ticked fixtures until the user picks one", async ({ page }) => {
+    await login(page);
+    await openTemplate(page, "Gobo / optique seul");
+    const editor = page.locator(".look-editor");
+    const canvas = editor.locator("label.field", { hasText: /^Canevas/ }).locator("select");
+    await editor.getByLabel("Groupe de projecteurs").selectOption({ label: "PL Duo (2)" });
+    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
+    await expect(canvas).toHaveValue("pl-canvas"); // not picked by hand yet: adapted
+    await canvas.selectOption("qlc"); // the user's own choice
+    await editor.getByRole("checkbox", { name: "Lyre Trois" }).check();
+    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click(); // the channel now reaches the third lyre too
+    await expect(editor.locator(".raw-column-fixtures").first()).toContainText("Lyre Trois");
+    await expect(canvas).toHaveValue("qlc"); // left alone from now on
+  });
+});
+
+test.describe("the launch note: stale, dangling or hiding something", () => {
+  test.use({ viewport: { width: 1280, height: 1000 } });
+
+  test("Show: the note of a launch goes when the look is stopped", async ({ page, request }) => {
+    await put(request, raw("pl-stale", "PL Note périmée", { [GOBO]: 20 }));
+    await login(page);
+    await openPage(page, "Show");
+    const row = page.locator('[data-look="pl-stale"]');
+    await row.locator("button.look").click();
+    await expect(page.locator(".launch-note")).toContainText("n'éclaire pas seul");
+    await row.locator("button.look").click(); // stopped
+    await expect(page.locator(".launch-note")).toHaveText("");
+  });
+
+  test("Live: a button describes its badge only when the badge is there; « Annuler » stays beside a note", async ({ page, request }) => {
+    await put(request, raw("pl-aria", "PL Aria", { [GOBO]: 20 }));
+    await command(request, "dashboard.put", { dashboard: { id: "pl-board", name: "PL Tableau", widgets: [{ id: "pl-w0", kind: "look", x: 0, y: 0, w: 1, h: 1, target: "pl-aria" }, { id: "pl-w1", kind: "label", label: "PL Étiquette", x: 1, y: 0, w: 2, h: 1 }] } });
+    await login(page);
+    await openPage(page, "Live");
+    await page.getByRole("button", { name: /PL Tableau/ }).click();
+    const dangling = () => page.evaluate(() => [...document.querySelectorAll("[aria-describedby]")].filter((el) => (el.getAttribute("aria-describedby") ?? "").split(" ").some((id) => !document.getElementById(id))).length);
+    expect(await dangling()).toBe(0);
+    // arranging: the marks are not shown, so the description must not point at nothing
+    await page.getByRole("button", { name: "Modifier la disposition" }).click();
+    await expect(page.locator(".dgrid button.look .sub-look-marks")).toHaveCount(0);
+    expect(await dangling()).toBe(0);
+    await page.reload();
+    await openPage(page, "Live");
+    await page.getByRole("button", { name: /PL Tableau/ }).click();
+    // the note, then a removal: both are said and « Annuler » is not hidden by the note
+    await page.locator(".dgrid button.look", { hasText: "PL Aria" }).click();
+    await expect(page.locator(".live-status")).toContainText("n'éclaire pas seul");
+    await page.locator(".dgrid .cell", { hasText: "PL Étiquette" }).click({ button: "right" });
+    await page.getByRole("button", { name: "Retirer du dashboard" }).click();
+    const status = page.locator(".live-status[role=status]");
+    await expect(status).toContainText("n'éclaire pas seul");
+    await expect(status).toContainText("Widget retiré");
+    await expect(status.getByRole("button", { name: "Annuler" })).toBeVisible();
+  });
+
+  test("a dark pill shows a short visible sign even in a one-cell button", async ({ page, request }) => {
+    await put(request, raw("pl-sign", "PL Signe", { [GOBO]: 20 }));
+    await command(request, "dashboard.put", { dashboard: { id: "pl-board", name: "PL Tableau", widgets: [{ id: "pl-w0", kind: "look", x: 0, y: 0, w: 1, h: 1, target: "pl-sign" }] } });
+    await login(page);
+    await openPage(page, "Live");
+    await page.getByRole("button", { name: /PL Tableau/ }).click();
+    await expect(page.locator(".dgrid button.look .look-kind-pill .dark-sign")).toBeVisible();
+  });
+});
+
+test.describe("the Show list follows the patch, and the look menu's note does not outlive its launch", () => {
+  test.use({ viewport: { width: 1280, height: 1000 } });
+
+  test("a lyre renamed by another client shows in what a partial look writes", async ({ page, request }) => {
+    await put(request, raw("pl-renamed", "PL Renommée", { [GOBO]: 20 }, ["pl-a"]));
+    await login(page);
+    await openPage(page, "Show");
+    const row = page.locator('[data-look="pl-renamed"]');
+    await expect(row).toContainText("Lyre Un · Gobo Wheel");
+    const lyre = (name: string) => ({ fixture: { id: "pl-a", name, manufacturer: "Test", model: "Gobo Spot", mode: "Standard", universe: UNIVERSE, address: 100 } });
+    await command(request, "venue.fixture.put", lyre("Lyre Renommée"));
+    await expect(row).toContainText("Lyre Renommée · Gobo Wheel");
+    await command(request, "venue.fixture.put", lyre("Lyre Un"));
+  });
+
+  test("the launch menu says the note, and a stop clears it", async ({ page, request }) => {
+    await put(request, raw("pl-menu-note", "PL Menu note", { [GOBO]: 20 }));
+    await login(page);
+    await openPage(page, "Show");
+    await page.locator('[data-look="pl-menu-note"] button.look').click({ button: "right" });
+    await page.getByRole("button", { name: /^▶ Lancer/ }).click();
+    await expect(page.getByRole("status").filter({ hasText: "n'éclaire pas seul" }).first()).toBeVisible();
+    await page.getByRole("button", { name: /^■ Arrêt/ }).click();
+    await expect(page.getByRole("status").filter({ hasText: "n'éclaire pas seul" })).toHaveCount(0);
+  });
 });

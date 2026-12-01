@@ -19,6 +19,7 @@ import { UNIVERSE_SLOTS } from "../venue/patch-check.js";
 import { planFixtureReferences, type Remap } from "../venue/mode-change.js";
 import type { Collection, FolderStore } from "../data/store.js";
 import { Glide } from "../engine/glide.js";
+import { rawLevelClass, type RawClass } from "./partial-look.js";
 import { LookPlayer, ease } from "../engine/player.js";
 import { MANUAL_COLOUR_FADE_MS } from "./manual-colour.js";
 import { ColourLayer } from "./colour-layer.js";
@@ -1071,6 +1072,52 @@ export class ShowRuntime {
   /** Whether a look playing (or still fading out) paints a fixture (review 2, I-2): a colour applied by hand shows only where a look lights it (decision C1). */
   paintedByLooks(fixture: string): boolean {
     return this.colours.paintedByLooks(fixture);
+  }
+
+  /**
+   * The looks playing now that light each fixture: by painting it, or by writing its dimmer or a colour component.
+   * Computed once per call of a command (look.list asks it for every look). `classOf` reads a raw channel's class.
+   */
+  lightingIndex(classOf: (target: { fixture: string; offset: number }) => RawClass): Map<string, Set<string>> {
+    const index = new Map<string, Set<string>>();
+    const now = this.now();
+    const beats = this.tempo.state().beats;
+    for (const { look, player } of this.active.values()) {
+      // the fixtures the look really paints on this frame (the path of paintingLooks): a canvas cell it leaves empty lights nothing
+      const lit = new Set<string>();
+      if (look.technique.kind !== "aucune") {
+        try {
+          const own = emptyFrame();
+          this.venue.paintCanvas(own, look.canvas, player.render(now, beats));
+          for (const [f, sheet] of own.colors) if (sheet.size) lit.add(f);
+        } catch {
+          // an unknown canvas paints nothing
+        }
+        for (const f of this.excludedFrom(look)) lit.delete(f);
+      }
+      for (const t of look.channels?.targets ?? []) if (rawLevelClass(classOf(t))) lit.add(t.fixture);
+      for (const f of lit) index.set(f, (index.get(f) ?? new Set()).add(look.id));
+    }
+    return index;
+  }
+
+  /**
+   * Whether another look playing now lights a fixture the partial look `look` writes to (its raw channels, the heads it
+   * moves: the canvas's moving heads, or its group's): see `lightingIndex`. A partial look launched alone with nothing
+   * of the kind leaves its fixtures dark (docs/specs/ui-dashboards.md, « Looks partiels »).
+   */
+  litByOthers(look: Look, index: ReadonlyMap<string, ReadonlySet<string>>): boolean {
+    const mine = new Set((look.channels?.targets ?? []).map((t) => t.fixture));
+    if (look.move && look.move.enabled !== false) {
+      try {
+        const movers = new Set(this.motion.movingHeads());
+        const moved = look.move.group ? this.fixturesOf(look.move.group) : new Set(this.venue.cellTargets(look.canvas).flat().map((t) => t.fixture));
+        for (const f of moved) if (movers.has(f)) mine.add(f);
+      } catch {
+        // an unknown canvas or group moves nothing
+      }
+    }
+    return [...mine].some((f) => [...(index.get(f) ?? [])].some((id) => id !== look.id));
   }
 
   /** A test source must not replace an existing look, fader or manual colour on the fixture.

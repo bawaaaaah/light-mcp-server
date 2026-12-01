@@ -23,7 +23,7 @@ import { IntentionsManager } from "../components/IntentionsManager";
 import { PositionsPanel } from "../components/PositionsPanel";
 import { ColourPresetsPanel } from "../components/ColourPresetsPanel";
 import { themeLabel, themesOf, type KnowledgeMoods } from "../themes";
-import { SubLookMarks, SubLookWarnings, type LookLinkStatus } from "../components/SubLookStatus";
+import { kindHelpId, launchNotes, SubLookMarks, SubLookWarnings, type LookLaunch, type LookLinkStatus } from "../components/SubLookStatus";
 import { askConfirm } from "../components/AskConfirm";
 
 interface Look extends LookLinkStatus {
@@ -105,6 +105,13 @@ export function ShowPage(): ReactElement {
   const [knowledge, setKnowledge] = useState<KnowledgeMoods | null>(null);
   const [proposal, setProposal] = useState<{ explanation: string[]; unknownMoods: string[] } | null>(null);
   const [error, setError] = useState("");
+  /** What a launch said (not an error): a status line of its own. */
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    if (!note) return;
+    const timer = window.setTimeout(() => setNote(""), 8000); // as long as on the Live
+    return () => window.clearTimeout(timer);
+  }, [note]);
   /** Default-glide writes keep their keystroke order; the draft stays responsive before answers arrive. */
   const moveFadeWrites = useRef<Promise<void>>(Promise.resolve());
   const [editing, setEditing] = useState<LookDraft | null>(null);
@@ -164,7 +171,7 @@ export function ShowPage(): ReactElement {
       .catch(() => undefined);
   }, []);
   useEffect(refresh, [refresh]);
-  useDomainEvents(["looks", "playback", "canvases", "groups", "faders", "settings", "snapshots", "show"], refresh);
+  useDomainEvents(["looks", "playback", "canvases", "groups", "faders", "settings", "snapshots", "show", "patch"], refresh); // a patch change (a renamed lyre) shows in what a partial look writes
   // the intentions and what uses them: the knowledge base alone is read again (T15)
   const refreshKnowledge = useCallback(() => void cmd<KnowledgeMoods>("knowledge.get").then(setKnowledge).catch(() => undefined), []);
   useDomainEvents(["intentions", "songs"], refreshKnowledge);
@@ -422,14 +429,17 @@ export function ShowPage(): ReactElement {
           <button
             className={`look ${l.active ? "on" : ""}`}
             title={t.selectLooks}
+            {...(l.partialKind ? { "aria-describedby": kindHelpId(l.id) } : {})}
             onClick={(e) => {
               if (pickClick(l, e) || afterDrag.current) return;
-              void run(l.active ? "look.stop" : "look.go", { id: l.id });
+              // what the server says of the launch (a partial look that nothing lights, a conflict) is information, not an error
+              if (l.active) setNote(""); // stopped: what its launch said is stale
+              void run(l.active ? "look.stop" : "look.go", { id: l.id }).then((done) => !l.active && done && setNote(launchNotes(done as LookLaunch, t.subLooks).join(" · ")));
             }}
           >
             {l.swatch && <span className="swatch-dot" style={{ background: l.swatch }} aria-hidden />}
             {l.name}
-            <SubLookMarks look={l} nameOf={(id) => lookNames.get(id) ?? id} />
+            <SubLookMarks look={l} nameOf={(id) => lookNames.get(id) ?? id} helpKey={l.id} />
           </button>
           <button
             className="ghost"
@@ -446,13 +456,14 @@ export function ShowPage(): ReactElement {
         </div>
       </td>
       <td>
-        {labelOf(t.techniqueNames, l.technique.kind)}
+        {/* a partial look has no technique, cadence, attack or order of its own: what it writes instead, or a dash */}
+        {l.partialKind ? l.writes?.join(" ; ") ?? "—" : labelOf(t.techniqueNames, l.technique.kind)}
         {l.move && <small> · ↻ {labelOf(t.moveShapes, l.move.shape)}</small>}
         {l.move?.enabled === false && <small title={t.motionLock.lookNoMoveHelp}> · 🔒 {t.motionLock.lookNoMoveShort}</small>}
       </td>
-      <td>{cadence(l)}</td>
-      <td>{l.timing.attack < 0.2 ? t.snap : l.timing.attack > 0.8 ? t.breathe : `${Math.round(l.timing.attack * 100)} %`}</td>
-      <td>{labelOf(t.orders, l.timing.order)}</td>
+      <td>{l.partialKind ? "—" : cadence(l)}</td>
+      <td>{l.partialKind ? "—" : l.timing.attack < 0.2 ? t.snap : l.timing.attack > 0.8 ? t.breathe : `${Math.round(l.timing.attack * 100)} %`}</td>
+      <td>{l.partialKind ? "—" : labelOf(t.orders, l.timing.order)}</td>
       <td>
         <small>{tagsShown(knowledge, withoutFolderTag(l.tags)).join(" · ")}</small>
       </td>
@@ -608,6 +619,8 @@ export function ShowPage(): ReactElement {
             {error}
           </span>
         )}
+        {/* always there, empty: a live region must exist before what it says */}
+        <span className="launch-note" role="status" onClick={() => setNote("")}>{note}</span>
         <div ref={setFadeErrorSlot} className="move-fade-error-line" />
       </section>
 

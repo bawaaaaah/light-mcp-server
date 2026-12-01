@@ -6,7 +6,7 @@ import { tagsShown } from "../intentions";
 import { MissingCell } from "./marks";
 import { ArmedMark, pressHandlers } from "./press";
 import type { WidgetProps } from "./env";
-import { SubLookMarks } from "../components/SubLookStatus";
+import { kindHelpId, SubLookMarks } from "../components/SubLookStatus";
 
 /**
  * A look's button, played by its press mode (latch by default): its colours on hover, its preview first when asked
@@ -20,11 +20,13 @@ export function LookButtonWidget({ w, env }: WidgetProps): ReactElement {
   const set = setOf(l.id);
   const title = [w.label ?? l.name, t.modes[w.mode ?? "latch"], ...(set ? [`${t.exclusiveSet}${t.colon} ${set.name}`] : []), ...tagsShown(env.knowledge, l.tags)].join(" · ");
   const go = () => void run("look.go", { id: l.id });
+  const marksShown = !edit && armed !== w.id; // the marks, and the badge's description they carry
   const asksFirst = asksBeforeLaunch({ on: previewFirst, mode: w.mode, playing: l.active });
   return (
     <button
       className={`fill look ${l.active ? "on" : ""} ${l.danger ? "danger" : ""} ${armed === w.id ? "armed" : ""}`}
       title={hoverPeek.shows(l.id) ? undefined : title /* the whole name: a long one is cut on the button */}
+      {...(marksShown && l.partialKind ? { "aria-describedby": kindHelpId(w.id) } : {})}
       {...hoverPeek.bind(l.id, title)}
       {...env.locked("commands:trigger")}
       onPointerDown={() => previewFirst && !edit && warmPeek(l.id)}
@@ -46,7 +48,7 @@ export function LookButtonWidget({ w, env }: WidgetProps): ReactElement {
       </span>
       {/* while arranging: which set it is exclusive with */}
       {edit && set && <small className="set-mark">◉ {set.name}</small>}
-      {!edit && armed !== w.id && <SubLookMarks look={l} nameOf={(id) => env.lookById.get(id)?.name ?? id} compact />}
+      {marksShown && <SubLookMarks look={l} nameOf={(id) => env.lookById.get(id)?.name ?? id} compact helpKey={w.id} />}
       <ArmedMark id={w.id} armed={armed} />
     </button>
   );

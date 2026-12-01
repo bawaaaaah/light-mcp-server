@@ -6154,6 +6154,9 @@ test("machine button: a look with raw channels and no colour", async ({ page }) 
   await expect(editor.getByLabel("pas 1 · Bar 0 · Program · fonction")).toHaveValue("2"); // still « Sound Control »
   await page.screenshot({ path: "test-results/look-raw-channels.png", fullPage: true });
   await editor.getByRole("button", { name: "Enregistrer et lancer" }).click();
+  // a machine channel alone lights nothing: the server says so (look.go warnings) and the editor stays open to read it
+  await expect(editor.getByTestId("look-saved-warnings")).toContainText("n'éclaire pas seul");
+  await editor.getByTestId("look-saved-close").click();
   await expect(editor).toHaveCount(0);
   await expect.poll(async () => (await dmx(page))[2]).toBe(200);
   const mine = ((await api(page, "look.list", { brief: false })) as { id: string; channels?: unknown }[]).find((l) => l.id === "machine")!;

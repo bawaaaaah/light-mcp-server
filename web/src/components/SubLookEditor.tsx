@@ -4,6 +4,7 @@ import { MAX_SUB_LOOKS, subLookExclusiveWriteIssue, subLookWriteIssue, type Excl
 import { cmd } from "../api";
 import { useDomainEvents } from "../hooks/useTopic";
 import { useT } from "../i18n-context";
+import { KindPill } from "./SubLookStatus";
 import { labelOf } from "../util";
 import { SearchPicker } from "./SearchPicker";
 import type { PartialKind } from "../../../src/plugins/light/show/partial-look";
@@ -98,7 +99,7 @@ export function SubLookEditor({ id, links, bpm, section, onChange, onNewMovement
             <li key={link.look}>
               <div className="sub-look-header">
                 {child?.swatch && <span className="swatch-dot" style={{ background: child.swatch }} aria-hidden="true" />}
-                <strong>{name}</strong>{child?.partialKind && <small className="look-kind-pill" data-kind={child.partialKind} title={texts.partial.badgeHelp}>{texts.partial.badge[child.partialKind]}</small>}{detail(child) && <small className={child ? "hint" : "warn"}>{detail(child)}</small>}
+                <strong>{name}</strong>{child?.partialKind && <KindPill kind={child.partialKind} />}{detail(child) && <small className={child ? "hint" : "warn"}>{detail(child)}</small>}
                 <button type="button" className="ghost" aria-label={t.remove.replace("{name}", name)} title={t.remove.replace("{name}", name)} onClick={() => { onChange(links.filter((_, i) => i !== index)); addButton.current?.focus(); }}><span aria-hidden="true">✕</span></button>
               </div>
               <div className="sub-look-settings" role="group" aria-label={name}>

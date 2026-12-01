@@ -15,7 +15,7 @@ interface Timing {
 }
 
 interface Shown {
-  look: { timing: Timing; subLooks?: SubLook[] };
+  look: { timing: Timing; subLooks?: SubLook[]; partialKind?: string; lights?: boolean };
   preview: Preview;
   render: CanvasRender[];
   order: number[];
@@ -35,7 +35,7 @@ function fetchPeek(id: string): Promise<Shown> {
   const known = peeks.get(id);
   if (known) return known;
   const p = Promise.all([
-    cmd<{ canvas: string; timing: Timing; subLooks?: SubLook[] }>("look.get", { id }),
+    cmd<{ canvas: string; timing: Timing; subLooks?: SubLook[]; partialKind?: string; lights?: boolean }>("look.get", { id }),
     cmd<{ id: string; cells: number; render?: CanvasRender[] }[]>("venue.canvas.list"),
     cmd<{ id: string; name: string; color?: string; position?: { x: number } }[]>("venue.fixture.list"),
   ]).then(async ([look, canvases, fixtures]) => {
@@ -97,6 +97,12 @@ export function LookPeek({ id, onStage, compact }: { id: string; onStage?: (on: 
         </div>
       )}
       <LookPreview preview={shown.preview} frame={frame} label={t.preview} order={shown.order} starts={starts} plain columns={columns?.template} />
+      {shown.look.partialKind && shown.look.lights === false && (
+        <p className="partial-warnings" role="status">
+          <span aria-hidden="true">⚠ </span>
+          {t.partial.noLight}
+        </p>
+      )}
       {shown.look.subLooks?.length ? <p className="hint">{t.subLooks.preview.replace("{n}", String(shown.look.subLooks.length))}</p> : null}
       {frozen && (
         <p className="peek-frozen" role="status">

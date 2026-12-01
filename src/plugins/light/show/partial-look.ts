@@ -44,7 +44,7 @@ export function partialSummary(look: PartialLookParts, classOf: (target: { fixtu
   const classes = new Set((look.channels?.targets ?? []).map(classOf));
   if (look.move && look.move.enabled !== false) classes.add("motion");
   if (!classes.size) return undefined;
-  const lights = classes.has("dimmer") || classes.has("colour");
+  const lights = [...classes].some(rawLevelClass);
   const only = (c: RawClass) => classes.size === 1 && classes.has(c);
   const kind: PartialKind = only("machine") ? "gobo" : only("dimmer") ? "dimmer" : only("motion") ? "move" : "partial";
   const byFixture = new Map<string, Set<RawClass>>();
@@ -54,4 +54,26 @@ export function partialSummary(look: PartialLookParts, classOf: (target: { fixtu
   }
   const dimmerWithoutColour = [...byFixture.values()].some((own) => own.has("dimmer") && !own.has("colour"));
   return { kind, lights, dimmerWithoutColour };
+}
+
+/** Whether a raw channel of this class lights a fixture by itself: a dimmer or a colour component. */
+export const rawLevelClass = (c: RawClass): boolean => c === "dimmer" || c === "colour";
+
+/**
+ * What a partial look writes, for its row in the Show list: one entry per channel name, « Lyre A, Lyre B · Gobo Wheel »
+ * (the fixtures that have it, the first two named and the rest counted). Pure: the names are given by the caller.
+ */
+export function writesSummary(
+  targets: readonly { fixture: string; offset: number }[],
+  names: { fixture: (id: string) => string; channel: (target: { fixture: string; offset: number }) => string },
+  shown = 2,
+): string[] {
+  const byChannel = new Map<string, string[]>(); // fixture ids, once each: two fixtures may share a name
+  for (const t of targets) {
+    const channel = names.channel(t);
+    const ids = byChannel.get(channel) ?? [];
+    if (!ids.includes(t.fixture)) ids.push(t.fixture);
+    byChannel.set(channel, ids);
+  }
+  return [...byChannel].map(([channel, ids]) => `${ids.slice(0, shown).map(names.fixture).join(", ")}${ids.length > shown ? ` +${ids.length - shown}` : ""} · ${channel}`);
 }

@@ -17,7 +17,7 @@ import { useT } from "../i18n-context";
 import { useTopic } from "../hooks/useTopic";
 import { defaultsFor, SchemaFields, type JsonSchema } from "./SchemaFields";
 import { BlockNames, StepsEditor, type StepEdit } from "./StepsEditor";
-import { canvasBlocks, fixtureColors, stageOrder, type CanvasRender } from "../canvas-blocks";
+import { canvasBlocks, canvasCovering, fixtureColors, stageOrder, type CanvasRender } from "../canvas-blocks";
 import { LiveStage } from "./StagePlan";
 import { LookPreview, usePreviewFrame, type Preview } from "./LookPreview";
 import { useFrozenPreview } from "../hooks/useFrozenPreview";
@@ -605,6 +605,13 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
     if (movingCanvas && isNew && !look.id) set({ canvas: movingCanvas.id });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once the canvases and the heads are read
   }, [movingCanvas?.id]);
+  // « Gobo » and « Gradateur seul » sit on the canvas that drives the ticked fixtures: the preview reads its cells
+  const ticked = (look.channels?.targets ?? []).map((x) => x.fixture).filter((f, i, all) => all.indexOf(f) === i);
+  const [canvasPicked, setCanvasPicked] = useState(false); // the user chose it: no more adapting
+  const partialCanvas = (template === "gobo" || template === "dimmer") && isNew && !canvasPicked ? canvasCovering(canvases, ticked, look.canvas) : look.canvas;
+  useEffect(() => {
+    if (partialCanvas !== look.canvas) set({ canvas: partialCanvas });
+  }, [partialCanvas, look.canvas]);
   /** « Déplacement seul »: the first stop at the centre, or where each head of the look is now (position.list, read again at the choice). */
   const chooseMoveStart = async (mode: "center" | "current"): Promise<void> => {
     const request = ++moveStartRequest.current;
@@ -880,7 +887,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
         </label>
         <label className="field">
           <span>{t.canvas}</span>
-          <select value={look.canvas} onChange={(e) => set({ canvas: e.target.value })}>
+          <select value={look.canvas} onChange={(e) => (setCanvasPicked(true), set({ canvas: e.target.value }))}>
             {canvases.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name} ({c.cells})

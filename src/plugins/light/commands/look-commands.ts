@@ -9,7 +9,7 @@ import { CommandError, type CommandContext } from "./registry.js";
 import { flashProfile, MAX_FLASHES_PER_SECOND } from "../show/flashes.js";
 import type { Canvas } from "../venue/venue.js";
 import { checkRawSteps, colorStepSyncIssue, LookSchema, PaletteSchema, type Look } from "../show/model.js";
-import { partialSummary, rawClassOf, type RawClass } from "../show/partial-look.js";
+import { partialSummary, rawClassOf, writesSummary, type RawClass } from "../show/partial-look.js";
 import { subLookExclusiveWriteIssue, subLookIssueMessage, subLookWriteIssue } from "../show/sub-looks.js";
 import { swatchOf } from "../show/swatch.js";
 import { folderOf, isReservedFolder, withFolder } from "../show/folders.js";
@@ -51,29 +51,38 @@ export function registerLookCommands(common: ShowCommandScope): LookCommands {
     const name = "error" in r ? undefined : r.mode.channels[t.offset];
     return rawClassOf(name && !("error" in r) ? r.def.channels.get(name)?.attribute : undefined);
   };
-  const live = (look: Look) => {
+  /** The name of a raw channel in its fixture's mode (a fixture without a definition: « canal n »). */
+  const channelName = (t: { fixture: string; offset: number }): string => {
+    const r = venue.resolve(t.fixture);
+    return ("error" in r ? undefined : r.mode.channels[t.offset]) ?? say(`canal ${t.offset + 1}`, `channel ${t.offset + 1}`);
+  };
+  /** `lighting`: who lights what now, read once per command (look.list asks it for every look). */
+  const live = (look: Look, lighting = show.lightingIndex(rawClass)) => {
     const heldBy = show.heldBy(look.id);
     const warning = heldBy.length > 1 ? show.collision(look.id) : undefined;
     const partial = partialSummary(look, rawClass);
-    return { active: show.isActive(look.id), swatch: swatch(look), ...(partial ? { partialKind: partial.kind, lights: partial.lights } : {}), ...(heldBy.length ? { heldBy } : {}), ...(warning ? { warnings: [warning] } : {}) };
+    const writes = partial ? writesSummary(look.channels?.targets ?? [], { fixture: (id) => venue.fixtures.get(id)?.name ?? id, channel: channelName }) : [];
+    return { active: show.isActive(look.id), swatch: swatch(look), ...(partial ? { partialKind: partial.kind, lights: partial.lights, lit: partial.lights || show.litByOthers(look, lighting), ...(writes.length ? { writes } : {}) } : {}), ...(heldBy.length ? { heldBy } : {}), ...(warning ? { warnings: [warning] } : {}) };
   };
   reg.register({
     name: "look.list",
     title: "Looks",
     titleEn: "Looks",
-    description: "Looks of the show (technique, canvas, palette, timing, flags, sub-looks), whether they play, their active parents (heldBy, latest last) and collision warnings, and the colour that sums each up (swatch, for its button). A look with no colour technique that writes raw channels or a move is partial: `partialKind` (gobo, dimmer, move, partial) for its badge, and `lights` (it writes a dimmer or a colour: alone, a look without it lights nothing). Brief by default: what only editing needs (technique parameters and steps, raw channels, move details, sub-look settings, notes) is left out, since an imported show's exact steps weigh about a megabyte; look.get gives one look whole, brief: false every look whole.",
+    description: "Looks of the show (technique, canvas, palette, timing, flags, sub-looks), whether they play, their active parents (heldBy, latest last) and collision warnings, and the colour that sums each up (swatch, for its button). A look with no colour technique that writes raw channels or a move is partial: `partialKind` (gobo, dimmer, move, partial) for its badge, and `lights` (it writes a dimmer or a colour: alone, a look without it lights nothing), and `writes` (what it writes, « Lyre A · Gobo Wheel », for its row), and `lit` (its fixtures are lit now: it lights by itself, or another look playing paints them or writes their dimmer or a colour; false: launched alone it leaves them dark). Brief by default: what only editing needs (technique parameters and steps, raw channels, move details, sub-look settings, notes) is left out, since an imported show's exact steps weigh about a megabyte; look.get gives one look whole, brief: false every look whole.",
     right: "dashboards:view",
     readOnly: true,
     profiles: ["design", "live"],
     schema: z.object({ brief: z.boolean().default(true) }),
-    run: ({ brief }) =>
-      show.looks.list().map((l) => {
-        const extra = live(l);
+    run: ({ brief }) => {
+      const lighting = show.lightingIndex(rawClass); // once for every look
+      return show.looks.list().map((l) => {
+        const extra = live(l, lighting);
         if (!brief) return { ...l, ...extra };
         const { technique, channels: _c, move, subLooks, notes: _n, ...rest } = l;
         // partial: look.put refuses it, so a list → edit → put round trip cannot drop the steps or raw channels
         return { ...rest, technique: { kind: technique.kind }, ...(move ? { move: { shape: move.shape, ...(move.enabled === false ? { enabled: false } : {}) } } : {}), ...(subLooks ? { subLooks: subLooks.map((link) => link.look) } : {}), ...extra, partial: true };
-      }),
+      });
+    },
   });
   reg.register({
     name: "look.get",
@@ -253,7 +262,15 @@ export function registerLookCommands(common: ShowCommandScope): LookCommands {
     right: "commands:trigger",
     profiles: ["design", "live"],
     schema: z.object({ id: z.string(), confirm: z.boolean().default(false).describe("the user agreed to launch it although a confirm rule bounds it") }),
-    run: ({ id: i, confirm }, ctx) => show.go(i, { origin: ctx.origin, role: ctx.role, safeOnly: ctx.safeLooksOnly, checkRules: true, confirm }),
+    run: ({ id: i, confirm }, ctx) => {
+      const launched = show.go(i, { origin: ctx.origin, role: ctx.role, safeOnly: ctx.safeLooksOnly, checkRules: true, confirm });
+      // a partial look that nothing lights, said once it plays, in `notes` (apart from `warnings`, the sub-look conflicts the
+      // lists already show): the interface, an AI client and the editor all read it
+      const look = show.looks.get(i);
+      const partial = look && partialSummary(look, rawClass);
+      const dark = look && partial && !partial.lights && !show.litByOthers(look, show.lightingIndex(rawClass));
+      return dark ? { ...launched, notes: [say(`« ${look.name} » n'éclaire pas seul : lancez un look couleur`, `“${look.name}” does not light on its own: launch a colour look`)] } : launched;
+    },
   });
   reg.register({ name: "look.stop", title: "Arrêter un look", titleEn: "Stop a look", hints: "I", changes: ["playback"], description: "Stops a look.", right: "commands:trigger", profiles: ["design", "live"], schema: idSchema, run: ({ id: i }) => ({ stopped: show.stop(i) }) });
   reg.register({ name: "look.stopall", title: "Tout arrêter", titleEn: "Stop everything", hints: "I", changes: ["playback"], description: "Stops every playing look.", right: "commands:trigger", profiles: ["live"], schema: z.object({}), run: () => ({ stopped: show.stopAll() }) });
