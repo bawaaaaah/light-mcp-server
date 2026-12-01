@@ -50,6 +50,7 @@ function useStandby(): {
     // known, and aiming asks for the confirmation until the link is back and read again
     lost: () => {
       setKnown(false);
+      setForcedLive(false); // « live » said by a refusal is no more known than a standby: the unknown state is shown
       setFailed(true);
     },
   });

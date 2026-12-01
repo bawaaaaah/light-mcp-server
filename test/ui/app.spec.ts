@@ -7389,6 +7389,51 @@ test("manual calibration: aiming on a standby that went live unheard is refused 
   expect(errors.filter((e) => !/Failed to load resource.*position\.aim/.test(e))).toEqual([]);
 });
 
+test("manual calibration: a live output said by a refused aim is not kept when the link is then cut", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  let hold = false;
+  let down = false;
+  const sockets: WebSocketRoute[] = [];
+  await page.routeWebSocket(/\/api\/ws/, (ws) => {
+    if (down) {
+      void ws.close();
+      return;
+    }
+    sockets.push(ws);
+    const server = ws.connectToServer();
+    ws.onMessage((message) => server.send(message));
+    server.onMessage((message) => {
+      if (hold && typeof message === "string" && message.includes("light:state")) return;
+      ws.send(message);
+    });
+  });
+  await login(page);
+  const spot = await calSetup(page);
+  try {
+    await asDesk(page, "output.standby", { on: true });
+    const box = await calOpenManual(page, { confirm: false, aim: false });
+    await expect(box.getByTestId("cal-output")).toContainText("Sortie en veille");
+    await box.getByLabel("Repère").selectOption("marque");
+    hold = true;
+    await asDesk(page, "output.standby", { on: false }); // live, unheard
+    await box.getByRole("button", { name: "Viser le repère" }).click();
+    await expect(box.getByTestId("cal-output")).toContainText("Sortie en direct"); // said by the refusal
+    // then the link is cut and stays cut: that « live » is no more known than a standby would be
+    down = true;
+    for (const ws of sockets) void ws.close();
+    await expect(box.getByTestId("cal-output")).not.toContainText("Sortie en direct");
+    await expect(box.getByTestId("cal-output")).toContainText("Réessayer");
+    await expect(box.getByRole("group", { name: "La lyre va bouger en direct" })).toBeVisible();
+  } finally {
+    down = false;
+    hold = false;
+    await asDesk(page, "output.standby", { on: false }).catch(() => undefined);
+    await calRestore(page, spot);
+  }
+  expect(errors.filter((e) => !/Failed to load resource.*position\.aim/.test(e))).toEqual([]);
+});
+
 test("manual calibration: the correction pad moves the head around the aim, then the gap is corrected on the mark", async ({ page }) => {
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1400, height: 900 });
