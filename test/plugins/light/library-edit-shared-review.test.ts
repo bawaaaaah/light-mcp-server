@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
-import { readMigrationHistory } from "../../../src/plugins/light/data/definition-migration-journal.js";
+import { prepareMigrationJournal, readMigrationHistory, recoverDefinitionMigrationOnStartup } from "../../../src/plugins/light/data/definition-migration-journal.js";
 import { systemContext, type CommandError } from "../../../src/plugins/light/commands/registry.js";
 import type { CorrectionReview, OtherVenueUse, QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands.js";
 import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
@@ -301,21 +301,39 @@ describe("shared definitions: review, history and venue settings", () => {
       expect(plugin.venue.definitionFileFor("Synthetic", "Review Wash")?.path).to.equal(path.join(ownDir(), "wash.qxf"));
     });
 
-    it("removes the copy when its confirmation fails, and takes up an identical copy left behind", async () => {
+    it("creates the copy with its final bytes in one journal, rolled back when the publication fails", async () => {
       const opened = await open();
       channel(opened, "Gobo").capabilities[1]!.name = "Stars";
       const reviewed = await plan(opened, { copy: true });
-      // The draft write onto the fresh copy fails while the library reloads: the copy goes with it.
-      const original = plugin.venue.refreshDefinitions.bind(plugin.venue);
-      let forced = 0;
-      plugin.venue.refreshDefinitions = (force = false) => {
-        if (force && ++forced === 2) throw new Error("injected");
-        original(force);
+      const original = plugin.venue.prepareDefinitionRefresh.bind(plugin.venue);
+      plugin.venue.prepareDefinitionRefresh = (force, required) => {
+        if (required) throw new Error("injected");
+        return original(force, required);
       };
       const failed = await failure(run("library.edit", { source: shared, draft: opened.draft, version: opened.version, token: reviewed.token, copy: true }));
-      plugin.venue.refreshDefinitions = original;
-      expect(failed.message).to.equal("injected");
+      plugin.venue.prepareDefinitionRefresh = original;
+      expect(failed.message).to.include("injected");
       expect(ownFiles()).to.deep.equal([]);
+      const saved = await run<Plan>("library.edit", { source: shared, draft: opened.draft, version: opened.version, token: (await plan(opened, { copy: true })).token, copy: true });
+      const receipt = readMigrationHistory(root, saved.previous!, "venues/default/fixture-definitions/wash.qxf");
+      expect(receipt?.files.get("venues/default/fixtures/wash.json")).to.equal(undefined);
+      expect(receipt?.files.get("venues/default/fixture-definitions/wash.qxf")?.before).to.equal(null);
+      expect(readFileSync(path.join(ownDir(), "wash.qxf"), "utf8")).to.include("Stars");
+    });
+
+    it("recovers an interrupted copy as no copy at all", async () => {
+      const file = "venues/default/fixture-definitions/wash.qxf";
+      mkdirSync(ownDir(), { recursive: true });
+      const files = [{ file, before: null, after: Buffer.from(wash.replace("Dots", "Stars")), mode: 0o644 }];
+      prepareMigrationJournal(root, files, "definition");
+      writeFileSync(path.join(root, file), files[0]!.after);
+      recoverDefinitionMigrationOnStartup(root);
+      expect(ownFiles()).to.deep.equal([]);
+      expect(() => prepareMigrationJournal(root, [{ file: "fixtures/wash.qxf", before: null, after: files[0]!.after, mode: 0o644 }], "definition", new Date(), "default")).to.throw("absent");
+    });
+
+    it("takes up an identical copy left behind", async () => {
+      mkdirSync(ownDir(), { recursive: true });
       writeFileSync(path.join(ownDir(), "wash.qxf"), wash);
       const again = await open();
       channel(again, "Gobo").capabilities[1]!.name = "Stars";

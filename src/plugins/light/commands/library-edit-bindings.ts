@@ -14,7 +14,7 @@ import type { Replacement } from "./library-edit-migration.js";
 const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 
 export function referenceBindings(venue: Venue, changes: readonly Replacement<PatchedFixture>[],
-  qxf: { target: string; before: Buffer; after: Buffer }, replacement: FixtureDefinition) {
+  qxf: { target: string; before: Buffer | null; after: Buffer; replaces?: string }, replacement: FixtureDefinition) {
   const projected = new Map(changes.map(change => [change.before.id, change.after]));
   const cached = new Map<string, MigrationBinding>();
   const sources = new Map<string, { before: string; after: string }>();
@@ -22,7 +22,8 @@ export function referenceBindings(venue: Venue, changes: readonly Replacement<Pa
     let hashes = sources.get(file);
     if (!hashes) {
       const target = file === qxf.target;
-      const before = digest(target ? qxf.before : readDefinitionText(file).bytes);
+      // A definition the edit creates had no bytes before it.
+      const before = target ? (qxf.before ? digest(qxf.before) : "absent") : digest(readDefinitionText(file).bytes);
       hashes = { before, after: target ? digest(qxf.after) : before };
       sources.set(file, hashes);
     }
@@ -32,12 +33,13 @@ export function referenceBindings(venue: Venue, changes: readonly Replacement<Pa
     const source = venue.definitionFileFor(patch.manufacturer, patch.model);
     const { to, def, mode: currentMode } = venue.definitionModeFor(patch);
     if (!def || (!source && def !== GENERIC_DIMMER)) return undefined;
-    const replacing = after && source?.path === qxf.target;
+    // The copy for this venue takes over from the shared file its fixtures read: pin the copy, as a later read will.
+    const replacing = after && (source?.path === qxf.target || (qxf.replaces !== undefined && source?.path === qxf.replaces));
     const effective = replacing ? replacement : def;
     const mode = replacing ? findMode(effective, to.mode ?? patch.mode) : currentMode;
     if (!mode) return undefined;
     // A QXF can shadow the built-in under identical names and channel semantics.
-    const identity = source ? fileIdentity(source.path, after) : ["builtin:qlc-generic-dimmer"];
+    const identity = replacing ? fileIdentity(qxf.target, true) : source ? fileIdentity(source.path, after) : ["builtin:qlc-generic-dimmer"];
     const overrides = venue.overridesOf(patch);
     const heads = headsOf(effective, mode, overrides.heads);
     // Pin both the library file and the interpretation of its effective mode. Head corrections

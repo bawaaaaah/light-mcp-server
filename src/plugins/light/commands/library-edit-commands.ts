@@ -2,7 +2,7 @@
  * file: a private one, or a shared one in place for every venue using it. The proposal token binds that
  * plan, its source bytes and the open show and venue. */
 import { createHash, createHmac } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { say } from "../../../core/lang.js";
@@ -426,7 +426,8 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     venue.refreshDefinitions();
     const { target, copy, review: fixture, writes, corrections, remaps, inverse, relabelled } = savePlan(file, read, bytes, check);
     // A report, or corrections to carry over, publish the definition with them in one recoverable journal.
-    const journal = remaps.size > 0 || corrections.length > 0;
+    // « Copie pour ce lieu » creates its file in the journal too: a crash leaves either no copy or the final one.
+    const journal = remaps.size > 0 || corrections.length > 0 || copy;
     const verify = () => {
       assertSource();
       checkShowVenue(path.basename(s.runtime.store.root));
@@ -434,16 +435,17 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     };
     const prepare = () => {
       if (!file || !read) throw new Error(say("La migration exige une définition enregistrée.", "Migration requires a saved definition."));
+      if (copy) mkdirSync(path.dirname(target), { recursive: true }); // the venue folder may hold no definition yet
       return prepareDefinitionMigration({ dataRoot: s.dataRoot, runtime: s.runtime, writes, corrections, remaps, inverse, allowLosses: fixture.migration.requiresLossConfirmation,
         at: new Date(s.now?.() ?? Date.now()), restore: receipt?.files,
-        qxf: { target, before: read.bytes, after: bytes }, assertSource: () => {
+        qxf: copy ? { target, before: existsSync(target) ? readFileSync(target) : null, after: bytes, replaces: file.path } : { target, before: read.bytes, after: bytes }, assertSource: () => {
           verify();
           for (const other of fixture.sharedShows) checkShowVenue(other.id);
         } });
     };
     let prepared: ReturnType<typeof prepare> | undefined;
     const exactHistory = receipt && [...receipt.files.values()].some(member => member.exact);
-    if (!copy && (exactHistory || (receipt && remaps.size) || fixture.migration.requiresLossConfirmation) && fixture.migration.canConfirm) {
+    if ((exactHistory || (receipt && remaps.size) || fixture.migration.requiresLossConfirmation) && fixture.migration.canConfirm) {
       try { prepared = prepare(); }
       catch (error) {
         fixture.blockers.push(unreadableWhy(error));
@@ -477,8 +479,6 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     checkPatchOnDisk();
     if (review.blockers.length) throw new CommandError("failed", review.blockers.join("\n"), plan);
     if (check.token !== token) throw stale();
-    if (copy && file && read) return confirmCopy(file, read, target, plan, (own, ownRead, again) =>
-      finish(own, ownRead, bytes, revision, { ...check, copy: false, ...again }, ctx, key, assertSource, images));
     if (review.unchanged) return plan;
     let previous: string | undefined;
     const history = file && historyOf(file);
@@ -511,31 +511,6 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     // A renamed capability keeps every reference: only the values held at rest are read again.
     if (relabelled.length) s.runtime.prepareDefinitionPlayback(new Map(), new Map())();
     return { ...plan, previous };
-  }
-
-  /** « Copie pour ce lieu » at its confirmation: the same-name copy of the shared bytes, then the reviewed draft
-   * written onto it, under the same writer lock. The copy goes again if anything fails, and the real plan
-   * must say what the reviewed one said. */
-  function confirmCopy(source: SourceFile, read: DefinitionText, target: string, reviewed: Plan,
-    write: (own: SourceFile, ownRead: DefinitionText, again: { dryRun: boolean; token?: string }) => Plan): Plan {
-    const created = !existsSync(target);
-    if (created) writeWhole(target, read.bytes, true);
-    try {
-      venue.refreshDefinitions(true);
-      const own = libraryFile(libraryId("venue", path.basename(target)), true);
-      if (path.resolve(own.path) !== path.resolve(target)) throw stale();
-      const ownRead = readDefinitionText(own.path);
-      const plan = write(own, ownRead, { dryRun: true });
-      const said = (p: Plan) => stableStringify([p.id, p.usedBy, p.references, p.sharedShows, p.migration, p.corrections, p.otherVenues]);
-      if (said(plan) !== said(reviewed) || !ownRead.bytes.equals(read.bytes) || source.folder !== "shared") throw stale();
-      return write(own, ownRead, { dryRun: false, token: plan.token });
-    } catch (error) {
-      if (created && existsSync(target) && readFileSync(target).equals(read.bytes)) {
-        rmSync(target);
-        venue.refreshDefinitions(true);
-      }
-      throw error;
-    }
   }
 
   reg.register({

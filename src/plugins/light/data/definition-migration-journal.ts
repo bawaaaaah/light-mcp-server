@@ -52,7 +52,8 @@ export interface MigrationFile<Image extends Buffer | null = Buffer | null> { fi
 const imageHash = (image: Buffer | null) => image === null ? null : hash(image);
 const imageSize = (image: Buffer | null) => image?.length ?? 0;
 
-/** Only a fader may be created/deleted. Its ordinary permission bits travel with the bytes. */
+/** Only a fader may be created/deleted, and a venue's private definition created (« Copie pour ce lieu »). Their
+ * ordinary permission bits travel with the bytes. */
 function checkImages(member: MigrationFile): void {
   const collection = checkedParts(member.file)[2];
   if (member.exact && !["faders", "looks", "canvases"].includes(collection)) throw new Error("Invalid exact reference member: " + member.file);
@@ -61,9 +62,11 @@ function checkImages(member: MigrationFile): void {
     throw new Error("Invalid migration fixture bindings: " + member.file);
   }
   const absent = member.before === null || member.after === null;
-  if (absent && (member.before === member.after || !member.exact || member.mode === undefined ||
-      !Number.isInteger(member.mode) || member.mode < 0 || member.mode > 0o777 || collection !== "faders") ||
-      !absent && member.mode !== undefined) throw new Error("Invalid absent migration image: " + member.file);
+  const permissions = member.mode !== undefined && Number.isInteger(member.mode) && member.mode >= 0 && member.mode <= 0o777;
+  const fader = Boolean(member.exact) && collection === "faders" && member.before !== member.after && permissions;
+  const createdDefinition = !member.exact && collection === "fixture-definitions" && checkedParts(member.file)[0] === "venues" &&
+    member.before === null && member.after !== null && permissions;
+  if ((absent && !fader && !createdDefinition) || (!absent && member.mode !== undefined)) throw new Error("Invalid absent migration image: " + member.file);
 }
 
 const qxfLeaf = (leaf: string | undefined): leaf is string => Boolean(leaf?.endsWith(".qxf") && !(process.platform === "win32" && leaf.includes(":")) &&

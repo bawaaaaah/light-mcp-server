@@ -27,7 +27,9 @@ interface Publication {
   writes: DefinitionMigrationWrites;
   remaps: ReadonlyMap<string, Remap>;
   inverse: ReadonlyMap<string, Remap>;
-  qxf: { target: string; before: Buffer; after: Buffer };
+  /** The definition written: `before` null creates it (« Copie pour ce lieu »), `replaces` naming the shared file
+   * its fixtures read until then. */
+  qxf: { target: string; before: Buffer | null; after: Buffer; replaces?: string };
   /** Venue settings carried over with the definition: the open venue's (live) and, for a shared file, other venues'. */
   corrections?: readonly CorrectionGroup[];
   allowLosses?: boolean;
@@ -111,8 +113,10 @@ export function prepareDefinitionMigration(input: Publication): PreparedPublicat
   const corrections = input.corrections ?? [];
   const count = 1 + corrections.reduce((n, group) => n + group.changes.length, 0) + writes.fixtures.length + writes.canvases.length + writes.shows.reduce((n, show) => n + show.looks.length + show.faders.length + show.emptied.length, 0);
   if (count > MAX_MIGRATION_MEMBERS) throw new Error("Definition migration exceeds recovery limit");
-  let size = qxf.before.length + qxf.after.length;
-  const files: MigrationFile[] = [{ file: definitionMemberFile(folder, venueId, path.basename(qxf.target)), before: qxf.before, after: qxf.after }];
+  if (qxf.before === null && (folder !== "venue" || !qxf.replaces || input.restore)) throw new Error("Definition creation outside a copy for this venue");
+  let size = (qxf.before?.length ?? 0) + qxf.after.length;
+  const files: MigrationFile[] = [{ file: definitionMemberFile(folder, venueId, path.basename(qxf.target)), before: qxf.before, after: qxf.after,
+    ...(qxf.before === null && { mode: 0o644 }) }];
   const addFile = (member: MigrationFile) => {
     size += (member.before?.length ?? 0) + (member.after?.length ?? 0);
     if (size > MAX_MIGRATION_BYTES || files.length >= MAX_MIGRATION_MEMBERS) throw new Error("Definition migration exceeds recovery limit");
@@ -133,7 +137,7 @@ export function prepareDefinitionMigration(input: Publication): PreparedPublicat
 
   if (historical.length) {
     const source = input.restore?.get(files[0]!.file);
-    if (!source?.after?.equals(qxf.before) || !source.before?.equals(qxf.after)) conflict(files[0]!.file);
+    if (!qxf.before || !source?.after?.equals(qxf.before) || !source.before?.equals(qxf.after)) conflict(files[0]!.file);
   }
   const exactLooks = new Set<string>();
   const exactCanvases = new Set<string>();
