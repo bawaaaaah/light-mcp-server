@@ -40,7 +40,8 @@ export default defineConfig({
   // that must hold in another engine run again there
   projects: [
     { name: "chromium", use: { browserName: "chromium" } },
-    { name: "webkit", testMatch: "blob-download.spec.ts", use: { browserName: "webkit" } }, // Safari's engine
+    // Safari's engine: the specs written for it (its selects are wider than Chromium's, so the 320 px page is measured there too)
+    { name: "webkit", testMatch: ["blob-download.spec.ts", "lieu-narrow.spec.ts"], use: { browserName: "webkit" } },
     // Firefox runs only the specs written for a gap between the browsers (its data folder: see MOZ_APP_DATA above)
     { name: "firefox", testMatch: "hover-peek-browsers.spec.ts", use: { browserName: "firefox" } },
   ],
