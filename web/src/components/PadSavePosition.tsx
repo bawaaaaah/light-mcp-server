@@ -9,7 +9,7 @@
  * `show:write`: without it the button is greyed with the reason (a Live cell) or not drawn at all (the caller decides).
  */
 import { useEffect, useRef, useState, type ReactElement } from "react";
-import { cmd } from "../api";
+import { ApiError, cmd } from "../api";
 import { useT } from "../i18n-context";
 import type { MotionHead } from "../hooks/useMotionHeads";
 import { holding, positionsStore, usePositions } from "../hooks/usePositions";
@@ -155,8 +155,9 @@ function SaveWindow({ scope, whenIdle, onClose }: { scope: PadSaveScope; whenIdl
       }
       const heads = group ? { group } : { fixtures: scope.heads.map((h) => h.id) };
       // the name goes with the id: a position renamed while the question was open keeps the name it was asked about
-      // heldOnly: the server checks again at the capture (a head handed back while the question was open is left out)
-      const reply = await cmd<SaveReply>("position.preset.save", taken ? { id: taken.id, name: taken.name, fixtures: held.map((h) => h.id), heldOnly: true } : { name: typed, ...heads });
+      // heldOnly: the server checks again at the capture (a head handed back while the question was open is left out);
+      // no name with the id: renamed meanwhile, the position keeps its current name; deleted, it is refused, never made again
+      const reply = await cmd<SaveReply>("position.preset.save", taken ? { id: taken.id, fixtures: held.map((h) => h.id), heldOnly: true } : { name: typed, ...heads });
       const left = (reply.skipped ?? []).map((x) => scope.heads.find((h) => h.id === x.fixture)?.name ?? x.fixture);
       const done = (taken ? w.padReplaced : w.padSaved).replace("{name}", () => quoted(t, reply.position.name));
       showLockToast(left.length ? `${done} · ${w.padSkipped.replace("{names}", () => left.join(", "))}` : done, left.length ? "alert" : "neutral");
@@ -164,7 +165,7 @@ function SaveWindow({ scope, whenIdle, onClose }: { scope: PadSaveScope; whenIdl
       positionsStore.refresh();
       onClose();
     } catch (e) {
-      setProblem((e as Error).message);
+      setProblem(e instanceof ApiError && e.detail?.reason === "unknown-position" ? w.padGone : (e as Error).message);
     } finally {
       setBusy(false);
     }

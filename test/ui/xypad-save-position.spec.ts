@@ -367,6 +367,45 @@ test("a head handed back while the question is open is left out of the replaceme
   });
 });
 
+test("replacing sends no name: a position renamed meanwhile keeps its new name, one deleted meanwhile is not made again", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await login(page);
+  await withPad(page, async (cell) => {
+    const values = { spot: { pan: 0.1, tilt: 0.1 }, "spot-b": { pan: 0.1, tilt: 0.1 } };
+    await desk(page, "position.preset.put", { position: { id: "xysave-moving", name: "Mouvante XY", values } });
+    await tapPad(page, cell, 0.7, 0.3);
+    await expect.poll(async () => (await heads(page)).filter((h) => ["spot", "spot-b"].includes(h.id) && h.manual?.pan === 0.7).length).toBe(2);
+    const ask = page.locator(".ask-confirm");
+    const askReplace = async () => {
+      await cell.getByRole("button", { name: "Enregistrer la position" }).click();
+      const saving = saveWindow(page);
+      await saving.getByRole("textbox", { name: "Nom" }).fill("Mouvante XY");
+      await saving.getByRole("button", { name: "Enregistrer", exact: true }).click();
+      await expect(ask).toContainText("Une position « Mouvante XY » existe déjà.");
+      return saving;
+    };
+    // renamed while the question is open: replaced, under its new name
+    await askReplace();
+    await desk(page, "position.preset.put", { position: { id: "xysave-moving", name: "Renommée XY", values } });
+    await page.waitForTimeout(500); // a « oui » in the window's first moments is a double click's second press: ignored
+    await ask.getByRole("button", { name: "Remplacer" }).click();
+    await expect(page.getByTestId("lock-toast")).toHaveText("Position « Renommée XY » remplacée");
+    const renamed = (await listed(page)).find((p) => p.id === "xysave-moving")!;
+    expect(renamed.name).toBe("Renommée XY");
+    expect(renamed.values.spot).toEqual({ pan: expect.closeTo(0.7, 2), tilt: expect.closeTo(0.7, 2) });
+    // the old name back, then deleted while the question is open: refused, said, nothing made again
+    await desk(page, "position.preset.put", { position: { id: "xysave-moving", name: "Mouvante XY", values } });
+    await expect.poll(async () => (await listed(page)).find((p) => p.id === "xysave-moving")?.name).toBe("Mouvante XY");
+    await page.waitForTimeout(300); // the page's list reads the name back
+    const dialog = await askReplace();
+    await desk(page, "position.preset.delete", { id: "xysave-moving", force: true });
+    await page.waitForTimeout(500);
+    await ask.getByRole("button", { name: "Remplacer" }).click();
+    await expect(dialog.getByRole("alert")).toHaveText("Cette position n'existe plus.");
+    expect((await listed(page)).filter((p) => p.id === "xysave-moving" || p.name === "Mouvante XY")).toEqual([]);
+  });
+});
+
 test("a pad still sending saves nothing and says so; once its write has landed, the position is where it was let go", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await login(page);
