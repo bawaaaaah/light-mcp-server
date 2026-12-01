@@ -225,7 +225,8 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
                 <th>{t.step}</th>
                 {columns.map((c) => (
                   <th key={c.at[0]}>
-                    {columnLabel(c)}{" "}
+                    {columnLabel(c)}
+                    {value.steps.some((row) => c.at.some((i) => row[i] !== row[c.at[0]!])) && <small className="raw-mixed" title={t.partial.mixed} aria-label={t.partial.mixed}>≠</small>}{" "}
                     <button className="ghost" aria-label={`${t.delete} ${columnLabel(c)}`} onClick={() => removeColumn(c)}>
                       ×
                     </button>
@@ -241,7 +242,6 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
                   <td>{s + 1}</td>
                   {columns.map((c, k) => {
                     const v = row[c.at[0]!] ?? 0;
-                    const mixed = c.at.some((i) => row[i] !== v);
                     const ranges = c.channel?.ranges as NamedRange[] | undefined;
                     const at = ranges?.findIndex((r) => v >= r.min && v <= r.max) ?? -1;
                     const cellLabel = `${t.step} ${s + 1} · ${columnLabel(c)}`;
@@ -258,7 +258,6 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
                           <span className="raw-byte-label" aria-hidden>{t.partial.dmx}</span>
                           <input aria-label={cellLabel} type="number" min={0} max={255} value={v} onChange={(e) => setCell(s, c, Number(e.target.value))} />
                         </label>
-                        {mixed && <small className="raw-mixed" title={t.partial.mixed} aria-label={t.partial.mixed}>≠</small>}
                         {ranges?.some((r) => r.artwork) ? (
                           <IllustratedRangePicker ranges={ranges} at={at} label={rangeLabel}
                             anchor={picker?.step === s && picker.column === k ? picker.anchor : undefined}

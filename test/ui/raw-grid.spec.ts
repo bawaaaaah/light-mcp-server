@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { command } from "./command.js";
 import { loginWithPin, openPage } from "./nav.js";
 
@@ -13,6 +13,13 @@ const FIXTURES = [
   ["rg-c", "Spot 1", "Dimmer One Spot", 340],
 ] as const;
 const owned: string[] = [];
+const DIM = 7; // the dimmer's offset, in the two models
+/** A raw-only look: no technique, one raw dimmer per fixture given, one value each. */
+async function putDimmerLook(request: APIRequestContext, id: string, name: string, values: Record<string, number>): Promise<void> {
+  const fixtures = Object.keys(values);
+  await command(request, "look.put", { look: { id, name, canvas: "rg-canvas", technique: { kind: "aucune" }, channels: { targets: fixtures.map((fixture) => ({ fixture, offset: DIM })), steps: [fixtures.map((f) => values[f]!)] } } });
+  owned.push(id);
+}
 
 async function openTemplate(page: Page, name: string): Promise<void> {
   await openPage(page, "Show");
@@ -22,6 +29,7 @@ async function openTemplate(page: Page, name: string): Promise<void> {
 
 test.beforeAll(async ({ request }) => {
   for (const [id, name, model, address] of FIXTURES) await command(request, "venue.fixture.put", { fixture: { id, name, manufacturer: "Test", model, mode: "Standard", universe: 2, address } });
+  await command(request, "venue.canvas.put", { canvas: { id: "rg-canvas", name: "RG trois projecteurs", topology: "line", cells: 3, render: FIXTURES.map(([id], index) => ({ from: index, to: index, targets: [{ fixture: id, head: -1 }] })) } });
 });
 test.afterEach(async ({ request }) => {
   await command(request, "group.delete", { id: "rg-dca", force: true }).catch(() => undefined);
@@ -29,6 +37,7 @@ test.afterEach(async ({ request }) => {
 test.afterAll(async ({ request }) => {
   for (const id of owned) await command(request, "look.delete", { id, force: true }).catch(() => undefined);
   await command(request, "group.delete", { id: "rg-dca", force: true }).catch(() => undefined);
+  await command(request, "venue.canvas.delete", { id: "rg-canvas", force: true }).catch(() => undefined);
   for (const [id] of FIXTURES) await command(request, "venue.fixture.delete", { id }).catch(() => undefined);
 });
 
@@ -47,6 +56,20 @@ test.describe("the raw channels grid, after the interface review", () => {
     await expect(byte).toHaveValue("153");
     await expect(cell.getByText("DMX", { exact: true })).toBeVisible();
     expect((await percent.boundingBox())!.x).toBeLessThan((await byte.boundingBox())!.x);
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
+  test("6. the ≠ mark sits in the column header, not between the byte and the percentage", async ({ page, request }) => {
+    await putDimmerLook(request, "rg-mixed", "RG Valeurs différentes", { "rg-a": 100, "rg-b": 200 });
+    await loginWithPin(page);
+    await openPage(page, "Show");
+    await page.getByRole("button", { name: "Modifier RG Valeurs différentes" }).click();
+    const editor = page.locator(".look-editor");
+    await editor.getByRole("checkbox", { name: "Une valeur par projecteur" }).uncheck(); // one column again, the values still differ
+    const header = editor.locator(".raw-steps thead th").nth(1);
+    await expect(header).toContainText("Dimmer (2 projecteurs)");
+    await expect(header.locator(".raw-mixed")).toHaveText("≠");
+    await expect(editor.locator(".raw-steps tbody .raw-mixed")).toHaveCount(0);
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
   });
 });
