@@ -304,15 +304,16 @@ test("replacing takes only the pad's heads held by hand: not one following a loo
         await expect(dialog).toHaveAttribute("aria-label", "Enregistrer la position : 4 lyres");
         await expect(page.locator(".ask-confirm")).toHaveCount(0);
         await dialog.getByRole("button", { name: "Fermer" }).click();
-        // every head at the pad, then: B handed back to its look's circle, C handed back and frozen hard, D recalled to « Face XY »
+        // every head at the pad, then: B handed back to its look's circle, C frozen hard while still held by hand (it keeps `manual`, the lock masks it), D recalled to « Face XY »
         await tapPad(page, cell, 0.7, 0.3);
         await expect.poll(async () => (await heads(page)).filter((h) => all.includes(h.id) && h.manual?.pan === 0.7).length).toBe(4);
-        await desk(page, "position.releaseTop", { fixtures: ["spot-b", "spot-c"] });
+        await desk(page, "position.releaseTop", { fixtures: ["spot-b"] });
         await desk(page, "look.go", { id: "xysave-circle" });
         await desk(page, "motion.freeze", { fixtures: ["spot-c"], level: "hard" });
         await desk(page, "position.preset.go", { id: "xysave-face", fixtures: ["spot-d"] });
         await expect.poll(async () => (await desk<{ id: string; recalled?: string }[]>(page, "position.list")).find((h) => h.id === "spot-d")?.recalled).toBe("xysave-face");
-        await expect.poll(async () => (await heads(page)).filter((h) => ["spot-b", "spot-c"].includes(h.id) && h.manual === null).length).toBe(2);
+        await expect.poll(async () => (await heads(page)).find((h) => h.id === "spot-b")?.manual ?? null).toBe(null);
+        expect((await heads(page)).find((h) => h.id === "spot-c")?.manual, "C still held by hand under the lock").not.toBe(null);
         await cell.getByRole("button", { name: "Enregistrer la position" }).click();
         await name.fill("Face XY");
         await dialog.getByRole("button", { name: "Enregistrer", exact: true }).click();

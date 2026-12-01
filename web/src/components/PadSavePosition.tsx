@@ -4,7 +4,7 @@
  * only (its head, its group, or every head it drives). A short window asks the name, a free one offered (« Position 3 »);
  * a name already taken asks before replacing that position's values for the pad's heads held by hand (decision P3, as
  * « Enregistrer les lyres ajustées »: placed at the pad or recalled to another position; a head following a look, frozen
- * or recalled to this very position keeps its value, and so do the position's other heads), or offers another name;
+ * hard (even held by hand before) or recalled to this very position keeps its value, and so do the position's other heads), or offers another name;
  * none held: refused, said. A point position is never replaced by pan/tilt. A new position is « what is seen ». Saving asks
  * `show:write`: without it the button is greyed with the reason (a Live cell) or not drawn at all (the caller decides).
  */
@@ -136,7 +136,8 @@ function SaveWindow({ scope, whenIdle, onClose }: { scope: PadSaveScope; whenIdl
         const now = (id: string) => everyHead.find((h) => h.id === id);
         held = scope.heads.filter((h) => {
           const head = now(h.id);
-          return head !== undefined && head.manual !== null && head.recalled !== taken.id;
+          // a head frozen hard keeps its manual claim, but the lock masks it: what would be captured is where it is held
+          return head !== undefined && head.manual !== null && head.recalled !== taken.id && (head.motion?.lock ?? "off") !== "hard";
         });
         if (!held.length) return wrongName(w.padNoneHeld.replace("{name}", () => quoted(t, taken.name)));
         const kept = scope.heads.filter((h) => !held.includes(h));
