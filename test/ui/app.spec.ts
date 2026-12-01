@@ -7231,6 +7231,7 @@ test("manual calibration: a late answer of the output state does not undo the st
   let requested = 0;
   let held = 0;
   let delivered = 0;
+  let received = 0; // the answers the browser has received
   try {
     await asDesk(page, "output.standby", { on: false });
     await openPage(page, "Lieu"); // the page's own read of /state is made before the route exists: only the panel's is held
@@ -7241,8 +7242,11 @@ test("manual calibration: a late answer of the output state does not undo the st
       const body = (await answer.json()) as Record<string, unknown>;
       held++;
       await gate;
-      await route.fulfill({ response: answer, json: { ...body, standby: false } }).catch(() => undefined);
+      await route.fulfill({ response: answer, json: { ...body, standby: false } }); // a failure surfaces: the test fails
       delivered++;
+    });
+    page.on("response", (r) => {
+      if (r.url().endsWith("/api/plugins/light/state")) received++;
     });
     const box = await calOpenManual(page, { confirm: false, aim: false });
     await expect.poll(() => requested).toBeGreaterThanOrEqual(1);
@@ -7251,6 +7255,7 @@ test("manual calibration: a late answer of the output state does not undo the st
     await expect(box.getByTestId("cal-output")).toContainText("Sortie en veille");
     release(); // the stale « live » answers arrive after it
     await expect.poll(() => delivered).toBe(requested);
+    await expect.poll(() => received).toBe(requested); // the browser has them
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))); // rendered
     // read once, without waiting: a later event could put the right text back and hide the stale write
     expect(await box.getByTestId("cal-output").innerText()).toContain("Sortie en veille");
