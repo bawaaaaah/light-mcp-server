@@ -445,7 +445,7 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
         // its layers come in paint order: the later one says where the look lies now
         whole.set(l.look, { sheet: l.sheet, weight: (whole.get(l.look)?.weight ?? 0) + Math.max(0, l.weight), value: v, order });
       }
-      const winner = dominantLayer([...whole.values()], merge, isDimmer || isColour ? "value" : "later")!;
+      const winner = dominantLayer([...whole.values()], merge, merge === "highest" && (isDimmer || isColour) ? "value" : "later")!;
       out.set(o, winner.value);
       if (fine !== undefined) {
         const raw = ordered[winner.order]!.l.raw;

@@ -213,6 +213,9 @@ describe("fadeable tracks: composition (composeTracks)", () => {
       expect(at(0.3)).to.equal(255);
       expect(at(0.7)).to.equal(153);
       expect(at(1)).to.equal(153);
+      // an exact tie with an incoming value lower than the outgoing one: « last » gives it to the incoming look, « highest » to the higher value
+      const swap = (w: number) => read(layer("x:b", 1 - w, { look: "a", raw: [[3, 153]] }), layer("x:b", w, { look: "b", raw: [[3, 102]] }));
+      expect([swap(0.49), swap(0.5), swap(0.51)]).to.deep.equal(merge === "last" ? [153, 102, 102] : [153, 153, 102]);
     });
   }
 
