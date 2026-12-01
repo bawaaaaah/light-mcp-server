@@ -252,6 +252,9 @@ describe("fadeable tracks: composition (composeTracks)", () => {
     expect(read({ ...layer("x", 0.05, { look: "a", raw: [[5, 30]] }), queued: true }, layer("x", 0.95, { look: "b", raw: [[6, 80]] }))).to.equal(30);
     // a look stopped with an exit fade while another plays: it keeps the channel to the end of that fade
     expect(read(layer("a", 1, { raw: [[5, 30]] }), { ...layer("b", 0.05, { raw: [[5, 20]] }), queued: true })).to.equal(20);
+    // … but one stopped before its mid-fade never held it: the playing one keeps it
+    expect(read(layer("a", 1, { raw: [[5, 30]] }), { ...layer("b", 0.1, { raw: [[5, 20]] }), queued: true, leftFrom: 0.2 })).to.equal(30);
+    expect(read(layer("a", 1, { raw: [[5, 30]] }), { ...layer("b", 0.1, { raw: [[5, 20]] }), queued: true, leftFrom: 0.6 })).to.equal(20);
     // a look leaving that was launched before a playing one: the playing one keeps it
     expect(read({ ...layer("a", 0.95, { raw: [[5, 30]] }), queued: true }, layer("b", 1, { raw: [[5, 20]] }))).to.equal(20);
     // a look entering alone has nothing to switch from: at once

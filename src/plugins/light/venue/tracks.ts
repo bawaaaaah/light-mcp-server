@@ -158,6 +158,8 @@ export interface TrackLayer {
   colors?: ReadonlyMap<number, Color>;
   raw: ReadonlyMap<number, number>;
   queued?: boolean;
+  /** A look leaving (`queued`): the weight it had when its exit began (stopped, or released by a crossfade). */
+  leftFrom?: number;
   /** Its look stays dark without a colour (look.dimmerAlone « dark »): its raw dimmer counts only as far as a layer colours the fixture. */
   darkAlone?: boolean;
 }
@@ -267,24 +269,33 @@ export function dominantLayer<T extends { sheet: string; weight: number; order: 
  * (decision of 2026-11-30, amended on 2026-12-01): the last launched has priority, but it takes the channel at
  * mid-fade, and a look leaving keeps it to the end of its exit fade. Writes are weighed per look (the two layers of a
  * look started again while it left count as one) and ranked by launch (`order`). From the latest down, the first look
- * that is leaving (`queued`) or active at half its weight or more takes the channel: a look stopped with an exit fade
- * keeps its gobo to the end of that fade, even over a look still playing that was launched before it (amended on
- * 2026-12-01); a crossfade switches at mid-fade; an outgoing gobo holds while the incoming look does not write it.
+ * that is leaving (`queued`) having begun its exit at half its weight or more (`leftFrom`: it held the channel then),
+ * or active at half its weight or more, takes the channel: a look stopped with an exit fade keeps its gobo to the end
+ * of that fade, even over a look still playing that was launched before it (amended on 2026-12-01), but one stopped
+ * before its own mid-fade never took it and leaves it where it was; a crossfade switches at mid-fade; an outgoing gobo
+ * holds while the incoming look does not write it.
  * Failing that (every look still entering, under half), the first launched of them (a look entering alone takes it
  * at once). The show's merge plays no part.
  */
-export function machineWinner<T extends { look: string; weight: number; order: number; queued: boolean }>(writes: readonly T[]): T | undefined {
+export function machineWinner<T extends { look: string; weight: number; order: number; queued: boolean; leftFrom?: number | undefined }>(writes: readonly T[]): T | undefined {
   if (writes.length <= 1) return writes[0];
   // a look's later layer says where it lies now; Map order is first insertion, so the looks are ranked once below
-  const looks = new Map<string, { last: T; weight: number; queued: boolean }>();
+  const looks = new Map<string, { last: T; weight: number; queued: boolean; leftFrom: number }>();
   for (const w of writes) {
     const seen = looks.get(w.look);
-    looks.set(w.look, { last: seen && seen.last.order > w.order ? seen.last : w, weight: (seen?.weight ?? 0) + Math.max(0, w.weight), queued: (seen?.queued ?? true) && w.queued });
+    looks.set(w.look, {
+      last: seen && seen.last.order > w.order ? seen.last : w,
+      weight: (seen?.weight ?? 0) + Math.max(0, w.weight),
+      queued: (seen?.queued ?? true) && w.queued,
+      leftFrom: Math.max(seen?.leftFrom ?? 0, w.leftFrom ?? 1),
+    });
   }
   const ranked = [...looks.values()].sort((a, b) => a.last.order - b.last.order);
   for (let i = ranked.length - 1; i >= 0; i--) {
     const x = ranked[i]!;
-    if (x.queued || x.weight >= 0.5) return x.last;
+    // a look leaving keeps only what it held when its exit began: one stopped before its mid-fade never took the
+    // channel over a look below it, so it does not take it now (no 3 → 5 → 3)
+    if ((x.queued && x.leftFrom >= 0.5) || (!x.queued && x.weight >= 0.5)) return x.last;
   }
   // every look still entering, under half: the first launched holds it until a later one weighs half (mid-fade), even
   // when that later one enters faster — never to a look before its half; a look entering alone takes it at once
@@ -450,7 +461,7 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, given: re
       continue;
     }
     if (!isDimmer && !isColour && (!tracks.fade.has(o) || o === wheelOffset)) {
-      out.set(o, machineWinner(carried.map((c) => ({ ...c, look: ordered[c.order]!.l.look, queued: ordered[c.order]!.l.queued === true })))!.value);
+      out.set(o, machineWinner(carried.map((c) => ({ ...c, look: ordered[c.order]!.l.look, queued: ordered[c.order]!.l.queued === true, leftFrom: ordered[c.order]!.l.leftFrom })))!.value);
       continue;
     }
     const rest = isDimmer ? (r.levelDimmer ? 0 : 255) : isColour ? 0 : (r.shutterOpen.get(o) ?? 0);

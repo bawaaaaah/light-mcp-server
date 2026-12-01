@@ -2325,7 +2325,8 @@ export class ShowRuntime {
       // the exit fade composes with an entry still running (a look stopped mid-rise), like the colours read it
       const w = (1 - ease(t)) * r.player.entryWeight(now);
       mergeColors(frame.colors, this.withoutTracks(pass, this.paints(pass, this.colorsOf(pass, r.look, r.player, 1 - ease(t)), w, r.look, r.player, `exit:${id}`)), this.settings.looksMerge);
-      this.rawOf(pass, r.look, r.player, w, `exit:${id}`, r.shared !== undefined && this.crossfades.has(r.shared) ? { sheet: this.trackSheet(r.shared) } : undefined);
+      // the weight it had when stopped: on the fixtures with tracks, a look leaving keeps only the channels it held then
+      this.rawOf(pass, r.look, r.player, w, `exit:${id}`, r.shared !== undefined && this.crossfades.has(r.shared) ? { sheet: this.trackSheet(r.shared) } : undefined, r.player.entryWeight(r.stopTime));
     }
   }
 
@@ -2354,7 +2355,7 @@ export class ShowRuntime {
         if (w <= 0) continue; // gone: it would only paint black over the others
         leaving = addWeighted(leaving, weighted(this.withoutTracks(pass, this.paints(pass, this.colorsOf(pass, o.look, o.player, w), w * o.player.entryWeight(now), o.look, o.player, `x:${key}`)), w));
         const whole = w * o.player.entryWeight(now);
-        this.rawOf(pass, o.look, o.player, whole, `x:${key}`, { sheet: this.trackSheet(key), ...(o.left ? { leaving: { weight: whole * o.left.share, rank: o.left.rank, ...(o.left.sheet ? { sheet: o.left.sheet } : {}) } } : {}) });
+        this.rawOf(pass, o.look, o.player, whole, `x:${key}`, { sheet: this.trackSheet(key), ...(o.left ? { leaving: { weight: whole * o.left.share, rank: o.left.rank, ...(o.left.sheet ? { sheet: o.left.sheet } : {}) } } : {}) }, o.start * o.player.entryWeight(o.t));
       }
       const { inside, outside } = splitByShown(leaving, rising.get(x) ?? emptyFrame().colors);
       shared.set(x, inside);
@@ -2478,7 +2479,7 @@ export class ShowRuntime {
    * its exclusions taken out), its raw channels but pan/tilt, the weight and sheet of its raw writes, and the level
    * its groups give it per light channel (Doses.lookLevel, T35: not by those already dosing the fixture).
    */
-  private layerOf(pass: ComposePass, look: Look, player: LookPlayer, weight: number, sheet: string, row: readonly number[] | undefined, rank = this.launchOrder.get(player) ?? 0): void {
+  private layerOf(pass: ComposePass, look: Look, player: LookPlayer, weight: number, sheet: string, row: readonly number[] | undefined, rank = this.launchOrder.get(player) ?? 0, leftFrom?: number): void {
     const { doses, frame, trackFixtures } = pass;
     const painted = this.touchesTracks(pass, look.canvas) ? this.atFull(pass, look, player) : undefined;
     const excluded = painted ? this.excludedFrom(look) : new Set<string>();
@@ -2501,7 +2502,7 @@ export class ShowRuntime {
           const l = doses.lookLevel(look.id, f, o);
           if (l !== 1) (level ??= new Map()).set(o, l);
         }
-      const layer: TrackLayer = { ...(queued ? { queued } : {}), ...(look.dimmerAlone === "dark" ? { darkAlone: true } : {}), look: look.id, sheet, weight, raw: own ?? new Map(), ...(colors ? { colors } : {}), ...(level ? { level } : {}) };
+      const layer: TrackLayer = { ...(queued ? { queued } : {}), ...(queued && leftFrom !== undefined ? { leftFrom } : {}), ...(look.dimmerAlone === "dark" ? { darkAlone: true } : {}), look: look.id, sheet, weight, raw: own ?? new Map(), ...(colors ? { colors } : {}), ...(level ? { level } : {}) };
       pass.ranks.set(layer, rank);
       const stack = frame.tracks.get(f);
       if (stack) stack.push(layer);
@@ -2516,15 +2517,15 @@ export class ShowRuntime {
    * the rest of its weight is laid at its new rank, in the same sheet (venue/tracks.ts overSheets keeps their mean),
    * or in a sheet of its own (`leaving.sheet`) when the look released others as it came back.
    */
-  private rawOf(pass: ComposePass, look: Look, player: LookPlayer, weight: number, sheet: string, tracks?: { sheet: string; leaving?: { weight: number; rank: number; sheet?: string } }): void {
+  private rawOf(pass: ComposePass, look: Look, player: LookPlayer, weight: number, sheet: string, tracks?: { sheet: string; leaving?: { weight: number; rank: number; sheet?: string } }, leftFrom?: number): void {
     const { now, beats, doses, lookChannels, trackFixtures } = pass;
     const channels = look.channels;
     const step = channels ? player.rawStep(now, beats, channels.steps.length, channels.syncColorSteps) : undefined;
     const row = channels && step !== undefined ? (channels.steps[step] ?? []) : undefined;
     if (trackFixtures.size) {
       const left = tracks?.leaving;
-      if (left && left.weight > 0) this.layerOf(pass, look, player, left.weight, left.sheet ?? tracks.sheet, row, left.rank);
-      this.layerOf(pass, look, player, weight - (left?.weight ?? 0), tracks?.sheet ?? sheet, row);
+      if (left && left.weight > 0) this.layerOf(pass, look, player, left.weight, left.sheet ?? tracks.sheet, row, left.rank, leftFrom);
+      this.layerOf(pass, look, player, weight - (left?.weight ?? 0), tracks?.sheet ?? sheet, row, undefined, leftFrom);
     }
     if (!look.channels || !row) return;
     const included = doses.isIncluded(look.id);

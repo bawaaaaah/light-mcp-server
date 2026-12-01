@@ -214,6 +214,23 @@ describe("partial looks: raw machine channels, the last launched wins", () => {
     expect(changes).to.deep.equal([3, 5]);
   });
 
+  it("with tracks, a look stopped before its mid-fade leaves the gobo where it was (no 3 → 5 → 3)", () => {
+    const { show, partial, dmx, advance } = setup(true);
+    partial("a", { [GOBO]: 3 });
+    partial("b", { [GOBO]: 5 }, { entryFade: 2, exitFade: 2 });
+    show.go("a");
+    show.go("b");
+    advance(400); // b at 20 % of its entry: it never took the gobo
+    expect(dmx().gobo).to.equal(3);
+    show.stop("b");
+    const seen = [dmx().gobo];
+    for (let t = 0; t < 2500; t += 50) {
+      advance(50);
+      seen.push(dmx().gobo);
+    }
+    expect(new Set(seen)).to.deep.equal(new Set([3]));
+  });
+
   it("with tracks, a later look entering faster still waits for its own mid-fade", () => {
     const { show, partial, dmx, advance } = setup(true);
     partial("a", { [GOBO]: 3 }, { entryFade: 4 });
