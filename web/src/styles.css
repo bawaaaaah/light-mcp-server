@@ -7772,6 +7772,7 @@ button.position-button.on {
   .tap-cell > .mic {
     min-width: 44px;
   }
+}
 /* Partial looks (docs/specs/ui-dashboards.md, « Looks partiels »): the template menu, the badge, the editor's notes, the raw grid */
 .new-look-split {
   position: relative;
