@@ -13077,6 +13077,36 @@ test.describe("Show, Songs and Notes review", () => {
     }
   });
 
+  test("another note opened while the search refreshes keeps its focus", async ({ page }) => {
+    await open(page, "Notes");
+    await api(page, "notes.set", { collection: "looks", id: "checker", notes: "répétition générale" });
+    await api(page, "notes.set", { collection: "looks", id: "palette", notes: "répétition du soir" });
+    try {
+      const search = page.getByRole("searchbox");
+      await search.fill("répétition");
+      const rowOf = (name: string) => page.locator(".note-group li").filter({ has: page.locator("strong", { hasText: new RegExp(`^${name}$`) }) });
+      const a = rowOf("checker");
+      const b = rowOf("palette");
+      await expect(b).toHaveCount(1);
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      await page.route("**/commands/notes.search", async (route) => { await held; await route.continue(); }, { times: 1 });
+      await a.getByRole("button", { name: /^répétition/ }).click();
+      await a.getByRole("textbox").fill("concert");
+      await Promise.all([page.waitForResponse("**/commands/notes.set"), a.getByRole("button", { name: "Enregistrer", exact: true }).click()]);
+      // saved with the focus on its row; the search that follows is held: meanwhile, the other note is opened
+      await b.getByRole("button", { name: /^répétition/ }).click();
+      const bText = b.getByRole("textbox");
+      await expect(bText).toBeFocused();
+      release();
+      await expect(a).toHaveCount(0);
+      await expect(bText).toBeFocused();
+    } finally {
+      await api(page, "notes.set", { collection: "looks", id: "checker", notes: "note de test" });
+      await api(page, "notes.set", { collection: "looks", id: "palette", notes: "" });
+    }
+  });
+
   test("snapshot recall keeps the keyboard focus on its button while it works", async ({ page }) => {
     await page.route("**/commands/snapshot.list", (route) => route.fulfill({ json: { result: [{ id: "trial", name: "Instantané test", looks: [], groups: {}, faders: {} }] } }));
     let release!: () => void;
