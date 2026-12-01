@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { command } from "./command.js";
 
 /**
  * Findings of the Live review (widgets, menu, edit mode). Everything changed on the shared server is put back in a
@@ -1461,31 +1462,38 @@ test("m11: in full screen, the way out says what it does", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Plein écran", exact: true })).toBeVisible();
 });
 
-test("the song widget shows the song chosen before the dashboard was opened, without a new event", async ({ page }) => {
-  await withDashboards(page, async () => {
-    await reviewDashboard(page, [{ kind: "song-nav", x: 0, y: 0, w: 4, h: 1 }]);
-    try {
-      // the song is chosen before the page exists: the hub does not replay light:song to a late client
-      await desk(page, "song.select", { id: "chant" });
-      await login(page);
-      await openReview(page);
-      await expect(page.locator(".dgrid .song-nav")).toContainText("Chant test");
-    } finally {
-      await desk(page, "song.stop");
-    }
+test.describe("a dashboard opened after the topic spoke", () => {
+  // the blackout is released even when a test times out: through its own request context, not the page's
+  test.afterEach(async ({ request }) => {
+    await command(request, "blackout", { on: false });
   });
-});
 
-test("the blackout widget shows a blackout engaged before the dashboard was opened, without a new event", async ({ page }) => {
-  await withDashboards(page, async () => {
-    await reviewDashboard(page, [{ kind: "blackout", x: 0, y: 0, w: 3, h: 1 }]);
-    try {
+  test("the song widget shows the song chosen before the dashboard was opened, without a new event", async ({ page, request }) => {
+    const before = await command<{ song?: string }>(request, "song.state");
+    await withDashboards(page, async () => {
+      await reviewDashboard(page, [{ kind: "song-nav", x: 0, y: 0, w: 4, h: 1 }]);
+      try {
+        // chosen before the page exists (the hub does not replay light:song to a late client), without starting its
+        // first section: its look would otherwise keep playing after the test
+        await desk(page, "song.stop");
+        await desk(page, "song.select", { id: "chant", start: false });
+        await login(page);
+        await openReview(page);
+        await expect(page.locator(".dgrid .song-nav")).toContainText("Chant test");
+      } finally {
+        // no command goes back to « no song »: when there was none, the chosen one stays current (the other tests choose their own)
+        if (before.song) await desk(page, "song.select", { id: before.song, start: false });
+      }
+    });
+  });
+
+  test("the blackout widget shows a blackout engaged before the dashboard was opened, without a new event", async ({ page }) => {
+    await withDashboards(page, async () => {
+      await reviewDashboard(page, [{ kind: "blackout", x: 0, y: 0, w: 3, h: 1 }]);
       await desk(page, "blackout", { on: true });
       await login(page);
       await openReview(page);
       await expect(page.locator(".dgrid button.blackout.on")).toBeVisible();
-    } finally {
-      await desk(page, "blackout", { on: false });
-    }
+    });
   });
 });
