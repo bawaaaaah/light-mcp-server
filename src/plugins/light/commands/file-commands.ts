@@ -395,9 +395,28 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
         return { show: target, venue: copy, from, detached: true, sharedWith: others };
       } catch (error) {
         // The source patch remains untouched. Reattach only if the show still names this copy.
-        if (venueOf(target) === copy) await attach(target, from);
+        let thrown: unknown = error;
+        if (venueOf(target) === copy) {
+          const activated = s.current().show === target && s.current().venue === copy;
+          if (!activated || !beforeActivation) {
+            await attach(target, from); // never activated: only the file moves back
+          } else {
+            // The configuration names the copy: moving the show back resets the live state and recalls the startup
+            // snapshot, as activating did. The standby is checked again first and just before the move; a live output
+            // keeps the show on its copy.
+            try {
+              beforeActivation();
+              await attach(target, from, beforeActivation);
+            } catch (back) {
+              const detail = back instanceof CommandError ? (back.detail as { reason?: string } | undefined) : undefined;
+              if (!(back instanceof CommandError) || detail?.reason !== "output-live") throw back;
+              writeSettings(target, { venue: copy });
+              thrown = new CommandError(back.code, `${back.message} ${say("(ce show reste rattaché à sa copie du lieu)", "(this show stays attached to its copy of the venue)")}`, { ...detail, detached: true });
+            }
+          }
+        }
         if (!showsOn(copy).length) rmSync(root, { recursive: true, force: true });
-        throw error;
+        throw thrown;
       } finally {
         preparingVenues.delete(copy);
       }

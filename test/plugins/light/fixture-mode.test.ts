@@ -329,6 +329,36 @@ describe("fixture modes: DMX mode and a channel's working mode (T6)", () => {
       expect(par().mode).to.equal("6 Channel");
     });
 
+    // the output goes live at the recovery write of the failed activation (2), or at the write of the move back (3)
+    for (const liveAtWrite of [2, 3]) it(`« copy » whose activation fails, the output going live at write ${liveAtWrite}: the show stays on its copy, said, and nothing is reset again`, async () => {
+      const router = (plugin as unknown as { router: { setStandby(on: boolean): void } }).router;
+      router.setStandby(true);
+      let resets = 0;
+      const runtime = plugin.runtime;
+      const resetLive = runtime.resetLive.bind(runtime);
+      runtime.resetLive = () => {
+        resets++;
+        resetLive();
+      };
+      // the activation fails after the configuration named the copy: the recovery write then finds the output live
+      (plugin as unknown as { reloadFromDisk: () => void }).reloadFromDisk = () => {
+        throw new Error("reload failed");
+      };
+      const config = (plugin as unknown as { opts: { config: { set: () => Promise<void> } } }).opts.config;
+      const set = config.set.bind(config);
+      let writes = 0;
+      config.set = async (...args: []) => {
+        if (++writes === liveAtWrite) router.setStandby(false);
+        return set(...args);
+      };
+      const e = await refusal(run("venue.fixture.mode", { id: "par", mode: "8 Channel", shared: "copy", requireStandby: true }));
+      expect(e.detail).to.deep.equal({ reason: "output-live", detached: true });
+      expect(resets).to.equal(1); // the activation's own, none for a move back
+      const venues = (await run("venue.list")) as { id: string; shows: string[]; active: boolean }[];
+      expect(venues.find((v) => v.shows.includes(other))!.active).to.equal(false); // the other show kept the original, the open one is on the copy
+      expect(par().mode).to.equal("6 Channel");
+    });
+
     const activeVenue = async () => ((await run("venue.list")) as { id: string; active: boolean }[]).find((v) => v.active)!.id;
 
     it("« copy » with a loss and no force: refused before anything moves, the show still on the shared venue", async () => {
