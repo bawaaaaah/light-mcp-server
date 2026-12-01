@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { firstFreeAddress } from "../../web/src/patch-space.js";
+import { openPage } from "./nav.js";
 
 /**
  * Interface review of the Lieu, Import and Fichiers pages: an appareil never replaces another, the address proposed is a free
@@ -15,7 +16,7 @@ async function login(page: Page, pin = "1234"): Promise<void> {
   await page.locator("form.pin-login button").click();
   await expect(page.locator("header.top")).toBeVisible();
 }
-const go = (page: Page, name: string) => page.locator("nav.pages").getByRole("button", { name, exact: true }).click();
+const go = (page: Page, name: string) => openPage(page, name, true);
 
 async function api<T = unknown>(page: Page, name: string, args: unknown = {}): Promise<T> {
   return page.evaluate(

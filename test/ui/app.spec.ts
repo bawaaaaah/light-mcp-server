@@ -5459,7 +5459,7 @@ test("a colour channel cut into functions says its ceiling in the DMX console, t
   await api(page, "venue.fixture.put", { fixture: { id: "cap-red", name: "Rouge plafonné", manufacturer: "Test", model: "Capped Red", mode: "3 Channel", universe: 1, address: 400, position: { x: 2, y: 1, z: 4 } } });
   try {
     expect(await api(page, "dmx.explain", { universe: 1, channel: 400 })).toMatchObject({ ceiling: { value: 127, above: "Strobe" } });
-    await page.getByRole("button", { name: "Console DMX" }).click();
+    await openPage(page, "Console DMX");
     await page.getByRole("button", { name: "Pourquoi ce canal 400" }).click();
     await expect(page.getByRole("region", { name: "Pourquoi ce canal 400" })).toContainText("Looks plafonnés à 127 : au-delà, Strobe");
     // a fader asking the function: said as a function, not as a channel out of the light
@@ -5776,7 +5776,7 @@ test("DMX console: a reset refused after the universe was changed is not shown u
   await api(page, "fixture.definition.add", { name: "test-reset-head.qxf", xml: resetHeadXml, replace: true });
   await api(page, "venue.fixture.put", { fixture: { id: "console-reset-head", name: "Tête reset console", manufacturer: "Test", model: "Reset Head", mode: "4 Channel", universe: 1, address: 100 } });
   try {
-    await page.getByRole("button", { name: "Console DMX" }).click();
+    await openPage(page, "Console DMX");
     await page.getByRole("region", { name: "Tête reset console" }).getByRole("button", { name: "Pourquoi ce canal 103" }).click();
     const why = page.getByRole("region", { name: "Pourquoi ce canal 103" });
     onceDialog(page, (d) => void d.accept());
@@ -8067,7 +8067,7 @@ test("Web MIDI: custom roles can administer or relay without dashboard access", 
       });
       await login(operator, "7447", midiId);
       await expect(operator.getByRole("button", { name: "Réglages" })).toHaveCount(0);
-      await operator.locator("nav.pages button", { hasText: "MIDI" }).click();
+      await openPage(operator, "MIDI");
       const checkbox = operator.getByRole("checkbox", { name: /MIDI de ce navigateur/ });
       await checkbox.check();
       await expect(operator.locator(".midi .bar span[role=status]").first()).toHaveText("Pad");
@@ -8337,7 +8337,7 @@ test("Web MIDI: two tabs of one browser, only one relays; the other waits, then 
   try {
     for (const p of [first, second]) {
       await login(p);
-      await p.locator("nav.pages button", { hasText: "MIDI" }).click();
+      await openPage(p, "MIDI");
     }
     await first.getByRole("checkbox", { name: /MIDI de ce navigateur/ }).check();
     await expect(status(first)).not.toContainText("En attente");

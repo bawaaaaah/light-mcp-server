@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
+import { openPage } from "./nav.js";
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/#token=ui-test-token");
@@ -30,7 +31,7 @@ test("login: an expired session returns to sign-in without a PIN error on reload
 });
 
 test("mapping editor keeps keyboard focus and restores its opener", async ({ page }) => {
-  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await openPage(page, "MIDI");
   const opener = page.getByRole("button", { name: "+ Nouveau mapping" });
   await opener.click();
   const dialog = page.getByRole("dialog", { name: "Nouveau mapping" });
@@ -42,7 +43,7 @@ test("mapping editor keeps keyboard focus and restores its opener", async ({ pag
 });
 
 test("invalid Art-Net address is rejected before confirmation", async ({ page }) => {
-  await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+  await openPage(page, "Réglages");
   const row = page.locator(".routes .route", { hasText: "Univers 1" });
   const address = row.getByRole("spinbutton", { name: "Univers 1 · Art-Net" });
   await address.fill("32768");
@@ -54,7 +55,7 @@ test("invalid Art-Net address is rejected before confirmation", async ({ page })
 
 test("OSC copy states its scope and reports success", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.locator("nav.pages button", { hasText: "OSC" }).click();
+  await openPage(page, "OSC");
   await page.getByRole("searchbox").fill("/look");
   await page.getByRole("button", { name: "Copier toutes les adresses" }).click();
   await expect(page.locator(".osc").getByRole("status")).toHaveText("✔ Table copiée");
@@ -67,7 +68,7 @@ test("OSC copy states its scope and reports success", async ({ page, context }) 
 test("OSC copy: an earlier copy's timer does not clear the table's mark", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.clock.install(); // the marks last 1.2 s: time is ours
-  await page.locator("nav.pages button", { hasText: "OSC" }).click();
+  await openPage(page, "OSC");
   const status = page.locator(".osc").getByRole("status");
   const first = page.locator(".osc td button").first();
   await first.click(); // an address: its mark goes at 1.2 s
@@ -109,7 +110,7 @@ test("console: the diagnostic releases the forced channel, and its number is a 4
   const page = await context.newPage();
   await adminLogin(page);
   try {
-    await page.getByRole("button", { name: "Console DMX" }).click();
+    await openPage(page, "Console DMX");
     const bar0 = page.getByRole("region", { name: "Bar 0" });
     const ch10 = bar0.locator(".ch").nth(9);
     const ch11 = bar0.locator(".ch").nth(10);
@@ -130,7 +131,8 @@ test("console: the diagnostic releases the forced channel, and its number is a 4
     await expect(ch10).not.toHaveClass(/parked/);
     // only that channel let go: the other stays forced
     await expect(ch11).toHaveClass(/parked/);
-    await expect(page.locator("header.top")).toContainText("1 canal(aux) forcé(s)", { timeout: 5000 });
+    // on a phone the header shows « 🔧 1 » and says the rest by the badge's name
+    await expect(page.locator("header.top").getByRole("button", { name: "1 canal(aux) forcé(s)" })).toBeVisible({ timeout: 5000 });
     // the value under the fader reads on what is behind it, at any level (WCAG AA: 4.5)
     await ch10.locator("input").fill("255");
     const ratio = await ch10.locator(".val").evaluate((el) => {
@@ -158,7 +160,7 @@ test("midi: deleting a mapping asks first and keeps it when declined", async ({ 
   await adminLogin(page);
   try {
     await api(page, "midi.mapping.put", { mapping: { id: "del-ask", label: "Suppression test", input: { type: "note", channel: 9, number: 70 }, on: { command: "look.go", args: { id: "hole" } } } });
-    await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+    await openPage(page, "MIDI");
     const edit = page.getByRole("button", { name: /Suppression test/ }).first();
     await edit.click();
     const dialog = page.getByRole("dialog");
@@ -182,7 +184,7 @@ test("touch: MIDI actions are 44 px high", async ({ browser }) => {
   const page = await context.newPage();
   await adminLogin(page);
   try {
-    await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+    await openPage(page, "MIDI");
     const create = page.getByRole("button", { name: "+ Nouveau mapping" });
     expect((await create.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await create.click();
@@ -199,7 +201,7 @@ test("phone: OSC, users, roles and the connection command never widen the page",
   await adminLogin(page);
   try {
     const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    await page.locator("nav.pages button", { hasText: "OSC" }).click();
+    await openPage(page, "OSC");
     expect(await page.locator(".osc td").first().evaluate((el) => getComputedStyle(el).borderBottomWidth)).toBe("0px");
     // an address, its description and its copy button are all inside the screen, with no inner scroll
     const row = page.locator(".osc tbody tr").first();
@@ -207,7 +209,7 @@ test("phone: OSC, users, roles and the connection command never widen the page",
     for (const cell of await row.locator("td").all()) expect((await cell.boundingBox())!.x + (await cell.boundingBox())!.width).toBeLessThanOrEqual(391);
     expect(await overflow()).toBeLessThanOrEqual(0);
 
-    await page.locator("nav.pages button", { hasText: "Connexion IA" }).click();
+    await openPage(page, "Connexion IA");
     await page.getByRole("button", { name: /Claude Code/ }).first().click().catch(() => undefined);
     const pre = page.locator(".code-block pre").first();
     await expect(pre).toBeVisible();
@@ -217,7 +219,7 @@ test("phone: OSC, users, roles and the connection command never widen the page",
     const copyBox = (await copy.boundingBox())!;
     expect(copyBox.y >= preBox.y + preBox.height - 1 || copyBox.x >= preBox.x + preBox.width).toBe(true);
 
-    await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+    await openPage(page, "Réglages");
     await page.getByRole("link", { name: "Utilisateurs" }).click();
     const users = page.locator(".users-table");
     await expect(users).toBeVisible();
@@ -242,7 +244,7 @@ test("phone: OSC, users, roles and the connection command never widen the page",
 
 test("desktop: the roles scroll hint is hidden", async ({ page }) => {
   await adminLogin(page);
-  await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+  await openPage(page, "Réglages");
   await page.getByRole("link", { name: "Rôles et droits" }).click();
   await expect(page.locator(".roles-table")).toBeVisible();
   await expect(page.getByText("Faites défiler horizontalement pour voir tous les rôles.")).toBeHidden();
@@ -250,7 +252,7 @@ test("desktop: the roles scroll hint is hidden", async ({ page }) => {
 
 test("web MIDI relay: the allowed range is shown and a bad value is explained in French", async ({ page }) => {
   await adminLogin(page);
-  await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+  await openPage(page, "Réglages");
   await page.getByRole("link", { name: "Relais Web MIDI" }).click();
   const panel = page.locator("#settings-web-midi");
   const window = panel.getByLabel("Fenêtre de regroupement (ms)");
@@ -264,7 +266,7 @@ test("web MIDI relay: the allowed range is shown and a bad value is explained in
 
 test("account: a PIN of one digit is refused beside its field", async ({ page }) => {
   await adminLogin(page);
-  await page.locator("nav.pages button", { hasText: "Mon compte" }).click();
+  await openPage(page, "Mon compte");
   const pin = page.getByLabel("Nouveau PIN");
   await pin.fill("1");
   await page.getByRole("button", { name: "Enregistrer" }).first().click();
@@ -281,12 +283,12 @@ test("touch: OSC copy and user row buttons are 44 px targets", async ({ browser 
   const page = await context.newPage();
   await adminLogin(page);
   try {
-    await page.locator("nav.pages button", { hasText: "OSC" }).click();
+    await openPage(page, "OSC");
     const copy = page.locator(".osc td button").first();
     await expect(copy).toBeVisible();
     const box = (await copy.boundingBox())!;
     expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
-    await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+    await openPage(page, "Réglages");
     await page.getByRole("link", { name: "Utilisateurs" }).click();
     for (const field of await page.locator(".users-table select, .users-table input:not([type=checkbox])").all()) {
       expect((await field.boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -305,7 +307,7 @@ test("a dialog opened from an editor receives its keys (the X/Y pad moves with t
   const page = await context.newPage();
   await adminLogin(page);
   try {
-    await page.locator("nav.pages button", { hasText: "Show" }).first().click();
+    await openPage(page, "Show");
     await page.getByRole("button", { name: /^Modifier / }).first().click();
     const outer = page.locator(".modal").first();
     await outer.waitFor();
@@ -329,7 +331,7 @@ test("a dialog opened from an editor receives its keys (the X/Y pad moves with t
 
 test("the MIDI editor keeps Tab inside after a press on its backdrop", async ({ page }) => {
   await adminLogin(page);
-  await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+  await openPage(page, "MIDI");
   await page.getByRole("button", { name: "+ Nouveau mapping" }).click();
   const dialog = page.getByRole("dialog", { name: "Nouveau mapping" });
   await expect(dialog).toBeVisible();
@@ -345,7 +347,7 @@ test("console: the 512 channel view keeps its 44 px numbers apart on a tablet", 
   const page = await context.newPage();
   await adminLogin(page);
   try {
-    await page.getByRole("button", { name: "Console DMX" }).click();
+    await openPage(page, "Console DMX");
     await page.getByRole("radio", { name: "Les 512 canaux" }).click();
     await expect(page.locator(".ch")).toHaveCount(512);
     const gap = await page.evaluate(() => {
@@ -363,7 +365,7 @@ test("console: the 512 channel view keeps its 44 px numbers apart on a tablet", 
 
 test("console: a forced fader's tooltip says how to release it, with and without a mouse", async ({ page }) => {
   await adminLogin(page);
-  await page.getByRole("button", { name: "Console DMX" }).click();
+  await openPage(page, "Console DMX");
   const ch10 = page.getByRole("region", { name: "Bar 0" }).locator(".ch").nth(9);
   try {
     await ch10.locator("input").fill("40");
@@ -381,8 +383,11 @@ test("midi: the delete question is typeset in English too", async ({ browser }) 
   await adminLogin(page);
   try {
     await api(page, "midi.mapping.put", { mapping: { id: "del-en", label: "Review mapping", input: { type: "note", channel: 9, number: 71 }, on: { command: "look.go", args: { id: "hole" } } } });
-    await page.locator("header select").selectOption("en");
-    await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+    // below 1000 px the language is chosen in the drawer, which closes with Escape before the next page is opened
+    await page.locator("button.menu-button").click();
+    await page.locator("#nav-drawer select").selectOption("en");
+    await page.keyboard.press("Escape");
+    await openPage(page, "MIDI");
     await page.getByRole("button", { name: /Review mapping/ }).click();
     const questions: string[] = [];
     page.once("dialog", (d) => { questions.push(d.message()); void d.dismiss(); });
@@ -397,7 +402,7 @@ test("midi: the delete question is typeset in English too", async ({ browser }) 
 
 test("console: a channel forced by another client can be released from its diagnostic", async ({ page }) => {
   await adminLogin(page);
-  await page.getByRole("button", { name: "Console DMX" }).click();
+  await openPage(page, "Console DMX");
   await expect(page.locator(".console")).toBeVisible();
   const ch12 = page.getByRole("region", { name: "Bar 0" }).locator(".ch").nth(11);
   try {
@@ -411,7 +416,7 @@ test("console: a channel forced by another client can be released from its diagn
     await why.getByRole("button", { name: "Relâcher ce canal" }).click({ timeout: 5000 });
     await expect(why).not.toContainText("Forcé à", { timeout: 5000 });
     await expect(ch12).not.toHaveClass(/parked/);
-    await expect(page.locator("header.top")).not.toContainText("forcé", { timeout: 5000 });
+    await expect(page.locator("header.top").getByRole("button", { name: /forcé/ })).toHaveCount(0, { timeout: 5000 });
   } finally {
     await api(page, "dmx.release", { universe: 1 });
   }
@@ -419,7 +424,7 @@ test("console: a channel forced by another client can be released from its diagn
 
 test("show: the look editor opened from the look menu gives the focus back to the row's edit button", async ({ page }) => {
   await adminLogin(page);
-  await page.locator("nav.pages button", { hasText: "Show" }).first().click();
+  await openPage(page, "Show");
   const row = page.locator("tr[data-look=\"checker\"]");
   const active = async () => ((await api(page, "look.list")) as { id: string; active: boolean }[]).find((l) => l.id === "checker")?.active;
   try {
@@ -443,7 +448,7 @@ test("show: the look editor opened from the look menu gives the focus back to th
 
 test("show: a copy opened from the look menu gives the focus back to the original's edit button", async ({ page }) => {
   await adminLogin(page);
-  await page.locator("nav.pages button", { hasText: "Show" }).first().click();
+  await openPage(page, "Show");
   const row = page.locator("tr[data-look=\"checker\"]");
   await row.click({ button: "right" });
   await page.getByRole("dialog", { name: "Look", exact: true }).getByRole("button", { name: /Dupliquer/ }).click();
@@ -473,7 +478,7 @@ for (const [device, size] of [["phone", phone], ["tablet", tablet]] as const)
     const page = await context.newPage();
     await adminLogin(page);
     try {
-      await page.locator("nav.pages button", { hasText: "Show" }).first().click();
+      await openPage(page, "Show");
       await page.locator("tr[data-look=\"checker\"]").click({ button: "right" });
       const menu = page.getByRole("dialog", { name: "Look", exact: true });
       await expect(menu).toBeVisible();
@@ -514,7 +519,7 @@ for (const [device, size] of [["phone", phone], ["tablet", tablet]] as const)
       await editor.getByRole("button", { name: "Fermer" }).click();
       await expect(editor).toHaveCount(0);
 
-      await page.locator("nav.pages button", { hasText: "MIDI" }).click();
+      await openPage(page, "MIDI");
       await page.getByRole("button", { name: "+ Nouveau mapping" }).click();
       const mapping = page.getByRole("dialog", { name: "Nouveau mapping" });
       await expect(mapping).toBeVisible();
@@ -526,7 +531,7 @@ for (const [device, size] of [["phone", phone], ["tablet", tablet]] as const)
 
 test("settings: emptying the Art-Net address keeps the output and refuses to save", async ({ page }) => {
   await adminLogin(page);
-  await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+  await openPage(page, "Réglages");
   const row = page.locator(".routes .route", { hasText: "Univers 2" });
   const address = row.getByRole("spinbutton", { name: "Univers 2 · Art-Net" });
   await address.fill("5"); // a change, so Save is offered
@@ -544,7 +549,7 @@ test("settings: emptying the Art-Net address keeps the output and refuses to sav
 
 test("console: a refused release says so, keeps the channel forced and the focus on the button", async ({ page }) => {
   await adminLogin(page);
-  await page.getByRole("button", { name: "Console DMX" }).click();
+  await openPage(page, "Console DMX");
   const ch10 = page.getByRole("region", { name: "Bar 0" }).locator(".ch").nth(9);
   await page.route("**/dmx.release", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "release refused" }) }));
   try {
@@ -569,7 +574,7 @@ async function lateRelease(page: Page, answer: "accept" | "refuse"): Promise<voi
   await api(page, "dmx.set", { universe: 1, channel: 10, value: 200 });
   await api(page, "dmx.set", { universe: 2, channel: 10, value: 150 });
   await api(page, "dmx.set", { universe: 2, channel: 11, value: 90 });
-  await page.getByRole("button", { name: "Console DMX" }).click();
+  await openPage(page, "Console DMX");
   await page.getByRole("radio", { name: "Les 512 canaux" }).click(); // universe 2 has fixtures below channel 10: show them all
   const channel = (n: number) => page.locator(`.console .ch:has(button[aria-label="Pourquoi ce canal ${n}"])`);
   await expect(channel(10)).toHaveClass(/parked/);
@@ -612,7 +617,7 @@ test("settings: while the Art-Net address is empty, no node is previewed for add
   await page.route("**/nodes.list", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ result: [{ key: "n0", ip: "198.51.100.9", shortName: "Node zéro", longName: "", outputAddresses: [0] }] }) }));
   try {
     await adminLogin(page);
-    await page.locator("nav.pages button", { hasText: "Réglages" }).click();
+    await openPage(page, "Réglages");
     const row = page.locator(".routes .route", { hasText: "Univers 2" });
     await row.getByRole("radio", { name: "auto" }).check();
     const address = row.getByRole("spinbutton", { name: "Univers 2 · Art-Net" });
@@ -634,7 +639,7 @@ const parkedOf = async (page: Page, universe: number) => ((await api(page, "dmx.
 
 async function openConsoleAllChannels(page: Page): Promise<void> {
   await adminLogin(page);
-  await page.getByRole("button", { name: "Console DMX" }).click();
+  await openPage(page, "Console DMX");
   await page.getByRole("radio", { name: "Les 512 canaux" }).click();
 }
 
@@ -743,7 +748,7 @@ test("console: another tab's release that came before this tab's own answer is n
 test("console: a late acknowledgement of « release all » does not hide a channel another client forced meanwhile", async ({ page }) => {
   await adminLogin(page);
   await api(page, "dmx.set", { universe: 1, channel: 10, value: 120 });
-  await page.getByRole("button", { name: "Console DMX" }).click();
+  await openPage(page, "Console DMX");
   await page.getByRole("radio", { name: "Les 512 canaux" }).click();
   const ack = await holdAnswer(page, "**/dmx.release", () => true);
   try {
@@ -817,8 +822,8 @@ test("console: a release held back stays ahead of a press made after leaving the
       await route.continue();
     });
     await consoleChannel(page, 10).locator("input").dblclick(); // held before it reaches the server
-    await page.locator("nav.pages button", { hasText: "Live" }).first().click();
-    await page.getByRole("button", { name: "Console DMX" }).click();
+    await openPage(page, "Live");
+    await openPage(page, "Console DMX");
     await consoleChannel(page, 10).locator("input").fill("90");
     await page.waitForTimeout(300);
     opened();
@@ -843,7 +848,7 @@ test("console: after the link came back, a channel forced meanwhile is marked", 
   await openConsoleAllChannels(page);
   const other = await context.newPage(); // a second client: the topic keeps being built while this one is away
   await adminLogin(other);
-  await other.getByRole("button", { name: "Console DMX" }).click();
+  await openPage(other, "Console DMX");
   try {
     down = true;
     for (const ws of sockets) await ws.close();
@@ -997,7 +1002,7 @@ test("console: a command waiting in the queue is not sent under the next session
     await page.getByPlaceholder(/PIN/).fill("9999");
     await page.locator("form.pin-login button").click(); // another session, same document
     await expect(page.locator("header.top")).toBeVisible();
-    await page.getByRole("button", { name: "Console DMX" }).click();
+    await openPage(page, "Console DMX");
     await page.getByRole("radio", { name: "Les 512 canaux" }).click();
     await consoleChannel(page, 30).locator("input").fill("77"); // the second session's own press, behind the first's
     first.open();
@@ -1041,8 +1046,8 @@ test("console: a refusal of a press made after leaving the page and coming back 
     await consoleChannel(page, 20).locator("input").fill("5");
     await first.executed;
     await consoleChannel(page, 10).locator("input").fill("40"); // a batch opens and waits
-    await page.locator("nav.pages button", { hasText: "Live" }).first().click();
-    await page.getByRole("button", { name: "Console DMX" }).click();
+    await openPage(page, "Live");
+    await openPage(page, "Console DMX");
     await page.getByRole("radio", { name: "Les 512 canaux" }).click();
     await consoleChannel(page, 10).locator("input").fill("50"); // joins it, from the new page
     first.open();
@@ -1073,7 +1078,7 @@ test("console: a batch of two universes does not go on under the next session af
     await page.getByPlaceholder(/PIN/).fill("9999");
     await page.locator("form.pin-login button").click();
     await expect(page.locator("header.top")).toBeVisible();
-    await page.getByRole("button", { name: "Console DMX" }).click();
+    await openPage(page, "Console DMX");
     await page.getByRole("radio", { name: "Les 512 canaux" }).click();
     await consoleChannel(page, 30).locator("input").fill("77"); // the new session's own press, behind the batch
     second.open();
@@ -1112,7 +1117,7 @@ test("console: a late refusal (401) of a signed-out session does not sign the ne
     await consoleChannel(page, 20).locator("input").fill("5");
     await expect.poll(() => held).toBe(true);
     await signInAgain(page);
-    await page.getByRole("button", { name: "Console DMX" }).click();
+    await openPage(page, "Console DMX");
     await page.getByRole("radio", { name: "Les 512 canaux" }).click();
     await consoleChannel(page, 30).locator("input").fill("77"); // the new session's own press, behind the held command
     const delivered = page.waitForResponse((r) => r.status() === 401 && r.url().endsWith("/dmx.set"));
@@ -1140,10 +1145,10 @@ test("api: a late refusal (401) of the first session's read of the state does no
     await route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "session ended" }) }).catch(() => undefined);
   });
   try {
-    await page.getByRole("button", { name: "Console DMX" }).click(); // the Console reads the state when it opens
+    await openPage(page, "Console DMX"); // the Console reads the state when it opens
     await expect.poll(() => held).toBe(true);
     await signInAgain(page);
-    await page.getByRole("button", { name: "Console DMX" }).click();
+    await openPage(page, "Console DMX");
     await page.getByRole("radio", { name: "Les 512 canaux" }).click();
     const delivered = page.waitForResponse((r) => r.status() === 401 && r.url().endsWith("/api/plugins/light/state"));
     refuse();

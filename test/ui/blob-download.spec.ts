@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openPage } from "./nav.js";
 
 // A download made in the page (saveBlob) hands the browser a blob URL. Chromium and WebKit read it as soon as the link
 // is clicked (even a URL revoked at once downloads), so the long lifetime is an unverified precaution: Safari on iOS
@@ -29,7 +30,7 @@ async function openSongs(page: Page): Promise<void> {
   await page.locator("form.pin-login select").selectOption("regisseur");
   await page.getByPlaceholder(/PIN/).fill("1234");
   await page.locator("form.pin-login button").click();
-  await page.locator("nav.pages button", { hasText: "Chants" }).click();
+  await openPage(page, "Chants");
   // an earlier spec leaves an empty setlist selected on the test server (no command deselects one): show every song
   await page.getByLabel("Setlist", { exact: true }).selectOption("");
   await expect(page.getByRole("button", { name: "Planche Chant test" })).toBeVisible();
@@ -71,7 +72,7 @@ test("the storyboard's blob URL is let go when it is closed and when the page le
   await expect(page.locator(".board a", { hasText: "SVG" })).toBeVisible();
   await page.evaluate(() => { (window as unknown as { __blobUrls: string[] }).__blobUrls.splice(0, 1); }); // look at the second URL only
   expect(await readable(page)).toBe(true);
-  await page.locator("nav.pages button", { hasText: "Fichiers" }).click();
+  await openPage(page, "Fichiers");
   expect(await readable(page)).toBe(false);
 });
 
@@ -82,7 +83,7 @@ test("a storyboard that arrives after the page left makes no blob URL", async ({
   const held = new Promise<void>((resolve) => { release = resolve; });
   await page.route("**/commands/export.board", async (route) => { await held; await route.continue(); });
   await page.getByRole("button", { name: "Planche Chant test" }).click();
-  await page.locator("nav.pages button", { hasText: "Fichiers" }).click();
+  await openPage(page, "Fichiers");
   release();
   // the answer is read, then a task of its own runs after every promise job it started (showBoard's included)
   const { ok, made } = await page.evaluate(async () => {
