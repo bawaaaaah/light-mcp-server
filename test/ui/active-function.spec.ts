@@ -224,11 +224,13 @@ test("4. DMX console by fixture: two fixtures on one address each keep their own
     const why = page.getByRole("region", { name: `Pourquoi ce canal ${wheelAt}` });
     await expect(why).toContainText("fonction : Gobo 2 (20–29)");
     const dimmerWhy = dimmer.getByRole("button", { name: `Pourquoi ce canal ${wheelAt}`, exact: true });
-    await dimmerWhy.click(); // the same address: this click closes the panel
-    await expect(why).toHaveCount(0);
-    await dimmerWhy.click();
+    await dimmerWhy.click(); // the same address, another channel: one click moves the panel there
     await expect(why).toContainText(`U${UNIVERSE}.${wheelAt} = 25`);
     await expect(why).not.toContainText("fonction :");
+    await expect(dimmerWhy).toHaveAttribute("aria-pressed", "true");
+    await expect(wheel.getByRole("button", { name: `Pourquoi ce canal ${wheelAt}`, exact: true })).toHaveAttribute("aria-pressed", "false");
+    await dimmerWhy.click(); // the same channel closes it
+    await expect(why).toHaveCount(0);
   } finally {
     await command(request, "dmx.release", { universe: UNIVERSE, channels: [wheelAt] });
     for (const f of [first, second]) await command(request, "venue.fixture.delete", { id: f.id });

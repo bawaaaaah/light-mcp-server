@@ -304,8 +304,8 @@ export function ConsolePage(): ReactElement {
   const [error, setError] = useState("");
   /** The channel whose value is explained (dmx.explain), read again every second while open. */
   const [explained, setExplained] = useState<number | null>(null);
-  /** The functions of the channel explained, from the section it was opened in (two fixtures can overlap on one address). */
-  const [explainedRanges, setExplainedRanges] = useState<NamedRange[] | undefined>();
+  /** The channel explained as the section it was opened in names it (fixture and channel): two fixtures can overlap on one address, the address alone does not tell them apart. */
+  const [explainedFrom, setExplainedFrom] = useState<{ key: string; ranges?: NamedRange[] } | null>(null);
   /** Stable: the panel's Escape listener is added once, not at every render. */
   const closeWhy = useCallback(() => setExplained(null), []);
   const [why, setWhy] = useState<Explain | null>(null);
@@ -436,6 +436,7 @@ export function ConsolePage(): ReactElement {
           {name && <span className="lbl">{name.channel}</span>}
         </div>
       );
+    const sourceKey = name ? `${name.fixture}\u0000${name.channel}` : "";
     const isParked = parked[ch] !== undefined;
     const own = local[`${universe}:${ch}`]; // the cursor's own value while it moves
     const v = values ? (values[ch - 1] ?? 0) : null; // none until this universe's values arrive
@@ -443,8 +444,13 @@ export function ConsolePage(): ReactElement {
     // a channel with functions says its function with its value to a screen reader moving the slider (the label under it is aria-hidden)
     const valueText = name?.ranges?.length ? `${cursor} — ${activeFunction(name.ranges, cursor)?.full ?? t.noFunction}` : undefined;
     return (
-      <div key={ch} className={`ch${isParked ? " parked" : ""}${explained === ch ? " explained" : ""}`} title={name ? `${name.fixture} · ${name.channel}` : undefined}>
-        <button className="num" aria-label={`${t.whyChannel} ${ch}`} aria-pressed={explained === ch} onClick={() => (setExplainedRanges(name?.ranges), setExplained(explained === ch ? null : ch))}>
+      <div key={ch} className={`ch${isParked ? " parked" : ""}${explained === ch && explainedFrom?.key === sourceKey ? " explained" : ""}`} title={name ? `${name.fixture} · ${name.channel}` : undefined}>
+        <button className="num" aria-label={`${t.whyChannel} ${ch}`} aria-pressed={explained === ch && explainedFrom?.key === sourceKey} onClick={() => {
+          // the same channel closes the panel; another one on the same address moves it there
+          const closing = explained === ch && explainedFrom?.key === sourceKey;
+          setExplainedFrom(closing ? null : { key: sourceKey, ...(name?.ranges && { ranges: name.ranges }) });
+          setExplained(closing ? null : ch);
+        }}>
           {ch}
         </button>
         <input
@@ -505,7 +511,7 @@ export function ConsolePage(): ReactElement {
         )}
       </section>
       {patch !== null && fixtures.length === 0 && <p className="hint">{t.noPatchHere}</p>}
-      {why && why.channel === explained && why.universe === universe && <WhyPanel key={`${why.universe}.${why.channel}`} why={why} fn={explainedRanges && activeFunction(explainedRanges, why.value)?.full} onClose={closeWhy} onError={(message) => shown.current === why.universe && setError(message)} onRelease={why.parked !== undefined ? () => release(why.channel) : undefined} />}
+      {why && why.channel === explained && why.universe === universe && <WhyPanel key={`${why.universe}.${why.channel}`} why={why} fn={explainedFrom?.ranges && activeFunction(explainedFrom.ranges, why.value)?.full} onClose={closeWhy} onError={(message) => shown.current === why.universe && setError(message)} onRelease={why.parked !== undefined ? () => release(why.channel) : undefined} />}
       {(!why || why.channel !== explained || why.universe !== universe) && <p className="hint">{t.whyChannelHelp}</p>}
       {byFixture ? (
         <div className="channels by-fixture">
