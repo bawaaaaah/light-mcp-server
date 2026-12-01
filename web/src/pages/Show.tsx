@@ -145,7 +145,9 @@ export function ShowPage(): ReactElement {
   /** The ghost label that follows the pointer while the picked looks are dragged. */
   const ghostEl = useRef<HTMLDivElement | null>(null);
   // looks carried near the top or the bottom of the window: the page scrolls to the folder out of sight
-  useEdgeAutoscroll(ghostEl, carried !== null, { armed: true }); // carried only after 8 px of its own
+  /** Escape while looks are carried: the drag is called off, nothing moves (set by the drag's listeners below). */
+  const cancelCarry = useRef<() => void>(() => undefined);
+  useEdgeAutoscroll(ghostEl, carried !== null, { armed: true, onCancel: () => cancelCarry.current() }); // carried only after 8 px of its own
   /** A folder named here takes the looks picked in the list (a folder only exists through its looks). */
   const [folderBar, setFolderBar] = useState(false);
   const [folderDraft, setFolderDraft] = useState("");
@@ -299,6 +301,7 @@ export function ShowPage(): ReactElement {
       pressed.current = null;
       settle(true);
     };
+    cancelCarry.current = cancel;
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", drop);
     window.addEventListener("pointercancel", cancel);

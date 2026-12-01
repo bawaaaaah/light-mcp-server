@@ -128,6 +128,30 @@ test.describe("edge autoscroll", () => {
     await page.mouse.up();
   });
 
+  test("Escape during the scroll calls the drag off: the widget goes back where it was, the scroll stops", async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 640 });
+    await login(page);
+    await tallDashboard(page);
+    await editLayout(page);
+    const grab = page.locator(".dgrid .cell", { hasText: "Attrape-moi" });
+    const box = (await grab.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, 636, { steps: 12 });
+    const start = await scrollY(page);
+    await expect.poll(() => scrollY(page), { message: "it scrolls" }).toBeGreaterThan(start + 300);
+    await page.keyboard.press("Escape");
+    const rowOf = () => grab.evaluate((el) => (el as HTMLElement).style.gridRow);
+    await expect.poll(rowOf, { message: "back on the first row" }).toMatch(/^1 \//);
+    const stopped = await scrollY(page);
+    await page.mouse.move(box.x + box.width / 2, 637); // still held at the edge: nothing more
+    await expect.poll(async () => (await scrollY(page)) - stopped, { message: "the scroll stopped" }).toBeLessThan(60);
+    await page.mouse.up();
+    expect(await rowOf(), "the release drops nothing").toMatch(/^1 \//);
+    await saveLayout(page);
+    expect(await saved(page, "grab")).toMatchObject({ x: 0, y: 0 });
+  });
+
   test("a lower corner held near the bottom edge stretches the widget down to 8 rows under the others, no further", async ({ page }) => {
     await page.setViewportSize({ width: 1200, height: 640 });
     await login(page);

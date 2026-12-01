@@ -187,7 +187,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   /** A widget is held (moved or resized): near an edge, what holds the grid scrolls (edge-autoscroll.ts). */
   const [holding, setHolding] = useState(false);
   // (a palette chip is an HTML5 drag: the browser scrolls near the edges by itself)
-  useEdgeAutoscroll(gridRef, holding);
+  useEdgeAutoscroll(gridRef, holding, { onCancel: () => cancelDrag() });
   const startDrag = (e: React.PointerEvent, w: Widget, mode: Handle) => {
     const grid = gridRef.current;
     if (!edit || !grid || !dash || e.button !== 0) return;
@@ -225,6 +225,16 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     setHolding(false);
     if (g) update((d) => ({ ...d, widgets: settle(d.widgets, g.id) }));
     dragging.current = false;
+  };
+  /** Escape while a widget is held: it goes back where it was, and the drag leaves no step to undo. */
+  const cancelDrag = () => {
+    const g = drag.current;
+    drag.current = null;
+    setHolding(false);
+    dragging.current = false;
+    if (!g?.remembered) return; // nothing changed yet
+    const before = past.current.pop(); // the layout kept at the drag's first change: the one before it
+    if (before) replaceCurrent(before);
   };
   const [error, setError] = useState("");
   /** The widget removed by « Retirer du dashboard », and where: the removal is said, and the widget can be given back. */

@@ -306,7 +306,8 @@ export function StagePlan({
   // zoom: the drawing grows inside a scrolling frame, keeping what was at the centre there
   const [zoom, setZoom] = useState(1);
   const scroller = useRef<HTMLDivElement>(null);
-  useEdgeAutoscroll(scroller, Boolean(drag || band || zoneDrag || handleDrag)); // a fixture, a zone or a frame held near an edge
+  // a fixture, a zone or a frame held near an edge scrolls; Escape calls it off (nothing is applied before the drop)
+  useEdgeAutoscroll(scroller, Boolean(drag || band || zoneDrag || handleDrag), { onCancel: () => (setDrag(null), setBand(null), setZoneDrag(null), setHandleDrag(null)) });
   const centre = useRef<[number, number] | null>(null);
   const zoomTo = (z: number) => {
     const el = scroller.current;

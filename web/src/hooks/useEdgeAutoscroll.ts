@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { AUTOSCROLL_TUNING, boundChain, createAnchorLocks, createDragFollower, createEdgeAutoscroller, replayTarget, type EdgeAutoscroller, type EdgeBox, type ScrollArea, type ScrollLink } from "../edge-autoscroll";
 
 const SCROLLS = /^(auto|scroll|overlay)$/;
@@ -68,10 +68,17 @@ const reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-r
 export interface EdgeAutoscrollOptions {
   /** The drag is only `active` once it travelled its own threshold: it scrolls from its first move (no second threshold). */
   armed?: boolean;
+  /**
+   * Escape cancels the drag: what it carries goes back where it was and nothing is dropped. Called on Escape, the key
+   * then kept from the page (it would also clear a selection or leave a mode); without it, Escape only stops scrolling.
+   */
+  onCancel?: () => void;
 }
 
 export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolean, options: EdgeAutoscrollOptions = {}): void {
   const armed = options.armed === true;
+  const cancel = useRef(options.onCancel);
+  cancel.current = options.onCancel;
   /** One drag's loop: its chain of areas, measured from where the drag is. */
   const session = (onScrolled: (x: number, y: number) => void): EdgeAutoscroller => {
     const chain = scrollChain(ref.current);
@@ -146,7 +153,14 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
       lastMove = e;
       loop.point(e.clientX, e.clientY);
     };
-    const key = (e: KeyboardEvent) => e.key === "Escape" && follower.feed({ kind: "escape" }) === "end" && end();
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || done || follower.feed({ kind: "escape" }) !== "end") return;
+      end();
+      if (!cancel.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      cancel.current();
+    };
     // the release may never come: the window loses the focus (another app, a system dialog) or is hidden
     const blur = () => follower.feed({ kind: "blur" }) === "end" && end();
     const hidden = () => document.visibilityState === "hidden" && follower.feed({ kind: "hidden" }) === "end" && end();
