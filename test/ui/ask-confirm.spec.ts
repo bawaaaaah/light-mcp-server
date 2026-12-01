@@ -33,3 +33,84 @@ test("a press that lands on « Confirmer » right as the question opens is ignor
   await expect(question(page)).toHaveCount(0);
   await expect.poll(() => standby(request)).toBe(true);
 });
+
+/** The window of a question that destroys something names the action and marks it as one (the red « danger » button). */
+async function expectDestructive(page: Page, label: string): Promise<void> {
+  const yes = question(page).getByRole("button", { name: label, exact: true });
+  await expect(yes).toBeVisible();
+  await expect(yes).toHaveClass(/\bdanger\b/);
+  await question(page).getByRole("button", { name: "Annuler" }).click();
+  await expect(question(page)).toHaveCount(0);
+}
+
+test("disbanding a folder names its action and is marked as destructive", async ({ page, request }) => {
+  const canvas = (await command<{ id: string }[]>(request, "venue.canvas.list"))[0]!.id;
+  const look = { id: "ask-folder-a", name: "Dossier essai", canvas, technique: { kind: "plat", color: "#ff0000" }, timing: { every: { beats: 1 }, attack: 0, order: "loop", entryFade: 0 }, tags: ["dossier:AskFolder"] };
+  await command(request, "look.put", { look });
+  try {
+    await openPage(page, "Show", true);
+    await page.locator("tr.group-row[data-folder=AskFolder]").click({ button: "right" });
+    await page.getByRole("dialog", { name: "Dossier", exact: true }).getByRole("button", { name: "Dissoudre" }).click();
+    await expectDestructive(page, "Dissoudre");
+  } finally {
+    await command(request, "look.delete", { id: look.id, force: true });
+  }
+});
+
+test("overwriting a snapshot is marked as destructive", async ({ page, request }) => {
+  const saved = await command<{ id: string }>(request, "snapshot.save", { name: "Essai écrasement" });
+  try {
+    await openPage(page, "Show", true);
+    await page.locator(".snapshots tr", { hasText: "Essai écrasement" }).getByRole("button", { name: "Remplacer", exact: true }).click();
+    await expectDestructive(page, "Confirmer");
+  } finally {
+    await command(request, "snapshot.delete", { id: saved.id });
+  }
+});
+
+/** A 16-bit mono WAV of 8 soft bars, 16 loud and bright, 8 soft, at 100 BPM: the song editor reads 8 + 16 + 8 bars in it. */
+function sectionsWav(): Buffer {
+  const rate = 22050;
+  const bar = (60 / 100) * 4;
+  let seed = 3;
+  const noise = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+  const samples = new Float32Array(Math.round((0.37 + 32 * bar + 0.5) * rate));
+  let low = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const b = Math.floor((i / rate - 0.37) / bar);
+    low = 0.97 * low + 0.03 * noise();
+    samples[i] = b >= 8 && b < 24 ? 0.25 * noise() : 0.6 * low;
+  }
+  for (let k = 0; (k * 60) / 100 < 32 * bar; k++) {
+    const start = Math.round((0.37 + (k * 60) / 100) * rate);
+    for (let i = 0; i < 0.03 * rate && start + i < samples.length; i++) samples[start + i]! += 0.8 * noise() * Math.exp(-i / (0.006 * rate));
+  }
+  const pcm = Buffer.alloc(samples.length * 2);
+  samples.forEach((v, i) => pcm.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round(v * 32767))), i * 2));
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write("WAVEfmt ", 8);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(rate, 24);
+  header.writeUInt32LE(rate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]);
+}
+
+test("replacing the sections of a song is marked as destructive", async ({ page }) => {
+  await openPage(page, "Chants");
+  await page.getByRole("button", { name: "+ Nouveau chant" }).click();
+  const editor = page.locator(".song-editor");
+  await editor.getByLabel("Tempo depuis un fichier audio").setInputFiles({ name: "chant.wav", mimeType: "audio/wav", buffer: sectionsWav() });
+  await expect(editor.locator(".tempo-audio")).toContainText("Sections entendues : 8 + 16 + 8 mesures", { timeout: 10_000 });
+  await editor.getByRole("button", { name: "Utiliser ces sections" }).click(); // a new song has one section: nothing to ask
+  await expect(editor.locator("table.sections tbody tr")).toHaveCount(3);
+  await editor.getByRole("button", { name: "Utiliser ces sections" }).click(); // three now: asked
+  await expectDestructive(page, "Confirmer");
+});

@@ -205,7 +205,7 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
           onSections={(bars) => {
             // a draft: named by their order, their looks to choose; asked first over sections already there
             const apply = () => set({ sections: bars.map((n, i) => ({ id: `partie-${i + 1}`, name: `${t.sectionPart} ${i + 1}`, bars: n })) });
-            if (song.sections.length > 1) void askConfirm(t, t.sectionsReplace).then((yes) => (yes ? apply() : undefined));
+            if (song.sections.length > 1) void askConfirm(t, t.sectionsReplace, { danger: true }).then((yes) => (yes ? apply() : undefined));
             else apply();
           }}
         />

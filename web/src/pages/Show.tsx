@@ -667,7 +667,7 @@ export function ShowPage(): ReactElement {
                 <td>
                   <div className="row snapshot-actions">
                     <button aria-busy={recalling} onClick={() => void recall(s)}>{t.recall}</button>
-                    <button title={t.overwriteHelp} onClick={() => void askConfirm(t, `${t.overwriteConfirm} ${quoted(t, s.name)}`).then((yes) => yes && run("snapshot.save", { id: s.id, name: s.name }))}>
+                    <button title={t.overwriteHelp} onClick={() => void askConfirm(t, `${t.overwriteConfirm} ${quoted(t, s.name)}`, { danger: true }).then((yes) => yes && run("snapshot.save", { id: s.id, name: s.name }))}>
                       {t.overwrite}
                     </button>
                     <button className="ghost" onClick={() => void askConfirm(t, `${t.delete} ${quoted(t, s.name)}${beforeMark(t)}?`, { danger: true, yes: t.delete }).then((yes) => yes && run("snapshot.delete", { id: s.id }))}>
