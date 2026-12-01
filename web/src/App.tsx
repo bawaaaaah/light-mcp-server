@@ -11,6 +11,7 @@ import { I18n } from "./i18n-context";
 import { useDrawer, useNarrow } from "./nav-drawer";
 import { directAccount, PAGES } from "./nav";
 import { NavGroups, SessionFoot } from "./components/AppNav";
+import { StatusBadges, type StatusEntry } from "./components/StatusBadges";
 import { Me, Nav, ShowGeneration, ShowSession, type Page } from "./app-context";
 // The Live loads first (a tablet on stage needs nothing else); every other page comes on demand.
 const ConsolePage = lazy(() => import("./pages/Console").then((m) => ({ default: m.ConsolePage })));
@@ -318,6 +319,17 @@ export function App(): ReactElement | null {
   const reserved = !allowed(page) && page !== "live";
   const shown: Page | null = allowed(page) ? page : reserved ? null : home;
   const direct = directAccount(pages);
+  // the states the header reports, as data: words on a computer, one compact badge on a narrow screen
+  const states: StatusEntry[] = [];
+  if (output?.standby) {
+    states.push({ key: "standby", className: "badge standby", icon: "⏸", text: `⏸ ${t.standbyShort}`, label: t.standbyShort, title: `${t.standby}${output.foreignSources?.length ? ` · ${t.otherHolds} ${output.foreignSources.map(sourceName).join(", ")}` : ""}. ${t.standbyHelp}` });
+  } else if (output?.foreignSources?.length) {
+    const others = output.foreignSources.map(sourceName).join(", ");
+    states.push({ key: "other", className: "badge conflict", icon: "⚠", text: `⚠ ${t.otherSource}${t.colon} ${others}`, label: `${t.otherSource}${t.colon} ${others}`, title: t.otherSourceHelp });
+  }
+  if (output?.liveAi) states.push({ key: "ai", className: "badge standby", icon: "✦", text: `✦ ${t.liveAi}`, label: t.liveAi, title: t.liveAiHelp, onClick: () => allowed("show") && setPage("show") });
+  if (output?.parked) states.push({ key: "parked", className: "badge conflict", icon: "🔧", count: output.parked, text: `🔧 ${output.parked} ${t.parkedChannels}`, label: `${output.parked} ${t.parkedChannels}`, title: t.parkedHelp, onClick: () => allowed("console") && setPage("console") });
+  if (output?.program) states.push({ key: "program", className: "badge standby", icon: "♪", text: `${t.programLabel}${t.colon} ${output.program}`, label: `${t.programLabel}${t.colon} ${output.program}`, title: t.programActiveHelp });
   const go = (p: Page) => {
     drawer.close();
     setPage(p);
@@ -393,31 +405,7 @@ export function App(): ReactElement | null {
           {/* the lock controls' messages, one at a time, wherever the control is (a portal at the bottom of the window) */}
           <LockToastHost />
 
-          {output?.standby && (
-            <span className="badge standby" title={`${t.standby}${output.foreignSources?.length ? ` · ${t.otherHolds} ${output.foreignSources.map(sourceName).join(", ")}` : ""}. ${t.standbyHelp}`}>
-              ⏸ {t.standbyShort}
-            </span>
-          )}
-          {!output?.standby && output?.foreignSources?.length ? (
-            <span className="badge conflict" title={t.otherSourceHelp}>
-              ⚠ {t.otherSource}{t.colon} {output.foreignSources.map(sourceName).join(", ")}
-            </span>
-          ) : null}
-          {output?.liveAi && (
-            <button className="badge standby" title={t.liveAiHelp} onClick={() => allowed("show") && setPage("show")}>
-              ✦ {t.liveAi}
-            </button>
-          )}
-          {output?.parked ? (
-            <button className="badge conflict" title={t.parkedHelp} onClick={() => allowed("console") && setPage("console")}>
-              🔧 {output.parked} {t.parkedChannels}
-            </button>
-          ) : null}
-          {output?.program && (
-            <span className="badge standby" title={t.programActiveHelp}>
-              {t.programLabel}{t.colon} {output.program}
-            </span>
-          )}
+          <StatusBadges narrow={narrow} entries={states} />
         </div>
         <div className="right">
           <span className={up ? "dot ok" : "dot ko"} title={up ? t.connected : t.disconnected} />

@@ -3782,6 +3782,7 @@ select:disabled,
   font-weight: 600;
   white-space: nowrap;
   min-width: 0;
+  flex-shrink: 3; /* the page's name gives way before the show's */
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -3801,7 +3802,7 @@ select:disabled,
 /* the show's badge opens Files: a finger-sized target, kept apart from ☰ */
 .app.narrow header.top .status .show-name {
   flex-shrink: 1;
-  min-width: 44px;
+  min-width: 56px; /* a few letters stay readable */
   min-height: 44px;
   max-width: 100%;
   padding-inline: 0.8em;
@@ -3819,6 +3820,39 @@ select:disabled,
     min-height: 44px;
     min-width: 44px;
   }
+}
+/* the lock in the narrow header: its level as a glyph, a finger-sized pill that always fits (its words stay for a screen reader) */
+.app.narrow header.top .motion-lock-main {
+  min-width: 44px;
+  justify-content: center;
+  padding-inline: 0.5em;
+}
+.app.narrow header.top .motion-lock-main::before {
+  content: attr(data-glyph);
+}
+.app.narrow header.top .motion-lock-main:not(.armed) :is(.motion-lock-state, .motion-lock-some) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* the state badges as one compact badge, and the list it opens */
+.status-compact {
+  min-width: 44px;
+  min-height: 44px;
+  white-space: nowrap;
+}
+.status-list {
+  list-style: none;
+  margin: 0 0 0.8em;
+  padding: 0;
+  display: grid;
+  gap: 0.8em;
+}
+.status-list p {
+  margin: 0.2em 0 0.4em;
 }
 /* « ◉ Live » under the thumb on every page but the Live, over the page, clear of the home indicator */
 .app.narrow .live-fab {

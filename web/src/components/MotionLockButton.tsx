@@ -268,6 +268,8 @@ function LockControl({ variant, label, inert = false, onError, scope }: LockButt
       <button
         ref={main}
         className={`motion-lock-main lock-${scope.shown}${armed ? " armed" : ""}`}
+        // what a narrow header shows in place of the words (the style sheet): the level as a glyph, the words stay for a screen reader
+        data-glyph={scope.empty ? "" : scope.shown === "off" ? "🔓" : scope.shown === "soft" ? "🔒" : "🔒🔒"}
         aria-pressed={scope.shown !== "off"}
         // never `disabled` (in edit mode a disabled button swallows the press that drags or selects the widget): a
         // press the role may not make says why, and the state stays readable
