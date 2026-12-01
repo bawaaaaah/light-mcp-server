@@ -48,8 +48,7 @@ test.describe("the raw channels grid, after the interface review", () => {
     await loginWithPin(page);
     await openTemplate(page, "Gradateur seul");
     const editor = page.locator(".look-editor");
-    await editor.getByRole("checkbox", { name: "Gobo Un" }).check();
-    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
+    await editor.getByRole("checkbox", { name: "Gobo Un" }).check(); // the dimmer comes with it
     const cell = editor.locator(".raw-steps tbody td").nth(1);
     await cell.locator("input[type=number]").first().fill("60");
     const percent = editor.getByLabel("pas 1 · Gobo Un · Dimmer · en %", { exact: true });
@@ -70,9 +69,7 @@ test.describe("the raw channels grid, after the interface review", () => {
     const channel = editor.getByLabel("canal", { exact: true });
     // by function: one choice for the three, listing the names the models give it
     await expect(channel.locator("option").first()).toHaveText("Gradateur · Dimmer, Dimmer 1 (3 sur 3)");
-    await expect(channel.locator("option:checked")).toHaveText("Gradateur · Dimmer, Dimmer 1 (3 sur 3)");
-    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
-    await expect(editor.locator(".raw-pick-hint")).toContainText("Ajouté : Gradateur (3 projecteurs)");
+    // the template adds it as the fixtures are ticked: the three dimmers are one column, whatever their names
     await editor.getByLabel("pas 1 · Gradateur (3 projecteurs) · en %", { exact: true }).fill("60");
     await expect(editor.locator(".raw-column-fixtures")).toHaveText("Gobo Un, Gobo Deux, Spot 1");
     await editor.getByRole("button", { name: "Enregistrer", exact: true }).click();
@@ -101,6 +98,22 @@ test.describe("the raw channels grid, after the interface review", () => {
     await expect(hint).not.toContainText("Déjà ajouté");
     await expect(channel).toHaveValue("Zoom"); // the next channel, still to add (the optics come first in a gobo look)
     await expect(editor.getByRole("button", { name: "+ Ajouter le canal" })).toBeEnabled();
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
+  test("7. a gobo or dimmer template adds its channel as soon as the fixtures are ticked", async ({ page }) => {
+    await loginWithPin(page);
+    await openTemplate(page, "Gobo / optique seul");
+    const editor = page.locator(".look-editor");
+    await expect(editor.locator(".raw-steps")).toHaveCount(0);
+    await editor.getByRole("checkbox", { name: "Gobo Un" }).check();
+    await expect(editor.getByLabel("pas 1 · Gobo Un · Gobo Wheel", { exact: true })).toBeVisible(); // no click on « Ajouter »
+    await editor.getByRole("checkbox", { name: "Gobo Deux" }).check();
+    await expect(editor.getByLabel("pas 1 · Gobo Wheel (2 projecteurs)", { exact: true })).toBeVisible(); // the second fixture joins the column
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+    await openTemplate(page, "Gradateur seul");
+    await editor.getByRole("checkbox", { name: "Spot 1" }).check();
+    await expect(editor.getByLabel("pas 1 · Spot 1 · Dimmer 1", { exact: true })).toHaveValue("255"); // the dimmer, under the name its model gives it
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
   });
 

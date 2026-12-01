@@ -300,10 +300,10 @@ test.describe("the editor: templates, several fixtures, percentages, names", () 
     await expect(editor.getByRole("checkbox", { name: "Lyre Un" })).toBeChecked();
     await expect(editor.getByRole("checkbox", { name: "Lyre Deux" })).toBeChecked();
     await expect(editor.getByRole("checkbox", { name: "Lyre Trois" })).not.toBeChecked();
-    // the gobo wheel is offered first, by its name, with how many fixtures have it
-    await expect(editor.getByLabel("canal", { exact: true })).toHaveValue("Gobo Wheel");
+    // the gobo wheel comes with the fixtures, by its name, and the next channel is offered
+    await expect(editor.locator(".raw-pick-hint")).toContainText("Ajouté : Gobo Wheel (2 projecteurs)");
+    await expect(editor.getByLabel("canal", { exact: true })).toHaveValue("Prism");
     await expect(editor.locator(".raw-pick-hint")).toContainText("2 projecteurs sur 2 ont ce canal");
-    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
     const cell = editor.getByLabel("pas 1 · Gobo Wheel (2 projecteurs)", { exact: true });
     await expect(cell).toHaveValue("0"); // D1: the open slot, never 255 (« Shake »)
     await expect(editor.locator(".raw-column-fixtures")).toHaveText("Lyre Un, Lyre Deux");
@@ -338,8 +338,7 @@ test.describe("the editor: templates, several fixtures, percentages, names", () 
     const editor = page.locator(".look-editor");
     await nameField(editor).fill("PL Gradateur seul");
     for (const [, name] of SPOTS) await editor.getByRole("checkbox", { name }).check();
-    await expect(editor.getByLabel("canal", { exact: true })).toHaveValue("Dimmer");
-    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
+    await expect(editor.getByLabel("pas 1 · Dimmer (3 projecteurs)", { exact: true })).toBeVisible(); // the template's channel comes with the fixtures
     const byte = editor.getByLabel("pas 1 · Dimmer (3 projecteurs)", { exact: true });
     const percent = editor.getByLabel("pas 1 · Dimmer (3 projecteurs) · en %", { exact: true });
     await expect(byte).toHaveValue("255"); // D1: a dimmer starts at full
@@ -575,17 +574,14 @@ test.describe("the editor: templates, several fixtures, percentages, names", () 
     await login(page);
     await openTemplate(page, "Gobo / optique seul");
     const editor = page.locator(".look-editor");
-    await editor.getByRole("checkbox", { name: "Lyre Un" }).check();
-    await editor.getByLabel("canal", { exact: true }).selectOption({ label: "Gobo Wheel" });
-    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
+    await editor.getByRole("checkbox", { name: "Lyre Un" }).check(); // the gobo wheel comes with it
     await expect(editor.locator(".raw-pick-hint")).toContainText("Ajouté : Gobo Wheel (1 projecteur)"); // not « déjà ajouté »: it moved on to the next channel
     await expect(editor.locator(".raw-pick-hint")).not.toContainText("Déjà ajouté");
     await editor.getByLabel("canal", { exact: true }).selectOption({ label: "Gobo Wheel" });
     await expect(editor.locator(".raw-pick-hint")).toContainText("Déjà ajouté"); // chosen again by hand, it is
     await expect(editor.getByRole("button", { name: "+ Ajouter le canal" })).toBeDisabled();
     await editor.getByRole("checkbox", { name: "Lyre Deux" }).check();
-    await expect(editor.getByRole("button", { name: "+ Ajouter le canal" })).toBeEnabled(); // Lyre Deux is new
-    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
+    await expect(editor.locator(".raw-pick-hint")).toContainText("Ajouté : Gobo Wheel (1 projecteur)"); // Lyre Deux is new: its gobo wheel joins the column
     await expect(editor.getByLabel("pas 1 · Gobo Wheel (2 projecteurs)", { exact: true })).toHaveValue("0");
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
   });
@@ -913,7 +909,6 @@ test.describe("touch and keyboard", () => {
     await page.getByRole("menuitem", { name: "Gradateur seul" }).click();
     const editor = page.locator(".look-editor");
     await editor.getByRole("button", { name: "Tous", exact: true }).click();
-    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
     await expect(editor.locator(".dimmer-alone label")).toHaveCount(2); // the dimmer-only option, under a finger too
     expect(await small([
       editor.locator(".dimmer-alone label"),
@@ -934,7 +929,6 @@ test.describe("touch and keyboard", () => {
 
     await openTemplate(page, "Gobo / optique seul");
     await editor.getByRole("checkbox", { name: "Lyre Un" }).check();
-    await editor.getByRole("button", { name: "+ Ajouter le canal" }).tap();
     const goboSlot = editor.getByLabel("pas 1 · Lyre Un · Gobo Wheel · fonction", { exact: true });
     await expect(goboSlot).toBeVisible();
     expect(await small([goboSlot])).toEqual([]);

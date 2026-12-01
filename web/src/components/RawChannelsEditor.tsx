@@ -75,13 +75,10 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
   const found = channelsByName(all, picked);
   const names = preset === "gobo" ? opticsFirst(found) : found;
   /** The channel asked for when it is offered, else the template's (the dimmer, the gobo wheel), else the first. */
-  const chosen = (() => {
-    if (names.some((n) => n.name === channelName)) return channelName;
-    const wantedName = preset === "dimmer"
-      ? names.find((n) => targetsNamed(all, picked, n.name).some(({ channel }) => channel.attribute === "intensity"))?.name
-      : preset === "gobo" ? names.find((n) => /gobo/i.test(n.name))?.name : undefined;
-    return wantedName ?? names[0]?.name ?? "";
-  })();
+  const presetName = preset === "dimmer"
+    ? names.find((n) => targetsNamed(all, picked, n.name).some(({ channel }) => channel.attribute === "intensity"))?.name
+    : preset === "gobo" ? names.find((n) => /gobo/i.test(n.name))?.name : undefined;
+  const chosen = names.some((n) => n.name === channelName) ? channelName : presetName ?? names[0]?.name ?? "";
   const byNumber = picked.length > 0 && names.length === 0;
   const chosenLabel = chosen === DIMMER_FUNCTION ? t.partial.fnDimmer : chosen;
   /** The ticked fixtures the choice leaves out, each told by its name (with the dimmer it has under another one). */
@@ -119,10 +116,11 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
     ? picked.map((id) => ({ target: { fixture: id, offset }, channel: undefined }))
     : targetsNamed(all, picked, chosen);
   const fresh = wanted.filter(({ target }) => !value?.targets.some((x) => x.fixture === target.fixture && x.offset === target.offset));
-  const add = () => {
-    if (!fresh.length) return;
-    const starts = fresh.map(({ channel }) => defaultRawValue(channel));
-    const targets = fresh.map((x) => x.target);
+  const add = () => addTargets(chosen, fresh);
+  const addTargets = (name: string, list: typeof fresh) => {
+    if (!list.length) return;
+    const starts = list.map(({ channel }) => defaultRawValue(channel));
+    const targets = list.map((x) => x.target);
     const next = value ? { ...value, targets: [...value.targets, ...targets], steps: value.steps.map((row) => [...row, ...starts]) } : { targets, steps: [starts] };
     // a fixture added with a value that differs from the channel's keeps its own column, for good (never read again while typing)
     // only for the channels this add made differ: one the user merged by hand stays merged when another channel is added
@@ -130,10 +128,16 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
     setSplitKeys((now) => new Set([...now, ...[...splitKeysOf(next.targets, all, next.steps)].filter((key) => !before.has(key))]));
     onChange(next);
     // the next channel not yet on every ticked fixture is offered: adding the channels of a model is a run of clicks
-    const later = names.slice(names.findIndex((n) => n.name === chosen) + 1).find((n) => targetsNamed(all, picked, n.name).some(({ target }) => !value?.targets.some((x) => x.fixture === target.fixture && x.offset === target.offset)));
+    const later = names.slice(names.findIndex((n) => n.name === name) + 1).find((n) => targetsNamed(all, picked, n.name).some(({ target }) => !value?.targets.some((x) => x.fixture === target.fixture && x.offset === target.offset)));
     if (later) setChannelName(later.name);
-    setAdded({ channel: chosenLabel, count: fresh.length });
+    setAdded({ channel: name === DIMMER_FUNCTION ? t.partial.fnDimmer : name, count: list.length });
   };
+  // a gobo or dimmer template: the channel it is about comes with the fixtures, one click less (the ones it leaves out stay to pick)
+  useEffect(() => {
+    if (!preset || !presetName) return;
+    addTargets(presetName, targetsNamed(all, picked, presetName).filter(({ target }) => !value?.targets.some((x) => x.fixture === target.fixture && x.offset === target.offset)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- when the ticked fixtures change, not at every edit of the look
+  }, [picked]);
   const removeColumn = (c: RawColumn) => {
     if (!value) return;
     setAdded(undefined);
