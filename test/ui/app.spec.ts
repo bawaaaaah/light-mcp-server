@@ -7390,6 +7390,123 @@ test("manual calibration: aiming on a standby that went live unheard is refused 
   expect(errors.filter((e) => !/Failed to load resource.*position\.aim/.test(e))).toEqual([]);
 });
 
+test("manual calibration: applying on a standby that went live unheard is refused by the server, writes nothing and asks for the confirmation", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  // the socket stays up, but the topic's state messages are held back: the panel is not told that the output went live
+  let hold = false;
+  await page.routeWebSocket(/\/api\/ws/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => server.send(message));
+    server.onMessage((message) => {
+      if (hold && typeof message === "string" && message.includes("light:state")) return;
+      ws.send(message);
+    });
+  });
+  const corrections: { apply?: boolean; requireStandby?: boolean }[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/commands/calibration.correct")) corrections.push(r.postDataJSON() as { apply?: boolean; requireStandby?: boolean });
+  });
+  await login(page);
+  const spot = await calSetup(page);
+  try {
+    await asDesk(page, "output.standby", { on: true });
+    const box = await calOpenManual(page, { confirm: false, aim: false });
+    await expect(box.getByTestId("cal-output")).toContainText("Sortie en veille");
+    await box.getByLabel("Repère").selectOption("marque");
+    await box.getByRole("button", { name: "Viser le repère" }).click();
+    const pad = box.locator(".calibration-pad .xy .pad");
+    await expect.poll(() => calManual(page)).not.toBeNull();
+    const center = (await calManual(page))!;
+    await pad.focus();
+    for (let i = 0; i < 3; i++) await pad.press("ArrowRight");
+    await expect.poll(async () => Math.round(((await calManual(page))!.pan - center.pan) * 540 * 10) / 10).toBe(0.6);
+    await box.getByRole("button", { name: "Mesurer l'écart" }).click();
+    await expect(box.getByTestId("manual-gap")).toContainText("avant");
+    // measuring on a standby moves nothing, so it asks for no check
+    expect(corrections).toEqual([expect.objectContaining({ apply: false })]);
+    expect(corrections[0]).not.toHaveProperty("requireStandby");
+    const before = (await calHead(page)).orientation;
+    hold = true;
+    await asDesk(page, "output.standby", { on: false }); // live, and nothing says it to the panel
+    await page.waitForTimeout(700);
+    await expect(box.getByTestId("cal-output")).toContainText("Sortie en veille");
+    await box.getByRole("button", { name: "Appliquer" }).click();
+    // refused when the server applied it: nothing written, the panel says « live » and asks
+    await expect(box.getByTestId("cal-output")).toContainText("Sortie en direct");
+    await expect(box.getByRole("group", { name: "La lyre va bouger en direct" })).toBeVisible();
+    expect(corrections).toHaveLength(2);
+    expect(corrections[1]).toMatchObject({ apply: true, requireStandby: true });
+    expect((await calHead(page)).orientation).toEqual(before);
+  } finally {
+    hold = false;
+    await asDesk(page, "output.standby", { on: false }).catch(() => undefined);
+    await calRestore(page, spot);
+  }
+  // the only errors are the refusal of the correction
+  expect(errors.filter((e) => !/Failed to load resource.*calibration\.correct/.test(e))).toEqual([]);
+});
+
+test("manual calibration: a pad drag refused mid-gesture sends one refused write, then nothing, and asks for the confirmation", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  let hold = false;
+  await page.routeWebSocket(/\/api\/ws/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => server.send(message));
+    server.onMessage((message) => {
+      if (hold && typeof message === "string" && message.includes("light:state")) return;
+      ws.send(message);
+    });
+  });
+  await login(page);
+  const spot = await calSetup(page);
+  const writes: { requireStandby?: boolean }[] = [];
+  let release!: () => void;
+  const firstWrite = new Promise<void>((resolve) => { release = resolve; });
+  try {
+    await asDesk(page, "output.standby", { on: true });
+    const box = await calOpenManual(page, { confirm: false, aim: false });
+    await expect(box.getByTestId("cal-output")).toContainText("Sortie en veille");
+    await box.getByLabel("Repère").selectOption("marque");
+    await box.getByRole("button", { name: "Viser le repère" }).click();
+    const pad = box.locator(".calibration-pad .xy .pad");
+    await expect(pad).toBeVisible();
+    await pad.scrollIntoViewIfNeeded();
+    const before = await calManual(page);
+    // the first write of the drag is held on the wire: the refusal comes while the finger is still moving
+    await page.route("**/api/plugins/light/commands/position.set", async (route) => {
+      writes.push(route.request().postDataJSON() as { requireStandby?: boolean });
+      if (writes.length === 1) await firstWrite;
+      await route.continue();
+    });
+    hold = true;
+    await asDesk(page, "output.standby", { on: false }); // live, and nothing says it to the panel
+    const r = (await pad.boundingBox())!;
+    const y = r.y + r.height / 2;
+    await page.mouse.move(r.x + r.width * 0.3, y);
+    await page.mouse.down();
+    await expect.poll(() => writes.length).toBe(1);
+    for (let i = 4; i <= 8; i++) await page.mouse.move(r.x + r.width * (i / 10), y); // pending behind the held write
+    release(); // refused now, mid-drag
+    await expect(box.getByTestId("cal-output")).toContainText("Sortie en direct");
+    await expect(box.getByRole("group", { name: "La lyre va bouger en direct" })).toBeVisible();
+    await page.mouse.move(r.x + r.width * 0.9, y); // the finger goes on: nothing more is sent
+    await page.mouse.up();
+    await page.waitForTimeout(500);
+    expect(writes).toEqual([expect.objectContaining({ requireStandby: true })]);
+    expect(await calManual(page)).toEqual(before); // the head stayed
+  } finally {
+    release();
+    hold = false;
+    await page.unroute("**/api/plugins/light/commands/position.set").catch(() => undefined);
+    await asDesk(page, "output.standby", { on: false }).catch(() => undefined);
+    await calRestore(page, spot);
+  }
+  // the only errors are the refusal of the one write
+  expect(errors.filter((e) => !/Failed to load resource.*position\.set/.test(e))).toEqual([]);
+});
+
 test("manual calibration: a live output said by a refused aim is not kept when the link is then cut", async ({ page }) => {
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1400, height: 900 });
@@ -10702,6 +10819,34 @@ test("motion pad: latest write wins on a slow link and shared polling sleeps at 
   } finally {
     release();
     await page.unroute("**/api/plugins/light/commands/position.set");
+    await api(page, "position.home", {}).catch(() => undefined);
+  }
+  expect(errors).toEqual([]);
+});
+
+test("motion pad: a dashboard pad never asks the server to check the standby", async ({ page }) => {
+  const errors = watchErrors(page);
+  const bodies: Record<string, unknown>[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/commands/position.set")) bodies.push(r.postDataJSON() as Record<string, unknown>);
+  });
+  await login(page);
+  await api(page, "look.stopall");
+  await api(page, "position.home", {});
+  const pad = page.locator(".xy .pad").first();
+  await expect(pad.getByTestId("xy-sent-dot")).toBeVisible();
+  try {
+    const box = (await pad.boundingBox())!;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width * 0.2, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.6, y, { steps: 4 });
+    await page.mouse.up();
+    await pad.focus();
+    await pad.press("ArrowRight");
+    await expect.poll(() => bodies.length).toBeGreaterThan(1);
+    for (const body of bodies) expect(body).not.toHaveProperty("requireStandby");
+  } finally {
     await api(page, "position.home", {}).catch(() => undefined);
   }
   expect(errors).toEqual([]);
