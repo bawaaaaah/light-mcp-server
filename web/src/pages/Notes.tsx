@@ -42,7 +42,9 @@ export function NotesPage(): ReactElement {
         savedKey.current = null;
         if (saved && !found.some((n) => noteKey(n) === saved)) {
           const active = document.activeElement;
-          if (!active || active === document.body || active.closest(".note-group")) search.current?.focus();
+          // only from the saved note's own row (or nowhere): another note opened meanwhile keeps its focus
+          const row = active instanceof HTMLElement ? active.closest<HTMLElement>("li[data-note-key]") : null;
+          if (!active || active === document.body || row?.dataset.noteKey === saved) search.current?.focus();
         }
       })
       .catch((e: Error) => { if (current) setError(e.message); });
@@ -110,7 +112,7 @@ export function NotesPage(): ReactElement {
               const key = noteKey(n);
               const pending = saving.has(key);
               return (
-                <li key={key}>
+                <li key={key} data-note-key={key}>
                   <strong>{n.name}</strong>
                   {editing[key] !== undefined ? (
                     <form
