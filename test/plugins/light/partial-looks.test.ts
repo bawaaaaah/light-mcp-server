@@ -214,14 +214,18 @@ describe("partial looks: raw machine channels, the last launched wins", () => {
     expect(changes).to.deep.equal([3, 5]);
   });
 
-  it("with tracks, a look stopped with an exit fade gives the gobo back to the playing one at once", () => {
-    const { show, partial, dmx } = setup(true);
+  it("with tracks, a look stopped with an exit fade keeps its gobo to the end of that fade (amended on 2026-12-01)", () => {
+    const { show, partial, dmx, advance } = setup(true);
     partial("a", { [GOBO]: 3 });
     partial("b", { [GOBO]: 5 }, { exitFade: 2 });
     show.go("a");
     show.go("b");
     expect(dmx().gobo).to.equal(5);
     show.stop("b");
+    expect(dmx().gobo).to.equal(5);
+    advance(1900);
+    expect(dmx().gobo).to.equal(5);
+    advance(200);
     expect(dmx().gobo).to.equal(3);
   });
 

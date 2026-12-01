@@ -245,13 +245,15 @@ describe("fadeable tracks: composition (composeTracks)", () => {
     expect([read(0.3), read(0.5), read(1)]).to.deep.equal([200, 50, 50]);
   });
 
-  it("holds a queued look's machine channel to the end, and an active look takes it back at once", () => {
+  it("holds a queued look's machine channel to the end of its exit, unless a later look plays at half or more", () => {
     const r = resolved(venue(), "gobo");
     const read = (...layers: TrackLayer[]) => composeTracks(r, tracks(r, ["Dimmer"]), layers, opts).get(5);
     // an outgoing gobo towards a look that does not write it: held to the very end of its exit
     expect(read({ ...layer("x", 0.05, { look: "a", raw: [[5, 30]] }), queued: true }, layer("x", 0.95, { look: "b", raw: [[6, 80]] }))).to.equal(30);
-    // a look stopped while another plays: the playing one has it back at once
-    expect(read(layer("a", 1, { raw: [[5, 30]] }), { ...layer("b", 0.95, { raw: [[5, 20]] }), queued: true })).to.equal(30);
+    // a look stopped with an exit fade while another plays: it keeps the channel to the end of that fade
+    expect(read(layer("a", 1, { raw: [[5, 30]] }), { ...layer("b", 0.05, { raw: [[5, 20]] }), queued: true })).to.equal(20);
+    // a look leaving that was launched before a playing one: the playing one keeps it
+    expect(read({ ...layer("a", 0.95, { raw: [[5, 30]] }), queued: true }, layer("b", 1, { raw: [[5, 20]] }))).to.equal(20);
     // a look entering alone has nothing to switch from: at once
     expect(read(layer("b", 0.05, { raw: [[5, 20]] }))).to.equal(20);
     // two looks entering, both under half: the heavier, the later on equal weights
