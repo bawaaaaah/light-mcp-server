@@ -7310,6 +7310,40 @@ test("manual calibration: a standby remembered across a lost link is not kept wh
   expect(errors.filter((e) => !/net::ERR_FAILED \(.*\/api\/plugins\/light\/state\)/.test(e))).toEqual([]);
 });
 
+test("manual calibration: while the link is cut, a remembered standby is not kept and aiming asks for the confirmation", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  let down = false;
+  const sockets: WebSocketRoute[] = [];
+  await page.routeWebSocket(/\/api\/ws/, (ws) => {
+    if (down) {
+      void ws.close();
+      return;
+    }
+    sockets.push(ws);
+    ws.connectToServer();
+  });
+  await login(page);
+  const spot = await calSetup(page);
+  try {
+    await asDesk(page, "output.standby", { on: true });
+    const box = await calOpenManual(page, { confirm: false, aim: false });
+    await expect(box.getByTestId("cal-output")).toContainText("Sortie en veille");
+    await expect(box.getByRole("button", { name: "Viser le repère" })).toBeVisible();
+    // the link is cut and stays cut: another console may go live meanwhile, nothing says it
+    down = true;
+    for (const ws of sockets) void ws.close();
+    await expect(box.getByTestId("cal-output")).not.toContainText("Sortie en veille");
+    await expect(box.getByRole("button", { name: "Viser le repère" })).toHaveCount(0);
+    await expect(box.getByRole("group", { name: "La lyre va bouger en direct" })).toBeVisible();
+  } finally {
+    down = false;
+    await asDesk(page, "output.standby", { on: false }).catch(() => undefined);
+    await calRestore(page, spot);
+  }
+  expect(errors).toEqual([]);
+});
+
 test("manual calibration: the correction pad moves the head around the aim, then the gap is corrected on the mark", async ({ page }) => {
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1400, height: 900 });

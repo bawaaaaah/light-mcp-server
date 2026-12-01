@@ -86,7 +86,7 @@ describe("followTopic", () => {
   it("says a failed read, unless an event or a newer read came since", async () => {
     const f = fake();
     const errors: unknown[] = [];
-    followTopic(f.deps, "t", f.read, () => undefined, (e) => errors.push(e));
+    followTopic(f.deps, "t", f.read, () => undefined, { failed: (e) => errors.push(e) });
     f.reads[0]!.reject("refused");
     await settle();
     expect(errors).to.deep.equal(["refused"]);
@@ -100,5 +100,21 @@ describe("followTopic", () => {
     f.reads[2]!.reject("old");
     await settle();
     expect(errors).to.deep.equal(["refused"]);
+  });
+
+  it("says the loss of the link and drops the reads made before the cut", async () => {
+    const f = fake();
+    const seen: unknown[] = [];
+    let lost = 0;
+    followTopic(f.deps, "t", f.read, (v) => seen.push(v), { lost: () => lost++ });
+    f.link(false); // the first read is still out
+    expect(lost).to.equal(1);
+    f.reads[0]!.resolve("before the cut");
+    await settle();
+    expect(seen).to.deep.equal([]);
+    f.link(true);
+    f.reads[1]!.resolve("after");
+    await settle();
+    expect(seen).to.deep.equal(["after"]);
   });
 });

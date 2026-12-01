@@ -40,7 +40,15 @@ function useStandby(): {
     setKnown(false);
     return lightState();
   }, [attempt]);
-  const state = useTopicRead<{ standby?: boolean } | null>("light:state", read, null, () => setFailed(true));
+  const state = useTopicRead<{ standby?: boolean } | null>("light:state", read, null, {
+    failed: () => setFailed(true),
+    // the link is cut: another console may put the output live and nothing says it, so what was read is no longer
+    // known, and aiming asks for the confirmation until the link is back and read again
+    lost: () => {
+      setKnown(false);
+      setFailed(true);
+    },
+  });
   useEffect(() => {
     if (state) {
       setFailed(false);
