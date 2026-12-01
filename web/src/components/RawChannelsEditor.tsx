@@ -80,8 +80,17 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
   const names = preset === "gobo" ? opticsFirst(found) : found;
   /** The channel asked for when it is offered, else the template's (the dimmer, the gobo wheel), else the first. */
   const presetName = preset === "dimmer"
-    ? names.find((n) => targetsNamed(all, picked, n.name).some(({ channel }) => channel.attribute === "intensity"))?.name
+    // the dimmer function when it is offered, else the name of a dimmer the server designates (the master, not the first intensity channel)
+    ? names.find((n) => n.name === DIMMER_FUNCTION)?.name
+      ?? names.find((n) => targetsNamed(all, picked, n.name).some(({ target, channel }) => dimmerOf(all.find((f) => f.id === target.fixture)!) === channel))?.name
     : preset === "gobo" ? names.find((n) => /gobo/i.test(n.name))?.name : undefined;
+  /** What the template adds for fixtures: their dimmer (the one the server designates), or their gobo wheel (« Gobo Wheel », « Gobo 1 »…): each by its own name. */
+  const templateTargets = (ids: readonly string[]) => (preset === "dimmer"
+    ? targetsNamed(all, ids, DIMMER_FUNCTION)
+    : all.filter((f) => ids.includes(f.id)).flatMap((f) => {
+      const channel = f.channels.find((c) => /gobo/i.test(c.name));
+      return channel ? [{ target: { fixture: f.id, offset: channel.offset }, channel }] : [];
+    }));
   const chosen = names.some((n) => n.name === channelName) ? channelName : presetName ?? names[0]?.name ?? "";
   const byNumber = picked.length > 0 && names.length === 0;
   const chosenLabel = chosen === DIMMER_FUNCTION ? t.partial.fnDimmer : chosen;
@@ -142,24 +151,21 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
   const ticked = useRef<string[]>([]);
   const startedEmpty = useRef(value === undefined);
   const autoOff = useRef(false);
+  const addedByTemplate = useRef(new Set<string>()); // fixture:offset of what the template added itself
   useEffect(() => {
     const newly = picked.filter((id) => !ticked.current.includes(id));
     ticked.current = picked;
     if (!preset || !presetName || !startedEmpty.current || autoOff.current || !newly.length) return;
-    // the dimmer template takes the dimmer the server designates on each fixture, whatever its name; a gobo template the gobo wheel by its name
-    addTargets(presetName, targetsNamed(all, newly, preset === "dimmer" ? DIMMER_FUNCTION : presetName).filter(({ target }) => !value?.targets.some((x) => x.fixture === target.fixture && x.offset === target.offset)), true);
+    const list = templateTargets(newly).filter(({ target }) => !value?.targets.some((x) => x.fixture === target.fixture && x.offset === target.offset));
+    for (const { target } of list) addedByTemplate.current.add(`${target.fixture}:${target.offset}`);
+    addTargets(presetName, list, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- when the ticked fixtures change, not at every edit of the look
   }, [picked]);
   const removeColumn = (c: RawColumn) => {
     if (!value) return;
     setAdded(undefined);
     // the user does not want the template's channel (the one the template adds: its dimmer, its gobo wheel)
-    const templates = c.at.some((i) => {
-      const x = value.targets[i]!;
-      const fixture = all.find((f) => f.id === x.fixture);
-      return preset === "dimmer" ? fixture !== undefined && dimmerOf(fixture)?.offset === x.offset : c.name === presetName;
-    });
-    if (preset && templates) autoOff.current = true;
+    if (c.at.some((i) => addedByTemplate.current.has(`${value.targets[i]!.fixture}:${value.targets[i]!.offset}`))) autoOff.current = true;
     const drop = new Set(c.at);
     const targets = value.targets.filter((_, i) => !drop.has(i));
     onChange(targets.length ? { ...value, targets, steps: value.steps.map((row) => row.filter((_, i) => !drop.has(i))) } : undefined);
@@ -206,7 +212,8 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
       const key = `${fixture.id}:${at}`;
       let read = explained.current.get(key);
       if (!read) {
-        read = cmd<{ intensity?: { dcas?: { id: string; name: string; effective: number }[] } }>("dmx.explain", { universe: fixture.universe, channel: fixture.address + at }).then((e) => e.intensity?.dcas ?? []);
+        // the command takes a universe and a channel, not a fixture: where two fixtures share an address it may speak of the other one
+        read = cmd<{ fixture?: { id: string }; intensity?: { dcas?: { id: string; name: string; effective: number }[] } }>("dmx.explain", { universe: fixture.universe, channel: fixture.address + at }).then((e) => (e.fixture?.id === fixture.id ? e.intensity?.dcas ?? [] : []));
         explained.current.set(key, read);
         read.catch(() => explained.current.delete(key)); // a failed read is tried again next time, not remembered
       }

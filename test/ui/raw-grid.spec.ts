@@ -12,6 +12,8 @@ const FIXTURES = [
   ["rg-b", "Gobo Deux", "Gobo Spot", 320],
   ["rg-c", "Spot 1", "Dimmer One Spot", 340],
   ["rg-e", "Niveaux", "Two Dimmer Spot", 380],
+  ["rg-f", "Spot G1", "Gobo One Spot", 400],
+  ["rg-g", "Barre Master", "Master Spot", 420],
 ] as const;
 const owned: string[] = [];
 const DIM = 7; // the dimmer's offset, in the two models
@@ -268,6 +270,52 @@ test.describe("the raw channels grid, after the interface review", () => {
     await editor.getByRole("checkbox", { name: "Gobo Un" }).check();
     const size = await editor.locator(".raw-byte-label").first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
     expect(size).toBeGreaterThanOrEqual(12);
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
+  test("1. the gobo template resolves the wheel of each newly ticked fixture by its own name", async ({ page }) => {
+    await loginWithPin(page);
+    await openTemplate(page, "Gobo / optique seul");
+    const editor = page.locator(".look-editor");
+    await editor.getByRole("checkbox", { name: "Gobo Un" }).check();
+    await editor.getByRole("checkbox", { name: "Spot G1" }).check(); // its wheel is « Gobo 1 », not « Gobo Wheel »
+    await expect(editor.getByLabel("pas 1 · Gobo Un · Gobo Wheel", { exact: true })).toBeVisible();
+    await expect(editor.getByLabel("pas 1 · Spot G1 · Gobo 1", { exact: true })).toBeVisible();
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
+  test("2. a DCA answer about another fixture is not shown for this one", async ({ page }) => {
+    await page.route("**/commands/dmx.explain", (route) => route.fulfill({ json: { ok: true, result: { fixture: { id: "somebody-else" }, intensity: { dcas: [{ id: "x", name: "Wrong", effective: 0.5 }] } } } }));
+    await loginWithPin(page);
+    await openTemplate(page, "Gradateur seul");
+    const editor = page.locator(".look-editor");
+    await editor.getByRole("checkbox", { name: "Gobo Un" }).check();
+    await expect(editor.getByLabel("pas 1 · Gobo Un · Dimmer", { exact: true })).toBeVisible();
+    await expect(editor.locator(".raw-doses")).toHaveCount(0);
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
+  test("3. a template column removed after « Aucun » still stops the automatic add, known by its targets", async ({ page }) => {
+    await loginWithPin(page);
+    await openTemplate(page, "Gobo / optique seul");
+    const editor = page.locator(".look-editor");
+    await editor.getByRole("checkbox", { name: "Gobo Un" }).check();
+    await expect(editor.getByLabel("pas 1 · Gobo Un · Gobo Wheel", { exact: true })).toBeVisible();
+    await editor.getByRole("button", { name: "Aucun", exact: true }).click();
+    await editor.getByRole("button", { name: /^Supprimer Gobo Un · Gobo Wheel/ }).click();
+    await editor.getByRole("checkbox", { name: "Gobo Deux" }).check();
+    await page.waitForTimeout(500); // an add would come in the frame after the tick: give it the time to show
+    await expect(editor.locator(".raw-steps")).toHaveCount(0);
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
+  test("4. the label and the next channel follow the dimmer the server designates, the master", async ({ page }) => {
+    await loginWithPin(page);
+    await openTemplate(page, "Gradateur seul");
+    const editor = page.locator(".look-editor");
+    await editor.getByRole("checkbox", { name: "Barre Master" }).check(); // « Dimmer 1 » comes first, « Master » carries the light
+    await expect(editor.getByLabel("pas 1 · Barre Master · Master", { exact: true })).toBeVisible();
+    await expect(editor.locator(".raw-pick-hint")).toContainText("Ajouté : Master (1 projecteur)");
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
   });
 

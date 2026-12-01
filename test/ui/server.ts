@@ -69,6 +69,8 @@ copyFileSync(new URL("../fixtures/wash-zones.qxf", import.meta.url), join(dataRo
 copyFileSync(new URL("../fixtures/gobo-spot.qxf", import.meta.url), join(dataRoot, "fixtures", "gobo-spot.qxf")); // not patched either: the partial looks tests patch it themselves
 copyFileSync(new URL("../fixtures/dimmer-one-spot.qxf", import.meta.url), join(dataRoot, "fixtures", "dimmer-one-spot.qxf")); // not patched: the raw grid tests patch it themselves
 copyFileSync(new URL("../fixtures/two-dimmer-spot.qxf", import.meta.url), join(dataRoot, "fixtures", "two-dimmer-spot.qxf")); // not patched: the raw grid tests patch it themselves
+copyFileSync(new URL("../fixtures/gobo-one-spot.qxf", import.meta.url), join(dataRoot, "fixtures", "gobo-one-spot.qxf")); // not patched: the raw grid tests patch it themselves
+copyFileSync(new URL("../fixtures/master-spot.qxf", import.meta.url), join(dataRoot, "fixtures", "master-spot.qxf")); // not patched: the raw grid tests patch it themselves
 copyFileSync(new URL("../fixtures/mode-par.qxf", import.meta.url), join(dataRoot, "fixtures", "mode-par.qxf")); // not patched: the T6 tests patch it themselves
 copyFileSync(new URL("../fixtures/capped-red.qxf", import.meta.url), join(dataRoot, "fixtures", "capped-red.qxf")); // not patched: the ceiling test patches it itself
 writeFileSync(
