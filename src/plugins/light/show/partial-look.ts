@@ -22,6 +22,11 @@ export interface PartialSummary {
   kind: PartialKind;
   /** Whether the look writes a colour or a dimmer: alone, it lights nothing otherwise. */
   lights: boolean;
+  /**
+   * It writes a dimmer and no colour (a dimmer alone, or with a gobo, a move…): alone it lights the fixture without a
+   * colour, which look.dimmerAlone « dark » can prevent; the editor offers that option and warns (decision of 2026-12-01).
+   */
+  dimmerWithoutColour: boolean;
 }
 
 /** The class of a channel from its definition's attribute (venue.fixture.channels `attribute`). */
@@ -41,5 +46,5 @@ export function partialSummary(look: PartialLookParts, classOf: (target: { fixtu
   const lights = classes.has("dimmer") || classes.has("colour");
   const only = (c: RawClass) => classes.size === 1 && classes.has(c);
   const kind: PartialKind = only("machine") ? "gobo" : only("dimmer") ? "dimmer" : only("motion") ? "move" : "partial";
-  return { kind, lights };
+  return { kind, lights, dimmerWithoutColour: classes.has("dimmer") && !classes.has("colour") };
 }

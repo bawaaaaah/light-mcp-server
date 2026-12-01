@@ -495,6 +495,17 @@ test.describe("the editor: templates, several fixtures, percentages, names", () 
     expect(await bytes(request, "pl-a")).toMatchObject({ dim: 0 });
   });
 
+  test("a partial look setting the dimmer and a gobo, no colour, offers the option and warns too", async ({ page, request }) => {
+    await put(request, raw("pl-dim-gobo-white", "PL Gobo et gradateur", { [DIM]: 153, [GOBO]: 20 }));
+    await login(page);
+    await openPage(page, "Show");
+    await page.getByRole("button", { name: "Modifier PL Gobo et gradateur" }).click();
+    const option = page.locator(".look-editor fieldset.dimmer-alone");
+    await expect(option.getByRole("radio", { name: "Allumer sans couleur" })).toBeChecked();
+    await expect(option.locator(".dimmer-alone-warning")).toBeVisible();
+    await page.locator(".look-editor").getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
   test("« Rester éteint » stays visible on a look that also writes a gobo, so it can be undone", async ({ page, request }) => {
     await put(request, { ...raw("pl-dim-gobo", "PL Gradateur gobo", { [DIM]: 153, [GOBO]: 20 }), dimmerAlone: "dark" });
     await login(page);

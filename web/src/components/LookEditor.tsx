@@ -802,7 +802,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
         </div>
       )}
       {/* also on any look where « dark » is chosen (a colour technique, other channels): the option stays visible while it acts */}
-      {(partial?.kind === "dimmer" || look.dimmerAlone === "dark") && (
+      {(partial?.dimmerWithoutColour || look.dimmerAlone === "dark") && (
         <fieldset className="dimmer-alone">
           <legend>{t.partial.dimmerAlone}</legend>
           <label className="inline"><input type="radio" name={dimmerAloneName} checked={look.dimmerAlone !== "dark"} onChange={() => set({ dimmerAlone: undefined })} /> {t.partial.dimmerAloneWhite}</label>
