@@ -241,3 +241,21 @@ test("an address that names no page leaves no entry behind: one back is the page
   await expect(current(page)).toHaveText(/Chants/);
   expect(await hash(page)).toBe("#songs");
 });
+
+test("an address that names no page, typed after a back: one back is still the page before", async ({ page }) => {
+  await login(page);
+  // the new entry is told by the Navigation API (the history keeps its length when entries ahead are replaced)
+  test.skip(!(await page.evaluate(() => "navigation" in window)), "no Navigation API in this browser: the fallback can only read the history's length");
+  await openPage(page, "Chants");
+  await expect(current(page)).toHaveText(/Chants/);
+  await openPage(page, "Réglages");
+  await expect(page.locator("main")).toContainText("Sortie DMX");
+  await page.goBack();
+  await expect(current(page)).toHaveText(/Chants/);
+  await page.evaluate(() => (location.hash = "#nowhere"));
+  await expect.poll(() => hash(page)).toBe("#songs");
+  await expect(current(page)).toHaveText(/Chants/);
+  await page.goBack();
+  await expect(current(page)).toHaveText(/Live/);
+  expect(await hash(page)).toBe("#live");
+});

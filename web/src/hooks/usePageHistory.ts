@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { SIGN_IN_LINK } from "../api";
 import type { Page } from "../app-context";
 import { isPage } from "../nav";
-import { awaitedEcho, guardAfterArrival, guardToDrop, moveOn, needsGuard, stampOf, startAt, type Stamp } from "../page-history";
+import { awaitedEcho, entryAdded, guardAfterArrival, guardToDrop, moveOn, needsGuard, stampOf, startAt, type Stamp } from "../page-history";
 import { closeTopDialog, guardedWindowOpen, watchWindows, windowOpen } from "./useDialogBehaviour";
 
 /** The tab's history as the app wrote it (the rules are in `page-history.ts`): one per document. */
@@ -13,9 +13,14 @@ const place = {
   series: "",
   /** A traversal of the app's own is under way, back to this place (since `at`). */
   expect: undefined as { n: number; at: number } | undefined,
-  /** The history's length at the last look: grown on an arrival, the entry was just typed. */
+  /** The history's length at the last look: grown on an arrival, the entry was just typed (without the Navigation API). */
   length: 0,
+  /** The kind of the last navigation the Navigation API told of (`push`, `traverse`…), read and cleared on each arrival. */
+  navigated: undefined as string | undefined,
 };
+
+/** The browser's Navigation API, where it has one: only its `navigate` event is used. */
+const navigationApi = (): EventTarget | undefined => (window as { navigation?: EventTarget }).navigation;
 
 /** A series no other tab or older page of this tab has drawn (`crypto.randomUUID` needs a secure context, a LAN address is not one). */
 const newSeries = (): string => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
@@ -63,6 +68,10 @@ function start(): void {
   place.series = at.series;
   if (at.write) write("replace", at.write);
   place.length = history.length;
+  // `navigate` comes before the `popstate` of the same move: it says whether the entry is a new one or a traversal
+  navigationApi()?.addEventListener("navigate", (e) => {
+    place.navigated = (e as Event & { navigationType?: string }).navigationType;
+  });
   watchWindows((open) => {
     if (open) ensureGuard();
     // after the effects of the same commit: a page chosen in the drawer has taken the guard's place by then
@@ -100,14 +109,16 @@ export function usePageHistory(page: Page, setPage: (page: Page) => void): void 
     // Every move of the browser in this tab, typed address included, fires `popstate` (before `hashchange` when the
     // address changes): it is decided here.
     const arrive = (e: PopStateEvent) => {
+      const navigated = place.navigated;
+      place.navigated = undefined;
       // a sign-in link pasted into this tab: api.ts reloads the page to read it, and it must reach the reload as it is
       if (SIGN_IN_LINK.test(location.hash)) return;
       const hash = location.hash.slice(1);
-      const grown = history.length > place.length;
+      const added = entryAdded({ api: navigationApi() !== undefined, type: navigated }, history.length > place.length);
       place.length = history.length;
       const expect = awaitedEcho(place.expect, performance.now());
       place.expect = undefined;
-      const move = moveOn({ here: place.here, series: place.series, expect, windowOpen: windowOpen(), grown }, stampOf(e.state), isPage(hash) ? hash : undefined);
+      const move = moveOn({ here: place.here, series: place.series, expect, windowOpen: windowOpen(), added }, stampOf(e.state), isPage(hash) ? hash : undefined);
       switch (move.kind) {
         case "echo":
           place.here = move.here;

@@ -80,8 +80,19 @@ export interface HistoryPlace {
   expect: number | undefined;
   /** A window is open (an editor, the drawer, a question): it is what a move closes, not the page. */
   windowOpen: boolean;
-  /** The history is longer than at the last look: the entry arrived on was just added (an address typed in the tab). */
-  grown: boolean;
+  /** The entry arrived on was just added (an address typed in the tab): see `entryAdded`. */
+  added: boolean;
+}
+
+/**
+ * Whether the entry arrived on was just added by a navigation (an address typed in the tab, even after a back that left
+ * entries ahead) rather than reached by a traversal. The Navigation API says it where the browser has it (Chromium,
+ * WebKit; outside a secure context too): the `navigate` event before the arrival is a `push`. Without it, the history
+ * having grown is the only sign, and it misses an address typed after a back (the entries ahead are replaced, the length
+ * stays) or once the history is at the browser's cap.
+ */
+export function entryAdded(navigation: { api: boolean; type: string | undefined }, grew: boolean): boolean {
+  return navigation.api ? navigation.type === "push" : grew;
 }
 
 export type Move<P extends string = string> =
@@ -118,7 +129,7 @@ export function moveOn<P extends string>(at: HistoryPlace, stamp: Stamp | undefi
     return { kind: "moved", here: known.n, page };
   }
   // an entry with no stamp that was just added is an address typed by hand, one step ahead of the one shown
-  if (!stamp && at.grown) {
+  if (!stamp && at.added) {
     if (at.windowOpen) return { kind: "consume", go: -1 };
     return page === undefined ? { kind: "refuse" } : { kind: "typed", here: at.here + 1, page };
   }

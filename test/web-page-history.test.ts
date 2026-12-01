@@ -1,9 +1,9 @@
 import { expect } from "chai";
-import { awaitedEcho, ECHO_MS, guardAfterArrival, guardToDrop, moveOn, needsGuard, stampOf, startAt } from "../web/src/page-history.js";
+import { awaitedEcho, ECHO_MS, entryAdded, guardAfterArrival, guardToDrop, moveOn, needsGuard, stampOf, startAt } from "../web/src/page-history.js";
 
 describe("page history", () => {
   const S = "series-a";
-  const at = (here: number, { windowOpen = false, expecting, grown = false }: { windowOpen?: boolean; expecting?: number; grown?: boolean } = {}) => ({ here, series: S, windowOpen, expect: expecting, grown });
+  const at = (here: number, { windowOpen = false, expecting, added = false }: { windowOpen?: boolean; expecting?: number; added?: boolean } = {}) => ({ here, series: S, windowOpen, expect: expecting, added });
   const st = (n: number) => ({ n, s: S });
 
   it("reads only the stamps the app writes", () => {
@@ -30,14 +30,14 @@ describe("page history", () => {
     expect(moveOn(at(2, { windowOpen: true }), st(2), "show")).to.deep.equal({ kind: "moved", here: 2, page: "show" });
   });
 
-  it("an address typed by hand (the history grew) is a new entry, or undone when it names no page", () => {
-    expect(moveOn(at(1, { grown: true }), undefined, "settings")).to.deep.equal({ kind: "typed", here: 2, page: "settings" });
-    expect(moveOn(at(1, { grown: true }), undefined, undefined)).to.deep.equal({ kind: "refuse" });
-    expect(moveOn(at(1, { windowOpen: true, grown: true }), undefined, "settings")).to.deep.equal({ kind: "consume", go: -1 });
+  it("an address typed by hand (a new entry) is stamped after the one shown, or undone when it names no page", () => {
+    expect(moveOn(at(1, { added: true }), undefined, "settings")).to.deep.equal({ kind: "typed", here: 2, page: "settings" });
+    expect(moveOn(at(1, { added: true }), undefined, undefined)).to.deep.equal({ kind: "refuse" });
+    expect(moveOn(at(1, { windowOpen: true, added: true }), undefined, "settings")).to.deep.equal({ kind: "consume", go: -1 });
   });
 
   it("an entry whose direction is unknown moves the tab nowhere: it is adopted", () => {
-    // no stamp, and the history did not grow: an entry of an older version, or one a sign-in link set back to null
+    // no stamp, and not a new entry: an entry of an older version, or one a sign-in link set back to null
     expect(moveOn(at(2), undefined, "songs")).to.deep.equal({ kind: "adopt", stamp: undefined, page: "songs" });
     expect(moveOn(at(2, { windowOpen: true }), undefined, "songs")).to.deep.equal({ kind: "adopt", stamp: undefined, page: "songs" });
     expect(moveOn(at(2, { windowOpen: true }), undefined, undefined)).to.deep.equal({ kind: "adopt", stamp: undefined, page: undefined });
@@ -51,7 +51,7 @@ describe("page history", () => {
     expect(moveOn(at(2, { windowOpen: true, expecting: 2 }), st(2), "show")).to.deep.equal({ kind: "echo", here: 2 });
     expect(moveOn(at(2, { expecting: 2 }), st(1), "songs")).to.deep.equal({ kind: "moved", here: 1, page: "songs" });
     // an entry with no stamp is never the echo awaited
-    expect(moveOn(at(1, { expecting: 0, grown: true }), undefined, "songs")).to.deep.equal({ kind: "typed", here: 2, page: "songs" });
+    expect(moveOn(at(1, { expecting: 0, added: true }), undefined, "songs")).to.deep.equal({ kind: "typed", here: 2, page: "songs" });
   });
 
   it("a traversal of its own is awaited only a while: one past the ends of the history never arrives", () => {
@@ -90,5 +90,14 @@ describe("page history", () => {
   it("after an arrival that keeps the page, a window still open gets the guard, else the guard goes", () => {
     expect(guardAfterArrival(true)).to.equal("ensure");
     expect(guardAfterArrival(false)).to.equal("drop");
+  });
+
+  it("a new entry is told by the Navigation API where there is one, else by the history having grown", () => {
+    // typed after a back: the length stays, the API still says push
+    expect(entryAdded({ api: true, type: "push" }, false)).to.equal(true);
+    expect(entryAdded({ api: true, type: "traverse" }, true)).to.equal(false);
+    expect(entryAdded({ api: true, type: undefined }, true)).to.equal(false);
+    expect(entryAdded({ api: false, type: undefined }, true)).to.equal(true);
+    expect(entryAdded({ api: false, type: undefined }, false)).to.equal(false);
   });
 });
