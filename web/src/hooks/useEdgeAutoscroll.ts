@@ -82,7 +82,6 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
   /** One drag's loop: its chain of areas, measured from where the drag is. */
   const session = (onScrolled: (x: number, y: number) => void): EdgeAutoscroller => {
     const chain = scrollChain(ref.current);
-    const band = shownBand(); // read once per drag: the sticky bars do not change while one is held
     // no scroll anchoring while it lasts: the browser would scroll again by what the dragged element moves (it is often
     // the anchor), which moves it again, and so on: a scroll ten times as fast as asked
     // the top speed read once per drag (a media query per frame is a style lookup each time)
@@ -92,7 +91,11 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
       now: () => performance.now(),
       frame: (fn) => requestAnimationFrame(fn),
       cancelFrame: (h) => cancelAnimationFrame(h),
-      areas: () => chain.map((link) => measure(link, band)),
+      // the band read at each frame: pressing a widget not chosen yet opens its panel in the pinned tools, which grow
+      areas: () => {
+        const band = shownBand();
+        return chain.map((link) => measure(link, band));
+      },
       scroll: (i, dx, dy) => chain[i]?.el.scrollBy({ left: dx, top: dy, behavior: "instant" }),
       scrolled: onScrolled,
       maxSpeed: () => maxSpeed,
