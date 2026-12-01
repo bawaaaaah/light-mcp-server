@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { expect, request as pwRequest, test as base, type APIRequestContext, type Dialog, type Locator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
+import { expect, request as pwRequest, test as base, type APIRequestContext, type Locator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
 import { afterResize, openPage } from "./nav.js";
 import { command as runCommand } from "./command.js";
 import { onceDialog, onDialog } from "./dialogs.js";
@@ -167,13 +167,8 @@ async function launchFromSheet(page: Page, name: string): Promise<void> {
 
 /** Leaves the edit mode without saving; what was changed is asked about first, and given up. */
 async function leaveEdit(page: Page): Promise<void> {
-  const giveUp = (dialog: Dialog) => void dialog.accept();
-  page.on("dialog", giveUp);
-  try {
-    await page.getByRole("button", { name: "Quitter sans enregistrer" }).click();
-  } finally {
-    page.off("dialog", giveUp);
-  }
+  onceDialog(page, (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Quitter sans enregistrer" }).click();
 }
 
 /** A bare look for the folder tests, seeded over the five looks of the imported show. */
@@ -7853,7 +7848,7 @@ test("MIDI mapping: learn a note, assign a look, the note starts it", async ({ p
   await expect.poll(async () => ((await api(page, "look.list")) as { id: string; active: boolean }[]).find((l) => l.id === "hole")?.active).toBe(true);
   await page.screenshot({ path: "test-results/midi-mapping.png", fullPage: true });
   await page.getByRole("button", { name: "Modifier hole" }).click();
-  page.once("dialog", (dialog) => void dialog.accept());
+  onceDialog(page, (dialog) => dialog.accept());
   await page.locator(".mapping-editor").getByRole("button", { name: "Supprimer" }).click();
   await expect(page.locator(".midi table tr", { hasText: "hole" })).toHaveCount(0);
   await api(page, "look.stopall");
@@ -13394,13 +13389,13 @@ test.describe("Show, Songs and Notes review", () => {
     const row = page.locator(".snapshots tr").filter({ hasText: "Instantané test" });
     const recall = row.getByRole("button", { name: "Rappeler", exact: true });
     const confirmRecall = async (accept: boolean) => {
-      const handled = page.waitForEvent("dialog").then(async (dialog) => {
-        const message = dialog.message();
-        await (accept ? dialog.accept() : dialog.dismiss());
-        return message;
+      let asked = "";
+      onceDialog(page, (dialog) => {
+        asked = dialog.message();
+        return accept ? dialog.accept() : dialog.dismiss();
       });
       await recall.click();
-      expect(await handled).toMatch(/Rappeler «\s*Instantané test\s*».*état courant sera remplacé/s);
+      await expect.poll(() => asked).toMatch(/Rappeler «\s*Instantané test\s*».*état courant sera remplacé/s);
     };
     await confirmRecall(false);
     expect(recalls).toBe(0);
@@ -13515,7 +13510,7 @@ test.describe("Show, Songs and Notes review", () => {
       await gate;
       await route.fulfill({ json: { result: { looks: [], skipped: [] } } });
     });
-    page.on("dialog", (dialog) => void dialog.accept());
+    onDialog(page, (dialog) => dialog.accept());
     await open(page, "Show");
     const recall = page.locator(".snapshots tr").filter({ hasText: "Instantané test" }).getByRole("button", { name: "Rappeler", exact: true });
     await recall.focus();

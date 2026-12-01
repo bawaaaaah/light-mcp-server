@@ -1,3 +1,4 @@
+import { onceDialog } from "./dialogs.js";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { command } from "./command.js";
 
@@ -261,11 +262,11 @@ test("I7, m5: leaving the edit mode with changes asks first; its buttons have na
     await expect(page.getByRole("button", { name: "Déplacer à gauche" })).toBeVisible();
     await page.getByRole("button", { name: "Déplacer vers le bas" }).click();
     const asked: string[] = [];
-    page.once("dialog", (d) => (asked.push(d.message()), void d.dismiss()));
+    onceDialog(page, (d) => (asked.push(d.message()), d.dismiss()));
     await page.getByRole("button", { name: "Quitter sans enregistrer" }).click();
     await expect.poll(() => asked.length).toBe(1);
     await expect(page.getByRole("button", { name: "Enregistrer", exact: true })).toBeVisible(); // still editing
-    page.once("dialog", (d) => void d.accept());
+    onceDialog(page, (d) => d.accept());
     await page.getByRole("button", { name: "Quitter sans enregistrer" }).click();
     await expect(page.getByRole("button", { name: "Modifier la disposition" })).toBeVisible();
     expect(((await desk(page, "dashboard.list")) as Dashboard[]).find((d) => d.id === "revue")!.widgets[0]!.y).toBe(0); // nothing saved

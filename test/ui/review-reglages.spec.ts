@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
+import { onceDialog } from "./dialogs.js";
 import { openPage } from "./nav.js";
 
 test.beforeEach(async ({ page }) => {
@@ -165,12 +166,12 @@ test("midi: deleting a mapping asks first and keeps it when declined", async ({ 
     await edit.click();
     const dialog = page.getByRole("dialog");
     const questions: string[] = [];
-    page.once("dialog", (d) => { questions.push(d.message()); void d.dismiss(); });
+    onceDialog(page, (d) => { questions.push(d.message()); return d.dismiss(); });
     await dialog.getByRole("button", { name: "Supprimer" }).click();
     await expect.poll(() => questions.length).toBe(1);
     expect(questions[0]).toBe("Supprimer « Suppression test » ?");
     expect(((await api(page, "midi.mapping.list")) as { id: string }[]).some((m) => m.id === "del-ask")).toBe(true);
-    page.once("dialog", (d) => void d.accept());
+    onceDialog(page, (d) => d.accept());
     await dialog.getByRole("button", { name: "Supprimer" }).click();
     await expect.poll(async () => ((await api(page, "midi.mapping.list")) as { id: string }[]).some((m) => m.id === "del-ask")).toBe(false);
   } finally {
@@ -390,7 +391,7 @@ test("midi: the delete question is typeset in English too", async ({ browser }) 
     await openPage(page, "MIDI");
     await page.getByRole("button", { name: /Review mapping/ }).click();
     const questions: string[] = [];
-    page.once("dialog", (d) => { questions.push(d.message()); void d.dismiss(); });
+    onceDialog(page, (d) => { questions.push(d.message()); return d.dismiss(); });
     await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
     await expect.poll(() => questions.length).toBe(1);
     expect(questions[0]).toBe("Delete “Review mapping”?");
