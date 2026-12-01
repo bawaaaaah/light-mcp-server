@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
-import { adoptVenueSharedHistory, migrationHistoryFile, readMigrationHistory } from "../../../src/plugins/light/data/definition-migration-journal.js";
+import { readMigrationHistory } from "../../../src/plugins/light/data/definition-migration-journal.js";
 import { systemContext, type CommandError } from "../../../src/plugins/light/commands/registry.js";
 import type { CorrectionReview, OtherVenueUse, QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands.js";
 import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
@@ -347,17 +347,6 @@ describe("shared definitions: review, history and venue settings", () => {
       expect(() => readMigrationHistory(root, "2026-01-01T00-00-00-000Z-00000000-0000-4000-8000-000000000000-migration", "fixtures/../wash.qxf")).to.throw();
       const restore = await failure(run("library.edit.restore", { id: "shared/wash.qxf", previous: "../../../venues", everyone: true, dryRun: true }));
       expect(restore.message).to.include("Version inconnue");
-    });
-
-    it("takes up the versions an earlier build kept in the editing venue", () => {
-      const stamp = "2026-01-01T00-00-00-000Z-abcdef";
-      const legacy = path.join(root, "backups", "venues", "default", stamp, "fixture-definitions", "shared");
-      mkdirSync(legacy, { recursive: true });
-      writeFileSync(path.join(legacy, "wash.qxf"), wash);
-      adoptVenueSharedHistory(root);
-      expect(readFileSync(path.join(root, "backups", "shared-definitions", stamp, "fixture-definitions", "wash.qxf"), "utf8")).to.equal(wash);
-      expect(existsSync(path.join(legacy, "wash.qxf"))).to.equal(false);
-      expect(migrationHistoryFile("wash.qxf")).to.match(/^definition-migrations\//);
     });
 
     it("never swaps a shared file in use from the trash, even with force", async () => {
