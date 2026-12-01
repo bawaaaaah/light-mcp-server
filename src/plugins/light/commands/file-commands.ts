@@ -4,13 +4,14 @@
  * backups kept on the server. A show is a folder under <dataRoot>/shows and plays on the venue its
  * show.json names; everything is saved as it changes, so « Enregistrer sous » is a copy.
  */
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { withArchivePacker, readArchive, type ArchiveManifest, type RestorePreview, type RestoreResult } from "../data/archive.js";
 import { definitionDirsFor, FixturePolicySchema, type FixturePolicy } from "../data/archive-fixtures.js";
 import { FolderStore, ID_RE, slugify } from "../data/store.js";
 import { settingsOn, showsOnVenue, type ShowSettings } from "../data/show-folders.js";
+import { moveToDeleted } from "../data/move-to-deleted.js";
 import { withDefinitionLocks } from "../venue/definition-lock.js";
 import { PatchedFixtureSchema, type PatchedFixture } from "../venue/venue.js";
 import type { HeadFlips } from "../show/motion-lock.js";
@@ -310,27 +311,27 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
     title: "Supprimer un lieu",
     titleEn: "Delete a venue",
     hints: "D",
-    changes: ["shows"],
+    changes: [],
     description:
       "Moves a venue that no show plays on to data/backups/deleted-venues/ (recoverable by hand: move the folder back under data/venues), with its patch, canvases, zones and own fixture definitions. Refused while a show still plays on it: the error names those shows (point them at another venue with show.venue.set, or give them a copy with show.venue.detach, or delete them). A show whose settings cannot be read refuses it too, named. The open show's venue is always in use.",
     right: "show:admin",
     profiles: ["setup"],
     schema: z.object({ id: z.string() }),
-    run: ({ id }) => withDefinitionLocks(sharedDefinitions, false, () => {
-      knownVenue(id);
-      const users = showsOnVenueOrThrow(s.dataRoot, id).map(({ id: show, settings }) => (settings.name && settings.name !== show ? `${settings.name} (${show})` : show));
-      if (users.length) {
-        throw new CommandError("failed", say(
-          `le lieu « ${id} » sert encore à ${users.length > 1 ? "des shows" : "un show"} : ${users.join(", ")}. Les rattacher à un autre lieu (show.venue.set) ou les supprimer d'abord.`,
-          `venue “${id}” is still used by ${users.length > 1 ? "shows" : "a show"}: ${users.join(", ")}. Point them at another venue (show.venue.set) or delete them first.`,
-        ));
-      }
-      const deletedDir = path.join(backupsDir, "deleted-venues");
-      mkdirSync(deletedDir, { recursive: true });
-      const target = path.join(deletedDir, freeId(`${stamp()}-${id}`, deletedDir));
-      renameSync(path.join(venuesDir, id), target);
-      return { id, movedTo: path.relative(s.dataRoot, target) };
-    }),
+    run: ({ id }) => {
+      knownVenue(id); // before the lock: a venue still being copied says so, rather than « another write is in progress »
+      if (id === s.current().venue) throw new CommandError("failed", say("impossible de supprimer le lieu du show ouvert : ouvrir un autre show d'abord", "the open show's venue cannot be deleted: open another show first"));
+      return withDefinitionLocks(sharedDefinitions, false, () => {
+        const users = showsOnVenueOrThrow(s.dataRoot, id).map(({ id: show, settings }) => (settings.name && settings.name !== show ? `${settings.name} (${show})` : show));
+        if (users.length) {
+          throw new CommandError("failed", say(
+            `le lieu « ${id} » sert encore à ${users.length > 1 ? "des shows" : "un show"} : ${users.join(", ")}. Les rattacher à un autre lieu (show.venue.set) ou les supprimer d'abord.`,
+            `venue “${id}” is still used by ${users.length > 1 ? "shows" : "a show"}: ${users.join(", ")}. Point them at another venue (show.venue.set) or delete them first.`,
+          ));
+        }
+        const target = moveToDeleted(path.join(venuesDir, id), path.join(backupsDir, "deleted-venues"), `${stamp()}-${id}`);
+        return { id, movedTo: path.relative(s.dataRoot, target) };
+      });
+    },
   });
 
   reg.register({
@@ -485,10 +486,7 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
     run: ({ id }) => {
       known(id);
       if (id === s.current().show) throw new Error(say("impossible de supprimer le show ouvert : en ouvrir un autre d'abord", "the open show cannot be deleted: open another one first"));
-      const deletedDir = path.join(backupsDir, "deleted");
-      mkdirSync(deletedDir, { recursive: true });
-      const target = path.join(deletedDir, freeId(`${stamp()}-${id}`, deletedDir));
-      renameSync(showDir(id), target);
+      const target = moveToDeleted(showDir(id), path.join(backupsDir, "deleted"), `${stamp()}-${id}`);
       return { id, movedTo: path.relative(s.dataRoot, target) };
     },
   });

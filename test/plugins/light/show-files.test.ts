@@ -1,7 +1,7 @@
 import express from "express";
 import { EventEmitter, once } from "node:events";
 import { expect } from "chai";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { errorHandler } from "../../../src/core/http-errors.js";
@@ -293,11 +293,12 @@ describe("show files (new, open, duplicate, reset, backups)", () => {
 
     it("refuses a venue a show plays on, naming the shows, and leaves it in place", async () => {
       await run("show.create", { name: "Concert", open: false }); // plays on default, as the open show does
+      await run("show.venue.detach", { show: "default" }); // the open show moves to its copy: "default" is no longer the open venue
       const refused = await run("venue.delete", { id: "default" }).then(() => "deleted", (e: Error) => e);
       expect(refused).to.be.instanceOf(CommandError);
-      expect((refused as Error).message).to.contain("default").and.contain("concert").and.contain("show.venue.set");
+      expect((refused as Error).message).to.contain("default").and.contain("Concert (concert)").and.contain("show.venue.set");
       expect(existsSync(join(dataRoot, "venues", "default"))).to.equal(true);
-      expect((await venues()).find((v) => v.id === "default")!.shows).to.have.members(["default", "concert"]);
+      expect((await venues()).find((v) => v.id === "default")!.shows).to.deep.equal(["concert"]);
     });
 
     it("refuses an unknown venue, and a venue while a show cannot be read", async () => {
@@ -313,6 +314,49 @@ describe("show files (new, open, duplicate, reset, backups)", () => {
         (e: Error) => expect(e.message).to.contain("abime"),
       );
       expect(existsSync(join(dataRoot, "venues", "default"))).to.equal(true);
+    });
+
+    it("refuses the open show's venue, with the guard of its own", async () => {
+      const refused = await run("venue.delete", { id: "default" }).then(() => "deleted", (e: Error) => e.message);
+      expect(refused).to.match(/lieu du show ouvert|open show's venue/);
+      expect(existsSync(join(dataRoot, "venues", "default"))).to.equal(true);
+    });
+
+    it("refuses an id that is not one, before touching the disk", async () => {
+      mkdirSync(join(dataRoot, "x"), { recursive: true });
+      for (const id of ["../x", "a/b", ".."]) {
+        const refused = await run("venue.delete", { id }).then(() => "deleted", (e: Error) => e.message);
+        expect(refused, id).to.match(/lieu inconnu|unknown venue/);
+      }
+      expect(existsSync(join(dataRoot, "x"))).to.equal(true);
+      expect(existsSync(join(dataRoot, "venues", "default"))).to.equal(true);
+    });
+
+    it("refuses a venue being copied, until the copy is published", async () => {
+      await run("show.create", { name: "Concert", open: false });
+      const detaching = run("show.venue.detach", { show: "concert" }); // its copy "concert" is hidden while it is made
+      const refused = await run("venue.delete", { id: "concert" }).then(() => "deleted", (e: Error) => e.message);
+      await detaching;
+      expect(refused).to.match(/copie de ce lieu est en cours|copy of this venue is in progress/);
+      expect(existsSync(join(dataRoot, "venues", "concert"))).to.equal(true);
+    });
+
+    it("keeps an underscore and a 64-character id in the name of the entry it moves to", async () => {
+      await emptyDefault();
+      const long = "v" + "0123456789".repeat(6) + "abc";
+      for (const id of ["salle_a", long]) {
+        cpSync(join(dataRoot, "venues", "default"), join(dataRoot, "venues", id), { recursive: true });
+        const moved = (await run("venue.delete", { id })) as { movedTo: string };
+        expect(moved.movedTo.endsWith(`-${id}`), moved.movedTo).to.equal(true);
+        expect(existsSync(join(dataRoot, moved.movedTo))).to.equal(true);
+      }
+    });
+
+    it("moves a show the same way (one helper): the id is kept as it is", async () => {
+      mkdirSync(join(dataRoot, "shows", "brouillon_2"), { recursive: true });
+      writeFileSync(join(dataRoot, "shows", "brouillon_2", "show.json"), JSON.stringify({ name: "B", venue: "default" }));
+      const moved = (await run("show.delete", { id: "brouillon_2" })) as { movedTo: string };
+      expect(moved.movedTo.endsWith("-brouillon_2")).to.equal(true);
     });
 
     it("needs the administrator right, as show.delete does", () => {

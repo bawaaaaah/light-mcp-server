@@ -42,7 +42,7 @@ const UNMEASURED: Record<string, string> = {
   "library.merge": "needs two definitions of one model in the library (library.test.ts)",
   "library.unalias": "needs a model alias left by library.merge (library.test.ts)",
   "history.undo": "needs an activity line of a change (history.test.ts); history.restore is measured",
-  "venue.delete": "removes a venue no show plays on: only venue.list shows it, which no measured domain reads (show-files.test.ts)",
+  "venue.delete": "removes a venue no show plays on and declares no domain: no screen shows a venue that is not the open one (show-files.test.ts)",
   "show.apply": "declares `show`: a proposal can hold any put",
   "show.revert": "declares `show`, like show.apply",
 };
