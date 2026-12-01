@@ -142,10 +142,13 @@ for (const [width, height] of [
             };
             const y = g.top + g.height / 2;
             // just past the cell's right edge, at the glyph's height: the next cell, never this arrow
-            return { right: [1, 2, 4].map((dx) => hitAt(cell.right + dx, y)), under: [1, 3, 6].map((dy) => hitAt(g.left + g.width / 2, top + dy)) };
+            const line = el.closest(".limits")!.getBoundingClientRect();
+            return { line: [line.left + 3, line.right - 3].map((x) => hitAt(x, y)), right: [1, 2, 4].map((dx) => hitAt(cell.right + dx, y)), under: [1, 3, 6].map((dy) => hitAt(g.left + g.width / 2, top + dy)) };
           });
           for (const hit of probe.right) expect(hit, `DCA ${k + 1}: right of its cell`).not.toBe("this arrow");
           for (const hit of probe.under) expect(hit, `DCA ${k + 1}: under the glyph, the top of M or F`).toMatch(/^(mute|flash)/);
+          // and the whole line of limits answers for it, end to end (a target bound to its line, not to the glyph)
+          for (const hit of probe.line) expect(hit, `DCA ${k + 1}: the line of limits is the target`).toBe("this arrow");
         }
         // the last arrow at the bottom of the window (the window ends 12 px under it): its bubble opens above it, inside the window
         const mark = marks.nth(last / 2 - 1);
@@ -179,8 +182,8 @@ test("a small phone held sideways (480 x 320): a wide widget takes the whole row
     await withDcas(page, [{ name: "Face" }, { name: "Large", w: 6 }, { name: "Plus large", w: 12 }, { name: "Douche", w: 2 }], async () => {
       const grid = page.locator(".dgrid");
       await expect(grid).not.toHaveClass(/\bfine\b/);
-      const columns = await grid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length);
-      expect(columns, "fewer than 6 columns of 88 px fit: the case where a 6-wide widget overflowed").toBeLessThan(6);
+      // fewer than 6 columns of 88 px fit (5): the case where a 6-wide widget made an implicit column
+      expect(Math.floor(((await grid.boundingBox())!.width + 2) / 89), "the columns of 88 px that fit").toBeLessThan(6);
       const g = (await grid.boundingBox())!;
       for (const k of [1, 2]) {
         const cell = (await page.locator(".dgrid .cell").nth(k).boundingBox())!;
