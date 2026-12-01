@@ -1,5 +1,7 @@
 import { expect } from "chai";
 import { activeFunction, activeRange, functionText } from "../src/plugins/light/venue/active-function.js";
+import { functionAt } from "../src/plugins/light/venue/heads.js";
+import type { FixtureChannel } from "../src/plugins/light/venue/qxf-import.js";
 import { rangeAt, rangeNeighbours } from "../web/src/fader-functions.js";
 
 // Synthetic channels only: a wheel of numbered slots and a strobe with its speeds.
@@ -47,27 +49,44 @@ describe("active function (T12): the range a DMX value is in", () => {
     expect(activeFunction([], 10)).to.equal(undefined);
   });
 
-  it("takes the range that starts lowest when two overlap, then the narrowest, whatever the declared order", () => {
-    const wide = { min: 0, max: 255, name: "Dimmer" };
-    const inner = { min: 100, max: 120, name: "Strobe" };
-    const sameStartNarrow = { min: 100, max: 110, name: "Short" };
+  it("takes the range that starts highest when two overlap, then the narrowest, whatever the declared order", () => {
+    const wide = { min: 0, max: 255, name: "Rotation" };
+    const inner = { min: 100, max: 120, name: "Gobo shake" };
+    const sameEndNarrow = { min: 100, max: 110, name: "Short" };
     for (const order of [[wide, inner], [inner, wide]]) {
-      expect(activeRange(order, 110)?.name).to.equal("Dimmer");
-      expect(activeRange(order, 200)?.name).to.equal("Dimmer");
+      expect(activeRange(order, 110)?.name).to.equal("Gobo shake"); // the nested range is the one named
+      expect(activeRange(order, 100)?.name).to.equal("Gobo shake"); // chosen by its min, it shows itself
+      expect(activeRange(order, 99)?.name).to.equal("Rotation");
+      expect(activeRange(order, 121)?.name).to.equal("Rotation");
     }
-    for (const order of [[inner, sameStartNarrow], [sameStartNarrow, inner]]) {
+    for (const order of [[inner, sameEndNarrow], [sameEndNarrow, inner]]) {
       expect(activeRange(order, 105)?.name).to.equal("Short"); // same start: the narrower
-      expect(activeRange(order, 115)?.name).to.equal("Strobe"); // past the narrow one
+      expect(activeRange(order, 115)?.name).to.equal("Gobo shake"); // past the narrow one
     }
     const partial = [{ min: 0, max: 50, name: "Low" }, { min: 40, max: 90, name: "High" }];
-    expect(activeRange(partial, 45)?.name).to.equal("Low");
-    expect(activeRange(partial, 60)?.name).to.equal("High");
-    expect(activeRange([...partial].reverse(), 45)?.name).to.equal("Low");
+    expect(activeRange(partial, 45)?.name).to.equal("High");
+    expect(activeRange(partial, 30)?.name).to.equal("Low");
+    expect(activeRange([...partial].reverse(), 45)?.name).to.equal("High");
   });
 
-  it("keeps the first declared of two identical ranges", () => {
-    const first = { min: 5, max: 9, name: "First" };
-    expect(activeRange([first, { ...first, name: "Second" }], 7)).to.equal(first);
+  it("breaks a tie of bounds by name, then keeps the first declared", () => {
+    const [zeta, alpha] = [{ min: 5, max: 9, name: "Zeta" }, { min: 5, max: 9, name: "Alpha" }];
+    expect(activeRange([zeta, alpha], 7)).to.equal(alpha);
+    expect(activeRange([alpha, zeta], 7)).to.equal(alpha);
+    const first = { min: 5, max: 9, name: "Same" };
+    const second = { ...first };
+    expect(activeRange([first, second], 7)).to.equal(first);
+    expect(activeRange([second, first], 7)).to.equal(second);
+  });
+
+  it("is the rule heads.ts functionAt follows: the same range for the same overlapping values", () => {
+    const caps = [
+      { min: 0, max: 255, name: "Rotation", preset: "RotationSlowFast" },
+      { min: 100, max: 120, name: "Gobo shake", preset: "RotationSlowFast" },
+    ];
+    const channel = { name: "Wheel", capabilities: caps } as unknown as FixtureChannel;
+    for (const v of [0, 99, 100, 110, 120, 121, 255]) expect(functionAt(channel, v), String(v)).to.equal(activeRange(caps, v)?.name);
+    expect(functionAt(channel, 110)).to.equal("Gobo shake");
   });
 
   it("words a range: its name when short, its values when it has no name, the values added in full", () => {
@@ -78,8 +97,8 @@ describe("active function (T12): the range a DMX value is in", () => {
   });
 
   it("is the one rule the fader's ladder and range lookup follow", () => {
-    const overlapping = [{ min: 100, max: 120, name: "Strobe" }, { min: 0, max: 255, name: "Dimmer" }];
-    expect(rangeAt(overlapping, 110)?.name).to.equal("Dimmer");
-    expect(rangeNeighbours(overlapping, 110).current?.name).to.equal("Dimmer");
+    const overlapping = [{ min: 0, max: 255, name: "Rotation" }, { min: 100, max: 120, name: "Gobo shake" }];
+    expect(rangeAt(overlapping, 110)?.name).to.equal("Gobo shake");
+    expect(rangeNeighbours(overlapping, 110).current?.name).to.equal("Gobo shake");
   });
 });

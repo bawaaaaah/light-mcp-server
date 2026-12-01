@@ -12,15 +12,22 @@ export interface NamedBounds extends Bounded {
 }
 
 /**
- * The range a DMX value is in, if any. Overlapping ranges: the one that starts lowest wins (the order a fader's ladder lists them
- * in), then the narrowest, then the first declared (only identical bounds tie): the answer does not depend on the order of the definition otherwise.
- * A value outside every range (NaN included) is in none.
+ * The one rule between overlapping ranges, for every place that names the range a value is in (the active function, the ladder of a fader, `functionAt` of
+ * heads.ts; the gobo slots of gobo-projection.ts keep their own, older rule: the first declared paints, a tested behaviour of the live preview): the range that starts highest wins (a nested « Gobo shake » 100-120 inside a
+ * « Rotation » 0-255 is the one named, and a range chosen by its `min` shows itself), then the narrowest, then the name (code points:
+ * the order of the XML decides nothing), then the first declared. A comparator for `sort` (stable): negative when `a` takes precedence.
  */
-export function activeRange<T extends Bounded>(ranges: readonly T[], value: number): T | undefined {
+export const byPrecedence = (a: Bounded & { name?: string }, b: Bounded & { name?: string }): number => {
+  const [x, y] = [a.name ?? "", b.name ?? ""];
+  return b.min - a.min || a.max - a.min - (b.max - b.min) || (x < y ? -1 : x > y ? 1 : 0);
+};
+
+/** The range a DMX value is in, if any, by `byPrecedence`; a value outside every range (NaN included) is in none. */
+export function activeRange<T extends Bounded & { name?: string }>(ranges: readonly T[], value: number): T | undefined {
   let best: T | undefined;
   for (const r of ranges) {
     if (!(value >= r.min && value <= r.max)) continue;
-    if (!best || r.min < best.min || (r.min === best.min && r.max - r.min < best.max - best.min)) best = r;
+    if (!best || byPrecedence(r, best) < 0) best = r;
   }
   return best;
 }
