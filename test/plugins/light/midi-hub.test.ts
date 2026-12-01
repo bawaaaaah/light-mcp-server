@@ -238,8 +238,14 @@ describe("MIDI hub", () => {
 
   it("takes the next free port when its own is held, and says which", async () => {
     // On a Mac, the system's own network MIDI session usually holds 5004.
-    const squatter = new RtpMidiSession({ name: "occupied", port: 0 });
-    const wanted = await squatter.start();
+    // a pair low enough that its fallback pairs (+2 .. +8) are valid ports: the system may hand out any port
+    let squatter = new RtpMidiSession({ name: "occupied", port: 0 });
+    let wanted = await squatter.start();
+    while (wanted > 60000) {
+      squatter.stop();
+      squatter = new RtpMidiSession({ name: "occupied", port: 0 });
+      wanted = await squatter.start();
+    }
     const hub = new MidiHub({ inputs: [], rtp: { enabled: true, port: wanted, name: "hub", advertise: false } }, { native: null });
     try {
       await hub.start();
@@ -249,6 +255,25 @@ describe("MIDI hub", () => {
     } finally {
       hub.stop();
       squatter.stop();
+    }
+  });
+
+  it("does not try fixed ports when a system port was asked for and the session failed", async () => {
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- put back as it was
+    const real = RtpMidiSession.prototype.start;
+    const ports: number[] = [];
+    RtpMidiSession.prototype.start = async function (this: RtpMidiSession) {
+      ports.push((this as unknown as { options: { port: number } }).options.port);
+      throw Object.assign(new Error("address already in use"), { code: "EADDRINUSE" });
+    };
+    const hub = new MidiHub({ inputs: [], rtp: { enabled: true, port: 0, name: "hub", advertise: false } }, { native: null });
+    try {
+      await hub.start();
+      expect(ports).to.deep.equal([0]); // not 0, 2, 4...
+      expect(hub.status().rtp.error).to.match(/address already in use/);
+    } finally {
+      RtpMidiSession.prototype.start = real;
+      hub.stop();
     }
   });
 

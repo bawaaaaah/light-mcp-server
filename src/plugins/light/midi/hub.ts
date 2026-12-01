@@ -219,7 +219,8 @@ export class MidiHub extends EventEmitter {
         this.rtpPort = await session.start();
       } catch (err) {
         this.rtpError = `port ${port} : ${(err as Error).message}`;
-        if ((err as NodeJS.ErrnoException).code === "EADDRINUSE") continue;
+        // a system port (0) was already retried by the session itself: fixed ports 2, 4, 6... would be a wrong guess
+        if (wanted !== 0 && (err as NodeJS.ErrnoException).code === "EADDRINUSE") continue;
         break;
       }
       this.rtp = session;
