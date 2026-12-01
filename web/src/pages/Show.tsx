@@ -332,7 +332,7 @@ export function ShowPage(): ReactElement {
       g.members.looks.length && plural(g.members.looks.length, t.groupLooksOne, t.groupLooksMany),
       fixtures && plural(fixtures, t.groupFixturesOne, t.groupFixturesMany),
       g.members.groups.length && plural(g.members.groups.length, t.groupSubGroupsOne, t.groupSubGroupsMany),
-      channels && `${channels} ${t.fadersCount}`,
+      channels && plural(channels, t.groupFadersOne, t.groupFadersMany),
     ].filter(Boolean).join(" · ") || "—";
   };
   /** « ✖ 2 erreurs · ⚠ 4 alertes », or « ✔ Rien à signaler »: a check mark above six warnings misled. */
