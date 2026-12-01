@@ -37,6 +37,8 @@ jobs:
       - run: npm ci
       - name: Typecheck (server and web)
         run: npm run typecheck && npx tsc --noEmit -p web
+      - name: Lint
+        run: npm run lint
       - name: Tests
         run: npm test
       - name: Build
