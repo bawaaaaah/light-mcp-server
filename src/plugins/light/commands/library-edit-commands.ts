@@ -12,7 +12,7 @@ import { FolderStore, stableStringify } from "../data/store.js";
 import { settingsOn, showsOnVenue, unreadableWhy } from "../data/show-folders.js";
 import { PatchedFixtureSchema, type PatchedFixture } from "../venue/venue.js";
 import { AliasSchema, aliasOf } from "../venue/aliases.js";
-import { decodeDefinition, encodeDefinition, readDefinitionText } from "../venue/definition-files.js";
+import { decodeDefinition, encodeDefinition, legacyNamesOf, readDefinitionText } from "../venue/definition-files.js";
 import { folderOf, freeFileName, libraryId, otherVenuesUsing, writeWhole } from "../venue/library.js";
 import type { FixtureCarried } from "../venue/mode-change.js";
 import { fixtureNameKey, isGenericDimmer } from "../venue/names.js";
@@ -179,17 +179,19 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
   /** The corrections tied to this definition, here and in the other venues using a shared file, carried over
    * when it is mechanical and named otherwise (decision of 2026-12-01). */
   function correctionsPlan(old: FixtureDefinition, def: FixtureDefinition, impactTarget: string, moved: ReadonlySet<string>,
-    otherVenues: readonly (OtherVenueUse & { ids: string[] })[], blockers: string[]) {
+    otherVenues: readonly (OtherVenueUse & { ids: string[] })[], blockers: string[], legacy: { manufacturer: string; model: string } | undefined) {
     const reviews: CorrectionReview[] = [];
     const groups: CorrectionGroup[] = [];
     const key = modelKeyOrUndefined(old.manufacturer, old.model);
+    const legacyKey = legacy && modelKeyOrUndefined(legacy.manufacturer, legacy.model);
+    const records = (found: (ModelOverrides | undefined)[]) => [...new Map(found.flatMap((m) => m ? [[m.id, m] as const] : [])).values()];
     const usesTarget = (manufacturer: string, model: string) => path.resolve(venue.definitionFileFor(manufacturer, model)?.path ?? "") === path.resolve(impactTarget);
     const visit = (where: { venue: string; name: string }, root: string, live: boolean,
-      model: ModelOverrides | undefined, fixtures: readonly PatchedFixture[]) => {
+      found: readonly ModelOverrides[], fixtures: readonly PatchedFixture[]) => {
       const review: CorrectionReview = { ...where, carried: [], lost: [] };
       const models: Replacement<ModelOverrides>[] = [];
       const patched: Replacement<PatchedFixture>[] = [];
-      if (model) {
+      for (const model of found) {
         const { overrides, carried, lost } = carryCorrections(old, def, model.overrides);
         review.lost.push(...lost);
         // A carried setting, or a wheel key dropped so it cannot land on another slot, rewrites the record.
@@ -215,9 +217,10 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       if (models.length) groups.push({ dir: root + "/models", kind: "models", live, changes: models });
       if (patched.length) groups.push({ dir: root + "/fixtures", kind: "fixtures", live, changes: patched });
     };
+    // The model records are found as the venue finds them: through aliases, then the legacy Latin-1 spelling.
+    const users = venue.fixtures.list().filter((fixture) => usesTarget(fixture.manufacturer, fixture.model)).sort(byId);
     visit({ venue: s.venue(), name: say("ce lieu", "this venue") }, "venues/" + path.basename(venue.store.root), true,
-      key && usesTarget(old.manufacturer, old.model) ? venue.models.get(key) : undefined,
-      venue.fixtures.list().filter((fixture) => usesTarget(fixture.manufacturer, fixture.model)).sort(byId));
+      records([...users.map((fixture) => venue.modelRecord(fixture)), usesTarget(old.manufacturer, old.model) ? venue.modelRecord(old) : undefined]), users);
     for (const use of otherVenues) {
       const root = "venues/" + use.venue;
       const read = <T>(file: string, schema: z.ZodType<T>): T | undefined => {
@@ -230,8 +233,11 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
           return undefined;
         }
       };
-      visit(use, root, false, key ? read(`models/${key}.json`, ModelOverridesSchema) : undefined,
-        use.ids.flatMap((id) => read(`fixtures/${id}.json`, PatchedFixtureSchema) ?? []));
+      const fixtures = use.ids.flatMap((id) => read(`fixtures/${id}.json`, PatchedFixtureSchema) ?? []);
+      const model = (k: string | undefined) => k ? read(`models/${k}.json`, ModelOverridesSchema) : undefined;
+      // As venue.modelRecord: the patched names' key, then the definition's, then its legacy spelling.
+      const resolve = (names: { manufacturer: string; model: string }) => model(modelKeyOrUndefined(names.manufacturer, names.model)) ?? model(key) ?? model(legacyKey);
+      visit(use, root, false, records([...fixtures.map(resolve), resolve(old)]), fixtures);
     }
     return { reviews, groups };
   }
@@ -327,7 +333,8 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       }
     }
     const { writes, ...records } = definitionReferenceChanges(impact.remaps, impact.inverse, impact.writes, venue.canvases.list().sort(byId), shows);
-    const corrections = old && !changedName ? correctionsPlan(old, def, impactTarget, new Set(impact.writes.map(({ before }) => before.id)), otherVenues, blockers)
+    const corrections = old && !changedName ? correctionsPlan(old, def, impactTarget, new Set(impact.writes.map(({ before }) => before.id)), otherVenues, blockers,
+      current && legacyNamesOf(old, current.encoding))
       : { reviews: [], groups: [] };
     const here = records.shows.find((show) => show.id === openShow);
     const local = [...(here?.carried ?? []), ...records.canvases];

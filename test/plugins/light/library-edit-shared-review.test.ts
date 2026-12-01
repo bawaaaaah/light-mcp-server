@@ -124,6 +124,28 @@ describe("shared definitions: review, history and venue settings", () => {
         ["fixtures/wash.qxf", `venues/${elsewhere.venue}/models/${key}.json`, `venues/default/models/${key}.json`].sort());
     });
 
+    it("re-signs the model record kept under the legacy Latin-1 spelling, found as the venue finds it", async () => {
+      const latin = wash.replace('encoding="UTF-8"', 'encoding="ISO-8859-1"').replace("<Manufacturer>Synthetic</Manufacturer>", "<Manufacturer>Société Fictive</Manufacturer>")
+        .replace("<Model>Review Wash</Model>", "<Model>Lyre Éclat</Model>");
+      writeFileSync(path.join(root, "fixtures", "latin.qxf"), Buffer.from(latin, "latin1"));
+      plugin.venue.refreshDefinitions(true);
+      const broken = (name: string) => Buffer.from(name, "latin1").toString("utf8");
+      const names = { manufacturer: broken("Société Fictive"), model: broken("Lyre Éclat") };
+      plugin.venue.fixtures.put({ id: "latin", name: "Latin", ...names, mode: "3 Channel", universe: 1, address: 30 });
+      const def = parseQxf(latin);
+      const legacy = modelKey(names.manufacturer, names.model);
+      expect(legacy).not.to.equal(modelKey(def.manufacturer, def.model));
+      plugin.venue.models.put({ id: legacy, ...names, overrides: { dependencies: { "mode:3 Channel": { signature: modeSignature({ def, mode: def.modes[0]! }), rules: [{ selector: 1, min: 0, max: 127, blocked: [0] }] } } } });
+      const source: QxfEditSource = { kind: "library", id: "shared/latin.qxf", action: "edit" };
+      const opened = await open(source);
+      channel(opened, "Gobo").capabilities[1]!.name = "Stars";
+      const reviewed = await plan(opened, { everyone: true }, source);
+      expect(reviewed.corrections.map(({ carried }) => carried)).to.deep.equal([["dépendances du mode « 3 Channel »"]]);
+      await run("library.edit", { source, draft: opened.draft, version: opened.version, token: reviewed.token, everyone: true });
+      const after = parseQxf(Buffer.from(readFileSync(path.join(root, "fixtures", "latin.qxf"))).toString("latin1"));
+      expect(plugin.venue.models.get(legacy)?.overrides.dependencies?.["mode:3 Channel"]?.signature).to.equal(modeSignature({ def: after, mode: after.modes[0]! }));
+    });
+
     it("re-keys a wheel slot whose range moves and names what cannot be carried, behind its own agreement", async () => {
       plugin.venue.models.put(settings());
       const opened = await open();
