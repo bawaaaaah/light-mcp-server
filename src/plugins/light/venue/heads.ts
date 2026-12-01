@@ -156,7 +156,7 @@ export const aboveCeiling = (ceilings: ReadonlyMap<number, number>, offset: numb
 
 /** The function ranges of a channel that hold at least one value of `min`..`max`, by priority: the one that starts highest, then the narrowest. */
 function functionRanges(ch: FixtureChannel | undefined, min: number, max: number): FixtureChannel["capabilities"] {
-  return (ch?.capabilities ?? []).filter((c) => c.max >= min && c.min <= max && runsFunction(c)).sort(byPrecedence);
+  return (ch?.capabilities ?? []).filter((c) => c.max >= min && c.min <= max && runsFunction(c)).sort((a, b) => byPrecedence(a, b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)); // identical bounds: by name here, the XML order decides nothing (a safety rule; the active function keeps the declared order)
 }
 
 /** The name of the range a value falls in, when that range runs a function (« Sound » for 220 in 0-127 Red / 128-191 Strobe / 192-255 Sound); between overlapping functions, the one that starts highest. */

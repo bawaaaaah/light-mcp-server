@@ -35,7 +35,7 @@ export function ChannelFaderWidget({ w, env }: WidgetProps): ReactElement {
         {Math.round(f.level * 100)}%<Sent level={glide.faders[f.id]} />
       </span>
       {/* under the value, whatever the width: the ladder beside the track needs two cells */}
-      <ActiveFunction ranges={ranges} value={dmxOf(f.level, f.range)} label={`${t.channelFader} ${f.name}`} />
+      {ranges?.length ? <ActiveFunction ranges={ranges} value={dmxOf(f.level, f.range)} label={`${t.channelFader} ${f.name}`} /> : null}
       <small className="limits">
         {f.channels.length} {t.channelsShort}
       </small>

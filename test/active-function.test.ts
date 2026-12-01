@@ -69,9 +69,9 @@ describe("active function (T12): the range a DMX value is in", () => {
     expect(activeRange([...partial].reverse(), 45)?.name).to.equal("High");
   });
 
-  it("breaks a tie of bounds by name, then keeps the first declared", () => {
+  it("keeps the first declared when the bounds are equal: the name decides nothing", () => {
     const [zeta, alpha] = [{ min: 5, max: 9, name: "Zeta" }, { min: 5, max: 9, name: "Alpha" }];
-    expect(activeRange([zeta, alpha], 7)).to.equal(alpha);
+    expect(activeRange([zeta, alpha], 7)).to.equal(zeta);
     expect(activeRange([alpha, zeta], 7)).to.equal(alpha);
     const first = { min: 5, max: 9, name: "Same" };
     const second = { ...first };

@@ -368,7 +368,7 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
                           <span className="raw-byte-label" aria-hidden>{t.partial.dmx}</span>
                           <input aria-label={cellLabel} type="number" min={0} max={255} value={v} onChange={(e) => setCell(s, c, Number(e.target.value))} />
                         </label>
-                        <ActiveFunction ranges={ranges} value={v} label={cellLabel} />
+                        {ranges?.length ? <ActiveFunction ranges={ranges} value={v} label={cellLabel} /> : null}
                         {ranges?.some((r) => r.artwork) ? (
                           <IllustratedRangePicker ranges={ranges} at={at} label={rangeLabel}
                             anchor={picker?.step === s && picker.column === k ? picker.anchor : undefined}

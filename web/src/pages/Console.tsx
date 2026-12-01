@@ -420,8 +420,9 @@ export function ConsolePage(): ReactElement {
   for (const f of fixtures) for (const c of f.channels) names.set(f.address + c.offset, { fixture: f.name, channel: c.name, ...(c.ranges && { ranges: c.ranges }) });
   const byFixture = patchedOnly && fixtures.length > 0;
 
-  const fader = (ch: number) => {
-    const name = names.get(ch);
+  /** `meta`: the channel of the section it is drawn in (by fixture); two fixtures can overlap on one address, which the table by address cannot tell apart. */
+  const fader = (ch: number, meta?: { fixture: string; channel: string; ranges?: NamedRange[] }) => {
+    const name = meta ?? names.get(ch);
     // a fixture running off the universe: its last channels are never sent, nothing to force
     if (ch > SLOTS)
       return (
@@ -511,7 +512,7 @@ export function ConsolePage(): ReactElement {
               <h3>
                 {f.name} <small>U{f.universe}.{f.address}</small>
               </h3>
-              <div className="fx-ch">{f.channels.map((c) => fader(f.address + c.offset))}</div>
+              <div className="fx-ch">{f.channels.map((c) => fader(f.address + c.offset, { fixture: f.name, channel: c.name, ...(c.ranges && { ranges: c.ranges }) }))}</div>
             </section>
           ))}
         </div>

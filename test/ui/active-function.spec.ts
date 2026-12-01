@@ -202,3 +202,25 @@ test("3. DMX console: the function sits under each value of a channel with funct
     await command(request, "dmx.release", { universe: UNIVERSE, channels: [ADDRESS + GOBO, ADDRESS + STROBE] });
   }
 });
+
+test("4. DMX console by fixture: two fixtures on one address each keep their own channel, so the gobo wheel names its function and the dimmer shows none", async ({ page, request }) => {
+  // the wheel of the first (offset 2) and the dimmer of the second (offset 0) are the same DMX address
+  const [first, second, wheelAt] = [{ id: "af-ov-a", name: "Sonde Un", address: 440 }, { id: "af-ov-b", name: "Sonde Deux", address: 442 }, 442];
+  for (const f of [first, second]) await command(request, "venue.fixture.put", { fixture: { ...f, manufacturer: "Test", model: "Function Probe", mode: "Standard", universe: UNIVERSE } });
+  try {
+    await command(request, "dmx.set", { universe: UNIVERSE, values: { [wheelAt]: 25 } });
+    await loginWithPin(page);
+    await openPage(page, "Console DMX");
+    await page.getByRole("combobox", { name: "Univers" }).selectOption(String(UNIVERSE));
+    const wheel = page.getByRole("region", { name: first.name }).locator(".ch").nth(GOBO);
+    const dimmer = page.getByRole("region", { name: second.name }).locator(".ch").nth(0);
+    await expect(wheel.locator(".val")).toHaveText("25");
+    await expect(wheel.locator(".active-function-text")).toHaveText("Gobo 2");
+    await expect(wheel.locator("input[type=range]")).toHaveAttribute("aria-label", `${wheelAt} ${first.name} Gobo Wheel`);
+    await expect(dimmer.locator(".val")).toHaveText("25");
+    await expect(dimmer.locator(".active-function")).toHaveCount(0);
+  } finally {
+    await command(request, "dmx.release", { universe: UNIVERSE, channels: [wheelAt] });
+    for (const f of [first, second]) await command(request, "venue.fixture.delete", { id: f.id });
+  }
+});
