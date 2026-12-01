@@ -3,7 +3,19 @@ import { DialogStack } from "../dialog-stack";
 import { wrappedFocus } from "../focus-trap";
 
 /** The overlays open now: an editor can open another over itself, and only the top one answers the keyboard. */
-const dialogs = new DialogStack<object>();
+const dialogs = new DialogStack<{ back: () => void }>();
+
+/**
+ * The browser's back button, with a window open: the window is what goes, not the page under it. Calls the way out of
+ * the window on top (the one that asks before it loses a draft, or none for an editor that has only its own buttons:
+ * then nothing is lost and nothing closes). Returns whether a window was open, i.e. whether back was answered.
+ */
+export function closeTopDialog(): boolean {
+  const top = dialogs.top();
+  if (!top) return false;
+  top.back();
+  return true;
+}
 /** The page's scroll lock as it was before the first overlay opened, put back when the last one closes. */
 let pageOverflow = "";
 
@@ -32,7 +44,7 @@ export function useDialogBehaviour(
   useEffect(() => {
     if (!active) return;
     const opener = document.activeElement as HTMLElement | null;
-    const me = {};
+    const me = { back: () => close.current?.() };
     if (dialogs.push(me).first) pageOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     (first.current?.() ?? box.current?.querySelector<HTMLElement>("input, select, textarea, button"))?.focus({ preventScroll: true });

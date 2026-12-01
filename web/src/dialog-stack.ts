@@ -20,6 +20,11 @@ export class DialogStack<T> {
     return { wasTop, last: this.items.length === 0 };
   }
 
+  /** The window over all the others, or undefined when none is open. */
+  top(): T | undefined {
+    return this.items[this.items.length - 1];
+  }
+
   isTop(item: T): boolean {
     return this.items[this.items.length - 1] === item;
   }

@@ -61,6 +61,56 @@ test("the first page opens in place: back from the second is the first, one more
   await expect.poll(() => page.url()).toBe("about:blank");
 });
 
+test.describe("back with a window open", () => {
+  const drawer = (page: Page) => page.getByRole("dialog", { name: "Navigation" });
+
+  test("closes the drawer and leaves the page where it is", async ({ page }) => {
+    await page.setViewportSize({ width: 820, height: 1000 });
+    await login(page);
+    await openPage(page, "Chants");
+    await expect(current(page)).toHaveText(/Chants/);
+    await page.getByRole("button", { name: "Ouvrir le menu" }).click();
+    await expect(drawer(page)).toBeVisible();
+    await page.goBack();
+    await expect(drawer(page)).toBeHidden();
+    await expect(current(page)).toHaveText(/Chants/);
+    expect(await hash(page)).toBe("#songs");
+  });
+
+  test("keeps a look editor open with its draft: nothing is lost behind the page", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await login(page);
+    await openPage(page, "Chants");
+    await openPage(page, "Show", true);
+    await page.getByRole("button", { name: "+ Nouveau look" }).click();
+    const editor = page.getByRole("dialog");
+    await expect(editor).toBeVisible();
+    const name = editor.getByRole("textbox").first();
+    await name.fill("Brouillon de retour");
+    await page.goBack();
+    // the window answers first: it stays, with what was typed, and the address names the page that stays
+    await expect(editor).toBeVisible();
+    await expect(name).toHaveValue("Brouillon de retour");
+    await expect(current(page)).toHaveText(/Show/);
+    expect(await hash(page)).toBe("#show");
+  });
+
+  test("asks before a definition draft is lost", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await login(page, "9999");
+    await openPage(page, "Chants");
+    await openPage(page, "Bibliothèque", true);
+    await page.getByRole("button", { name: "Nouvelle définition" }).click();
+    const editor = page.getByRole("dialog", { name: "Éditeur de définition", exact: true });
+    await expect(editor).toBeVisible();
+    await editor.getByRole("textbox", { name: "Fabricant" }).fill("Brouillon de retour");
+    await page.goBack();
+    await expect(page.getByRole("dialog", { name: /abandonner les modifications/ })).toBeVisible();
+    await expect(editor).toBeVisible();
+    expect(await hash(page)).toBe("#library");
+  });
+});
+
 const focused = (page: Page) => page.evaluate(() => document.activeElement?.tagName ?? "");
 
 test("with a mouse, the token field has the focus at load", async ({ page }) => {

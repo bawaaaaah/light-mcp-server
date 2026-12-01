@@ -8,6 +8,7 @@ import { newerBuild } from "./freshness";
 import { ReservedPage } from "./components/ReservedPage";
 import { LockToastHost, MotionLockButton } from "./components/MotionLockButton";
 import { I18n } from "./i18n-context";
+import { closeTopDialog } from "./hooks/useDialogBehaviour";
 import { useDrawer, useNarrow } from "./nav-drawer";
 import { directAccount, PAGES } from "./nav";
 import { NavGroups, SessionFoot } from "./components/AppNav";
@@ -308,6 +309,12 @@ export function App(): ReactElement | null {
     const follow = () => {
       const next = location.hash.slice(1) as Page;
       if (next === pageRef.current) return;
+      // a window is open (an editor, the drawer): back closes it the way its own buttons would (asking before a draft is lost),
+      // and the address goes back to the page that stays
+      if (closeTopDialog()) {
+        history.pushState(null, "", `#${pageRef.current}`);
+        return;
+      }
       // a page the role may not open is shown reserved, as at a reload; an address that names no page is put right
       if (PAGES.includes(next)) setPage(next);
       else history.replaceState(null, "", `#${pageRef.current}`);
