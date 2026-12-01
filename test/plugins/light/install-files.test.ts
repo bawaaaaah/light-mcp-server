@@ -78,6 +78,12 @@ describe("installation archive and file restore", () => {
     expect(Array.from(decoded.files.get("private/example.adg")!)).to.deep.equal([250, 0, 20, 128]);
   });
 
+  it("lists the common history of shared definitions", () => {
+    const version = "backups/shared-definitions/2026-01-01T00-00-00-000Z-abcdef/fixture-definitions/shared.qxf";
+    put(source, version, "<FixtureDefinition/>");
+    expect(inventoryInstallFiles(source).some((item) => item.key === version)).to.equal(true);
+  });
+
   it("keeps damaged optional history archival and permits an independent selection despite oversized files", async () => {
     const history = "backups/shows/demo/version/looks/corrupt.json";
     const large = "backups/oversized.lightshow";

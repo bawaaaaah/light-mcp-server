@@ -51,7 +51,7 @@ const BUILTIN_ID = "builtin/generic";
 const MAX_SAME_STRUCTURE = 8;
 
 /** The venue's two library folders (Venue.libraryDirs: its own first, then the shared one). */
-const dirsOf = (venue: Venue): LibraryDirs => ({ venue: venue.libraryDirs[0] ?? "", shared: venue.libraryDirs[1] ?? "" });
+export const dirsOf = (venue: Venue): LibraryDirs => ({ venue: venue.libraryDirs[0] ?? "", shared: venue.libraryDirs[1] ?? "" });
 
 function filesOf(venue: Venue, refresh = true): LibraryFile[] {
   const dirs = dirsOf(venue);
@@ -529,13 +529,24 @@ export function registerLibraryCommands(reg: CommandRegistry, s: LibraryServices
     hints: "",
     changes: ["definitions"],
     description:
-      "Puts a definition of the trash (id from library.trash) back in the folder it came from, under a free name if its own is taken: the shared folder, or its venue's own (another venue's too) while that venue exists; a venue gone since: the shared folder (toShared). Says whether it then wins for its model (winner: it is read before the file in use, displaces, displacesWhere), the other files of the model (copies), and the fixtures whose definition would change that way, here (usedBy) and in other venues (otherVenues): refused unless force when there are some and the files differ (an old version kept by « Remplacer » would otherwise silently take over). When the file displaced is in the same folder (options), as: replace puts that file in the trash and the restored one under its name; as: beside restores it under a name read after it, which changes nothing. dryRun: the plan only.",
+      "Puts a definition of the trash (id from library.trash) back in the folder it came from, under a free name if its own is taken: the shared folder, or its venue's own (another venue's too) while that venue exists; a venue gone since: the shared folder (toShared). Says whether it then wins for its model (winner: it is read before the file in use, displaces, displacesWhere), the other files of the model (copies), and the fixtures whose definition would change that way, here (usedBy) and in other venues (otherVenues): refused unless force when there are some and the files differ (an old version kept by « Remplacer » would otherwise silently take over). When the file displaced is in the same folder (options), as: replace puts that file in the trash and the restored one under its name; as: beside restores it under a name read after it, which changes nothing. dryRun: the plan only. A shared file in use is never swapped this way (throughHistory): its versions are restored with library.edit.restore.",
     right: "show:write",
     profiles: ["setup"],
     schema: z.object({ id: z.string().min(1), as: z.enum(["auto", "replace", "beside"]).default("auto"), force: z.boolean().default(false), dryRun: z.boolean().default(false) }),
     dry: (a) => a.dryRun,
     run: ({ id, as, force, dryRun }, ctx) => withDefinitionLocks(venue.libraryDirs, dryRun, () => {
       const { plan, dir, displaced, changes } = restorePlan(id, as);
+      // A shared file in use changes only through its history, with the editor's preview, report and blocks
+      // (decision of 2026-12-01): neither « replace » nor force may swap it from the trash.
+      const throughHistory = changes && plan.folder === "shared" && as !== "beside";
+      const historyMessage = say(
+        `${plan.file} servirait aux appareils qui utilisent le fichier partagé. Ouvrez « Modifier la définition » et restaurez une version depuis son historique, ou restaurez-la à côté.`,
+        `${plan.file} would serve the fixtures using the shared file. Open “Edit definition” and restore a version from its history, or restore it beside.`,
+      );
+      if (throughHistory) {
+        if (dryRun) return { ...plan, restored: false, refused: true, throughHistory: true, message: historyMessage };
+        throw new CommandError("failed", historyMessage, { ...plan, throughHistory: true });
+      }
       // « replace » is the explicit yes to the change; « beside » changes nothing
       const refused = changes && as === "auto";
       if (dryRun) return { ...plan, restored: false, refused: refused && !force };

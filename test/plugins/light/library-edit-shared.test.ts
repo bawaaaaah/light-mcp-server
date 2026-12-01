@@ -97,8 +97,7 @@ describe("shared definitions edited in place", () => {
     expect(unchosen.requiresEveryone).to.equal(true);
     expect(unchosen.blockers.join("\n")).to.include("Modifier pour tous");
     const reviewed = await plan(shared, opened, { everyone: true });
-    expect(reviewed.otherVenues.map(({ venue, fixtures, shows }) => ({ venue, fixtures, shows: shows.map(({ id }) => id) })))
-      .to.deep.equal([{ venue: elsewhere.venue, fixtures: ["Far"], shows: [elsewhere.show] }]);
+    expect(reviewed.otherVenues).to.deep.equal([{ venue: elsewhere.venue, name: "le lieu de « Elsewhere »", fixtures: ["Far"], modes: ["2 Channel"], touched: [] }]);
     const { token } = unchosen;
     const refused = await run("library.edit", { source: shared, draft: opened.draft, version: opened.version, token, everyone: true })
       .then(() => undefined, (error: CommandError) => error);
@@ -108,7 +107,7 @@ describe("shared definitions edited in place", () => {
     expect(readFileSync(sharedFile(), "utf8")).to.include("Stars").and.not.include("Dots");
     expect(existsSync(ownDir()) ? readdirSync(ownDir()) : []).to.deep.equal([]);
     expect(capabilities()).to.deep.equal(["Open", "Stars"]);
-    expect(listTrash(root).map(({ folder, reason }) => ({ folder, reason }))).to.deep.equal([{ folder: "shared", reason: "replaced" }]);
+    expect(listTrash(root)).to.deep.equal([]);
     expect((await open(shared)).versions.map(({ stamp }) => stamp)).to.deep.equal([saved.previous]);
     await run("show.open", { id: elsewhere.show });
     expect(plugin.venue.fixtures.get("far")?.model).to.equal("Probe Spot");
@@ -172,7 +171,8 @@ describe("shared definitions edited in place", () => {
     expect(reviewed.blockers.join("\n")).to.include("shows qui le partagent");
     const saved = await save(shared, opened, { everyone: true, confirmShared: true });
     expect(plugin.runtime.faders.get("gobo")?.channels).to.deep.equal([{ fixture: "spot", offset: 0 }]);
-    const receipt = readMigrationHistory(root, saved.previous!, "fixtures/probe.qxf", "default");
+    const receipt = readMigrationHistory(root, saved.previous!, "fixtures/probe.qxf");
+    expect(receipt?.venue).to.equal("default");
     expect(receipt?.files.get("fixtures/probe.qxf")?.before?.toString("utf8")).to.equal(spot);
     expect((await open(shared)).versions.find(({ stamp }) => stamp === saved.previous)?.migration).to.equal(true);
     const restore = { id: "shared/probe.qxf", previous: saved.previous, everyone: true, confirmShared: true };

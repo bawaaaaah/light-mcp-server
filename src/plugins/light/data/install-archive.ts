@@ -49,7 +49,7 @@ export function installOwner(name: string): { key: string; kind: InstallKind } |
   }
   if (base === "backups") {
     if (id === "deleted-definitions" && parts.length === 4 && (file === "meta.json" || file.endsWith(".qxf"))) return { kind: "trash", key: parts.slice(0, 3).join("/") };
-    if ((parts.length === 2 && name.endsWith(".lightshow")) || (["shows", "venues", "private", "deleted", "deleted-venues"].includes(id) && parts.length >= 4 && /\.(json|qxf)$/.test(name)) || (/^restore-[\w-]+$/.test(id) && ["show","venue","fixtures"].includes(folder) && /\.(json|qxf)$/.test(name))) return { kind: "history", key: name };
+    if ((parts.length === 2 && name.endsWith(".lightshow")) || (["shows", "venues", "private", "deleted", "deleted-venues", "shared-definitions"].includes(id) && parts.length >= 4 && /\.(json|qxf)$/.test(name)) || (/^restore-[\w-]+$/.test(id) && ["show","venue","fixtures"].includes(folder) && /\.(json|qxf)$/.test(name))) return { kind: "history", key: name };
   }
   const machineKind = base === "settings" ? "setting" : base === "users" ? "user" : base === "roles" ? "role" : base === "secrets" ? "secret" : undefined;
   if (machineKind && parts.length === 2 && id?.endsWith(".json")) return { key: name, kind: machineKind };

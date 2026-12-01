@@ -458,17 +458,19 @@ describe("fixture library (T20b)", () => {
     };
     const V2 = SPOT.replace('<Mode Name="Basic">', '<Mode Name="Basic 2">');
 
-    it("1: restoring the old version « Remplacer » kept says it would win, and asks before changing a fixture's definition", async () => {
+    it("1: restoring the old version « Remplacer » kept says it would win, and sends a shared file in use to its history, even with force", async () => {
       await put("spot", "Test", "Spot 7", "Standard");
       await run("fixture.definition.add", { name: "spot.qxf", xml: V2, replace: true });
       const trash = ((await run("library.trash")) as { id: string }[])[0]!.id;
       // back as spot-2.qxf, read before spot.qxf: it would take over for the patched spot
       const plan = (await run("library.restore", { id: trash, dryRun: true })) as Record<string, unknown>;
       expect(plan).to.deep.include({ file: "spot-2.qxf", winner: true, displaces: "spot.qxf", identical: false, copies: ["shared/spot.qxf"], usedBy: [{ id: "spot", name: "SPOT" }], refused: true });
-      expect((await failure(run("library.restore", { id: trash }))).detail).to.deep.include({ force: true });
+      expect(plan).to.deep.include({ throughHistory: true });
+      expect((await failure(run("library.restore", { id: trash }))).detail).to.deep.include({ throughHistory: true });
+      // decision of 2026-12-01: no duplicate spot-2.qxf taking over the shared file in use
+      for (const as of ["auto", "replace"]) expect((await failure(run("library.restore", { id: trash, as, force: true }))).message).to.include("historique");
       expect(existsSync(join(shared(), "spot-2.qxf"))).to.equal(false);
-      await run("library.restore", { id: trash, force: true });
-      expect(plugin.runtime.venue.definitionFor("Test", "Spot 7")!.modes.map((m) => m.name)).to.include("Basic");
+      expect(plugin.runtime.venue.definitionFor("Test", "Spot 7")!.modes.map((m) => m.name)).not.to.include("Basic");
     });
 
     it("1: a restore that would change another venue's definition asks too; one that displaces nothing does not", async () => {
@@ -601,12 +603,11 @@ describe("fixture library (T20b)", () => {
       await put("spot", "Test", "Spot 7", "Standard");
       await run("fixture.definition.add", { name: "spot.qxf", xml: SPOT.replace("<Type>", "<!-- v2 --><Type>").replace('Name="Shutter"', 'Name="Shut"').replace(/>Shutter</g, ">Shut<"), replace: true, force: true });
       const old = ((await run("library.trash")) as { id: string; reason?: string }[]).find((e) => e.reason === "replaced")!.id;
-      expect((await failure(run("library.restore", { id: old }))).message).to.match(/spot-2\.qxf \(partagée\) passerait avant spot\.qxf \(partagée\)/);
+      expect((await failure(run("library.restore", { id: old }))).message).to.include("historique");
       // beside: under a name read after it, nothing changes; in its place: the current one to the trash
       expect(await run("library.restore", { id: old, as: "beside", dryRun: true })).to.deep.include({ file: "spot_old.qxf", winner: false, refused: false });
-      expect(await run("library.restore", { id: old, as: "replace" })).to.deep.include({ file: "spot.qxf", restored: true });
-      expect(readFileSync(join(shared(), "spot.qxf"), "utf8")).to.equal(SPOT);
-      expect(((await run("library.trash")) as { reason?: string }[]).some((e) => e.reason === "replaced")).to.equal(true);
+      expect((await failure(run("library.restore", { id: old, as: "replace" }))).detail).to.deep.include({ throughHistory: true });
+      expect(readFileSync(join(shared(), "spot.qxf"), "utf8")).not.to.equal(SPOT);
     });
 
     it("M7: emptying the trash removes only what was listed; an entry gone since is said", async () => {

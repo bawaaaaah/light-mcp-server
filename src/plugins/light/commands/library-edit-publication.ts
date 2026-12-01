@@ -15,7 +15,8 @@ import { decodeDefinition } from "../venue/definition-files.js";
 import { writeWhole } from "../venue/library.js";
 import { parseQxf } from "../venue/qxf-import.js";
 import { planFixtureReferences, type Remap } from "../venue/mode-change.js";
-import { CanvasSchema, PatchedFixtureSchema } from "../venue/venue.js";
+import { CanvasSchema, PatchedFixtureSchema, type PatchedFixture } from "../venue/venue.js";
+import { ModelOverridesSchema, type ModelOverrides } from "../venue/overrides.js";
 import { referenceBindings } from "./library-edit-bindings.js";
 import { faderImages, lookImages, canvasImages, type ReferenceImages, type RetainedRows } from "./library-edit-reference-images.js";
 import type { DefinitionMigrationWrites, Replacement } from "./library-edit-migration.js";
@@ -27,11 +28,16 @@ interface Publication {
   remaps: ReadonlyMap<string, Remap>;
   inverse: ReadonlyMap<string, Remap>;
   qxf: { target: string; before: Buffer; after: Buffer };
+  /** Venue settings carried over with the definition: the open venue's (live) and, for a shared file, other venues'. */
+  corrections?: readonly CorrectionGroup[];
   allowLosses?: boolean;
   restore?: ReadonlyMap<string, MigrationFile>;
   at?: Date;
   assertSource(): void;
 }
+
+export type CorrectionGroup = { dir: string; live: boolean } & (
+  { kind: "models"; changes: Replacement<ModelOverrides>[] } | { kind: "fixtures"; changes: Replacement<PatchedFixture>[] });
 
 /** Change only the known fields that moved. Schema defaults and unrecognised legacy metadata
  * stay as written, including fields of individual targets. Lossless remaps keep array order. */
@@ -102,7 +108,8 @@ export function prepareDefinitionMigration(input: Publication): PreparedPublicat
       throw new Error("Invalid fixture mode migration: " + before.id);
     }
   }
-  const count = 1 + writes.fixtures.length + writes.canvases.length + writes.shows.reduce((n, show) => n + show.looks.length + show.faders.length + show.emptied.length, 0);
+  const corrections = input.corrections ?? [];
+  const count = 1 + corrections.reduce((n, group) => n + group.changes.length, 0) + writes.fixtures.length + writes.canvases.length + writes.shows.reduce((n, show) => n + show.looks.length + show.faders.length + show.emptied.length, 0);
   if (count > MAX_MIGRATION_MEMBERS) throw new Error("Definition migration exceeds recovery limit");
   let size = qxf.before.length + qxf.after.length;
   const files: MigrationFile[] = [{ file: definitionMemberFile(folder, venueId, path.basename(qxf.target)), before: qxf.before, after: qxf.after }];
@@ -264,6 +271,12 @@ export function prepareDefinitionMigration(input: Publication): PreparedPublicat
     throw new Error("Lossy canvas migration is unavailable");
   }
   accept(venueRoot + "/fixtures", writes.fixtures, PatchedFixtureSchema, venue.fixtures);
+  for (const group of corrections) {
+    // The open venue's records are live; another venue's are files only, and only for a shared definition.
+    if (group.live ? !group.dir.startsWith(venueRoot + "/") : folder !== "shared" || group.dir.startsWith(venueRoot + "/")) throw new Error("Invalid correction migration: " + group.dir);
+    if (group.kind === "models") accept(group.dir, group.changes, ModelOverridesSchema, group.live ? venue.models : undefined);
+    else accept(group.dir, group.changes, PatchedFixtureSchema, group.live ? venue.fixtures : undefined);
+  }
   for (const row of lostHeads) exactCanvases.add(row.id);
   accept(venueRoot + "/canvases", writes.canvases, CanvasSchema, venue.canvases, undefined, exactCanvases, canvasImages);
   acceptHistorical(venueRoot + "/canvases", canvasImages, venue.canvases);

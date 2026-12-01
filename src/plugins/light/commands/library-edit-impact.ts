@@ -1,5 +1,5 @@
-/** Preview a private QXF against the patch. A change requiring live remapping stays blocked until
- * the T6 transaction can include the definition file and every show sharing this venue. */
+/** Preview an edited QXF, private or shared, against the open venue's patch: which fixtures change,
+ * how their stored references move (T6 report), and which edits only relabel functions. */
 import { say } from "../../../core/lang.js";
 import { stableStringify } from "../data/store.js";
 import type { ShowRuntime } from "../show/runtime.js";
@@ -41,6 +41,35 @@ export function movedModes(old: FixtureDefinition | undefined, definition: Fixtu
   }))].sort();
 }
 
+/** The used modes whose references stay in place but whose meaning changes beyond labels (a preset, a range,
+ * the travel, the type or the beam): written in place, they are named in the preview. */
+export function touchedModes(old: FixtureDefinition | undefined, definition: FixtureDefinition, modes: readonly string[]): string[] {
+  return [...new Set(modes.filter((name) => {
+    const before = old && findMode(old, name);
+    const after = findMode(definition, name);
+    return Boolean(before && after) && engineValues(old, before) !== engineValues(definition, after) && !labelsOnly(old!, before!, definition, after!);
+  }))].sort();
+}
+
+/** Engine values with the names of functions (capabilities) left out. */
+function valuesBesideLabels(def: FixtureDefinition, mode: FixtureMode): string {
+  return stableStringify({
+    manufacturer: def.manufacturer, model: def.model, type: def.type,
+    panMax: def.panMax, tiltMax: def.tiltMax, beamAngle: def.beamAngle, beamAngleMin: def.beamAngleMin,
+    mode, channels: mode.channels.map((name) => {
+      const channel = def.channels.get(name);
+      return channel && { ...channel, capabilities: channel.capabilities.map(({ name: _label, ...rest }) => rest) };
+    }),
+  });
+}
+
+/** Only function or capability names change in this mode (decision of 2026-12-01): no report, no confirmation.
+ * Anything else the engine reads (a preset, a range, the travel, the type, the beam) is reviewed. */
+export function labelsOnly(old: FixtureDefinition, before: FixtureMode, definition: FixtureDefinition, after: FixtureMode, overrides?: HeadOverrides): boolean {
+  return before.name === after.name && sameReferences(layout(old, before, overrides), layout(definition, after, overrides)) &&
+    valuesBesideLabels(old, before) === valuesBesideLabels(definition, after);
+}
+
 export function engineValues(def: FixtureDefinition | undefined, mode: FixtureMode | undefined): string {
   if (!def || !mode) return "";
   return stableStringify({
@@ -62,8 +91,8 @@ interface ModeImpact {
 
 export interface FixtureEditImpact {
   usedBy: { id: string; name: string }[];
-  /** Patched fixtures whose engine values change with every offset and head in place (a renamed
-   * capability, for instance). Their stored references stay valid, so no report runs. */
+  /** Patched fixtures whose mode only changes the names of functions or capabilities. Their stored
+   * references and settings keep their meaning, so no report runs. */
   relabelled: string[];
   fixtures: ModeImpact[];
   writes: Replacement<PatchedFixture>[];
@@ -147,7 +176,7 @@ export function fixtureEditImpact(
     const overrides = venue.overridesOf(fixture).heads;
     const oldLayout = layout(def, before, overrides);
     const newLayout = layout(definition, after, overrides);
-    if (after && updated === fixture && sameReferences(oldLayout, newLayout)) {
+    if (after && updated === fixture && def && labelsOnly(def, before, definition, after, overrides)) {
       relabelled.push(fixture.id);
       continue;
     }

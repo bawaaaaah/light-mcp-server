@@ -1,0 +1,322 @@
+import { expect } from "chai";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { EventBus } from "../../../src/core/event-bus.js";
+import { adoptVenueSharedHistory, migrationHistoryFile, readMigrationHistory } from "../../../src/plugins/light/data/definition-migration-journal.js";
+import { systemContext, type CommandError } from "../../../src/plugins/light/commands/registry.js";
+import type { CorrectionReview, OtherVenueUse, QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands.js";
+import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
+import { moveToTrash } from "../../../src/plugins/light/venue/library.js";
+import { modeSignature } from "../../../src/plugins/light/venue/mode-dependencies.js";
+import { modelKey, type ModelOverrides } from "../../../src/plugins/light/venue/overrides.js";
+import { parseQxf } from "../../../src/plugins/light/venue/qxf-import.js";
+import type { QxfDraft } from "../../../src/plugins/light/venue/qxf-edit.js";
+
+// Synthetic definitions only: no real manufacturer or model.
+const wash = `<?xml version="1.0" encoding="UTF-8"?>
+<FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition">
+ <Manufacturer>Synthetic</Manufacturer>
+ <Model>Review Wash</Model>
+ <Type>Moving Head</Type>
+ <Channel Name="Dimmer" Preset="IntensityDimmer"/>
+ <Channel Name="Gobo">
+  <Group Byte="0">Gobo</Group>
+  <Capability Min="0" Max="127">Open</Capability>
+  <Capability Min="128" Max="255">Dots</Capability>
+ </Channel>
+ <Channel Name="Wheel">
+  <Group Byte="0">Colour</Group>
+  <Capability Min="0" Max="63" Color="#ff0000">Red</Capability>
+  <Capability Min="64" Max="255" Color="#0000ff">Blue</Capability>
+ </Channel>
+ <Mode Name="3 Channel">
+  <Channel Number="0">Dimmer</Channel>
+  <Channel Number="1">Gobo</Channel>
+  <Channel Number="2">Wheel</Channel>
+ </Mode>
+</FixtureDefinition>
+`;
+const key = modelKey("Synthetic", "Review Wash");
+const signature = modeSignature({ def: parseQxf(wash), mode: parseQxf(wash).modes[0]! });
+const settings = (): ModelOverrides => ({
+  id: key, manufacturer: "Synthetic", model: "Review Wash",
+  overrides: {
+    dependencies: { "mode:3 Channel": { signature, rules: [{ selector: 1, min: 0, max: 127, blocked: [0] }] } },
+    fadeRanges: { "mode:3 Channel": { signature, rules: [{ offset: 1, min: 0, max: 127 }] } },
+    wheel: { slots: { 64: { off: true } } },
+  },
+});
+
+type Opened = { draft: QxfDraft; version: string; folder?: string; elsewhere?: number; versions: { stamp: string; migration?: boolean }[] };
+type Plan = {
+  id: string; file: string; folder: string; token: string; previous?: string; blockers: string[]; copy: boolean; unchanged: boolean;
+  otherVenues: OtherVenueUse[]; corrections: CorrectionReview[]; requiresCorrections: boolean;
+  migration: { fixtures: { id: string }[]; requiresShared: boolean };
+};
+
+describe("shared definitions: review, history and venue settings", () => {
+  let root: string;
+  let plugin: LightPlugin;
+  const sharedFile = () => path.join(root, "fixtures", "wash.qxf");
+  const ownDir = () => path.join(root, "venues", "default", "fixture-definitions");
+  const ownFiles = () => existsSync(ownDir()) ? readdirSync(ownDir()) : [];
+  const shared: QxfEditSource = { kind: "library", id: "shared/wash.qxf", action: "edit" };
+  const run = <T>(name: string, args: unknown) => plugin.commands.invoke(name, args, systemContext()) as Promise<T>;
+  const failure = (work: Promise<unknown>) => work.then(() => expect.fail("command must fail"), (e: CommandError) => e);
+  const open = (source: QxfEditSource = shared) => run<Opened>("library.edit.open", { source });
+  const plan = (opened: Opened, options: Record<string, unknown> = {}, source: QxfEditSource = shared) =>
+    run<Plan>("library.edit", { source, draft: opened.draft, version: opened.version, dryRun: true, ...options });
+  async function save(opened: Opened, options: Record<string, unknown> = {}, source: QxfEditSource = shared) {
+    const { token, blockers } = await plan(opened, options, source);
+    expect(blockers).to.deep.equal([]);
+    return run<Plan>("library.edit", { source, draft: opened.draft, version: opened.version, token, ...options });
+  }
+  const channel = (opened: Opened, name: string) => opened.draft.channels.find((c) => c.name === name)!;
+  const venueFile = (venue: string, file: string) => path.join(root, "venues", venue, file);
+
+  beforeEach(() => {
+    root = mkdtempSync(path.join(tmpdir(), "light-shared-review-"));
+    mkdirSync(path.join(root, "fixtures"), { recursive: true });
+    writeFileSync(sharedFile(), wash);
+    let config: unknown = { discovery: false, output: { routes: [] }, osc: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } };
+    plugin = new LightPlugin({ eventBus: new EventBus(), dataRoot: root, midiNative: null,
+      config: { get: () => config, set: async (c) => { config = c; } }, now: () => Date.UTC(2026, 0, 1) });
+    plugin.venue.fixtures.put({ id: "wash", name: "Wash", manufacturer: "Synthetic", model: "Review Wash", mode: "3 Channel", universe: 1, address: 1 });
+    plugin.runtime.faders.put({ id: "gobo", name: "Gobo", channels: [{ fixture: "wash", offset: 1 }] });
+  });
+  afterEach(() => {
+    chmodSync(path.join(root, "fixtures"), 0o755);
+    rmSync(root, { force: true, recursive: true });
+  });
+
+  async function otherVenue(name = "Elsewhere", mode = "3 Channel"): Promise<{ show: string; venue: string }> {
+    const { id, venue } = await run<{ id: string; venue: string }>("show.create", { name, venue: "new", open: false });
+    mkdirSync(venueFile(venue, "fixtures"), { recursive: true });
+    writeFileSync(venueFile(venue, "fixtures/far.json"), JSON.stringify({ id: "far", name: "Far", manufacturer: "Synthetic", model: "Review Wash", mode, universe: 1, address: 1 }));
+    return { show: id, venue };
+  }
+  function secondShow(): void {
+    mkdirSync(path.join(root, "shows", "second"), { recursive: true });
+    writeFileSync(path.join(root, "shows", "second", "show.json"), JSON.stringify({ name: "Second", venue: "default" }));
+  }
+
+  describe("venue settings tied to the definition", () => {
+    it("re-signs dependencies and no-fade ranges after a rename, here and in another venue, in one journal", async () => {
+      const elsewhere = await otherVenue();
+      plugin.venue.models.put(settings());
+      mkdirSync(venueFile(elsewhere.venue, "models"), { recursive: true });
+      writeFileSync(venueFile(elsewhere.venue, `models/${key}.json`), JSON.stringify(settings()));
+      const opened = await open();
+      channel(opened, "Gobo").capabilities[1]!.name = "Stars";
+      const reviewed = await plan(opened, { everyone: true });
+      expect(reviewed.requiresCorrections).to.equal(false);
+      expect(reviewed.corrections.map(({ venue, carried }) => ({ venue, carried: carried.length }))).to.deep.equal([
+        { venue: "default", carried: 2 }, { venue: elsewhere.venue, carried: 2 },
+      ]);
+      const saved = await save(opened, { everyone: true });
+      const after = parseQxf(readFileSync(sharedFile(), "utf8"));
+      const resigned = modeSignature({ def: after, mode: after.modes[0]! });
+      expect(plugin.venue.models.get(key)?.overrides.dependencies?.["mode:3 Channel"]?.signature).to.equal(resigned);
+      const far = JSON.parse(readFileSync(venueFile(elsewhere.venue, `models/${key}.json`), "utf8")) as ModelOverrides;
+      expect(far.overrides.fadeRanges?.["mode:3 Channel"]?.signature).to.equal(resigned);
+      expect([...readMigrationHistory(root, saved.previous!, "fixtures/wash.qxf")!.files.keys()].sort()).to.deep.equal(
+        ["fixtures/wash.qxf", `venues/${elsewhere.venue}/models/${key}.json`, `venues/default/models/${key}.json`].sort());
+    });
+
+    it("re-keys a wheel slot whose range moves and names what cannot be carried, behind its own agreement", async () => {
+      plugin.venue.models.put(settings());
+      const opened = await open();
+      const wheel = channel(opened, "Wheel");
+      wheel.capabilities[0]!.max = 31;
+      wheel.capabilities[1]!.min = 32;
+      const reviewed = await plan(opened);
+      expect(reviewed.requiresCorrections).to.equal(true);
+      expect(reviewed.corrections[0]?.carried).to.deep.equal(["case de roue 64 → 32"]);
+      expect(reviewed.corrections[0]?.lost).to.have.length(2); // dependencies and no-fade ranges of a changed mode
+      expect(reviewed.blockers.join("\n")).to.include("ne s’appliqueront plus");
+      const accepted = await plan(opened, { everyone: true, confirmCorrections: true, confirmShared: true });
+      expect(accepted.blockers).to.deep.equal([]);
+      await run("library.edit", { source: shared, draft: opened.draft, version: opened.version, token: accepted.token, everyone: true, confirmCorrections: true, confirmShared: true });
+      expect(plugin.venue.models.get(key)?.overrides.wheel?.slots).to.deep.equal({ 32: { off: true } });
+    });
+  });
+
+  describe("only labels skip the review", () => {
+    it("sends a preset change through the preview, which names the fixtures, with confirmShared for a private file shared between shows", async () => {
+      secondShow();
+      const opened = await open();
+      channel(opened, "Dimmer").preset = "IntensityRed";
+      const reviewed = await plan(opened, { everyone: true });
+      expect(reviewed.migration.fixtures.map((row) => row.id)).to.deep.equal(["wash"]);
+      expect(reviewed.migration.requiresShared).to.equal(true);
+      const { id } = await run<{ id: string }>("library.duplicate", { id: "shared/wash.qxf", sameName: true });
+      const own: QxfEditSource = { kind: "library", id, action: "edit" };
+      const copy = await open(own);
+      channel(copy, "Gobo").capabilities[1]!.max = 250;
+      const range = await plan(copy, {}, own);
+      expect(range.migration.requiresShared).to.equal(true);
+      expect(range.blockers.join("\n")).to.include("shows qui le partagent");
+    });
+
+    it("names the modes a type change touches in another venue without blocking it", async () => {
+      await otherVenue();
+      const opened = await open();
+      opened.draft.type = "Scanner";
+      const reviewed = await plan(opened, { everyone: true });
+      expect(reviewed.otherVenues[0]?.touched).to.deep.equal(["3 Channel"]);
+      expect(reviewed.blockers).to.deep.equal([]);
+    });
+
+    it("reads the values held at rest again after a rename", async () => {
+      const calls: number[] = [];
+      const original = plugin.runtime.prepareDefinitionPlayback.bind(plugin.runtime);
+      plugin.runtime.prepareDefinitionPlayback = (remaps, inverse, ...rest) => {
+        calls.push(remaps.size);
+        return original(remaps, inverse, ...rest);
+      };
+      const opened = await open();
+      channel(opened, "Gobo").capabilities[1]!.name = "Stars";
+      await save(opened, { everyone: true });
+      expect(calls).to.deep.equal([0]);
+    });
+  });
+
+  describe("other venues", () => {
+    it("blocks an identity change and a mode renamed or removed while another venue uses it", async () => {
+      await otherVenue();
+      const renamed = await open();
+      renamed.draft.model = "Review Wash 2";
+      expect((await plan(renamed, { everyone: true })).blockers.join("\n")).to.include("« Elsewhere » utilise ce modèle");
+      const mode = await open();
+      mode.draft.modes[0]!.name = "Three";
+      expect((await plan(mode, { everyone: true, modeMap: { "3 Channel": "Three" }, confirmShared: true })).blockers.join("\n")).to.include("« 3 Channel »").and.include("copie pour ce lieu");
+    });
+
+    it("blocks when the patch of another venue cannot be read", async () => {
+      const elsewhere = await otherVenue();
+      writeFileSync(venueFile(elsewhere.venue, "fixtures/broken.json"), "{");
+      const opened = await open();
+      channel(opened, "Gobo").capabilities[1]!.name = "Stars";
+      expect((await plan(opened, { everyone: true })).blockers.join("\n")).to.include(`Impossible de vérifier le patch du lieu « ${elsewhere.venue} »`);
+    });
+  });
+
+  describe("« Copie pour ce lieu »", () => {
+    it("writes nothing before the confirmation, then creates the copy with the draft", async () => {
+      const opened = await open();
+      channel(opened, "Gobo").capabilities[1]!.name = "Stars";
+      const reviewed = await plan(opened, { copy: true });
+      expect(reviewed).to.include({ folder: "venue", id: "venue/wash.qxf", copy: true });
+      expect(ownFiles()).to.deep.equal([]);
+      await run("library.edit", { source: shared, draft: opened.draft, version: opened.version, token: reviewed.token, copy: true });
+      expect(readFileSync(path.join(ownDir(), "wash.qxf"), "utf8")).to.include("Stars");
+      expect(readFileSync(sharedFile(), "utf8")).to.equal(wash);
+      expect(plugin.venue.definitionFileFor("Synthetic", "Review Wash")?.path).to.equal(path.join(ownDir(), "wash.qxf"));
+    });
+
+    it("removes the copy when its confirmation fails, and takes up an identical copy left behind", async () => {
+      const opened = await open();
+      channel(opened, "Gobo").capabilities[1]!.name = "Stars";
+      const reviewed = await plan(opened, { copy: true });
+      // The draft write onto the fresh copy fails while the library reloads: the copy goes with it.
+      const original = plugin.venue.refreshDefinitions.bind(plugin.venue);
+      let forced = 0;
+      plugin.venue.refreshDefinitions = (force = false) => {
+        if (force && ++forced === 2) throw new Error("injected");
+        original(force);
+      };
+      const failed = await failure(run("library.edit", { source: shared, draft: opened.draft, version: opened.version, token: reviewed.token, copy: true }));
+      plugin.venue.refreshDefinitions = original;
+      expect(failed.message).to.equal("injected");
+      expect(ownFiles()).to.deep.equal([]);
+      writeFileSync(path.join(ownDir(), "wash.qxf"), wash);
+      const again = await open();
+      channel(again, "Gobo").capabilities[1]!.name = "Stars";
+      const retaken = await plan(again, { copy: true });
+      expect(retaken.blockers).to.deep.equal([]);
+    });
+  });
+
+  describe("common history", () => {
+    it("keeps a shared file's versions in the common history, apart from a private copy, without the trash", async () => {
+      const opened = await open();
+      channel(opened, "Gobo").capabilities[1]!.name = "Stars";
+      const saved = await save(opened, { everyone: true });
+      expect(existsSync(path.join(root, "backups", "shared-definitions", saved.previous!, "fixture-definitions", "wash.qxf"))).to.equal(true);
+      expect(existsSync(path.join(root, "backups", "deleted-definitions"))).to.equal(false);
+      const { id } = await run<{ id: string }>("library.duplicate", { id: "shared/wash.qxf", sameName: true });
+      expect((await open({ kind: "library", id, action: "edit" })).versions).to.deep.equal([]);
+      expect((await open()).versions.map(({ stamp }) => stamp)).to.deep.equal([saved.previous]);
+    });
+
+    it("restores a version another venue saved, and refuses another venue's channel receipt while it still uses that mode", async () => {
+      const elsewhere = await otherVenue();
+      const opened = await open();
+      channel(opened, "Gobo").capabilities[1]!.name = "Stars";
+      const labelled = await save(opened, { everyone: true });
+      await run("show.open", { id: elsewhere.show });
+      const undo = { id: "shared/wash.qxf", previous: labelled.previous, everyone: true };
+      const reviewed = await run<Plan>("library.edit.restore", { ...undo, dryRun: true });
+      expect(reviewed.blockers).to.deep.equal([]);
+      await run("library.edit.restore", { ...undo, token: reviewed.token });
+      expect(readFileSync(sharedFile(), "utf8")).to.equal(wash);
+
+      // A channel change made where the other venue does not use the mode yet: its receipt names the venue that made it.
+      await run("show.open", { id: "default" });
+      const far = readFileSync(venueFile(elsewhere.venue, "fixtures/far.json"));
+      rmSync(venueFile(elsewhere.venue, "fixtures/far.json"));
+      const moved = await open();
+      moved.draft.modes[0]!.channels.reverse();
+      const migrated = await save(moved, { everyone: true });
+      expect(readMigrationHistory(root, migrated.previous!, "fixtures/wash.qxf")?.venue).to.equal("default");
+      writeFileSync(venueFile(elsewhere.venue, "fixtures/far.json"), far);
+      await run("show.open", { id: elsewhere.show });
+      const crossed = await run<Plan>("library.edit.restore", { id: "shared/wash.qxf", previous: migrated.previous, everyone: true, confirmShared: true, dryRun: true });
+      expect(crossed).not.to.have.property("receipt");
+      expect(crossed.migration.fixtures.map(({ id }) => id)).to.deep.equal(["far"]);
+      expect(crossed.blockers.join("\n")).to.include("le lieu de « Show » utilise « 3 Channel »");
+    });
+
+    it("refuses hostile history paths", async () => {
+      expect(readMigrationHistory(root, "../../etc", "fixtures/wash.qxf")).to.equal(undefined);
+      expect(() => readMigrationHistory(root, "2026-01-01T00-00-00-000Z-00000000-0000-4000-8000-000000000000-migration", "fixtures/../wash.qxf")).to.throw();
+      const restore = await failure(run("library.edit.restore", { id: "shared/wash.qxf", previous: "../../../venues", everyone: true, dryRun: true }));
+      expect(restore.message).to.include("Version inconnue");
+    });
+
+    it("takes up the versions an earlier build kept in the editing venue", () => {
+      const stamp = "2026-01-01T00-00-00-000Z-abcdef";
+      const legacy = path.join(root, "backups", "venues", "default", stamp, "fixture-definitions", "shared");
+      mkdirSync(legacy, { recursive: true });
+      writeFileSync(path.join(legacy, "wash.qxf"), wash);
+      adoptVenueSharedHistory(root);
+      expect(readFileSync(path.join(root, "backups", "shared-definitions", stamp, "fixture-definitions", "wash.qxf"), "utf8")).to.equal(wash);
+      expect(existsSync(path.join(legacy, "wash.qxf"))).to.equal(false);
+      expect(migrationHistoryFile("wash.qxf")).to.match(/^definition-migrations\//);
+    });
+
+    it("never swaps a shared file in use from the trash, even with force", async () => {
+      const kept = moveToTrash(root, sharedFile(), { folder: "shared", manufacturer: "Synthetic", model: "Review Wash", reason: "replaced" }, Date.UTC(2026, 0, 1), true);
+      const opened = await open();
+      channel(opened, "Gobo").capabilities[1]!.name = "Stars";
+      await save(opened, { everyone: true });
+      for (const as of ["auto", "replace"]) {
+        const refused = await failure(run("library.restore", { id: kept, as, force: true }));
+        expect(refused.message).to.include("historique");
+      }
+      expect(readdirSync(path.join(root, "fixtures"))).to.deep.equal(["wash.qxf"]);
+    });
+
+    it("leaves the file and its history untouched when the write fails", async () => {
+      const opened = await open();
+      channel(opened, "Gobo").capabilities[1]!.name = "Stars";
+      const { token } = await plan(opened, { everyone: true });
+      chmodSync(path.join(root, "fixtures"), 0o555);
+      await failure(run("library.edit", { source: shared, draft: opened.draft, version: opened.version, token, everyone: true }));
+      chmodSync(path.join(root, "fixtures"), 0o755);
+      expect(readFileSync(sharedFile(), "utf8")).to.equal(wash);
+      expect((await open()).versions).to.deep.equal([]);
+    });
+  });
+});

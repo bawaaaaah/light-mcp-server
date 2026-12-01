@@ -322,8 +322,11 @@ describe("private definition editor commands", () => {
     expect((await failure(run("library.edit", { ...draft, source, token }))).detail).to.deep.equal({ stale: true });
     const events: unknown[] = [];
     plugin.commands.onCommand((e) => events.push(e));
-    for (const name of ["library.edit.open", "library.edit", "library.edit.restore"]) {
-      const e = await failure(plugin.commands.invoke(name, {}, { origin: "mcp", can: (r) => r === "dashboards:view" }));
+    // A read-only account opens the editor to read (decision of 2026-12-01) and saves nothing.
+    const viewer = { origin: "mcp" as const, can: (r: string) => r === "dashboards:view" };
+    expect(((await plugin.commands.invoke("library.edit.open", { source: imported(rgb) }, viewer)) as Opened).draft.model).to.equal("Par RGB");
+    for (const name of ["library.edit", "library.edit.restore"]) {
+      const e = await failure(plugin.commands.invoke(name, {}, viewer));
       expect(e.code).to.equal("forbidden");
     }
     await save(source, draft);

@@ -1,7 +1,7 @@
 /** Process-crash recovery for a multi-file definition edit. A definition commits by atomically publishing its
  * journal in the venue history. Track-only V1 batches still commit by unlinking the journal. Startup recovers under the data-root lease. */
 import { createHash, randomUUID } from "node:crypto";
-import { linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { say } from "../../../core/lang.js";
@@ -42,9 +42,8 @@ type Receipt = z.infer<typeof receiptSchema>;
 const sharedVenueOf = (record: z.infer<typeof journalSchema>): string | undefined => record.version === 3 ? record.venue : undefined;
 
 export const migrationHistoryFile = (definitionName: string): string => "definition-migrations/" + hash(Buffer.from(definitionName)) + ".json";
-/** The history name of a library file in its venue's store. A shared file edited from a venue keeps its own
- * versions there, apart from a private copy of the same name. */
-export const definitionHistoryName = (folder: "venue" | "shared", file: string): string => folder === "shared" ? "shared/" + file : file;
+/** The common history of the shared library, for every venue (decision of 2026-12-01): its versions and receipts. */
+export const sharedHistoryRoot = (root: string): string => path.join(root, "backups", "shared-definitions");
 /** The journal path of a definition file relative to the data root. */
 export const definitionMemberFile = (folder: "venue" | "shared", venue: string, file: string): string =>
   folder === "shared" ? "fixtures/" + file : "venues/" + venue + "/fixture-definitions/" + file;
@@ -77,7 +76,7 @@ function checkedParts(file: string): [string, string, string, string] {
   if (scope === "fixtures" && collection === undefined && qxfLeaf(id) && !file.includes("\\")) return ["fixtures", "", "fixture-definitions", id];
   const json = leaf?.endsWith(".json") && ID_RE.test(leaf.slice(0, -5));
   const qxf = qxfLeaf(leaf);
-  const allowed = scope === "venues" && (collection === "fixture-definitions" ? qxf : json && ["fixtures", "canvases"].includes(collection))
+  const allowed = scope === "venues" && (collection === "fixture-definitions" ? qxf : json && ["fixtures", "canvases", "models"].includes(collection))
     || scope === "shows" && json && ["looks", "faders"].includes(collection);
   if (!allowed || !id || !ID_RE.test(id) || more.length || file.includes("\\")) throw new Error("Invalid definition migration path: " + file);
   return [scope, id, collection, leaf];
@@ -146,7 +145,9 @@ function checkMemberSet(members: readonly { file: string }[], kind: JournalKind,
   const definitions = names.filter(file => checkedParts(file)[2] === "fixture-definitions");
   const [definitionScope, owner] = definitions.length === 1 ? checkedParts(definitions[0]!) : [];
   const venue = ownerVenue(definitionScope, owner, sharedVenue);
-  if (!venue || names.some(file => file.startsWith("venues/") && file.split("/")[1] !== venue)) throw invalid();
+  // A shared file also carries the corrections other venues keep for it (models and fixtures), never their shows.
+  const elsewhere = (file: string) => definitionScope === "fixtures" && ["models", "fixtures"].includes(checkedParts(file)[2]);
+  if (!venue || names.some(file => file.startsWith("venues/") && file.split("/")[1] !== venue && !elsewhere(file))) throw invalid();
   return venue;
 }
 
@@ -166,9 +167,10 @@ function receiptPath(root: string, stamp: string, definition: string, sharedVenu
   const [scope, owner, collection, name] = checkedParts(definition);
   const venue = ownerVenue(scope, owner, sharedVenue);
   if (collection !== "fixture-definitions" || !venue) throw new Error("Invalid migration history definition");
-  const relative = migrationHistoryFile(definitionHistoryName(scope === "fixtures" ? "shared" : "venue", name));
+  const relative = migrationHistoryFile(name);
   let folder = root;
-  for (const part of ["backups", "venues", venue, stamp, path.dirname(relative)]) {
+  const parts = scope === "fixtures" ? ["backups", "shared-definitions", stamp, path.dirname(relative)] : ["backups", "venues", venue, stamp, path.dirname(relative)];
+  for (const part of parts) {
     folder = path.join(folder, part);
     if (create) mkdirSync(folder, { recursive: true, mode: 0o700 });
     const stat = lstatSync(folder, { throwIfNoEntry: false });
@@ -207,23 +209,29 @@ function decodeReceipt(receipt: Receipt): Map<string, MigrationFile> {
 export interface MigrationHistory {
   files: ReadonlyMap<string, MigrationFile>;
   revision: string;
+  /** A shared definition's receipt: the venue it migrated. */
+  venue?: string;
   isCurrent(): boolean;
 }
 
 export const isMigrationStamp = (stamp: string): boolean => stampPattern.test(stamp);
 
-/** `sharedVenue`: the venue whose history keeps the receipts of a shared definition (`fixtures/<file>.qxf`). */
-export function readMigrationHistory(root: string, stamp: string, definition: string, sharedVenue?: string): MigrationHistory | undefined {
+/** A receipt of the definition's own history. A shared file's receipts are common to every venue; `venue` names
+ * the venue whose patch and shows it migrated. */
+export function readMigrationHistory(root: string, stamp: string, definition: string): MigrationHistory | undefined {
   if (!stampPattern.test(stamp)) return undefined;
-  const bytes = readEnvelope(receiptPath(root, stamp, definition, sharedVenue));
+  const shared = checkedParts(definition)[0] === "fixtures";
+  // The path of a common receipt needs no venue: any valid id stands in until the record names its own.
+  const bytes = readEnvelope(receiptPath(root, stamp, definition, shared ? "x" : undefined));
   if (!bytes) return undefined;
   const record = receiptSchema.parse(JSON.parse(bytes.toString("utf8")));
-  if (record.stamp !== stamp || sharedVenueOf(record) !== sharedVenue || definitionMember(record.members, sharedVenue) !== definition) {
+  const venue = sharedVenueOf(record);
+  if (record.stamp !== stamp || (venue !== undefined) !== shared || definitionMember(record.members, venue) !== definition) {
     throw new Error("Mismatched definition migration history");
   }
   const revision = hash(bytes);
-  return { files: decodeReceipt(record), revision, isCurrent() {
-    const current = readEnvelope(receiptPath(root, stamp, definition, sharedVenue));
+  return { files: decodeReceipt(record), revision, ...(venue !== undefined && { venue }), isCurrent() {
+    const current = readEnvelope(receiptPath(root, stamp, definition, venue));
     return current !== undefined && hash(current) === revision;
   } };
 }
@@ -371,6 +379,45 @@ export function assertDefinitionMigrationSettled(root: string): void {
 export function recoverDefinitionMigrationOnStartup(root: string): void {
   if (lstatSync(path.join(root, journalName), { throwIfNoEntry: false }) || preparedAnchor(root)) {
     withDefinitionLocks([path.join(root, "fixtures")], false, () => recoverDefinitionMigration(root));
+  }
+  adoptVenueSharedHistory(root);
+}
+
+/** Moves the versions of shared definitions an earlier build kept in the venue that edited them
+ * (`fixture-definitions/shared/<file>` and their receipts) into the common history. An entry already
+ * there stays; nothing else is touched. */
+export function adoptVenueSharedHistory(root: string): void {
+  const venues = path.join(root, "backups", "venues");
+  if (!lstatSync(venues, { throwIfNoEntry: false })?.isDirectory()) return;
+  const common = sharedHistoryRoot(root);
+  const move = (from: string, to: string) => {
+    if (lstatSync(to, { throwIfNoEntry: false })) return;
+    mkdirSync(path.dirname(to), { recursive: true });
+    renameSync(from, to);
+  };
+  for (const venue of readdirSync(venues)) {
+    const history = path.join(venues, venue);
+    if (!ID_RE.test(venue) || !lstatSync(history).isDirectory()) continue;
+    for (const stamp of readdirSync(history)) {
+      const folder = path.join(history, stamp);
+      if (!/^[\w-]+$/.test(stamp) || !lstatSync(folder).isDirectory()) continue;
+      const versions = path.join(folder, "fixture-definitions", "shared");
+      if (lstatSync(versions, { throwIfNoEntry: false })?.isDirectory()) {
+        for (const leaf of readdirSync(versions)) if (qxfLeaf(leaf)) move(path.join(versions, leaf), path.join(common, stamp, "fixture-definitions", leaf));
+      }
+      const receipts = path.join(folder, "definition-migrations");
+      if (!stampPattern.test(stamp) || !lstatSync(receipts, { throwIfNoEntry: false })?.isDirectory()) continue;
+      for (const name of readdirSync(receipts)) {
+        const file = path.join(receipts, name);
+        const bytes = readEnvelope(file);
+        let record: Receipt;
+        try { record = receiptSchema.parse(JSON.parse(bytes?.toString("utf8") ?? "")); } catch { continue; }
+        const shared = record.members.find(member => member.file.startsWith("fixtures/"));
+        const leaf = shared?.file.slice("fixtures/".length);
+        if (!sharedVenueOf(record) || !leaf || !qxfLeaf(leaf) || name !== path.basename(migrationHistoryFile("shared/" + leaf))) continue;
+        move(file, path.join(common, stamp, migrationHistoryFile(leaf)));
+      }
+    }
   }
 }
 

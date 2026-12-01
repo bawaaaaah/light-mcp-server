@@ -7,7 +7,7 @@
  * `shared/<file>` (data/fixtures, every venue's). The trash keeps each removed file in a folder of its own under
  * data/backups/deleted-definitions, with where it came from; nothing is purged by itself (decision Q3).
  */
-import { closeSync, copyFileSync, existsSync, fchmodSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, fchmodSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -94,6 +94,7 @@ export function writeWhole(target: string, bytes: Uint8Array, exclusive = false,
       // Explicit modes preserve an existing file. Apply ordinary permission bits to this
       // descriptor after creation so umask cannot narrow them, without copying setuid bits.
       if (mode !== undefined && process.platform !== "win32") fchmodSync(fd, mode & 0o777);
+      fsyncSync(fd); // the bytes reach the disk before the name points at them
     } finally { closeSync(fd); }
     beforePublish?.();
     if (exclusive) linkSync(tmp, target); // publish a new file atomically without clobbering a concurrent creation
@@ -238,11 +239,18 @@ export function restoreDirOf(dataRoot: string, entry: TrashEntry): { dir: string
 
 // ---- who uses a file, on the other venues of this machine
 
+/** Another venue resolving a library file: its name (by its shows), its fixtures and the modes they use. */
+export interface VenueUse { venue: string; name: string; fixtures: string[]; modes: string[] }
+
 /**
  * The other venues (folders of data/venues) whose patch resolves a model to this library file, with their fixtures'
  * names and the modes they use (through their aliases).
  */
-export function otherVenuesUsing(dataRoot: string, current: string, full: string): { venue: string; name: string; fixtures: string[]; modes: string[] }[] {
+export function otherVenuesUsing(dataRoot: string, current: string, full: string): VenueUse[];
+export function otherVenuesUsing(dataRoot: string, current: string, full: string, opts: { withIds: true; unreadable?: (venue: string, file: string, reason: string) => void }): (VenueUse & { ids: string[] })[];
+/** `withIds`: the ids of the fixture files too; `unreadable`: told of each patch or alias file that cannot be read. */
+export function otherVenuesUsing(dataRoot: string, current: string, full: string, opts: { withIds?: boolean; unreadable?: (venue: string, file: string, reason: string) => void } = {}): (VenueUse & { ids?: string[] })[] {
+  const { unreadable } = opts;
   const venues = path.join(dataRoot, "venues");
   if (!existsSync(venues)) return [];
   const target = path.resolve(full);
@@ -250,17 +258,19 @@ export function otherVenuesUsing(dataRoot: string, current: string, full: string
     .filter((v) => v !== current && isDir(path.join(venues, v)))
     .sort()
     .flatMap((v) => {
-      const files = venueJson(path.join(venues, v));
-      const lookup = aliasLookup(Object.entries(files).flatMap(([name, text]) => (name.startsWith("aliases/") ? parseOr(AliasSchema, text) : [])));
-      const patched = Object.entries(files).flatMap(([name, text]) => (name.startsWith("fixtures/") ? parseOr(z.object({ name: z.string(), manufacturer: z.string(), model: z.string(), mode: z.string() }).loose(), text) : []));
+      const said = unreadable && ((file: string, reason: string) => unreadable(v, file, reason));
+      const files = venueJson(path.join(venues, v), said);
+      const lookup = aliasLookup(Object.entries(files).flatMap(([name, text]) => (name.startsWith("aliases/") ? parseOr(AliasSchema, text, said && ((reason) => said(name, reason))) : [])));
+      const patched = Object.entries(files).flatMap(([name, text]) => (name.startsWith("fixtures/") ? parseOr(z.object({ name: z.string(), manufacturer: z.string(), model: z.string(), mode: z.string() }).loose(), text, said && ((reason) => said(name, reason)))
+        .map((f) => ({ ...f, id: name.slice("fixtures/".length, -".json".length) })) : []));
       const models = patchModels(files);
       const found = resolveModels(definitionDirsFor(dataRoot, v), models);
       const hit = models.filter((_, i) => found[i] && path.resolve(found[i]!.full) === target);
       const users = patched.flatMap((f) => {
         const to = aliasTarget(lookup, f);
-        return hit.some((m) => sameName(m.manufacturer, to.manufacturer) && sameName(m.model, to.model)) ? [{ name: f.name, mode: to.mode ?? f.mode }] : [];
+        return hit.some((m) => sameName(m.manufacturer, to.manufacturer) && sameName(m.model, to.model)) ? [{ id: f.id, name: f.name, mode: to.mode ?? f.mode }] : [];
       });
-      return users.length ? [{ venue: v, name: venueName(dataRoot, v), fixtures: users.map((f) => f.name).sort(), modes: [...new Set(users.map((f) => f.mode))].sort() }] : [];
+      return users.length ? [{ venue: v, name: venueName(dataRoot, v), fixtures: users.map((f) => f.name).sort(), ...(opts.withIds && { ids: users.map((f) => f.id).sort() }), modes: [...new Set(users.map((f) => f.mode))].sort() }] : [];
     });
 }
 
@@ -299,7 +309,7 @@ export function otherVenuesUsage(dataRoot: string, current: string): Map<string,
 }
 
 /** A venue folder's patch and alias files (`fixtures/<id>.json`, `aliases/<id>.json`) as text. */
-function venueJson(dir: string): Record<string, string> {
+function venueJson(dir: string, unreadable?: (file: string, reason: string) => void): Record<string, string> {
   const out: Record<string, string> = {};
   for (const sub of ["fixtures", "aliases"]) {
     const d = path.join(dir, sub);
@@ -307,18 +317,19 @@ function venueJson(dir: string): Record<string, string> {
     for (const f of readdirSync(d).filter((x) => x.endsWith(".json"))) {
       try {
         out[`${sub}/${f}`] = readFileSync(path.join(d, f), "utf8");
-      } catch {
-        /* unreadable: not part of that patch */
+      } catch (err) {
+        unreadable?.(`${sub}/${f}`, (err as Error).message); // otherwise: not part of that patch
       }
     }
   }
   return out;
 }
 
-function parseOr<T>(schema: z.ZodType<T>, text: string): T[] {
+function parseOr<T>(schema: z.ZodType<T>, text: string, unreadable?: (reason: string) => void): T[] {
   try {
     return [schema.parse(JSON.parse(text))];
-  } catch {
+  } catch (err) {
+    unreadable?.((err as Error).message);
     return [];
   }
 }
