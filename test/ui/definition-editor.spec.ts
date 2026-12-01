@@ -910,8 +910,10 @@ test("keeps an in-flight definition copy and old library rows bound to their ori
   const other = await command<{ id: string; venue: string }>(request, "show.create", { name: "Show test copie définition", venue: "new", open: false });
   let releaseCopy!: () => void;
   let copyWritten!: () => void;
+  let copyFailed!: (error: unknown) => void;
   let releaseRows!: () => void;
-  const copyReady = new Promise<void>((resolve) => { copyWritten = resolve; });
+  // a failed copy rejects it, so the scenario reaches its cleanup instead of waiting forever
+  const copyReady = new Promise<void>((resolve, reject) => { copyWritten = resolve; copyFailed = reject; });
   const copyHeld = new Promise<void>((resolve) => { releaseCopy = resolve; });
   const rowsHeld = new Promise<void>((resolve) => { releaseRows = resolve; });
   let holdRows = false;
@@ -933,8 +935,14 @@ test("keeps an in-flight definition copy and old library rows bound to their ori
     });
     await page.route("**/commands/library.duplicate", async (route) => {
       originalSession = route.request().headers()["x-light-show-session"];
-      const response = await route.fetch();
-      expect(response.ok()).toBe(true);
+      let response;
+      try {
+        response = await route.fetch();
+        expect(response.ok(), "the copy is written").toBe(true);
+      } catch (error) {
+        copyFailed(error);
+        throw error;
+      }
       copied = true;
       copyWritten();
       await copyHeld;
