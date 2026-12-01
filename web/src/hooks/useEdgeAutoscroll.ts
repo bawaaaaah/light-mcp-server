@@ -52,7 +52,13 @@ const reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-r
  * else to wire. Opt-in: only the drags that call it scroll (a pad never does). Not for HTML5 drags (draggable): the
  * browser already scrolls near the edges during those, and both together went twice as fast.
  */
-export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolean): void {
+export interface EdgeAutoscrollOptions {
+  /** The drag is only `active` once it travelled its own threshold: it scrolls from its first move (no second threshold). */
+  armed?: boolean;
+}
+
+export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolean, options: EdgeAutoscrollOptions = {}): void {
+  const armed = options.armed === true;
   /** One drag's loop: its chain of areas, measured from where the drag is. */
   const session = (onScrolled: (x: number, y: number) => void): EdgeAutoscroller => {
     const chain = scrollChain(ref.current);
@@ -68,7 +74,7 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
       scroll: (i, dx, dy) => chain[i]?.el.scrollBy({ left: dx, top: dy, behavior: "instant" }),
       scrolled: onScrolled,
       maxSpeed: () => (reduced() ? AUTOSCROLL_TUNING.reducedMaxSpeed : AUTOSCROLL_TUNING.maxSpeed),
-    });
+    }, AUTOSCROLL_TUNING, { armed });
     let restored = false;
     return {
       ...loop,

@@ -120,10 +120,12 @@ export interface EdgeAutoscroller {
  * rate; the fractions of a pixel are carried to the next frame (a slow speed still moves). It stops by itself out of
  * the zones and against the stops, and starts again at the next pointer move.
  */
-export function createEdgeAutoscroller<H>(host: AutoscrollHost<H>, tuning: AutoscrollTuning = AUTOSCROLL_TUNING): EdgeAutoscroller {
+export function createEdgeAutoscroller<H>(host: AutoscrollHost<H>, tuning: AutoscrollTuning = AUTOSCROLL_TUNING, options: { armed?: boolean } = {}): EdgeAutoscroller {
+  /** `armed`: the drag only begins after its own travel (its own threshold): no second one here. */
+  const preArmed = options.armed === true;
   let pointer: { x: number; y: number } | null = null;
   let origin: { x: number; y: number } | null = null;
-  let armed = false;
+  let armed = preArmed;
   let handle: H | null = null;
   let last = 0;
   /** The fraction of a pixel not scrolled yet, per axis, for one area and one direction. */
@@ -188,7 +190,7 @@ export function createEdgeAutoscroller<H>(host: AutoscrollHost<H>, tuning: Autos
       handle = null;
       pointer = null;
       origin = null;
-      armed = false;
+      armed = preArmed;
       step("x", null, 0);
       step("y", null, 0);
     },

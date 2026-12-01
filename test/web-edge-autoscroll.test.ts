@@ -61,7 +61,7 @@ describe("edge autoscroll: which area scrolls", () => {
 });
 
 /** A clock and a frame queue run by hand; one page of `height` px shown 800 px high. */
-function rig(opts: { frameMs: number; room?: number }) {
+function rig(opts: { frameMs: number; room?: number; armed?: boolean }) {
   let t = 0;
   let pending: (() => void) | null = null;
   let scrollTop = 0;
@@ -75,7 +75,7 @@ function rig(opts: { frameMs: number; room?: number }) {
     scroll: (_i, _dx, dy) => (scrollTop = Math.max(0, Math.min(total, scrollTop + dy))),
     scrolled: (x, y) => scrolledAt.push({ x, y }),
     maxSpeed: () => MAX,
-  });
+  }, AUTOSCROLL_TUNING, { armed: opts.armed });
   return {
     loop,
     scrolledAt,
@@ -170,6 +170,18 @@ describe("edge autoscroll: the loop", () => {
     r.run(500);
     expect(r.scrollTop).to.equal(at);
     expect(r.loop.running()).to.equal(false);
+  });
+
+  it("a drag that travelled its own threshold already (armed) scrolls from its first point, and again after a stop", () => {
+    const r = rig({ frameMs: 16, armed: true });
+    r.loop.point(500, 799);
+    r.run(200);
+    expect(r.scrollTop).to.be.greaterThan(100);
+    r.loop.stop();
+    const at = r.scrollTop;
+    r.loop.point(500, 799);
+    r.run(200);
+    expect(r.scrollTop).to.be.greaterThan(at + 100);
   });
 
   it("a press that has not travelled never scrolls, even on the edge", () => {
