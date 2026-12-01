@@ -158,6 +158,8 @@ export interface TrackLayer {
   colors?: ReadonlyMap<number, Color>;
   raw: ReadonlyMap<number, number>;
   queued?: boolean;
+  /** Its look stays dark without a colour (look.dimmerAlone « dark »): its raw dimmer counts only as far as a layer colours the fixture. */
+  darkAlone?: boolean;
 }
 
 /** One layer's value on one channel, with what places it: its sheet, its weight and its paint order. */
@@ -280,6 +282,29 @@ export function machineWinner<T extends { look: string; weight: number; order: n
   return latest((x) => !x.queued && x.weight >= 0.5) ?? latest((x) => x.queued) ?? latest((x) => !x.queued);
 }
 
+/**
+ * The looks staying dark without a colour (look.dimmerAlone « dark »), on a fixture with tracks: as on one without
+ * (frame-merge darkAloneWrites), their raw dimmer counts only as far as a layer gives the fixture a colour — paints it,
+ * writes one of its colours above 0 or its colour wheel. Not coloured, the dimmer is taken out of their raw channels
+ * (the rest of the layer, a gobo, stays); coloured, `dimmerScale` doses it by the weight of what colours the fixture.
+ */
+function darkAloneLayers(r: TrackFixture, given: readonly TrackLayer[]): { layers: readonly TrackLayer[]; dimmerScale: ReadonlyMap<TrackLayer, number> } {
+  const dimmerScale = new Map<TrackLayer, number>();
+  if (!given.some((l) => l.darkAlone && r.dimmers.some((d) => l.raw.has(d)))) return { layers: given, dimmerScale };
+  const colourOffsets = new Set([...r.heads.values()].flatMap((comps) => Object.values(comps)));
+  const colours = (l: TrackLayer) => (l.colors?.size ?? 0) > 0 || [...l.raw].some(([o, v]) => o === r.wheel?.offset || (colourOffsets.has(o) && v > 0 && !aboveCeiling(r.colourCeil, o, v)));
+  const weights = new Map<string, number>();
+  for (const l of given) if (colours(l)) weights.set(l.look, (weights.get(l.look) ?? 0) + Math.max(0, l.weight));
+  const colour = Math.min(1, [...weights.values()].reduce((sum, w) => sum + w, 0));
+  const layers = given.map((l) => {
+    if (!l.darkAlone || !r.dimmers.some((d) => l.raw.has(d))) return l;
+    if (colour <= 0) return { ...l, raw: new Map([...l.raw].filter(([o]) => !r.dimmers.includes(o))) };
+    if (colour < 1) dimmerScale.set(l, colour);
+    return l;
+  });
+  return { layers, dimmerScale };
+}
+
 const levelOf = (c: Color): number => Math.max(0, ...Object.values(c).map((v) => v ?? 0));
 
 /**
@@ -290,7 +315,8 @@ const levelOf = (c: Color): number => Math.max(0, ...Object.values(c).map((v) =>
  * fixture is lit at rest, so its dimmer composes from full and its colours carry the fades (below). Never a key for a
  * pan/tilt offset.
  */
-export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: readonly TrackLayer[], opts: { merge: LooksMerge; intensity: number; wheel?: WheelFrame; lit?: boolean }): Map<number, number> {
+export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, given: readonly TrackLayer[], opts: { merge: LooksMerge; intensity: number; wheel?: WheelFrame; lit?: boolean }): Map<number, number> {
+  const { layers, dimmerScale } = darkAloneLayers(r, given);
   const out = new Map<number, number>();
   const motion = motionOffsets(r);
   const dimmers = r.dimmers.filter((d) => !motion.has(d));
@@ -368,6 +394,8 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
   for (const l of layers) for (const o of l.raw.keys()) if (own(o)) offsets.add(o);
   if (wheelOffset !== undefined) offsets.add(wheelOffset);
   const ordered = layers.map((l, order) => ({ l, order }));
+  /** A layer's weight on a channel: on its raw dimmer, a look staying dark without a colour is dosed by what colours the fixture (darkAloneLayers). */
+  const weightAt = (l: TrackLayer, o: number): number => (dimmers.includes(o) && l.raw.has(o) ? l.weight * (dimmerScale.get(l) ?? 1) : l.weight);
   const opacityOf = (keep: (l: TrackLayer) => boolean) => overSheets(ordered.filter(({ l }) => keep(l)).map(({ l, order }) => ({ sheet: l.sheet, weight: l.weight, value: 1, order })), opts.merge, 0).opacity;
   // Lit at rest by a channel fader on a colour (`lit`), with every colour ticked: the dimmer cannot go to black under
   // that colour, so it composes from full (what no look covers stays at full) and the colours carry the fades, as
@@ -391,7 +419,7 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
     const fine = pairs.get(o);
     const carried: Carried[] = ordered.flatMap(({ l, order }) => {
       const v = valueOf(l, o);
-      return v === undefined ? [] : [{ sheet: l.sheet, weight: l.weight, value: v, order }];
+      return v === undefined ? [] : [{ sheet: l.sheet, weight: weightAt(l, o), value: v, order }];
     });
     const isDimmer = dimmers.includes(o);
     const isColour = colourOf.has(o);
@@ -462,7 +490,7 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
         const v = ownValue ?? (sheets.has(l.sheet) && present(l) ? rest : undefined);
         if (v === undefined) continue;
         // its layers come in paint order: the later one says where the look lies now
-        whole.set(l.look, { sheet: l.sheet, weight: (whole.get(l.look)?.weight ?? 0) + Math.max(0, l.weight), value: v, order });
+        whole.set(l.look, { sheet: l.sheet, weight: (whole.get(l.look)?.weight ?? 0) + Math.max(0, weightAt(l, o)), value: v, order });
       }
       const winner = dominantLayer([...whole.values()], merge, merge === "highest" && (isDimmer || isColour) ? "value" : "later")!;
       out.set(o, winner.value);

@@ -7930,6 +7930,9 @@ button.position-button.on {
   overflow-wrap: anywhere;
 }
 .partial-warnings p { margin: 0.2em 0; }
+/* the dimmer-only option, its warning beside it (look.dimmerAlone) */
+.dimmer-alone { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4em 1.2em; margin: 0.6rem 0; border: 1px solid var(--line); border-radius: 8px; padding: 0.4em 0.8em; min-width: 0; }
+.dimmer-alone-warning { flex-basis: 100%; margin: 0; color: var(--warn); overflow-wrap: anywhere; }
 .raw-fixtures { border: 1px solid var(--line); border-radius: 8px; margin: 0.5em 0; padding: 0.3em 0.8em 0.6em; min-width: 0; }
 .raw-fixture-list { display: flex; flex-wrap: wrap; gap: 0.2em 1.2em; max-height: 11em; overflow-y: auto; }
 .raw-fixture { display: inline-flex; align-items: center; gap: 0.4em; }
@@ -7940,9 +7943,9 @@ button.position-button.on {
 @media (pointer: coarse) {
   /* 44 px to the finger (decision of the user) */
   .new-look-split button, .new-look-menu button, .raw-channels button, .raw-channels select, .raw-channels input[type="number"],
-  .raw-fixture, .partial-banner label.inline { min-height: 44px; }
+  .raw-fixture, .partial-banner label.inline, .dimmer-alone label.inline { min-height: 44px; }
   .raw-fixture, .raw-channels button { min-width: 44px; }
-  .raw-fixture input[type="checkbox"], .partial-banner input[type="radio"], .raw-channels input[type="checkbox"] { width: 22px; height: 22px; }
+  .raw-fixture input[type="checkbox"], .partial-banner input[type="radio"], .dimmer-alone input[type="radio"], .raw-channels input[type="checkbox"] { width: 22px; height: 22px; }
   .new-look-split .new-look-more { min-width: 44px; }
 }
 /*

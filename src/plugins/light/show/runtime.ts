@@ -2488,7 +2488,7 @@ export class ShowRuntime {
           const l = doses.lookLevel(look.id, f, o);
           if (l !== 1) (level ??= new Map()).set(o, l);
         }
-      const layer: TrackLayer = { ...(queued ? { queued } : {}), look: look.id, sheet, weight, raw: own ?? new Map(), ...(colors ? { colors } : {}), ...(level ? { level } : {}) };
+      const layer: TrackLayer = { ...(queued ? { queued } : {}), ...(look.dimmerAlone === "dark" ? { darkAlone: true } : {}), look: look.id, sheet, weight, raw: own ?? new Map(), ...(colors ? { colors } : {}), ...(level ? { level } : {}) };
       pass.ranks.set(layer, rank);
       const stack = frame.tracks.get(f);
       if (stack) stack.push(layer);
@@ -2523,7 +2523,7 @@ export class ShowRuntime {
       if (verbatim && !verbatim(t.offset)) return;
       const byOffset = lookChannels.get(t.fixture) ?? new Map<number, RawWrite[]>();
       const level = included ? doses.lookLevel(look.id, t.fixture, t.offset) : 1;
-      byOffset.set(t.offset, [...(byOffset.get(t.offset) ?? []), { value: row[k] ?? 0, weight, look: look.id, sheet, rank, queued, ...(level === 1 ? {} : { level }) }]);
+      byOffset.set(t.offset, [...(byOffset.get(t.offset) ?? []), { value: row[k] ?? 0, weight, look: look.id, sheet, rank, queued, ...(look.dimmerAlone === "dark" ? { darkAlone: true } : {}), ...(level === 1 ? {} : { level }) }]);
       lookChannels.set(t.fixture, byOffset);
     });
   }

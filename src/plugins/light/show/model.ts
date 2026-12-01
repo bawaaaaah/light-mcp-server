@@ -73,6 +73,12 @@ export const LookSchema = z.object({
   move: MoveSchema.optional(),
   /** Raw channels (machines, lamps) stepped with the look. */
   channels: LookChannelsSchema.optional(),
+  /**
+   * What its raw dimmer does on a fixture no look gives a colour (docs/specs/engine-effects-timing.md, « Looks
+   * partiels »): « white » (absent: the default) lights it at its level, white on a lamp whose wheel is at rest; « dark » leaves
+   * it off until another look paints the fixture or writes its colour channels or colour wheel.
+   */
+  dimmerAlone: z.enum(["white", "dark"]).optional(),
   /** Looks started and stopped with this one. The settings apply to this link only. */
   subLooks: z.array(SubLookSchema).max(MAX_SUB_LOOKS).optional(),
   /** Mirrored composition (paint the left half, fold it); default: the canvas topology. */

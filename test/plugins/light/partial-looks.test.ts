@@ -31,9 +31,9 @@ function setup(tracks = false) {
   const show = new ShowRuntime(new FolderStore(join(dir, "show")), venue, { state: () => ({ beats: now / 500 }) }, () => now);
   const colour = (id: string, color: string, timing: Timing = {}) => show.looks.put({ id, name: id, canvas: "all", technique: { kind: "plat", color }, timing });
   /** A partial look: no colour, raw channels of the spot (offset → value). */
-  const partial = (id: string, raw: Record<number, number>, timing: Timing = {}) => {
+  const partial = (id: string, raw: Record<number, number>, timing: Timing = {}, dimmerAlone?: "white" | "dark") => {
     const offsets = Object.keys(raw).map(Number);
-    show.looks.put({ id, name: id, canvas: "all", technique: { kind: "aucune" }, timing, channels: { targets: offsets.map((offset) => ({ fixture: "spot", offset })), steps: [offsets.map((o) => raw[o]!)] } });
+    show.looks.put({ id, name: id, canvas: "all", technique: { kind: "aucune" }, timing, ...(dimmerAlone ? { dimmerAlone } : {}), channels: { targets: offsets.map((offset) => ({ fixture: "spot", offset })), steps: [offsets.map((o) => raw[o]!)] } });
   };
   const dmx = () => {
     const buffers = [new Uint8Array(512)];
@@ -286,6 +286,60 @@ describe("partial looks: the dimmer", () => {
         advance(500);
         expect(dmx().dim).to.equal(expected);
       }
+    });
+  }
+});
+
+describe("partial looks: a dimmer look alone, white or dark (look.dimmerAlone)", () => {
+  for (const tracks of [false, true]) {
+    for (const option of [undefined, "white"] as const) {
+      it(`lights the lamp white at its level by default (${option ?? "no field"}, tracks ${tracks})`, () => {
+        const { show, partial, dmx } = setup(tracks);
+        partial("d60", { [DIM]: 153 }, {}, option);
+        expect(show.looks.get("d60")!.dimmerAlone).to.equal(option);
+        show.go("d60");
+        expect(dmx()).to.deep.equal({ wheel: 0, gobo: 0, prism: 0, dim: 153 }); // the wheel at rest: open white
+      });
+    }
+
+    it(`« dark » stays off without a colour, lights with a colour look and goes dark again when it stops (tracks ${tracks})`, () => {
+      const { show, colour, partial, dmx } = setup(tracks);
+      colour("red", "#ff0000");
+      partial("d60", { [DIM]: 153, [GOBO]: 20 }, {}, "dark");
+      show.go("d60");
+      expect(dmx()).to.deep.equal({ wheel: 0, gobo: 20, prism: 0, dim: 0 }); // the gobo still written, the dimmer not
+      show.go("red");
+      const lit = dmx();
+      expect(lit.dim).to.equal(153);
+      expect(lit.wheel).to.be.within(16, 31); // the red slot
+      show.stop("red");
+      expect(dmx()).to.include({ dim: 0, gobo: 20 });
+    });
+
+    it(`« dark » lights with a look writing the colour wheel (tracks ${tracks})`, () => {
+      const { show, partial, dmx } = setup(tracks);
+      partial("d60", { [DIM]: 153 }, {}, "dark");
+      partial("wheel", { [WHEEL]: 20 });
+      show.go("d60");
+      expect(dmx().dim).to.equal(0);
+      show.go("wheel");
+      expect(dmx()).to.include({ dim: 153, wheel: 20 });
+    });
+
+    it(`« dark » brings its dimmer in with a colour look fading in, without a jump (tracks ${tracks})`, () => {
+      const { show, colour, partial, dmx, advance } = setup(tracks);
+      colour("red", "#ff0000", { entryFade: 2 });
+      partial("d60", { [DIM]: 153 }, {}, "dark");
+      show.go("d60");
+      show.go("red");
+      const path = [dmx().dim];
+      for (let k = 0; k < 25; k++) {
+        advance(100);
+        path.push(dmx().dim);
+      }
+      expect(path[0]).to.be.at.most(10);
+      expect(path.at(-1)).to.equal(153);
+      for (let k = 1; k < path.length; k++) expect(Math.abs(path[k]! - path[k - 1]!), `step ${k}: ${path.join(" ")}`).to.be.at.most(20);
     });
   }
 });

@@ -69,6 +69,8 @@ export interface LookDraft {
   timing: { every: Every; attack: number; order: string; weights?: number[]; entryFade: number; exitFade: number };
   move?: Move;
   channels?: LookChannelsDraft;
+  /** A raw dimmer on a fixture no look gives a colour: « white » (absent) lights it, « dark » leaves it off. */
+  dimmerAlone?: "white" | "dark";
   subLooks?: SubLook[];
   mirror?: boolean;
   manualOnly: boolean;
@@ -492,6 +494,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   const targetPicker = useRef<HTMLDivElement | null>(null);
   const aimId = useId();
   const startName = useId();
+  const dimmerAloneName = useId();
   const autoWhiteHelpId = useId();
   const aimAtTarget = (): void => {
     setAim("target");
@@ -797,6 +800,15 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
             </fieldset>
           )}
         </div>
+      )}
+      {/* also once « dark » is chosen on a look that no longer sets the dimmer alone: the option stays visible while it acts */}
+      {(partial?.kind === "dimmer" || (partial && look.dimmerAlone === "dark")) && (
+        <fieldset className="dimmer-alone">
+          <legend>{t.partial.dimmerAlone}</legend>
+          {look.dimmerAlone !== "dark" && <p className="dimmer-alone-warning" role="status"><span aria-hidden="true">⚠ </span>{t.partial.dimmerWhite}</p>}
+          <label className="inline"><input type="radio" name={dimmerAloneName} checked={look.dimmerAlone !== "dark"} onChange={() => set({ dimmerAlone: undefined })} /> {t.partial.dimmerAloneWhite}</label>
+          <label className="inline"><input type="radio" name={dimmerAloneName} checked={look.dimmerAlone === "dark"} onChange={() => set({ dimmerAlone: "dark" })} /> {t.partial.dimmerAloneDark}</label>
+        </fieldset>
       )}
       {(partial && !partial.lights) || releasing.length > 0 ? (
         <div className="partial-warnings" role="status" aria-label={t.partial.warnings}>

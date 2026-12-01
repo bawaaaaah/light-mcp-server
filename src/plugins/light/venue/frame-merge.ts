@@ -56,6 +56,17 @@ export interface RawWrite {
   level?: number;
   rank?: number;
   queued?: boolean;
+  /** Its look stays dark without a colour (look.dimmerAlone « dark »): on a dimmer, it counts only as far as another look colours the fixture. */
+  darkAlone?: boolean;
+}
+
+/**
+ * The raw dimmer writes of the looks that stay dark without a colour (look.dimmerAlone « dark »), on a fixture that
+ * `colour` (0 to 1: the weight of what gives it a colour) colours: left out at 0, dosed by that weight above, so a
+ * colour look fading in brings the dimmer with it instead of a jump. The other writes as they are.
+ */
+export function darkAloneWrites(writes: readonly RawWrite[], colour: number): RawWrite[] {
+  return writes.flatMap((x) => (!x.darkAlone ? [x] : colour <= 0 ? [] : [colour >= 1 ? x : { ...x, weight: x.weight * colour }]));
 }
 
 /**

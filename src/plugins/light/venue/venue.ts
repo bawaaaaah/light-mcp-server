@@ -51,7 +51,7 @@ import { beamDirection, isHung } from "./orientation.js";
 import { landing, type Zone } from "./stage.js";
 import { say } from "../../../core/lang.js";
 import { slotAt, wheelFrame, wheelOf, type LookPaint, type Wheel, type WheelFrame, type WheelHeld } from "./color-wheel.js";
-import { brighter, heldUnderDimmer, machineFade, rawLevelApplies, rawOver, rawValue, rgbwWhole, wholeColorAt, type CoarseFine, type Color, type FrameColors, type LooksMerge, type RawWrite } from "./frame-merge.js";
+import { brighter, darkAloneWrites, heldUnderDimmer, machineFade, rawLevelApplies, rawOver, rawValue, rgbwWhole, wholeColorAt, type CoarseFine, type Color, type FrameColors, type LooksMerge, type RawWrite } from "./frame-merge.js";
 import { composeTracks, motionOffsets, tracksOf, verbatimOffsets, type ResolvedTracks, type TrackLayer } from "./tracks.js";
 
 /** A range of logical degrees [from, to], from ≤ to (T8 stops). */
@@ -886,6 +886,20 @@ export class Venue {
       // dosed like any raw colour; above it a function, written as it is like a machine channel's
       const isFunction = (offset: number, value: number): boolean => aboveCeiling(r.colourCeil, offset, value);
       const painted = frame.colors.get(patch.id);
+      let gated = raws;
+      if (raws && [...raws.values()].some((writes) => writes.some((x) => x.darkAlone))) {
+        // a look that stays dark without a colour (look.dimmerAlone « dark »): its raw dimmer counts only as far as another
+        // look colours the fixture — paints it, writes one of its colours or its colour wheel (darkAloneWrites)
+        const colouring = new Map(frame.painted.get(patch.id) ?? []);
+        for (const [offset, writes] of raws)
+          if (offset === r.wheel?.offset || colorOffsets.has(offset))
+            for (const x of writes) if (offset === r.wheel?.offset || (x.value > 0 && !isFunction(offset, x.value))) colouring.set(x.look, Math.max(colouring.get(x.look) ?? 0, x.weight));
+        const colour = Math.min(1, [...colouring.values()].reduce((sum, w) => sum + Math.max(0, w), 0));
+        gated = new Map([...raws].flatMap(([offset, writes]) => {
+          const kept = r.dimmers.includes(offset) ? darkAloneWrites(writes, colour) : writes;
+          return kept.length ? [[offset, kept] as const] : [];
+        }));
+      }
       // The looks on this fixture, each in one class (docs/specs/engine-effects-timing.md, « Fondu des
       // canaux bruts d'un look »): one that paints it or writes one of its colour offsets doses its light
       // by its colours; one that writes its dimmer but no colour doses it by that dimmer (a scene through
@@ -897,7 +911,7 @@ export class Venue {
       const byColour = new Map(frame.painted.get(patch.id) ?? []);
       const byDimmer = new Set<string>();
       const machines = new Map<string, number>();
-      for (const [offset, writes] of raws ?? []) {
+      for (const [offset, writes] of gated ?? []) {
         for (const x of writes) {
           if (accentOffsets.has(offset) && !isFunction(offset, x.value)) continue; // an accent head's colour (a halo) neither doses the fixture nor is a machine
           if (colorOffsets.has(offset) && !isFunction(offset, x.value)) byColour.set(x.look, Math.max(byColour.get(x.look) ?? 0, x.weight));
@@ -944,11 +958,11 @@ export class Venue {
           }
         }
       }
-      if (raws) {
+      if (gated) {
         // What the show holds under each raw dimmer or colour offset, read now, before any raw channel
         // goes down (a neighbour patched on the same addresses must not hand over its own raw dose).
         const held = new Map<number, number>();
-        for (const offset of raws.keys()) held.set(offset, buf[base + offset] ?? 0);
+        for (const offset of gated.keys()) held.set(offset, buf[base + offset] ?? 0);
         // Under a look that doses itself by its dimmer, only what else lights the fixture holds it up:
         // the machine weight and the looks dosing their colours (alone, it rises from black).
         const underOwnDimmer = r.levelDimmer ? undefined : intensity * 255 * Math.min(1, (machine ?? 0) + selfDosed);
@@ -966,7 +980,7 @@ export class Venue {
             return f === 1 ? x : { ...x, value: x.value * f };
           });
         rawPass.push(() => {
-          for (const [offset, writes] of raws) {
+          for (const [offset, writes] of gated) {
             if (placed?.has(offset)) continue;
             const kept = held.get(offset) ?? 0;
             const functions = writes.filter((x) => isFunction(offset, x.value));
