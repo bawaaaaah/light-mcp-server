@@ -75,5 +75,17 @@ describe("automatic backups and history retention", () => {
       expect(left).to.have.length(500);
       expect(existsSync(join(dataRoot, "backups", "default-2026-10-16_09-00-00-auto.lightshow"))).to.equal(true);
     });
+
+    it("prunes the common history of shared definitions by the same rule", () => {
+      const dir = join(dataRoot, "backups", "shared-definitions");
+      mkdirSync(dir, { recursive: true });
+      const old = Array.from({ length: 505 }, (_, i) => `2026-01-01T10-00-${String(i % 60).padStart(2, "0")}-${String(i).padStart(3, "0")}Z-${i.toString(16).padStart(6, "0")}`);
+      for (const s of old) {
+        mkdirSync(join(dir, s, "fixture-definitions"), { recursive: true });
+        writeFileSync(join(dir, s, "fixture-definitions", "x.qxf"), "<FixtureDefinition/>");
+      }
+      plugin.autoBackup(new Date(2026, 9, 16, 9, 0));
+      expect(readdirSync(dir)).to.have.length(500);
+    });
   });
 });

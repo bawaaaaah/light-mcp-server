@@ -110,6 +110,11 @@ export function runAutoBackup(s: FileServices, changedSince: boolean, now = new 
         for (const entry of historyToPrune(readdirSync(dir), now)) rmSync(path.join(dir, entry), { recursive: true, force: true });
       }
     }
+    // the common history of shared definitions (one store for every venue), by the same rule
+    const shared = path.join(backupsDir, "shared-definitions");
+    if (existsSync(shared) && statSync(shared).isDirectory()) {
+      for (const entry of historyToPrune(readdirSync(shared), now)) rmSync(path.join(shared, entry), { recursive: true, force: true });
+    }
     return written;
   });
 }
