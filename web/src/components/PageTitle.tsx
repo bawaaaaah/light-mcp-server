@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 
-/** Under this width (px), and only if its text is really truncated, the page's name would show as a fragment: it is hidden instead. */
+/** Under this width (px), and only if its text is wider than its box, the page's name would show as a fragment: it is hidden instead. */
 const MIN_SHOWN_PX = 36;
 
 /**
@@ -14,8 +14,14 @@ export function PageTitle({ text }: { text: string }): ReactElement {
   useEffect(() => {
     const el = box.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    // a short word that fits whole (« MIDI » is about 31 px) stays shown: only a truncated one would be a stub
-    const measure = () => setCut(el.getBoundingClientRect().width < MIN_SHOWN_PX && el.scrollWidth > el.clientWidth + 1);
+    // a short word that fits whole (« MIDI » is about 31 px) stays shown: only one wider than its box would be a stub.
+    // The text's own width (a Range, exact to a fraction of a pixel) against the room it has: scrollWidth and clientWidth are rounded
+    const measure = () => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const room = el.getBoundingClientRect().width;
+      setCut(room < MIN_SHOWN_PX && range.getBoundingClientRect().width > room + 0.01);
+    };
     const watch = new ResizeObserver(measure);
     watch.observe(el);
     measure();

@@ -63,6 +63,7 @@ for (const [mode, touch] of modes) {
     const longName = "Projecteur au nom très long pour vérifier que le texte passe à la ligne à côté de la case";
     const canvas = { id: "long-name-canvas", name: "Canevas du nom long", cells: 1, render: [{ from: 0, to: 0, targets: [{ fixture: "spot", head: -1 }] }] };
     const fixture = { id: "long-name-fixture", name: longName, color: "#ff8800", manufacturer: "Test", model: "Spot 7", mode: "Standard", universe: 2, address: 400 };
+    let failure: { error: unknown } | undefined;
     try {
       await command(page.request, "venue.fixture.put", { fixture });
       await command(page.request, "venue.canvas.put", { canvas, force: true });
@@ -79,10 +80,16 @@ for (const [mode, touch] of modes) {
       expect(Math.abs(dot.width - dot.height)).toBeLessThanOrEqual(0.5);
       expect(dot.y + dot.height / 2).toBeGreaterThanOrEqual(text.top);
       expect(dot.y + dot.height / 2).toBeLessThanOrEqual(text.bottom);
-    } finally {
-      // each removal is tried on its own: a setup that failed halfway must show its own error, not this one
-      for (const [name, data] of [["venue.canvas.delete", { id: canvas.id, force: true }], ["venue.fixture.delete", { id: fixture.id }]] as const) await command(page.request, name, data).catch(() => undefined);
-      await page.context().close();
+    } catch (error) {
+      failure = { error };
     }
+    // both removals are tried and the window is closed whatever happened; a failed removal fails the test, after the first error if there was one
+    const leftover: string[] = [];
+    for (const [name, data] of [["venue.canvas.delete", { id: canvas.id, force: true }], ["venue.fixture.delete", { id: fixture.id }]] as const) {
+      await command(page.request, name, data).catch((error: Error) => void leftover.push(error.message));
+    }
+    await page.context().close();
+    if (failure) throw failure.error;
+    expect(leftover, "the test's own data is removed").toEqual([]);
   });
 }
