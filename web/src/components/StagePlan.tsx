@@ -362,22 +362,25 @@ export function StagePlan({
 
   // the drawing's width on screen (zoom included): names keep a readable size, the grid its density
   const [drawnWidth, setDrawnWidth] = useState(W);
+  // and its height as rendered: the page may cap it (the pinned stage of the Live is at most 42vh), the drawing then fits the smaller of the two
+  const [drawnHeight, setDrawnHeight] = useState(Infinity);
   useEffect(() => {
     const el = svg.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const watch = new ResizeObserver(() => {
-      const w = el.getBoundingClientRect().width;
-      if (w > 0) setDrawnWidth(w);
+      const { width, height: rendered } = el.getBoundingClientRect();
+      if (width > 0) setDrawnWidth(width);
+      if (rendered > 0) setDrawnHeight(rendered);
     });
     watch.observe(el);
     return () => watch.disconnect();
   }, []);
   // the frame is wider than the stage when a name needs room past its edge (viewBox): it is that width that fits the screen, so the
   // ratio of the frame is applied; the names grow the frame, which grows them in turn: it settles in a few renders (floor 0.3)
-  const [frameRatio, setFrameRatio] = useState(1);
-  const drawScale = Math.min((drawnWidth / W) * frameRatio, (height ?? Infinity) / H);
+  const [viewFrame, setViewFrame] = useState({ vw: W, vh: H });
+  const drawScale = Math.min(drawnWidth / viewFrame.vw, drawnHeight / viewFrame.vh);
   // a name keeps NAME_PX on screen, however small the drawing is (a phone): the cap only stops an enormous one
-  const nameSize = Math.min(height === undefined ? 30 : 48, NAME_PX / drawScale);
+  const nameSize = Math.min(48, NAME_PX / drawScale);
   const ghostNameSize = Math.min(48, NAME_PX / drawScale);
 
   /** Each fixture's body as drawn: its heads, size, turn, and the room it takes around its centre. */
@@ -435,11 +438,12 @@ export function StagePlan({
     pad.bottom = Math.max(pad.bottom, y + size * 0.4 - H);
   }
   const [VW, VH] = [W + pad.left + pad.right, H + pad.top + pad.bottom];
-  const wantedRatio = Math.max(0.3, W / VW);
+  const wanted = { vw: Math.min(VW, W / 0.3), vh: Math.min(VH, H / 0.3) };
   // before the paint: a name never shows once at the size of the previous frame
   useLayoutEffect(() => {
-    if (Math.abs(wantedRatio - frameRatio) > 0.005) setFrameRatio(wantedRatio);
-  }, [wantedRatio, frameRatio]);
+    if (Math.abs(wanted.vw - viewFrame.vw) > 0.5 || Math.abs(wanted.vh - viewFrame.vh) > 0.5) setViewFrame(wanted);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the two numbers of the frame, not the object made at each render
+  }, [wanted.vw, wanted.vh, viewFrame.vw, viewFrame.vh]);
   // « Placer »: the fixtures without a position wait in a row in front of the stage, which a tall plan puts below the fold of its
   // own scroll area: bring them into view as placing starts, so the first drag begins from something on screen
   const waiting = layout.unplaced > 0;
@@ -450,7 +454,7 @@ export function StagePlan({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per start of placing, not at each fixture change
   }, [placing, waiting]);
   /** Screen pixels per metre. */
-  const pxPerMetre = scale * Math.min(drawnWidth / VW, (height ?? Infinity) / VH);
+  const pxPerMetre = scale * Math.min(drawnWidth / VW, drawnHeight / VH);
   // zone names: readable at any zoom (12 px on screen at least), inside the zone at its top, else at its bottom, never
   // one over another (stacked zones); the rest on hover (their title)
   const zoneNameSize = Math.min(height === undefined ? 30 : 48, 12 / drawScale);
@@ -1305,7 +1309,7 @@ export function StagePlan({
                 <circle className="plan-position-uncertainty" data-position-uncertainty={f.id} cx={sx(p.x)} cy={sy(p.y)} r={scale * f.position.uncertainty.xy} aria-hidden="true" pointerEvents="none" />
               )}
               {coarsePointer && <rect className="fixture-hit" x={sx(p.x) - touchSide / 2} y={sy(p.y) - touchSide / 2} width={touchSide} height={touchSide} fill="transparent" aria-hidden="true" />}
-              {eyePlacement && <circle cx={sx(p.x)} cy={sy(p.y)} r={hitRadius} fill="transparent" aria-hidden="true" />}
+              {eyePlacement && !coarsePointer && <circle cx={sx(p.x)} cy={sy(p.y)} r={hitRadius} fill="transparent" aria-hidden="true" />}
               <g transform={body}>
                 {cols.map((c, i) => (
                   <rect key={i} x={x0 + i * cw} y={y0} width={i < cols.length - 1 ? cw + 0.6 : cw} height={h} fill={c} />

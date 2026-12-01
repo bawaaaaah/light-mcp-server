@@ -8069,12 +8069,22 @@ button.position-button.on {
     padding-block: calc((44px - 1.4em) / 2);
     padding-block: max(0px, calc((44px - 1lh) / 2));
   }
-  /* a rights-matrix cell: the label fills the cell, so a tap anywhere in it toggles the right */
+  /* a rights-matrix cell: the label covers the whole cell, edges and padding included, so a tap anywhere in it toggles the right;
+     the cell (and so the row) is at least 44 px each way */
+  .roles-table td.check {
+    position: relative;
+    min-width: 45px; /* the collapsed borders take a pixel off a cell: 45 leaves it 44 */
+    height: 45px;
+    padding: 0;
+  }
   .roles-table td.check > label {
+    position: absolute;
+    inset: 0;
     display: flex;
+    align-items: center;
     justify-content: center;
-    min-width: 44px;
-    min-height: 44px;
+    min-width: 0;
+    min-height: 0;
   }
   /* the box of a 44 px label keeps its own size, centred: the label is the target, not the box (a grid label would stretch it) */
   :where(label > input[type="checkbox"], label > input[type="radio"]) { align-self: center; }

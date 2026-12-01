@@ -181,12 +181,21 @@ test.describe("touch floor", () => {
       const box = page.locator(".roles-table td.check input[type=checkbox]:not(:disabled)").first();
       await box.scrollIntoViewIfNeeded();
       const geometry = await box.evaluate((el) => {
-        const cell = el.closest("td")!.getBoundingClientRect();
+        const tdRect = el.closest("td")!.getBoundingClientRect();
         const label = el.closest("label")?.getBoundingClientRect();
-        return { cellW: cell.width, labelW: label?.width ?? 0, labelH: label?.height ?? 0 };
+        return { cellW: tdRect.width, labelW: label?.width ?? 0, labelH: label?.height ?? 0 };
       });
       expect(geometry.labelH).toBeGreaterThanOrEqual(FLOOR);
       expect(geometry.labelW).toBeGreaterThanOrEqual(Math.min(geometry.cellW, 44) - 0.5);
+      // the label covers the whole cell: a tap near its edge toggles the right, and the cell is 44 px each way
+      const cell = (await box.locator("xpath=ancestor::td").boundingBox())!;
+      expect(cell.height).toBeGreaterThanOrEqual(FLOOR);
+      expect(cell.width).toBeGreaterThanOrEqual(FLOOR);
+      const before = await box.isChecked();
+      await page.touchscreen.tap(cell.x + 2, cell.y + 2);
+      await expect.poll(() => box.isChecked()).toBe(!before);
+      await page.touchscreen.tap(cell.x + cell.width - 2, cell.y + cell.height - 2); // and the opposite corner puts it back
+      await expect.poll(() => box.isChecked()).toBe(before);
     } finally { await page.context().close(); }
   });
 });
