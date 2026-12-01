@@ -159,6 +159,7 @@ test.describe("edge autoscroll", () => {
     const start = await scrollY(page);
     await expect.poll(() => scrollY(page), { message: "it scrolls" }).toBeGreaterThan(start + 300);
     await page.keyboard.press("Escape");
+    await expect(page.locator("[data-edge-autoscroll][role=status]"), "said to a screen reader").toHaveText("Glisser annulé.");
     const rowOf = () => grab.evaluate((el) => (el as HTMLElement).style.gridRow);
     await expect.poll(rowOf, { message: "back on the first row" }).toMatch(/^1 \//);
     const stopped = await scrollY(page);
@@ -415,6 +416,7 @@ test("Show: looks carried when the window loses the focus are put down: no ghost
     await expect(page.locator(".drag-ghost"), "carried").toBeVisible();
     await page.evaluate(() => window.dispatchEvent(new Event("blur")));
     await expect(page.locator(".drag-ghost"), "put down").toHaveCount(0);
+    await expect(page.locator("[data-edge-autoscroll][role=status]"), "said to a screen reader").toHaveText("Glisser annulé.");
     const to = (await header.boundingBox())!;
     await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 6 });
     await expect(header).not.toHaveClass(/drop/);

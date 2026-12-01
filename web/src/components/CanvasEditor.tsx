@@ -569,7 +569,7 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
   // squares carried near an edge: the strip scrolls, then the window, then the page (edge-autoscroll.ts)
   /** Calls the squares' drag off (set by the drag's listeners below): Escape, or a release that never came. */
   const cancelSquares = useRef<() => void>(() => undefined);
-  useEdgeAutoscroll(strip, drag !== null, { armed: true, onCancel: () => cancelSquares.current() }); // a drag only after 8 px of its own
+  useEdgeAutoscroll(strip, drag !== null, { armed: true, onCancel: () => cancelSquares.current(), announce: false }); // a drag only after 8 px of its own
   /** The click that ends a drag (or follows one cancelled) picks nothing. */
   const afterDrag = useRef(false);
   const onCellDown = (i: number) => (e: ReactPointerEvent) => {

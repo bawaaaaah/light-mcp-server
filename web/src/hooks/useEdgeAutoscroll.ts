@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
+import { useT } from "../i18n-context";
 import { AUTOSCROLL_TUNING, boundChain, createAnchorLocks, createDragFollower, createEdgeAutoscroller, replayTarget, type EdgeAutoscroller, type EdgeBox, type ScrollArea, type ScrollLink } from "../edge-autoscroll";
 
 const SCROLLS = /^(auto|scroll|overlay)$/;
@@ -75,12 +76,39 @@ export interface EdgeAutoscrollOptions {
    * Without it, these only stop the scroll.
    */
   onCancel?: () => void;
+  /** A drag called off is said (« Glisser annulé ») to a screen reader; false for a drag that says it itself (the canvas). */
+  announce?: boolean;
+}
+
+/** One polite live region for every drag called off, made at the first one. */
+let liveRegion: HTMLElement | null = null;
+function announce(text: string): void {
+  if (!liveRegion?.isConnected) {
+    liveRegion = document.createElement("div");
+    liveRegion.className = "sr-only";
+    liveRegion.setAttribute("role", "status");
+    liveRegion.setAttribute("aria-live", "polite");
+    liveRegion.dataset.edgeAutoscroll = "";
+    document.body.appendChild(liveRegion);
+  }
+  const region = liveRegion;
+  region.textContent = "";
+  requestAnimationFrame(() => (region.textContent = text)); // emptied first: the same words said again are said
 }
 
 export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolean, options: EdgeAutoscrollOptions = {}): void {
   const armed = options.armed === true;
+  const t = useT();
+  const spoken = useRef({ text: t.dragCancelled, on: options.announce !== false });
+  spoken.current = { text: t.dragCancelled, on: options.announce !== false };
   const cancel = useRef(options.onCancel);
   cancel.current = options.onCancel;
+  /** Calls the drag off through its owner, and says so. */
+  const callOff = () => {
+    if (!cancel.current) return;
+    cancel.current();
+    if (spoken.current.on) announce(spoken.current.text);
+  };
   /** One drag's loop: its chain of areas, measured from where the drag is. */
   const session = (onScrolled: (x: number, y: number) => void): EdgeAutoscroller => {
     const chain = scrollChain(ref.current);
@@ -150,7 +178,7 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
     /** The release that never came: the scroll stops and the drag is called off. */
     const lost = () => {
       end();
-      cancel.current?.();
+      callOff();
     };
     // the first pointer seen is the one followed: another finger moving or lifting changes nothing
     const follower = createDragFollower();
@@ -170,7 +198,7 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
       if (!cancel.current) return;
       e.preventDefault();
       e.stopPropagation();
-      cancel.current();
+      callOff();
     };
     // the release may never come: the window loses the focus (another app, a system dialog) or is hidden
     const blur = () => follower.feed({ kind: "blur" }) === "end" && lost();

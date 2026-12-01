@@ -2519,6 +2519,8 @@ const fr = {
   pressAgain: "Appuyer encore",
   undo: "Annuler",
   redo: "Rétablir",
+  /** Said to a screen reader when a drag is called off (Escape, a lost release): what was carried went back. */
+  dragCancelled: "Glisser annulé.",
   fullScreen: "Plein écran",
   fullScreenHelp: "Plein écran pour jouer : seulement les dashboards, et l'écran reste allumé (Échap ou ⤡ pour sortir)",
   dashboardName: "Nom",
@@ -5449,6 +5451,7 @@ const en: typeof fr = {
   pressAgain: "Press again",
   undo: "Undo",
   redo: "Redo",
+  dragCancelled: "Drag cancelled.",
   fullScreen: "Full screen",
   fullScreenHelp: "Full screen to play: the dashboards only, and the screen stays awake (Esc or ⤡ to leave)",
   dashboardName: "Name",
