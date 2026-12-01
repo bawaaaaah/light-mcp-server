@@ -1,15 +1,16 @@
 import { expect } from "chai";
-import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { FolderStore } from "../../../src/plugins/light/data/store.js";
 import { systemContext } from "../../../src/plugins/light/commands/registry.js";
 import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
-import { readLookFrame, windowTimes, type LookFrame } from "../../../src/plugins/light/show/look-frames.js";
+import { LookFramesWindowSchema, readLookFrame, windowTimes, type LookFrame } from "../../../src/plugins/light/show/look-frames.js";
 import { LookSchema, type Look } from "../../../src/plugins/light/show/model.js";
 import { ShowRuntime } from "../../../src/plugins/light/show/runtime.js";
 import { Venue } from "../../../src/plugins/light/venue/venue.js";
+import { managedGoboReference } from "../../../src/plugins/light/venue/gobo-reference.js";
 
 /**
  * The look editor's visualizer (docs/specs/ui-dashboards.md, « Visualiser »): `look.frames` plays a look alone in memory
@@ -131,8 +132,40 @@ describe("look.frames: the look editor's visualizer (Visualiser)", () => {
     expect(f!.fixtures.spot8!.level).to.equal(1);
   });
 
-  it("checks its window: at most 301 frames", () => {
+  it("plays the sub-looks linked to the draft, as a launch does", () => {
+    const { venue, show } = stage();
+    show.looks.put(LookSchema.parse({ id: "enfant", name: "Enfant", canvas: "rangee", technique: { kind: "pas", steps: [["", "", "#00ff00"]] } }));
+    const parent = look(undefined, { kind: "pas", steps: [["#ff0000", "", ""]] }, { every: { seconds: 1 } });
+    const [f] = show.sampleLook({ ...parent, subLooks: [{ look: "enfant" }] } as Look, [1]).map((s) => readLookFrame(venue, s, []));
+    expect(f!.fixtures.par!.colors).to.deep.equal(["#00ff00"]);
+    expect(show.activeLooks()).to.deep.equal([]);
+  });
+
+  it("gives the gobo a look's raw channels put in the beam", () => {
+    const root = mkdtempSync(join(tmpdir(), "light-look-frames-gobo-"));
+    mkdirSync(join(root, "fixtures"));
+    const star = { id: "a".repeat(64), format: "svg" } as const;
+    const dots = { id: "b".repeat(64), format: "png" } as const;
+    writeFileSync(join(root, "fixtures", "wheel.qxf"), `<FixtureDefinition><Manufacturer>Test</Manufacturer><Model>Wheel spot</Model>
+      <Channel Name="Wheel"><Group>Gobo</Group>
+        <Capability Min="0" Max="7" Preset="NoFunction" Res1="${managedGoboReference(dots)}">Open</Capability>
+        <Capability Min="8" Max="32" Preset="GoboMacro" Res1="${managedGoboReference(star)}">Star</Capability>
+      </Channel>
+      <Channel Name="Dimmer" Preset="IntensityMasterDimmer"/>
+      <Mode Name="Full"><Channel Number="0">Wheel</Channel><Channel Number="1">Dimmer</Channel></Mode></FixtureDefinition>`);
+    const plugin = new LightPlugin({ eventBus: new EventBus(), dataRoot: root, midiNative: null });
+    plugin.venue.fixtures.put({ id: "roue", name: "Roue", manufacturer: "Test", model: "Wheel spot", mode: "Full", universe: 1, address: 1, position: { x: 0, y: 2, z: 5 }, orientation: { pitch: -90 } });
+    plugin.venue.canvases.put({ id: "roue", name: "Roue", topology: "line", cells: 1, render: [{ from: 0, to: 0, targets: [{ fixture: "roue", head: -1 }] }] });
+    const draft = LookSchema.parse({ id: "g", name: "Gobo", canvas: "roue", technique: { kind: "aucune" }, channels: { targets: [{ fixture: "roue", offset: 0 }, { fixture: "roue", offset: 1 }], steps: [[20, 255]] } });
+    const [f] = plugin.runtime.sampleLook(draft, [0.5]).map((s) => readLookFrame(plugin.venue, s, []));
+    expect(f!.fixtures.roue!.gobo).to.deep.equal(star);
+    expect(f!.beams.roue!.gobo).to.deep.equal(star);
+  });
+
+  it("checks its window: at most 121 frames", () => {
     expect(windowTimes({ from: 1, span: 0.3, step: 0.1 })).to.deep.equal([1, 1.1, 1.2, 1.3]);
+    expect(LookFramesWindowSchema.safeParse({ span: 12, step: 0.1 }).success).to.equal(true); // 121 frames
+    expect(LookFramesWindowSchema.safeParse({ span: 12.1, step: 0.1 }).success).to.equal(false);
   });
 
   describe("as a command", () => {
@@ -160,10 +193,10 @@ describe("look.frames: the look editor's visualizer (Visualiser)", () => {
       await run("look.delete", { id: "vu", force: true });
     });
 
-    it("refuses a window of more than 301 frames", async () => {
+    it("refuses a window of more than 121 frames", async () => {
       let refused = "";
       await run("look.frames", { look: draft(0.1), window: { span: 30, step: 0.02 } }).catch((e: Error) => (refused = e.message));
-      expect(refused).to.match(/301/);
+      expect(refused).to.match(/121/);
     });
 
     it("writes no DMX: the output, the playing looks and the heads are as before", async () => {

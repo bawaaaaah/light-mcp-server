@@ -11,7 +11,7 @@ import type { Zone } from "../venue/stage.js";
 import type { LiveBeam, Venue } from "../venue/venue.js";
 
 /** The window asked of `look.frames`: frames every `step` seconds from `from` to `from + span` after the launch. */
-export const LOOK_FRAMES_MAX = 301;
+export const LOOK_FRAMES_MAX = 121;
 export const LookFramesWindowSchema = z
   .object({
     from: z.number().min(0).max(86_400).default(0).describe("seconds after the launch of the first frame"),
