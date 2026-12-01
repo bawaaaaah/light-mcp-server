@@ -18,6 +18,8 @@ async function checkThemeList(page: Page): Promise<void> {
   // no inner scroll: the page scrolls, so a row of chips is never cut in two by a box's edge
   const { scrollHeight, clientHeight } = await list.evaluate((el) => ({ scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }));
   expect(scrollHeight).toBeLessThanOrEqual(clientHeight);
+  // and it is the rule that says so: no cap, nothing clipped or scrolled
+  expect(await list.evaluate((el) => ({ maxHeight: getComputedStyle(el).maxHeight, overflowY: getComputedStyle(el).overflowY }))).toEqual({ maxHeight: "none", overflowY: "visible" });
 }
 
 test("touch: Show's theme list has no inner scroll and its chip × is 44 px", async ({ browser }) => {
@@ -35,4 +37,3 @@ test("touch: the song editor's theme list has no inner scroll and its chip × is
   await checkThemeList(page);
   await page.context().close();
 });
-
