@@ -10,7 +10,7 @@ import { Modal } from "./Modal";
  * Asks a yes or no in the built-in dialog (the Modal of the Library), in place of the browser's `window.confirm`.
  * `message` may hold line breaks (a list of uses); `yes` names the action (default « Confirmer »); `danger` styles it as a
  * deletion. A « oui » in the first moments (SHEET_GUARD_MS) is ignored: it is the second press of a double click. Resolves true on the yes, false on « Annuler », Escape or the backdrop; the focus starts on « Annuler ».
- * It closes, answering false, when the page that asked goes away (hash or history change, or its root leaving <main>), and when
+ * It closes, answering false, when the page that asked goes away (its root leaving the document or <main>), and when
  * `signal` aborts: a question asked from an editor in a portal (the Modal, outside <main>) has no page to watch, so the
  * editor passes the signal of its own unmount (`useAsk` does).
  * One question at a time: asked while another is open (a double click), it answers false at once, and the first stays alone.
@@ -30,7 +30,7 @@ export function askConfirm(t: Texts, message: string, options: AskOptions = {}):
   return new Promise((resolve) => {
     const host = document.createElement("div");
     let root: ReturnType<typeof createRoot> | undefined;
-    // the page that asked, and the way of knowing it is gone: the browser's back button (hash or history) or the page unmounted
+    // the page that asked, and the way of knowing it is gone. A back button or a hash change is answered by App (closeTopDialog: the question, on top of the dialog stack, answers « non » and the page stays), not here: a second listener closed it first and App then asked about the editor under it
     const asker = document.activeElement instanceof Element ? document.activeElement.closest("main > *") : null;
     // gone: out of the document (a sign-in screen, an unmounted page) or no longer a child of <main>; the check is two reads, cheap enough for every mutation
     const watching = asker ? new MutationObserver(() => (asker.isConnected && asker.parentElement?.localName === "main") || answer(false)) : undefined;
@@ -40,8 +40,6 @@ export function askConfirm(t: Texts, message: string, options: AskOptions = {}):
       // one answer only: a late one must not free the flag of the next question
       if (answered) return;
       answered = true;
-      window.removeEventListener("hashchange", leave);
-      window.removeEventListener("popstate", leave);
       options.signal?.removeEventListener("abort", leave);
       watching?.disconnect();
       open = false;
@@ -62,8 +60,6 @@ export function askConfirm(t: Texts, message: string, options: AskOptions = {}):
       host.remove();
       throw e;
     }
-    window.addEventListener("hashchange", leave);
-    window.addEventListener("popstate", leave);
     options.signal?.addEventListener("abort", leave);
     // watched from the body, which outlives everything: a sign-in screen replacing the whole interface leaves <main> unobserved
     watching?.observe(document.body, { childList: true, subtree: true });
