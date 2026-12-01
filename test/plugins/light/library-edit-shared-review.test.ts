@@ -50,7 +50,7 @@ const settings = (): ModelOverrides => ({
 
 type Opened = { draft: QxfDraft; version: string; folder?: string; elsewhere?: number; versions: { stamp: string; migration?: boolean }[] };
 type Plan = {
-  id: string; file: string; folder: string; token: string; previous?: string; blockers: string[]; copy: boolean; unchanged: boolean;
+  id: string; file: string; folder: string; token: string; previous?: string; created?: string; blockers: string[]; copy: boolean; unchanged: boolean;
   otherVenues: OtherVenueUse[]; corrections: CorrectionReview[]; requiresCorrections: boolean;
   migration: { fixtures: { id: string }[]; requiresShared: boolean };
 };
@@ -422,10 +422,15 @@ describe("shared definitions: review, history and venue settings", () => {
       expect(failed.message).to.include("injected");
       expect(ownFiles()).to.deep.equal([]);
       const saved = await run<Plan>("library.edit", { source: shared, draft: opened.draft, version: opened.version, token: (await plan(opened, { copy: true })).token, copy: true });
-      const receipt = readMigrationHistory(root, saved.previous!, "venues/default/fixture-definitions/wash.qxf");
+      expect(saved.previous).to.equal(undefined);
+      const receipt = readMigrationHistory(root, saved.created!, "venues/default/fixture-definitions/wash.qxf");
       expect(receipt?.files.get("venues/default/fixtures/wash.json")).to.equal(undefined);
       expect(receipt?.files.get("venues/default/fixture-definitions/wash.qxf")?.before).to.equal(null);
       expect(readFileSync(path.join(ownDir(), "wash.qxf"), "utf8")).to.include("Stars");
+      // the creation is no version to restore: neither listed nor accepted
+      expect((await open({ kind: "library", id: "venue/wash.qxf", action: "edit" })).versions).to.deep.equal([]);
+      const refused = await failure(run("library.edit.restore", { id: "venue/wash.qxf", previous: saved.created, dryRun: true }));
+      expect(refused.message).to.include("Version inconnue");
     });
 
     it("recovers an interrupted copy as no copy at all", async () => {

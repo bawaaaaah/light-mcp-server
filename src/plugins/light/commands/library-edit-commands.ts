@@ -123,7 +123,20 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
   const historyOf = (file: SourceFile): HistoryStore => file.folder === "venue"
     ? new GuardedHistory(s.dataRoot, ["backups", "venues", path.basename(venue.store.root)], venue.store)
     : shared ??= new GuardedHistory(s.dataRoot, SHARED_HISTORY, new FolderStore(path.join(s.dataRoot, "fixtures"), sharedHistoryRoot(s.dataRoot)));
-  type Plan = ReturnType<typeof savePlan>["review"] & { images?: GoboReference[]; receipt?: MigrationRestoreReview; sourceVersion: string; reviewVersion: string; token: string; previous?: string };
+  /**
+   * The receipt that created a venue's copy (« Copie pour ce lieu », the definition absent before it). Undoing it
+   * would delete the venue's file and send its fixtures back to the shared one: a removal with its own checks and
+   * preview (library.delete), not a restore. So it is never offered as a version, and library.edit.restore refuses it.
+   */
+  const creationReceipt = (file: SourceFile, stamp: string): boolean => {
+    const definition = definitionMemberFile(file.folder, s.venue(), file.file);
+    try {
+      return readMigrationHistory(s.dataRoot, stamp, definition)?.files.get(definition)?.before === null;
+    } catch {
+      return false;
+    }
+  };
+  type Plan = ReturnType<typeof savePlan>["review"] & { images?: GoboReference[]; receipt?: MigrationRestoreReview; sourceVersion: string; reviewVersion: string; token: string; previous?: string; created?: string };
 
   function requireArtworkAccess(ctx: CommandContext): void {
     if (!ANSWERING_ORIGINS.includes(ctx.origin)) throw new CommandError("forbidden", say(
@@ -498,7 +511,8 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     try {
       if (journal) {
         previous = (prepared ?? prepare()).publish();
-        return { ...plan, previous };
+        // The receipt of a copy's creation is not a version to go back to (see creationReceipt): no undo is offered.
+        return copy ? { ...plan, created: previous } : { ...plan, previous };
       }
       writeWhole(target, bytes, !file, verify);
     } catch (error) {
@@ -531,7 +545,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       const elsewhere = file?.folder === "shared" ? otherVenuesUsing(s.dataRoot, s.venue(), file.path).length : undefined;
       return { draft, images: imagesInDraft(draft, ctx), version, ...(file && { folder: file.folder }), ...(elsewhere !== undefined && { elsewhere }), versions: file ? [
         ...historyOf(file).history(historyFile(file)),
-        ...historyOf(file).history(migrationHistory(file)).map(entry => ({ ...entry, migration: true })),
+        ...historyOf(file).history(migrationHistory(file)).filter(({ stamp }) => !creationReceipt(file, stamp)).map(entry => ({ ...entry, migration: true })),
       ].sort((a, b) => b.at.localeCompare(a.at) || b.stamp.localeCompare(a.stamp)) : [] };
     },
   });
