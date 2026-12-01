@@ -39,9 +39,13 @@ function builtIn(page: Page, handler: (d: Asked) => unknown, once: boolean): Can
         if (!claimed) continue;
         message = await handle.$eval(".ask-confirm-text", (el) => (el as HTMLElement).innerText);
         buttons = await handle.$$("button");
-      } catch {
+      } catch (e) {
         if (closed) return; // the page went away while the question was read
-        continue; // the window closed under us: the next question is still ours
+        // the window was removed under us: the next question is still ours; any other error (a window without its text) is a failure
+        if (e instanceof Error && /not attached/.test(e.message)) continue;
+        fail(e);
+        if (once) return;
+        continue;
       }
       let answered = false;
       const seenAt = Date.now();

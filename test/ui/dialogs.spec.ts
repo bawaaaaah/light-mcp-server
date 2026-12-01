@@ -48,6 +48,19 @@ test.describe("the dialog watchers", () => {
     expect(first.length).toBeLessThanOrEqual(1);
   });
 
+  test("a window that cannot be read fails the test instead of being skipped", async ({ page }) => {
+    test.fail(); // expected to fail: the watcher reports the unreadable window (a silent skip would make this test pass, and so fail)
+    await page.setContent("<body></body>");
+    onceDialog(page, (d) => d.accept());
+    await page.evaluate(() => {
+      const box = document.createElement("div");
+      box.className = "ask-confirm";
+      box.textContent = "no text element";
+      document.body.appendChild(box);
+    });
+    await page.waitForTimeout(1500);
+  });
+
   test("a cancelled watcher leaves the next question alone", async ({ page }) => {
     await page.setContent("<body></body>");
     const seen: string[] = [];
