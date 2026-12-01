@@ -576,11 +576,11 @@ test.describe("the editor: templates, several fixtures, percentages, names", () 
     await openTemplate(page, "Gobo / optique seul");
     const editor = page.locator(".look-editor");
     await editor.getByRole("checkbox", { name: "Lyre Un" }).check();
-    await editor.getByLabel("canal", { exact: true }).selectOption({ label: "6. Gobo Wheel" });
+    await editor.getByLabel("canal", { exact: true }).selectOption({ label: "Gobo Wheel" });
     await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
     await expect(editor.locator(".raw-pick-hint")).toContainText("Ajouté : Gobo Wheel (1 projecteur)"); // not « déjà ajouté »: it moved on to the next channel
     await expect(editor.locator(".raw-pick-hint")).not.toContainText("Déjà ajouté");
-    await editor.getByLabel("canal", { exact: true }).selectOption({ label: "6. Gobo Wheel" });
+    await editor.getByLabel("canal", { exact: true }).selectOption({ label: "Gobo Wheel" });
     await expect(editor.locator(".raw-pick-hint")).toContainText("Déjà ajouté"); // chosen again by hand, it is
     await expect(editor.getByRole("button", { name: "+ Ajouter le canal" })).toBeDisabled();
     await editor.getByRole("checkbox", { name: "Lyre Deux" }).check();
@@ -651,7 +651,7 @@ test.describe("a value per fixture", () => {
     await page.getByRole("button", { name: "Modifier PL Ajout" }).click();
     const editor = page.locator(".look-editor");
     await editor.getByRole("checkbox", { name: "Lyre Deux" }).check();
-    await editor.getByLabel("canal", { exact: true }).selectOption({ label: "8. Dimmer" });
+    await editor.getByLabel("canal", { exact: true }).selectOption({ label: "Dimmer" });
     await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
     const one = editor.getByLabel("pas 1 · Lyre Un · Dimmer", { exact: true });
     const two = editor.getByLabel("pas 1 · Lyre Deux · Dimmer", { exact: true });
@@ -682,7 +682,7 @@ test.describe("a value per fixture", () => {
     await expect(shared).toBeVisible();
     // a gobo for the first lyre only
     await editor.getByRole("checkbox", { name: "Lyre Un" }).check();
-    await editor.getByLabel("canal", { exact: true }).selectOption({ label: "6. Gobo Wheel" });
+    await editor.getByLabel("canal", { exact: true }).selectOption({ label: "Gobo Wheel" });
     await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
     await expect(editor.getByLabel("pas 1 · Lyre Un · Gobo Wheel", { exact: true })).toBeVisible();
     await expect(split).not.toBeChecked();
@@ -714,7 +714,7 @@ test.describe("a value per fixture", () => {
     await expect(split).toBeChecked();
     await split.uncheck();
     await editor.getByRole("checkbox", { name: "Lyre Trois" }).check();
-    await editor.getByLabel("canal", { exact: true }).selectOption({ label: "1. Gobo Wheel" });
+    await editor.getByLabel("canal", { exact: true }).selectOption({ label: "Gobo Wheel" });
     await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
     await expect(editor.getByLabel("pas 1 · Lyre Trois · Gobo Wheel", { exact: true })).toBeVisible();
     await expect(split).not.toBeChecked();

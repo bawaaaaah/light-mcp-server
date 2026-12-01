@@ -15,7 +15,7 @@ import { FloatingSearchPicker } from "./SearchPicker";
 import { cmd } from "../api";
 import { useT } from "../i18n-context";
 import type { FixtureChannels } from "./FaderEditor";
-import { channelsByName, columnsOf, defaultRawValue, fromPercent, numberedChannelName, splitKeysOf, targetsNamed, toPercent, type RawColumn } from "../raw-channels";
+import { channelsByName, columnsOf, defaultRawValue, fromPercent, opticsFirst, splitKeysOf, targetsNamed, toPercent, type RawColumn } from "../raw-channels";
 
 export interface LookChannelsDraft {
   targets: { fixture: string; offset: number }[];
@@ -72,7 +72,8 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
   const [picker, setPicker] = useState<{ step: number; column: number; anchor: HTMLButtonElement }>();
   useEffect(() => void cmd<GroupInfo[]>("group.list").then(setGroups).catch(() => undefined), []);
 
-  const names = channelsByName(all, picked);
+  const found = channelsByName(all, picked);
+  const names = preset === "gobo" ? opticsFirst(found) : found;
   /** The channel asked for when it is offered, else the template's (the dimmer, the gobo wheel), else the first. */
   const chosen = (() => {
     if (names.some((n) => n.name === channelName)) return channelName;
@@ -160,7 +161,6 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
     }
   };
   const rows = value?.steps.entries();
-  const single = picked.length === 1 ? all.find((f) => f.id === picked[0]) : undefined;
   return (
     <div className="raw-channels">
       <p className="hint">{t.rawChannelsHelp}</p>
@@ -198,8 +198,8 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
             <select aria-label={t.channel} value={chosen} disabled={!names.length} onChange={(e) => (setAdded(undefined), setChannelName(e.target.value))}>
               {!names.length && <option value="">—</option>}
               {names.map((n) => {
-                const channel = single?.channels.find((c) => c.name === n.name);
-                const label = single ? (channel ? numberedChannelName(channel) : n.name) : `${n.name} (${n.fixtures}/${picked.length})`;
+                // the name alone (the number only tells apart channels of the same name, channelsByName), and « 3 sur 5 » for the fixtures that have it
+                const label = picked.length > 1 ? `${n.name} (${t.partial.ofTotal.replace("{n}", String(n.fixtures)).replace("{total}", String(picked.length))})` : n.name;
                 return <option key={n.name} value={n.name}>{label}</option>;
               })}
             </select>

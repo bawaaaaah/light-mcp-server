@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { channelsByName, columnsOf, defaultRawValue, fromPercent, rawClassOfTarget, splitKeysOf, targetsNamed, toPercent, type FixtureInfo } from "../web/src/raw-channels.js";
+import { channelsByName, columnsOf, defaultRawValue, fromPercent, opticsFirst, rawClassOfTarget, splitKeysOf, targetsNamed, toPercent, type FixtureInfo } from "../web/src/raw-channels.js";
 
 const gobo = { offset: 5, name: "Gobo Wheel", attribute: "other", ranges: [{ min: 0, max: 9, name: "Open" }, { min: 10, max: 19, name: "Dots" }, { min: 40, max: 255, name: "Shake" }] };
 const dimmer = { offset: 7, name: "Dimmer", attribute: "intensity" };
@@ -101,5 +101,13 @@ describe("raw channels: by name on several fixtures", () => {
   it("tells the class of each target for the partial look's badge", () => {
     const classOf = rawClassOfTarget(all);
     expect([classOf({ fixture: "a", offset: 5 }), classOf({ fixture: "a", offset: 7 }), classOf({ fixture: "z", offset: 1 })]).to.deep.equal(["machine", "dimmer", "machine"]);
+  });
+});
+
+describe("raw channels: the optics first", () => {
+  it("puts the beam's channels before the others, each group in its own order", () => {
+    const names = ["Pan", "Color Wheel", "Gobo Wheel", "Dimmer", "Prism 1", "Zoom", "Frost"].map((name) => ({ name }));
+    expect(opticsFirst(names).map((c) => c.name)).to.deep.equal(["Gobo Wheel", "Prism 1", "Zoom", "Frost", "Pan", "Color Wheel", "Dimmer"]);
+    expect(opticsFirst([])).to.deep.equal([]);
   });
 });

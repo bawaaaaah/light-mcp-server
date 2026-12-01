@@ -70,8 +70,24 @@ test.describe("the raw channels grid, after the interface review", () => {
     const hint = editor.locator(".raw-pick-hint");
     await expect(hint).toContainText("Ajouté : Prism (2 projecteurs)");
     await expect(hint).not.toContainText("Déjà ajouté");
-    await expect(channel).toHaveValue("Dimmer"); // the next channel, still to add
+    await expect(channel).toHaveValue("Zoom"); // the next channel, still to add (the optics come first in a gobo look)
     await expect(editor.getByRole("button", { name: "+ Ajouter le canal" })).toBeEnabled();
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
+  test("5. a gobo look lists the optics first, « 3 sur 5 » for the fixtures, a number only for a duplicated name", async ({ page }) => {
+    await loginWithPin(page);
+    await openTemplate(page, "Gobo / optique seul");
+    const editor = page.locator(".look-editor");
+    const options = editor.getByLabel("canal", { exact: true }).locator("option");
+    await editor.getByRole("checkbox", { name: "Gobo Un" }).check();
+    // one fixture: the plain names (no channel number: none of them is a duplicate), the beam's channels before pan and tilt
+    expect((await options.allTextContents()).slice(0, 4)).toEqual(["Gobo Wheel", "Prism", "Zoom", "Pan"]);
+    expect((await options.allTextContents()).some((text) => /^\d+\. /.test(text))).toBe(false);
+    await editor.getByRole("checkbox", { name: "Spot 1" }).check();
+    await expect(options.first()).toHaveText("Gobo Wheel (2 sur 2)");
+    await editor.getByRole("checkbox", { name: "Gobo Un" }).uncheck();
+    await expect(options.first()).toHaveText("Gobo Wheel");
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
   });
 

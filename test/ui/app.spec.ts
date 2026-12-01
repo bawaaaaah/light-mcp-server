@@ -6145,7 +6145,7 @@ test("machine button: a look with raw channels and no colour", async ({ page }) 
   await editor.getByLabel("Technique").selectOption("aucune");
   await editor.getByRole("checkbox", { name: /^Canaux bruts/ }).check();
   await editor.getByRole("checkbox", { name: "Bar 0" }).check();
-  await editor.getByLabel("canal", { exact: true }).selectOption({ label: "3. Program" });
+  await editor.getByLabel("canal", { exact: true }).selectOption({ label: "Program" });
   await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
   // a channel cut into functions offers them by name: the value goes to the start of the range
   await editor.getByLabel("pas 1 · Bar 0 · Program · fonction").selectOption({ label: "Sound Control (192–255)" });

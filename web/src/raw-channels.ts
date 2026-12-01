@@ -153,3 +153,11 @@ export function targetsNamed(all: readonly FixtureInfo[], picked: readonly strin
     return channel ? [{ target: { fixture: id, offset: channel.offset }, channel }] : [];
   });
 }
+
+/** The channels that shape the beam (gobo, prism, zoom, focus, frost, iris), a gobo look's own. */
+const OPTICS = /\b(gobo|prism|prisme|zoom|focus|frost|iris|optic)/i;
+
+/** The choices with the optics first, each group in its own order: a gobo look starts from the beam, not from pan and tilt. */
+export function opticsFirst<T extends { name: string }>(choices: readonly T[]): T[] {
+  return [...choices.filter((c) => OPTICS.test(c.name)), ...choices.filter((c) => !OPTICS.test(c.name))];
+}
