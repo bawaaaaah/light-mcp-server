@@ -138,6 +138,13 @@
     height: 44px;
     margin: 0;
   }
+  /* the box is 44 px under a finger: the first line of the text sits at its middle (the first value is for engines without the lh unit) */
+  .venue label.check > span,
+  .files label.check > span,
+  .import label.check > span {
+    padding-block-start: calc((44px - 1.4em) / 2);
+    padding-block-start: max(0px, calc((44px - 1lh) / 2));
+  }
   .venue label.inline,
   .venue label.row,
   .files label.inline,
@@ -199,6 +206,10 @@
     min-width: 44px;
     height: 44px;
     margin: 0;
+  }
+  .canvas-editor label.check > span {
+    padding-block-start: calc((44px - 1.4em) / 2);
+    padding-block-start: max(0px, calc((44px - 1lh) / 2));
   }
   .canvas-editor button {
     min-width: 44px;

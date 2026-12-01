@@ -974,8 +974,8 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
                   <li key={f.id}>
                     <label className="row check">
                       <input type="checkbox" checked={chosen.some((entry) => entry.id === f.id)} onChange={(e) => choose(f.id, e.target.checked)} />
-                      {f.color && <span className="swatch-dot" style={{ background: f.color }} aria-hidden />}
                       <span>
+                        {f.color && <span className="swatch-dot" style={{ background: f.color }} aria-hidden />}
                         {f.name}
                         {present.has(f.id) && <small className="hint"> ({tc.already})</small>}
                       </span>
