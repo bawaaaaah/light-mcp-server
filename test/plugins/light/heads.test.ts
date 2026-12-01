@@ -1621,7 +1621,10 @@ describe("heads: a cautious deduction", () => {
             frame.tracks.set("f", layers as never);
             const buf = new Uint8Array(512);
             venue.toDmx(frame, [buf], new Map(), { now: 0, merge });
-            expect([buf[0], buf[2]], `${fade.join("+") || "none"} ${merge} ${layers.map((l) => l.look).join("")}`).to.deep.equal(expected);
+            // a ticked dimmer: the raw dimmer of look c replaces the painted one and holds, whatever launches after (decision of 2026-11-30,
+            // « Canaux bruts de machine »); an unticked one keeps the dominance by weight (the dimmer is open at the last launched look)
+            const held = fade.includes("Dim") ? [expected[0]!, 0] : expected;
+            expect([buf[0], buf[2]], `${fade.join("+") || "none"} ${merge} ${layers.map((l) => l.look).join("")}`).to.deep.equal(held);
           }
     });
 
