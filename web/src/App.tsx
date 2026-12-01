@@ -411,7 +411,7 @@ export function App(): ReactElement | null {
           <span className={up ? "dot ok" : "dot ko"} title={up ? t.connected : t.disconnected} />
           {/* on the Live this says where we are (the title is hidden); on the other pages the fixed « ◉ Live » at the bottom takes the room back */}
           {narrow && shown === "live" && allowed("live") && (
-            <button className="live-button active" aria-label={t.backToLive} aria-current="page" onClick={() => go("live")}>
+            <button className="live-button active" aria-label={t.live} aria-current="page" onClick={() => go("live")}>
               ◉ {t.live}
             </button>
           )}
@@ -456,7 +456,7 @@ export function App(): ReactElement | null {
       </main>
       {/* back to the Live under the thumb, from every other page; none on the Live, so that nothing sits over the playing area */}
       {narrow && shown !== "live" && allowed("live") && (
-        <button className="live-fab" onClick={() => go("live")}>
+        <button className="live-fab" aria-label={t.backToLive} onClick={() => go("live")}>
           ◉ {t.live}
         </button>
       )}
