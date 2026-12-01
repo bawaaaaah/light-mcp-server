@@ -18,13 +18,13 @@ const BAR = 99;
 const WASH = 199;
 const HALO_RED = WASH + 14;
 
-function setup(tracks: boolean) {
+function setup(tracks: boolean, fade: string[] = ["Dimmer"]) {
   const dir = mkdtempSync(join(tmpdir(), "light-dimmer-alone-"));
   const defs = join(dir, "fixtures");
   mkdirSync(defs);
   for (const f of ["gobo-spot.qxf", "bar4.qxf", "wash-zones.qxf"]) copyFileSync(new URL(`../../fixtures/${f}`, import.meta.url), join(defs, f));
   const venue = new Venue(new FolderStore(join(dir, "venue")), [defs]);
-  const ov = tracks ? { overrides: { tracks: { enabled: true, fade: ["Dimmer"] } } } : {};
+  const ov = tracks ? { overrides: { tracks: { enabled: true, fade } } } : {};
   venue.fixtures.put({ id: "spot", name: "spot", manufacturer: "Test", model: "Gobo Spot", mode: "Standard", universe: 1, address: 1, ...ov });
   venue.fixtures.put({ id: "bar", name: "bar", manufacturer: "Test", model: "Bar 4", mode: "15 Channel", universe: 1, address: BAR + 1, ...ov });
   venue.fixtures.put({ id: "wash", name: "wash", manufacturer: "Test", model: "Wash Zones", mode: "18 Channel", universe: 1, address: WASH + 1, ...ov });
@@ -140,3 +140,18 @@ for (const tracks of [false, true]) {
     });
   });
 }
+
+describe("dimmer look staying dark without a colour, on an unticked dimmer (tracks, nothing ticked)", () => {
+  it("is never above its level at a colour look's launch, then rises with it, monotone, to its level", () => {
+    const { show, colour, raw, path } = setup(true, []);
+    const V = 25;
+    colour("red", "spot", "#ff0000", { entryFade: 2 });
+    raw("dark", [["spot", SPOT_DIM, V]]);
+    show.go("dark");
+    show.go("red");
+    const up = path(2500, (b) => b[SPOT_DIM]!);
+    expect(up[0], up.join(" ")).to.be.at.most(V);
+    for (let k = 1; k < up.length; k++) expect(up[k]!, up.join(" ")).to.be.within(up[k - 1]!, V);
+    expect(up.at(-1)).to.equal(V);
+  });
+});

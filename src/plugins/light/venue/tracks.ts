@@ -505,8 +505,12 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, given: re
       // one entry per look: a look started again while it left lies at two ranks (show/runtime.ts), and it is the whole of
       // its weight that makes it the heaviest — weighed layer by layer, the look it releases would take the channel for a moment
       const whole = new Map<string, Carried>();
+      // a look staying dark without a colour that writes this dimmer, once coloured (darkAloneLayers kept its write):
+      // its level is the fixture's, even on a dimmer that jumps — the colour look brings it up, never its own level
+      const darkDimmer = isDimmer && ordered.some(({ l }) => l.darkAlone === true && l.raw.has(o));
       for (const { l, order } of ordered) {
         if (droppedAt(l, o)) continue;
+        if (darkDimmer && !l.raw.has(o)) continue;
         const ownValue = valueOf(l, o);
         if (ownValue !== undefined && eligibleOrders && !eligibleOrders.has(order)) continue;
         const v = ownValue ?? (sheets.has(l.sheet) && present(l) ? rest : undefined);
