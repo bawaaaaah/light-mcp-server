@@ -176,6 +176,30 @@ test("a page chosen in the drawer on the first entry takes the guard's place: ba
   await expect.poll(() => page.url()).toBe("about:blank");
 });
 
+test("a long press on back to a first entry with no stamp, a draft open: the question comes, and the next back keeps the draft", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await login(page, "9999");
+  await page.goto("about:blank");
+  await page.goto("/#library");
+  await page.locator("header.top").waitFor();
+  // the first entry of the app as a tab of an older version left it: no stamp
+  await page.evaluate(() => history.replaceState(null, "", "#library"));
+  await openPage(page, "Chants");
+  await expect(current(page)).toHaveText(/Chants/);
+  await openPage(page, "Bibliothèque", true);
+  const editor = await draftDefinition(page);
+  // a long press on back: two entries at once, onto the entry with no stamp
+  await page.evaluate(() => history.go(-2));
+  await expect(discardQuestion(page)).toBeVisible();
+  await expect(editor).toBeVisible();
+  // that entry is adopted as the first of a new series: the window left open there is guarded
+  await page.goBack();
+  await expect(discardQuestion(page)).toBeHidden();
+  await expect(editor).toBeVisible();
+  await expect(editor.getByRole("textbox", { name: "Fabricant" })).toHaveValue("Brouillon de retour");
+  await expect.poll(() => page.url()).toMatch(/#library$/);
+});
+
 test("an address that names no page leaves no entry behind: one back is the page before", async ({ page }) => {
   await login(page);
   await openPage(page, "Chants");

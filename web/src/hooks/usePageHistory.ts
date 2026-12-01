@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { SIGN_IN_LINK } from "../api";
 import type { Page } from "../app-context";
 import { isPage } from "../nav";
-import { awaitedEcho, guardToDrop, moveOn, needsGuard, stampOf, startAt, type Stamp } from "../page-history";
+import { awaitedEcho, guardAfterArrival, guardToDrop, moveOn, needsGuard, stampOf, startAt, type Stamp } from "../page-history";
 import { closeTopDialog, watchWindows, windowOpen } from "./useDialogBehaviour";
 
 /** The tab's history as the app wrote it (the rules are in `page-history.ts`): one per document. */
@@ -38,6 +38,12 @@ function travel(go: number, to: number): void {
 function dropGuard(): void {
   if (!guardToDrop(stampOf(history.state), windowOpen())) return;
   travel(-1, place.here - 1);
+}
+
+/** After an arrival that leaves the page where it is: the guard pushed again under a window still open, else dropped. */
+function settleGuard(): void {
+  if (guardAfterArrival(windowOpen()) === "ensure") ensureGuard();
+  else dropGuard();
 }
 
 /** A window open on the first entry: the guard is pushed over it, so that back has an entry of the app to come back from. */
@@ -106,8 +112,7 @@ export function usePageHistory(page: Page, setPage: (page: Page) => void): void 
         case "echo":
           place.here = move.here;
           // a window opened again while the guard was going (back on the first entry): it needs the guard again
-          if (windowOpen()) ensureGuard();
-          else dropGuard();
+          settleGuard();
           return;
         case "consume":
           // a window is open (an editor, the drawer, a question): it closes the way its own buttons would (asking before a
@@ -146,7 +151,8 @@ export function usePageHistory(page: Page, setPage: (page: Page) => void): void 
             history.replaceState(history.state, "", `#${shown.current}`);
           } else if (move.page) setPage(move.page);
           else history.replaceState(history.state, "", `#${shown.current}`);
-          dropGuard();
+          // an entry adopted with no stamp is the first of its series: a window left open there needs the guard
+          settleGuard();
           return;
       }
     };

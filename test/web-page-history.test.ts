@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { awaitedEcho, ECHO_MS, guardToDrop, moveOn, needsGuard, stampOf, startAt } from "../web/src/page-history.js";
+import { awaitedEcho, ECHO_MS, guardAfterArrival, guardToDrop, moveOn, needsGuard, stampOf, startAt } from "../web/src/page-history.js";
 
 describe("page history", () => {
   const S = "series-a";
@@ -83,5 +83,10 @@ describe("page history", () => {
     expect(guardToDrop({ n: 1, s: S, guard: true }, true)).to.equal(false);
     expect(guardToDrop({ n: 1, s: S }, false)).to.equal(false);
     expect(guardToDrop(undefined, false)).to.equal(false);
+  });
+
+  it("after an arrival that keeps the page, a window still open gets the guard, else the guard goes", () => {
+    expect(guardAfterArrival(true)).to.equal("ensure");
+    expect(guardAfterArrival(false)).to.equal("drop");
   });
 });

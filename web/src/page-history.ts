@@ -52,6 +52,14 @@ export function guardToDrop(stamp: Stamp | undefined, windowOpen: boolean): bool
 }
 
 /**
+ * After an arrival that leaves the page where it is (the app's own traversal, an entry adopted): a window still open
+ * there needs the guard (it may now stand on the first entry), else a guard there goes.
+ */
+export function guardAfterArrival(windowOpen: boolean): "ensure" | "drop" {
+  return windowOpen ? "ensure" : "drop";
+}
+
+/**
  * How long a traversal of the app's own is awaited. A `history.go` past the ends of the history does nothing and fires
  * no event: the place it named must not stay awaited, to be taken later for an echo. An echo later than this is read as
  * any arrival, which is harmless: it comes back to the entry shown, or under the guard.
