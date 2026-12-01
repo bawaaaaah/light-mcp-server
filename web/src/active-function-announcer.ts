@@ -49,7 +49,7 @@ export function createAnnouncer(say: (text: string) => void, intervalMs: number,
       const pending = { text, handle: undefined as unknown };
       pending.handle = timers.setTimer(() => {
         waiting = undefined;
-        if (pending.text !== said) emit(pending.text);
+        emit(pending.text); // never the text already said: a push of it takes the wait away
       }, wait);
       waiting = pending;
     },
@@ -58,7 +58,7 @@ export function createAnnouncer(say: (text: string) => void, intervalMs: number,
       const { text, handle } = waiting;
       timers.clearTimer(handle);
       waiting = undefined;
-      if (text !== said) emit(text);
+      emit(text); // idem
     },
     cancel() {
       if (waiting) timers.clearTimer(waiting.handle);

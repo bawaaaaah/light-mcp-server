@@ -90,7 +90,7 @@ describe("active function announcer: what a reader hears while a value is dragge
     expect(said).to.deep.equal(["Gobo 1", "Gobo 2"]);
   });
 
-  it("says the latest change when flushed, and nothing when none waits or it is what was said", () => {
+  it("says the latest change when flushed, and nothing when none waits", () => {
     const c = clock();
     const said: string[] = [];
     const a = createAnnouncer((s) => said.push(s), 600, c);
