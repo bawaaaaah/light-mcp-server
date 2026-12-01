@@ -268,6 +268,21 @@ describe("shared definitions: review, history and venue settings", () => {
       expect(plugin.venue.models.get(key)?.overrides.wheel?.slots).to.deep.equal({ 0: { off: true } });
     });
 
+    it("previews the corrections a receipt restores and binds them to the token", async () => {
+      plugin.venue.models.put({ ...settings(), overrides: slot });
+      const opened = await open();
+      withOrange(opened);
+      const saved = await run<Plan>("library.edit", { source: shared, draft: opened.draft, version: opened.version, token: (await plan(opened, confirmAll)).token, ...confirmAll });
+      const undo = { id: "shared/wash.qxf", previous: saved.previous, ...confirmAll };
+      const preview = await run<Plan & { receipt?: { restored: string[] } }>("library.edit.restore", { ...undo, dryRun: true });
+      const record = `venues/default/models/${key}.json`;
+      expect(preview.receipt?.restored).to.deep.equal([record]);
+      // the record changes on disk after the preview: the reviewed restoration no longer holds
+      writeFileSync(path.join(root, record), JSON.stringify(json(path.join(root, record)), null, 4));
+      const stale = await failure(run("library.edit.restore", { ...undo, token: preview.token }));
+      expect(stale.detail).to.deep.equal({ stale: true });
+    });
+
     it("brings a dropped wheel key back when its version is restored", async () => {
       plugin.venue.models.put({ ...settings(), overrides: slot });
       const opened = await open();

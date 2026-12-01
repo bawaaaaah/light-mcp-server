@@ -448,7 +448,8 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     // A report, or corrections to carry over, publish the definition with them in one recoverable journal.
     // « Copie pour ce lieu » creates its file in the journal too: a crash leaves either no copy or the final one.
     // A receipt that carried venue corrections restores them in the journal too.
-    const journal = remaps.size > 0 || corrections.length > 0 || copy || Boolean(receipt && [...receipt.files.keys()].some((member) => /^venues\/[^/]+\/(models|fixtures)\//.test(member)));
+    const receiptCorrections = Boolean(receipt && [...receipt.files.keys()].some((member) => /^venues\/[^/]+\/(models|fixtures)\//.test(member)));
+    const journal = remaps.size > 0 || corrections.length > 0 || copy || receiptCorrections;
     const verify = () => {
       assertSource();
       checkShowVenue(path.basename(s.runtime.store.root));
@@ -466,7 +467,8 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     };
     let prepared: ReturnType<typeof prepare> | undefined;
     const exactHistory = receipt && [...receipt.files.values()].some(member => member.exact);
-    if ((exactHistory || (receipt && remaps.size) || fixture.migration.requiresLossConfirmation) && fixture.migration.canConfirm) {
+    // A receipt carrying only corrections is prepared from the preview too: the token binds the members it restores.
+    if ((exactHistory || (receipt && remaps.size) || receiptCorrections || fixture.migration.requiresLossConfirmation) && fixture.migration.canConfirm) {
       try { prepared = prepare(); }
       catch (error) {
         fixture.blockers.push(unreadableWhy(error));
