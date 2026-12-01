@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
-import { askConfirm } from "./AskConfirm";
+import { askConfirm, useUnmountSignal } from "./AskConfirm";
 import { GoboArtworkFields, GoboArtworkPreview, type GoboImages, type UploadGobo } from "./GoboArtwork";
 import type { QxfCapabilityDraft, QxfChannelDraft, QxfDraft, QxfModeDraft, QxfPhysicalDraft } from "../../../src/plugins/light/venue/qxf-draft";
 import { invalidPhysicalValue, isPhysicalInteger, isSlotColour, moveDraftRow, physicalIntegerMax, rangeIssues, removeModeSlots, replaceDraftRow } from "../fixture-draft";
@@ -150,6 +150,7 @@ export function ChannelFields({ draft, original, images, uploadGobo, active, set
   onChange: (next: QxfDraft) => void;
 }): ReactElement {
   const texts = useT();
+  const unmounted = useUnmountSignal();
   const t = texts.definitionEditor;
   const rows = draft.channels;
   const channel = rows.find(({ id }) => id === active) ?? rows[0];
@@ -211,7 +212,7 @@ export function ChannelFields({ draft, original, images, uploadGobo, active, set
             <RowActions label={channel.name || t.channel} index={index} count={rows.length}
               onMove={(step) => onChange({ ...draft, channels: moveDraftRow(rows, index, step) })}
               onRemove={() => void (async () => {
-                if (inModes.length && !(await askConfirm(texts, t.attached.replace("{modes}", () => inModes.map((mode) => mode.name || t.unnamed).join(", "))))) return;
+                if (inModes.length && !(await askConfirm(texts, t.attached.replace("{modes}", () => inModes.map((mode) => mode.name || t.unnamed).join(", ")), { signal: unmounted() }))) return;
                 onChange({ ...draft, channels: rows.filter(({ id }) => id !== channel.id), modes: draft.modes.map((mode) => disconnect(mode, channel.id)) });
                 setActive((rows[index + 1] ?? rows[index - 1])?.id ?? "");
               })()} />

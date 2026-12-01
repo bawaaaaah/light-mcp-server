@@ -3,7 +3,7 @@ import { ApiError, cmd } from "../api";
 import { useT } from "../i18n-context";
 import type { Texts } from "../i18n";
 import { quoted, beforeMark } from "../typography";
-import { askConfirm } from "./AskConfirm";
+import { askConfirm, useUnmountSignal } from "./AskConfirm";
 
 type Versioned = "looks" | "groups" | "faders" | "dashboards" | "canvases" | "fixtures" | "positions" | "colours" | "setlists";
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "short", timeStyle: "medium" });
@@ -68,6 +68,7 @@ export function Versions({
   restore?: (v: { stamp: string; at: string }) => void;
 }): ReactElement {
   const t = useT();
+  const unmounted = useUnmountSignal();
   const [list, setList] = useState<{ stamp: string; at: string }[] | null>(null);
   const [error, setError] = useState("");
   const [warning, setWarning] = useState("");
@@ -75,7 +76,7 @@ export function Versions({
     void cmd<{ stamp: string; at: string }[]>("history.list", { collection, id }).then(setList, (e: Error) => setError(e.message));
   const restore = (v: { stamp: string; at: string }) => {
     if (restoreWith) return restoreWith(v); // the caller asks in its own window; the version replaced is kept in turn
-    void askConfirm(t, `${t.restoreVersionConfirm}\n\n${t.replacedOn} ${when(v.at)}`)
+    void askConfirm(t, `${t.restoreVersionConfirm}\n\n${t.replacedOn} ${when(v.at)}`, { signal: unmounted() })
       .then((yes) => yes && restoreVersion({ collection, id, stamp: v.stamp }, t, setWarning))
       .then((done) => done && onRestored(), (e: Error) => setError(e.message));
   };
@@ -117,6 +118,7 @@ interface Gone {
  */
 export function RecentlyDeleted({ collections, onRestored, watch }: { collections: Versioned[]; onRestored: () => void; /** Anything that changes when something may have been deleted: the list is read again while open */ watch?: unknown }): ReactElement {
   const t = useT();
+  const unmounted = useUnmountSignal();
   const [lists, setLists] = useState<Partial<Record<Versioned, Gone[]>> | null>(null);
   const [error, setError] = useState("");
   const [warning, setWarning] = useState("");
@@ -129,7 +131,7 @@ export function RecentlyDeleted({ collections, onRestored, watch }: { collection
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `load` only reads `collections`
   useEffect(() => { if (open) load(); }, [open, watch]);
   const restore = (collection: Versioned, g: Gone) => {
-    void askConfirm(t, `${t.restoreDeletedConfirm} ${quoted(t, g.name ?? g.id)}${beforeMark(t)}?`)
+    void askConfirm(t, `${t.restoreDeletedConfirm} ${quoted(t, g.name ?? g.id)}${beforeMark(t)}?`, { signal: unmounted() })
       .then((yes) => yes && restoreVersion({ collection, id: g.id, stamp: g.stamp }, t, setWarning))
       .then((done) => {
         if (!done) return;

@@ -6,6 +6,7 @@ import { useEffect, useId, useMemo, useState, type ReactElement } from "react";
 import { cmd } from "../api";
 import { useT } from "../i18n-context";
 import { slug, uniqueId } from "../util";
+import { useUnmountSignal } from "./AskConfirm";
 import { confirmDelete } from "./confirmDelete";
 import { SmoothingField, type Smoothing } from "./SmoothingField";
 import { EditorActions } from "./EditorActions";
@@ -72,6 +73,7 @@ export function Checklist({ title, items, selected, onChange }: { title: string;
 
 export function GroupEditor({ initial, existing, onClose }: { initial: GroupDraft; existing: string[]; onClose: () => void }): ReactElement {
   const t = useT();
+  const signal = useUnmountSignal();
   const dosesId = useId();
   const [g, setG] = useState<GroupDraft>(initial);
   const [fixtures, setFixtures] = useState<Named[]>([]);
@@ -156,7 +158,7 @@ export function GroupEditor({ initial, existing, onClose }: { initial: GroupDraf
       <EditorActions
         onSave={save}
         onClose={onClose}
-        onDelete={isNew ? undefined : () => void confirmDelete("group", initial.id, initial.name, t).then((done) => done && onClose(), (e: Error) => setError(e.message))}
+        onDelete={isNew ? undefined : () => void confirmDelete("group", initial.id, initial.name, t, undefined, {}, undefined, signal()).then((done) => done && onClose(), (e: Error) => setError(e.message))}
         error={error}
         onDismissError={() => setError("")}
         versions={isNew ? undefined : { collection: "groups", id: initial.id, onRestored: onClose }}

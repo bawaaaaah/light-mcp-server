@@ -105,6 +105,29 @@ test.describe("a question closes, answering no, when the page that asked goes aw
     expect(await standby(request)).toBe(false);
   });
 
+  test("when the editor in a portal that asked is unmounted, and nothing is deleted", async ({ page, request }) => {
+    const mapping = { id: "ask-unmount", label: "Suppression portail", input: { type: "note", channel: 9, number: 72 }, on: { command: "look.go", args: { id: "hole" } } };
+    await command(request, "midi.mapping.put", { mapping });
+    try {
+      await openPage(page, "MIDI");
+      await page.getByRole("button", { name: /Suppression portail/ }).first().click();
+      const editor = page.getByRole("dialog", { name: /Suppression portail/ });
+      // from here the address-change signals are deaf: only the editor's own unmount can close the question
+      await page.evaluate(() => {
+        const add = window.addEventListener.bind(window);
+        window.addEventListener = ((type: string, ...rest: unknown[]) => (type === "hashchange" || type === "popstate" ? undefined : (add as (...a: unknown[]) => void)(type, ...rest))) as typeof window.addEventListener;
+      });
+      await editor.getByRole("button", { name: "Supprimer" }).click();
+      await expect(question(page)).toHaveCount(1);
+      // the page leaves (the navigation is clicked in the DOM, the question being over the page): the editor unmounts with it
+      await page.evaluate(() => (document.querySelector("nav.pages button:not(.active)") as HTMLElement).click());
+      await expect(question(page)).toHaveCount(0);
+      expect(((await command<{ id: string }[]>(request, "midi.mapping.list")).some((m) => m.id === mapping.id))).toBe(true);
+    } finally {
+      await command(request, "midi.mapping.delete", { id: mapping.id });
+    }
+  });
+
   test("and the next question is still asked (the flag is freed once)", async ({ page }) => {
     await open(page);
     await page.evaluate(() => { location.hash = "#live"; });

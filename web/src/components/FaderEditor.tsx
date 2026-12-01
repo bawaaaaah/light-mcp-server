@@ -8,6 +8,7 @@ import { cmd } from "../api";
 import { useT } from "../i18n-context";
 import { slug, uniqueId } from "../util";
 import { ChannelTree, type PickedChannel } from "./ChannelTree";
+import { useUnmountSignal } from "./AskConfirm";
 import { confirmDelete } from "./confirmDelete";
 import { SmoothingField, type Smoothing } from "./SmoothingField";
 import { EditorActions } from "./EditorActions";
@@ -43,6 +44,7 @@ export const newFader = (): FaderDraft => ({ id: "", name: "", channels: [], lev
 
 export function FaderEditor({ initial, existing, onClose }: { initial: FaderDraft; existing: string[]; onClose: () => void }): ReactElement {
   const t = useT();
+  const signal = useUnmountSignal();
   const [name, setName] = useState(initial.name);
   const [notes, setNotes] = useState(initial.notes);
   const [all, setAll] = useState<FixtureChannels[]>([]);
@@ -144,7 +146,7 @@ export function FaderEditor({ initial, existing, onClose }: { initial: FaderDraf
       <EditorActions
         onSave={save}
         onClose={onClose}
-        onDelete={isNew ? undefined : () => void confirmDelete("fader", initial.id, initial.name, t).then((done) => done && onClose(), (e: Error) => setError(e.message))}
+        onDelete={isNew ? undefined : () => void confirmDelete("fader", initial.id, initial.name, t, undefined, {}, undefined, signal()).then((done) => done && onClose(), (e: Error) => setError(e.message))}
         error={error}
         onDismissError={() => setError("")}
         versions={isNew ? undefined : { collection: "faders", id: initial.id, onRestored: onClose }}

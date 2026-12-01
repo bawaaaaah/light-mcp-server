@@ -16,7 +16,7 @@ import { EditorActions } from "./EditorActions";
 import { fill } from "../intentions";
 import { beforeMark, quoted } from "../typography";
 import "../mapping-editor.css";
-import { askConfirm } from "./AskConfirm";
+import { useAsk } from "./AskConfirm";
 
 export { actionOf, build, newMapping, type Action, type LearntInput, type MappingDraft } from "../mappingActions";
 
@@ -29,6 +29,7 @@ interface Named {
 
 export function MappingEditor({ initial, existing, onClose, openedGeneration }: { initial: MappingDraft; existing: string[]; onClose: () => void; openedGeneration?: string }): ReactElement {
   const t = useT();
+  const ask = useAsk();
   const generation = useShowGeneration();
   const [enteredGeneration] = useState(openedGeneration ?? generation);
   const scope = enteredGeneration ? { showGeneration: enteredGeneration } : undefined;
@@ -393,7 +394,7 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
         </div>
         {positionAxis && <p className="hint" id={positionFeedbackHintId}>{t.positionMidi.feedbackHint}</p>}
       </fieldset>
-      <EditorActions onSave={save} saveDisabled={learning} alert={positionAxis} onClose={onClose} onDelete={initial.id ? () => void askConfirm(t, `${t.delete} ${quoted(t, initial.label || initial.id)}${beforeMark(t)}?`, { danger: true, yes: t.delete }).then((yes) => (yes ? cmd("midi.mapping.delete", { id: initial.id }, axisScoped ? scope : undefined).then(onClose, (e: Error) => setError(e.message)) : undefined)) : undefined} error={error} onDismissError={() => setError("")} />
+      <EditorActions onSave={save} saveDisabled={learning} alert={positionAxis} onClose={onClose} onDelete={initial.id ? () => void ask(`${t.delete} ${quoted(t, initial.label || initial.id)}${beforeMark(t)}?`, { danger: true, yes: t.delete }).then((yes) => (yes ? cmd("midi.mapping.delete", { id: initial.id }, axisScoped ? scope : undefined).then(onClose, (e: Error) => setError(e.message)) : undefined)) : undefined} error={error} onDismissError={() => setError("")} />
     </section>
   );
 }

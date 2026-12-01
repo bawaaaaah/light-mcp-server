@@ -14,7 +14,7 @@ import { labelOf, plain, slug, splitList, uniqueId } from "../util";
 import { TempoFromAudio } from "./TempoFromAudio";
 import { quoted, beforeMark } from "../typography";
 import { EditorActions } from "./EditorActions";
-import { askConfirm } from "./AskConfirm";
+import { useAsk } from "./AskConfirm";
 
 export interface SectionDraft {
   id: string;
@@ -86,6 +86,7 @@ const optNumber = (v: string) => (v === "" ? undefined : Number(v));
 
 export function SongEditor({ initial, existing, onClose }: { initial: SongDraft; existing: string[]; onClose: () => void }): ReactElement {
   const t = useT();
+  const ask = useAsk();
   const [song, setSong] = useState<SongDraft>(initial);
   const [focusedCue, setFocusedCue] = useState<string | null>(null);
   /** The one marker the Tab key reaches (roving tabindex): the last one focused, else the first. */
@@ -205,7 +206,7 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
           onSections={(bars) => {
             // a draft: named by their order, their looks to choose; asked first over sections already there
             const apply = () => set({ sections: bars.map((n, i) => ({ id: `partie-${i + 1}`, name: `${t.sectionPart} ${i + 1}`, bars: n })) });
-            if (song.sections.length > 1) void askConfirm(t, t.sectionsReplace, { danger: true }).then((yes) => (yes ? apply() : undefined));
+            if (song.sections.length > 1) void ask(t.sectionsReplace, { danger: true }).then((yes) => (yes ? apply() : undefined));
             else apply();
           }}
         />
@@ -425,7 +426,7 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
           isNew
             ? undefined
             : () => {
-                void askConfirm(t, `${t.delete} ${quoted(t, initial.title)}${beforeMark(t)}?`, { danger: true, yes: t.delete }).then((yes) => (yes ? cmd("song.delete", { id: initial.id }).then(onClose) : undefined));
+                void ask(`${t.delete} ${quoted(t, initial.title)}${beforeMark(t)}?`, { danger: true, yes: t.delete }).then((yes) => (yes ? cmd("song.delete", { id: initial.id }).then(onClose) : undefined));
               }
         }
         error={error}

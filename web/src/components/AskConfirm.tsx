@@ -1,4 +1,5 @@
 import "../lieu.css";
+import { useCallback, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import type { Texts } from "../i18n";
 import { useT } from "../i18n-context";
@@ -9,12 +10,20 @@ import { Modal } from "./Modal";
  * Asks a yes or no in the built-in dialog (the Modal of the Library), in place of the browser's `window.confirm`.
  * `message` may hold line breaks (a list of uses); `yes` names the action (default « Confirmer »); `danger` styles it as a
  * deletion. A « oui » in the first moments (SHEET_GUARD_MS) is ignored: it is the second press of a double click. Resolves true on the yes, false on « Annuler », Escape or the backdrop; the focus starts on « Annuler ».
- * It closes, answering false, when the page that asked goes away (hash or history change, or its root leaving <main>).
+ * It closes, answering false, when the page that asked goes away (hash or history change, or its root leaving <main>), and when
+ * `signal` aborts: a question asked from an editor in a portal (the Modal, outside <main>) has no page to watch, so the
+ * editor passes the signal of its own unmount (`useAsk` does).
  * One question at a time: asked while another is open (a double click), it answers false at once, and the first stays alone.
  */
 let open = false;
-export function askConfirm(t: Texts, message: string, options: { yes?: string; danger?: boolean } = {}): Promise<boolean> {
-  if (open) return Promise.resolve(false);
+export interface AskOptions {
+  yes?: string;
+  danger?: boolean;
+  /** Aborted: the question closes and answers false (the editor that asked was unmounted). */
+  signal?: AbortSignal;
+}
+export function askConfirm(t: Texts, message: string, options: AskOptions = {}): Promise<boolean> {
+  if (open || options.signal?.aborted) return Promise.resolve(false);
   open = true;
   // the second press of a double click on the button that asked lands on « Confirmer »: a « oui » before the guard is that press (a key press, detail 0, is deliberate)
   const openedAt = performance.now();
@@ -33,6 +42,7 @@ export function askConfirm(t: Texts, message: string, options: { yes?: string; d
       answered = true;
       window.removeEventListener("hashchange", leave);
       window.removeEventListener("popstate", leave);
+      options.signal?.removeEventListener("abort", leave);
       watching?.disconnect();
       open = false;
       resolve(value);
@@ -54,6 +64,7 @@ export function askConfirm(t: Texts, message: string, options: { yes?: string; d
     }
     window.addEventListener("hashchange", leave);
     window.addEventListener("popstate", leave);
+    options.signal?.addEventListener("abort", leave);
     // watched from the body, which outlives everything: a sign-in screen replacing the whole interface leaves <main> unobserved
     watching?.observe(document.body, { childList: true, subtree: true });
     root.render(
@@ -68,8 +79,26 @@ export function askConfirm(t: Texts, message: string, options: { yes?: string; d
   });
 }
 
-/** `askConfirm` bound to the interface's language, for a component: `const ask = useAsk(); … await ask(message)`. */
-export function useAsk(): (message: string, options?: { yes?: string; danger?: boolean }) => Promise<boolean> {
+/**
+ * The signal of a component's unmount, read when a question is asked (a fresh one per mount: StrictMode mounts, unmounts and
+ * mounts again): `const signal = useUnmountSignal(); … askConfirm(t, message, { signal: signal() })`.
+ */
+export function useUnmountSignal(): () => AbortSignal {
+  const unmounted = useRef(new AbortController());
+  useEffect(() => {
+    unmounted.current = new AbortController();
+    const controller = unmounted.current;
+    return () => controller.abort();
+  }, []);
+  return useCallback(() => unmounted.current.signal, []);
+}
+
+/**
+ * `askConfirm` bound to the interface's language, for a component: `const ask = useAsk(); … await ask(message)`. The question
+ * closes, answering false, when the component unmounts (an editor closed under it, its page left).
+ */
+export function useAsk(): (message: string, options?: Omit<AskOptions, "signal">) => Promise<boolean> {
   const t = useT();
-  return (message, options) => askConfirm(t, message, options);
+  const signal = useUnmountSignal();
+  return useCallback((message, options) => askConfirm(t, message, { ...options, signal: signal() }), [t, signal]);
 }

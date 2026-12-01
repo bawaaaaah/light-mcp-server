@@ -23,6 +23,7 @@ import { LookPreview, usePreviewFrame, type Preview } from "./LookPreview";
 import { useFrozenPreview } from "../hooks/useFrozenPreview";
 import { labelOf, slug, splitList, uniqueId } from "../util";
 import { folderLabel, folderOf, withFolder, withoutFolderTag } from "../../../src/plugins/light/show/folders.js";
+import { useUnmountSignal } from "./AskConfirm";
 import { confirmDelete } from "./confirmDelete";
 import { EditorActions } from "./EditorActions";
 import { SearchPicker } from "./SearchPicker";
@@ -384,6 +385,7 @@ function PositionCoverage({ position, moved, unreachable = [], heads }: { positi
 
 export function LookEditor({ initial, existing, folders, onClose, movementShortcut = false, template }: { initial: LookDraft; existing: string[]; folders?: string[]; onClose: (saved?: string) => void; movementShortcut?: boolean; template?: LookTemplate }): ReactElement {
   const t = useT();
+  const signal = useUnmountSignal();
   const [look, setLook] = useState<LookDraft>(initial);
   const subLookSection = useRef<HTMLDetailsElement>(null);
   const [movementChild, setMovementChild] = useState<LookDraft | null>(null);
@@ -1240,7 +1242,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
         onSave={() => void save()}
         saveDisabled={restored}
         onClose={closeDraft}
-        onDelete={isNew ? undefined : () => void confirmDelete("look", initial.id, initial.name, t).then((done) => (done ? closeDraft() : undefined), (e: Error) => setError(e.message))}
+        onDelete={isNew ? undefined : () => void confirmDelete("look", initial.id, initial.name, t, undefined, {}, undefined, signal()).then((done) => (done ? closeDraft() : undefined), (e: Error) => setError(e.message))}
         error={error || previewError}
         onDismissError={() => (setError(""), setPreviewError(""))}
         alert

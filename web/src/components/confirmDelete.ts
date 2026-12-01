@@ -27,11 +27,11 @@ export interface DeleteWording {
   forced?: string;
 }
 
-/** `onDeleted`: what the delete command answered (a zone's forced delete warns that what named it now names nothing). */
-export async function confirmDelete(kind: keyof typeof DELETE_COMMAND, id: string, name: string, t: Texts, shared?: string, words: DeleteWording = {}, onDeleted?: (result: unknown) => void): Promise<boolean> {
+/** `signal`: aborted when the editor that asked is unmounted, the question then closes and nothing is deleted. `onDeleted`: what the delete command answered (a zone's forced delete warns that what named it now names nothing). */
+export async function confirmDelete(kind: keyof typeof DELETE_COMMAND, id: string, name: string, t: Texts, shared?: string, words: DeleteWording = {}, onDeleted?: (result: unknown) => void, signal?: AbortSignal): Promise<boolean> {
   const { uses } = await cmd<{ uses: string[] }>("show.references", { kind, id });
   const question = uses.length ? `${quoted(t, name)} ${words.usedBy ?? t.usedBy}\n\n• ${uses.join("\n• ")}\n\n${words.anyway ?? t.deleteAnyway}` : (words.plain ?? `${t.delete} ${quoted(t, name)}${beforeMark(t)}?`);
-  if (!(await askConfirm(t, shared ? `${shared}\n\n${question}` : question, { danger: true, yes: t.delete }))) return false;
+  if (!(await askConfirm(t, shared ? `${shared}\n\n${question}` : question, { danger: true, yes: t.delete, signal }))) return false;
   try {
     // awaited apart: `onDeleted?.(await …)` would skip the delete itself when there is no callback
     const result = await cmd(DELETE_COMMAND[kind], { id, force: uses.length > 0 || Boolean(shared) });
@@ -39,7 +39,7 @@ export async function confirmDelete(kind: keyof typeof DELETE_COMMAND, id: strin
   } catch (e) {
     if (!(e instanceof ApiError && e.detail?.force)) throw e;
     const reason = typeof e.detail.reason === "string" ? e.detail.reason : e.message;
-    if (!(await askConfirm(t, `${reason}\n\n${words.forced ?? t.deleteUnchecked}`, { danger: true, yes: t.delete }))) return false;
+    if (!(await askConfirm(t, `${reason}\n\n${words.forced ?? t.deleteUnchecked}`, { danger: true, yes: t.delete, signal }))) return false;
     const result = await cmd(DELETE_COMMAND[kind], { id, force: true });
     onDeleted?.(result);
   }

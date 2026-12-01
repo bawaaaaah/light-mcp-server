@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
-import { askConfirm } from "./AskConfirm";
+import { askConfirm, useUnmountSignal } from "./AskConfirm";
 import type { DefinitionMigrationReport, QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands";
 import type { MigrationRestoreReview } from "../../../src/plugins/light/commands/library-edit-publication";
 import type { Carried } from "../../../src/plugins/light/venue/mode-change";
@@ -62,6 +62,7 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
   onSaved: () => void;
 }): ReactElement {
   const texts = useT();
+  const unmounted = useUnmountSignal();
   const t = texts.definitionEditor;
   const id = useId();
   const [source, setSource] = useState(initialSource);
@@ -123,7 +124,7 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
     setError(t.staleSource);
   }, [t.staleSource]);
   const reloadDraft = async () => {
-    if (working.current || (dirty && !(await askConfirm(texts, t.reloadConfirm)))) return;
+    if (working.current || (dirty && !(await askConfirm(texts, t.reloadConfirm, { signal: unmounted() })))) return;
     setError("");
     setStatus(undefined);
     setStale(undefined);
@@ -225,7 +226,7 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
     });
   };
   const restore = async (previous: string) => {
-    if (!privateFile || !opened || sourceUnverified || (dirty && !(await askConfirm(texts, t.discard)))) return;
+    if (!privateFile || !opened || sourceUnverified || (dirty && !(await askConfirm(texts, t.discard, { signal: unmounted() })))) return;
     preview({ kind: "restore", args: { id: source.id, previous, version: opened.version } });
   };
   const focusTab = (next: Section) => {
@@ -265,7 +266,7 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
     } else if (!dirty) {
       onClose();
     } else {
-      void askConfirm(texts, t.discard).then((yes) => yes && onClose());
+      void askConfirm(texts, t.discard, { signal: unmounted() }).then((yes) => yes && onClose());
     }
   };
   const label = draft ? [draft.manufacturer, draft.model].filter(Boolean).join(" ") || t.untitled : status?.label ?? t.untitled;

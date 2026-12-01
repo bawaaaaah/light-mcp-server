@@ -14,7 +14,7 @@ import { useT } from "../i18n-context";
 import type { Texts } from "../i18n";
 import { control } from "../ws";
 import { quoted } from "../typography";
-import { askConfirm } from "./AskConfirm";
+import { askConfirm, useUnmountSignal } from "./AskConfirm";
 import { SearchPicker } from "./SearchPicker";
 import type { SearchItem } from "../search-picker";
 
@@ -79,6 +79,7 @@ const lastChange = new Map<string, Done>();
 
 export function DmxModeSection({ fixture, onSaved }: { fixture: { id: string; manufacturer?: string; model?: string; mode?: string; resolvesAs?: { manufacturer: string; model: string; mode: string } }; onSaved: () => void }): ReactElement | null {
   const t = useT();
+  const unmounted = useUnmountSignal();
   const tm = t.fixtureMode;
   const [modes, setModes] = useState<LibraryDef["modes"] | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -149,7 +150,7 @@ export function DmxModeSection({ fixture, onSaved }: { fixture: { id: string; ma
     // what is lost and what overlaps are named before it is forced: one more yes
     if (lost.length || plan.overlaps.length) {
       const parts = [lost.length ? `${tm.lostHeading}\n${lost.map((l) => `• ${l}`).join("\n")}` : "", plan.overlaps.length ? `${tm.overlapHeading}\n${plan.overlaps.map((o) => `• ${o}`).join("\n")}` : ""].filter(Boolean);
-      if (!(await askConfirm(t, tm.forceConfirm.replace("{list}", parts.join("\n\n"))))) return;
+      if (!(await askConfirm(t, tm.forceConfirm.replace("{list}", parts.join("\n\n")), { signal: unmounted() }))) return;
     }
     setBusy(true);
     setError("");
