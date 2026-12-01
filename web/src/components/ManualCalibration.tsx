@@ -460,8 +460,8 @@ export function ManualCalibration({
   /** « Viser le repère », focused by the assistant once the move is confirmed. */
   aimButton?: RefObject<HTMLButtonElement | null>;
   /**
-   * The tab is open on the strength of a standby it read, without the confirmation: the aim asks the server to check it
-   * when it applies the move (`requireStandby`), and `onOutputLive` hears the refusal (the output went live since).
+   * The tab is open without live confirmation because it read standby. Movement commands ask the server to check
+   * standby when applying the move (`requireStandby`), and `onOutputLive` hears the refusal.
    */
   standbyOnly?: boolean;
   onOutputLive?: () => void;
@@ -630,6 +630,7 @@ export function ManualCalibration({
         fixture: head,
         ...markRef.current,
         apply,
+        ...(apply && standbyOnlyRef.current ? { requireStandby: true } : {}),
       });
       if (sequence !== correctSequence.current) {
         return;
@@ -644,7 +645,9 @@ export function ManualCalibration({
         onApplied();
       }
     } catch (e) {
-      if (sequence === correctSequence.current) {
+      if (e instanceof ApiError && e.detail?.reason === "output-live") {
+        onOutputLiveRef.current?.();
+      } else if (sequence === correctSequence.current) {
         say("correct", (e as Error).message);
       }
     } finally {
@@ -749,7 +752,7 @@ export function ManualCalibration({
         )}
         {padSpan ? (
           <div className="calibration-pad">
-            <XyPad fixture={head} label={name} onError={(msg) => say("aim", msg)} span={padSpan} />
+            <XyPad fixture={head} label={name} onError={(msg) => say("aim", msg)} span={padSpan} requireStandby={standbyOnlyRef.current === true} onOutputLive={onOutputLive} />
           </div>
         ) : (
           <p className="hint">{m.notAimed}</p>

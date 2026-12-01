@@ -46,6 +46,9 @@ type XyPadProps = {
   onMoved?: () => void;
   /** Keep capture and aim actions from overtaking a pending pad write. */
   onWritePending?: (pending: boolean) => void;
+  /** Guard position writes made on the strength of a standby status, without live confirmation. */
+  requireStandby?: boolean;
+  onOutputLive?: () => void;
   /**
    * The aiming zones offered as chips under a group's pad (T27, lot 4): a press sends the pad's heads to the zone's
    * aiming point (`position.aim {zone}`, layer Manuel). Absent: no chips.
@@ -71,7 +74,7 @@ export type ZoneChip = { id: string; name: string; color?: string | undefined };
 
 type Axis = "pan" | "tilt";
 type PositionWrite = { target: MotionTarget; point: Position };
-type WriteBatch = { writes: PositionWrite[] };
+type WriteBatch = { writes: PositionWrite[]; requireStandby?: boolean };
 /** One layer shown for an axis: its text, and how many targeted heads it holds there. */
 type LayerChip = { text: string; layer: MotionLayer; count: number };
 
@@ -106,7 +109,7 @@ const sameChips = (a: LayerChip[], b: LayerChip[]): boolean => a.length === b.le
  * XY pad for moving heads: X = pan, Y = tilt (top = 1). One write is in flight and only the latest pending batch is
  * kept (useThrottledSend, at most 25 a second), so a slow link never builds a queue behind the finger. The shared store supplies sent positions and owners.
  */
-export function XyPad({ group, fixture, label, onError, disabled: disabledByCaller = false, resync, restControls = false, compact = false, span, onMoved, onWritePending, zones, showZones = false, inert = false }: XyPadProps): ReactElement {
+export function XyPad({ group, fixture, label, onError, disabled: disabledByCaller = false, resync, restControls = false, compact = false, span, onMoved, onWritePending, requireStandby, onOutputLive, zones, showZones = false, inert = false }: XyPadProps): ReactElement {
   const t = useT();
   // the aiming zones as this head sees them (T27, lot 5): its own pad only, never a group's (each head its own frame)
   const zonesOn = showZones && Boolean(fixture) && !span;
@@ -224,9 +227,23 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
       await Promise.all(
         batch.writes.map(async (write) => {
           try {
-            const reply = await cmd<{ refused?: string[] }>("position.set", { ...write.target, ...write.point });
+            const reply = await cmd<{ refused?: string[] }>("position.set", {
+              ...write.target,
+              ...write.point,
+              ...(batch.requireStandby ? { requireStandby: true } : {}),
+            });
             if (reply?.refused?.length) refusedRef.current(reply.refused);
           } catch (error) {
+            if (error instanceof ApiError && error.detail?.reason === "output-live") {
+              // Drop the queued point before the in-flight write settles and the sender can start another.
+              void sender.drop();
+              abortDrag();
+              keyBurst.current = null;
+              setPos(null);
+              if (onOutputLive) onOutputLive();
+              else onErrorRef.current(error.message);
+              return;
+            }
             // frozen hard between the gesture and the light:motion update that turns the pad off: said as heads left in
             // place, not as an error banner
             const refused = error instanceof ApiError ? error.detail?.refused : undefined;
@@ -249,7 +266,10 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
     setPos(requested);
     setKeyboardHint("");
     onWritePending?.(true);
-    sender.send({ writes: writes.map((write) => ({ target: cloneTarget(write.target), point: { ...write.point } })) });
+    sender.send({
+      writes: writes.map((write) => ({ target: cloneTarget(write.target), point: { ...write.point } })),
+      ...(requireStandby ? { requireStandby: true } : {}),
+    });
     markGesture();
     onMovedRef.current?.();
   };
