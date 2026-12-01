@@ -5779,7 +5779,7 @@ test("DMX console: a reset refused after the universe was changed is not shown u
     await page.getByRole("button", { name: "Console DMX" }).click();
     await page.getByRole("region", { name: "Tête reset console" }).getByRole("button", { name: "Pourquoi ce canal 103" }).click();
     const why = page.getByRole("region", { name: "Pourquoi ce canal 103" });
-    page.once("dialog", (d) => void d.accept());
+    onceDialog(page, (d) => void d.accept());
     const asked = page.waitForRequest("**/commands/fixture.reset");
     await why.getByRole("button", { name: "Réinitialiser l'appareil" }).click();
     await asked;
@@ -5985,7 +5985,7 @@ test("look editor: create with a live preview, then paint steps", async ({ page,
   // the damier comes back from the earlier versions
   await page.getByRole("button", { name: "Modifier UI-test damier" }).click();
   await editor.locator("summary", { hasText: "Versions précédentes" }).click();
-  page.once("dialog", (d) => void d.accept());
+  onceDialog(page, (d) => void d.accept());
   await editor.locator(".versions li").first().getByRole("button", { name: "Restaurer" }).click();
   await expect(editor).toHaveCount(0);
   await expect
