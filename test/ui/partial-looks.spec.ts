@@ -586,6 +586,30 @@ test.describe("a value per fixture", () => {
     expect([at("pl-a", DIM), at("pl-b", DIM)]).toEqual([100, 100]);
   });
 
+  test("a fixture with twin channel names joining does not split the dimmers merged by hand", async ({ page, request }) => {
+    const dimmer = { offset: DIM, name: "Dimmer", attribute: "intensity" };
+    await page.route("**/commands/venue.fixture.channels", (route) => route.fulfill({ json: { ok: true, result: [
+      { id: "pl-a", name: "Lyre Un", channels: [dimmer] },
+      { id: "pl-b", name: "Lyre Deux", channels: [dimmer] },
+      { id: "pl-c", name: "Lyre Trois", channels: [{ offset: 0, name: "Gobo Wheel", attribute: "other" }, { offset: 1, name: "Dimmer", attribute: "intensity" }, { offset: 2, name: "Dimmer", attribute: "intensity" }] },
+    ] } }));
+    await put(request, { ...raw("pl-dim-twin", "PL Jumeaux", { [DIM]: 153 }, ["pl-a", "pl-b"]), channels: { targets: [{ fixture: "pl-a", offset: DIM }, { fixture: "pl-b", offset: DIM }], steps: [[64, 255]] } });
+    await login(page);
+    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await page.getByRole("button", { name: "Modifier PL Jumeaux" }).click();
+    const editor = page.locator(".look-editor");
+    const split = editor.getByRole("checkbox", { name: "Une valeur par projecteur" });
+    await expect(split).toBeChecked();
+    await split.uncheck();
+    await editor.getByRole("checkbox", { name: "Lyre Trois" }).check();
+    await editor.getByLabel("canal", { exact: true }).selectOption({ label: "1. Gobo Wheel" });
+    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
+    await expect(editor.getByLabel("pas 1 · Lyre Trois · Gobo Wheel", { exact: true })).toBeVisible();
+    await expect(split).not.toBeChecked();
+    await expect(editor.getByLabel("pas 1 · 8. Dimmer (2 projecteurs)", { exact: true })).toBeVisible();
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
   test("the badge of the Show list is at least 12 px", async ({ page, request }) => {
     await put(request, raw("pl-gobo-a", "PL Gobo A", { [GOBO]: 20 }));
     await login(page);

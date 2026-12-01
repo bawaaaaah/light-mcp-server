@@ -71,14 +71,26 @@ describe("raw channels: by name on several fixtures", () => {
   it("the columns never read the values: split once opened, merged only when asked", () => {
     const targets = [{ fixture: "a", offset: 5 }, { fixture: "b", offset: 6 }];
     const open = splitKeysOf(targets, all, [[20, 30]]);
-    expect(open.size).to.equal(1); // the gobo wheels differ: one column per fixture from the start
+    expect(open.size).to.equal(2); // the gobo wheels differ (the two targets): one column per fixture from the start
     expect(columnsOf(targets, all, "canal", open).map((c) => c.at)).to.deep.equal([[0], [1]]);
     // typing makes the values meet: the split stays, nothing is read again
     expect(columnsOf(targets, all, "canal", open).map((c) => c.at)).to.deep.equal([[0], [1]]);
     expect(columnsOf(targets, all, "canal").map((c) => c.at)).to.deep.equal([[0, 1]]); // merged only by the caller's choice
-    expect(splitKeysOf(targets, all, [[20, 20], [20, 30]]).size).to.equal(1); // differing on one step only
+    expect(splitKeysOf(targets, all, [[20, 20], [20, 30]]).size).to.equal(2); // differing on one step only
     expect(splitKeysOf(targets, all, [[20, 20]]).size).to.equal(0);
     expect(columnsOf(targets, all, "canal", true).map((c) => c.at)).to.deep.equal([[0], [1]]);
+  });
+
+  it("the split of two lyres does not move when a fixture with twin channels joins", () => {
+    const twin: FixtureInfo = { id: "c", name: "Lyre C", channels: [{ offset: 0, name: "Gobo Wheel", attribute: "other" }, { offset: 1, name: "Dimmer", attribute: "intensity" }, { offset: 2, name: "Dimmer", attribute: "intensity" }] };
+    const fixtures: FixtureInfo[] = [{ id: "a", name: "A", channels: [{ offset: 7, name: "Dimmer", attribute: "intensity" }] }, { id: "b", name: "B", channels: [{ offset: 7, name: "Dimmer", attribute: "intensity" }] }, twin];
+    const before = [{ fixture: "a", offset: 7 }, { fixture: "b", offset: 7 }];
+    const after = [...before, { fixture: "c", offset: 0 }];
+    const was = splitKeysOf(before, fixtures, [[64, 255]]);
+    const now = splitKeysOf(after, fixtures, [[64, 255, 0]]);
+    expect([...now].filter((id) => !was.has(id))).to.deep.equal([]); // a and b differed already: nothing new
+    // and a split kept from before still holds the same targets once the twins are there
+    expect(columnsOf(after, fixtures, "canal", was).map((c) => c.at)).to.deep.equal([[0], [1], [2]]);
   });
 
   it("a channel of a fixture with no definition is a column by its number", () => {

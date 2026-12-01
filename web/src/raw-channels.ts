@@ -83,9 +83,14 @@ function baseKeyOf(t: RawTarget, channel: ChannelInfo | undefined, homonyms: Rea
   return channel ? JSON.stringify([normalizedName(channel.name), homonyms.has(normalizedName(channel.name)) ? t.offset : null, channel.attribute, channel.ranges ?? []]) : `#${t.offset}`;
 }
 
+/** What names a target in a split set: its fixture and offset, which no other fixture's homonyms can change. */
+export const targetId = (t: RawTarget): string => `${t.fixture}:${t.offset}`;
+
 /**
- * The channels (by column key) whose fixtures hold different values at some step: read when the look is opened, to start
- * them one column per fixture. Never recomputed while typing: two values meeting by chance must not merge their columns.
+ * The targets of the channels whose fixtures hold different values at some step (by `targetId`): read when the look is
+ * opened, or when targets are added, to give them one column each. Never recomputed while typing: two values meeting by
+ * chance must not merge their columns. Ids, not column keys: a key changes with the fixtures present (the homonyms of a
+ * fixture added later), an id does not.
  */
 export function splitKeysOf(targets: readonly RawTarget[], all: readonly FixtureInfo[], steps: readonly (readonly number[])[]): Set<string> {
   const homonyms = homonymsOf(all.filter((f) => targets.some((t) => t.fixture === f.id)));
@@ -94,13 +99,15 @@ export function splitKeysOf(targets: readonly RawTarget[], all: readonly Fixture
     const key = baseKeyOf(t, channelOf(all, t), homonyms);
     seen.set(key, [...(seen.get(key) ?? []), index]);
   });
-  return new Set([...seen].filter(([, at]) => steps.some((row) => at.some((i) => row[i] !== row[at[0]!]))).map(([key]) => key));
+  const out = new Set<string>();
+  for (const at of seen.values()) if (steps.some((row) => at.some((i) => row[i] !== row[at[0]!]))) for (const i of at) out.add(targetId(targets[i]!));
+  return out;
 }
 
 /**
  * The grid's columns for the targets of a look, in the order of their first target. Targets of one channel share a column
- * (one value for all of them) unless `split` says otherwise: `true` for every channel, or the set of channel keys
- * (splitKeysOf) that stay one column per fixture. Nothing here reads the values: a column never merges or splits by itself.
+ * (one value for all of them) unless `split` says otherwise: `true` for every channel, or the set of target ids
+ * (splitKeysOf) that stay one column each. Nothing here reads the values: a column never merges or splits by itself.
  */
 export function columnsOf(targets: readonly RawTarget[], all: readonly FixtureInfo[], channelWord: string, split: boolean | ReadonlySet<string> = false): RawColumn[] {
   const columns = new Map<string, RawColumn>();
@@ -110,7 +117,7 @@ export function columnsOf(targets: readonly RawTarget[], all: readonly FixtureIn
     const channel = channelOf(all, t);
     const name = channel ? choiceName(channel, homonyms) : `${channelWord} ${t.offset + 1}`;
     const base = baseKeyOf(t, channel, homonyms);
-    const key = split === true || (split !== false && split.has(base)) ? JSON.stringify([base, index]) : base;
+    const key = split === true || (split !== false && split.has(targetId(t))) ? JSON.stringify([base, index]) : base;
     const column = columns.get(key) ?? { key, at: [], ...(channel ? { channel } : {}), fixtures: [], name };
     column.at.push(index);
     column.fixtures.push(all.find((f) => f.id === t.fixture)?.name ?? t.fixture);
