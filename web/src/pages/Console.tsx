@@ -5,6 +5,7 @@ import { control, stream } from "../ws";
 import { quoted } from "../typography";
 import { FixtureReset } from "../components/FixtureReset";
 import { ActiveFunction } from "../components/ActiveFunction";
+import { activeFunction } from "../../../src/plugins/light/venue/active-function.js";
 import type { NamedRange } from "../fader-functions";
 import type { ChannelExplanation, ResetPreview } from "../../../src/plugins/light/show/runtime";
 
@@ -91,7 +92,7 @@ function WheelColors({ hex }: { hex: string }) {
 }
 
 /** Why a channel has its value, one line per cause, as the console's « why » panel says it. */
-function WhyPanel({ why, onClose, onError, onRelease }: { why: Explain; onClose: () => void; onError: (message: string) => void; onRelease?: () => Promise<boolean> }) {
+function WhyPanel({ why, fn, onClose, onError, onRelease }: { why: Explain; /** The full name of the function the value is in (a channel cut into functions). */ fn?: string; onClose: () => void; onError: (message: string) => void; onRelease?: () => Promise<boolean> }) {
   const t = useT();
   const closeButton = useRef<HTMLButtonElement>(null);
   const f = why.fixture;
@@ -136,6 +137,7 @@ function WhyPanel({ why, onClose, onError, onRelease }: { why: Explain; onClose:
         ) : (
           <li className="hint">{t.whyNoFixture}</li>
         )}
+        {fn && <li>{t.rangeName} : {fn}</li>}
         {why.blockedBy?.map(({ selector, channel, name, value, min, max }, index) => (
           <li key={`${selector}:${min}:${max}:${index}`} className="warn">
             {t.dmxDependencies.reason
@@ -434,6 +436,9 @@ export function ConsolePage(): ReactElement {
     const isParked = parked[ch] !== undefined;
     const own = local[`${universe}:${ch}`]; // the cursor's own value while it moves
     const v = values ? (values[ch - 1] ?? 0) : null; // none until this universe's values arrive
+    const cursor = own ?? (isParked ? parked[ch] : (v ?? 0));
+    // a channel with functions says its function with its value to a screen reader moving the slider (the label under it is aria-hidden)
+    const valueText = name?.ranges?.length ? `${cursor} — ${activeFunction(name.ranges, cursor)?.full ?? t.noFunction}` : undefined;
     return (
       <div key={ch} className={`ch${isParked ? " parked" : ""}${explained === ch ? " explained" : ""}`} title={name ? `${name.fixture} · ${name.channel}` : undefined}>
         <button className="num" aria-label={`${t.whyChannel} ${ch}`} aria-pressed={explained === ch} onClick={() => setExplained(explained === ch ? null : ch)}>
@@ -444,7 +449,8 @@ export function ConsolePage(): ReactElement {
           min={0}
           max={255}
           aria-label={name ? `${ch} ${name.fixture} ${name.channel}` : String(ch)}
-          value={own ?? (isParked ? parked[ch] : (v ?? 0))}
+          value={cursor}
+          aria-valuetext={valueText}
           onChange={(e) => park(ch, Number(e.target.value))}
           onDoubleClick={() => void release(ch)}
           title={isParked ? t.releaseHint : ""}
@@ -452,8 +458,8 @@ export function ConsolePage(): ReactElement {
         <span className="val">
           {v ?? "—"}
         </span>
-        {/* the function of the value, following the cursor while it moves (the output frame comes after it); announced only then (a frame changes it without a gesture) */}
-        <ActiveFunction ranges={name?.ranges} value={own ?? v ?? undefined} moving={own !== undefined} label={name ? `${name.fixture} ${name.channel}` : undefined} />
+        {/* the function of the value, following the cursor while it moves (the output frame comes after it) */}
+        {name?.ranges?.length ? <ActiveFunction ranges={name.ranges} value={own ?? v ?? undefined} label={`${name.fixture} ${name.channel}`} /> : null}
         {name && <span className="lbl">{name.channel}</span>}
       </div>
     );
@@ -496,7 +502,7 @@ export function ConsolePage(): ReactElement {
         )}
       </section>
       {patch !== null && fixtures.length === 0 && <p className="hint">{t.noPatchHere}</p>}
-      {why && why.channel === explained && why.universe === universe && <WhyPanel key={`${why.universe}.${why.channel}`} why={why} onClose={closeWhy} onError={(message) => shown.current === why.universe && setError(message)} onRelease={why.parked !== undefined ? () => release(why.channel) : undefined} />}
+      {why && why.channel === explained && why.universe === universe && <WhyPanel key={`${why.universe}.${why.channel}`} why={why} fn={names.get(why.channel)?.ranges && activeFunction(names.get(why.channel)!.ranges!, why.value)?.full} onClose={closeWhy} onError={(message) => shown.current === why.universe && setError(message)} onRelease={why.parked !== undefined ? () => release(why.channel) : undefined} />}
       {(!why || why.channel !== explained || why.universe !== universe) && <p className="hint">{t.whyChannelHelp}</p>}
       {byFixture ? (
         <div className="channels by-fixture">

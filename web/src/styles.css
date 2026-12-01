@@ -5527,8 +5527,16 @@ fieldset.checklist .checklist-search {
   color: var(--text);
   font-weight: 600;
 }
+/* a console channel is 44 px wide: two lines at a size a finger-height console can read, the whole name in the title and the « why » panel */
 .ch .active-function {
-  font-size: 0.6rem;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 0.7rem;
+  line-height: 1.15;
   text-align: center;
 }
 /* the mode's name shortens, its ▾ never goes (the whole text is in the title) */

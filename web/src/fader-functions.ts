@@ -8,7 +8,8 @@
 import type { NamedRange } from "../../src/plugins/light/venue/channel-list.js";
 import type { RangeArtwork } from "../../src/plugins/light/venue/gobo-reference.js";
 export type { NamedRange } from "../../src/plugins/light/venue/channel-list.js";
-import { activeRange } from "../../src/plugins/light/venue/active-function.js";
+import { activeRange as rangeAt } from "../../src/plugins/light/venue/active-function.js";
+export { rangeAt };
 import { searchBy } from "./search-text.js";
 
 export interface ChannelFunctions {
@@ -99,8 +100,7 @@ export const dmxOf = (level: number, range?: { min: number; max: number }): numb
   return Math.round(min + level * (max - min));
 };
 
-/** The range a DMX value falls in, if any: the one rule of the active function (src/plugins/light/venue/active-function.ts, overlaps included). */
-export const rangeAt = (ranges: readonly NamedRange[], value: number): NamedRange | undefined => activeRange(ranges, value);
+// `rangeAt`: the range a DMX value falls in, if any, by the one rule of the active function (src/plugins/light/venue/active-function.ts, overlaps included).
 
 /**
  * The range a value is in and its neighbours (T6, « plages voisines »): `n` above (the higher values, the

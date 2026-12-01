@@ -1,5 +1,5 @@
-import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
-import { command } from "./command.js";
+import { expect, test, type APIRequestContext, type Locator, type Page, type Route } from "@playwright/test";
+import { command, trackLibrary, type LibraryScenario } from "./command.js";
 import { loginWithPin, openPage } from "./nav.js";
 
 /**
@@ -47,14 +47,26 @@ async function snap(locator: Locator, name: string): Promise<void> {
 }
 const below = async (upper: Locator, lower: Locator): Promise<boolean> => (await lower.boundingBox())!.y >= (await upper.boundingBox())!.y + (await upper.boundingBox())!.height - 1;
 
-test.beforeAll(async ({ request }) => {
-  await command(request, "fixture.definition.add", { name: FILE, xml: XML });
+let library: LibraryScenario;
+// the hooks share one request context of their own (the { request } of a hook cannot serve the next one), disposed with the last
+let hooks: APIRequestContext;
+test.beforeAll(async ({ playwright, baseURL, browser }) => {
+  hooks = await playwright.request.newContext({ baseURL });
+  const request = hooks;
+  const page = await browser.newPage(); // only to give the scenario a page to watch: the definition is added by the scenario itself
+  library = await trackLibrary(request, page);
+  await page.close();
+  await library.call("fixture.definition.add", { name: FILE, xml: XML });
   await command(request, "venue.fixture.put", { fixture: { id: FIXTURE, name: NAME, manufacturer: "Test", model: "Function Probe", mode: "Standard", universe: UNIVERSE, address: ADDRESS } });
 });
-test.afterAll(async ({ request }) => {
-  await command(request, "dmx.release", { universe: UNIVERSE, channels: [ADDRESS, ADDRESS + RED, ADDRESS + GOBO, ADDRESS + STROBE] }).catch(() => undefined);
-  await command(request, "venue.fixture.delete", { id: FIXTURE }).catch(() => undefined);
-  await command(request, "library.delete", { id: `shared/${FILE}` }).catch(() => undefined);
+test.afterAll(async () => {
+  const request = hooks;
+  await command(request, "dmx.release", { universe: UNIVERSE, channels: [ADDRESS, ADDRESS + RED, ADDRESS + GOBO, ADDRESS + STROBE] });
+  await command(request, "venue.fixture.delete", { id: FIXTURE });
+  // the definition goes to the trash, which is emptied of it: cleanup checks the library, its aliases and its trash are as they were
+  await library.cleanup();
+  expect((await command<{ id: string }[]>(request, "venue.fixture.list")).some((f) => f.id === FIXTURE)).toBe(false);
+  await hooks.dispose();
 });
 
 test("1. raw channels grid: the function sits under the byte of a channel with functions, « — » past the last one, nothing for a level channel", async ({ page }) => {
@@ -130,7 +142,9 @@ test("2. channel faders: the function follows the fader as it moves, over its ow
       await expect(label).toHaveText("Strobe slow"); // 0.2 of 255 is 51
       await page.mouse.move(box.x + box.width / 2, at(0.9), { steps: 6 });
       await expect(label).toHaveText("Strobe fast");
-      await expect(strobe.locator("[aria-live=polite]")).toContainText("Strobe fast (100–255)"); // said while the drag is on
+      // the slider says the function itself (aria-valuetext); the label adds no second announcement
+      await expect(strobe.locator("input[type=range]")).toHaveAttribute("aria-valuetext", /Strobe fast/);
+      await expect(strobe.locator("[aria-live]")).toHaveCount(0);
       await snap(strobe, "live-strobe-drag");
       await page.mouse.up();
       expect(await below(strobe.locator(".value"), label)).toBe(true);
@@ -147,7 +161,7 @@ test("2. channel faders: the function follows the fader as it moves, over its ow
   }
 });
 
-test("3. DMX console: the function sits under each value of a channel with functions, and follows a slider", async ({ page, request }) => {
+test("3. DMX console: the function sits under each value of a channel with functions, and follows a slider, said once by the slider", async ({ page, request }) => {
   try {
     await loginWithPin(page);
     await openPage(page, "Console DMX");
@@ -176,7 +190,13 @@ test("3. DMX console: the function sits under each value of a channel with funct
     await held!.continue();
     await expect(channel(GOBO).locator(".val")).toHaveText("35");
     await expect(channel(GOBO).locator(".active-function-text")).toHaveText("Gobo 3");
-    await expect(channel(GOBO).locator("[aria-live=polite]")).toContainText("Gobo 3 (30–39)");
+    // read with the value by a screen reader moving the slider, and not announced a second time by the label
+    await expect(channel(GOBO).locator("input[type=range]")).toHaveAttribute("aria-valuetext", "35 — Gobo 3 (30–39)");
+    await expect(channel(0).locator("input[type=range]")).not.toHaveAttribute("aria-valuetext", /.+/);
+    await expect(block.locator("[aria-live]")).toHaveCount(0);
+    // the whole name stays in the channel's « why » panel
+    await page.getByRole("button", { name: `Pourquoi ce canal ${ADDRESS + GOBO}`, exact: true }).click();
+    await expect(page.getByRole("region", { name: `Pourquoi ce canal ${ADDRESS + GOBO}` })).toContainText("fonction : Gobo 3 (30–39)");
     await snap(block, "console-fixture");
   } finally {
     await command(request, "dmx.release", { universe: UNIVERSE, channels: [ADDRESS + GOBO, ADDRESS + STROBE] });
