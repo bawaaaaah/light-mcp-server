@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import type { CommandContext, CommandRegistry } from "./registry.js";
+import { CommandError, type CommandContext, type CommandRegistry } from "./registry.js";
 import type { Collection } from "../data/store.js";
 import { slugify } from "../data/store.js";
 import type { ShowRuntime } from "../show/runtime.js";
@@ -292,7 +292,10 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
   });
 
   reg.register({ name: "setlist.list", title: "Setlists", titleEn: "Setlists", description: "Setlists of the show.", right: "dashboards:view", readOnly: true, profiles: ["design", "live"], schema: z.object({}), run: () => s.setlists.list() });
-  reg.register({ name: "setlist.put", title: "Setlist", titleEn: "Setlist", hints: "DI", changes: ["songs"], description: "Creates or updates a setlist (ordered song ids).", right: "show:write", profiles: ["design"], schema: z.object({ setlist: SetlistSchema }), run: ({ setlist }) => s.setlists.put(setlist) });
+  reg.register({ name: "setlist.put", title: "Setlist", titleEn: "Setlist", hints: "DI", changes: ["songs"], description: "Creates or updates a setlist (ordered song ids). mustExist: true makes it an update only: refused (detail.gone) when no setlist has that id any more, so an editor open on a setlist another client deleted cannot bring it back.", right: "show:write", profiles: ["design"], schema: z.object({ setlist: SetlistSchema, mustExist: z.boolean().optional() }), run: ({ setlist, mustExist }) => {
+    if (mustExist && !s.setlists.get(setlist.id)) throw new CommandError("failed", say(`setlist inconnue : ${setlist.id}`, `unknown setlist: ${setlist.id}`), { gone: true });
+    return s.setlists.put(setlist);
+  } });
   reg.register({
     name: "setlist.delete",
     title: "Supprimer une setlist",

@@ -139,6 +139,21 @@ describe("songs", () => {
       expect(((await run("song.state")) as { setlist?: string }).setlist).to.equal("dimanche");
     });
 
+    it("setlist.put with mustExist refuses a setlist deleted meanwhile, and creating without it still works", async () => {
+      await run("setlist.put", { setlist: { id: "editee", name: "Éditée", songs: [] } });
+      await run("setlist.put", { setlist: { id: "editee", name: "Éditée v2", songs: [] }, mustExist: true });
+      expect(((await run("setlist.list")) as { id: string; name: string }[]).find((x) => x.id === "editee")?.name).to.equal("Éditée v2");
+      await run("setlist.delete", { id: "editee" });
+      const refused = await run("setlist.put", { setlist: { id: "editee", name: "Éditée v3", songs: [] }, mustExist: true }).then(() => undefined, (e: { message: string; detail?: unknown }) => e);
+      expect(refused?.message).to.match(/setlist inconnue|unknown setlist/);
+      expect(refused?.detail).to.deep.equal({ gone: true });
+      expect(((await run("setlist.list")) as { id: string }[]).map((x) => x.id)).to.not.include("editee");
+      // without the option, the same put creates it (a creation, or a restore through history)
+      await run("setlist.put", { setlist: { id: "editee", name: "Recréée", songs: [] } });
+      expect(((await run("setlist.list")) as { id: string }[]).map((x) => x.id)).to.include("editee");
+      await run("setlist.delete", { id: "editee" });
+    });
+
     it("keeps the rights: deleting needs show:write, going back to none needs only commands:trigger", async () => {
       await run("setlist.put", { setlist: { id: "droits", name: "Droits", songs: [] } });
       const asOperator = { origin: "ui" as const, can: (right: string) => right === "commands:trigger" };
