@@ -105,7 +105,9 @@ export function usePageHistory(page: Page, setPage: (page: Page) => void): void 
       switch (move.kind) {
         case "echo":
           place.here = move.here;
-          dropGuard();
+          // a window opened again while the guard was going (back on the first entry): it needs the guard again
+          if (windowOpen()) ensureGuard();
+          else dropGuard();
           return;
         case "consume":
           // a window is open (an editor, the drawer, a question): it closes the way its own buttons would (asking before a

@@ -131,6 +131,32 @@ test("back to an entry with no stamp, the drawer open: the drawer closes and the
   await expect(current(page)).toHaveText(/Live/);
 });
 
+test("a window opened again while the guard is going gets a guard again: back closes it and stays in the app", async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 1000 });
+  await page.goto("about:blank");
+  await login(page);
+  await expect(current(page)).toHaveText(/Live/);
+  const drawer = page.getByRole("dialog", { name: "Navigation" });
+  await page.getByRole("button", { name: "Ouvrir le menu" }).click();
+  await expect(drawer).toBeVisible();
+  // the drawer opens again right after the guard's traversal has started, before it arrives
+  await page.evaluate(() => {
+    const go = history.go.bind(history);
+    history.go = (delta?: number) => {
+      history.go = go;
+      go(delta);
+      document.querySelector<HTMLButtonElement>("button.menu-button")!.click();
+    };
+  });
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (history.state as { guard?: boolean } | null)?.guard === true)).toBe(true);
+  await page.goBack();
+  await expect(drawer).toBeHidden();
+  await expect(current(page)).toHaveText(/Live/);
+  await expect.poll(() => page.url()).toMatch(/#live$/);
+});
+
 test("an address that names no page leaves no entry behind: one back is the page before", async ({ page }) => {
   await login(page);
   await openPage(page, "Chants");
