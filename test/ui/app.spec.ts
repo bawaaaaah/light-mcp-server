@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, request as pwRequest, test as base, type APIRequestContext, type Dialog, type Locator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
-import { openPage } from "./nav.js";
 import { afterResize, openPage } from "./nav.js";
 import { command as runCommand } from "./command.js";
 import { onceDialog, onDialog } from "./dialogs.js";

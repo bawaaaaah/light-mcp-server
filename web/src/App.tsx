@@ -366,7 +366,7 @@ export function App(): ReactElement | null {
           )}
         </div>
         <div className="drawer-body">
-          <NavGroups pages={pages} shown={shown} onPick={go} t={t} />
+          <NavGroups pages={pages} shown={shown ?? page} onPick={go} t={t} />
           {narrow && <SessionFoot role={role} lang={lang} onLang={switchLang} onLogout={signOut} t={t} />}
         </div>
       </aside>
@@ -394,7 +394,7 @@ export function App(): ReactElement | null {
             </button>
           ))}
         {/* on the Live the « ◉ Live » button already says it, and the show's name keeps the room */}
-        {narrow && shown !== "live" && <PageTitle text={t[shown] as string} />}
+        {narrow && shown !== "live" && <PageTitle text={t[shown ?? page] as string} />}
         <div className="status">
           {output?.show && (
             <button className="badge show-name" title={t.openShow} onClick={() => allowed("files") && setPage("files")}>

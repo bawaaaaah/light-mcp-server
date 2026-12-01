@@ -72,7 +72,7 @@ export function useDrawer(narrow: boolean): Drawer {
   useDialogBehaviour(panel, {
     active: open,
     onClose: close,
-    returnFocus: opener,
+    returnFocus: () => opener.current,
     initialFocus: () => {
       const first = panel.current?.querySelector<HTMLElement>("[aria-current]") ?? panel.current?.querySelector<HTMLElement>("button, select");
       // the open page may sit below the fold of the drawer's own scroll: bring it to the nearest visible edge

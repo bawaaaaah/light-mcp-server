@@ -12,24 +12,26 @@ const FOCUSABLE = "input, select, textarea, button, summary, [href], [tabindex]"
 /**
  * What an overlay owns while it is open, shared by the editors' Modal and the page drawer: the page behind
  * does not scroll; the focus goes in (`initialFocus`, else the first field); with `onClose`, Escape closes it
- * and Tab goes round inside it, wherever the focus is; and the focus goes back to what opened it
- * (`returnFocus`, else what had it when the overlay opened) once it closes.
+ * and Tab goes round inside it, wherever the focus is; and the focus goes back to what had it when the overlay
+ * opened once it closes (`returnFocus` when that is gone: a menu that closed itself, or nothing but the body).
  *
  * Without `onClose` (an editor closes by its own buttons) Escape is left alone, but Tab still goes round inside
- * (a dialog that says `aria-modal` keeps the keyboard in), with the scroll lock and the first focus.
+ * (a dialog that says `aria-modal` keeps the keyboard in), with the scroll lock, the first focus and the focus
+ * given back, as for a quick choice.
  */
 export function useDialogBehaviour(
   box: RefObject<HTMLElement | null>,
-  { active = true, onClose, initialFocus, returnFocus }: { active?: boolean; onClose?: () => void; initialFocus?: () => HTMLElement | null | undefined; returnFocus?: RefObject<HTMLElement | null> },
+  { active = true, onClose, initialFocus, returnFocus }: { active?: boolean; onClose?: () => void; initialFocus?: () => HTMLElement | null | undefined; /** where the focus goes back when its opener is gone; its first control when it is no control itself (a table row) */ returnFocus?: () => HTMLElement | null | undefined },
 ): void {
   const close = useRef(onClose);
   close.current = onClose;
   const first = useRef(initialFocus);
   first.current = initialFocus;
+  const fallback = useRef(returnFocus);
+  fallback.current = returnFocus;
   useEffect(() => {
     if (!active) return;
-    const opener = close.current ? (document.activeElement as HTMLElement | null) : null;
-    const back = returnFocus?.current ?? null;
+    const opener = document.activeElement as HTMLElement | null;
     const me = {};
     if (dialogs.push(me).first) pageOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -77,7 +79,14 @@ export function useDialogBehaviour(
       const gone = dialogs.remove(me);
       if (gone.last) document.body.style.overflow = pageOverflow;
       // under another window that closed first, the focus stays where that one left it
-      if (gone.wasTop) (back ?? opener)?.focus?.({ preventScroll: true });
+      if (!gone.wasTop) return;
+      if (opener && opener !== document.body && opener.isConnected) opener.focus({ preventScroll: true });
+      else {
+        // the opener left the page before the dialog did: the caller's fallback, or the first control inside it
+        const target = fallback.current?.();
+        const control = target?.matches(FOCUSABLE) ? target : target?.querySelector<HTMLElement>(FOCUSABLE);
+        control?.focus({ preventScroll: true });
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the refs are read once per opening; `active` is what restarts it
   }, [active]);
