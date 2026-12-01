@@ -77,7 +77,7 @@ export async function revertPass(t: Texts, e: unknown, pass: { overwrite?: true;
 /** The last change made from a fixture's menu in this page, so that reopening the menu still offers its undo. */
 const lastChange = new Map<string, Done>();
 
-export function DmxModeSection({ fixture, onSaved, requireStandby = false, onOutputLive }: { fixture: { id: string; manufacturer?: string; model?: string; mode?: string; resolvesAs?: { manufacturer: string; model: string; mode: string } }; onSaved: () => void; /** The calibration panel acts on a standby it read: the server checks it when the mode is written (`requireStandby`). */ requireStandby?: boolean; onOutputLive?: () => void }): ReactElement | null {
+export function DmxModeSection({ fixture, onSaved, requireStandby = false, onOutputLive }: { fixture: { id: string; manufacturer?: string; model?: string; mode?: string; resolvesAs?: { manufacturer: string; model: string; mode: string } }; onSaved: () => void; /** The calibration panel acts on a standby it read: the server checks it when the mode is written (`requireStandby`). */ requireStandby?: boolean; onOutputLive?: (detached?: boolean) => void }): ReactElement | null {
   const t = useT();
   const unmounted = useUnmountSignal();
   const tm = t.fixtureMode;
@@ -164,7 +164,7 @@ export function DmxModeSection({ fixture, onSaved, requireStandby = false, onOut
       setChoice(undefined);
       onSaved();
     } catch (e) {
-      if (requireStandby && onOutputLive && e instanceof ApiError && e.detail?.reason === "output-live") onOutputLive();
+      if (requireStandby && onOutputLive && e instanceof ApiError && e.detail?.reason === "output-live") onOutputLive(e.detail.detached === true);
       else setError((e as Error).message);
     } finally {
       setBusy(false);
@@ -312,7 +312,8 @@ export function DmxModeSection({ fixture, onSaved, requireStandby = false, onOut
           ref={status}
         >
           {undoable ? `${tm.done.replace("{mode}", undoable.mode)}${undoable.detached ? ` ${tm.doneCopy}` : ""} ` : note}
-          {undoable?.proposal && (
+          {undoable?.proposal && !requireStandby && (
+            // « Défaire » writes the patch back, and moves a head: not offered on the strength of a standby read earlier
             <button className="ghost" onClick={() => void undo()}>
               {tm.undo}
             </button>

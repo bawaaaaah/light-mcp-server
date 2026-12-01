@@ -290,6 +290,22 @@ describe("fixture modes: DMX mode and a channel's working mode (T6)", () => {
       expect(theirs().channels.targets[0]!.offset).to.equal(4);
     });
 
+    it("« copy » refused because the output went live after the detach: nothing written, and it says the show stays on its copy", async () => {
+      const router = (plugin as unknown as { router: { setStandby(on: boolean): void } }).router;
+      router.setStandby(true);
+      const commands = plugin.commands;
+      const invoke = commands.invoke.bind(commands);
+      commands.invoke = async (name, args, ctx) => {
+        const result = await invoke(name, args, ctx);
+        if (name === "show.venue.detach") router.setStandby(false);
+        return result;
+      };
+      const e = await refusal(run("venue.fixture.mode", { id: "par", mode: "8 Channel", shared: "copy", requireStandby: true }));
+      expect(e.detail).to.deep.equal({ reason: "output-live", detached: true });
+      expect(e.message).to.contain("copie");
+      expect(par().mode).to.equal("6 Channel");
+    });
+
     const activeVenue = async () => ((await run("venue.list")) as { id: string; active: boolean }[]).find((v) => v.active)!.id;
 
     it("« copy » with a loss and no force: refused before anything moves, the show still on the shared venue", async () => {

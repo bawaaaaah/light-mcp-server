@@ -7484,19 +7484,21 @@ test("manual calibration: a pad drag refused mid-gesture sends one refused write
     await asDesk(page, "output.standby", { on: false }); // live, and nothing says it to the panel
     const r = (await pad.boundingBox())!;
     const y = r.y + r.height / 2;
+    await pad.evaluate((el) => el.addEventListener("pointerdown", (e) => { (window as unknown as { calPointerId: number }).calPointerId = (e as PointerEvent).pointerId; }, { once: true }));
     await page.mouse.move(r.x + r.width * 0.3, y);
     await page.mouse.down();
     await expect.poll(() => writes.length).toBe(1);
+    const pointerId = await page.evaluate(() => (window as unknown as { calPointerId: number }).calPointerId); // the real pointer's id
     for (let i = 4; i <= 8; i++) await page.mouse.move(r.x + r.width * (i / 10), y); // pending behind the held write
     release(); // refused now, mid-drag
     await expect(box.getByTestId("cal-output")).toContainText("Sortie en direct");
     await expect(box.getByRole("group", { name: "La lyre va bouger en direct" })).toBeVisible();
     await page.mouse.move(r.x + r.width * 0.9, y); // the finger goes on: nothing more is sent
     // the pad is still mounted (hidden under the confirmation): moves it receives anyway start nothing
-    await pad.evaluate((el) => {
+    await pad.evaluate((el, id) => {
       const b = el.getBoundingClientRect();
-      for (const f of [0.92, 0.95, 0.98]) el.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 1, clientX: b.x + b.width * f, clientY: b.y + b.height / 2, buttons: 1 }));
-    });
+      for (const f of [0.92, 0.95, 0.98]) el.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: id, clientX: b.x + b.width * f, clientY: b.y + b.height / 2, buttons: 1 }));
+    }, pointerId);
     await page.mouse.up();
     await page.waitForTimeout(500);
     expect(writes).toEqual([expect.objectContaining({ requireStandby: true })]);
@@ -7687,6 +7689,67 @@ test("manual calibration: a pad arrow refused when the output went live unheard 
     await calRestore(page, spot);
   }
   expect(errors.filter((e) => !/Failed to load resource.*position\.set/.test(e))).toEqual([]);
+});
+
+const calUndoSpotXml = (): string => readFileSync(new URL("../fixtures/spot.qxf", import.meta.url)).toString().replace("<Model>Spot 7</Model>", "<Model>Spot Undo</Model>").replace(" <Physical>\n  <Bulb", ' <Mode Name="Basic 2">\n  <Physical>\n   <Focus Type="Head" PanMax="360" TiltMax="180"/>\n  </Physical>\n  <Channel Number="0">Pan</Channel>\n  <Channel Number="1">Tilt</Channel>\n  <Channel Number="2">Dimmer</Channel>\n </Mode>\n <Physical>\n  <Bulb');
+
+test("manual calibration: « Défaire » a mode change is not offered on a standby read earlier, and is once the move is confirmed", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await login(page);
+  const spot = await calSetup(page);
+  // a definition with two 8-bit modes besides the 16-bit one: after a change between them the panel still offers to change mode
+  await api(page, "fixture.definition.add", { name: "test-undo-spot.qxf", xml: calUndoSpotXml(), replace: true });
+  try {
+    await api(page, "venue.fixture.put", { fixture: { ...(await calHead(page)), model: "Spot Undo", mode: "Basic" } });
+    await asDesk(page, "output.standby", { on: true });
+    const box = await calOpenManual(page, { confirm: false, aim: false });
+    await expect(box.getByTestId("cal-output")).toContainText("Sortie en veille");
+    const finer = box.getByTestId("manual-finer");
+    await finer.getByText("Changer de mode DMX").click();
+    await finer.getByRole("button", { name: /Basic 2/ }).first().click();
+    await finer.getByRole("region", { name: /Passer en « Basic 2 »/ }).getByRole("button", { name: "Appliquer" }).click();
+    await expect(finer.getByText(/Mode changé : « Basic 2 »/)).toBeVisible();
+    // undoing writes the patch back: not offered while the panel acts on the strength of a standby it read
+    await expect(finer.getByRole("button", { name: /Défaire/ })).toHaveCount(0);
+    await asDesk(page, "output.standby", { on: false });
+    await box.getByRole("group", { name: "La lyre va bouger en direct" }).getByRole("button", { name: "Faire bouger la lyre" }).click();
+    await expect(finer.getByRole("button", { name: /Défaire/ })).toBeVisible();
+  } finally {
+    await asDesk(page, "output.standby", { on: false }).catch(() => undefined);
+    await calRestore(page, spot);
+    await api(page, "library.delete", { id: "shared/test-undo-spot.qxf", force: true }).catch(() => undefined);
+  }
+  expect(errors).toEqual([]);
+});
+
+test("manual calibration: a mode change refused once the show kept its own copy of the venue says it stays on that copy", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await login(page);
+  const spot = await calSetup(page);
+  try {
+    await api(page, "venue.fixture.put", { fixture: { ...(await calHead(page)), mode: "Basic" } });
+    await asDesk(page, "output.standby", { on: true });
+    const box = await calOpenManual(page, { confirm: false, aim: false });
+    await expect(box.getByTestId("cal-output")).toContainText("Sortie en veille");
+    // what the server answers when the output went live after it detached the venue (the shared-venue case, cut in mocha)
+    await page.route("**/api/plugins/light/commands/venue.fixture.mode", async (route) => {
+      if ((route.request().postDataJSON() as { dryRun?: boolean }).dryRun) return route.continue();
+      return route.fulfill({ status: 422, contentType: "application/json", body: JSON.stringify({ error: "la sortie est en direct", detail: { reason: "output-live", detached: true } }) });
+    });
+    const finer = box.getByTestId("manual-finer");
+    await finer.getByText("Changer de mode DMX").click();
+    await finer.getByRole("button", { name: /Standard/ }).first().click();
+    await finer.getByRole("region", { name: /Passer en « Standard »/ }).getByRole("button", { name: "Appliquer" }).click();
+    await calAsksAgain(box);
+    await expect(box.getByTestId("cal-copy")).toContainText("reste rattaché à sa copie du lieu");
+  } finally {
+    await page.unroute("**/api/plugins/light/commands/venue.fixture.mode").catch(() => undefined);
+    await asDesk(page, "output.standby", { on: false }).catch(() => undefined);
+    await calRestore(page, spot);
+  }
+  expect(errors.filter((e) => !/Failed to load resource.*venue\.fixture\.mode/.test(e))).toEqual([]);
 });
 
 test("manual calibration: the correction by hand survives a refusal, and is still there once the move is confirmed", async ({ page }) => {

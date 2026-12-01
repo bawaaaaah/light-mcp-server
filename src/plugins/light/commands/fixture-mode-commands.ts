@@ -283,6 +283,10 @@ export function registerFixtureModeCommands(reg: CommandRegistry, engine: DmxEng
       } catch (err) {
         // nothing applied (show.apply took everything back): the proposal is not left pending to be applied later on stale reads
         await reg.invoke("show.discard", { id: proposed.id }, ctx).catch(() => undefined);
+        // the output went live after the show got its own venue: the mode is not written, but the show stays on its copy, said
+        if (copying && err instanceof CommandError && (err.detail as { reason?: string } | undefined)?.reason === "output-live") {
+          throw new CommandError(err.code, `${err.message} ${say("(ce show reste rattaché à sa copie du lieu)", "(this show stays attached to its copy of the venue)")}`, { ...(err.detail as object), detached: true });
+        }
         throw err;
       }
       return { ...plan, proposal: proposed.id, ...(copying ? { detached: true } : {}) };

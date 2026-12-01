@@ -464,7 +464,7 @@ export function ManualCalibration({
    * standby when applying the move (`requireStandby`), and `onOutputLive` hears the refusal.
    */
   standbyOnly?: boolean;
-  onOutputLive?: () => void;
+  onOutputLive?: (detached?: boolean) => void;
 }): ReactElement {
   const t = useT();
   const m = t.manualCal;

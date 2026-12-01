@@ -116,6 +116,15 @@ export function Calibration({
   const root = useRef<HTMLDivElement>(null);
   /** The manual tab's « Viser le repère »: focused once the move is confirmed. */
   const aimButton = useRef<HTMLButtonElement>(null);
+  /** A mode change refused after the show got its own copy of the venue: said until the tab is left. */
+  const [keptCopy, setKeptCopy] = useState(false);
+  const onLive = useCallback(
+    (detached?: boolean) => {
+      markLive();
+      if (detached) setKeptCopy(true);
+    },
+    [markLive],
+  );
   // once the panel was shown for a head it stays mounted under any later confirmation, until the tab or the head changes
   const panelShown = tab === "manual" && Boolean(head) && (confirmed || standby === true);
   useEffect(() => {
@@ -205,6 +214,7 @@ export function Calibration({
     if (next !== "manual") {
       setConfirmed(false);
       setShownFor(null);
+      setKeptCopy(false);
     }
   };
   const onTabKey = (e: KeyboardEvent<HTMLButtonElement>, from: Tab) => {
@@ -335,8 +345,13 @@ export function Calibration({
             {head && (confirmed || standby === true || shownFor === head) && (
               // asked again (the output went live, the link was cut): hidden, not unmounted, so the hand correction in progress stays
               <div hidden={!(confirmed || standby === true)} style={confirmed || standby === true ? undefined : { display: "none" }}>
-                <ManualCalibration key={head} head={head} name={headName} mark={mark} markValid={heightValid} onApplied={onApplied} aimButton={aimButton} standbyOnly={!confirmed} onOutputLive={markLive} />
+                <ManualCalibration key={head} head={head} name={headName} mark={mark} markValid={heightValid} onApplied={onApplied} aimButton={aimButton} standbyOnly={!confirmed} onOutputLive={onLive} />
               </div>
+            )}
+            {keptCopy && (
+              <p className="warn" role="status" data-testid="cal-copy">
+                {m.keptCopy}
+              </p>
             )}
             {head && (confirmed || standby === true) ? null : (
               head &&
