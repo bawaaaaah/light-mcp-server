@@ -87,6 +87,9 @@ type LightState = Awaited<ReturnType<typeof lightState>>;
 const pinError = (e: unknown, t: Texts) => (e instanceof ApiError && e.status !== 401 ? e.message : t.badPin);
 
 /** The master token first (default), a hardware key where it works, then a PIN for a user picked below. */
+/** A finger, not a mouse: the on-screen keyboard would open on an autofocused field and cover the form. */
+const touchScreen = () => window.matchMedia?.("(pointer: coarse)").matches ?? false;
+
 function Login({ onLogin, t, initialError = "" }: { onLogin: (r: Role) => void; t: Texts; initialError?: string }) {
   const [token, setToken] = useState("");
   const [users, setUsers] = useState<{ id: string; name: string }[]>([]);
@@ -129,7 +132,7 @@ function Login({ onLogin, t, initialError = "" }: { onLogin: (r: Role) => void; 
     <div className="login">
       <h1>{t.appName}</h1>
       <form className="token-login" onSubmit={(e) => void submitToken(e)}>
-        <input autoFocus type="password" autoComplete="off" placeholder={t.token} value={token} onChange={(e) => setToken(e.target.value)} />
+        <input autoFocus={!touchScreen()} type="password" autoComplete="off" placeholder={t.token} value={token} onChange={(e) => setToken(e.target.value)} />
         <button type="submit" disabled={!token.trim()}>
           {t.login}
         </button>

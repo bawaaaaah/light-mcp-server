@@ -42,6 +42,24 @@ test("a hash forbidden to the role is ignored", async ({ page }) => {
   await expect(page.locator("section.reserved-page")).toHaveCount(0);
 });
 
+const focused = (page: Page) => page.evaluate(() => document.activeElement?.tagName ?? "");
+
+test("with a mouse, the token field has the focus at load", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("form.token-login input")).toBeFocused();
+});
+
+test.describe("touch screen", () => {
+  test.use({ hasTouch: true, isMobile: true });
+  test("no field has the focus at load, so the keyboard stays closed", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.locator("form.token-login")).toBeVisible();
+    expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+    await page.waitForTimeout(300);
+    expect(await focused(page)).toBe("BODY");
+  });
+});
+
 test("the sign-in screen fits a 375 px phone: no sideways scroll, forms inside their box", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 700 });
   await page.goto("/");
