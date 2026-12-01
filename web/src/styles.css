@@ -6049,6 +6049,11 @@ fieldset.checklist .checklist-search {
   border: 1px solid rgb(128 128 128 / 0.5);
 }
 @media (pointer: coarse) {
+  /* under a finger the list is the page's own scroll: a bounded box would cut a row of chips in two, with no visible scrollbar on iOS */
+  .theme-picker .theme-list {
+    max-height: none;
+    overflow-y: visible;
+  }
   .theme-picker .theme-list button,
   .theme-picker .chip button,
   .theme-picker input[type="search"],
