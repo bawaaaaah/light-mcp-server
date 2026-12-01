@@ -115,6 +115,19 @@ for (const tracks of [false, true]) {
       expect(dmx()[BAR]).to.equal(153);
     });
 
+    it("dmx.explain marks the dark look whose dimmer is held back, and no longer once a colour look plays", () => {
+      const { show, colour, raw } = setup(tracks);
+      colour("red", "spot", "#ff0000");
+      raw("dark", [["spot", SPOT_DIM, 153]]);
+      raw("white", [["spot", SPOT_DIM, 100]], false);
+      show.go("dark");
+      show.go("white");
+      const looks = () => show.explainChannel(1, SPOT_DIM + 1).rawLooks.map((l) => [l.id, l.heldDark ?? false]);
+      expect(looks()).to.deep.equal([["dark", true], ["white", false]]);
+      show.go("red");
+      expect(looks()).to.deep.equal([["dark", false], ["white", false]]);
+    });
+
     it("is not lit by a halo alone: an accent head gives the fixture no colour", () => {
       const { show, colour, raw, dmx } = setup(tracks);
       colour("halo", "halo", "#ff0000");

@@ -30,7 +30,7 @@ import type { ColorComponent, FixtureChannel } from "../venue/qxf-import.js";
 import { motionOffsets, verbatimOffsets, type TrackLayer } from "../venue/tracks.js";
 import { aboveCeiling, functionAbove } from "../venue/heads.js";
 import { emptyFrame, type AttributeFrame, type Canvas, type ResolvedFixture, type Venue, type WheelChoice } from "../venue/venue.js";
-import { AUTO_WHITE, addWeighted, mergeColors, rawLevelApplies, settle, splitByShown, weighted, wholeColorAt, type Color, type FrameColors, type RawWrite, type WeightedColors } from "../venue/frame-merge.js";
+import { AUTO_WHITE, addWeighted, givesColour, mergeColors, rawLevelApplies, settle, splitByShown, weighted, wholeColorAt, type Color, type FrameColors, type RawWrite, type WeightedColors } from "../venue/frame-merge.js";
 import { slotHex } from "../venue/color-wheel.js";
 import type { PathWarning } from "../venue/path-check.js";
 import { applyHolds, applyRules, applySpeeds, applySteady, ruleApplies, RuleProgramSchema, RuleSchema, rulesInForce, type Clamp, type Rule, type RuleProgram } from "../rules/rules.js";
@@ -244,9 +244,10 @@ export interface ChannelExplanation {
   /**
    * Looks writing the channel as a raw channel; `leaving` for one fading out (an exit fade, or under a crossfade): it
    * still counts. `level`: what the groups including the look give it on this channel (lookLevelOn), when below 1 and
-   * venue.toDmx applies it there (rawLevelApplies).
+   * venue.toDmx applies it there (rawLevelApplies). `heldDark`: a look staying dark without a colour (look.dimmerAlone
+   * « dark ») whose dimmer is held back now, since no look colours the fixture (frame-merge givesColour, paintsBody).
    */
-  rawLooks: { id: string; name: string; leaving?: true; level?: number }[];
+  rawLooks: { id: string; name: string; leaving?: true; level?: number; heldDark?: true }[];
   /** `name`: the rule's, when it is still in force (the built-in Reset protection's among them). */
   clamps: (Pick<Clamp, "rule" | "from" | "to"> & { name?: string })[];
   /** The fixture has Reset channels, held at rest by the built-in rule: `fixture.reset` resets it on purpose. */
@@ -1547,6 +1548,18 @@ export class ShowRuntime {
       return step === undefined ? undefined : (ch.steps[step]?.[k] ?? 0);
     };
     const functionAt = (look: Look, k: number, at: number): boolean => !("error" in r) && aboveCeiling(r.colourCeil, at, writtenNow(look, k) ?? 0);
+    // a look staying dark without a colour has its dimmer held back while no look colours the fixture: the rule of
+    // venue.toDmx and composeTracks (givesColour; painting a full head, lightsBody), read on the looks playing or leaving
+    let coloured: boolean | undefined;
+    const isColoured = (): boolean => {
+      if (coloured !== undefined || "error" in r) return coloured ?? false;
+      const givers = { body: bodyColours, wheel: r.wheel?.offset, isFunction: (o: number, v: number) => aboveCeiling(r.colourCeil, o, v) };
+      const playing = [...[...this.active.values()].map(({ look }) => look), ...leaving];
+      coloured = this.paintingLooks(fixture.id, (heads) => this.venue.lightsBody(fixture.id, heads)).length > 0
+        || playing.some((look) => (look.channels?.targets ?? []).some((t, k) => t.fixture === fixture.id && givesColour(givers, t.offset, writtenNow(look, k) ?? 0)));
+      return coloured;
+    };
+    const heldDark = (look: Look): boolean => kind === "dimmer" && look.dimmerAlone === "dark" && !isColoured();
     let rawLooks = raws.map(({ look, leaving: out }) => {
       const targets = (look.channels?.targets ?? []).map((t, k) => ({ ...t, k })).filter((t) => t.fixture === fixture.id);
       // a capped colour channel the look writes a function on counts as no colour: undosed, like a machine channel
@@ -1560,7 +1573,7 @@ export class ShowRuntime {
       // composeTracks applies it: always on a colour, on the dimmer of a lamp or of a look lighting it by that dimmer only
       const applies = !("error" in r) && r.tracks ? kind === "colour" || r.levelDimmer || !byColour : rawLevelApplies(kind, { byColour, byDimmer });
       const level = kind !== "machine" && applies ? doses.lookLevel(look.id, fixture.id, offset) : 1;
-      return { id: look.id, name: look.name, ...(out ? { leaving: true as const } : {}), ...(level === 1 ? {} : { level }) };
+      return { id: look.id, name: look.name, ...(out ? { leaving: true as const } : {}), ...(level === 1 ? {} : { level }), ...(heldDark(look) ? { heldDark: true as const } : {}) };
     });
     // a raw dimmer, or a raw colour of a fixture without a dimmer, is light: the intensity doses what a look writes there
     // a function reaches a capped colour channel (a look writing one, a fader asking one): it wins the byte and goes out as it is,
