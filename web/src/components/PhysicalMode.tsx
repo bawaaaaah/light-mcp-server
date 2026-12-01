@@ -78,7 +78,7 @@ export function PhysicalModeDialog({ review, current, canWrite, onSaved, onRefre
   const blocked = !canWrite || changed || Boolean(rejected) || busy;
   const close = () => { if (!sending.current) onClose(); };
 
-  const confirmMode = async () => {
+  const confirm = async () => {
     if (blocked || !checked || sending.current || confirmed) return;
     sending.current = true;
     setBusy(true);
@@ -127,7 +127,7 @@ export function PhysicalModeDialog({ review, current, canWrite, onSaved, onRefre
       <div className="row physical-mode-actions">
         <button type="button" aria-disabled={busy} onClick={close}>{confirmed ? strings.close : strings.cancel}</button>
         {!confirmed && (
-          <button type="button" className="primary" aria-disabled={blocked || !checked} onClick={() => void confirmMode()}>
+          <button type="button" className="primary" aria-disabled={blocked || !checked} onClick={() => void confirm()}>
             {busy ? t.saving : t.confirm}
           </button>
         )}

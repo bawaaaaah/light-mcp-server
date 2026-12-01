@@ -219,6 +219,28 @@ export default tseslint.config(
     rules: {
       // the web app's dependencies live in web/package.json and only the bundler reads them
       "import-x/no-extraneous-dependencies": "off",
+      // The interface asks in its own window (components/AskConfirm.tsx), never in the browser's: a native dialog cannot be
+      // styled, translated, driven by the tests or kept on the dialog stack. The globals are caught by reference (`const c =
+      // confirm`, `setTimeout(alert)`), the properties on the global objects by name (`window["confirm"]` included).
+      "no-alert": "error",
+      "no-restricted-globals": [
+        "error",
+        ...["confirm", "alert", "prompt"].map((name) => ({ name, message: "Ask with askConfirm (components/AskConfirm.tsx), not the browser's dialog." })),
+      ],
+      "no-restricted-properties": [
+        "error",
+        ...["window", "globalThis", "self"].flatMap((object) =>
+          ["confirm", "alert", "prompt"].map((property) => ({ object, property, message: "Ask with askConfirm (components/AskConfirm.tsx), not the browser's dialog." })),
+        ),
+      ],
+      // a cast hides the object from the rule above: `(window as Window).confirm(…)`
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "MemberExpression[object.type=/^TS(As|NonNull|Satisfies)Expression$/][property.name=/^(confirm|alert|prompt)$/]",
+          message: "Ask with askConfirm (components/AskConfirm.tsx), not the browser's dialog.",
+        },
+      ],
     },
   },
   {
