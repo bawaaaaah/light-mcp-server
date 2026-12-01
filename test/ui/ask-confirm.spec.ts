@@ -96,6 +96,15 @@ test.describe("a question closes, answering no, when the page that asked goes aw
     expect(await standby(request)).toBe(false);
   });
 
+  test("when the session expires and the sign-in screen replaces the whole interface", async ({ page, request }) => {
+    await open(page);
+    // the next read of the output status (Réglages polls it) is refused: the session is gone
+    await page.route("**/api/plugins/light/commands/output.status", (route) => route.fulfill({ status: 401, json: { error: "Unauthorized" } }));
+    await expect(page.locator("form.token-login")).toBeVisible({ timeout: 10_000 });
+    await expect(question(page)).toHaveCount(0);
+    expect(await standby(request)).toBe(false);
+  });
+
   test("and the next question is still asked (the flag is freed once)", async ({ page }) => {
     await open(page);
     await page.evaluate(() => { location.hash = "#live"; });

@@ -23,7 +23,8 @@ export function askConfirm(t: Texts, message: string, options: { yes?: string; d
     let root: ReturnType<typeof createRoot> | undefined;
     // the page that asked, and the way of knowing it is gone: the browser's back button (hash or history) or the page unmounted
     const asker = document.activeElement instanceof Element ? document.activeElement.closest("main > *") : null;
-    const watching = asker ? new MutationObserver(() => asker.isConnected || answer(false)) : undefined;
+    // gone: out of the document (a sign-in screen, an unmounted page) or no longer a child of <main>; the check is two reads, cheap enough for every mutation
+    const watching = asker ? new MutationObserver(() => (asker.isConnected && asker.parentElement?.localName === "main") || answer(false)) : undefined;
     let answered = false;
     const leave = () => answer(false);
     const answer = (value: boolean) => {
@@ -53,8 +54,8 @@ export function askConfirm(t: Texts, message: string, options: { yes?: string; d
     }
     window.addEventListener("hashchange", leave);
     window.addEventListener("popstate", leave);
-    const main = asker?.parentElement;
-    if (main) watching?.observe(main, { childList: true });
+    // watched from the body, which outlives everything: a sign-in screen replacing the whole interface leaves <main> unobserved
+    watching?.observe(document.body, { childList: true, subtree: true });
     root.render(
       <Modal label={message.split("\n")[0]!} className="narrow library-dialog ask-confirm" onClose={() => answer(false)}>
         <p className="ask-confirm-text">{message}</p>
