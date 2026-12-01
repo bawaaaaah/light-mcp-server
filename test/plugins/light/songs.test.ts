@@ -88,6 +88,61 @@ describe("songs", () => {
       await run("setlist.select", { id: "dimanche" });
     });
 
+    it("goes back to no setlist on the stage with an empty id, and says so", async () => {
+      await run("setlist.select", { id: "dimanche" });
+      published.length = 0;
+      await run("setlist.select", { id: "" });
+      expect(((await run("song.state")) as { setlist?: string }).setlist).to.equal(undefined);
+      expect(published.map((e) => e.payload.setlist)).to.deep.equal([undefined]);
+      expect(published).to.have.length(1);
+      // the song stays; the steps need a setlist again
+      expect(((await run("song.state")) as { song?: string }).song).to.equal("chant");
+      expect(await run("setlist.next").then(() => "ok", (e: Error) => e.message)).to.match(/aucune setlist|no setlist/);
+      await run("setlist.select", { id: "dimanche" });
+    });
+
+    it("deletes a setlist into the recently deleted, and puts it back", async () => {
+      await run("setlist.put", { setlist: { id: "corbeille", name: "Corbeille", songs: ["chant"] } });
+      expect(await run("setlist.delete", { id: "corbeille" })).to.deep.equal({ deleted: true });
+      expect(((await run("setlist.list")) as { id: string }[]).map((x) => x.id)).to.not.include("corbeille");
+      const gone = ((await run("history.deleted", { collection: "setlists" })) as { id: string; name?: string; stamp: string }[]).find((x) => x.id === "corbeille");
+      expect(gone?.name).to.equal("Corbeille");
+      await run("history.restore", { collection: "setlists", id: "corbeille", stamp: gone!.stamp });
+      expect(((await run("setlist.list")) as { id: string; songs: string[] }[]).find((x) => x.id === "corbeille")?.songs).to.deep.equal(["chant"]);
+      expect(((await run("history.deleted", { collection: "setlists" })) as { id: string }[]).map((x) => x.id)).to.not.include("corbeille");
+      expect(await run("setlist.delete", { id: "corbeille" })).to.deep.equal({ deleted: true });
+      expect(await run("setlist.delete", { id: "corbeille" })).to.deep.equal({ deleted: false });
+    });
+
+    it("deleting the setlist on the stage goes back to none, deleting another leaves it", async () => {
+      await run("setlist.put", { setlist: { id: "autre", name: "Autre", songs: [] } });
+      await run("setlist.select", { id: "dimanche" });
+      await run("setlist.delete", { id: "autre" });
+      expect(((await run("song.state")) as { setlist?: string }).setlist).to.equal("dimanche");
+      await run("setlist.put", { setlist: { id: "scene", name: "Scène", songs: ["chant"] } });
+      await run("setlist.select", { id: "scene" });
+      published.length = 0;
+      await run("setlist.delete", { id: "scene" });
+      expect(((await run("song.state")) as { setlist?: string }).setlist).to.equal(undefined);
+      expect(published.map((e) => e.payload.setlist)).to.deep.equal([undefined]);
+      const gone = ((await run("history.deleted", { collection: "setlists" })) as { id: string; stamp: string }[]).find((x) => x.id === "scene")!;
+      await run("history.restore", { collection: "setlists", id: "scene", stamp: gone.stamp });
+      // put back in the list, not put back on the stage
+      expect(((await run("song.state")) as { setlist?: string }).setlist).to.equal(undefined);
+      await run("setlist.delete", { id: "scene" });
+      await run("setlist.select", { id: "dimanche" });
+    });
+
+    it("keeps the rights: deleting needs show:write, going back to none needs only commands:trigger", async () => {
+      await run("setlist.put", { setlist: { id: "droits", name: "Droits", songs: [] } });
+      const asOperator = { origin: "ui" as const, can: (right: string) => right === "commands:trigger" };
+      expect(await plugin.commands.invoke("setlist.delete", { id: "droits" }, asOperator).then(() => "ok", (e: Error) => e.message)).to.match(/droit requis : show:write|right required: show:write/);
+      expect(((await run("setlist.list")) as { id: string }[]).map((x) => x.id)).to.include("droits");
+      await plugin.commands.invoke("setlist.select", { id: "" }, asOperator);
+      await run("setlist.delete", { id: "droits" });
+      await run("setlist.select", { id: "dimanche" });
+    });
+
     it("follows the MIDI clock position after a jump (SPP)", async () => {
       await run("tempo.set", { source: "midi" });
       const songs = (plugin as unknown as { songs: Parameters<typeof followPosition>[0] }).songs;

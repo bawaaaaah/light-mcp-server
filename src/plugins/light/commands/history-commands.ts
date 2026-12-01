@@ -7,6 +7,7 @@ import { z } from "zod";
 import { fits, impactOf, putMoves, rowsOfTechnique, type LookRows } from "../venue/canvas-edit.js";
 import type { Look } from "../show/model.js";
 import { ColourPresetSchema } from "../show/colour-presets.js";
+import { SetlistSchema } from "../songs/songs.js";
 import { say } from "../../../core/lang.js";
 import { systemContext } from "./registry.js";
 import type { ShowCommandScope } from "./show-command-scope.js";
@@ -38,8 +39,10 @@ export function registerHistoryCommands(common: ShowCommandScope, { looksOn, put
     positions: { coll: show.positionPresets, put: "position.preset.put", key: "position" },
     // a colour preset of the show (T41): put back through colour.preset.put, in the show
     colours: { coll: show.store.collection("colours", ColourPresetSchema), put: "colour.preset.put", key: "preset" },
+    // a setlist of the show: put back through setlist.put (the stage keeps the setlist it has now, none after a delete)
+    setlists: { coll: show.store.collection("setlists", SetlistSchema), put: "setlist.put", key: "setlist" },
   } as const;
-  const versioned = z.enum(["looks", "groups", "faders", "dashboards", "canvases", "fixtures", "intentions", "targets", "positions", "colours"]);
+  const versioned = z.enum(["looks", "groups", "faders", "dashboards", "canvases", "fixtures", "intentions", "targets", "positions", "colours", "setlists"]);
   /** Putting a canvas back is checked as any canvas put (looks of exact steps, a shared venue): `force` passes it on. */
   const restoreForce = z.boolean().default(false).describe("canvases: put it back even if looks of exact steps no longer line up with its cells (as venue.canvas.put)");
   /** A DCA's level and a fader's level are live state: putting a design back never moves the light. */
@@ -60,7 +63,7 @@ export function registerHistoryCommands(common: ShowCommandScope, { looksOn, put
     name: "history.list",
     title: "Versions",
     titleEn: "Versions",
-    description: "Earlier versions of a look, group, channel fader, dashboard, canvas, intention, target, named position or colour preset of the show (a copy is kept at each change and at deletion, so a deleted one is listed too), newest first: stamp and when it was replaced.",
+    description: "Earlier versions of a look, group, channel fader, dashboard, canvas, intention, target, named position, colour preset or setlist of the show (a copy is kept at each change and at deletion, so a deleted one is listed too), newest first: stamp and when it was replaced.",
     right: "show:write",
     readOnly: true,
     profiles: ["setup", "design"],
@@ -71,7 +74,7 @@ export function registerHistoryCommands(common: ShowCommandScope, { looksOn, put
     name: "history.deleted",
     title: "Récemment supprimés",
     titleEn: "Recently deleted",
-    description: "Looks, groups, channel faders, dashboards, canvases and fixtures (of the venue), intentions, targets, named positions or colour presets of the show deleted whose last copy is still in the history, newest first: id, name, stamp (for history.restore) and when it was deleted.",
+    description: "Looks, groups, channel faders, dashboards, canvases and fixtures (of the venue), intentions, targets, named positions, colour presets or setlists of the show deleted whose last copy is still in the history, newest first: id, name, stamp (for history.restore) and when it was deleted.",
     right: "show:write",
     readOnly: true,
     profiles: ["setup", "design"],
@@ -83,7 +86,7 @@ export function registerHistoryCommands(common: ShowCommandScope, { looksOn, put
     title: "Restaurer une version",
     titleEn: "Restore a version",
     hints: "I",
-    changes: ["looks", "groups", "faders", "dashboards", "canvases", "patch", "motion", "intentions", "targets", "positions", "colour-presets"],
+    changes: ["looks", "groups", "faders", "dashboards", "canvases", "patch", "motion", "intentions", "targets", "positions", "colour-presets", "songs"],
     description: "Puts back an earlier version (stamp from history.list) through the usual put command and its checks (a target: its point and engagement, live, stay as they are; a canvas: refused unless force when looks of exact steps would no longer line up, as venue.canvas.put; shared for a venue shared with other shows); the current version goes to the history in turn, so a restore is undone the same way.",
     right: "show:write",
     profiles: ["setup", "design"],

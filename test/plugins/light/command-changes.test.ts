@@ -339,6 +339,14 @@ describe("what a command changes, measured (T45)", () => {
     ["setlist.select", { id: "set" }],
     ["setlist.next", {}],
     ["setlist.prev", {}],
+    ["setlist.select", { id: "" }],
+    ["setlist.select", { id: "set" }],
+    ["setlist.delete", { id: "set" }],
+    ["history.restore", async () => {
+      const gone = (await run("history.deleted", { collection: "setlists" })) as { id: string; stamp: string }[];
+      return { collection: "setlists", id: "set", stamp: gone.find((x) => x.id === "set")!.stamp };
+    }],
+    ["setlist.select", { id: "set" }],
     ["song.select", { id: "chant" }],
     ["song.play", { song: "chant" }],
     ["song.next", {}],

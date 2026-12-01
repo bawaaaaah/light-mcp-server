@@ -291,6 +291,25 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
 
   reg.register({ name: "setlist.list", title: "Setlists", titleEn: "Setlists", description: "Setlists of the show.", right: "dashboards:view", readOnly: true, profiles: ["design", "live"], schema: z.object({}), run: () => s.setlists.list() });
   reg.register({ name: "setlist.put", title: "Setlist", titleEn: "Setlist", hints: "DI", changes: ["songs"], description: "Creates or updates a setlist (ordered song ids).", right: "show:write", profiles: ["design"], schema: z.object({ setlist: SetlistSchema }), run: ({ setlist }) => s.setlists.put(setlist) });
+  reg.register({
+    name: "setlist.delete",
+    title: "Supprimer une setlist",
+    titleEn: "Delete a setlist",
+    hints: "DI",
+    changes: ["songs", "playback"],
+    description: "Deletes a setlist (its songs stay); the last copy stays in the history (history.deleted, history.restore with collection setlists). Deleting the setlist on the stage goes back to no setlist on the stage: the current song stays as it is.",
+    right: "show:write",
+    profiles: ["design"],
+    schema: id,
+    run: ({ id: i }) => {
+      const deleted = s.setlists.delete(i);
+      if (deleted && s.state.setlist === i) {
+        delete s.state.setlist;
+        s.publish({ ...s.state });
+      }
+      return { deleted };
+    },
+  });
   const setlistStep = (dir: 1 | -1) => () => {
     const sl = s.state.setlist ? s.setlists.get(s.state.setlist) : undefined;
     if (!sl) throw new Error(say("aucune setlist sélectionnée", "no setlist selected"));
@@ -305,11 +324,16 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
     titleEn: "Select a setlist",
     hints: "I",
     changes: ["playback", "rules"],
-    description: "Makes a setlist current and selects its first song.",
+    description: "Makes a setlist current and selects its first song. An empty id (\"\") goes back to no setlist on the stage: the current song stays as it is, setlist.next and setlist.prev are refused until one is chosen again.",
     right: "commands:trigger",
     profiles: ["live"],
-    schema: id,
+    schema: z.object({ id: z.string().describe("setlist id, or empty for none") }),
     run: async ({ id: i }) => {
+      if (i === "") {
+        delete s.state.setlist;
+        s.publish({ ...s.state });
+        return { setlist: null };
+      }
       const sl = s.setlists.get(i);
       if (!sl) throw new Error(say(`setlist inconnue : ${i}`, `unknown setlist: ${i}`));
       s.state.setlist = i;
