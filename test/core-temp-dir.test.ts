@@ -164,6 +164,8 @@ describe("the temporary directory of the mocha setup", function () {
     await once(next, "exit");
   });
 
+  // The watch runs watch only the fixtures (`--watch-files`): by default mocha watches the whole working directory, and in a
+  // checkout with many files (docs, web, other worktrees) chokidar runs out of file descriptors (EMFILE) before any cycle runs.
   it("sweeps again at the second cycle of a `mocha --watch`", async function () {
     this.timeout(60_000);
     const mocha = fileURLToPath(new URL("../node_modules/mocha/bin/mocha.js", import.meta.url));
@@ -178,7 +180,7 @@ describe("the temporary directory of the mocha setup", function () {
       return dir;
     };
     const first = deadRun("mocha-FIRST1");
-    const launcher = spawn(process.execPath, [mocha, "--watch", "test/fixtures/temp-dir-watch.ts"], { cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, TMPDIR: base }, stdio: ["pipe", "pipe", "pipe"] });
+    const launcher = spawn(process.execPath, [mocha, "--watch", "--watch-files", "test/fixtures/temp-dir-watch*.ts", "test/fixtures/temp-dir-watch.ts"], { cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, TMPDIR: base }, stdio: ["pipe", "pipe", "pipe"] });
     children.push(launcher);
     let out = "";
     launcher.stdout!.on("data", (data) => { out += data; });
@@ -200,7 +202,7 @@ describe("the temporary directory of the mocha setup", function () {
     const mocha = fileURLToPath(new URL("../node_modules/mocha/bin/mocha.js", import.meta.url));
     const rootDir = join(base, rootName);
     mkdirSync(rootDir, { recursive: true, mode: 0o700 });
-    const launcher = spawn(process.execPath, [mocha, "--parallel", "--jobs", "2", "--watch", "test/fixtures/temp-dir-watch.ts", "test/fixtures/temp-dir-watch-b.ts"], { cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, TMPDIR: base }, stdio: ["pipe", "pipe", "pipe"] });
+    const launcher = spawn(process.execPath, [mocha, "--parallel", "--jobs", "2", "--watch", "--watch-files", "test/fixtures/temp-dir-watch*.ts", "test/fixtures/temp-dir-watch.ts", "test/fixtures/temp-dir-watch-b.ts"], { cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, TMPDIR: base }, stdio: ["pipe", "pipe", "pipe"] });
     children.push(launcher);
     let out = "";
     launcher.stdout!.on("data", (data) => { out += data; });
