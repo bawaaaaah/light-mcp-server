@@ -41,11 +41,13 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
     },
     [],
   );
-  // What a DCA's cell can hold, by the real layout rather than by sizes (decision of 2026-11-26): the name on two lines if
-  // the rail keeps 40 px, else on one; the limits on their own line if that fits, else beside the level, else only in
-  // the titles. Measured on the cell as it is, again whenever it or what it says changes.
+  // What a DCA's cell can hold, by the real layout rather than by sizes (decisions of 2026-11-26 and 2026-12-01): the name
+  // on two lines if the rail keeps 40 px, else on one; the limits on their own line if that fits, else beside the level,
+  // else only in the rail's marks and the titles (a phone always has them on their own line). Measured on the cell as it
+  // is, again whenever it or what it says changes.
   const fader = useRef<HTMLDivElement>(null);
   const rangeId = useId();
+  const tipId = useId();
   const present = Boolean(g);
   // one observer for the life of the cell: it measures when the cell's size changes
   useLayoutEffect(() => {
@@ -69,7 +71,11 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
   // stop mode: the fader is shown where the DCA really is (on the mark when pushed past it)
   const shown = shownLevel(g);
   const sent = env.glide.groups[g.id];
-  const range = g.limits && (g.limits.min !== undefined || g.limits.max !== undefined) ? `${Math.round((g.limits.min ?? 0) * 100)}–${Math.round((g.limits.max ?? 1) * 100)} %${g.limits.mode === "scale" ? " ↕" : ""}` : undefined;
+  const range = g.limits && (g.limits.min !== undefined || g.limits.max !== undefined) ? `${Math.round((g.limits.min ?? 0) * 100)}–${Math.round((g.limits.max ?? 1) * 100)} %` : undefined;
+  // the reduced travel, drawn « ↕ » after the range: said in words to a screen reader, in the titles, and when « ↕ » is pressed
+  const scale = range !== undefined && g.limits?.mode === "scale";
+  const said = range && `${t.liveWidgets.limitsRange} ${range}${scale ? `, ${t.liveWidgets.scaleTravel}` : ""}`;
+  const scaleHelp = t.liveWidgets.scaleTravelHelp.replace("{min}", () => String(Math.round((g.limits?.min ?? 0) * 100))).replace("{max}", () => String(Math.round((g.limits?.max ?? 1) * 100)));
   return (
     <div ref={fader} className={`fader fill${w.w < 2 ? " narrow" : ""}`}>
       <FaderTrack
@@ -93,16 +99,17 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
           the reading order), whatever the cell shows; the line of limits below is then not read a second time */}
       {range && (
         <span id={rangeId} hidden>
-          {t.liveWidgets.limitsRange} {range}
+          {said}
         </span>
       )}
-      <span className="value dca" title={range ? `${t.liveWidgets.limitsRange} ${range}` : undefined}>
-        <span className="level-line" data-range-id={range ? rangeId : undefined}>
+      <span className="value dca" title={said || undefined}>
+        <span className="level-line">
           <span className="level-num">{Math.round(shown * 100)}%</span>
           {/* the limits when their own line does not fit (see fitDcaCell) */}
           {range && (
-            <small className="limits-inline" aria-hidden="true">
-              {range}
+            <small className="limits-inline">
+              <span aria-hidden="true">{range}</span>
+              {scale && <ScaleMark label={t.liveWidgets.scaleTravel} help={scaleHelp} tip={tipId} />}
             </small>
           )}
         </span>
@@ -111,9 +118,15 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
             height and the track never moves under the finger */}
         <small className={sent !== undefined ? "sent" : undefined}>{sent === undefined ? `(${Math.round(g.effectiveLevel * 100)}%)` : `→ ${Math.round(sent * 100)}%`}</small>
       </span>
-      {range && (
-        <small className="limits" aria-hidden="true">
-          {range}
+      {/* always there, empty without limits: on a phone the rails of a row line up (styles.css hides it elsewhere) */}
+      {range ? (
+        <small className="limits">
+          <span aria-hidden="true">{range}</span>
+          {scale && <ScaleMark label={t.liveWidgets.scaleTravel} help={scaleHelp} tip={tipId} />}
+        </small>
+      ) : (
+        <small className="limits empty" aria-hidden="true">
+          {"\u00a0"}
         </small>
       )}
       <div className="row">
@@ -135,6 +148,12 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
         <span className="dca-name">{w.label ?? g.name}</span>
         <SmoothedMark on={Boolean(g.master?.smoothing)} />
       </label>
+      {/* what « ↕ » says when pressed: out of the lines of limits (not in their text), drawn in the top layer */}
+      {scale && (
+        <span id={tipId} popover="auto" role="note" className="scale-tip">
+          {scaleHelp}
+        </span>
+      )}
     </div>
   );
 }
@@ -145,10 +164,41 @@ function shownLevel(g: { master?: { level: number }; limits?: { min?: number; ma
 }
 
 /**
+ * « ↕ », the reduced travel (« course réduite »): a button named by the words, that shows them in a bubble when pressed,
+ * a title being out of a finger's reach.
+ */
+function ScaleMark({ label, help, tip }: { label: string; help: string; tip: string }): ReactElement {
+  return (
+    <>
+      {" "}
+      <button
+        type="button"
+        className="scale-mark"
+        aria-label={label}
+        title={help}
+        popoverTarget={tip}
+        onClick={(e) => {
+          // under the glyph, kept inside the window (the bubble is in the top layer, out of the cell's clipping)
+          const at = e.currentTarget.getBoundingClientRect();
+          const el = document.getElementById(tip);
+          if (!el) return;
+          el.style.top = `${Math.round(at.bottom + 6)}px`;
+          el.style.left = `${Math.round(Math.max(8, Math.min(at.left - 40, window.innerWidth - 8 - Math.min(288, window.innerWidth - 32))))}px`;
+        }}
+      >
+        ↕
+      </button>
+    </>
+  );
+}
+
+/**
  * Sets the classes of a DCA's cell from what it really holds, trying in this order: the name on two lines (« two-lines »)
  * with the limits on their own line; the name on one; the limits beside the level (« limits-inline-only »); the limits
- * only in the titles, and shown in place of the level when it is focused or touched (« limits-quiet », the last resort).
- * A presentation is kept when nothing visible goes past the cell's left, right or bottom edge and the rail keeps 40 px.
+ * only in the rail's marks, the level's title and the fader's description (« limits-quiet »): the level is always shown,
+ * never swapped for them (decision of 2026-12-01). A presentation is kept when nothing visible goes past the cell's left,
+ * right or bottom edge and the rail keeps 40 px. A phone (the grid in reading order, not « fine ») always has the first:
+ * its cells grow with their content.
  */
 function fitDcaCell(fader: HTMLElement): void {
   const cell = fader.closest(".cell");
@@ -158,6 +208,22 @@ function fitDcaCell(fader: HTMLElement): void {
   if (!cell || !label || !track || !level) return;
   fader.dataset.fits = String(Number(fader.dataset.fits ?? 0) + 1); // how many times this cell was measured (the tests count them)
   const range = fader.querySelector(".limits-inline") !== null;
+  const choices: [boolean, boolean, boolean][] = [
+    [true, false, false],
+    [false, false, false],
+    // without a range there are only two presentations to try: the limits' ones would be the same as the second
+    ...(range ? ([[false, true, false], [false, true, true]] as [boolean, boolean, boolean][]) : []), // the last: the narrowest there is, kept when none fits
+  ];
+  const show = ([two, inline, quiet]: [boolean, boolean, boolean]) => {
+    fader.classList.toggle("two-lines", two);
+    fader.classList.toggle("limits-inline-only", inline);
+    fader.classList.toggle("limits-quiet", quiet);
+  };
+  if (!cell.closest(".dgrid.fine")) {
+    show(choices[0]!);
+    fader.removeAttribute("data-overflow");
+    return;
+  }
   const parts = [label, level, fader.querySelector(".limits"), fader.querySelector(".limits-inline")];
   const inside = (el: Element | null) => {
     if (!el || getComputedStyle(el).display === "none") return true;
@@ -166,38 +232,10 @@ function fitDcaCell(fader: HTMLElement): void {
   };
   /** The whole rule on the cell as it is drawn: nothing visible past its left, right or bottom edge, a rail of 40 px. */
   const whole = () => parts.every(inside) && track.getBoundingClientRect().height >= 40;
-  /** Each state is imposed while it is measured, whatever has the focus (the user's focus is never moved). */
-  const as = (probe: "probe-rest" | "probe-focus") => {
-    fader.classList.add(probe);
-    const ok = whole();
-    fader.classList.remove(probe);
-    return ok;
-  };
-  // the last resort has two states to hold, at rest and with the level focused or touched (the range in its place); the
-  // others have one. Without a range there is nothing to swap in: the focused state is the rested one.
-  const fits = (quiet: boolean) => as("probe-rest") && (!quiet || !range || as("probe-focus"));
-  // without a range there are only two presentations to try: the limits' ones would be the same as the second
-  const choices: [boolean, boolean, boolean][] = [
-    [true, false, false],
-    [false, false, false],
-    ...(range ? ([[false, true, false], [false, true, true]] as [boolean, boolean, boolean][]) : []), // the last: the narrowest there is, kept when none fits
-  ];
-  for (const [i, [two, inline, quiet]] of choices.entries()) {
-    fader.classList.toggle("two-lines", two);
-    fader.classList.toggle("limits-inline-only", inline);
-    fader.classList.toggle("limits-quiet", quiet);
-    if (fits(quiet) || i === choices.length - 1) break;
+  for (const [i, choice] of choices.entries()) {
+    show(choice);
+    if (whole() || i === choices.length - 1) break;
   }
-  // when even the narrowest presentation goes past the edges (rested or focused) it stays, and says so
-  fader.toggleAttribute("data-overflow", !fits(fader.classList.contains("limits-quiet")));
-  // the last resort says the range when the level is focused: a stop of the keyboard, named by the range, that takes a touch
-  if (fader.classList.contains("limits-quiet") && range) {
-    level.tabIndex = 0;
-    level.setAttribute("role", "group");
-    level.setAttribute("aria-labelledby", level.dataset.rangeId ?? "");
-  } else {
-    level.removeAttribute("tabindex");
-    level.removeAttribute("role");
-    level.removeAttribute("aria-labelledby");
-  }
+  // when even the narrowest presentation goes past the edges it stays, and says so
+  fader.toggleAttribute("data-overflow", !whole());
 }

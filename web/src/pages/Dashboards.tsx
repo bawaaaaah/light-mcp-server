@@ -38,6 +38,7 @@ import { ManyEditor, WidgetEditor } from "../widgets/WidgetEditor";
 import { DRAG_TYPE, Palette } from "../widgets/Palette";
 import { launchNotes, SubLookWarnings, type LookLaunch } from "../components/SubLookStatus";
 import { askConfirm } from "../components/AskConfirm";
+import { PHONE_QUERY } from "../media";
 
 /** How long the failed reads of one refresh wait for each other before they are said (ms). */
 const FAILURES_TOGETHER_MS = 150;
@@ -51,10 +52,10 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   /** A control whose command the role may not run is shown, greyed, rather than refused on use. */
   const may = (right: string) => can(role, right);
   const locked = (right: string) => (may(right) ? {} : { disabled: true, title: t.noRight });
-  // A phone gets 4 columns and the widgets in reading order (a 12-column layout would crush them).
-  const [narrow, setNarrow] = useState(() => window.matchMedia?.("(max-width: 600px)").matches ?? false);
+  // A phone, upright or sideways, gets its own columns and the widgets in reading order (a 12-column layout would crush them).
+  const [narrow, setNarrow] = useState(() => window.matchMedia?.(PHONE_QUERY).matches ?? false);
   useEffect(() => {
-    const mq = window.matchMedia?.("(max-width: 600px)");
+    const mq = window.matchMedia?.(PHONE_QUERY);
     if (!mq) return;
     const on = () => setNarrow(mq.matches);
     mq.addEventListener("change", on);
@@ -850,7 +851,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
           className={narrow && !edit ? "dgrid" : `dgrid fine${edit ? " editing" : ""}${edit && !snap ? " free" : ""}${edit && holding ? " holding" : ""}`}
           style={
             narrow && !edit
-              ? { gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gridAutoFlow: "row" }
+              ? undefined // the phone's columns are in styles.css: 4 upright, as many as fit sideways
               : ({ "--cols": dash.columns, gridTemplateColumns: `repeat(${dash.columns * SUB}, minmax(calc(var(--colmin) / ${SUB}), 1fr))`, minWidth: `calc(${dash.columns} * var(--colmin))`, ...(edit && holding ? { minHeight: `calc(var(--row) * ${heldRows})` } : {}) } as React.CSSProperties)
           }
           onPointerMove={moveDrag}

@@ -7789,15 +7789,17 @@ button.position-button.on {
   opacity: 0.7;
   border-style: dashed;
 }
-/* a phone: the edit tools pinned would leave 250 px for the grid, their end hidden: the pinned block scrolls in half the screen */
-@media (max-width: 600px) {
+/* a phone: the edit tools pinned would leave 250 px for the grid, their end hidden: the pinned block scrolls in half the screen.
+   A phone is the query of web/src/media.ts (PHONE_QUERY), written again here: change both together */
+@media (max-width: 600px), (pointer: coarse) and (max-height: 500px) {
   .dash-top.pinned.editing {
     max-height: 45dvh;
     overflow-y: auto;
   }
 }
-/* a tablet: taller rows, so that a DCA (4 rows) holds a 100 px rail, its level, M, F and the colour dot as high as a finger, and its name */
-@media (pointer: coarse) and (min-width: 601px) {
+/* a tablet: taller rows, so that a DCA (4 rows) holds a 100 px rail, its level, M, F and the colour dot as high as a finger, and its name.
+   A touch screen 500 px high or less is a phone held sideways, not a tablet (PHONE_QUERY, web/src/media.ts) */
+@media (pointer: coarse) and (min-width: 601px) and (min-height: 501px) {
   .dashboards {
     --row: 5.2em;
   }
@@ -7870,19 +7872,34 @@ button.position-button.on {
     min-width: 44px;
   }
 }
-/* a phone: the columns sit closer, so that a DCA's M and F (2 x 44 px) fit side by side in one column (88 px at 390 px);
-   they share the row with a basis under 44 for the last pixels, then fill it */
-@media (max-width: 600px) {
+/* a phone, upright or sideways (PHONE_QUERY, web/src/media.ts): its own columns, 4 upright; they sit close, so that a DCA's
+   M and F (2 x 44 px) fit side by side in one column; they share the row with a basis under 44 for the last pixels, then fill it */
+@media (max-width: 600px), (pointer: coarse) and (max-height: 500px) {
   .dashboards .dgrid:not(.fine) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     column-gap: 0.1em;
+  }
+  /* under 4 x 88 px of grid (a 360 px phone), the grid takes back the page's side margin, up to all of it (0.6em) */
+  .dashboards .dgrid-scroll:has(> .dgrid:not(.fine)) {
+    margin-inline: max(-0.6em, min(0px, (100% - 352px - 0.3em) / 2)); /* 4 x 88 px and the 3 gaps */
+  }
+  /* the limits' line is always there, empty without limits, and the name keeps two lines: the rails of a row line up */
+  .dgrid:not(.fine) .cell .fader label.dca-label {
+    min-height: 2.4em;
   }
   .cell .fader .row button:not(.colour-group) {
     flex: 1 1 40px;
     min-width: 0;
   }
 }
+/* a phone held sideways: as many columns of 88 px as fit (8 at 844 px), M and F still side by side in each */
+@media (pointer: coarse) and (max-height: 500px) {
+  .dashboards .dgrid:not(.fine) {
+    grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  }
+}
 /* a tablet: the bar's controls sit a little closer, so that ⛶ and ✎ at 44 px still leave it one row at 820 px */
-@media (pointer: coarse) and (min-width: 601px) {
+@media (pointer: coarse) and (min-width: 601px) and (min-height: 501px) {
   .dashboards .bar {
     gap: 0.35em;
   }
@@ -7891,9 +7908,11 @@ button.position-button.on {
   }
 }
 /* a DCA's name: never cut in the middle of a line. One line ended by « … », or two when the cell keeps a rail of 40 px
-   with them: GroupFader.tsx measures the cell and sets « two-lines » (a phone's cells grow with their content: always two).
-   The smoothing mark « ≈ » is beside the name, not in what is cut. The limits (« 10–90 % ») have a line of their own, else
-   (« limits-inline-only ») sit beside the level, else (« limits-quiet ») are only in its title. */
+   with them: GroupFader.tsx measures the cell and sets « two-lines » (a phone's cells grow with their content: always two,
+   with the limits on their own line). The smoothing mark « ≈ » is beside the name, not in what is cut. The limits
+   (« 10–90 % ») have a line of their own, else (« limits-inline-only ») sit beside the level, else (« limits-quiet », a
+   tablet's narrowest DCA) are only in the rail's marks, the level's title and the fader's description: the level never
+   gives way to them. */
 .cell .fader label.dca-label {
   display: flex;
   justify-content: center;
@@ -7935,15 +7954,45 @@ button.position-button.on {
 .cell .fader.limits-quiet .limits {
   display: none;
 }
-/* the last resort: the range takes the level's place while the level is focused or touched */
-.cell .fader.limits-quiet:not(.probe-rest) .level-line:focus .level-num,
-.cell .fader.limits-quiet.probe-focus .level-num {
+/* a DCA without limits keeps an empty line of limits for a phone's rails to line up; elsewhere it takes no room */
+.dgrid.fine .cell .fader .limits.empty {
   display: none;
 }
-.cell .fader.limits-quiet:not(.probe-rest) .level-line:focus .limits-inline,
-.cell .fader.limits-quiet.probe-focus .limits-inline {
-  display: inline;
-  margin-left: 0;
+/* the « ↕ » of the reduced travel: a button that says it in words when pressed (a title never shows to a finger) */
+.cell .fader .scale-mark {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 0.15em;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  cursor: help;
+}
+/* a target of 44 x 24 px around the glyph without changing the line it sits in (higher, it would take M and F's touches) */
+.cell .fader .scale-mark::before {
+  content: "";
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: 44px;
+  height: 24px;
+  transform: translate(-50%, -50%);
+}
+.scale-tip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-width: min(18em, calc(100vw - 32px));
+  padding: 0.5em 0.7em;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 0.85rem;
+  line-height: 1.3;
+  box-shadow: 0 4px 16px #0008;
 }
 @media (pointer: coarse), (max-width: 600px) {
   .tap-cell > .mic {

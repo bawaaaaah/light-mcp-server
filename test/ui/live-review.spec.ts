@@ -1124,12 +1124,7 @@ const READ_CELLS = `(() => {
       const r = el.getBoundingClientRect(), c = cell.getBoundingClientRect();
       return r.left >= c.left && r.right <= c.right && r.bottom <= c.bottom;
     };
-    const fits = () => {
-      fader.classList.add("probe-rest");
-      const ok = parts().every(inside) && fader.querySelector(".track").getBoundingClientRect().height >= 40;
-      fader.classList.remove("probe-rest");
-      return ok;
-    };
+    const fits = () => parts().every(inside) && fader.querySelector(".track").getBoundingClientRect().height >= 40;
     const classes = [...fader.classList];
     const current = choices.findIndex(([two, inline, quiet]) => fader.classList.contains("two-lines") === two && fader.classList.contains("limits-inline-only") === inline && fader.classList.contains("limits-quiet") === quiet);
     const now = { fits: fits(), rail: fader.querySelector(".track").getBoundingClientRect().height };
@@ -1147,7 +1142,7 @@ const READ_CELLS = `(() => {
     const lines = Math.round(name.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(fader.querySelector(".dca-label")).lineHeight));
     const level = fader.querySelector(".level-line");
     const described = fader.querySelector("input[type=range]").getAttribute("aria-describedby");
-    return { ...now, overflow: fader.hasAttribute("data-overflow"), lines, role: level.getAttribute("role"), labelledBy: level.getAttribute("aria-labelledby"), hiddenDescription: described ? document.getElementById(described)?.hidden === true : null, current, earlierFit, shownText: shownLimits ? shownLimits.textContent.trim() : null, quiet: current === 3, describedText: described ? document.getElementById(described)?.textContent.trim() : null, level: fader.querySelector(".level-line").tabIndex, title: fader.querySelector(".dca-label").getAttribute("title") };
+    return { ...now, overflow: fader.hasAttribute("data-overflow"), lines, role: level.getAttribute("role"), hiddenDescription: described ? document.getElementById(described)?.hidden === true : null, current, earlierFit, shownText: shownLimits ? shownLimits.textContent.trim() : null, quiet: current === 3, describedText: described ? document.getElementById(described)?.textContent.trim() : null, level: fader.querySelector(".level-line").tabIndex, title: fader.querySelector(".dca-label").getAttribute("title") };
   });
 })()`;
 for (const [kind, width, height] of [
@@ -1165,63 +1160,49 @@ for (const [kind, width, height] of [
     const long = "Contres bleus et rouges du fond et encore quelques mots pour le voir";
     const sizes = NAME_SIZES[kind];
     const check = async (mode: string, limits: unknown, at: string) => {
-      const cells = (await page.evaluate(READ_CELLS)) as { overflow: boolean; lines: number; role: string | null; labelledBy: string | null; hiddenDescription: boolean | null; fits: boolean; current: number; earlierFit: boolean[]; shownText: string | null; quiet: boolean; describedText: string | null; level: number; title: string }[];
+      const cells = (await page.evaluate(READ_CELLS)) as { overflow: boolean; lines: number; role: string | null; hiddenDescription: boolean | null; fits: boolean; current: number; earlierFit: boolean[]; shownText: string | null; quiet: boolean; describedText: string | null; level: number; title: string }[];
       for (const [i, [w, h]] of sizes.entries()) {
         const got = cells[i]!;
         const where = `${w}x${h}, limits ${mode}, ${at}`;
         expect(got.fits, `${where}: nothing past the cell's edges, a rail of 40 px`).toBe(true);
-        // the focused state too; a window narrowed by 180 px can leave no presentation that fits (the narrowest stays, and says so)
-        if (at.startsWith(String(width))) expect(got.overflow, `${where}: the cell does not report an overflow`).toBe(false);
-        if (kind === "touch" && width === 820 && at === "640 px" && w === 1 && h === 3 && mode === "scale") expect(got.overflow, `${where}: nothing fits, and the cell says so`).toBe(true);
+        // one state to hold since the level is never swapped for the range (decision of 2026-12-01): what fits is not an overflow
+        expect(got.overflow, `${where}: the cell does not report an overflow`).toBe(false);
         expect(got.earlierFit.some(Boolean), `${where}: each earlier presentation would not have fit`).toBe(false);
         expect(got.title, where).toBe(long);
         // the name as drawn: two lines in the first presentation (a name long enough for them), one in the others
         expect(got.lines, `${where}: the lines of the name`).toBe(got.current === 0 ? 2 : 1);
-        expect(got.role, `${where}: the level is a named group only in the last resort`).toBe(got.quiet ? "group" : null);
+        // never a group nor a stop of the keyboard, the last presentation included (decision of 2026-12-01)
+        expect(got.role, `${where}: the level is never a group`).toBeNull();
+        expect(got.level, `${where}: the level is not a stop of the keyboard`).toBe(-1);
         if (!limits) continue;
         expect(got.hiddenDescription, `${where}: the description is read by reference, not met in the reading order`).toBe(true);
-        if (got.quiet) expect(got.labelledBy, where).not.toBeNull();
+        expect(got.describedText, `${where}: the fader is described by its range`).toBe(mode === "scale" ? "Limites : 10–90 %, course réduite" : "Limites : 10–90 %");
         const text = mode === "scale" ? "10–90 % ↕" : "10–90 %";
-        expect(got.describedText, `${where}: the fader is described by its range`).toContain(text);
-        if (got.quiet) {
-          expect(got.level, `${where}: the range is reachable by the keyboard`).toBe(0);
-          expect(got.shownText, where).toBeNull();
-        } else expect(got.shownText, `${where}: the range as written, ↕ included`).toBe(text);
+        if (got.quiet) expect(got.shownText, where).toBeNull();
+        else expect(got.shownText, `${where}: the range as written, ↕ included`).toBe(text);
         // the last resort exists only where there is no room; at its full width a mouse's cell always shows the range
         if (kind === "mouse" && at.startsWith(String(width))) expect(got.quiet, where).toBe(false); // (narrower, the last resort is allowed)
       }
     };
-    /** The last resort says the range when the level is focused or touched (or reached by Tab): where it lands, inside the cell. */
+    /** The last presentation keeps the level when it is touched or tabbed by: no range in its place, no stop of the keyboard. */
     const consult = async (mode: string, at: string) => {
       const quiets = page.locator(".dgrid .cell .fader.limits-quiet .level-line");
       const n = await quiets.count();
-      if (mode === "scale" && kind === "mouse" && at === `${width - 180} px`) expect(n, "a narrowed mouse cell reaches the last resort: the loop below runs").toBeGreaterThan(0);
+      if (mode === "scale" && kind === "mouse" && at === `${width - 180} px`) expect(n, "a narrowed mouse cell reaches the last presentation: the loop below runs").toBeGreaterThan(0);
       for (let q = 0; q < n; q++) {
         const level = quiets.nth(q);
         if (kind === "touch") await level.tap();
-        else await level.focus();
-        await expect(level).toBeFocused();
-        const edges = await level.evaluate((el) => {
-          const cell = el.closest(".cell")!.getBoundingClientRect();
-          const range = el.querySelector(".limits-inline")!;
-          const r = range.getBoundingClientRect();
-          const named = document.getElementById(el.getAttribute("aria-labelledby") ?? "")?.textContent ?? "";
-          const overflowed = el.closest(".fader")!.hasAttribute("data-overflow"); // nothing fits there: the narrowest stays, said
-          return { shown: getComputedStyle(range).display !== "none" && r.width > 0, inside: overflowed || (r.left >= cell.left && r.right <= cell.right && r.bottom <= cell.bottom), levelHidden: getComputedStyle(el.querySelector(".level-num")!).display === "none", named };
-        });
-        expect(edges, `${at}: the range takes the level's place, inside the cell`).toMatchObject({ shown: true, inside: true, levelHidden: true });
-        expect(edges.named, `${at}: the group is named by the range`).toContain("10–90 %");
-        await page.evaluate("document.activeElement.blur()");
-        await expect(level.locator(".limits-inline")).toBeHidden();
-        // and by the keyboard: from the fader, Tab comes to it
+        else await level.click();
+        await expect(level).not.toBeFocused();
+        await expect(level.locator(".level-num"), `${at}: the level stays`).toBeVisible();
+        await expect(level.locator(".limits-inline"), `${at}: no range in its place`).toBeHidden();
+        // and by the keyboard: from the fader, Tab never comes to it
         const slider = level.locator("xpath=ancestor::*[contains(@class,'fader')][1]").locator("input[type=range]");
         await slider.focus();
-        let reached = false;
-        for (let k = 0; k < 6 && !reached; k++) {
+        for (let k = 0; k < 3; k++) {
           await page.keyboard.press("Tab");
-          reached = await level.evaluate((el) => el === document.activeElement);
+          expect(await level.evaluate((el) => el === document.activeElement), `${at}: Tab passes the level by`).toBe(false);
         }
-        expect(reached, `${at}: Tab reaches the level in the last resort`).toBe(true);
         await page.evaluate("document.activeElement.blur()");
       }
     };
@@ -1288,32 +1269,6 @@ async function oneDca(browser: Browser, name: string, limits: object | undefined
   }
 }
 const FIT_NOW = `(() => { const f = document.querySelector(".dgrid .fader"); return { two: f.classList.contains("two-lines"), quiet: f.classList.contains("limits-quiet"), overflow: f.hasAttribute("data-overflow"), level: f.querySelector(".level-line").tabIndex, role: f.querySelector(".level-line").getAttribute("role") }; })()`;
-
-test("T8: a level that changes while it has the focus is still measured at rest and focused", async ({ browser }) => {
-  await oneDca(browser, "Contres bleus et rouges du fond et encore quelques mots", LIMITS.scale, async (page, target) => {
-    const level = page.locator(".dgrid .fader.limits-quiet .level-line");
-    await level.tap();
-    await expect(level).toBeFocused();
-    // only the rested level overflows: the percentage made wide, while the focused range (in its place) still fits
-    await page.addStyleTag({ content: ".cell .fader.limits-quiet:not(.probe-focus) .level-num { display: inline-block; min-width: 400px; }" });
-    await desk(page, "group.level", { id: target, level: 0.09 }); // one digit: a new measure, the focus held
-    await expect.poll(() => page.evaluate(FIT_NOW)).toMatchObject({ overflow: true });
-    await expect(level).toBeFocused(); // nothing moved the user's focus
-    await expect(level.locator(".limits-inline")).toBeVisible();
-    await page.addStyleTag({ content: ".cell .fader.limits-quiet .level-num { min-width: 0 !important; }" });
-    await desk(page, "group.level", { id: target, level: 1 });
-    await expect.poll(() => page.evaluate(FIT_NOW)).toMatchObject({ overflow: false });
-    for (const to of [0.09, 1, 0.5]) {
-      await desk(page, "group.level", { id: target, level: to });
-      await page.waitForTimeout(400);
-      await expect(level).toBeFocused(); // the user's focus was not moved by the measure
-      expect(await page.evaluate(FIT_NOW), `level ${to * 100} % while focused`).toMatchObject({ quiet: true, overflow: false, level: 0 });
-      await expect(level.locator(".limits-inline")).toBeVisible();
-    }
-    await page.evaluate("document.activeElement.blur()");
-    expect(await page.evaluate(FIT_NOW)).toMatchObject({ quiet: true, overflow: false });
-  });
-});
 
 test("T12: a drag of the level from 0 to 100 % measures the cell exactly when the digits change", async ({ browser }) => {
   await oneDca(browser, "Contres bleus et rouges du fond", undefined, async (page, target) => {

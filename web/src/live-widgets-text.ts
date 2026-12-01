@@ -65,6 +65,9 @@ export const liveWidgetsFr = {
   reading: "Lecture…",
   /** In the title of a DCA's level: its limits. */
   limitsRange: "Limites :",
+  /** The « ↕ » after a DCA's range: its whole travel is brought between the limits (`scale` mode). */
+  scaleTravel: "course réduite",
+  scaleTravelHelp: "Course réduite : toute la course du fader va de {min} à {max} %.",
 };
 
 export const liveWidgetsEn: typeof liveWidgetsFr = {
@@ -115,4 +118,6 @@ export const liveWidgetsEn: typeof liveWidgetsFr = {
   place: "Position {x}, {y}, size {w} by {h}",
   reading: "Reading…",
   limitsRange: "Limits:",
+  scaleTravel: "reduced travel",
+  scaleTravelHelp: "Reduced travel: the whole travel of the fader goes from {min} to {max} %.",
 };
