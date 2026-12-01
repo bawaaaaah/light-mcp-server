@@ -132,7 +132,7 @@ export function ShowPage(): ReactElement {
   /** A looks list mirroring the latest render, for the pointer listeners that live for the page. */
   const looksRef = useRef(looks);
   looksRef.current = looks;
-  const pressed = useRef<(Carry & { x: number; y: number }) | null>(null);
+  const pressed = useRef<(Carry & { x: number; y: number; pointerId: number }) | null>(null);
   const dragging = useRef(false);
   /** What the pointer carries once it moved enough: picked looks, or a folder to nest elsewhere. */
   const [carried, setCarried] = useState<Carry | null>(null);
@@ -147,7 +147,7 @@ export function ShowPage(): ReactElement {
   // looks carried near the top or the bottom of the window: the page scrolls to the folder out of sight
   /** Escape while looks are carried: the drag is called off, nothing moves (set by the drag's listeners below). */
   const cancelCarry = useRef<() => void>(() => undefined);
-  useEdgeAutoscroll(ghostEl, carried !== null, { armed: true, onCancel: () => cancelCarry.current() }); // carried only after 8 px of its own
+  useEdgeAutoscroll(ghostEl, carried !== null, { armed: true, onCancel: () => cancelCarry.current(), pointerId: pressed.current?.pointerId }); // carried only after 8 px of its own
   /** A folder named here takes the looks picked in the list (a folder only exists through its looks). */
   const [folderBar, setFolderBar] = useState(false);
   const [folderDraft, setFolderDraft] = useState("");
@@ -424,7 +424,7 @@ export function ShowPage(): ReactElement {
       onPointerDown={(e) => {
         rowMenu(l.id).onPointerDown(e); // the long press of a touch keeps its menu
         if (e.pointerType === "touch" || e.button !== 0) return;
-        pressed.current = { kind: "looks", ids: selection.includes(l.id) ? selection.filter((id) => shownIds.has(id)) : [l.id], x: e.clientX, y: e.clientY };
+        pressed.current = { kind: "looks", ids: selection.includes(l.id) ? selection.filter((id) => shownIds.has(id)) : [l.id], x: e.clientX, y: e.clientY, pointerId: e.pointerId };
       }}
     >
       <td style={depth ? ({ "--depth": depth } as CSSProperties) : undefined}>
@@ -521,7 +521,7 @@ export function ShowPage(): ReactElement {
           onPointerDown={(e) => {
             if (n.path !== "") folderRowMenu(n.path).onPointerDown(e); // a touch long-press opens the header's menu
             if (n.path === "" || e.pointerType === "touch" || e.button !== 0) return;
-            pressed.current = { kind: "folder", path: n.path, x: e.clientX, y: e.clientY };
+            pressed.current = { kind: "folder", path: n.path, x: e.clientX, y: e.clientY, pointerId: e.pointerId };
           }}
         >
           {/* as wide as the whole header (6 columns); a nested header is indented under its parent */}

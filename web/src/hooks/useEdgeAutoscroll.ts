@@ -79,6 +79,8 @@ export interface EdgeAutoscrollOptions {
    * Without it, these only stop the scroll.
    */
   onCancel?: () => void;
+  /** The pointer that pressed: the only one followed, even if another moves first (a second finger already down). */
+  pointerId?: number;
   /** A drag called off is said (« Glisser annulé ») to a screen reader; false for a drag that says it itself (the canvas). */
   announce?: boolean;
 }
@@ -106,6 +108,8 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
   spoken.current = { text: t.dragCancelled, on: options.announce !== false };
   const cancel = useRef(options.onCancel);
   cancel.current = options.onCancel;
+  const pressId = useRef(options.pointerId);
+  pressId.current = options.pointerId;
   /** Calls the drag off through its owner, and says so. */
   const callOff = () => {
     if (!cancel.current) return;
@@ -186,7 +190,7 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
       callOff();
     };
     // the first pointer seen is the one followed: another finger moving or lifting changes nothing
-    const follower = createDragFollower();
+    const follower = createDragFollower(pressId.current);
     const lift = (e: PointerEvent) => !done && follower.feed({ kind: "lift", pointerId: e.pointerId }) === "end" && end();
     const move = (e: PointerEvent) => {
       if (!e.isTrusted || done) return; // our own replay is not the user moving

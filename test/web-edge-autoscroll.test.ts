@@ -265,6 +265,14 @@ describe("edge autoscroll: the pointer followed", () => {
     expect(f.feed({ kind: "lift", pointerId: 1 })).to.equal("end");
   });
 
+  it("given the pointer that pressed, follows it from the start: another one moving first is ignored", () => {
+    const f = createDragFollower(5);
+    expect(f.feed(move(7))).to.equal("ignore");
+    expect(f.feed(move(5))).to.equal("follow");
+    expect(f.feed({ kind: "lift", pointerId: 7 })).to.equal("ignore");
+    expect(f.feed({ kind: "lift", pointerId: 5 })).to.equal("end");
+  });
+
   it("ends on Escape, and when the release never comes: the window blurred or hidden, a mouse moving without its button", () => {
     for (const kind of ["escape", "blur", "hidden"] as const) {
       const f = createDragFollower();

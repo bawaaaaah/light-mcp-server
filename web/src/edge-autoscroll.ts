@@ -237,8 +237,9 @@ export type DragSignal = { kind: "move"; pointerId: number; pointerType: string;
  * lifting ends the drag, another one's does not. Escape ends it, and so does a release that never came: the window
  * losing the focus or hidden, a mouse moving with no button held.
  */
-export function createDragFollower(): { feed: (signal: DragSignal) => "follow" | "ignore" | "end" } {
-  let followed: number | null = null;
+export function createDragFollower(pressed?: number): { feed: (signal: DragSignal) => "follow" | "ignore" | "end" } {
+  /** `pressed`: the pointer that pressed, when the drag knows it: followed from the start, never another one first. */
+  let followed: number | null = pressed ?? null;
   return {
     feed(signal) {
       if (signal.kind !== "move" && signal.kind !== "lift") return "end"; // Escape, blur, hidden

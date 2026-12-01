@@ -200,7 +200,9 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
    */
   const [heldRows, setHeldRows] = useState(0);
   // (a palette chip is an HTML5 drag: the browser scrolls near the edges by itself)
-  useEdgeAutoscroll(gridRef, holding, { onCancel: () => cancelDrag() });
+  /** The pointer that pressed the held widget: the one the scroll follows. */
+  const heldPointer = useRef<number | undefined>(undefined);
+  useEdgeAutoscroll(gridRef, holding, { onCancel: () => cancelDrag(), pointerId: heldPointer.current });
   const startDrag = (e: React.PointerEvent, w: Widget, mode: Handle) => {
     const grid = gridRef.current;
     if (!edit || !grid || !dash || e.button !== 0) return;
@@ -211,6 +213,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     const rh = Number.parseFloat(getComputedStyle(grid).gridAutoRows) * SUB;
     drag.current = { id: w.id, mode, x0: w.x, y0: w.y, w0: w.w, h0: w.h, px: e.clientX, py: e.clientY, cw, rh, minH: minHeight(w.kind), ...reach(dash.widgets, w.id) };
     dragBefore.current = clone(dash);
+    heldPointer.current = e.pointerId;
     gridAt.current = null; // measured at the first move
     setHeldRows(dash.widgets.reduce((m, c) => Math.max(m, c.y + c.h), 0) + EMPTY_ROWS_BELOW);
     setHolding(true);

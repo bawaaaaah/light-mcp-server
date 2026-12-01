@@ -561,7 +561,7 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
   const all = () => canvas && setSelection(Array.from({ length: canvas.cells }, (_, i) => i));
 
   // ---- dragging (mouse or pen: a touching finger scrolls) and the frame drawn beside the squares
-  const press = useRef<{ kind: "cells" | "frame"; x: number; y: number; cells: number[]; add: boolean; rects: Rect[] | null } | null>(null);
+  const press = useRef<{ kind: "cells" | "frame"; x: number; y: number; cells: number[]; add: boolean; rects: Rect[] | null; pointerId?: number } | null>(null);
   const dragRef = useRef<{ cells: number[]; gap: number | null } | null>(null);
   const [drag, setDragState] = useState<{ cells: number[]; gap: number | null } | null>(null);
   const [frame, setFrame] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
@@ -569,13 +569,13 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
   // squares carried near an edge: the strip scrolls, then the window, then the page (edge-autoscroll.ts)
   /** Calls the squares' drag off (set by the drag's listeners below): Escape, or a release that never came. */
   const cancelSquares = useRef<() => void>(() => undefined);
-  useEdgeAutoscroll(strip, drag !== null, { armed: true, onCancel: () => cancelSquares.current(), announce: false }); // a drag only after 8 px of its own
+  useEdgeAutoscroll(strip, drag !== null, { armed: true, onCancel: () => cancelSquares.current(), announce: false, pointerId: press.current?.pointerId }); // a drag only after 8 px of its own
   /** The click that ends a drag (or follows one cancelled) picks nothing. */
   const afterDrag = useRef(false);
   const onCellDown = (i: number) => (e: ReactPointerEvent) => {
     afterDrag.current = false;
     if (e.pointerType === "touch" || e.button !== 0 || placing || askRef.current) return;
-    press.current = { kind: "cells", x: e.clientX, y: e.clientY, cells: picked.has(i) ? selection : [i], add: false, rects: null };
+    press.current = { kind: "cells", x: e.clientX, y: e.clientY, cells: picked.has(i) ? selection : [i], add: false, rects: null, pointerId: e.pointerId };
   };
   const onStripDown = (e: ReactPointerEvent) => {
     afterDrag.current = false;
