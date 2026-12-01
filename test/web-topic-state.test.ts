@@ -53,6 +53,20 @@ describe("followTopic", () => {
     expect(seen).to.deep.equal(["new"]);
   });
 
+  it("never lets a read still out at the stop write after the topic's next subscription (StrictMode)", async () => {
+    const f = fake();
+    const seen: unknown[] = [];
+    const set = (v: unknown) => seen.push(v);
+    const stopA = followTopic(f.deps, "t", "c", set);
+    stopA(); // the cleanup of the first subscription, its read still out
+    followTopic(f.deps, "t", "c", set);
+    f.reads[1]!.resolve("recent"); // B's read
+    await settle();
+    f.reads[0]!.resolve("old"); // A's read ends after the stop and after B
+    await settle();
+    expect(seen).to.deep.equal(["recent"]);
+  });
+
   it("reads again when the link comes up, ignores a failed read, and stops listening when stopped", async () => {
     const f = fake();
     const seen: unknown[] = [];

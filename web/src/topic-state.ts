@@ -34,6 +34,7 @@ export function followTopic<T>(deps: TopicStateDeps, topic: string, command: str
   const offStatus = deps.control.onStatus((up) => up && read());
   read();
   return () => {
+    started++; // a read still out must not write once stopped: another subscription may have written since
     off();
     offStatus();
   };
