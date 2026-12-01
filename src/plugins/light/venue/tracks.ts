@@ -8,8 +8,9 @@
  * - A fading channel is composed from the layers' opacities: the dimmer from black; a colour, under a fading
  *   dimmer, at its weighted mean (the dimmer carries the fade, so a painted look alone is dosed once); any other
  *   channel (zoom, focus, a speed) glides from one value to the other and holds while a look leaves alone.
- * - An unchecked raw machine channel takes the last active launch, or the latest writer still queued. A jumping
- *   light channel or a protected transition uses dominance by weight (`dominantLayer`).
+ * - An unchecked raw machine channel goes to the last launched look, at mid-fade when it comes in with a fade, and a
+ *   look leaving holds it to the end when no active look writes it (`machineWinner`). A jumping light channel or a
+ *   protected transition uses dominance by weight (`dominantLayer`).
  * - The painted colour wheel of a lamp follows `wheelFrame` (T18). A raw wheel write takes precedence and jumps.
  * - Pan and tilt are never written here (T25, the motion layer, glides the logical position): their offsets are no
  *   layer's and no key of the result; `motion` only declares, per axis, whether it glides or cuts.
@@ -259,6 +260,26 @@ export function dominantLayer<T extends { sheet: string; weight: number; order: 
   return over.length ? dominantLayer(over, merge, ties) : top;
 }
 
+/**
+ * The writer an unticked raw machine channel (a gobo, a prism, a macro, a speed) takes on a fixture with tracks
+ * (decision of 2026-11-30, amended on 2026-12-01): the last launched has priority, but it takes the channel at
+ * mid-fade. Writes are weighed per look (the two layers of a look started again while it left count as one) and are
+ * ranked by launch (`order`). The latest active look holding at least half its weight wins; failing that, the latest
+ * look still leaving (`queued`) holds the channel to the end of its exit, so a crossfade switches at mid-fade and an
+ * outgoing gobo holds while the incoming look does not write it; failing that, the latest active look takes it at once
+ * (a look entering alone has nothing to switch from). The show's merge plays no part.
+ */
+export function machineWinner<T extends { look: string; weight: number; order: number; queued: boolean }>(writes: readonly T[]): T | undefined {
+  const looks = new Map<string, { last: T; weight: number; queued: boolean }>();
+  for (const w of [...writes].sort((a, b) => a.order - b.order)) {
+    const seen = looks.get(w.look);
+    looks.set(w.look, { last: w, weight: (seen?.weight ?? 0) + Math.max(0, w.weight), queued: (seen?.queued ?? true) && w.queued });
+  }
+  const ranked = [...looks.values()].sort((a, b) => a.last.order - b.last.order);
+  const latest = (keep: (x: { weight: number; queued: boolean }) => boolean) => ranked.filter(keep).at(-1)?.last;
+  return latest((x) => !x.queued && x.weight >= 0.5) ?? latest((x) => x.queued) ?? latest((x) => !x.queued);
+}
+
 const levelOf = (c: Color): number => Math.max(0, ...Object.values(c).map((v) => v ?? 0));
 
 /**
@@ -390,9 +411,7 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, layers: r
       continue;
     }
     if (!isDimmer && !isColour && (!tracks.fade.has(o) || o === wheelOffset)) {
-      // Raw machine channels take the latest active writer as soon as it starts, including at zero entry weight.
-      const winner = carried.reduce((last, c) => ordered[c.order]!.l.queued ? last : c, carried.at(-1)!);
-      out.set(o, winner.value);
+      out.set(o, machineWinner(carried.map((c) => ({ ...c, look: ordered[c.order]!.l.look, queued: ordered[c.order]!.l.queued === true })))!.value);
       continue;
     }
     const rest = isDimmer ? (r.levelDimmer ? 0 : 255) : isColour ? 0 : (r.shutterOpen.get(o) ?? 0);

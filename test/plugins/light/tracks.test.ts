@@ -124,7 +124,7 @@ describe("fadeable tracks in the engine (T5)", () => {
     expect([t.dmx()[0], t.dmx()[3]]).to.deep.equal([255, 255]);
   });
 
-  it("switches the unchecked program at launch while the ticked light tracks cross smoothly", () => {
+  it("switches the unchecked program once, at mid-fade, while the ticked light tracks cross smoothly", () => {
     const t = setup({ tracks: { fade: LIGHT } });
     t.show.looks.put(look("a", "#ff0000", {}, [[2, 0]]));
     t.show.looks.put(look("b", "#0000ff", { entryFade: 2 }, [[2, 200]]));
@@ -135,7 +135,7 @@ describe("fadeable tracks in the engine (T5)", () => {
     const program = rows.map((r) => r[1]!);
     const switched = program.findIndex((v) => v === 200);
     expect(program.slice(switched).every((v) => v === 200), "a single switch").to.equal(true);
-    expect(switched).to.equal(0); // The raw machine channel belongs to B from the launch frame.
+    expect(switched * 20).to.be.within(960, 1040); // at mid-fade (1 s of 2): the last launched, once it weighs half
     const [dimmer, , red, blue] = steepest(rows);
     for (const s of [dimmer!, red!, blue!]) expect(s).to.be.at.most(bound(2, 2));
     expect(Math.min(...rows.map((r) => r[0]!))).to.be.at.least(250); // the dimmer never dips

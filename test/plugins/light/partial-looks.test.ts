@@ -138,6 +138,65 @@ describe("partial looks: raw machine channels, the last launched wins", () => {
     });
   }
 
+  for (const group of [false, true]) {
+    it(`with tracks, an incoming gobo takes the channel at mid-fade (${group ? "crossfade" : "in parallel"})`, () => {
+      const { show, partial, dmx, advance } = setup(true);
+      partial("a", { [GOBO]: 3 }, { exitFade: 2 });
+      partial("b", { [GOBO]: 5 }, { entryFade: 2 });
+      if (group) show.groups.put({ id: "x", name: "X", exclusive: true, members: { looks: ["a", "b"] } });
+      show.go("a");
+      show.go("b");
+      expect(dmx().gobo).to.equal(3);
+      advance(900);
+      expect(dmx().gobo).to.equal(3);
+      advance(200);
+      expect(dmx().gobo).to.equal(5);
+      advance(2000);
+      expect(dmx().gobo).to.equal(5);
+    });
+  }
+
+  for (const tracks of [false, true]) {
+    it(`two partial looks without a fade: the last launched wins at once (tracks ${tracks})`, () => {
+      const { show, partial, dmx } = setup(tracks);
+      partial("a", { [GOBO]: 3 });
+      partial("b", { [GOBO]: 5 });
+      show.go("a");
+      show.go("b");
+      expect(dmx().gobo).to.equal(5);
+      show.stop("a");
+      show.go("a");
+      expect(dmx().gobo).to.equal(3);
+    });
+
+    it(`an outgoing gobo holds to the end of its exit towards a look that does not write it (tracks ${tracks})`, () => {
+      const { show, partial, dmx, advance } = setup(tracks);
+      partial("a", { [GOBO]: 3 }, { exitFade: 2 });
+      partial("b", { [PRISM]: 80 }, { entryFade: 2 });
+      show.groups.put({ id: "x", name: "X", exclusive: true, members: { looks: ["a", "b"] } });
+      show.go("a");
+      show.go("b");
+      expect(dmx().gobo).to.equal(3);
+      advance(1100);
+      expect(dmx().gobo).to.equal(3);
+      advance(800);
+      expect(dmx().gobo).to.equal(3);
+      advance(300);
+      expect(dmx()).to.include({ gobo: 0, prism: 80 });
+    });
+  }
+
+  it("with tracks, a look stopped with an exit fade gives the gobo back to the playing one at once", () => {
+    const { show, partial, dmx } = setup(true);
+    partial("a", { [GOBO]: 3 });
+    partial("b", { [GOBO]: 5 }, { exitFade: 2 });
+    show.go("a");
+    show.go("b");
+    expect(dmx().gobo).to.equal(5);
+    show.stop("b");
+    expect(dmx().gobo).to.equal(3);
+  });
+
   it("the prism is a machine channel like the gobo: the last launched wins", () => {
     const { show, partial, dmx } = setup();
     partial("p1", { [PRISM]: 200 });

@@ -175,12 +175,12 @@ describe("fadeable tracks: composition (composeTracks)", () => {
     expect([out.get(0), out.get(2), out.get(3)]).to.deep.equal([255, 200, 255]);
   });
 
-  it("gives an unchecked gobo to the last launched look at the start of a crossfade", () => {
+  it("gives an unchecked gobo to the last launched look at mid-fade of a crossfade, whatever the merge", () => {
     const r = resolved(venue(), "gobo");
-    // The 2026-11-30 decision supersedes the T5 midpoint for unchecked raw machine channels.
+    // decision of 2026-11-30, amended on 2026-12-01: the last launched wins, at mid-fade (the T5 rule of 2026-11-11)
     for (const merge of ["last", "highest"] as const) {
       const at = (w: number) => composeTracks(r, tracks(r, ["Dimmer"]), [layer("x:b", 1 - w, { look: "a", raw: [[5, 30]] }), layer("x:b", w, { look: "b", raw: [[5, 20]] })], { ...opts, merge }).get(5);
-      expect([at(0), at(0.25), at(0.5)]).to.deep.equal([20, 20, 20]);
+      expect([at(0), at(0.25), at(0.45), at(0.5), at(0.75)]).to.deep.equal([30, 30, 30, 20, 20]);
     }
   });
 
@@ -231,17 +231,29 @@ describe("fadeable tracks: composition (composeTracks)", () => {
     }
   });
 
-  it("starts a look over another at once on its jumping channels (« last »: the latest sheet)", () => {
+  it("gives an unchecked machine channel to a look fading in over another at mid-fade (« last »)", () => {
     const r = resolved(venue(), "bar");
-    const out = composeTracks(r, tracks(r, LIGHT), [layer("look:a", 1, { colors: [RED], raw: [[2, 50]] }), layer("look:b", 0, { colors: [BLUE], raw: [[2, 200]] })], opts);
-    expect(out.get(2)).to.equal(200);
-    expect(out.get(3)).to.equal(255); // the colours still A's: B weighs nothing yet
+    const read = (w: number) => composeTracks(r, tracks(r, LIGHT), [layer("look:a", 1, { colors: [RED], raw: [[2, 50]] }), layer("look:b", w, { colors: [BLUE], raw: [[2, 200]] })], opts);
+    expect(read(0).get(2)).to.equal(50);
+    expect(read(0).get(3)).to.equal(255); // the colours still A's: B weighs nothing yet
+    expect([read(0.45).get(2), read(0.5).get(2), read(1).get(2)]).to.deep.equal([50, 200, 200]);
   });
 
-  it("uses the last launch even across sheets with « highest »", () => {
+  it("uses the last launch even across sheets with « highest », at mid-fade, a lower value included", () => {
     const r = resolved(venue(), "bar");
-    const out = composeTracks(r, tracks(r, LIGHT), [layer("look:a", 1, { raw: [[2, 50]] }), layer("look:b", 0.3, { raw: [[2, 200]] })], { ...opts, merge: "highest" });
-    expect(out.get(2)).to.equal(200);
+    const read = (w: number) => composeTracks(r, tracks(r, LIGHT), [layer("look:a", 1, { raw: [[2, 200]] }), layer("look:b", w, { raw: [[2, 50]] })], { ...opts, merge: "highest" }).get(2);
+    expect([read(0.3), read(0.5), read(1)]).to.deep.equal([200, 50, 50]);
+  });
+
+  it("holds a queued look's machine channel to the end, and an active look takes it back at once", () => {
+    const r = resolved(venue(), "gobo");
+    const read = (...layers: TrackLayer[]) => composeTracks(r, tracks(r, ["Dimmer"]), layers, opts).get(5);
+    // an outgoing gobo towards a look that does not write it: held to the very end of its exit
+    expect(read({ ...layer("x", 0.05, { look: "a", raw: [[5, 30]] }), queued: true }, layer("x", 0.95, { look: "b", raw: [[6, 80]] }))).to.equal(30);
+    // a look stopped while another plays: the playing one has it back at once
+    expect(read(layer("a", 1, { raw: [[5, 30]] }), { ...layer("b", 0.95, { raw: [[5, 20]] }), queued: true })).to.equal(30);
+    // a look entering alone has nothing to switch from: at once
+    expect(read(layer("b", 0.05, { raw: [[5, 20]] }))).to.equal(20);
   });
 
   it("glides another ticked channel from one value to the other and holds it while a look leaves alone", () => {
