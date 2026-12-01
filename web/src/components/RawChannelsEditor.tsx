@@ -167,6 +167,27 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
       onChange({ ...value, syncColorSteps: option === "independent" ? false : undefined });
     }
   };
+  // who doses the dimmers of this look, from the server's own rule (dmx.explain: show/dca.ts), read when the dimmers change
+  const dimmerTargets = (value?.targets ?? []).flatMap((x) => {
+    const fixture = all.find((f) => f.id === x.fixture);
+    return fixture && fixture.channels.find((c) => c.offset === x.offset)?.attribute === "intensity" ? [{ fixture, offset: x.offset }] : [];
+  });
+  const dimmerKey = dimmerTargets.map(({ fixture, offset }) => `${fixture.id}:${offset}`).join(",");
+  const [doses, setDoses] = useState<{ id: string; name: string; level: number; fixtures: string[] }[]>([]);
+  useEffect(() => {
+    let current = true;
+    void Promise.all(dimmerTargets.map(({ fixture, offset }) => cmd<{ intensity?: { dcas?: { id: string; name: string; effective: number }[] } }>("dmx.explain", { universe: fixture.universe, channel: fixture.address + offset })
+      .then((e) => (e.intensity?.dcas ?? []).map((d) => ({ ...d, fixture: fixture.name }))).catch(() => [])))
+      .then((per) => {
+        if (!current) return;
+        const byId = new Map<string, { id: string; name: string; level: number; fixtures: string[] }>();
+        for (const d of per.flat()) byId.set(d.id, { id: d.id, name: d.name, level: d.effective, fixtures: [...(byId.get(d.id)?.fixtures ?? []), d.fixture] });
+        setDoses([...byId.values()]);
+      });
+    return () => { current = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the dimmers of the look, not the array made at each render
+  }, [dimmerKey]);
+  const dosedCount = new Set(dimmerTargets.map(({ fixture }) => fixture.name)).size;
   const rows = value?.steps.entries();
   return (
     <div className="raw-channels">
@@ -226,6 +247,16 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
         <ul className="hint raw-missing">
           {missing.map(({ fixture, alike }) => (
             <li key={fixture}>{(alike ? t.partial.missingAlike : t.partial.missing).replace("{fixture}", fixture).replace("{channel}", chosenLabel).replace("{alike}", alike ?? "")}</li>
+          ))}
+        </ul>
+      )}
+      {dimmerKey && doses.length > 0 && (
+        <ul className="hint raw-doses" role="status">
+          {doses.map((d) => (
+            <li key={d.id}>
+              {t.partial.dosedBy.replace("{name}", d.name).replace("{level}", String(Math.round(d.level * 100)))}
+              {new Set(d.fixtures).size < dosedCount ? ` ${t.partial.dosedFor.replace("{fixtures}", [...new Set(d.fixtures)].join(", "))}` : ""}
+            </li>
           ))}
         </ul>
       )}

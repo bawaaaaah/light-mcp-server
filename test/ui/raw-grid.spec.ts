@@ -117,6 +117,19 @@ test.describe("the raw channels grid, after the interface review", () => {
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
   });
 
+  test("4. a dimmer look names the DCA that doses the ticked fixtures, with its level, from the server's own rule", async ({ page, request }) => {
+    await command(request, "group.put", { group: { id: "rg-dca", name: "RG Spots", members: { fixtures: ["rg-a", "rg-b"], looks: [], groups: [] }, master: { level: 0.5, mute: false } } });
+    await loginWithPin(page);
+    await openTemplate(page, "Gradateur seul");
+    const editor = page.locator(".look-editor");
+    await expect(editor.locator(".raw-doses")).toHaveCount(0); // no dimmer yet
+    await editor.getByRole("checkbox", { name: "Gobo Un" }).check();
+    await expect(editor.locator(".raw-doses")).toHaveText("Dosé par le DCA « RG Spots » (50 %)");
+    await editor.getByRole("checkbox", { name: "Spot 1" }).check(); // a fixture the DCA does not hold: the sentence says who it doses
+    await expect(editor.locator(".raw-doses")).toHaveText("Dosé par le DCA « RG Spots » (50 %) pour Gobo Un");
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
   test("5. a gobo look lists the optics first, « 3 sur 5 » for the fixtures, a number only for a duplicated name", async ({ page }) => {
     await loginWithPin(page);
     await openTemplate(page, "Gobo / optique seul");
