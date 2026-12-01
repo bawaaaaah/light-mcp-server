@@ -3,13 +3,17 @@
  * (the back or forward button, a swipe, an address typed in this tab). The wiring is `hooks/usePageHistory.ts`.
  *
  * Every entry the app writes carries a stamp in `history.state`: its place `n` in the tab's history, counted from the
- * first entry the app stamped (0; a reload keeps the stamps, so it stays the first). A traversal then says how far it went (`n` against the entry shown), and an entry
- * without a stamp is an address typed by hand. The guard is a second entry with the same address, written only when a
- * window opens on the first entry of the app: there, back would leave the document without any event, so the guard
- * gives it an entry of the app to come back from (and a window to close first).
+ * first entry the app stamped (0; a reload keeps the stamps, so it stays the first), and the series `s` those places
+ * belong to. A traversal within the series says how far it went (`n` against the entry shown). An entry without a stamp
+ * (an address typed by hand, a tab of an older version, a sign-in link that set the state back to null) or of another
+ * series says nothing of its direction. The guard is a second entry with the same address, written only when a window
+ * opens on the first entry: there, back would leave the document without any event, so the guard gives it an entry of
+ * the app to come back from (and a window to close first).
  */
 export interface Stamp {
   n: number;
+  /** The series: places are only compared within one (drawn when the app opens on an entry with no stamp). */
+  s: string;
   /** The entry pushed over the first one while a window is open; it goes when the last window closes. */
   guard?: true;
 }
@@ -17,19 +21,20 @@ export interface Stamp {
 /** The stamp of a history entry, if the app wrote it. */
 export function stampOf(state: unknown): Stamp | undefined {
   if (typeof state !== "object" || state === null) return undefined;
-  const { n, guard } = state as { n?: unknown; guard?: unknown };
-  if (typeof n !== "number" || !Number.isInteger(n)) return undefined;
-  return guard === true ? { n, guard: true } : { n };
+  const { n, s, guard } = state as { n?: unknown; s?: unknown; guard?: unknown };
+  if (typeof n !== "number" || !Number.isInteger(n) || typeof s !== "string" || !s) return undefined;
+  return guard === true ? { n, s, guard: true } : { n, s };
 }
 
 /**
- * Where the app opens: on the stamp of the entry (a reload keeps it), else on a first entry (`write`, stamped 0). A
- * guard found there was left by the page before the reload, no window is open over it any more: it is to be dropped.
+ * Where the app opens: on the stamp of the entry (a reload keeps it), else on a first entry of a new series `fresh`
+ * (`write`, stamped 0). A guard found there was left by the page before the reload, no window is open over it any more:
+ * it is to be dropped.
  */
-export function startAt(state: unknown): { here: number; write?: Stamp; drop: boolean } {
+export function startAt(state: unknown, fresh: string): { here: number; series: string; write?: Stamp; drop: boolean } {
   const stamp = stampOf(state);
-  if (!stamp) return { here: 0, write: { n: 0 }, drop: false };
-  return { here: stamp.n, drop: stamp.guard === true };
+  if (!stamp) return { here: 0, series: fresh, write: { n: 0, s: fresh }, drop: false };
+  return { here: stamp.n, series: stamp.s, drop: stamp.guard === true };
 }
 
 /**
@@ -46,17 +51,32 @@ export function guardToDrop(stamp: Stamp | undefined, windowOpen: boolean): bool
   return stamp?.guard === true && !windowOpen;
 }
 
+/**
+ * How long a traversal of the app's own is awaited. A `history.go` past the ends of the history does nothing and fires
+ * no event: the place it named must not stay awaited, to be taken later for an echo. An echo later than this is read as
+ * any arrival, which is harmless: it comes back to the entry shown, or under the guard.
+ */
+export const ECHO_MS = 1000;
+
+/** The place awaited from a traversal of the app's own (`expect`, written at `at`), while it may still arrive. */
+export function awaitedEcho(expect: { n: number; at: number } | undefined, now: number): number | undefined {
+  return expect && now - expect.at < ECHO_MS ? expect.n : undefined;
+}
+
 export interface HistoryPlace {
-  /** The place of the entry the page shows. */
+  /** The place of the entry the page shows, and its series. */
   here: number;
+  series: string;
   /** A traversal of the app's own is under way, back to this place: its arrival is an echo. */
   expect: number | undefined;
   /** A window is open (an editor, the drawer, a question): it is what a move closes, not the page. */
   windowOpen: boolean;
+  /** The history is longer than at the last look: the entry arrived on was just added (an address typed in the tab). */
+  grown: boolean;
 }
 
 export type Move<P extends string = string> =
-  /** The app's own traversal arriving: nothing to do, and no one else hears of it. */
+  /** The app's own traversal arriving: nothing to do. */
   | { kind: "echo"; here: number }
   /** A window was open: it closes the way its buttons would, and the tab goes back `go` entries to the place it was on. */
   | { kind: "consume"; go: number }
@@ -65,20 +85,33 @@ export type Move<P extends string = string> =
   /** An address typed by hand that names a page: a new entry after the one shown, stamped `here`. */
   | { kind: "typed"; here: number; page: P }
   /** A traversal to another entry of the app: the page it names is shown. */
-  | { kind: "moved"; here: number; page: P | undefined };
+  | { kind: "moved"; here: number; page: P | undefined }
+  /**
+   * An entry whose direction is unknown (no stamp and not just added, or another series): no traversal is made from it.
+   * The entry is taken as the one shown (its stamp, or a new series): its page is shown, or the window open is closed
+   * in its stead.
+   */
+  | { kind: "adopt"; stamp: Stamp | undefined; page: P | undefined };
 
 /**
  * What to do when the browser arrives on an entry (`stamp` and the page its address names, if it names one). The
  * typed address of a page and a traversal show it; a window open is closed in its stead and the tab goes back to the
  * entry it left, so that the history stays as it was (no entry added in front of the ones ahead); a typed address that
- * names no page is undone the same way.
+ * names no page is undone the same way. Where the direction is unknown, nothing moves the tab.
  */
 export function moveOn<P extends string>(at: HistoryPlace, stamp: Stamp | undefined, page: P | undefined): Move<P> {
-  if (at.expect !== undefined && stamp?.n === at.expect) return { kind: "echo", here: stamp.n };
-  // an entry typed by hand is one step ahead of the one shown
-  const delta = stamp ? stamp.n - at.here : 1;
-  if (at.windowOpen && delta !== 0) return { kind: "consume", go: -delta };
-  if (!stamp) return page === undefined ? { kind: "refuse" } : { kind: "typed", here: at.here + 1, page };
-  // a stamped entry names a page (the app writes no other); the guard names the page under it
-  return { kind: "moved", here: stamp.n, page };
+  const known = stamp?.s === at.series ? stamp : undefined;
+  if (known && at.expect !== undefined && known.n === at.expect) return { kind: "echo", here: known.n };
+  if (known) {
+    const delta = known.n - at.here;
+    if (at.windowOpen && delta !== 0) return { kind: "consume", go: -delta };
+    // a stamped entry names a page (the app writes no other); the guard names the page under it
+    return { kind: "moved", here: known.n, page };
+  }
+  // an entry with no stamp that was just added is an address typed by hand, one step ahead of the one shown
+  if (!stamp && at.grown) {
+    if (at.windowOpen) return { kind: "consume", go: -1 };
+    return page === undefined ? { kind: "refuse" } : { kind: "typed", here: at.here + 1, page };
+  }
+  return { kind: "adopt", stamp, page };
 }

@@ -109,6 +109,28 @@ test("forward with the drawer open keeps the history as it was: back is Live, fo
   expect(await hash(page)).toBe("#show");
 });
 
+test("back to an entry with no stamp, the drawer open: the drawer closes and the tab goes nowhere else", async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 1000 });
+  await login(page);
+  await openPage(page, "Chants");
+  await expect(current(page)).toHaveText(/Chants/);
+  // what a tab of an older version leaves, or a sign-in link that set the state back to null: an entry with no stamp
+  await page.evaluate(() => history.replaceState(null, "", "#songs"));
+  await openPage(page, "Show", true);
+  await expect(current(page)).toHaveText(/Show/);
+  const drawer = page.getByRole("dialog", { name: "Navigation" });
+  await page.getByRole("button", { name: "Ouvrir le menu" }).click();
+  await expect(drawer).toBeVisible();
+  // its direction is unknown: no traversal is made from it (one back further would have opened Live)
+  await page.goBack();
+  await expect(drawer).toBeHidden();
+  await expect.poll(() => hash(page)).toBe("#show");
+  await expect(current(page)).toHaveText(/Show/);
+  // the next back is an ordinary one: the page before
+  await page.goBack();
+  await expect(current(page)).toHaveText(/Live/);
+});
+
 test("an address that names no page leaves no entry behind: one back is the page before", async ({ page }) => {
   await login(page);
   await openPage(page, "Chants");
