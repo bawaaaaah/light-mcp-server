@@ -75,6 +75,18 @@ describe("resume after a restart", () => {
       return { dataRoot, make, first, run };
     };
 
+    it("is put back on the stage after a restart when it still exists", async () => {
+      const { make, first } = await start();
+      await first.stop();
+      const second = make();
+      await second.start();
+      try {
+        expect(((await second.commands.invoke("song.state", {}, systemContext())) as { setlist?: string }).setlist).to.equal("scene");
+      } finally {
+        await second.stop();
+      }
+    });
+
     it("is not put back on the stage after a restart when it no longer exists", async () => {
       const { dataRoot, make, first } = await start();
       await first.stop();
