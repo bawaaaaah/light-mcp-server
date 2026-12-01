@@ -11053,9 +11053,12 @@ test("motion pad: a dashboard pad never asks the server to check the standby", a
     await pad.focus();
     await pad.press("ArrowRight");
     await expect.poll(() => bodies.length).toBeGreaterThan(1);
+    await page.waitForTimeout(800); // the key's own write has landed: nothing of the gesture is left to arrive after the home below
     for (const body of bodies) expect(body).not.toHaveProperty("requireStandby");
   } finally {
     await api(page, "position.home", {}).catch(() => undefined);
+    // the next test starts from a head at rest: wait for the glide home to end
+    await expect.poll(async () => ((await api(page, "position.list")) as { motion: { pan: { moving: boolean }; tilt: { moving: boolean } } | null }[]).some((h) => h.motion?.pan.moving || h.motion?.tilt.moving), { timeout: 8000 }).toBe(false);
   }
   expect(errors).toEqual([]);
 });
