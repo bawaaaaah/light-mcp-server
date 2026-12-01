@@ -321,7 +321,7 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, read
           <SharedSaveChoice busy={busy} elsewhere={opened?.elsewhere} onEveryone={() => { if (opened) preview({ kind: "save", args: { source, version: opened.version, draft, everyone: true } }); }}
             onCopy={copyForVenue} />
         ) : draft ? (
-          <fieldset className="qxf-panel" disabled={busy || readOnly} id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-tab-${tab}`}>
+          <fieldset className="qxf-panel" disabled={busy || (readOnly && tab !== "channels" && tab !== "modes")} id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-tab-${tab}`}>
             {tab === "identity" && (
               <>
                 <h3>{t.identity}</h3>
@@ -340,9 +340,9 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, read
               </>
             )}
             {tab === "channels" && <ChannelFields draft={draft} original={opened?.draft.channels ?? []} images={images} uploadGobo={uploadGobo}
-              active={activeChannel} setActive={setActiveChannel} onChange={changeDraft} newId={newId} />}
+              active={activeChannel} setActive={setActiveChannel} onChange={changeDraft} newId={newId} locked={readOnly} />}
             {tab === "modes" && <ModeFields draft={draft} sourceModes={opened?.draft.modes ?? []} images={images}
-              active={activeMode} setActive={setActiveMode} onChange={changeDraft} newId={newId} />}
+              active={activeMode} setActive={setActiveMode} onChange={changeDraft} newId={newId} locked={readOnly} />}
             {tab === "physical" && (
               <>
                 <h3>{t.physical}</h3>

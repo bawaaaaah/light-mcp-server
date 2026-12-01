@@ -139,7 +139,9 @@ function CapabilityFields({ cap, name, channelName, originalImage, images, uploa
   );
 }
 
-export function ChannelFields({ draft, original, images, uploadGobo, active, setActive, newId, onChange }: {
+export function ChannelFields({ draft, original, images, uploadGobo, active, setActive, newId, onChange, locked = false }: {
+  /** Consultation: the channel can be chosen, nothing can be changed. */
+  locked?: boolean;
   draft: QxfDraft;
   original: readonly QxfChannelDraft[];
   images: GoboImages;
@@ -202,11 +204,11 @@ export function ChannelFields({ draft, original, images, uploadGobo, active, set
             </select>
           </label>
         )}
-        <button type="button" onClick={add}>{t.addChannel}</button>
+        {!locked && <button type="button" onClick={add}>{t.addChannel}</button>}
         {unused.length > 0 && draft.modes.length > 0 && <p className="hint">{t.unusedChannels}{texts.colon + " "}{unused.map((item) => item.name || t.unnamed).join(", ")}</p>}
       </aside>
       {channel ? (
-        <div className="qxf-workspace-main">
+        <fieldset className="qxf-workspace-main qxf-plain" disabled={locked}>
           <div className="qxf-section-head">
             <h3>{channel.name || t.channel}</h3>
             <RowActions label={channel.name || t.channel} index={index} count={rows.length}
@@ -265,13 +267,15 @@ export function ChannelFields({ draft, original, images, uploadGobo, active, set
             </div>
             <button type="button" onClick={addCap}>{t.addCapability}</button>
           </section>
-        </div>
+        </fieldset>
       ) : <p className="hint qxf-empty">{t.noChannels}</p>}
     </section>
   );
 }
 
-export function ModeFields({ draft, sourceModes, images, active, setActive, newId, onChange }: {
+export function ModeFields({ draft, sourceModes, images, active, setActive, newId, onChange, locked = false }: {
+  /** Consultation: the mode can be chosen, nothing can be changed. */
+  locked?: boolean;
   draft: QxfDraft;
   sourceModes: readonly QxfModeDraft[];
   images: GoboImages;
@@ -313,11 +317,11 @@ export function ModeFields({ draft, sourceModes, images, active, setActive, newI
             </select>
           </label>
         )}
-        <button type="button" onClick={() => add()}>{t.addMode}</button>
-        {mode && <button type="button" className="ghost" onClick={() => add(mode)}>{t.copyMode}</button>}
+        {!locked && <button type="button" onClick={() => add()}>{t.addMode}</button>}
+        {mode && !locked && <button type="button" className="ghost" onClick={() => add(mode)}>{t.copyMode}</button>}
       </aside>
       {mode ? (
-        <div className="qxf-workspace-main">
+        <fieldset className="qxf-workspace-main qxf-plain" disabled={locked}>
           <div className="qxf-section-head">
             <h3>{mode.name || t.unnamed}</h3>
             <RowActions label={mode.name || t.unnamed} index={index} count={all.length}
@@ -332,7 +336,7 @@ export function ModeFields({ draft, sourceModes, images, active, setActive, newI
           </div>
           <ModeLayoutFields key={mode.id} mode={mode} channels={draft.channels} physical={draft.physical} newId={newId} images={images}
             onChange={(item) => onChange({ ...draft, modes: replaceDraftRow(all, item) })} />
-        </div>
+        </fieldset>
       ) : <p className="hint qxf-empty">{t.noModes}</p>}
     </section>
   );

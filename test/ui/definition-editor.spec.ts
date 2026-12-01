@@ -979,6 +979,19 @@ test("lets a read-only account consult a shared definition without any way to sa
   await expect(editor.getByRole("tab", { name: "Simulation DMX" })).toHaveCount(0);
   await expect(editor.getByRole("button", { name: "Vérifier avant d’enregistrer" })).toHaveCount(0);
   await expect(editor.getByRole("textbox", { name: "Modèle", exact: true })).toBeDisabled();
+  // the channels and modes can still be browsed, not changed
+  await editor.getByRole("tab", { name: "Canaux" }).click();
+  const picker = editor.getByRole("combobox", { name: "Canal", exact: true });
+  await expect(picker).toBeEnabled();
+  const name = editor.getByRole("textbox", { name: "Nom du canal", exact: true });
+  const first = await name.inputValue();
+  await picker.selectOption({ index: 1 });
+  await expect(name).not.toHaveValue(first);
+  await expect(name).toBeDisabled();
+  await expect(editor.getByRole("button", { name: "Ajouter un canal", exact: true })).toHaveCount(0);
+  await editor.getByRole("tab", { name: "Modes" }).click();
+  await expect(editor.getByRole("combobox", { name: "Modes", exact: true })).toBeEnabled();
+  await expect(editor.getByRole("textbox", { name: "Nom du mode", exact: true })).toBeDisabled();
   await snap(editor, "desktop-read-only");
 });
 

@@ -587,3 +587,9 @@
   display: inline-block;
   margin-top: 0.25rem;
 }
+.qxf-plain {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
