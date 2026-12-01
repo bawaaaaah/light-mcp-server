@@ -940,8 +940,10 @@ test("keeps an in-flight definition copy and old library rows bound to their ori
         response = await route.fetch();
         expect(response.ok(), "the copy is written").toBe(true);
       } catch (error) {
+        // the scenario gets the error and goes to its cleanup; the request is ended here, not left hanging
         copyFailed(error);
-        throw error;
+        await (response ? route.fulfill({ response }) : route.abort()).catch(() => undefined);
+        return;
       }
       copied = true;
       copyWritten();
@@ -950,6 +952,7 @@ test("keeps an in-flight definition copy and old library rows bound to their ori
     }, { times: 1 });
 
     const copyResponse = page.waitForResponse("**/commands/library.duplicate");
+    copyResponse.catch(() => undefined); // not awaited when the copy fails: its rejection must not go unhandled
     await page.getByRole("button", { name: "Créer la copie et modifier", exact: true }).click();
     await copyReady;
     holdRows = true;
