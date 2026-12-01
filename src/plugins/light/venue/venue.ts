@@ -233,6 +233,13 @@ export interface WheelChoice extends WheelHeld {
   gap: number;
 }
 
+/** Targets of each cell of a canvas (index → targets), from its render ranges: a range past the last cell stops there. */
+export function canvasCellTargets(canvas: Pick<Canvas, "cells" | "render">): { fixture: string; head: number }[][] {
+  const cells: { fixture: string; head: number }[][] = Array.from({ length: canvas.cells }, () => []);
+  for (const r of canvas.render) for (let i = r.from; i <= Math.min(r.to, canvas.cells - 1); i++) cells[i]!.push(...r.targets.map((t) => ({ fixture: t.fixture, head: t.head })));
+  return cells;
+}
+
 export class Venue {
   readonly definitions: FixtureDefinition[] = [];
   /** The file name of each definition, in the order of `definitions`. */
@@ -627,6 +634,16 @@ export class Venue {
     return false;
   }
 
+  /** What a channel of a fixture is to its light (look.fixtureColour): a dimmer, a colour (a head's level, the colour wheel) or neither. */
+  lightChannel(fixtureId: string, offset: number): "dimmer" | "colour" | undefined {
+    const r = this.resolve(fixtureId);
+    if ("error" in r) return undefined;
+    if (r.dimmers.includes(offset)) return "dimmer";
+    if (r.wheel?.offset === offset) return "colour";
+    for (const comps of r.heads.values()) if (Object.values(comps).includes(offset)) return "colour";
+    return undefined;
+  }
+
   /** Whether a fixture is a lamp whose colour wheel answers painted colours (no colour mixing, a wheel with a slot at least). */
   hasWheel(fixtureId: string): boolean {
     const r = this.resolve(fixtureId);
@@ -653,6 +670,20 @@ export class Venue {
       let full: Color | undefined;
       for (const [h, c] of sheet) if (!r.accent.has(h)) full = full ? brighter(full, c) : c;
       if (full) for (const h of r.accent) if (!sheet.has(h)) sheet.set(h, full);
+    }
+  }
+
+  /**
+   * One look's sheet with these fixtures painted black on every head, in place (look.fixtureColour « off »): what its
+   * technique gave them is covered, the accent heads (a halo) included even when they do not follow. Done after
+   * followAccents (a fixture with an accent keeps no whole-fixture colour) and the white extraction. Black weighs as any
+   * colour of the look: a lamp goes dark by its dimmer (its level), an RGB head by its colours.
+   */
+  paintOff(colors: FrameColors, fixtures: Iterable<string>): void {
+    for (const fixture of fixtures) {
+      const r = this.resolve(fixture);
+      const heads = "error" in r || !r.accent.size ? [-1] : [...r.heads.keys()];
+      colors.set(fixture, new Map(heads.map((h) => [h, { red: 0, green: 0, blue: 0, white: 0 }])));
     }
   }
 
@@ -798,9 +829,7 @@ export class Venue {
   cellTargets(canvasId: string): { fixture: string; head: number }[][] {
     const canvas = this.canvases.get(canvasId);
     if (!canvas) throw new Error(say(`canevas inconnu : ${canvasId}`, `unknown canvas: ${canvasId}`));
-    const cells: { fixture: string; head: number }[][] = Array.from({ length: canvas.cells }, () => []);
-    for (const r of canvas.render) for (let i = r.from; i <= Math.min(r.to, canvas.cells - 1); i++) cells[i]!.push(...r.targets.map((t) => ({ fixture: t.fixture, head: t.head })));
-    return cells;
+    return canvasCellTargets(canvas);
   }
 
   /** Writes canvas cell colours into a frame. */

@@ -41,6 +41,7 @@ import { beamCrosses, ZoneSchema, zoneOf, type Zone } from "../venue/stage.js";
 import type { PathStop, StopPosition } from "../engine/path.js";
 import { dcaLevel, DcaIndex } from "./dca.js";
 import { carriesLight, Doses, isLight, type LightOffsets } from "./doses.js";
+import { fixturesChosen } from "./fixture-colour.js";
 import { ChannelFaderSchema, GroupSchema, LookSchema, PaletteSchema, PositionPresetSchema, ShowSettingsSchema, SnapshotSchema, TargetSchema, type ChannelFader, type Group, type Look, type Palette, type PositionPreset, type ShowSettings, type Snapshot, type SubLook, type Target } from "./model.js";
 import { MAX_SUB_LOOK_DEPTH, subLookIssueMessage } from "./sub-looks.js";
 import { PlaybackOwners, automaticLaunch, playbackSettings, recallCaller, samePlayback, type LaunchCaller, type PlaybackSettings } from "./playback-owners.js";
@@ -1577,7 +1578,8 @@ export class ShowRuntime {
         const v = doses.faderValue(f, travel, fixture.id, offset);
         return { id: f.id, name: f.name, level: f.level, sent: this.faderLevel(f), travel, dca: f.dca, effective: v.level, dcas: named(v.dcas), ...(v.grandMaster ? { grandMaster: doses.grandMaster } : {}), ...(v.doses ? { doses: true as const } : {}) };
       });
-    const writes = (look: Look) => look.channels?.targets.some((t) => t.fixture === fixture.id && t.offset === offset) ?? false;
+    // a raw write the look's colour choices take out (rawSkipped) is not written: not told either
+    const writes = (look: Look) => look.channels?.targets.some((t, k) => t.fixture === fixture.id && t.offset === offset && !this.rawSkipped(look)?.has(k)) ?? false;
     const leaving = [...this.releasing.values(), ...[...this.crossfades.values()].flatMap((x) => x.outgoing)].map(({ look }) => look);
     const light = doses.light(fixture.id);
     // what this channel is to the doses: the fixture's dimmer, one of its colours, or a machine channel (not light: never dosed)
@@ -1682,9 +1684,10 @@ export class ShowRuntime {
     };
   }
 
-  /** The fixtures a look leaves out: those of the groups whose presets exclude it. */
+  /** The fixtures a look leaves out: those it leaves to the other looks, and those of the groups whose presets exclude it. */
   private excludedFrom(look: Look): Set<string> {
-    const excluded = new Set<string>();
+    // the fixtures it leaves to the other looks (look.fixtureColour « others ») take the path of a group's exclusion
+    const excluded = new Set<string>(Object.keys(look.fixtureColour ?? {}).filter((f) => look.fixtureColour![f] === "others"));
     for (const g of this.groups.list()) if (g.presets.excluded.includes(look.id)) for (const f of this.fixturesOf(g.id)) excluded.add(f);
     return excluded;
   }
@@ -1704,6 +1707,7 @@ export class ShowRuntime {
       const own = emptyFrame();
       try {
         this.venue.paintCanvas(own, look.canvas, player.render(now, beats));
+        if (look.fixtureColour) this.venue.paintOff(own.colors, fixturesChosen(look, "off", this.venue.cellTargets(look.canvas)));
       } catch {
         return false; // an unknown canvas paints nothing
       }
@@ -2535,9 +2539,10 @@ export class ShowRuntime {
     const painted = this.touchesTracks(pass, look.canvas) ? this.atFull(pass, look, player) : undefined;
     const excluded = painted ? this.excludedFrom(look) : new Set<string>();
     const raw = new Map<string, Map<number, number>>();
+    const skipped = row ? this.rawSkipped(look) : undefined;
     if (row) look.channels?.targets.forEach((t, k) => {
       const verbatim = trackFixtures.get(t.fixture);
-      if (!verbatim || verbatim(t.offset)) return;
+      if (!verbatim || verbatim(t.offset) || skipped?.has(k)) return;
       raw.set(t.fixture, (raw.get(t.fixture) ?? new Map<number, number>()).set(t.offset, row[k] ?? 0));
     });
     const included = doses.isIncluded(look.id);
@@ -2562,6 +2567,30 @@ export class ShowRuntime {
   }
 
   /**
+   * The raw channels a look's colour choices take out (look.fixtureColour, by index in `channels.targets`): on a fixture
+   * it turns off, its dimmers and colour channels (levels, colour wheel); on one it leaves to the other looks, its colour
+   * channels. Its machine channels (gobo, prism, pan/tilt…) stay. Undefined when it makes no such choice.
+   */
+  private rawSkipped(look: Look): ReadonlySet<number> | undefined {
+    if (!look.fixtureColour || !look.channels) return undefined;
+    let cells: { fixture: string }[][];
+    try {
+      cells = this.venue.cellTargets(look.canvas);
+    } catch {
+      return undefined; // an unknown canvas: no choice applies
+    }
+    const off = fixturesChosen(look, "off", cells);
+    const others = fixturesChosen(look, "others", cells);
+    const out = new Set<number>();
+    look.channels.targets.forEach((t, k) => {
+      if (!off.has(t.fixture) && !others.has(t.fixture)) return;
+      const kind = this.venue.lightChannel(t.fixture, t.offset);
+      if (kind === "colour" || (kind === "dimmer" && off.has(t.fixture))) out.add(k);
+    });
+    return out.size ? out : undefined;
+  }
+
+  /**
    * A look's raw channels, by fixture then offset (`ComposePass.lookChannels`), and its layers on the fixtures with
    * tracks. `tracks`: on those fixtures, the sheet when it is not the raw writes' own (a crossfade sharing another's,
    * sharedSheet), and `leaving`: the part of a look started again while it left that still lies at the rank it had —
@@ -2582,7 +2611,9 @@ export class ShowRuntime {
     const included = doses.isIncluded(look.id);
     const rank = this.launchOrder.get(player) ?? 0;
     const queued = this.active.get(look.id)?.player !== player;
+    const skipped = this.rawSkipped(look);
     look.channels.targets.forEach((t, k) => {
+      if (skipped?.has(k)) return;
       // a fixture with tracks keeps only its raw pan/tilt and offsets past its mode here (verbatim): the rest rides on its layers
       const verbatim = trackFixtures.get(t.fixture);
       if (verbatim && !verbatim(t.offset)) return;
@@ -2613,17 +2644,21 @@ export class ShowRuntime {
     return colors;
   }
 
-  /** Paint both variants of an auto-white look and let the resolved head choose its emitter mix. */
-  private paintLook(canvas: string, step: Step, rgbw?: Step): FrameColors {
+  /**
+   * Paint both variants of an auto-white look and let the resolved head choose its emitter mix; the fixtures it turns
+   * off (look.fixtureColour « off ») painted black last, whatever the step gave them.
+   */
+  private paintLook(look: Pick<Look, "canvas" | "fixtureColour">, step: Step, rgbw?: Step): FrameColors {
     const sheet = emptyFrame();
-    this.venue.paintCanvas(sheet, canvas, step);
+    this.venue.paintCanvas(sheet, look.canvas, step);
     this.venue.followAccents(sheet.colors);
     if (rgbw) {
       const alternate = emptyFrame();
-      this.venue.paintCanvas(alternate, canvas, rgbw);
+      this.venue.paintCanvas(alternate, look.canvas, rgbw);
       this.venue.followAccents(alternate.colors);
       this.venue.useRgbwColors(sheet.colors, alternate.colors);
     }
+    if (look.fixtureColour) this.venue.paintOff(sheet.colors, fixturesChosen(look, "off", this.venue.cellTargets(look.canvas)));
     return sheet.colors;
   }
 
@@ -2632,7 +2667,7 @@ export class ShowRuntime {
     let hues = pass.wheelAttack.get(player);
     if (hues === undefined) {
       const step = player.wheelAttackState(pass.now, pass.beats);
-      hues = step ? this.paintLook(look.canvas, step) : null;
+      hues = step ? this.paintLook(look, step) : null;
       pass.wheelAttack.set(player, hues);
     }
     return hues;
@@ -2647,7 +2682,7 @@ export class ShowRuntime {
     if (!own) {
       const { now, beats } = pass;
       try {
-        own = this.paintLook(look.canvas, player.state(now, beats), look.autoWhite ? player.state(now, beats, true) : undefined);
+        own = this.paintLook(look, player.state(now, beats), look.autoWhite ? player.state(now, beats, true) : undefined);
       } catch {
         own = new Map(); // told once already, by the look's own colours
       }
@@ -2668,7 +2703,7 @@ export class ShowRuntime {
     };
     let own: FrameColors;
     try {
-      own = this.paintLook(look.canvas, step(), look.autoWhite ? step(true) : undefined);
+      own = this.paintLook(look, step(), look.autoWhite ? step(true) : undefined);
     } catch (err) {
       pass.errors.push((err as Error).message);
       return new Map();

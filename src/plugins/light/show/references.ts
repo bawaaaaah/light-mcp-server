@@ -28,7 +28,7 @@ export interface ShowParts {
   dashboards: { id: string; name: string; widgets: { kind: string; target?: string }[] }[];
   snapshots: { id: string; name: string; looks: string[]; groups: Record<string, unknown>; faders: Record<string, unknown>; targets?: Record<string, unknown> }[];
   /** The looks play on a canvas, can start sub-looks, and can follow targets, positions, zones or paths. */
-  looks: { id: string; name: string; canvas: string; subLooks?: readonly { look: string }[]; move?: { group?: string; at?: { target?: string; position?: string; zone?: string; path?: { stops: readonly Pick<PathStop, "zone" | "position" | "target" | "axes">[] } } }; channels?: { targets: { fixture: string }[] }; tags?: string[] }[];
+  looks: { id: string; name: string; canvas: string; fixtureColour?: Readonly<Record<string, string>>; subLooks?: readonly { look: string }[]; move?: { group?: string; at?: { target?: string; position?: string; zone?: string; path?: { stops: readonly Pick<PathStop, "zone" | "position" | "target" | "axes">[] } } }; channels?: { targets: { fixture: string }[] }; tags?: string[] }[];
   /** Targets (T24): the heads they move, as a list and a group. */
   targets?: { id: string; name: string; fixtures: string[]; group?: string }[];
   /** Named positions (T32): the heads a pan/tilt position covers. */
@@ -60,6 +60,7 @@ export function usesOf(kind: ReferenceKind, id: string, show: ShowParts, intenti
     for (const g of show.groups) if (g.members.fixtures?.includes(id)) uses.push(say(`groupe « ${g.name} »`, `group “${g.name}”`));
     for (const f of show.faders) if (f.channels?.some((c) => c.fixture === id)) uses.push(say(`fader de canaux « ${f.name} »`, `channel fader “${f.name}”`));
     for (const l of show.looks) if (l.channels?.targets.some((c) => c.fixture === id)) uses.push(say(`look « ${l.name} » (canaux bruts)`, `look “${l.name}” (raw channels)`));
+    for (const l of show.looks) if (l.fixtureColour && Object.hasOwn(l.fixtureColour, id)) uses.push(say(`look « ${l.name} » (couleur par appareil)`, `look “${l.name}” (colour per fixture)`));
     for (const l of show.looks) if (l.move?.at?.path?.stops.some((stop) => Object.hasOwn(stop.axes?.fixtures ?? {}, id))) uses.push(say(`look « ${l.name} » (parcours X/Y)`, `look “${l.name}” (X/Y path)`));
     for (const c of show.canvases ?? []) if (c.render.some((r) => r.targets.some((t) => t.fixture === id))) uses.push(say(`canevas « ${c.name} »`, `canvas “${c.name}”`));
     for (const r of show.rules ?? []) if (r.scope.fixture === id) uses.push(say(`règle du show « ${r.name || r.id} »`, `show rule “${r.name || r.id}”`));

@@ -79,6 +79,13 @@ export const LookSchema = z.object({
    * it off until another look paints the fixture or writes its colour channels or colour wheel.
    */
   dimmerAlone: z.enum(["white", "dark"]).optional(),
+  /**
+   * A choice per fixture of its canvas (docs/specs/engine-effects-timing.md, « Couleur par appareil »): « off » paints it
+   * black whatever the technique gives it (a lamp goes dark by its dimmer, its wheel left where it is) and drops this
+   * look's raw dimmer and colour channels on it; « others » leaves its colour to the other looks, as a fixture out of the
+   * look (its group exclusions' path), and drops this look's raw colour channels on it. Absent: the look's colour.
+   */
+  fixtureColour: z.record(z.string().min(1), z.enum(["off", "others"])).optional(),
   /** Looks started and stopped with this one. The settings apply to this link only. */
   subLooks: z.array(SubLookSchema).max(MAX_SUB_LOOKS).optional(),
   /** Mirrored composition (paint the left half, fold it); default: the canvas topology. */
