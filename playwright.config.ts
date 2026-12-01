@@ -35,11 +35,12 @@ export default defineConfig({
   fullyParallel: false,
   reporter: [["list"]],
   use: { baseURL: `http://127.0.0.1:${port}`, locale: "fr-FR", screenshot: "only-on-failure", trace: "retain-on-failure" },
-  // the suite runs in Chromium; the specs that must hold in Safari's engine too run again in WebKit
-  projects: [{ name: "chromium" }, { name: "webkit", use: { browserName: "webkit" }, testMatch: "blob-download.spec.ts" }],
   outputDir: "test-results",
+  // one list only (a second `projects` key would silently replace the first): the suite runs in Chromium; the specs
+  // that must hold in another engine run again there
   projects: [
     { name: "chromium", use: { browserName: "chromium" } },
+    { name: "webkit", testMatch: "blob-download.spec.ts", use: { browserName: "webkit" } }, // Safari's engine
     // Firefox runs only the specs written for a gap between the browsers (its data folder: see MOZ_APP_DATA above)
     { name: "firefox", testMatch: "hover-peek-browsers.spec.ts", use: { browserName: "firefox" } },
   ],
