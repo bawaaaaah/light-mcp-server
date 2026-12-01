@@ -195,6 +195,14 @@ describe("edge autoscroll: the loop", () => {
     expect(r.loop.running()).to.equal(false);
   });
 
+  it("a drag already past its own threshold (armed) scrolls without 8 px more", () => {
+    const r = rig({ frameMs: 16, armed: true });
+    r.loop.point(500, 733);
+    r.loop.point(500, 739); // 6 px, into the zone: 3 px/s
+    r.run(3000);
+    expect(r.scrollTop).to.be.greaterThan(0);
+  });
+
   it("a drag that travelled its own threshold already (armed) scrolls from its first point, and again after a stop", () => {
     const r = rig({ frameMs: 16, armed: true });
     r.loop.point(500, 700);
@@ -210,13 +218,14 @@ describe("edge autoscroll: the loop", () => {
   });
 
   it("a press that travelled 5 px is not a drag yet (8 px)", () => {
+    // pressed just outside the zone (67 px from the edge): the travel alone decides, no edge begun in
     const r = rig({ frameMs: 16 });
-    r.loop.point(500, 795);
-    r.loop.point(503, 799); // 5 px
-    r.run(500);
+    r.loop.point(500, 733);
+    r.loop.point(500, 738); // 5 px: 62 px from the edge, in the zone, slowly
+    r.run(3000);
     expect(r.scrollTop).to.equal(0);
-    r.loop.point(500, 803); // 8 px from where it began
-    r.run(100);
+    r.loop.point(500, 741); // 8 px from where it began
+    r.run(3000);
     expect(r.scrollTop).to.be.greaterThan(0);
   });
 
@@ -226,12 +235,12 @@ describe("edge autoscroll: the loop", () => {
     r.run(100);
     r.loop.stop();
     const at = r.scrollTop;
-    r.loop.point(500, 795); // a new press, near the edge
-    r.loop.point(500, 799); // 4 px towards it: not a drag yet
-    r.run(300);
+    r.loop.point(500, 733); // a new press, just outside the zone
+    r.loop.point(500, 739); // 6 px, into the zone: not a drag yet
+    r.run(3000);
     expect(r.scrollTop).to.equal(at);
-    r.loop.point(500, 804); // 9 px: a drag, and towards the edge
-    r.run(100);
+    r.loop.point(500, 742); // 9 px: a drag
+    r.run(3000);
     expect(r.scrollTop).to.be.greaterThan(at);
   });
 
@@ -255,6 +264,10 @@ describe("edge autoscroll: the loop", () => {
     r.loop.point(620, 772); // sideways
     r.run(200);
     expect(r.scrollTop, "sideways").to.equal(0);
+    r.loop.point(620, 760); // 10 px away from the edge, still in the zone
+    r.run(200);
+    expect(r.scrollTop, "away from it").to.equal(0);
+    r.loop.point(620, 770); // back, no nearer than where it began
     r.loop.point(620, 779); // 9 px towards the edge
     r.run(200);
     expect(r.scrollTop).to.be.greaterThan(0);
@@ -269,11 +282,11 @@ describe("edge autoscroll: the loop", () => {
     expect(r.scrollTop).to.be.greaterThan(0);
   });
 
-  it("a press that has not travelled never scrolls, even on the edge", () => {
+  it("a press that has not travelled never scrolls, even in the zone", () => {
     const r = rig({ frameMs: 16 });
-    r.loop.point(500, 798);
-    r.loop.point(502, 799);
-    r.run(500);
+    r.loop.point(500, 733);
+    r.loop.point(500, 739); // 6 px, into the zone
+    r.run(3000);
     expect(r.scrollTop).to.equal(0);
     expect(r.loop.running()).to.equal(false);
   });
