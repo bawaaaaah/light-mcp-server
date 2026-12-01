@@ -1,5 +1,4 @@
-node_modules/
-# also a file or a symlink named node_modules, at any level (the slash above only matches a directory)
+# node_modules at any level, as a directory, a file or a symlink (a trailing slash would only match a directory)
 node_modules
 dist/
 web/dist/
