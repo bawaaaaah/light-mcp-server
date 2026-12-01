@@ -2,6 +2,7 @@
  * Moving heads (docs/specs/venue-fixtures-stage.md, « Lyres »): manual positions (XY pad), aiming at
  * a zone or a point of the stage, release, guided calibration. Move FX are part of looks (`look.move`).
  */
+import { assertStandbyIfRequired } from "./standby-guard.js";
 import { z } from "zod";
 import { CommandError, type CommandRegistry, type Origin } from "./registry.js";
 import type { ShowRuntime } from "../show/runtime.js";
@@ -43,9 +44,6 @@ const ARRIVED = 1.5 / 255;
  * a pad gesture.
  */
 export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, engine: DmxEngine, nextFrame: () => Promise<boolean> = () => Promise.resolve(true), sharedCalibration?: SharedCalibrationOptions, standby: () => boolean = () => false): void {
-  const assertStandbyIfRequired = (requireStandby: boolean | undefined): void => {
-    if (requireStandby && !standby()) throw new CommandError("failed", say("la sortie est en direct : la lyre bougerait réellement, confirmer d'abord", "the output is live: the head would really move, confirm first"), { reason: "output-live" });
-  };
   const targets = (t: z.infer<typeof Target>): string[] => {
     const heads = new Set(show.movingHeads());
     if (t.group && !show.groups.get(t.group)) throw new Error(say(`groupe inconnu : ${t.group}`, `unknown group: ${t.group}`));
@@ -114,7 +112,7 @@ export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, en
     schema: Target.extend({ pan: z.number().min(0).max(1).optional(), tilt: z.number().min(0).max(1).optional(), requireStandby: z.boolean().optional() }),
     run: ({ pan, tilt, requireStandby, ...t }) => {
       const { ids, refused } = unlocked(targets(t));
-      assertStandbyIfRequired(requireStandby);
+      assertStandbyIfRequired(standby, requireStandby);
       show.setPosition(ids, { ...(pan !== undefined ? { pan } : {}), ...(tilt !== undefined ? { tilt } : {}) });
       return { fixtures: ids, ...refusedOf(refused) };
     },
@@ -214,15 +212,17 @@ export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, en
     hints: "",
     changes: ["motion"],
     description:
-      "« Rendre la main » on fixtures, a group, or all: finds the strongest top layer present across both axes of the targeted heads (manual, target, look, hold, rest) and releases only the axes at that layer: on one head held manual on pan and by a look on tilt, the first press releases pan only. Axes whose top is a lock (hard, or soft without a manual claim above it) are set aside. Other heads keep theirs; pressing again descends one more claim, gliding to rest. A released look claims again once restarted. Locks are never released: hard releases nothing (those heads are listed in refused), soft permits manual only. Returns, per head, the owners released (manual, target:<id>, look:<id>, hold).",
+      "« Rendre la main » on fixtures, a group, or all: finds the strongest top layer present across both axes of the targeted heads (manual, target, look, hold, rest) and releases only the axes at that layer: on one head held manual on pan and by a look on tilt, the first press releases pan only. Axes whose top is a lock (hard, or soft without a manual claim above it) are set aside. Other heads keep theirs; pressing again descends one more claim, gliding to rest. A released look claims again once restarted. Locks are never released: hard releases nothing (those heads are listed in refused), soft permits manual only. Returns, per head, the owners released (manual, target:<id>, look:<id>, hold). With `requireStandby: true`, refuses live output (detail reason: output-live).",
     right: "commands:position",
     profiles: ["live", "design", "setup"],
-    schema: Target,
-    run: (t) => {
+    schema: Target.extend({ requireStandby: z.boolean().optional() }),
+    run: ({ requireStandby, ...t }) => {
       const scoped = Boolean(t.fixtures || t.group);
+      const ids = scoped ? targets(t) : undefined;
       // hard-locked heads release nothing: said in `refused`, as position.release and .home do
-      const refused = (scoped ? targets(t) : show.movingHeads()).filter((f) => show.motionLock(f) === "hard");
-      return { fixtures: show.releaseTop(scoped ? targets(t) : undefined), ...refusedOf(refused) };
+      const refused = (ids ?? show.movingHeads()).filter((f) => show.motionLock(f) === "hard");
+      assertStandbyIfRequired(standby, requireStandby);
+      return { fixtures: show.releaseTop(ids), ...refusedOf(refused) };
     },
   });
   reg.register({
@@ -232,13 +232,14 @@ export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, en
     hints: "I",
     changes: ["motion"],
     description:
-      "Sends moving heads (fixtures, a group, or all) to their rest position, gliding: every claim on them is released — the manual position, the looks' moves (a look started again claims them again), a Panic hold. Returns, per head, what was released. Heads frozen hard (motion.freeze) are left out and listed in refused; refused when all are; under a soft lock only the manual position is released.",
+      "Sends moving heads (fixtures, a group, or all) to their rest position, gliding: every claim on them is released — the manual position, the looks' moves (a look started again claims them again), a Panic hold. Returns, per head, what was released. Heads frozen hard (motion.freeze) are left out and listed in refused; refused when all are; under a soft lock only the manual position is released. With `requireStandby: true`, refuses live output (detail reason: output-live).",
     right: "commands:position",
     profiles: ["live", "design", "setup"],
-    schema: Target,
-    run: (t) => {
+    schema: Target.extend({ requireStandby: z.boolean().optional() }),
+    run: ({ requireStandby, ...t }) => {
       const scoped = Boolean(t.fixtures || t.group);
       const { ids, refused } = unlocked(scoped ? targets(t) : show.movingHeads());
+      assertStandbyIfRequired(standby, requireStandby);
       return { fixtures: show.homePositions(scoped || refused.length ? ids : undefined), ...refusedOf(refused) };
     },
   });
@@ -253,7 +254,7 @@ export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, en
     profiles: ["live", "design", "setup"],
     schema: Target.extend({ zone: z.string().optional(), point: z.object({ x: z.number(), y: z.number(), z: z.number() }).optional(), height: z.number().optional(), targetSigma: z.number().finite().nonnegative().optional(), requireStandby: z.boolean().optional() }),
     run: ({ zone, point, height, targetSigma, requireStandby, ...t }) => {
-      assertStandbyIfRequired(requireStandby);
+      assertStandbyIfRequired(standby, requireStandby);
       let target = point;
       if (zone) {
         const zn = show.zones.get(zone);
@@ -406,11 +407,11 @@ export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, en
     hints: "I",
     changes: ["motion", "settings"],
     description:
-      "Unfreezes moving heads frozen by motion.freeze: they glide (at least a second) from where they were held to what claims them now (a manual position, the look's move at its current phase, else rest). to: off (default) frees them, soft loosens a hard lock to soft (the pad moves them again); it never freezes. Without fixtures or group: everything — the global lock and every head's own lock (heads absent or no longer patched included); with them: those heads' own locks (a head still under the global lock stays frozen: see each head's effective level in the reply). Right commands:position; refused from OSC, OS2L, AbleSet and a song's timeline (they may freeze, never unfreeze); from MIDI only a soft lock is loosened (a hard one stays hard; refused when the target is only frozen hard: unfreeze it from the interface). Returns the lock levels and each head's effective level.",
+      "Unfreezes moving heads frozen by motion.freeze: they glide (at least a second) from where they were held to what claims them now (a manual position, the look's move at its current phase, else rest). to: off (default) frees them, soft loosens a hard lock to soft (the pad moves them again); it never freezes. Without fixtures or group: everything — the global lock and every head's own lock (heads absent or no longer patched included); with them: those heads' own locks (a head still under the global lock stays frozen: see each head's effective level in the reply). Right commands:position; refused from OSC, OS2L, AbleSet and a song's timeline (they may freeze, never unfreeze); from MIDI only a soft lock is loosened (a hard one stays hard; refused when the target is only frozen hard: unfreeze it from the interface). Returns the lock levels and each head's effective level. With `requireStandby: true`, refuses live output (detail reason: output-live).",
     right: "commands:position",
     profiles: ["live", "design", "setup"],
-    schema: Target.extend({ to: z.enum(["off", "soft"]).default("off") }),
-    run: ({ to, ...t }, ctx) => {
+    schema: Target.extend({ to: z.enum(["off", "soft"]).default("off"), requireStandby: z.boolean().optional() }),
+    run: ({ to, requireStandby, ...t }, ctx) => {
       mayLoosen(ctx.origin);
       const cur = show.motionLockState();
       let next: MotionLockState;
@@ -426,6 +427,7 @@ export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, en
         next = loosenAll(cur, loosen);
         refuseHardFromMidi(ctx.origin, cur, next, anyHard(cur));
       }
+      assertStandbyIfRequired(standby, requireStandby);
       show.setMotionLock(next);
       return lockReport(ids);
     },
@@ -593,7 +595,7 @@ export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, en
       let aimed: { pan?: number; tilt?: number; error?: string } | undefined;
       if (apply) {
         // Measuring only reads the rendered position. Applying writes the patch and may reposition the head.
-        assertStandbyIfRequired(requireStandby);
+        assertStandbyIfRequired(standby, requireStandby);
         show.venue.fixtures.put({ ...f, orientation: { yaw: 0, invertPan: false, invertTilt: false, swapPanTilt: false, ...f.orientation, panOffset: result.panOffset, tiltOffset: result.tiltOffset } });
         if (result.afterDeg <= KEPT_DEG) {
           // the held position already points at the mark with the new offsets: kept as it is. Aimed again, the rounded

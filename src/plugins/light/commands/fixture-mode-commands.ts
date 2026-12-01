@@ -8,6 +8,7 @@
  *   variants by venue/channel-modes.ts), set through the channel's own fader (fader.channel), highest
  *   takes precedence with the looks (decision T6, question 2): a look holding it higher is named.
  */
+import { assertStandbyIfRequired } from "./standby-guard.js";
 import path from "node:path";
 import { z } from "zod";
 import { say } from "../../../core/lang.js";
@@ -34,6 +35,7 @@ export interface OtherShow {
 }
 
 export interface FixtureModeOptions {
+  standby?: () => boolean;
   /** The other shows on the open venue, by name; throws when one's settings cannot be read. */
   sharedWith?: () => string[];
   /** The same shows with their folders, for a change made for every show (`shared: "all"`); throws likewise. */
@@ -57,7 +59,7 @@ const quote = (s: string) => say(`« ${s} »`, `“${s}”`);
 
 export function registerFixtureModeCommands(reg: CommandRegistry, engine: DmxEngine, show: ShowRuntime, api: ShowCommandsApi, options: FixtureModeOptions = {}): void {
   const venue = show.venue;
-  const { sharedWith = () => [], otherShows = () => [], place } = options;
+  const { sharedWith = () => [], otherShows = () => [], standby = () => false, place } = options;
   /**
    * A mode change running now (venue.fixture.mode awaits between its plan and its writes): one at a time, whatever
    * the fixture — two fixtures may share a look, whose plan the second would read before the first writes it.
@@ -97,13 +99,14 @@ export function registerFixtureModeCommands(reg: CommandRegistry, engine: DmxEng
     hints: "D",
     changes: ["patch", "looks", "faders", "canvases", "proposals", "motion"],
     description:
-      "Changes a patched fixture's DMX mode (one of its definition's modes, venue.library), carrying over by channel name what names its channels: the raw channels of looks, the channels of channel faders, the heads canvases target (a head is known by its channels' names). A channel whose name is not in the new mode, or is repeated in either mode, is lost: taken out of the look or the fader (a fader left with none is deleted: emptied names what used it), a lost canvas target taken out of the canvas (cellsWithoutRender says which cells it leaves dark). dryRun: the plan only, nothing written (show it first). Written as one proposal, fixture first then canvases, faders, looks, all or nothing: show.revert with the returned proposal id takes it all back (not redone by show.apply: run it again). Refused unless force when something is lost, when another show's looks or faders cannot be read (unreadable), or when the new footprint shares channels with another fixture (freeAddress: the first place where it fits). A venue shared with other shows is refused unless `shared` says what to do: « copy » gives this show its own copy of the venue (show.venue.detach, made once every check passed; the show is reopened on it, its playing looks stop — `detach.stopped` — and an undo does not bring it back to the shared venue), « all » changes it for every show and carries over their looks and faders too. Looks playing whose channels move are restarted (relaunched). info: overrides of the model that no longer apply in the new mode (a wheel, a halo). A fixture patched under a model that is an alias of another (library.merge) is rewritten onto the target's manufacturer and model, its mode one of the target's (renamed says so); the alias stays for the others.",
+      "Changes a patched fixture's DMX mode (one of its definition's modes, venue.library), carrying over by channel name what names its channels: the raw channels of looks, the channels of channel faders, the heads canvases target (a head is known by its channels' names). A channel whose name is not in the new mode, or is repeated in either mode, is lost: taken out of the look or the fader (a fader left with none is deleted: emptied names what used it), a lost canvas target taken out of the canvas (cellsWithoutRender says which cells it leaves dark). dryRun: the plan only, nothing written (show it first). Written as one proposal, fixture first then canvases, faders, looks, all or nothing: show.revert with the returned proposal id takes it all back (not redone by show.apply: run it again). Refused unless force when something is lost, when another show's looks or faders cannot be read (unreadable), or when the new footprint shares channels with another fixture (freeAddress: the first place where it fits). A venue shared with other shows is refused unless `shared` says what to do: « copy » gives this show its own copy of the venue (show.venue.detach, made once every check passed; the show is reopened on it, its playing looks stop — `detach.stopped` — and an undo does not bring it back to the shared venue), « all » changes it for every show and carries over their looks and faders too. Looks playing whose channels move are restarted (relaunched). info: overrides of the model that no longer apply in the new mode (a wheel, a halo). A fixture patched under a model that is an alias of another (library.merge) is rewritten onto the target's manufacturer and model, its mode one of the target's (renamed says so); the alias stays for the others. With `requireStandby: true`, refuses live output when applying the mode (detail reason: output-live). A dry run ignores this option.",
     right: "show:write",
     profiles: ["setup"],
     dry: (a) => a.dryRun,
     schema: z.object({
       id: z.string(),
       mode: z.string().min(1),
+      requireStandby: z.boolean().optional(),
       dryRun: z.boolean().default(false),
       force: z.boolean().default(false).describe("change it even if references are lost, another show cannot be read, or the new footprint shares channels with another fixture"),
       shared: z.enum(["copy", "all"]).optional().describe("the venue is shared with other shows: « copy » = a venue of its own for this show, « all » = for every show, their looks and faders carried over too"),
@@ -121,7 +124,7 @@ export function registerFixtureModeCommands(reg: CommandRegistry, engine: DmxEng
     },
   });
 
-  async function changeMode({ id, mode, dryRun, force, shared }: { id: string; mode: string; dryRun: boolean; force: boolean; shared?: "copy" | "all" }, ctx: CommandContext) {
+  async function changeMode({ id, mode, dryRun, force, shared, requireStandby }: { id: string; mode: string; dryRun: boolean; force: boolean; shared?: "copy" | "all"; requireStandby?: boolean }, ctx: CommandContext) {
     {
       const f = venue.fixtures.get(id);
       if (!f) throw new CommandError("invalid", say(`fixture inconnue : ${id}`, `unknown fixture: ${id}`));
@@ -250,6 +253,7 @@ export function registerFixtureModeCommands(reg: CommandRegistry, engine: DmxEng
         );
       }
 
+      assertStandbyIfRequired(standby, requireStandby);
       // every check passed: only now does the show get a venue of its own (the show is reopened on the copy, same ids)
       if (copying) await reg.invoke("show.venue.detach", {}, ctx);
       const fixture = venue.fixtures.get(id);
@@ -270,7 +274,10 @@ export function registerFixtureModeCommands(reg: CommandRegistry, engine: DmxEng
         await reg.invoke("show.discard", { id: proposed.id }, ctx).catch(() => undefined);
         throw new CommandError("invalid", say(`le mode de ${f.name} a changé pendant ce changement : le relancer`, `the mode of ${f.name} changed meanwhile: run it again`));
       }
-      api.hookProposal(proposed.id, elsewhere(rewrites, show, reg, ctx, place));
+      api.hookProposal(proposed.id, {
+        ...elsewhere(rewrites, show, reg, ctx, place),
+        beforeApply: () => assertStandbyIfRequired(standby, requireStandby),
+      });
       try {
         await reg.invoke("show.apply", { id: proposed.id }, ctx);
       } catch (err) {

@@ -2,6 +2,7 @@
  * The venue's fixtures: library, patch, presence, channels, orientation, marks, arrangement, DMX explanation, patch check, reset, grouping and delete.
  * Part of the show commands (show-commands.ts registers them all, with the scope they share: show-command-scope.ts).
  */
+import { assertStandbyIfRequired } from "./standby-guard.js";
 import path from "node:path";
 import { z } from "zod";
 import { readGuardedEntity } from "../data/guarded-entity.js";
@@ -250,11 +251,12 @@ export function registerVenueCommands(common: ShowCommandScope): void {
     hints: "",
     changes: ["patch"],
     description:
-      "Where a fixture points at rest, for the stage plan and moving-head aiming: facing audience, upstage (the wall behind the stage), houseLeft (jardin, the audience's left), houseRight (cour, the audience's right), ceiling or floor (these two keep the heading); or yaw (degrees: 0 audience, 90 cour, 180 upstage, -90 jardin) and pitch (-90 floor .. 90 ceiling); or turn, degrees added to the heading. A moving head pointed at the floor hangs, at the ceiling stands. roll turns the body around its beam: 0 a bar lies across, 90 it stands (its first head at the bottom). For a moving head whose pan or tilt runs the other way round (a maker's wiring choice), invertPan / invertTilt flips the 0..1 position on its channel(s); swapPanTilt exchanges its pan and tilt channels. Manual calibration (T8): panOffset / tiltOffset, degrees where the beam really falls for a given position (aiming takes them off; the pad's positions do not change); limits, the useful stops per axis as [from, to] in logical degrees (0 = centre of the travel, before the offsets): aiming beyond them is refused as out of reach and the output is bounded to them (a stop given beyond ± half the travel is refused); an axis given null removes its stop, limits null both. Each of these stays as stored when not given. Inverting or swapping is refused while the head is frozen hard.",
+      "Where a fixture points at rest, for the stage plan and moving-head aiming: facing audience, upstage (the wall behind the stage), houseLeft (jardin, the audience's left), houseRight (cour, the audience's right), ceiling or floor (these two keep the heading); or yaw (degrees: 0 audience, 90 cour, 180 upstage, -90 jardin) and pitch (-90 floor .. 90 ceiling); or turn, degrees added to the heading. A moving head pointed at the floor hangs, at the ceiling stands. roll turns the body around its beam: 0 a bar lies across, 90 it stands (its first head at the bottom). For a moving head whose pan or tilt runs the other way round (a maker's wiring choice), invertPan / invertTilt flips the 0..1 position on its channel(s); swapPanTilt exchanges its pan and tilt channels. Manual calibration (T8): panOffset / tiltOffset, degrees where the beam really falls for a given position (aiming takes them off; the pad's positions do not change); limits, the useful stops per axis as [from, to] in logical degrees (0 = centre of the travel, before the offsets): aiming beyond them is refused as out of reach and the output is bounded to them (a stop given beyond ± half the travel is refused); an axis given null removes its stop, limits null both. Each of these stays as stored when not given. Inverting or swapping is refused while the head is frozen hard. With `requireStandby: true`, refuses live output (detail reason: output-live).",
     right: "show:write",
     profiles: ["setup"],
     schema: z.object({
       id: z.string(),
+      requireStandby: z.boolean().optional(),
       facing: z.enum(FACING_NAMES).optional(),
       yaw: z.number().optional(),
       pitch: z.number().min(-90).max(90).optional(),
@@ -267,7 +269,7 @@ export function registerVenueCommands(common: ShowCommandScope): void {
       tiltOffset: z.number().finite().min(-360).max(360).optional(),
       limits: z.object({ pan: DegreeRangeSchema.nullable().optional(), tilt: DegreeRangeSchema.nullable().optional() }).nullable().optional(),
     }),
-    run: ({ id: fixtureId, facing, yaw, pitch, turn, roll, invertPan, invertTilt, swapPanTilt, panOffset, tiltOffset, limits }) => {
+    run: ({ id: fixtureId, facing, yaw, pitch, turn, roll, invertPan, invertTilt, swapPanTilt, panOffset, tiltOffset, limits, requireStandby }) => {
       const f = venue.fixtures.get(fixtureId);
       if (!f) throw new Error(say(`fixture inconnue : ${fixtureId}`, `unknown fixture: ${fixtureId}`));
       let o = { yaw: f.orientation?.yaw ?? 0, pitch: f.orientation?.pitch ?? 0 };
@@ -315,6 +317,7 @@ export function registerVenueCommands(common: ShowCommandScope): void {
         }
       }
       keepFrozenFlips(fixtureId, f.orientation, orientation);
+      assertStandbyIfRequired(standby, requireStandby);
       const saved = venue.fixtures.put({ ...f, orientation });
       return { fixture: saved, facing: facingOf(saved.orientation) };
     },

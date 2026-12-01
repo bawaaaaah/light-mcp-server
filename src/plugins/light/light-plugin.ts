@@ -237,6 +237,7 @@ export class LightPlugin implements McpPlugin {
     });
     // a fixture's DMX mode, and a channel's working mode (T6); a mode changed « for every show » rewrites their folders
     registerFixtureModeCommands(this.commands, this.engine, this.runtime, showApi, {
+      standby: () => this.router.isStandby(),
       sharedWith: otherShowsSharing,
       otherShows: () => showsOnVenueOrThrow(dataRoot, this.config.venue, this.config.show).map(({ id, settings }) => showFolder(dataRoot, id, settings.name || id)),
       place: () => ({ show: this.config.show, venue: this.config.venue }),

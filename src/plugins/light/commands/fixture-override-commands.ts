@@ -2,6 +2,7 @@
  * A fixture's corrections, per model or per fixture (venue/overrides.ts): heads and accent heads, real pan/tilt travel, colour wheel.
  * Part of the show commands (show-commands.ts registers them all, with the scope they share: show-command-scope.ts).
  */
+import { assertStandbyIfRequired } from "./standby-guard.js";
 import { fixtureFadeRanges } from "../venue/fade-ranges.js";
 import { DependencyRules, ModeDependencies } from "../venue/mode-dependencies.js";
 import { z } from "zod";
@@ -15,7 +16,7 @@ import { say } from "../../../core/lang.js";
 import type { ShowCommandScope } from "./show-command-scope.js";
 
 export function registerFixtureOverrideCommands(common: ShowCommandScope): void {
-  const { reg, show, venue, idSchema } = common;
+  const { reg, show, venue, idSchema, standby } = common;
   const dependencyTarget = z.object({ fixture: z.string(), correctionTarget: correctionTargetSchema });
   reg.register({
     name: "venue.fixture.fadeRanges.get", title: "Plages sans fondu", titleEn: "No-fade ranges",
@@ -199,11 +200,11 @@ export function registerFixtureOverrideCommands(common: ShowCommandScope): void 
     hints: "I",
     changes: ["patch", "motion"],
     description:
-      "Corrects a moving head's pan/tilt travel (degrees, 1 to 1080) when its definition is wrong, for its model (default: every fixture of its manufacturer and model, in the DMX modes that declare no travel of their own: a mode that declares one keeps it, listed in modesKeepingTravel) or for this fixture only (over its model's and its mode's, axis by axis). panMax / tiltMax: the real travel; null = back to the model's or the definition's. What is not given stays as set. Aiming, the stops' conversion and the pad follow the travel; the bytes sent for a position do not change.",
+      "Corrects a moving head's pan/tilt travel (degrees, 1 to 1080) when its definition is wrong, for its model (default: every fixture of its manufacturer and model, in the DMX modes that declare no travel of their own: a mode that declares one keeps it, listed in modesKeepingTravel) or for this fixture only (over its model's and its mode's, axis by axis). panMax / tiltMax: the real travel; null = back to the model's or the definition's. What is not given stays as set. Aiming, the stops' conversion and the pad follow the travel; the bytes sent for a position do not change. With `requireStandby: true`, refuses live output (detail reason: output-live).",
     right: "show:write",
     profiles: ["setup"],
-    schema: z.object({ fixture: z.string(), scope: headsScope, ...travelAxis }),
-    run: ({ fixture, scope, panMax, tiltMax }) => {
+    schema: z.object({ fixture: z.string(), scope: headsScope, ...travelAxis, requireStandby: z.boolean().optional() }),
+    run: ({ fixture, scope, panMax, tiltMax, requireStandby }) => {
       const view = travelOfFixture(fixture);
       const current = (scope === "model" ? view.model : view.own) ?? {};
       const next = { ...current };
@@ -212,6 +213,7 @@ export function registerFixtureOverrideCommands(common: ShowCommandScope): void 
       if (tiltMax === null) delete next.tiltMax;
       else if (tiltMax !== undefined) next.tiltMax = tiltMax;
       // a model named without a letter or digit is refused (modelKey): its fixtures are set one by one
+      assertStandbyIfRequired(standby, requireStandby);
       venue.putOverridePart(fixture, scope, "travel", Object.keys(next).length ? next : undefined);
       return travelOfFixture(fixture);
     },
