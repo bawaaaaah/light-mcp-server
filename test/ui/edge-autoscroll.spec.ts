@@ -236,21 +236,27 @@ test.describe("edge autoscroll", () => {
   });
 
   test("without nearing an edge, a drag scrolls nothing", async ({ page }) => {
-    await page.setViewportSize({ width: 1200, height: 640 });
+    await page.setViewportSize({ width: 1200, height: 900 });
     await login(page);
-    await tallDashboard(page);
+    await tallDashboard(page, [{ id: "mid", kind: "label", label: "Au milieu", x: 0, y: 4, w: 3, h: 1 }]);
     await editLayout(page);
-    const grab = page.locator(".dgrid .cell", { hasText: "Attrape-moi" });
+    // scrolled a little: room to scroll both ways
+    await page.evaluate(() => scrollTo(0, 120));
+    await expect.poll(() => scrollY(page)).toBe(120);
+    const grab = page.locator(".dgrid .cell", { hasText: "Au milieu" });
     const box = (await grab.boundingBox())!;
-    const start = await scrollY(page);
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
-    await page.mouse.move(box.x + box.width / 2 + 250, 500, { steps: 10 }); // well inside the window
+    // measured once the widget is held (choosing it opens its panel in the pinned tools, the page follows)
+    const start = await settled(page);
+    // the middle of what the page shows, under the pinned tools: far from both zones
+    const covered = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop));
+    await page.mouse.move(box.x + box.width / 2 + 250, (covered + 900) / 2, { steps: 10 });
     await page.waitForTimeout(1200);
     expect(await scrollY(page)).toBe(start);
     await page.mouse.up();
     await saveLayout(page);
-    const moved = (await api<{ id: string; widgets: W[] }[]>(page, "dashboard.list")).find((d) => d.id === DASH)?.widgets.find((w) => w.id === "grab");
+    const moved = await saved(page, "mid");
     expect(moved?.x, "the drag happened").toBeGreaterThan(0);
     expect(moved?.y).toBeLessThan(10);
   });
