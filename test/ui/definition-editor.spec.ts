@@ -846,7 +846,7 @@ test("edits inclusive no-fade ranges for the selected fixture mode", async ({ pa
   }
 });
 
-test("edits the effective shared definition from Library and the patched mode from Venue", async ({ page, request }) => {
+test("opens the effective shared definition without a copy and saves the patched mode as a copy for this venue", async ({ page, request }) => {
   const model = "Barre couleur";
   const filename = "test-editor-colour.qxf";
   const shared = `shared/${filename}`;
@@ -863,9 +863,13 @@ test("edits the effective shared definition from Library and the patched mode fr
     await openLibrary(page);
     const fromLibrary = page.getByRole("button", { name: `Modifier la définition de ${manufacturer} ${model}`, exact: true });
     await fromLibrary.click();
-    await expect(page.getByRole("dialog", { name: "Modifier la définition", exact: true })).toContainText("Les shows de ce lieu utiliseront cette copie.");
-    await page.getByRole("button", { name: "Annuler", exact: true }).click();
+    // reading a shared definition writes nothing: no copy, no confirmation
+    await expect(editorOf(page)).toContainText("La consulter ne crée aucune copie.");
+    await snap(editorOf(page), "desktop-shared-open");
+    await editorOf(page).getByRole("button", { name: "Fermer", exact: true }).click();
+    await expect(editorOf(page)).toHaveCount(0);
     await expect(fromLibrary).toBeFocused();
+    expect((await command<{ definitions: { id: string }[] }>(request, "library.list")).definitions.some(({ id }) => id === `venue/${filename}`)).toBe(false);
     const fixture = async () => (await command<{ id: string; definition: { id: string; mode: string } }[]>(request, "venue.fixture.list"))
       .find(({ id }) => id === fixedId)?.definition;
     expect(await fixture()).toMatchObject({ id: shared, mode: "Pixels" });
@@ -874,12 +878,11 @@ test("edits the effective shared definition from Library and the patched mode fr
     await page.setViewportSize({ width: 390, height: 844 });
     await openPage(page, "Lieu", true);
     await page.getByRole("button", { name: "Modifier la définition de Barre test éditeur", exact: true }).click();
-    await page.getByRole("button", { name: "Créer la copie et modifier", exact: true }).click();
     const editor = editorOf(page);
     await expect(editor.getByRole("tab", { name: "Modes" })).toHaveAttribute("aria-selected", "true");
     await expect(editor.getByRole("textbox", { name: "Nom du mode" })).toHaveValue("Pixels");
     await snap(editor, "phone-patched-definition");
-    expect(await fixture()).toMatchObject({ id: `venue/${filename}`, mode: "Pixels" });
+    expect(await fixture()).toMatchObject({ id: shared, mode: "Pixels" });
 
     await editor.getByRole("tab", { name: "Canaux" }).click();
     for (const [position, component] of ["Red", "Green", "Blue"].entries()) {
@@ -895,6 +898,10 @@ test("edits the effective shared definition from Library and the patched mode fr
       await head.getByRole("checkbox", { name: `${position + 1} · Emitter ${name}` }).check();
     }
     await editor.getByRole("button", { name: "Vérifier avant d’enregistrer" }).click();
+    await expect(editor.getByRole("button", { name: "Modifier pour tous", exact: true })).toBeVisible();
+    await editor.getByRole("button", { name: "Copie pour ce lieu", exact: true }).click();
+    await expect(editor.getByText("Dossier privé du lieu", { exact: true })).toBeVisible();
+    expect(await fixture()).toMatchObject({ id: `venue/${filename}`, mode: "Pixels" });
     await editor.getByRole("button", { name: "Enregistrer la définition" }).click();
     await expect(editor.getByRole("status").filter({ hasText: "Définition enregistrée." })).toBeVisible();
     const channels = await command<{ id: string; channels: { color?: string }[] }[]>(request, "venue.fixture.channels");
@@ -907,6 +914,56 @@ test("edits the effective shared definition from Library and the patched mode fr
     await command(request, "venue.fixture.delete", { id: fixedId });
     await command(request, "library.delete", { id: shared });
   }
+});
+
+test("edits a used shared definition for everyone: renaming a function writes no copy and no DMX report", async ({ page, request }) => {
+  const model = "Lyre gobo partagée";
+  const filename = "test-editor-shared-gobo.qxf";
+  const shared = `shared/${filename}`;
+  const xml = `<FixtureDefinition><Manufacturer>${manufacturer}</Manufacturer><Model>${model}</Model><Type>Moving Head</Type>
+    <Channel Name="Dimmer" Preset="IntensityDimmer"/>
+    <Channel Name="Gobo"><Group Byte="0">Gobo</Group><Capability Min="0" Max="127">Open</Capability><Capability Min="128" Max="255">Dots</Capability></Channel>
+    <Mode Name="Standard"><Channel Number="0">Dimmer</Channel><Channel Number="1">Gobo</Channel></Mode>
+    </FixtureDefinition>`;
+  await command(request, "fixture.definition.add", { name: filename, xml });
+  await command(request, "venue.fixture.put", { fixture: { id: fixedId, name: "Lyre test partagée", manufacturer, model, mode: "Standard", universe: 2, address: 201 } });
+  const writes: string[] = [];
+  page.on("request", (call) => {
+    const name = /\/commands\/(library\.(?:duplicate|edit|delete)|fixture\.definition\.add)$/.exec(call.url())?.[1];
+    if (name && !(call.postDataJSON() as { dryRun?: boolean } | null)?.dryRun) writes.push(name);
+  });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await openLibrary(page);
+  await page.getByRole("button", { name: `Modifier la définition de ${manufacturer} ${model}`, exact: true }).click();
+  const editor = editorOf(page);
+  await editor.getByRole("tab", { name: "Canaux" }).click();
+  await editor.getByRole("combobox", { name: "Canal", exact: true }).selectOption({ label: "2 · Gobo" });
+  const ranges = editor.getByRole("textbox", { name: "Nom de la plage", exact: true });
+  await expect(ranges.nth(1)).toHaveValue("Dots");
+  expect(writes, "opening and editing the draft writes nothing").toEqual([]);
+  await ranges.nth(1).fill("Stars");
+  await editor.getByRole("button", { name: "Vérifier avant d’enregistrer" }).click();
+  const everyone = editor.getByRole("button", { name: "Modifier pour tous", exact: true });
+  await expect(everyone).toBeVisible();
+  await expect(editor.getByRole("button", { name: "Copie pour ce lieu", exact: true })).toBeVisible();
+  await expect(editor.getByRole("heading", { name: "Enregistrer une définition partagée" })).toBeFocused();
+  await snap(editor, "desktop-shared-choice");
+  await everyone.click();
+  await expect(editor.getByText("Fichier partagé de la bibliothèque", { exact: true })).toBeVisible();
+  await expect(editor.getByRole("heading", { name: "Autres lieux touchés" })).toBeVisible();
+  await expect(editor.getByText("Report DMX", { exact: true })).toHaveCount(0);
+  await snap(editor, "desktop-shared-review");
+  expect(writes).toEqual([]);
+  await editor.getByRole("button", { name: "Enregistrer la définition" }).click();
+  await expect(editor.getByRole("status").filter({ hasText: "Définition enregistrée." })).toBeVisible();
+  expect(writes).toEqual(["library.edit"]);
+  const saved = await command<{ xml: string }>(request, "library.get", { id: shared });
+  expect(saved.xml).toContain("Stars");
+  expect(saved.xml).not.toContain("Dots");
+  const library = await command<{ definitions: { id: string }[] }>(request, "library.list");
+  expect(library.definitions.some(({ id }) => id === `venue/${filename}`)).toBe(false);
+  const fixtures = await command<{ id: string; definition: { id: string; mode: string } }[]>(request, "venue.fixture.list");
+  expect(fixtures.find(({ id }) => id === fixedId)?.definition).toMatchObject({ id: shared, mode: "Standard" });
 });
 
 test("keeps an in-flight definition copy and old library rows bound to their original venue", async ({ page, request }) => {
@@ -958,7 +1015,8 @@ test("keeps an in-flight definition copy and old library rows bound to their ori
 
     const copyResponse = page.waitForResponse("**/commands/library.duplicate");
     copyResponse.catch(() => undefined); // not awaited when the copy fails: its rejection must not go unhandled
-    await page.getByRole("button", { name: "Créer la copie et modifier", exact: true }).click();
+    await editorOf(page).getByRole("button", { name: "Vérifier avant d’enregistrer", exact: true }).click();
+    await editorOf(page).getByRole("button", { name: "Copie pour ce lieu", exact: true }).click();
     await copyReady;
     holdRows = true;
     await command(request, "show.venue.set", { venue: other.venue });
@@ -973,7 +1031,7 @@ test("keeps an in-flight definition copy and old library rows bound to their ori
     releaseCopy();
     await copyResponse;
     await warning.getByRole("button", { name: "Fermer", exact: true }).click();
-    expect(editorOpened).toBe(0);
+    expect(editorOpened).toBe(1); // read once on opening, never on the copy answered after the venue changed
     await expect(editorOf(page)).toHaveCount(0);
     await expect(edit).toBeDisabled();
     releaseRows();
