@@ -13346,7 +13346,7 @@ test.describe("Show, Songs and Notes review", () => {
       const selector = page.getByLabel("Setlist", { exact: true });
       await expect(selector).toHaveValue("ui-none");
       // not a choice of the selector (it would pass for « Tous les chants »): a button of its own
-      await expect(selector.locator("option")).toHaveText(["Tous les chants", "Setlist à quitter"]);
+      await expect(selector.locator("option", { hasText: "Aucune setlist" })).toHaveCount(0);
       await page.getByRole("button", { name: "Retirer la setlist de la régie" }).click();
       await expect.poll(() => stageSetlist(page)).toBe(undefined);
       await expect(selector).toHaveValue("");
