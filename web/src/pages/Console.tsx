@@ -304,6 +304,8 @@ export function ConsolePage(): ReactElement {
   const [error, setError] = useState("");
   /** The channel whose value is explained (dmx.explain), read again every second while open. */
   const [explained, setExplained] = useState<number | null>(null);
+  /** The functions of the channel explained, from the section it was opened in (two fixtures can overlap on one address). */
+  const [explainedRanges, setExplainedRanges] = useState<NamedRange[] | undefined>();
   /** Stable: the panel's Escape listener is added once, not at every render. */
   const closeWhy = useCallback(() => setExplained(null), []);
   const [why, setWhy] = useState<Explain | null>(null);
@@ -442,7 +444,7 @@ export function ConsolePage(): ReactElement {
     const valueText = name?.ranges?.length ? `${cursor} — ${activeFunction(name.ranges, cursor)?.full ?? t.noFunction}` : undefined;
     return (
       <div key={ch} className={`ch${isParked ? " parked" : ""}${explained === ch ? " explained" : ""}`} title={name ? `${name.fixture} · ${name.channel}` : undefined}>
-        <button className="num" aria-label={`${t.whyChannel} ${ch}`} aria-pressed={explained === ch} onClick={() => setExplained(explained === ch ? null : ch)}>
+        <button className="num" aria-label={`${t.whyChannel} ${ch}`} aria-pressed={explained === ch} onClick={() => (setExplainedRanges(name?.ranges), setExplained(explained === ch ? null : ch))}>
           {ch}
         </button>
         <input
@@ -503,7 +505,7 @@ export function ConsolePage(): ReactElement {
         )}
       </section>
       {patch !== null && fixtures.length === 0 && <p className="hint">{t.noPatchHere}</p>}
-      {why && why.channel === explained && why.universe === universe && <WhyPanel key={`${why.universe}.${why.channel}`} why={why} fn={names.get(why.channel)?.ranges && activeFunction(names.get(why.channel)!.ranges!, why.value)?.full} onClose={closeWhy} onError={(message) => shown.current === why.universe && setError(message)} onRelease={why.parked !== undefined ? () => release(why.channel) : undefined} />}
+      {why && why.channel === explained && why.universe === universe && <WhyPanel key={`${why.universe}.${why.channel}`} why={why} fn={explainedRanges && activeFunction(explainedRanges, why.value)?.full} onClose={closeWhy} onError={(message) => shown.current === why.universe && setError(message)} onRelease={why.parked !== undefined ? () => release(why.channel) : undefined} />}
       {(!why || why.channel !== explained || why.universe !== universe) && <p className="hint">{t.whyChannelHelp}</p>}
       {byFixture ? (
         <div className="channels by-fixture">
