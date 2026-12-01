@@ -130,6 +130,38 @@ test.describe("the raw channels grid, after the interface review", () => {
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
   });
 
+  test("7. the automatic add only follows newly ticked fixtures, leaves the chosen channel, and stops once its column is removed", async ({ page, request }) => {
+    await loginWithPin(page);
+    await openTemplate(page, "Gobo / optique seul");
+    const editor = page.locator(".look-editor");
+    const channel = editor.getByLabel("canal", { exact: true });
+    const columns = editor.locator(".raw-steps thead th .raw-column-fixtures, .raw-steps thead th:has(button)");
+    await editor.getByRole("checkbox", { name: "Gobo Un" }).check();
+    await expect(editor.getByLabel("pas 1 · Gobo Un · Gobo Wheel", { exact: true })).toBeVisible();
+    await expect(channel).toHaveValue("Gobo Wheel"); // an automatic add does not move the choice
+    await channel.selectOption("Zoom");
+    await editor.getByRole("checkbox", { name: "Gobo Deux" }).check();
+    await expect(editor.getByLabel("pas 1 · Gobo Wheel (2 projecteurs)", { exact: true })).toBeVisible();
+    await expect(channel).toHaveValue("Zoom"); // still the user's
+    // unticking removes nothing, and ticking it again adds nothing twice
+    await editor.getByRole("checkbox", { name: "Gobo Deux" }).uncheck();
+    await expect(editor.getByLabel("pas 1 · Gobo Wheel (2 projecteurs)", { exact: true })).toBeVisible();
+    // the column removed by hand: no more automatic add, whoever is ticked
+    await editor.getByRole("button", { name: /^Supprimer Gobo Wheel/ }).click();
+    await expect(editor.locator(".raw-steps")).toHaveCount(0);
+    await editor.getByRole("checkbox", { name: "Spot 1" }).check();
+    await editor.getByRole("checkbox", { name: "Gobo Deux" }).check();
+    await expect(editor.locator(".raw-steps")).toHaveCount(0);
+    await expect(columns).toHaveCount(0);
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+    // an existing look reopened: ticking a fixture adds nothing
+    await putDimmerLook(request, "rg-solo", "RG Solo", { "rg-a": 100 });
+    await page.getByRole("button", { name: "Modifier RG Solo" }).click();
+    await editor.getByRole("checkbox", { name: "Gobo Deux" }).check();
+    await expect(editor.locator(".raw-steps thead th:has(button)")).toHaveCount(1);
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
   test("5. a gobo look lists the optics first, « 3 sur 5 » for the fixtures, a number only for a duplicated name", async ({ page }) => {
     await loginWithPin(page);
     await openTemplate(page, "Gobo / optique seul");

@@ -117,7 +117,7 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
     : targetsNamed(all, picked, chosen);
   const fresh = wanted.filter(({ target }) => !value?.targets.some((x) => x.fixture === target.fixture && x.offset === target.offset));
   const add = () => addTargets(chosen, fresh);
-  const addTargets = (name: string, list: typeof fresh) => {
+  const addTargets = (name: string, list: typeof fresh, auto = false) => {
     if (!list.length) return;
     const starts = list.map(({ channel }) => defaultRawValue(channel));
     const targets = list.map((x) => x.target);
@@ -129,18 +129,25 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
     onChange(next);
     // the next channel not yet on every ticked fixture is offered: adding the channels of a model is a run of clicks
     const later = names.slice(names.findIndex((n) => n.name === name) + 1).find((n) => targetsNamed(all, picked, n.name).some(({ target }) => !value?.targets.some((x) => x.fixture === target.fixture && x.offset === target.offset)));
-    if (later) setChannelName(later.name);
+    if (later && !auto) setChannelName(later.name); // an add the editor makes itself leaves the user's choice where it is
     setAdded({ channel: name === DIMMER_FUNCTION ? t.partial.fnDimmer : name, count: list.length });
   };
-  // a gobo or dimmer template: the channel it is about comes with the fixtures, one click less (the ones it leaves out stay to pick)
+  // a gobo or dimmer template: the channel it is about comes with the fixtures ticked since, one click less (the ones it leaves
+  // out stay to pick). Only for a look the editor opened empty, and not any more once its column was removed by hand.
+  const ticked = useRef<string[]>([]);
+  const startedEmpty = useRef(value === undefined);
+  const autoOff = useRef(false);
   useEffect(() => {
-    if (!preset || !presetName) return;
-    addTargets(presetName, targetsNamed(all, picked, presetName).filter(({ target }) => !value?.targets.some((x) => x.fixture === target.fixture && x.offset === target.offset)));
+    const newly = picked.filter((id) => !ticked.current.includes(id));
+    ticked.current = picked;
+    if (!preset || !presetName || !startedEmpty.current || autoOff.current || !newly.length) return;
+    addTargets(presetName, targetsNamed(all, newly, presetName).filter(({ target }) => !value?.targets.some((x) => x.fixture === target.fixture && x.offset === target.offset)), true);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- when the ticked fixtures change, not at every edit of the look
   }, [picked]);
   const removeColumn = (c: RawColumn) => {
     if (!value) return;
     setAdded(undefined);
+    if (preset && (preset === "dimmer" ? c.channel?.attribute === "intensity" : /gobo/i.test(c.name))) autoOff.current = true; // the user does not want the template's channel
     const drop = new Set(c.at);
     const targets = value.targets.filter((_, i) => !drop.has(i));
     onChange(targets.length ? { ...value, targets, steps: value.steps.map((row) => row.filter((_, i) => !drop.has(i))) } : undefined);
