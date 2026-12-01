@@ -93,14 +93,26 @@ describe("look.put and look.preview: the colour choice per fixture", () => {
   });
 
   it("gives the choice back when the deleted fixture is put back from « Récemment supprimés », and says the looks changed", async () => {
+    const venue = plugin.runtime.venue;
+    const canvas = (id: string, ...fixtures: string[]) => venue.canvases.put({ id, name: id, topology: "line", cells: fixtures.length, render: fixtures.map((fixture, i) => ({ from: i, to: i, targets: [{ fixture, head: -1 }] })) });
+    canvas("c2", "a", "b");
     await run("look.put", { look: look({ fixtureColour: { b: "others" } }) });
-    plugin.runtime.venue.canvases.put({ id: "c", name: "c", topology: "line", cells: 2, render: ["a", "c"].map((fixture, i) => ({ from: i, to: i, targets: [{ fixture, head: -1 }] })) });
+    await run("look.put", { look: look({ id: "gone", name: "Gone", canvas: "c2", fixtureColour: { b: "off" } }) });
+    await run("look.put", { look: look({ id: "plain", name: "Plain", fixtureColour: { b: "off" } }) });
+    canvas("c", "a", "c");
+    canvas("c2", "a");
     expect(plugin.commands.get("venue.fixture.delete")?.changes).to.include("looks");
     await run("venue.fixture.delete", { id: "b" });
     expect((await run("look.get", { id: "l" })) as object).to.not.have.property("fixtureColour");
+    // put back on the canvas of « l » and « plain »; « plain » has lost its colour technique meanwhile
+    canvas("c", "a", "b", "c");
+    await run("look.put", { look: look({ id: "plain", name: "Plain", technique: { kind: "aucune" } }) });
     const gone = (await run("history.deleted", { collection: "fixtures" })) as { id: string; stamp: string }[];
     await run("history.restore", { collection: "fixtures", id: "b", stamp: gone.find((g) => g.id === "b")!.stamp });
-    expect(((await run("look.get", { id: "l" })) as { fixtureColour?: object }).fixtureColour).to.deep.equal({ b: "others" });
+    const choices = async (id: string) => ((await run("look.get", { id })) as { fixtureColour?: object }).fixtureColour;
+    expect(await choices("l")).to.deep.equal({ b: "others" });
+    expect(await choices("gone"), "its canvas no longer reaches the fixture").to.equal(undefined);
+    expect(await choices("plain"), "no colour technique any more").to.equal(undefined);
   });
 
   it("venue.fixture.channels says which fixture « Éteint » cannot turn off (no dimmer, no colour, no closed shutter)", async () => {

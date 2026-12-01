@@ -107,10 +107,18 @@ export function registerHistoryCommands(common: ShowCommandScope, { looksOn, put
         // a freeze that cannot be given back (its definition gone) loses neither the absence nor the rest position: it is said
         let lockLost = "";
         if (forgotten.lock) await reg.invoke("motion.freeze", { fixtures: [i], level: forgotten.lock }, systemContext()).catch((e: Error) => { lockLost = e.message; });
-        // the looks' colour choices on it, given back to the looks still there (a choice already made again stays)
+        // the looks' colour choices on it, given back to the looks still there that can still make one: a colour technique,
+        // a canvas reaching the fixture (a choice already made again stays)
+        const reaches = (canvas: string): boolean => {
+          try {
+            return venue.cellTargets(canvas).some((cell) => cell.some((t) => t.fixture === i));
+          } catch {
+            return false; // an unknown canvas reaches nothing
+          }
+        };
         for (const [lookId, choice] of Object.entries(forgotten.colours ?? {})) {
           const look = show.looks.get(lookId);
-          if (look && !look.fixtureColour?.[i]) show.looks.put({ ...look, fixtureColour: { ...look.fixtureColour, [i]: choice } });
+          if (look && look.technique.kind !== "aucune" && reaches(look.canvas) && !look.fixtureColour?.[i]) show.looks.put({ ...look, fixtureColour: { ...look.fixtureColour, [i]: choice } });
         }
         const { [i]: _used, ...others } = show.settings.forgottenFixtures;
         show.saveSettings({
