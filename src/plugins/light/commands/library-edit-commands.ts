@@ -275,7 +275,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       // As venue.modelRecord: the model the patched names resolve through that venue's aliases, then the
       // definition's names, then its legacy spelling.
       const resolve = (names: { manufacturer: string; model: string }) => model(modelKeyOrUndefined(names.manufacturer, names.model)) ?? model(key) ?? model(legacyKey);
-      visit(use, root, false, records([...fixtures.map((fixture) => resolve(use.targets[fixture.id] ?? fixture)), resolve(old)]), fixtures);
+      visit(use, root, false, records([...fixtures.map((fixture) => resolve(use.targets[fixture.id] ?? fixture)), resolve(use.definition ?? old)]), fixtures);
     }
     return { reviews, groups };
   }
@@ -421,7 +421,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     };
     return { target, copy, writes, corrections: corrections.groups, remaps: impact.remaps, inverse: impact.inverse, relabelled: impact.relabelled, review: {
       id: libraryId(folder, name), file: name, folder, requiresEveryone: folder === "shared", copy,
-      otherVenues: otherVenues.map(({ ids: _ids, targets: _targets, ...use }) => use),
+      otherVenues: otherVenues.map(({ ids: _ids, targets: _targets, definition: _definition, ...use }) => use),
       corrections: corrections.reviews, requiresCorrections: corrections.reviews.some(({ lost }) => lost.length > 0),
       manufacturer: def.manufacturer, model: def.model, usedBy, references, blockers, sharedShows, unchanged, migration,
     } };

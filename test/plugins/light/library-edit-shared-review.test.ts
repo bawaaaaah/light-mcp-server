@@ -284,6 +284,19 @@ describe("shared definitions: review, history and venue settings", () => {
       expect(json(venueFile("default", `models/${key}.json`)).overrides?.wheel?.slots).to.deep.equal({ 64: { off: true } });
     });
 
+    it("leaves a venue without fixtures alone where an alias sends the model elsewhere", async () => {
+      const elsewhere = await venueWith("Aliased away", {
+        [`aliases/${key}.json`]: { id: key, from: { manufacturer: "Synthetic", model: "Review Wash" }, to: { manufacturer: "Synthetic", model: "Other Wash" }, modes: {} },
+        [`models/${key}.json`]: { id: key, manufacturer: "Synthetic", model: "Review Wash", overrides: slot },
+      });
+      const opened = await open();
+      withOrange(opened);
+      const reviewed = await plan(opened, confirmAll);
+      expect(reviewed.otherVenues.map(({ venue }) => venue)).not.to.include(elsewhere);
+      await run("library.edit", { source: shared, draft: opened.draft, version: opened.version, token: reviewed.token, ...confirmAll });
+      expect(json(venueFile(elsewhere, `models/${key}.json`)).overrides?.wheel?.slots).to.deep.equal({ 64: { off: true } });
+    });
+
     it("carries the model record of a venue where no fixture is patched with the file", async () => {
       const elsewhere = await venueWith("Unpatched elsewhere", { [`models/${key}.json`]: { id: key, manufacturer: "Synthetic", model: "Review Wash", overrides: slot } });
       const opened = await open();

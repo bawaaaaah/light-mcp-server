@@ -20,6 +20,7 @@ import { showsOnVenue } from "../data/show-folders.js";
 export { readDefinitionText };
 import { definitionDirsFor, patchModels, resolveModels } from "../data/archive-fixtures.js";
 import { AliasSchema, aliasLookup, aliasTarget } from "./aliases.js";
+import { modelKeyOrUndefined } from "./overrides.js";
 
 export type LibraryFolder = "venue" | "shared";
 
@@ -242,7 +243,12 @@ export function restoreDirOf(dataRoot: string, entry: TrashEntry): { dir: string
 /** Another venue resolving a library file: its name (by its shows), its fixtures and the modes they use. */
 export interface VenueUse { venue: string; name: string; fixtures: string[]; modes: string[] }
 /** The fixture files of such a venue, and the model each resolves through that venue's aliases. */
-export interface VenueUsers { ids: string[]; targets: Record<string, { manufacturer: string; model: string }> }
+export interface VenueUsers {
+  ids: string[];
+  targets: Record<string, { manufacturer: string; model: string }>;
+  /** With `records`: the definition's names as this venue resolves them through its aliases. */
+  definition?: { manufacturer: string; model: string };
+}
 interface UsingOptions {
   withIds?: boolean;
   records?: { keys: readonly string[]; names: { manufacturer: string; model: string } };
@@ -281,12 +287,17 @@ export function otherVenuesUsing(dataRoot: string, current: string, full: string
         const to = aliasTarget(lookup, f);
         return hit.some((m) => sameName(m.manufacturer, to.manufacturer) && sameName(m.model, to.model)) ? [{ id: f.id, name: f.name, mode: to.mode ?? f.mode, to }] : [];
       });
-      const ids = opts.withIds && { ids: users.map((f) => f.id).sort(), targets: Object.fromEntries(users.map((f) => [f.id, { manufacturer: f.to.manufacturer, model: f.to.model }])) };
+      // The definition's own names as this venue reads them: through its aliases first, as Venue.modelRecord does.
+      const records = opts.records;
+      const self = records && aliasTarget(lookup, records.names);
+      const named = self && { manufacturer: self.manufacturer, model: self.model };
+      const ids = opts.withIds && { ids: users.map((f) => f.id).sort(), targets: Object.fromEntries(users.map((f) => [f.id, { manufacturer: f.to.manufacturer, model: f.to.model }])),
+        ...(named && { definition: named }) };
       if (!users.length) {
         // A model correction kept for this file, though no fixture is patched with it now (decision of 2026-12-01).
-        const records = opts.records;
-        const kept = records && records.keys.some((key) => lstatSync(path.join(venues, v, "models", `${key}.json`), { throwIfNoEntry: false })?.isFile());
-        const resolves = kept && path.resolve(resolveModels(definitionDirsFor(dataRoot, v), [records.names])[0]?.full ?? "") === target;
+        const keys = self?.alias ? [modelKeyOrUndefined(self.manufacturer, self.model)].filter((key) => key !== undefined) : records?.keys ?? [];
+        const kept = named && keys.some((key) => lstatSync(path.join(venues, v, "models", `${key}.json`), { throwIfNoEntry: false })?.isFile());
+        const resolves = kept && path.resolve(resolveModels(definitionDirsFor(dataRoot, v), [named])[0]?.full ?? "") === target;
         return resolves ? [{ venue: v, name: venueName(dataRoot, v), fixtures: [], ...ids, modes: [] }] : [];
       }
       return [{ venue: v, name: venueName(dataRoot, v), fixtures: users.map((f) => f.name).sort(), ...ids, modes: [...new Set(users.map((f) => f.mode))].sort() }];
