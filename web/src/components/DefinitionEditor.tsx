@@ -96,10 +96,10 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
   const errorBox = useRef<HTMLParagraphElement>(null);
   const reviewTitle = useRef<HTMLHeadingElement>(null);
   const previewButton = useRef<HTMLButtonElement>(null);
-  const inPlace = source.kind === "library" && source.action === "edit";
-  const sharedFile = inPlace && opened?.folder === "shared";
+  const privateFile = source.kind === "library" && source.action === "edit";
+  const sharedFile = privateFile && opened?.folder === "shared";
   const template = source.kind === "library" && source.action === "copy";
-  const available = inPlace ? sections : sections.slice(0, -1);
+  const available = privateFile ? sections : sections.slice(0, -1);
   const newId = (stem: string) => `new-${stem}-${++count.current}`;
   const ready = draft ? draftReadiness(draft) : undefined;
   const migrationPending = review && !sameMigrationOptions(migrationOptions, review.change.migrationOptions);
@@ -225,7 +225,8 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
     body.current?.scrollTo(0, 0);
     window.requestAnimationFrame(() => reviewTitle.current?.focus({ preventScroll: true }));
   };
-  const preview = (change: Change) => void run(() => requestReview(change));
+  // A shared file restores in place, for everyone, like the save it undoes.
+  const preview = (change: Change) => void run(() => requestReview(change.kind === "restore" && sharedFile ? { ...change, args: { ...change.args, everyone: true } } : change));
   /** « Copie pour ce lieu »: the existing same-name copy, then the review of the draft against it. */
   const copyForVenue = () => void run(async () => {
     if (source.kind !== "library" || !draft) return;
@@ -260,8 +261,8 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
     });
   };
   const restore = async (previous: string) => {
-    if (!inPlace || !opened || sourceUnverified || (dirty && !(await askConfirm(texts, t.discard, { signal: unmounted() })))) return;
-    preview({ kind: "restore", args: { id: source.id, previous, version: opened.version, ...(sharedFile && { everyone: true }) } });
+    if (!privateFile || !opened || sourceUnverified || (dirty && !(await askConfirm(texts, t.discard, { signal: unmounted() })))) return;
+    preview({ kind: "restore", args: { id: source.id, previous, version: opened.version } });
   };
   const focusTab = (next: Section) => {
     setTab(next);
@@ -337,7 +338,7 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
               <>
                 <h3>{t.identity}</h3>
                 {template && <p className="hint">{t.copyHelp}</p>}
-                {inPlace && opened && <p className="hint">{sharedFile ? t.sharedHelp : t.privateHelp}</p>}
+                {privateFile && opened && <p className="hint">{sharedFile ? t.sharedHelp : t.privateHelp}</p>}
                 <div className="qxf-fields">
                   <DraftText label={texts.libraryPage.manufacturer} value={draft.manufacturer} onChange={(manufacturer) => changeDraft({ ...draft, manufacturer })} />
                   <DraftText label={texts.libraryPage.colModel} value={draft.model} onChange={(model) => changeDraft({ ...draft, model })} />
@@ -429,7 +430,7 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
             </>
           ) : (
             <>
-              {inPlace && opened && (
+              {privateFile && opened && (
                 <button type="button" className="ghost" disabled={busy || dirty} onClick={() => void run(async () => {
                   await downloadLibraryDefinition(source.id);
                 })}>{texts.qxfExport}</button>
