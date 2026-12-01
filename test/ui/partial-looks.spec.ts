@@ -464,7 +464,7 @@ test.describe("the editor: templates, several fixtures, percentages, names", () 
     await expect(page.getByRole("button", { name: "Autres modèles de look" })).toBeFocused();
   });
 
-  test("a dimmer-only look warns that it lights white, and « Rester éteint sans couleur » keeps the lyre off", async ({ page, request }) => {
+  test("a dimmer-only look warns that it lights the fixture alone, and « Rester éteint » keeps the lyre off", async ({ page, request }) => {
     await put(request, raw("pl-dim-blanc", "PL Gradateur blanc", { [DIM]: 153 }));
     await command(request, "look.go", { id: "pl-dim-blanc" });
     expect(await bytes(request, "pl-a")).toMatchObject({ dim: 153 }); // alone: lit at its level
@@ -475,15 +475,15 @@ test.describe("the editor: templates, several fixtures, percentages, names", () 
     const option = editor.locator("fieldset.dimmer-alone");
     const warning = option.locator(".dimmer-alone-warning");
     await expect(warning).toBeVisible();
-    await expect(warning).toContainText("Ce look allume la lyre en blanc");
-    await expect(option.getByRole("radio", { name: "Allumer en blanc" })).toBeChecked();
+    await expect(warning).toHaveText("⚠ Sans look couleur, ce look allume le projecteur seul (une lyre à roue montre la case où est sa roue)");
+    await expect(option.getByRole("radio", { name: "Allumer sans couleur" })).toBeChecked();
     // a colour added to the look: it no longer sets the dimmer alone, the warning goes
     await editor.getByLabel("Technique").selectOption("plat");
     await expect(warning).toHaveCount(0);
     await editor.getByLabel("Technique").selectOption("aucune");
     await expect(warning).toBeVisible();
     // the other value: no white to warn about, and the output follows once saved
-    await option.getByRole("radio", { name: "Rester éteint sans couleur (il s'allume avec un look couleur)" }).check();
+    await option.getByRole("radio", { name: "Rester éteint" }).check();
     await expect(warning).toHaveCount(0);
     await editor.getByRole("button", { name: "Enregistrer", exact: true }).click();
     await expect(editor).toHaveCount(0);
@@ -495,24 +495,24 @@ test.describe("the editor: templates, several fixtures, percentages, names", () 
     expect(await bytes(request, "pl-a")).toMatchObject({ dim: 0 });
   });
 
-  test("« Rester éteint sans couleur » stays visible on a look that also writes a gobo, so it can be undone", async ({ page, request }) => {
+  test("« Rester éteint » stays visible on a look that also writes a gobo, so it can be undone", async ({ page, request }) => {
     await put(request, { ...raw("pl-dim-gobo", "PL Gradateur gobo", { [DIM]: 153, [GOBO]: 20 }), dimmerAlone: "dark" });
     await login(page);
     await openPage(page, "Show");
     await page.getByRole("button", { name: "Modifier PL Gradateur gobo" }).click();
     const option = page.locator(".look-editor fieldset.dimmer-alone");
-    await expect(option.getByRole("radio", { name: "Rester éteint sans couleur (il s'allume avec un look couleur)" })).toBeChecked();
+    await expect(option.getByRole("radio", { name: "Rester éteint" })).toBeChecked();
     await expect(option.locator(".dimmer-alone-warning")).toHaveCount(0);
     await page.locator(".look-editor").getByRole("button", { name: "Fermer", exact: true }).click();
   });
 
-  test("« Rester éteint sans couleur » stays visible on a colour look that carries it", async ({ page, request }) => {
+  test("« Rester éteint » stays visible on a colour look that carries it", async ({ page, request }) => {
     await put(request, { ...RED, id: "pl-red-dark", name: "PL Rouge éteint", dimmerAlone: "dark" });
     await login(page);
     await openPage(page, "Show");
     await page.getByRole("button", { name: "Modifier PL Rouge éteint" }).click();
     const option = page.locator(".look-editor fieldset.dimmer-alone");
-    await expect(option.getByRole("radio", { name: "Rester éteint sans couleur (il s'allume avec un look couleur)" })).toBeChecked();
+    await expect(option.getByRole("radio", { name: "Rester éteint" })).toBeChecked();
     await page.locator(".look-editor").getByRole("button", { name: "Fermer", exact: true }).click();
   });
 
@@ -522,8 +522,8 @@ test.describe("the editor: templates, several fixtures, percentages, names", () 
     await openPage(page, "Show");
     await page.getByRole("button", { name: "Modifier PL Gradateur place" }).click();
     const option = page.locator(".look-editor fieldset.dimmer-alone");
-    const white = option.getByRole("radio", { name: "Allumer en blanc" });
-    const dark = option.getByRole("radio", { name: "Rester éteint sans couleur (il s'allume avec un look couleur)" });
+    const white = option.getByRole("radio", { name: "Allumer sans couleur" });
+    const dark = option.getByRole("radio", { name: "Rester éteint" });
     await expect(option.locator(".dimmer-alone-warning")).toBeVisible();
     const before = [(await white.boundingBox())!.y, (await dark.boundingBox())!.y];
     await dark.check();
@@ -539,7 +539,7 @@ test.describe("the editor: templates, several fixtures, percentages, names", () 
     await expect(editor.locator(".dimmer-alone-warning")).toHaveCount(0); // no channel yet: nothing lights
     await editor.getByRole("checkbox", { name: "Lyre Un" }).check();
     await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
-    await expect(editor.locator(".dimmer-alone-warning")).toContainText("Ce look allume la lyre en blanc");
+    await expect(editor.locator(".dimmer-alone-warning")).toHaveText("⚠ Sans look couleur, ce look allume le projecteur seul (une lyre à roue montre la case où est sa roue)");
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
   });
 
