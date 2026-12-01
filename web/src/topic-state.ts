@@ -7,11 +7,11 @@ export interface TopicStateDeps {
 }
 
 /**
- * Follows a control topic and seeds it by `read` (a command, a route), at the start and whenever the live link comes up (the hub
- * does not replay a topic's last value). Reads are numbered as they start, like command-store.ts's `started`: an answer
- * is used only if it is the latest read and no event came since it started, so an older read never writes after a newer
- * one or after the topic. A read that failed is not retried here (`failed` hears it, unless an event or a newer read came since): the next link-up or event brings the state. Returns
- * the function that stops it.
+ * Follows a control topic and seeds it by `read` (a command, a route), at the start and whenever the live link comes up
+ * (the hub does not replay a topic's last value). Reads are numbered as they start, like command-store.ts's `started`:
+ * an answer is used only if it is the latest read and no event came since it started, so an older read never writes
+ * after a newer one or after the topic. A read that failed is not retried here (`failed` hears it, unless an event or
+ * a newer read came since): the next link-up or event brings the state. Returns the function that stops it.
  */
 export function followTopic<T>(deps: TopicStateDeps, topic: string, read: () => Promise<T>, set: (value: T) => void, failed?: (error: unknown) => void): () => void {
   let started = 0;
