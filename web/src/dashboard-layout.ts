@@ -114,6 +114,12 @@ export function reach(widgets: readonly Box[], heldId: string): { maxY: number; 
   return { maxY: Math.max(floor, self?.y ?? 0), maxBottom: Math.max(floor, self ? self.y + self.h : 0) };
 }
 
+/** Where ↓ puts a widget: a step lower, at most to `maxY` (`reach`), never higher than it is. */
+export const stepDown = (w: Pick<Box, "y">, step: number, r: { maxY: number }): number => Math.max(w.y, Math.min(w.y + step, r.maxY));
+
+/** The height ⇣ gives a widget: a step taller, its bottom at most at `maxBottom` (`reach`), never shorter than it is. */
+export const stepTaller = (w: Pick<Box, "y" | "h">, step: number, r: { maxBottom: number }): number => Math.max(w.h, Math.min(w.h + step, r.maxBottom - w.y));
+
 /** The least height, in cells, a kind of widget can be given: a DCA holds a rail, its level, M, F, the colour dot and its name. */
 export const minHeight = (kind: WidgetKind): number => (kind === "group-fader" ? 3 : 0);
 

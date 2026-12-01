@@ -2,16 +2,18 @@ import { useRef, type ReactElement } from "react";
 import { useT } from "../i18n-context";
 import { isHex, SWATCHES } from "../color";
 import { SetSelect, TargetSelect, type ExclusiveSet, type TargetLists, type TargetReadStates } from "../components/WidgetMenu";
-import { autoColored, confirmable, minHeight, neutral, pressable, shared, type ButtonMode, type Widget } from "../dashboard-layout";
+import { autoColored, confirmable, minHeight, neutral, pressable, shared, stepDown, stepTaller, type ButtonMode, type Widget } from "../dashboard-layout";
 
 const MODES = ["latch", "momentary", "trigger", "toggle"] as const;
 
 /** The panel of the one widget selected while arranging: what it drives, its label, its mode, its place and size. */
-export function WidgetEditor({ w, columns, step, lists, readStates, onRetry, onPatch, onRemove }: {
+export function WidgetEditor({ w, columns, step, reach, lists, readStates, onRetry, onPatch, onRemove }: {
   w: Widget;
   columns: number;
   /** A cell, or a quarter of one off the magnetic grid. */
   step: number;
+  /** How low ↓ and ⇣ may take it: 8 empty rows under the others at most, as a drag (`reach` of dashboard-layout). */
+  reach: { maxY: number; maxBottom: number };
   lists: TargetLists;
   readStates?: TargetReadStates;
   onRetry?: () => void;
@@ -36,11 +38,11 @@ export function WidgetEditor({ w, columns, step, lists, readStates, onRetry, onP
       <button aria-label={t.liveWidgets.moveLeft} title={t.liveWidgets.moveLeft} onClick={() => onPatch({ x: Math.max(0, w.x - step) })}>←</button>
       <button aria-label={t.liveWidgets.moveRight} title={t.liveWidgets.moveRight} onClick={() => onPatch({ x: Math.min(columns - w.w, w.x + step) })}>→</button>
       <button aria-label={t.liveWidgets.moveUp} title={t.liveWidgets.moveUp} onClick={() => onPatch({ y: Math.max(0, w.y - step) })}>↑</button>
-      <button aria-label={t.liveWidgets.moveDown} title={t.liveWidgets.moveDown} onClick={() => onPatch({ y: w.y + step })}>↓</button>
+      <button aria-label={t.liveWidgets.moveDown} title={t.liveWidgets.moveDown} disabled={stepDown(w, step, reach) === w.y} onClick={() => onPatch({ y: stepDown(w, step, reach) })}>↓</button>
       <button aria-label={t.liveWidgets.narrower} title={t.liveWidgets.narrower} onClick={() => onPatch({ w: Math.max(step, w.w - step) })}>⇠</button>
       <button aria-label={t.liveWidgets.wider} title={t.liveWidgets.wider} onClick={() => onPatch({ w: Math.min(columns, w.w + step) })}>⇢</button>
       <button aria-label={t.liveWidgets.shorter} title={t.liveWidgets.shorter} onClick={() => onPatch({ h: Math.max(step, minHeight(w.kind), w.h - step) })}>⇡</button>
-      <button aria-label={t.liveWidgets.taller} title={t.liveWidgets.taller} onClick={() => onPatch({ h: w.h + step })}>⇣</button>
+      <button aria-label={t.liveWidgets.taller} title={t.liveWidgets.taller} disabled={stepTaller(w, step, reach) === w.h} onClick={() => onPatch({ h: stepTaller(w, step, reach) })}>⇣</button>
       <span className="hint" role="img" aria-label={t.liveWidgets.place.replace("{x}", String(w.x)).replace("{y}", String(w.y)).replace("{w}", String(w.w)).replace("{h}", String(w.h))}>
         {w.x},{w.y} · {w.w}×{w.h}
       </span>

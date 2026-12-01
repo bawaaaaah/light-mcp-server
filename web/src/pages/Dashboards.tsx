@@ -822,6 +822,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
           w={sel}
           columns={dash?.columns ?? 12}
           step={step}
+          reach={reach(dash?.widgets ?? [], sel.id)}
           lists={targetLists}
           readStates={listReadStates}
           onRetry={rereadAll}

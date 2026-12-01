@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import { WidgetSchema } from "../src/plugins/light/dashboards/dashboards.js";
-import { added, autoColored, clone, colorOf, confirmable, defaultSize, dragged, dropCell, holdable, holdableOffTrack, KINDS, minHeight, reach, EMPTY_ROWS_BELOW, minimal, restored, neutral, pressable, settle, shared, SUB, targetListOf, targetRequired, type Dashboard, type Drag, type Widget, type WidgetKind } from "../web/src/dashboard-layout.js";
+import { added, autoColored, clone, colorOf, confirmable, defaultSize, dragged, dropCell, holdable, holdableOffTrack, KINDS, minHeight, reach, EMPTY_ROWS_BELOW, stepDown, stepTaller, minimal, restored, neutral, pressable, settle, shared, SUB, targetListOf, targetRequired, type Dashboard, type Drag, type Widget, type WidgetKind } from "../web/src/dashboard-layout.js";
 
 const widget = (id: string, x: number, y: number, w = 2, h = 1, more: Partial<Widget> = {}): Widget => ({ id, kind: "look", x, y, w, h, ...more });
 /** A drag of the widget `w`, taken at (100, 100) px, on cells of 50 × 40 px. */
@@ -89,6 +89,15 @@ describe("dashboard layout", () => {
       expect(dragged({ ...drag(w, "se"), ...reach(ws, "a") }, 100, 100 + 40 * 40, 1, 12)).to.deep.equal({ x: 2, y: 3, w: 2, h: 14 });
       expect(dragged({ ...drag(w, "sw"), ...reach(ws, "a") }, 100, 100 + 40 * 40, 1, 12)).to.deep.equal({ x: 2, y: 3, w: 2, h: 14 });
       expect(dragged({ ...drag(w, "se"), ...reach(ws, "a") }, 100, 100 + 40 * 2, 1, 12).h).to.equal(4); // within it, as before
+      // the ↓ and ⇣ buttons stop at the same place
+      const r = reach(ws, "a"); // maxY 17, maxBottom 17
+      expect(stepDown({ y: 16 }, 1, r)).to.equal(17);
+      expect(stepDown({ y: 17 }, 1, r)).to.equal(17);
+      expect(stepDown({ y: 16.75 }, 0.25, r)).to.equal(17);
+      expect(stepDown({ y: 30 }, 1, r)).to.equal(30); // lower already: stays, never pulled up
+      expect(stepTaller({ y: 3, h: 13 }, 1, r)).to.equal(14);
+      expect(stepTaller({ y: 3, h: 14 }, 1, r)).to.equal(14);
+      expect(stepTaller({ y: 30, h: 2 }, 1, r)).to.equal(2);
       // an upper corner never meets it
       expect(dragged({ ...drag(w, "ne"), maxY: 0, maxBottom: 0 }, 100, 100 + 40, 1, 12)).to.deep.equal({ x: 2, y: 4, w: 2, h: 1 });
     });
