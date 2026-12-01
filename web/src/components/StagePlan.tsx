@@ -256,6 +256,7 @@ export function StagePlan({
     if (f) onFixtureMenu?.(f, at);
   });
   const [orienting, setOrienting] = useState(false);
+  const coarsePointer = typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
   /**
    * The selected fixture, held outside the modes: a click on a fixture selects it (in « Orienter » it
    * starts a turn too), the control panel below the plan lets it go (Escape too, while orienting). Survives leaving a mode.
@@ -362,7 +363,10 @@ export function StagePlan({
     watch.observe(el);
     return () => watch.disconnect();
   }, []);
-  const drawScale = Math.min(drawnWidth / W, (height ?? Infinity) / H);
+  // the frame is wider than the stage when a name needs room past its edge (viewBox): it is that width that fits the screen, so the
+  // ratio of the frame is applied; the names grow the frame, which grows them in turn: it settles in a few renders (floor 0.3)
+  const [frameRatio, setFrameRatio] = useState(1);
+  const drawScale = Math.min((drawnWidth / W) * frameRatio, (height ?? Infinity) / H);
   // a name keeps NAME_PX on screen, however small the drawing is (a phone): the cap only stops an enormous one
   const nameSize = Math.min(height === undefined ? 30 : 48, NAME_PX / drawScale);
   const ghostNameSize = Math.min(48, NAME_PX / drawScale);
@@ -422,6 +426,10 @@ export function StagePlan({
     pad.bottom = Math.max(pad.bottom, y + size * 0.4 - H);
   }
   const [VW, VH] = [W + pad.left + pad.right, H + pad.top + pad.bottom];
+  const wantedRatio = Math.max(0.3, W / VW);
+  useEffect(() => {
+    if (Math.abs(wantedRatio - frameRatio) > 0.005) setFrameRatio(wantedRatio);
+  }, [wantedRatio, frameRatio]);
   // « Placer »: the fixtures without a position wait in a row in front of the stage, which a tall plan puts below the fold of its
   // own scroll area: bring them into view as placing starts, so the first drag begins from something on screen
   const waiting = layout.unplaced > 0;
@@ -1198,6 +1206,7 @@ export function StagePlan({
           const menu = onFixtureMenu && !drawing ? fixtureMenu(f.id) : undefined;
           const eyePlacement = initialPlacing && Boolean(onMove);
           const hitRadius = 18 / drawScale;
+          const touchSide = 44 / drawScale; // a finger: the touch zone is 44 px on screen, whatever the size of the drawing
           return (
             <g
               key={f.id}
@@ -1273,12 +1282,13 @@ export function StagePlan({
               {!front && !f.absent && f.position?.uncertainty && (
                 <circle className="plan-position-uncertainty" data-position-uncertainty={f.id} cx={sx(p.x)} cy={sy(p.y)} r={scale * f.position.uncertainty.xy} aria-hidden="true" pointerEvents="none" />
               )}
+              {coarsePointer && <rect className="fixture-hit" x={sx(p.x) - touchSide / 2} y={sy(p.y) - touchSide / 2} width={touchSide} height={touchSide} fill="transparent" aria-hidden="true" />}
               {eyePlacement && <circle cx={sx(p.x)} cy={sy(p.y)} r={hitRadius} fill="transparent" aria-hidden="true" />}
               <g transform={body}>
                 {cols.map((c, i) => (
                   <rect key={i} x={x0 + i * cw} y={y0} width={i < cols.length - 1 ? cw + 0.6 : cw} height={h} fill={c} />
                 ))}
-                <rect className="bar-outline" x={x0} y={y0} width={w} height={h} fill="none" pointerEvents="none" stroke="#4a5060" strokeWidth={0.5} />
+                <rect className="bar-outline" x={x0} y={y0} width={w} height={h} fill="none" pointerEvents="none" stroke="#8b93a7" strokeWidth={1} vectorEffect="non-scaling-stroke" />
                 {isSelected && <rect className="selection" x={x0 - 4} y={y0 - 4} width={w + 8} height={h + 8} fill="none" />}
                 {f.id in strobe && !f.absent && cols.some((c) => c !== "#000000") && <rect className="strobe-outline" x={x0 - 3} y={y0 - 3} width={w + 6} height={h + 6} fill="none" />}
               </g>

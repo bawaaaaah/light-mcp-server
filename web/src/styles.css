@@ -8087,3 +8087,14 @@ button.position-button.on {
     margin: 0;
   }
 }
+
+/* The error line of a menu does nothing when clicked (only the page-level .error closes on click): no pointer for it */
+.widget-menu .error {
+  cursor: default;
+}
+/* Phone: the plan's mode switches are 44 px high, so they get a gap a thumb can tell apart (« Orienter » next to « Dessiner une zone ») */
+@media (max-width: 600px), (pointer: coarse) {
+  .stage-plan > .row {
+    gap: 0.5em 1.2em;
+  }
+}
