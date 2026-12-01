@@ -11,7 +11,7 @@ const FLOOR = 43.5;
 const EXCEPTIONS: { selector: string; why: string }[] = [];
 
 const look = { id: "touch-floor-look", name: "Look du plancher tactile", canvas: "touch-floor-canvas", technique: { kind: "aucune" }, move: { shape: "fixe" } };
-const canvas = { id: look.canvas, name: "Un spot", topology: "line", cells: 1, render: [{ from: 0, to: 0, targets: [{ fixture: "spot", head: -1 }] }] };
+const canvas = { id: look.canvas, name: "Plancher tactile", topology: "line", cells: 1, render: [{ from: 0, to: 0, targets: [{ fixture: "spot", head: -1 }] }] };
 
 async function desk(page: Page, name: string, data: unknown): Promise<void> {
   const response = await page.request.post(`/api/plugins/light/commands/${name}`, { headers: { authorization: "Bearer ui-test-token" }, data });

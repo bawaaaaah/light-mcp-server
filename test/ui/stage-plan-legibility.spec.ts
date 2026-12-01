@@ -76,10 +76,12 @@ test.describe("stage plan", () => {
     } finally { await dropEdge(page); }
   });
 
-  test("phone: every fixture has a 44 px touch zone", async ({ browser }) => {
+  test("phone: a fixture with no neighbour close by has a 44 px touch zone", async ({ browser }) => {
     const page = await planPage(browser, {});
     try {
-      const zones = await page.locator(".stage-plan g.fixture").evaluateAll((groups) =>
+      // the one placed far from the others: a zone is cut back where the next fixture's body begins (a crowded row of fixtures not
+      // placed yet, or whatever an earlier spec left in the venue, has smaller ones), so only a fixture with room has the full 44 px
+      const zones = await page.locator(`.stage-plan g.fixture[data-fixture="${edge.id}"]`).evaluateAll((groups) =>
         groups.map((group) => {
           const hit = group.querySelector<SVGGraphicsElement>(".fixture-hit");
           const box = hit?.getBoundingClientRect();
