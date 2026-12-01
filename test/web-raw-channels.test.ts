@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { channelsByName, columnsOf, DIMMER_FUNCTION, defaultRawValue, fromPercent, missingFor, opticsFirst, rawClassOfTarget, splitKeysOf, targetsNamed, toPercent, type FixtureInfo } from "../web/src/raw-channels.js";
+import { channelsByName, columnsOf, DIMMER_FUNCTION, defaultRawValue, dimmerOf, fromPercent, missingFor, opticsFirst, rawClassOfTarget, splitKeysOf, targetsNamed, toPercent, type FixtureInfo } from "../web/src/raw-channels.js";
 
 const gobo = { offset: 5, name: "Gobo Wheel", attribute: "other", ranges: [{ min: 0, max: 9, name: "Open" }, { min: 10, max: 19, name: "Dots" }, { min: 40, max: 255, name: "Shake" }] };
 const dimmer = { offset: 7, name: "Dimmer", attribute: "intensity" };
@@ -50,10 +50,10 @@ describe("raw channels: by name on several fixtures", () => {
 
   it("makes one column of the same channel on several fixtures, a column of its own for another function set", () => {
     const targets = [{ fixture: "a", offset: 5 }, { fixture: "b", offset: 6 }, { fixture: "a", offset: 7 }];
-    const columns = columnsOf(targets, all, "canal");
+    const columns = columnsOf(targets, all, "canal", false, "Gradateur");
     expect(columns.map((c) => [c.name, c.at, c.fixtures])).to.deep.equal([["Gobo Wheel", [0, 1], ["Lyre A", "Lyre B"]], ["Dimmer", [2], ["Lyre A"]]]);
     const other: FixtureInfo[] = [...all, { id: "d", name: "Lyre D", channels: [{ ...gobo, offset: 5, ranges: [{ min: 0, max: 255, name: "Open" }] }] }];
-    expect(columnsOf([{ fixture: "a", offset: 5 }, { fixture: "d", offset: 5 }], other, "canal")).to.have.length(2);
+    expect(columnsOf([{ fixture: "a", offset: 5 }, { fixture: "d", offset: 5 }], other, "canal", false, "Gradateur")).to.have.length(2);
   });
 
   it("offers each homonymous offset and targets precisely the selected one", () => {
@@ -64,7 +64,7 @@ describe("raw channels: by name on several fixtures", () => {
 
   it("keeps homonymous offsets in separate existing columns even with identical ranges", () => {
     const fixtures = [{ id: "a", name: "Lyre A", channels: [gobo, { ...gobo, offset: 8 }] }];
-    expect(columnsOf([{ fixture: "a", offset: 5 }, { fixture: "a", offset: 8 }], fixtures, "canal").map(({ name, at }) => [name, at]))
+    expect(columnsOf([{ fixture: "a", offset: 5 }, { fixture: "a", offset: 8 }], fixtures, "canal", false, "Gradateur").map(({ name, at }) => [name, at]))
       .to.deep.equal([["6. Gobo Wheel", [0]], ["9. Gobo Wheel", [1]]]);
   });
 
@@ -72,13 +72,13 @@ describe("raw channels: by name on several fixtures", () => {
     const targets = [{ fixture: "a", offset: 5 }, { fixture: "b", offset: 6 }];
     const open = splitKeysOf(targets, all, [[20, 30]]);
     expect(open.size).to.equal(2); // the gobo wheels differ (the two targets): one column per fixture from the start
-    expect(columnsOf(targets, all, "canal", open).map((c) => c.at)).to.deep.equal([[0], [1]]);
+    expect(columnsOf(targets, all, "canal", open, "Gradateur").map((c) => c.at)).to.deep.equal([[0], [1]]);
     // typing makes the values meet: the split stays, nothing is read again
-    expect(columnsOf(targets, all, "canal", open).map((c) => c.at)).to.deep.equal([[0], [1]]);
-    expect(columnsOf(targets, all, "canal").map((c) => c.at)).to.deep.equal([[0, 1]]); // merged only by the caller's choice
+    expect(columnsOf(targets, all, "canal", open, "Gradateur").map((c) => c.at)).to.deep.equal([[0], [1]]);
+    expect(columnsOf(targets, all, "canal", false, "Gradateur").map((c) => c.at)).to.deep.equal([[0, 1]]); // merged only by the caller's choice
     expect(splitKeysOf(targets, all, [[20, 20], [20, 30]]).size).to.equal(2); // differing on one step only
     expect(splitKeysOf(targets, all, [[20, 20]]).size).to.equal(0);
-    expect(columnsOf(targets, all, "canal", true).map((c) => c.at)).to.deep.equal([[0], [1]]);
+    expect(columnsOf(targets, all, "canal", true, "Gradateur").map((c) => c.at)).to.deep.equal([[0], [1]]);
   });
 
   it("the split of two lyres does not move when a fixture with twin channels joins", () => {
@@ -90,11 +90,11 @@ describe("raw channels: by name on several fixtures", () => {
     const now = splitKeysOf(after, fixtures, [[64, 255, 0]]);
     expect([...now].filter((id) => !was.has(id))).to.deep.equal([]); // a and b differed already: nothing new
     // and a split kept from before still holds the same targets once the twins are there
-    expect(columnsOf(after, fixtures, "canal", was).map((c) => c.at)).to.deep.equal([[0], [1], [2]]);
+    expect(columnsOf(after, fixtures, "canal", was, "Gradateur").map((c) => c.at)).to.deep.equal([[0], [1], [2]]);
   });
 
   it("a channel of a fixture with no definition is a column by its number", () => {
-    const [column] = columnsOf([{ fixture: "z", offset: 2 }], all, "canal");
+    const [column] = columnsOf([{ fixture: "z", offset: 2 }], all, "canal", false, "Gradateur");
     expect([column!.name, column!.channel]).to.deep.equal(["canal 3", undefined]);
   });
 
@@ -122,6 +122,22 @@ describe("raw channels: the dimmer is one function", () => {
   it("gathers the dimmers under both names in one column, named by the function, and keeps the fine one apart", () => {
     const columns = columnsOf([{ fixture: "a", offset: 7 }, { fixture: "d", offset: 0 }, { fixture: "d", offset: 1 }], world, "channel", false, "Gradateur");
     expect(columns.map((c) => [c.name, c.at])).to.deep.equal([["Gradateur", [0, 1]], ["Dimmer 1 fine", [2]]]);
+  });
+
+  it("renames only the dimmer columns: « Pan Fine » and « Pan fine » stay what they are", () => {
+    const fine = (id: string, name: string): FixtureInfo => ({ id, name: id, channels: [{ offset: 1, name, attribute: "pan" }] });
+    const two = [fine("p", "Pan Fine"), fine("q", "Pan fine")];
+    const columns = columnsOf([{ fixture: "p", offset: 1 }, { fixture: "q", offset: 1 }], two, "channel", false, "Gradateur");
+    expect(columns.map((c) => [c.name, c.at])).to.deep.equal([["Pan Fine", [0, 1]]]);
+  });
+
+  it("takes the master of a bar with several dimmers, and offers no function when none is named so", () => {
+    const channel = (offset: number, name: string) => ({ offset, name, attribute: "intensity" });
+    const withMaster: FixtureInfo = { id: "m", name: "Barre M", channels: [channel(0, "Dimmer 1"), channel(1, "Dimmer 2"), channel(2, "Master")] };
+    const unclear: FixtureInfo = { id: "u", name: "Barre U", channels: [channel(0, "Dimmer 1"), channel(1, "Dimmer 2")] };
+    expect(dimmerOf(withMaster)?.name).to.equal("Master");
+    expect(dimmerOf(unclear)).to.equal(undefined);
+    expect(targetsNamed([...world, withMaster, unclear], ["a", "m", "u"], DIMMER_FUNCTION).map(({ target }) => target)).to.deep.equal([{ fixture: "a", offset: 7 }, { fixture: "m", offset: 2 }]);
   });
 
   it("tells a fixture a name leaves out, with the dimmer it has instead", () => {
