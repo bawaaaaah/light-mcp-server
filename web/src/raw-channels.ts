@@ -78,9 +78,27 @@ export interface RawColumn {
   name: string;
 }
 
-/** What makes two targets the same channel for a column: its name (and number when homonyms), class and functions. */
-function baseKeyOf(t: RawTarget, channel: ChannelInfo | undefined, homonyms: ReadonlySet<string>): string {
-  return channel ? JSON.stringify([normalizedName(channel.name), homonyms.has(normalizedName(channel.name)) ? t.offset : null, channel.attribute, channel.ranges ?? []]) : `#${t.offset}`;
+/**
+ * The channel that is a fixture's dimmer: its first channel of the intensity attribute, a « fine » one only when it has
+ * nothing else. Models name it differently (« Dimmer », « Dimmer 1 », « Master »): it is one function.
+ */
+export function dimmerOf(fixture: FixtureInfo): ChannelInfo | undefined {
+  const dimmers = fixture.channels.filter((c) => c.attribute === "intensity");
+  return dimmers.find((c) => !/fine/i.test(c.name)) ?? dimmers[0];
+}
+
+/** The choice that stands for the dimmer of every ticked fixture, whatever each model calls it. */
+export const DIMMER_FUNCTION = "function:intensity";
+
+/**
+ * What makes two targets the same channel for a column: its name (and number when homonyms), class and functions. The
+ * dimmer of a fixture is the one function under every name (« Dimmer », « Dimmer 1 »): the same column.
+ */
+function baseKeyOf(t: RawTarget, channel: ChannelInfo | undefined, homonyms: ReadonlySet<string>, fixture?: FixtureInfo): string {
+  if (!channel) return `#${t.offset}`;
+  const twin = homonyms.has(normalizedName(channel.name)); // a name given twice is told apart by its number, as before
+  const isDimmer = !twin && fixture !== undefined && dimmerOf(fixture) === channel;
+  return JSON.stringify([isDimmer ? DIMMER_FUNCTION : normalizedName(channel.name), twin ? t.offset : null, channel.attribute, channel.ranges ?? []]);
 }
 
 /** What names a target in a split set: its fixture and offset, which no other fixture's homonyms can change. */
@@ -96,7 +114,7 @@ export function splitKeysOf(targets: readonly RawTarget[], all: readonly Fixture
   const homonyms = homonymsOf(all.filter((f) => targets.some((t) => t.fixture === f.id)));
   const seen = new Map<string, number[]>();
   targets.forEach((t, index) => {
-    const key = baseKeyOf(t, channelOf(all, t), homonyms);
+    const key = baseKeyOf(t, channelOf(all, t), homonyms, all.find((f) => f.id === t.fixture));
     seen.set(key, [...(seen.get(key) ?? []), index]);
   });
   const out = new Set<string>();
@@ -109,28 +127,43 @@ export function splitKeysOf(targets: readonly RawTarget[], all: readonly Fixture
  * (one value for all of them) unless `split` says otherwise: `true` for every channel, or the set of target ids
  * (splitKeysOf) that stay one column each. Nothing here reads the values: a column never merges or splits by itself.
  */
-export function columnsOf(targets: readonly RawTarget[], all: readonly FixtureInfo[], channelWord: string, split: boolean | ReadonlySet<string> = false): RawColumn[] {
+export function columnsOf(targets: readonly RawTarget[], all: readonly FixtureInfo[], channelWord: string, split: boolean | ReadonlySet<string> = false, dimmerWord = "Dimmer"): RawColumn[] {
   const columns = new Map<string, RawColumn>();
+  const names = new Map<string, Set<string>>();
   const fixtures = new Set(targets.map((t) => t.fixture));
   const homonyms = homonymsOf(all.filter((f) => fixtures.has(f.id)));
   targets.forEach((t, index) => {
     const channel = channelOf(all, t);
     const name = channel ? choiceName(channel, homonyms) : `${channelWord} ${t.offset + 1}`;
-    const base = baseKeyOf(t, channel, homonyms);
+    const base = baseKeyOf(t, channel, homonyms, all.find((f) => f.id === t.fixture));
     const key = split === true || (split !== false && split.has(targetId(t))) ? JSON.stringify([base, index]) : base;
     const column = columns.get(key) ?? { key, at: [], ...(channel ? { channel } : {}), fixtures: [], name };
     column.at.push(index);
     column.fixtures.push(all.find((f) => f.id === t.fixture)?.name ?? t.fixture);
     columns.set(key, column);
+    names.set(key, (names.get(key) ?? new Set()).add(name));
   });
+  // one dimmer under two model names (« Dimmer », « Dimmer 1 »): the column is named by the function
+  for (const [key, column] of columns) if (names.get(key)!.size > 1) column.name = dimmerWord;
   return [...columns.values()];
 }
 
-/** Common channel names across fixtures; homonyms are distinguished by their numbered offsets. */
-export function channelsByName(all: readonly FixtureInfo[], picked: readonly string[]): { name: string; fixtures: number }[] {
+export interface NameChoice {
+  /** What the choice is picked by: the channel's name, or DIMMER_FUNCTION. */
+  name: string;
+  fixtures: number;
+  /** The dimmer function: the names the ticked fixtures give it. */
+  dimmerNames?: string[];
+}
+
+/**
+ * Common channel names across fixtures; homonyms are distinguished by their numbered offsets. When the ticked fixtures
+ * call their dimmer differently (« Dimmer », « Dimmer 1 »), the dimmer function comes first: one choice for all of them.
+ */
+export function channelsByName(all: readonly FixtureInfo[], picked: readonly string[]): NameChoice[] {
   const selected = picked.flatMap((id) => all.filter((f) => f.id === id));
   const homonyms = homonymsOf(selected);
-  const out = new Map<string, { name: string; fixtures: number }>();
+  const out = new Map<string, NameChoice>();
   for (const fixture of selected) {
     for (const channel of fixture.channels) {
       const name = choiceName(channel, homonyms);
@@ -140,12 +173,28 @@ export function channelsByName(all: readonly FixtureInfo[], picked: readonly str
       out.set(key, entry);
     }
   }
-  return [...out.values()];
+  const dimmers = selected.flatMap((f) => dimmerOf(f) ?? []);
+  const dimmerNames = [...new Set(dimmers.map((c) => c.name.trim()))];
+  const function_ = dimmerNames.length > 1 ? [{ name: DIMMER_FUNCTION, fixtures: dimmers.length, dimmerNames }] : [];
+  return [...function_, ...out.values()];
+}
+
+/** The fixtures a choice leaves out, each with the dimmer it has under another name when the choice is a dimmer. */
+export function missingFor(all: readonly FixtureInfo[], picked: readonly string[], name: string): { fixture: string; alike?: string }[] {
+  const has = new Set(targetsNamed(all, picked, name).map(({ target }) => target.fixture));
+  const dimmerChoice = name === DIMMER_FUNCTION || targetsNamed(all, picked, name).some(({ channel }) => channel.attribute === "intensity");
+  return picked.flatMap((id) => {
+    const fixture = all.find((f) => f.id === id);
+    if (!fixture || has.has(id)) return [];
+    const alike = dimmerChoice ? dimmerOf(fixture)?.name : undefined;
+    return [{ fixture: fixture.name, ...(alike ? { alike } : {}) }];
+  });
 }
 
 /** The targets of the chosen channel on each selected fixture. */
 export function targetsNamed(all: readonly FixtureInfo[], picked: readonly string[], name: string): { target: RawTarget; channel: ChannelInfo }[] {
   const selected = picked.flatMap((id) => all.filter((f) => f.id === id));
+  if (name === DIMMER_FUNCTION) return selected.flatMap((f) => { const channel = dimmerOf(f); return channel ? [{ target: { fixture: f.id, offset: channel.offset }, channel }] : []; });
   const homonyms = homonymsOf(selected);
   const key = normalizedName(name);
   return selected.flatMap(({ id, channels }) => {

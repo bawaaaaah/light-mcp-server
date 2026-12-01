@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { channelsByName, columnsOf, defaultRawValue, fromPercent, opticsFirst, rawClassOfTarget, splitKeysOf, targetsNamed, toPercent, type FixtureInfo } from "../web/src/raw-channels.js";
+import { channelsByName, columnsOf, DIMMER_FUNCTION, defaultRawValue, fromPercent, missingFor, opticsFirst, rawClassOfTarget, splitKeysOf, targetsNamed, toPercent, type FixtureInfo } from "../web/src/raw-channels.js";
 
 const gobo = { offset: 5, name: "Gobo Wheel", attribute: "other", ranges: [{ min: 0, max: 9, name: "Open" }, { min: 10, max: 19, name: "Dots" }, { min: 40, max: 255, name: "Shake" }] };
 const dimmer = { offset: 7, name: "Dimmer", attribute: "intensity" };
@@ -101,6 +101,33 @@ describe("raw channels: by name on several fixtures", () => {
   it("tells the class of each target for the partial look's badge", () => {
     const classOf = rawClassOfTarget(all);
     expect([classOf({ fixture: "a", offset: 5 }), classOf({ fixture: "a", offset: 7 }), classOf({ fixture: "z", offset: 1 })]).to.deep.equal(["machine", "dimmer", "machine"]);
+  });
+});
+
+describe("raw channels: the dimmer is one function", () => {
+  const bar: FixtureInfo = { id: "d", name: "Spot 1", channels: [{ offset: 0, name: "Dimmer 1", attribute: "intensity" }, { offset: 1, name: "Dimmer 1 fine", attribute: "intensity" }, { offset: 2, name: "Gobo Wheel", attribute: "other" }] };
+  const world = [...all, bar];
+
+  it("offers it first when the ticked fixtures name their dimmer differently, never when they agree", () => {
+    const mixed = channelsByName(world, ["a", "d"]);
+    expect(mixed[0]).to.deep.equal({ name: DIMMER_FUNCTION, fixtures: 2, dimmerNames: ["Dimmer", "Dimmer 1"] });
+    expect(mixed.find((c) => c.name === "Dimmer")?.fixtures).to.equal(1);
+    expect(channelsByName(world, ["a", "b"]).some((c) => c.name === DIMMER_FUNCTION)).to.equal(false);
+  });
+
+  it("targets the dimmer of each fixture, its coarse channel before a fine one", () => {
+    expect(targetsNamed(world, ["a", "d"], DIMMER_FUNCTION).map(({ target }) => target)).to.deep.equal([{ fixture: "a", offset: 7 }, { fixture: "d", offset: 0 }]);
+  });
+
+  it("gathers the dimmers under both names in one column, named by the function, and keeps the fine one apart", () => {
+    const columns = columnsOf([{ fixture: "a", offset: 7 }, { fixture: "d", offset: 0 }, { fixture: "d", offset: 1 }], world, "channel", false, "Gradateur");
+    expect(columns.map((c) => [c.name, c.at])).to.deep.equal([["Gradateur", [0, 1]], ["Dimmer 1 fine", [2]]]);
+  });
+
+  it("tells a fixture a name leaves out, with the dimmer it has instead", () => {
+    expect(missingFor(world, ["a", "d"], "Dimmer")).to.deep.equal([{ fixture: "Spot 1", alike: "Dimmer 1" }]);
+    expect(missingFor(world, ["a", "d"], "Gobo Wheel")).to.deep.equal([]);
+    expect(missingFor(world, ["a", "c"], "Gobo Wheel")).to.deep.equal([{ fixture: "Barre" }]);
   });
 });
 

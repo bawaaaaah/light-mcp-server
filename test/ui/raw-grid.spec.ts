@@ -21,6 +21,8 @@ async function putDimmerLook(request: APIRequestContext, id: string, name: strin
   owned.push(id);
 }
 
+/** The name field of a look editor: its label also holds the id, once there is one. */
+const nameField = (editor: ReturnType<Page["locator"]>) => editor.getByRole("textbox", { name: /^Nom/ }).first();
 async function openTemplate(page: Page, name: string): Promise<void> {
   await openPage(page, "Show");
   await page.getByRole("button", { name: "Autres modèles de look" }).click();
@@ -57,6 +59,33 @@ test.describe("the raw channels grid, after the interface review", () => {
     await expect(cell.getByText("DMX", { exact: true })).toBeVisible();
     expect((await percent.boundingBox())!.x).toBeLessThan((await byte.boundingBox())!.x);
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
+  test("2. the dimmer is one function under « Dimmer » and « Dimmer 1 »; a choice by name says which fixture it leaves out", async ({ page, request }) => {
+    await loginWithPin(page);
+    await openTemplate(page, "Gradateur seul");
+    const editor = page.locator(".look-editor");
+    await nameField(editor).fill("RG Gradateur seul");
+    for (const name of ["Gobo Un", "Gobo Deux", "Spot 1"]) await editor.getByRole("checkbox", { name }).check();
+    const channel = editor.getByLabel("canal", { exact: true });
+    // by function: one choice for the three, listing the names the models give it
+    await expect(channel.locator("option").first()).toHaveText("Gradateur · Dimmer, Dimmer 1 (3 sur 3)");
+    await expect(channel.locator("option:checked")).toHaveText("Gradateur · Dimmer, Dimmer 1 (3 sur 3)");
+    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
+    await expect(editor.locator(".raw-pick-hint")).toContainText("Ajouté : Gradateur (3 projecteurs)");
+    await editor.getByLabel("pas 1 · Gradateur (3 projecteurs) · en %", { exact: true }).fill("60");
+    await expect(editor.locator(".raw-column-fixtures")).toHaveText("Gobo Un, Gobo Deux, Spot 1");
+    await editor.getByRole("button", { name: "Enregistrer", exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    owned.push("rg-gradateur-seul");
+    const saved = await command<{ channels: { targets: { fixture: string; offset: number }[]; steps: number[][] } }>(request, "look.get", { id: "rg-gradateur-seul" });
+    expect(saved.channels).toEqual({ targets: FIXTURES.map(([fixture]) => ({ fixture, offset: DIM })), steps: [[153, 153, 153]] });
+    // by name: « Dimmer » is not on Spot 1, and the editor says it has « Dimmer 1 » instead of leaving it ticked, unexplained
+    await page.getByRole("button", { name: "Modifier RG Gradateur seul" }).click();
+    for (const name of ["Gobo Un", "Gobo Deux", "Spot 1"]) await page.locator(".look-editor").getByRole("checkbox", { name }).check();
+    await page.locator(".look-editor").getByLabel("canal", { exact: true }).selectOption("Dimmer");
+    await expect(page.locator(".look-editor .raw-missing")).toHaveText("Spot 1 : pas de « Dimmer » (il a « Dimmer 1 »)");
+    await page.locator(".look-editor").getByRole("button", { name: "Fermer", exact: true }).click();
   });
 
   test("3. a successful add says what was added and moves to the next channel, never « Déjà ajouté »", async ({ page }) => {

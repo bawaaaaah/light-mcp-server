@@ -15,7 +15,7 @@ import { FloatingSearchPicker } from "./SearchPicker";
 import { cmd } from "../api";
 import { useT } from "../i18n-context";
 import type { FixtureChannels } from "./FaderEditor";
-import { channelsByName, columnsOf, defaultRawValue, fromPercent, opticsFirst, splitKeysOf, targetsNamed, toPercent, type RawColumn } from "../raw-channels";
+import { channelsByName, columnsOf, DIMMER_FUNCTION, defaultRawValue, fromPercent, missingFor, opticsFirst, splitKeysOf, targetsNamed, toPercent, type RawColumn } from "../raw-channels";
 
 export interface LookChannelsDraft {
   targets: { fixture: string; offset: number }[];
@@ -83,6 +83,9 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
     return wantedName ?? names[0]?.name ?? "";
   })();
   const byNumber = picked.length > 0 && names.length === 0;
+  const chosenLabel = chosen === DIMMER_FUNCTION ? t.partial.fnDimmer : chosen;
+  /** The ticked fixtures the choice leaves out, each told by its name (with the dimmer it has under another one). */
+  const missing = byNumber ? [] : missingFor(all, picked, chosen);
   // one column per fixture is sticky: set when the look is opened for the channels whose values differ, or by the user; only
   // the user's own choice merges columns again (values meeting while one types must never do it)
   const [splitAll, setSplitAll] = useState(false);
@@ -94,7 +97,7 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
     if (value) setSplitKeys(splitKeysOf(value.targets, all, value.steps));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the definitions arrive
   }, [all]);
-  const columns = value ? columnsOf(value.targets, all, t.channel, splitAll || splitKeys) : [];
+  const columns = value ? columnsOf(value.targets, all, t.channel, splitAll || splitKeys, t.partial.fnDimmer) : [];
   const columnLabel = (c: RawColumn) => (c.fixtures.length === 1 ? `${c.fixtures[0]} · ${c.name}` : `${c.name} (${t.partial.fixtureCount.replace("{n}", String(c.fixtures.length))})`);
 
   /** Another set of fixtures: what the last add said is no longer about it. */
@@ -129,7 +132,7 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
     // the next channel not yet on every ticked fixture is offered: adding the channels of a model is a run of clicks
     const later = names.slice(names.findIndex((n) => n.name === chosen) + 1).find((n) => targetsNamed(all, picked, n.name).some(({ target }) => !value?.targets.some((x) => x.fixture === target.fixture && x.offset === target.offset)));
     if (later) setChannelName(later.name);
-    setAdded({ channel: chosen, count: fresh.length });
+    setAdded({ channel: chosenLabel, count: fresh.length });
   };
   const removeColumn = (c: RawColumn) => {
     if (!value) return;
@@ -199,7 +202,8 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
               {!names.length && <option value="">—</option>}
               {names.map((n) => {
                 // the name alone (the number only tells apart channels of the same name, channelsByName), and « 3 sur 5 » for the fixtures that have it
-                const label = picked.length > 1 ? `${n.name} (${t.partial.ofTotal.replace("{n}", String(n.fixtures)).replace("{total}", String(picked.length))})` : n.name;
+                const shown = n.dimmerNames ? `${t.partial.fnDimmer} · ${n.dimmerNames.join(", ")}` : n.name; // the dimmer function says the names it covers
+                const label = picked.length > 1 ? `${shown} (${t.partial.ofTotal.replace("{n}", String(n.fixtures)).replace("{total}", String(picked.length))})` : shown;
                 return <option key={n.name} value={n.name}>{label}</option>;
               })}
             </select>
@@ -214,6 +218,13 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
         {added ? ` ${t.partial.added.replace("{channel}", added.channel).replace("{count}", added.count === 1 ? t.partial.fixtureOne : t.partial.fixtureCount.replace("{n}", String(added.count)))}`
           : picked.length > 0 && wanted.length > 0 && !fresh.length ? ` ${t.partial.alreadyThere}` : ""}
       </p>
+      {missing.length > 0 && wanted.length > 0 && (
+        <ul className="hint raw-missing">
+          {missing.map(({ fixture, alike }) => (
+            <li key={fixture}>{(alike ? t.partial.missingAlike : t.partial.missing).replace("{fixture}", fixture).replace("{channel}", chosenLabel).replace("{alike}", alike ?? "")}</li>
+          ))}
+        </ul>
+      )}
       {value && (
         <label className="field">
           <span>{t.stepSync.rawMode}</span>
