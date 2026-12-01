@@ -46,8 +46,8 @@ async function box(l: Locator): Promise<{ x: number; y: number; width: number; h
 const bottomOf = (b: { y: number; height: number }) => b.y + b.height;
 const scrollState = (page: Page) => page.locator(".modal-backdrop").evaluate((el) => ({ top: el.scrollTop, max: el.scrollHeight - el.clientHeight }));
 
-for (const [width, height] of [[375, 812], [520, 700], [820, 760]] as const) {
-  test.describe(`${width} px`, () => {
+for (const [width, height] of [[375, 812], [520, 700], [820, 760], [812, 375]] as const) {
+  test.describe(`${width}x${height}`, () => {
     test.use({ viewport: { width, height }, hasTouch: true });
 
     test("Enregistrer is in view without scrolling and the bar ends at the bottom of the screen", async ({ page }) => {
@@ -72,6 +72,29 @@ for (const [width, height] of [[375, 812], [520, 700], [820, 760]] as const) {
       });
     }
 
+    if (width === 820) {
+      test("the card keeps its rounded bottom corners", async ({ page }) => {
+        await openLook(page);
+        await expect(page.locator(".modal")).toHaveCSS("border-bottom-left-radius", "12px");
+      });
+    }
+
+    if (width === 375) {
+      test("the editor panel gives up its background on a phone (no strip down the sides)", async ({ page }) => {
+        await openLook(page);
+        await expect(page.locator(".modal > .look-editor")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      });
+    }
+
+    if (height === 375) {
+      test("held sideways, the reserve stays under half of the screen", async ({ page }) => {
+        const editor = await openLook(page);
+        const reserve = await page.locator(".modal-backdrop").evaluate((el) => parseFloat(getComputedStyle(el).scrollPaddingBottom));
+        expect(reserve).toBeLessThanOrEqual(0.45 * height + 0.5);
+        expect(await box(bar(editor))).toBeTruthy();
+      });
+    }
+
     test("Supprimer is on the line of Fermer, well apart, and does not run to the edge", async ({ page }) => {
       const editor = await openLook(page);
       const b = await box(bar(editor));
@@ -83,14 +106,25 @@ for (const [width, height] of [[375, 812], [520, 700], [820, 760]] as const) {
       expect(b.x + b.width - (del.x + del.width), "off the edge").toBeGreaterThanOrEqual(8);
     });
 
-    test("a keyboard focus in the middle of the window stays above the bar", async ({ page }) => {
+    test("the first field the bar covers is brought above it by a keyboard focus", async ({ page }) => {
       const editor = await openLook(page);
-      const field = editor.getByLabel(/Fondu de sortie/);
-      await field.focus(); // from the top: the browser scrolls it into view, keeping the bar's room (scroll-padding)
+      expect((await scrollState(page)).top).toBe(0);
+      // by geometry, at rest: the first field (in the page order) whose box reaches the top of the bar
+      const probed = await page.evaluate(() => {
+        const barTop = document.querySelector(".modal .editor-actions")!.getBoundingClientRect().top;
+        const fields = [...document.querySelectorAll<HTMLInputElement>(".modal input, .modal select, .modal textarea")].filter((el) => !el.closest(".editor-actions") && !el.hasAttribute("disabled"));
+        const hit = fields.find((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && r.bottom > barTop && el.type !== "hidden";
+        });
+        hit?.setAttribute("data-probe", "1");
+        return Boolean(hit);
+      });
+      expect(probed, "a field reaches the bar at rest").toBe(true);
+      const field = editor.locator("[data-probe]");
+      await field.focus(); // the browser scrolls it into view, keeping the bar's room (scroll-padding)
       await expect.poll(async () => (await scrollState(page)).top).toBeGreaterThan(0);
-      const state = await scrollState(page);
-      expect(state.top, "in the middle, not at the end").toBeLessThan(state.max - 50);
-      await shot(page, `${width}-focus-middle`);
+      await shot(page, `${width}-focus-covered`);
       const b = await box(bar(editor));
       expect(Math.abs(bottomOf(b) - height), "the bar is stuck").toBeLessThan(1);
       expect(bottomOf(await box(field))).toBeLessThanOrEqual(b.y + 0.5);
@@ -100,11 +134,33 @@ for (const [width, height] of [[375, 812], [520, 700], [820, 760]] as const) {
 
 test.describe("375 px: a long error", () => {
   test.use({ viewport: { width: 375, height: 812 }, hasTouch: true });
-  test("the bar keeps its reserve and the focused field stays visible", async ({ page }) => {
+  async function refused(page: Page): Promise<Locator> {
     const editor = await openLook(page);
     await page.route("**/commands/look.put", (route) => route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "Refus du serveur : ".repeat(14) }) }));
-    await editor.getByRole("button", { name: "Enregistrer", exact: true }).click();
+    // a tap at the button, as a thumb does: Playwright's own click would first scroll the button out of the bar's scroll-padding
+    const save = await box(editor.getByRole("button", { name: "Enregistrer", exact: true }));
+    await page.touchscreen.tap(save.x + save.width / 2, save.y + save.height / 2);
     await expect(editor.locator(".editor-actions .error")).toBeVisible();
+    return editor;
+  }
+
+  test("the window does not jump when the error appears", async ({ page }) => {
+    await refused(page);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    expect((await scrollState(page)).top).toBe(0);
+  });
+
+  test("the whole message stays reachable: it scrolls in place", async ({ page }) => {
+    const editor = await refused(page);
+    const error = editor.locator(".editor-actions .error");
+    const m = await error.evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight, overflow: getComputedStyle(el).overflowY }));
+    expect(m.scroll).toBeGreaterThan(m.client);
+    expect(m.overflow).toBe("auto");
+    expect(await error.textContent()).toContain("Refus du serveur : ".repeat(14).trim());
+  });
+
+  test("the bar keeps its reserve and the focused field stays visible", async ({ page }) => {
+    const editor = await refused(page);
     await shot(page, "375-error");
     const b = await box(bar(editor));
     expect(b.height, "within the reserve of the window").toBeLessThanOrEqual(176); // 11rem: the window's scroll-padding-bottom

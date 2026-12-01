@@ -440,7 +440,11 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   /** The error line, brought into view when it appears: the editor is long, and a refused save must not look silent. */
   const errorEl = useRef<HTMLSpanElement | null>(null);
   useEffect(() => {
-    if ((error && error !== t.subLooks.invalid) || previewError) errorEl.current?.scrollIntoView({ block: "nearest" });
+    const el = errorEl.current;
+    if (!el || !((error && error !== t.subLooks.invalid) || previewError)) return;
+    // in the footer stuck to the bottom of the window the error is in view already: scrolling would jump the whole window
+    if (el.closest(".editor-actions") && getComputedStyle(el.closest(".editor-actions")!).position === "sticky") return;
+    el.scrollIntoView({ block: "nearest" });
   }, [error, previewError, t.subLooks.invalid]);
   /** The folder as typed: the tags get it at once, but it is read back normalised only by the server (typing « Mon dossier » or « A/B » must keep its space or slash). */
   const [folderText, setFolderText] = useState(() => folderOf(initial.tags) ?? "");

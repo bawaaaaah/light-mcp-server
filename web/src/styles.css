@@ -2859,16 +2859,12 @@ table.rules td {
    is outside `.app`, so it cannot follow the `narrow` class): stuck to the bottom of the window, which is what scrolls, so
    that « Enregistrer » and « Fermer » stay in reach of the thumb however long the editor is. It runs edge to edge over the
    padding of its container (`--edge`, set by the container: the editor's own padding), keeps the notch's room, and
-   « Supprimer » goes to the far end, away from the main actions. An error or a warning takes a line of its own, two lines
-   at most. `scroll-padding-bottom` keeps the field that has the focus above the bar (two rows of buttons and a two-line error). */
+   « Supprimer » goes to the far end, away from the main actions. An error or a warning takes a line of its own, about two
+   lines high, scrolling in place beyond. `scroll-padding-bottom` keeps the field that has the focus above the bar (two rows of buttons and a two-line error). */
 @media (max-width: 999px) {
   .modal-backdrop:has(.editor-actions) {
-    scroll-padding-bottom: calc(11rem + env(safe-area-inset-bottom, 0px));
+    scroll-padding-bottom: calc(min(11rem, 45dvh) + env(safe-area-inset-bottom, 0px)); /* not more than under half of a phone held sideways */
     padding-bottom: 0; /* the bar ends at the bottom of the screen, not 3vh above it */
-  }
-  .modal:has(.editor-actions) {
-    border-bottom-left-radius: 0;
-    border-bottom-right-radius: 0;
   }
   .modal .look-editor {
     --edge: 1em;
@@ -2894,10 +2890,8 @@ table.rules td {
   }
   .modal .editor-actions :is(.error, .warn) {
     flex: 1 1 100%;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
+    max-height: 3em; /* about two lines; a longer message scrolls in place, whole */
+    overflow-y: auto;
   }
 }
 @media (max-width: 640px) {
@@ -2907,6 +2901,7 @@ table.rules td {
   .modal > .look-editor {
     border: 0;
     border-radius: 0;
+    background: none; /* no lighter strip down the sides of the window */
     padding-inline: 0;
   }
 }
