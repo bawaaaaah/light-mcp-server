@@ -11,6 +11,8 @@ export const GROUPS: [keyof Texts, Page[]][] = [
   ["navSystem", ["settings", "account"]],
 ];
 export const PAGES: Page[] = GROUPS.flatMap(([, pages]) => pages);
+/** Whether a name (an address's fragment) is one of the pages. */
+export const isPage = (name: string): name is Page => PAGES.includes(name as Page);
 
 /**
  * Below this width the side bar becomes a drawer behind a ☰ button. The one place the threshold is written: the

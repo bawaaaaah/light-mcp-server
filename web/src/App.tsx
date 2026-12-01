@@ -10,7 +10,7 @@ import { LockToastHost, MotionLockButton } from "./components/MotionLockButton";
 import { I18n } from "./i18n-context";
 import { usePageHistory } from "./hooks/usePageHistory";
 import { useDrawer, useNarrow } from "./nav-drawer";
-import { directAccount, PAGES } from "./nav";
+import { directAccount, isPage, PAGES } from "./nav";
 import { NavGroups, SessionFoot } from "./components/AppNav";
 import { PageTitle } from "./components/PageTitle";
 import { StatusBadges, type StatusEntry } from "./components/StatusBadges";
@@ -242,7 +242,7 @@ export function App(): ReactElement | null {
   const [seed, setSeed] = useState<LightState | null>(null);
   const output = live ?? seed;
   const openShow = useRef<string | undefined>(undefined);
-  const [page, setPage] = useState<Page>(() => (PAGES.includes(location.hash.slice(1) as Page) ? (location.hash.slice(1) as Page) : "live"));
+  const [page, setPage] = useState<Page>(() => { const hash = location.hash.slice(1); return isPage(hash) ? hash : "live"; });
   const t = TEXTS[lang];
   const narrow = useNarrow();
   const drawer = useDrawer(narrow);

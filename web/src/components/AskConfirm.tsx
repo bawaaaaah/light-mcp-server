@@ -30,7 +30,7 @@ export function askConfirm(t: Texts, message: string, options: AskOptions = {}):
   return new Promise((resolve) => {
     const host = document.createElement("div");
     let root: ReturnType<typeof createRoot> | undefined;
-    // the page that asked, and the way of knowing it is gone. A back button or a hash change is answered by App (closeTopDialog: the question, on top of the dialog stack, answers « non » and the page stays), not here: a second listener closed it first and App then asked about the editor under it
+    // the page that asked, and the way of knowing it is gone. A back button or a hash change is answered by usePageHistory (closeTopDialog: the question, on top of the dialog stack, answers « non » and the page stays), not here: a second listener closed it first and the history then asked about the editor under it
     const asker = document.activeElement instanceof Element ? document.activeElement.closest("main > *") : null;
     // gone: out of the document (a sign-in screen, an unmounted page) or no longer a child of <main>; the check is two reads, cheap enough for every mutation
     const watching = asker ? new MutationObserver(() => (asker.isConnected && asker.parentElement?.localName === "main") || answer(false)) : undefined;
