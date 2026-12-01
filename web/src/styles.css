@@ -7946,7 +7946,10 @@ button.position-button.on {
 .raw-fixtures { border: 1px solid var(--line); border-radius: 8px; margin: 0.5em 0; padding: 0.3em 0.8em 0.6em; min-width: 0; }
 .raw-fixture-list { display: flex; flex-wrap: wrap; gap: 0.2em 1.2em; max-height: 11em; overflow-y: auto; }
 .raw-fixture { display: inline-flex; align-items: center; gap: 0.4em; }
-.raw-percent { display: inline-flex; align-items: center; gap: 0.2em; margin-inline-start: 0.4em; }
+.raw-percent { display: inline-flex; align-items: center; gap: 0.2em; margin-inline-end: 0.6em; }
+.raw-percent input[type="number"] { font-weight: 600; }
+.raw-byte { display: inline-flex; align-items: center; gap: 0.25em; }
+.raw-byte-label { font-size: 0.7em; color: var(--muted); letter-spacing: 0.04em; }
 .raw-steps .raw-percent input[type="number"] { width: 4em; }
 .raw-column-fixtures { display: block; max-width: 14em; font-weight: normal; color: var(--muted); overflow-wrap: anywhere; }
 .raw-mixed { margin-inline-start: 0.3em; color: var(--warn); }

@@ -248,14 +248,17 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
                     const rangeLabel = `${cellLabel} · ${t.rangeName}`;
                     return (
                       <td key={c.at[0]}>
-                        <input aria-label={cellLabel} type="number" min={0} max={255} value={v} onChange={(e) => setCell(s, c, Number(e.target.value))} />
-                        {mixed && <small className="raw-mixed" title={t.partial.mixed} aria-label={t.partial.mixed}>≠</small>}
                         {!ranges && (
                           <label className="raw-percent">
                             <input aria-label={`${cellLabel} · ${t.partial.percent}`} type="number" min={0} max={100} value={toPercent(v)} onChange={(e) => setCell(s, c, fromPercent(Number(e.target.value)))} />
                             <span aria-hidden>%</span>
                           </label>
                         )}
+                        <label className="raw-byte">
+                          <span className="raw-byte-label" aria-hidden>{t.partial.dmx}</span>
+                          <input aria-label={cellLabel} type="number" min={0} max={255} value={v} onChange={(e) => setCell(s, c, Number(e.target.value))} />
+                        </label>
+                        {mixed && <small className="raw-mixed" title={t.partial.mixed} aria-label={t.partial.mixed}>≠</small>}
                         {ranges?.some((r) => r.artwork) ? (
                           <IllustratedRangePicker ranges={ranges} at={at} label={rangeLabel}
                             anchor={picker?.step === s && picker.column === k ? picker.anchor : undefined}
