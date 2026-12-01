@@ -5,7 +5,7 @@ import { openPage } from "./nav.js";
  * What a phone leaves behind in the navigation and the sign-in screen: the back button and a typed address,
  * the sign-in boxes' width, the keyboard that opens by itself, the fields that make iOS zoom.
  */
-const PIN_USERS: Record<string, string> = { "1234": "regisseur", "5678": "benevole" };
+const PIN_USERS: Record<string, string> = { "1234": "regisseur", "5678": "benevole", "9999": "admin" };
 
 async function login(page: Page, pin = "1234"): Promise<void> {
   await page.goto("/");
@@ -58,6 +58,31 @@ test.describe("touch screen", () => {
     await page.waitForTimeout(300);
     expect(await focused(page)).toBe("BODY");
   });
+});
+
+/** The text fields of the page that are on screen: a checkbox, a slider or a button has no text for iOS to zoom on. */
+async function smallFields(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const textual = (el: Element) => !(el instanceof HTMLInputElement) || !["checkbox", "radio", "range", "color", "file", "button", "submit", "reset", "image", "hidden"].includes(el.type);
+    return [...document.querySelectorAll("input, select, textarea")]
+      .filter((el) => textual(el) && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden")
+      .filter((el) => parseFloat(getComputedStyle(el).fontSize) < 16)
+      .map((el) => `${el.tagName.toLowerCase()}${el instanceof HTMLInputElement ? `[${el.type}]` : ""}.${el.className} ${getComputedStyle(el).fontSize}`);
+  });
+}
+
+test.describe("touch tablet, 820 x 1180", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 820, height: 1180 } });
+  for (const name of ["Live", "Show", "Lieu", "MIDI", "Chants", "Réglages"]) {
+    test(`${name}: no field on screen is under 16 px, so iOS does not zoom on focus`, async ({ page }) => {
+      test.setTimeout(60_000);
+      await login(page, "9999");
+      await openPage(page, name, name === "Live");
+      await page.waitForLoadState("networkidle");
+      await page.waitForTimeout(500);
+      expect(await smallFields(page)).toEqual([]);
+    });
+  }
 });
 
 test("the sign-in screen fits a 375 px phone: no sideways scroll, forms inside their box", async ({ page }) => {

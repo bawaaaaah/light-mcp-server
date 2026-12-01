@@ -7851,3 +7851,11 @@ button.position-button.on {
   .raw-fixture input[type="checkbox"], .partial-banner input[type="radio"], .raw-channels input[type="checkbox"] { width: 22px; height: 22px; }
   .new-look-split .new-look-more { min-width: 44px; }
 }
+/* iOS zooms the page when a field under 16 px takes the focus: a finger gets 16 px at least, never less than the field had */
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: max(1rem, 16px);
+  }
+}
