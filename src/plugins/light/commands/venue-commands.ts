@@ -176,7 +176,7 @@ export function registerVenueCommands(common: ShowCommandScope): void {
     title: "Canaux des fixtures",
     titleEn: "Fixture channels",
     description:
-      "Channels of each patched fixture (with its model, universe, start address, type and marker colour) from its definition: offset (0-based from its address), name, attribute (intensity, color, strobe…), colour component of a colour channel and, for a channel cut into functions, its named ranges (min, max, name: a mode, a colour preset, a macro) and the same ranges read as working modes (modes: name, min, max, variants — consecutive ranges sharing a name once a number or a speed word is taken off, « Auto 1 », « Auto 2 » — and continuous for one wide range whose value is a speed; fixture.channel.mode sets one). An illustrated range includes its artwork reference and, for managed images, the asset key. A single illustrated range is included too. Fixtures without a definition have none (give offsets by hand).",
+      "Channels of each patched fixture (with its model, universe, start address, type and marker colour; turnsOff false when « Éteint » of look.fixtureColour cannot turn it off: no dimmer, no colour, no shutter with a closed value) from its definition: offset (0-based from its address), name, attribute (intensity, color, strobe…), colour component of a colour channel and, for a channel cut into functions, its named ranges (min, max, name: a mode, a colour preset, a macro) and the same ranges read as working modes (modes: name, min, max, variants — consecutive ranges sharing a name once a number or a speed word is taken off, « Auto 1 », « Auto 2 » — and continuous for one wide range whose value is a speed; fixture.channel.mode sets one). An illustrated range includes its artwork reference and, for managed images, the asset key. A single illustrated range is included too. Fixtures without a definition have none (give offsets by hand).",
     right: "dashboards:view",
     readOnly: true,
     profiles: ["setup", "design"],
@@ -199,7 +199,7 @@ export function registerVenueCommands(common: ShowCommandScope): void {
                 ...(capabilities.length > 1 || capabilities.some((cap) => venue.rangeArtwork.has(cap)) ? { ranges: namedRanges(capabilities, venue.rangeArtwork) } : {}),
                 ...(capabilities.length > 1 ? { modes: channelModes(capabilities) } : {}),
               }));
-        return { id: f.id, name: f.name, model: `${f.manufacturer} ${f.model}`, universe: f.universe, address: f.address, ...(f.color ? { color: f.color } : {}), ...("error" in r ? {} : { type: r.def.type }), channels };
+        return { id: f.id, name: f.name, model: `${f.manufacturer} ${f.model}`, universe: f.universe, address: f.address, ...(f.color ? { color: f.color } : {}), ...("error" in r ? {} : { type: r.def.type }), ...("error" in r || venue.turnsOff(r) ? {} : { turnsOff: false as const }), channels };
       }),
   });
   reg.register({
@@ -553,9 +553,9 @@ export function registerVenueCommands(common: ShowCommandScope): void {
     title: "Dépatcher",
     titleEn: "Unpatch",
     hints: "DI",
-    changes: ["patch", "settings", "positions", "motion"],
+    changes: ["patch", "settings", "positions", "motion", "looks"],
     description:
-      "Removes a fixture from the patch. Refused while something in the open show uses it (groups, channel faders, raw channels and X/Y path stops of looks, canvases, rules scoped to it, MIDI mappings and song track actions naming it: the error names them; see show.references), unless force; also refused, unless force, when the venue is shared with other shows (they lose the fixture too, the error names them) or when one of the other shows' settings cannot be read (they are not checked). `usedBy` lists what was using it when forced. An id that is not in the patch: deleted false, nothing checked.",
+      "Removes a fixture from the patch (the looks' colour choices on it go too, kept to be given back by « Récemment supprimés »). Refused while something in the open show uses it (groups, channel faders, raw channels and X/Y path stops of looks, canvases, rules scoped to it, MIDI mappings and song track actions naming it: the error names them; see show.references), unless force; also refused, unless force, when the venue is shared with other shows (they lose the fixture too, the error names them) or when one of the other shows' settings cannot be read (they are not checked). `usedBy` lists what was using it when forced. An id that is not in the patch: deleted false, nothing checked.",
     right: "show:write",
     profiles: ["setup"],
     schema: z.object({ id: z.string(), force: z.boolean().default(false).describe("delete even if the show uses it or the venue is shared with other shows") }),
@@ -569,13 +569,19 @@ export function registerVenueCommands(common: ShowCommandScope): void {
       // out of the patch, out of the show's absent list: a fixture patched later under this id is installed
       // and its rest position goes with it (not a use: it never blocks the delete). Other shows of a shared venue keep a stale id, which is ignored (only movingHeads() are read)
       if (deleted) {
-        // and out of the looks' colour choices (look.fixtureColour): a choice never blocks the delete, its key goes with the fixture
+        // and out of the looks' colour choices (look.fixtureColour): a choice never blocks the delete, its key goes with the
+        // fixture and is kept for « Récemment supprimés » (other shows of a shared venue keep a stale key, ignored, like
+        // their group exclusions)
+        const colours: Record<string, "off" | "others"> = {};
         for (const look of show.looks.list()) {
-          if (!look.fixtureColour || !Object.hasOwn(look.fixtureColour, i)) continue;
-          const { [i]: _choice, ...kept } = look.fixtureColour;
+          const choice = look.fixtureColour?.[i];
+          if (!choice) continue;
+          colours[look.id] = choice;
+          const { [i]: _choice, ...kept } = look.fixtureColour!;
           const { fixtureColour: _all, ...rest } = look;
           show.looks.put(Object.keys(kept).length ? { ...rest, fixtureColour: kept } : rest);
         }
+        const hadColours = Object.keys(colours).length > 0;
         // and out of the motion lock (T26): a fixture patched later under this id is not frozen by a stale entry
         const lock = show.settings.motionLock?.heads[i];
         show.forgetLockedHead(i);
@@ -587,8 +593,8 @@ export function registerVenueCommands(common: ShowCommandScope): void {
         // kept for « Récemment supprimés »: a fixture put back is as absent, resting and frozen as it was
         // an entry left by an earlier delete of this id is replaced, or dropped when there is nothing to keep this time
         const { [i]: _old, ...otherForgotten } = show.settings.forgottenFixtures;
-        const keep = wasRest || wasAbsent || lock;
-        if (keep || _old) show.saveSettings({ forgottenFixtures: keep ? { ...otherForgotten, [i]: { ...(wasAbsent ? { absent: true as const } : {}), ...(wasRest ? { rest: _gone } : {}), ...(lock ? { lock } : {}) } } : otherForgotten });
+        const keep = wasRest || wasAbsent || lock || hadColours;
+        if (keep || _old) show.saveSettings({ forgottenFixtures: keep ? { ...otherForgotten, [i]: { ...(wasAbsent ? { absent: true as const } : {}), ...(wasRest ? { rest: _gone } : {}), ...(lock ? { lock } : {}), ...(hadColours ? { colours } : {}) } } : otherForgotten });
       }
       return { deleted, usedBy };
     },

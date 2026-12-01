@@ -344,13 +344,16 @@ export const ShowSettingsSchema = z.object({
   /** Rest position per moving head (fixture id → normalised pan/tilt): where a head nobody moves returns to. Absent: the centre. */
   restPositions: z.record(z.string(), RestPositionSchema).default({}),
   /**
-   * What deleting a fixture erased of the show's own state about it (absent for this show, rest position, motion lock level), kept
+   * What deleting a fixture erased of the show's own state about it (absent for this show, rest position, motion lock level, the
+   * looks' colour choices on it), kept
    * by id so that putting it back from « Récemment supprimés » gives it back (a fixture put back absent stays dark).
    */
   forgottenFixtures: z.record(z.string(), z.object({
     absent: z.literal(true).optional(),
     rest: RestPositionSchema.optional(),
     lock: z.enum(["soft", "hard"]).optional(),
+    /** Look id → its colour choice on this fixture (look.fixtureColour), given back to the looks still there. */
+    colours: z.record(z.string(), z.enum(["off", "others"])).optional(),
   })).default({}),
   /** « Figer les lyres » (T26, show/motion-lock.ts): global and per-head lock levels, and where each locked head was frozen. Absent: nothing locked. */
   motionLock: MotionLockSchema.optional(),

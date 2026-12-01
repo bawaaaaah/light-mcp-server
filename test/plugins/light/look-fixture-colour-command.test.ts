@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
@@ -12,6 +12,17 @@ import { systemContext } from "../../../src/plugins/light/commands/registry.js";
  * shows a fixture turned off black and one left to the others untouched; deleting a fixture drops its choice.
  * MCP, HTTP and the CLI are thin adapters on these commands.
  */
+/** A lamp whose shutter names no closed value, with neither a dimmer nor colours: « Éteint » cannot turn it off. */
+const OPEN_LAMP_QXF = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE FixtureDefinition>
+<FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition">
+ <Creator><Name>Q Light Controller Plus</Name><Version>4.13.0</Version><Author>light-mcp-server tests</Author></Creator>
+ <Manufacturer>Test</Manufacturer><Model>Open Lamp</Model><Type>Moving Head</Type>
+ <Channel Name="Color Wheel"><Group Byte="0">Colour</Group><Capability Min="0" Max="255" Preset="ColorMacro" Res1="#ffffff">White</Capability></Channel>
+ <Channel Name="Shutter"><Group Byte="0">Shutter</Group><Capability Min="0" Max="255" Preset="ShutterOpen">Open</Capability></Channel>
+ <Mode Name="Standard"><Channel Number="0">Color Wheel</Channel><Channel Number="1">Shutter</Channel></Mode>
+</FixtureDefinition>`;
+
 describe("look.put and look.preview: the colour choice per fixture", () => {
   let plugin: LightPlugin;
   const run = (name: string, args: unknown = {}) => plugin.commands.invoke(name, args, systemContext());
@@ -30,6 +41,7 @@ describe("look.put and look.preview: the colour choice per fixture", () => {
     mkdirSync(join(dataRoot, "fixtures"), { recursive: true });
     copyFileSync(new URL("../../fixtures/bar4.qxf", import.meta.url), join(dataRoot, "fixtures", "bar4.qxf"));
     copyFileSync(new URL("../../fixtures/gobo-spot.qxf", import.meta.url), join(dataRoot, "fixtures", "gobo-spot.qxf"));
+    writeFileSync(join(dataRoot, "fixtures", "open-lamp.qxf"), OPEN_LAMP_QXF);
     const cfg = { discovery: false, output: { routes: [] }, osc: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } };
     plugin = new LightPlugin({ eventBus: new EventBus(), config: { get: () => cfg, set: async () => undefined }, dataRoot, midiNative: null });
     const venue = plugin.runtime.venue;
@@ -78,6 +90,24 @@ describe("look.put and look.preview: the colour choice per fixture", () => {
     expect(((await run("look.get", { id: "l" })) as { fixtureColour?: object }).fixtureColour).to.deep.equal({ a: "off" });
     await run("venue.fixture.delete", { id: "a", force: true }); // the canvas still names it
     expect((await run("look.get", { id: "l" })) as object).to.not.have.property("fixtureColour");
+  });
+
+  it("gives the choice back when the deleted fixture is put back from « Récemment supprimés », and says the looks changed", async () => {
+    await run("look.put", { look: look({ fixtureColour: { b: "others" } }) });
+    plugin.runtime.venue.canvases.put({ id: "c", name: "c", topology: "line", cells: 2, render: ["a", "c"].map((fixture, i) => ({ from: i, to: i, targets: [{ fixture, head: -1 }] })) });
+    expect(plugin.commands.get("venue.fixture.delete")?.changes).to.include("looks");
+    await run("venue.fixture.delete", { id: "b" });
+    expect((await run("look.get", { id: "l" })) as object).to.not.have.property("fixtureColour");
+    const gone = (await run("history.deleted", { collection: "fixtures" })) as { id: string; stamp: string }[];
+    await run("history.restore", { collection: "fixtures", id: "b", stamp: gone.find((g) => g.id === "b")!.stamp });
+    expect(((await run("look.get", { id: "l" })) as { fixtureColour?: object }).fixtureColour).to.deep.equal({ b: "others" });
+  });
+
+  it("venue.fixture.channels says which fixture « Éteint » cannot turn off (no dimmer, no colour, no closed shutter)", async () => {
+    plugin.runtime.venue.fixtures.put({ id: "open", name: "open", manufacturer: "Test", model: "Open Lamp", mode: "Standard", universe: 1, address: 100 });
+    const rows = (await run("venue.fixture.channels")) as { id: string; turnsOff?: boolean }[];
+    expect(rows.find((r) => r.id === "open")?.turnsOff).to.equal(false);
+    expect(rows.find((r) => r.id === "a")).to.not.have.property("turnsOff");
   });
 
   it("stores an empty choice as no field", async () => {
