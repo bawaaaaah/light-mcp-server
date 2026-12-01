@@ -43,6 +43,9 @@ const ARRIVED = 1.5 / 255;
  * a pad gesture.
  */
 export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, engine: DmxEngine, nextFrame: () => Promise<boolean> = () => Promise.resolve(true), sharedCalibration?: SharedCalibrationOptions, standby: () => boolean = () => false): void {
+  const assertStandbyIfRequired = (requireStandby: boolean | undefined): void => {
+    if (requireStandby && !standby()) throw new CommandError("failed", say("la sortie est en direct : la lyre bougerait réellement, confirmer d'abord", "the output is live: the head would really move, confirm first"), { reason: "output-live" });
+  };
   const targets = (t: z.infer<typeof Target>): string[] => {
     const heads = new Set(show.movingHeads());
     if (t.group && !show.groups.get(t.group)) throw new Error(say(`groupe inconnu : ${t.group}`, `unknown group: ${t.group}`));
@@ -105,12 +108,13 @@ export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, en
     hints: "I",
     changes: ["motion"],
     description:
-      "Sets a manual pan/tilt (normalised 0..1, 0.5 = centre) on moving heads (fixtures, a group, or all heads); it wins over the looks' moves until released. Direct, as a gesture: no glide. Pan or tilt alone claims that axis only, the other stays with the layer below. Heads frozen hard (motion.freeze) are left out and listed in refused; refused when all are.",
+      "Sets a manual pan/tilt (normalised 0..1, 0.5 = centre) on moving heads (fixtures, a group, or all heads); it wins over the looks' moves until released. Direct, as a gesture: no glide. Pan or tilt alone claims that axis only, the other stays with the layer below. With `requireStandby: true`, refuses live output when applying the position (detail reason: output-live). Heads frozen hard (motion.freeze) are left out and listed in refused; refused when all are.",
     right: "commands:position",
     profiles: ["live", "design", "setup"],
-    schema: Target.extend({ pan: z.number().min(0).max(1).optional(), tilt: z.number().min(0).max(1).optional() }),
-    run: ({ pan, tilt, ...t }) => {
+    schema: Target.extend({ pan: z.number().min(0).max(1).optional(), tilt: z.number().min(0).max(1).optional(), requireStandby: z.boolean().optional() }),
+    run: ({ pan, tilt, requireStandby, ...t }) => {
       const { ids, refused } = unlocked(targets(t));
+      assertStandbyIfRequired(requireStandby);
       show.setPosition(ids, { ...(pan !== undefined ? { pan } : {}), ...(tilt !== undefined ? { tilt } : {}) });
       return { fixtures: ids, ...refusedOf(refused) };
     },
@@ -249,7 +253,7 @@ export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, en
     profiles: ["live", "design", "setup"],
     schema: Target.extend({ zone: z.string().optional(), point: z.object({ x: z.number(), y: z.number(), z: z.number() }).optional(), height: z.number().optional(), targetSigma: z.number().finite().nonnegative().optional(), requireStandby: z.boolean().optional() }),
     run: ({ zone, point, height, targetSigma, requireStandby, ...t }) => {
-      if (requireStandby && !standby()) throw new CommandError("failed", say("la sortie est en direct : la lyre bougerait réellement, confirmer d'abord", "the output is live: the head would really move, confirm first"), { reason: "output-live" });
+      assertStandbyIfRequired(requireStandby);
       let target = point;
       if (zone) {
         const zn = show.zones.get(zone);
@@ -568,11 +572,11 @@ export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, en
     hints: "DI",
     changes: ["calibration", "patch", "motion"],
     description:
-      "Manual calibration: once the head, aimed at a known spot (position.aim with the calibration as it is), has been corrected by hand (XY pad, position.set) until its beam is really on that spot — a zone's geometric centre (never its placed aiming point; for a concave zone, a point inside it) at `height` metres above its floor (default 0, the floor), or a point {x,y,z} — gives the pan and tilt offsets that make the calibration agree, with the angular error on that mark before and after (degrees). With apply, writes them into the patch (one write; nothing else of the orientation changes) and keeps the held position when it already points at the spot with the new offsets, else aims the head at the spot again from where it is held (the same solution, never a half turn, the stops left to the output): it should not move. A pad pushed beyond a useful stop leaves the head at the stop: measured there, `note` says so (calibration.record too). One mark corrects the rigid error only (heading, tilt offset): a pan or tilt running backwards or a wrong travel needs two marks or more (calibration.record, calibration.solve) — `advice` says so when the correction is large. Refused as calibration.record is (frozen hard, held by a look or a target, gliding, not arrived, no frame rendered).",
+      "Manual calibration: once the head, aimed at a known spot (position.aim with the calibration as it is), has been corrected by hand (XY pad, position.set) until its beam is really on that spot — a zone's geometric centre (never its placed aiming point; for a concave zone, a point inside it) at `height` metres above its floor (default 0, the floor), or a point {x,y,z} — gives the pan and tilt offsets that make the calibration agree, with the angular error on that mark before and after (degrees). With apply, writes them into the patch (one write; nothing else of the orientation changes) and keeps the held position when it already points at the spot with the new offsets, else aims the head at the spot again from where it is held (the same solution, never a half turn, the stops left to the output): it should not move. With `apply` and `requireStandby: true`, refuses live output before writing the patch or applying a position (detail reason: output-live). Measuring alone leaves the patch and position untouched and ignores `requireStandby`. A pad pushed beyond a useful stop leaves the head at the stop: measured there, `note` says so (calibration.record too). One mark corrects the rigid error only (heading, tilt offset): a pan or tilt running backwards or a wrong travel needs two marks or more (calibration.record, calibration.solve) — `advice` says so when the correction is large. Refused as calibration.record is (frozen hard, held by a look or a target, gliding, not arrived, no frame rendered).",
     right: "show:write",
     profiles: ["setup"],
-    schema: z.object({ fixture: z.string(), zone: z.string().optional(), point: z.object({ x: z.number(), y: z.number(), z: z.number() }).optional(), height: z.number().default(0), apply: z.boolean().default(false) }),
-    run: async ({ fixture, zone, point, height, apply }) => {
+    schema: z.object({ fixture: z.string(), zone: z.string().optional(), point: z.object({ x: z.number(), y: z.number(), z: z.number() }).optional(), height: z.number().default(0), apply: z.boolean().default(false), requireStandby: z.boolean().optional() }),
+    run: async ({ fixture, zone, point, height, apply, requireStandby }) => {
       const target = pointOf(zone, point, height);
       const { sent: held, beyondStops } = await aimedByHand(head(fixture).f, { fr: "corriger", en: "correct" });
       // read again after the frame waited for: the patch may have changed meanwhile (another correction, a new travel)
@@ -588,6 +592,8 @@ export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, en
         : undefined;
       let aimed: { pan?: number; tilt?: number; error?: string } | undefined;
       if (apply) {
+        // Measuring only reads the rendered position. Applying writes the patch and may reposition the head.
+        assertStandbyIfRequired(requireStandby);
         show.venue.fixtures.put({ ...f, orientation: { yaw: 0, invertPan: false, invertTilt: false, swapPanTilt: false, ...f.orientation, panOffset: result.panOffset, tiltOffset: result.tiltOffset } });
         if (result.afterDeg <= KEPT_DEG) {
           // the held position already points at the mark with the new offsets: kept as it is. Aimed again, the rounded
