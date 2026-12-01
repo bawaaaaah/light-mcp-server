@@ -254,7 +254,7 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
         if (!look) return undefined;
         let steps: (string | null)[][] = [];
         try {
-          steps = s.runtime.stepsOf(look).map((st) => st.map((c) => (c ? displayHex(c) : null)));
+          steps = s.runtime.shownStepsOf(look).map((st) => st.map((c) => (c ? displayHex(c) : null)));
         } catch {
           steps = [];
         }

@@ -109,6 +109,62 @@ for (const tracks of [false, true]) {
       expect(b[BAR + 3], "a raw colour on a fixture left to the others").to.equal(0);
       expect(b[BAR], "its raw dimmer stays").to.equal(120);
     });
+
+    it("dmx.explain counts the look turning the bar off among those painting it (its cell untouched by the steps), without the raw colour it drops", () => {
+      const { show, colour, dmx } = setup(tracks);
+      colour("blue", "#0000ff", { technique: { kind: "pas", steps: [["#0000ff", ""]] }, fixtureColour: { bar: "off" }, channels: { targets: [{ fixture: "bar", offset: 3 }], steps: [[200]] } });
+      colour("rawred", "#ffffff", { technique: { kind: "aucune" }, channels: { targets: [{ fixture: "bar", offset: 3 }], steps: [[90]] } });
+      show.go("blue");
+      show.go("rawred");
+      dmx();
+      const explained = show.explainChannel(1, BAR + 4); // the first head's red
+      expect((explained.paintingLooks ?? []).map((l) => l.id)).to.deep.equal(["blue"]);
+      expect(explained.rawLooks.map((l) => l.id)).to.deep.equal(["rawred"]);
+    });
+  });
+}
+
+/** wash-zones (Dimmer, Strobe, three RGBW zones, an RGB halo as accent head) at 200, on a canvas of one cell per zone. */
+function zones(tracks: boolean) {
+  const dir = mkdtempSync(join(tmpdir(), "light-fixture-colour-zones-"));
+  const defs = join(dir, "fixtures");
+  mkdirSync(defs);
+  copyFileSync(new URL("../../fixtures/wash-zones.qxf", import.meta.url), join(defs, "wash-zones.qxf"));
+  const venue = new Venue(new FolderStore(join(dir, "venue")), [defs]);
+  venue.fixtures.put({ id: "wash", name: "wash", manufacturer: "Test", model: "Wash Zones", mode: "18 Channel", universe: 1, address: 200, ...(tracks ? { overrides: { tracks: { enabled: true, fade: ["Dimmer"] } } } : {}) });
+  venue.canvases.put({ id: "zones", name: "zones", topology: "line", cells: 3, render: [0, 1, 2].map((head) => ({ from: head, to: head, targets: [{ fixture: "wash", head }] })) });
+  const show = new ShowRuntime(new FolderStore(join(dir, "show")), venue, { state: () => ({ beats: 0 }) }, () => 0);
+  const colour = (id: string, color: string, extra: Partial<Look> = {}) => show.looks.put({ id, name: id, canvas: "zones", technique: { kind: "plat", color }, ...extra });
+  /** The zones' RGBW then the halo's RGB. */
+  const colours = () => {
+    const buffers = [new Uint8Array(512)];
+    show.render(buffers);
+    return Array.from(buffers[0]!.slice(199 + 2, 199 + 17));
+  };
+  return { show, colour, colours };
+}
+
+for (const tracks of [false, true]) {
+  describe(`look colour per fixture on a fixture with several cells and a halo (tracks ${tracks})`, () => {
+    const RED = [255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0];
+    it("« off » blacks out every zone and the halo, whichever cell paints them", () => {
+      const { show, colour, colours } = zones(tracks);
+      colour("red", "#ff0000");
+      colour("white", "#ffffff", { fixtureColour: { wash: "off" } });
+      show.go("red");
+      expect(colours()).to.deep.equal(RED);
+      show.go("white");
+      expect(colours()).to.deep.equal(Array(15).fill(0));
+    });
+
+    it("« others » touches none of its zones nor its halo", () => {
+      const { show, colour, colours } = zones(tracks);
+      colour("red", "#ff0000");
+      colour("green", "#00ff00", { fixtureColour: { wash: "others" } });
+      show.go("red");
+      show.go("green");
+      expect(colours()).to.deep.equal(RED);
+    });
   });
 }
 

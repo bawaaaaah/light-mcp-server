@@ -3,12 +3,12 @@
  * Part of the show commands (show-commands.ts registers them all, with the scope they share: show-command-scope.ts).
  */
 import { z } from "zod";
-import { OFF, TechniqueSchema } from "../engine/techniques.js";
+import { TechniqueSchema } from "../engine/techniques.js";
 import { displayHex } from "../engine/display.js";
 import { CommandError, type CommandContext } from "./registry.js";
 import { flashProfile, MAX_FLASHES_PER_SECOND } from "../show/flashes.js";
 import { canvasCellTargets, type Canvas } from "../venue/venue.js";
-import { cellChoices, fixturesOffCanvas } from "../show/fixture-colour.js";
+import { fixturesOffCanvas } from "../show/fixture-colour.js";
 import { checkRawSteps, colorStepSyncIssue, LookSchema, PaletteSchema, type Look } from "../show/model.js";
 import { partialSummary, rawClassOf, writesSummary, type RawClass } from "../show/partial-look.js";
 import { subLookExclusiveWriteIssue, subLookIssueMessage, subLookWriteIssue } from "../show/sub-looks.js";
@@ -225,8 +225,7 @@ export function registerLookCommands(common: ShowCommandScope): LookCommands {
       const canvas = venue.canvases.get(look.canvas);
       if (!canvas) throw new Error(say(`canevas inconnu : ${look.canvas}`, `unknown canvas: ${look.canvas}`));
       // a cell whose fixtures all have a colour choice shows it: black when turned off, untouched when left to the others
-      const choices = look.fixtureColour ? cellChoices(look, canvasCellTargets(canvas)) : [];
-      const steps = show.stepsOf(look).map((step) => (choices.length ? step.map((c, i) => (choices[i] === "off" ? { ...OFF } : choices[i] === "others" ? null : c)) : step));
+      const steps = show.shownStepsOf(look);
       // the moving heads its move places (T32, the look editor's coverage of a named position): none for an unknown group
       let heads: string[] | undefined;
       if (look.move) {

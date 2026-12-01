@@ -61,6 +61,14 @@ describe("look.put and look.preview: the colour choice per fixture", () => {
     expect(preview.steps).to.deep.equal([["#000000", null, "#ff0000"]]);
   });
 
+  it("draws the choices on a song's board as the preview does", async () => {
+    await run("look.put", { look: look({ fixtureColour: { a: "off", b: "others" } }) });
+    await run("song.put", { song: { id: "s", title: "Song", sections: [{ id: "x", name: "Verse", look: "l" }] } });
+    const svg = (await run("export.board", { song: "s" })) as string;
+    expect(svg).to.contain('fill="#000000"');
+    expect(svg).to.contain('fill="#ff0000"');
+  });
+
   it("names the look among the uses of a fixture it makes a choice on", async () => {
     await run("look.put", { look: look({ fixtureColour: { b: "others" } }) });
     const uses = (await run("show.references", { kind: "fixture", id: "b" })) as unknown;

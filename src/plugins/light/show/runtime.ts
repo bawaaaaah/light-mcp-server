@@ -41,7 +41,7 @@ import { beamCrosses, ZoneSchema, zoneOf, type Zone } from "../venue/stage.js";
 import type { PathStop, StopPosition } from "../engine/path.js";
 import { dcaLevel, DcaIndex } from "./dca.js";
 import { carriesLight, Doses, isLight, type LightOffsets } from "./doses.js";
-import { fixturesChosen } from "./fixture-colour.js";
+import { cellChoices, fixturesChosen } from "./fixture-colour.js";
 import { ChannelFaderSchema, GroupSchema, LookSchema, PaletteSchema, PositionPresetSchema, ShowSettingsSchema, SnapshotSchema, TargetSchema, type ChannelFader, type Group, type Look, type Palette, type PositionPreset, type ShowSettings, type Snapshot, type SubLook, type Target } from "./model.js";
 import { MAX_SUB_LOOK_DEPTH, subLookIssueMessage } from "./sub-looks.js";
 import { PlaybackOwners, automaticLaunch, playbackSettings, recallCaller, samePlayback, type LaunchCaller, type PlaybackSettings } from "./playback-owners.js";
@@ -561,6 +561,17 @@ export class ShowRuntime {
   stepsOf(look: Look, canvas: Pick<Canvas, "cells" | "topology"> | undefined = this.venue.canvases.get(look.canvas)): Step[] {
     if (!canvas) throw new Error(say(`canevas inconnu : ${look.canvas}`, `unknown canvas: ${look.canvas}`));
     return generateSteps(this.resolvedTechnique(look), canvas.cells, look.mirror ?? canvas.topology === "line-mirror");
+  }
+
+  /**
+   * The steps as a look shows them on its canvas (look.preview, a song's board): a cell whose fixtures it all turns off
+   * (look.fixtureColour) is black, one whose fixtures it all leaves to the other looks untouched.
+   */
+  shownStepsOf(look: Look): Step[] {
+    const steps = this.stepsOf(look);
+    if (!look.fixtureColour) return steps;
+    const choices = cellChoices(look, this.venue.cellTargets(look.canvas));
+    return steps.map((step) => step.map((c, i) => (choices[i] === "off" ? { ...OFF } : choices[i] === "others" ? null : c)));
   }
 
   /** `withEntry` false: the look comes in through a crossfade, which dims it itself. */
