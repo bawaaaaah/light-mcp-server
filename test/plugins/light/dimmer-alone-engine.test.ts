@@ -128,6 +128,15 @@ for (const tracks of [false, true]) {
       expect(looks()).to.deep.equal([["dark", false], ["white", false]]);
     });
 
+    it("applies fixture by fixture: a colour it writes on another fixture leaves the lyre's dimmer held back", () => {
+      const { show, raw, dmx } = setup(tracks);
+      raw("mixed", [["spot", SPOT_DIM, 153], ["bar", 3, 200]]);
+      show.go("mixed");
+      const b = dmx();
+      expect(b[SPOT_DIM]).to.equal(0); // the lyre gets no colour: dark
+      expect(b[BAR + 3]).to.equal(200); // the bar's red is written
+    });
+
     it("is not lit by a halo alone: an accent head gives the fixture no colour", () => {
       const { show, colour, raw, dmx } = setup(tracks);
       colour("halo", "halo", "#ff0000");

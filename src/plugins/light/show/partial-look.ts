@@ -23,8 +23,9 @@ export interface PartialSummary {
   /** Whether the look writes a colour or a dimmer: alone, it lights nothing otherwise. */
   lights: boolean;
   /**
-   * It writes a dimmer and no colour (a dimmer alone, or with a gobo, a move…): alone it lights the fixture without a
-   * colour, which look.dimmerAlone « dark » can prevent; the editor offers that option and warns (decision of 2026-12-01).
+   * On at least one fixture it writes a dimmer and no colour (a dimmer alone, or with a gobo, a move…; a colour written
+   * on another fixture does not count): alone it lights that fixture without a colour, which look.dimmerAlone « dark »
+   * can prevent, fixture by fixture as the engine does; the editor offers that option and warns (decision of 2026-12-01).
    */
   dimmerWithoutColour: boolean;
 }
@@ -46,5 +47,11 @@ export function partialSummary(look: PartialLookParts, classOf: (target: { fixtu
   const lights = classes.has("dimmer") || classes.has("colour");
   const only = (c: RawClass) => classes.size === 1 && classes.has(c);
   const kind: PartialKind = only("machine") ? "gobo" : only("dimmer") ? "dimmer" : only("motion") ? "move" : "partial";
-  return { kind, lights, dimmerWithoutColour: classes.has("dimmer") && !classes.has("colour") };
+  const byFixture = new Map<string, Set<RawClass>>();
+  for (const t of look.channels?.targets ?? []) {
+    const own = byFixture.get(t.fixture) ?? new Set<RawClass>();
+    byFixture.set(t.fixture, own.add(classOf(t)));
+  }
+  const dimmerWithoutColour = [...byFixture.values()].some((own) => own.has("dimmer") && !own.has("colour"));
+  return { kind, lights, dimmerWithoutColour };
 }

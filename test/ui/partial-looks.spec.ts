@@ -506,6 +506,23 @@ test.describe("the editor: templates, several fixtures, percentages, names", () 
     await page.locator(".look-editor").getByRole("button", { name: "Fermer", exact: true }).click();
   });
 
+  test("a look setting a lyre's dimmer and another fixture's colour still offers the option", async ({ page, request }) => {
+    await command(request, "venue.fixture.put", { fixture: { id: "pl-bar", name: "PL Barre", manufacturer: "Test", model: "Bar 4", mode: "15 Channel", universe: UNIVERSE, address: 300 } });
+    try {
+      await put(request, { id: "pl-mixte", name: "PL Mixte", canvas: "pl-canvas", technique: { kind: "aucune" }, channels: { targets: [{ fixture: "pl-a", offset: DIM }, { fixture: "pl-bar", offset: 3 }], steps: [[153, 200]] } });
+      await login(page);
+      await openPage(page, "Show");
+      await page.getByRole("button", { name: "Modifier PL Mixte" }).click();
+      const option = page.locator(".look-editor fieldset.dimmer-alone");
+      await expect(option.getByRole("radio", { name: "Allumer sans couleur" })).toBeChecked();
+      await expect(option.locator(".dimmer-alone-warning")).toBeVisible();
+      await page.locator(".look-editor").getByRole("button", { name: "Fermer", exact: true }).click();
+    } finally {
+      await command(request, "look.delete", { id: "pl-mixte", force: true }).catch(() => undefined);
+      await command(request, "venue.fixture.delete", { id: "pl-bar" }).catch(() => undefined);
+    }
+  });
+
   test("« Rester éteint » stays visible on a look that also writes a gobo, so it can be undone", async ({ page, request }) => {
     await put(request, { ...raw("pl-dim-gobo", "PL Gradateur gobo", { [DIM]: 153, [GOBO]: 20 }), dimmerAlone: "dark" });
     await login(page);
