@@ -79,18 +79,22 @@ const boxes = (page: Page) =>
     }),
   );
 
-test("a phone held sideways (844 x 390) keeps the phone's layout: a rail of 100 px, the limits written, M and F side by side", async ({ browser }) => {
+test("a phone held sideways (844 x 390) keeps the phone's layout: 8 columns, a rail of 100 px, the limits written, a wide widget on the whole row", async ({ browser }) => {
   const page = await touch(browser, 844, 390);
   try {
-    await withDcas(page, [{ name: "Face" }, { name: LONG, limits: CLAMP }, { name: "Latéraux", limits: SCALE }, { name: "Douche" }], async () => {
+    await withDcas(page, [{ name: "Face" }, { name: LONG, limits: CLAMP }, { name: "Latéraux", limits: SCALE }, { name: "Douche" }, { name: "Large", w: 12 }], async () => {
       const grid = page.locator(".dgrid");
       await expect(grid).not.toHaveClass(/\bfine\b/); // the phone's grid, in reading order
-      const columns = await grid.evaluate((g) => getComputedStyle(g).gridTemplateColumns.split(" ").length);
-      expect(columns, "as many columns of 88 px as fit sideways").toBeGreaterThanOrEqual(8);
+      const columns = await grid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length);
+      expect(columns, "8 columns sideways").toBe(8);
       for (const [i, b] of (await boxes(page)).entries()) {
         expect(b.track.height, `DCA ${i}: the rail`).toBeGreaterThanOrEqual(100);
         expect(Math.abs(b.mute.top - b.flash.top), `DCA ${i}: M and F on one row`).toBeLessThanOrEqual(1);
       }
+      // a widget as wide as the dashboard takes the whole row
+      const [gridBox, wide] = await Promise.all([grid.boundingBox(), page.locator(".dgrid .cell").nth(4).boundingBox()]);
+      expect(Math.abs(wide!.x - gridBox!.x), "the wide widget starts the row").toBeLessThanOrEqual(1);
+      expect(Math.abs(wide!.x + wide!.width - (gridBox!.x + gridBox!.width)), "and ends it").toBeLessThanOrEqual(1);
       // the limits in text, on their own line, ↕ included
       const limits = page.locator(".dgrid .cell .fader .limits:not(.empty)");
       await expect(limits.nth(0)).toBeVisible();
@@ -100,25 +104,148 @@ test("a phone held sideways (844 x 390) keeps the phone's layout: a rail of 100 
       // « ↕ » is named in words, and says them to a finger
       const mark = limits.nth(1).getByRole("button", { name: "course réduite" });
       await expect(mark).toBeVisible();
-      // its target never takes a touch meant for M or F, just under it
-      const under = await mark.evaluate((el) => {
-        const fader = el.closest(".fader")!;
-        const g = el.getBoundingClientRect();
-        const top = fader.querySelector("button.mute")!.getBoundingClientRect().top;
-        return [1, 3, 6].map((dy) => document.elementFromPoint(g.left + g.width / 2, top + dy)?.closest("button")?.className ?? "");
-      });
-      for (const hit of under) expect(hit, "under the glyph, the top of M or F").toMatch(/^(mute|flash)/);
       await mark.tap();
       const tip = page.locator(".scale-tip:popover-open");
       await expect(tip).toBeVisible();
       await expect(tip).toContainText("Course réduite : toute la course du fader va de 20 à 100 %.");
-      const box = (await tip.boundingBox())!;
-      expect(box.x).toBeGreaterThanOrEqual(0);
-      expect(box.x + box.width).toBeLessThanOrEqual(844);
       // the described fader says it too
       const described = await page.locator(".dgrid .cell").nth(2).locator("input[type=range]").evaluate((el) => document.getElementById(el.getAttribute("aria-describedby") ?? "")?.textContent ?? "");
       expect(described).toBe("Limites : 20–100 %, course réduite");
     });
+  } finally {
+    await page.context().close();
+  }
+});
+
+for (const [width, height] of [
+  [844, 390],
+  [390, 844],
+] as const) {
+  test(`the target of « ↕ » takes nothing from M, F or the next cell, and its bubble stays on the screen (${width} x ${height})`, async ({ browser }) => {
+    const page = await touch(browser, width, height);
+    try {
+      // a ↕ in the last column of the row, the widest limits: what reaches the screen's right edge and the next cell
+      const last = width > 600 ? 8 : 4;
+      const dcas = Array.from({ length: last }, (_, i) => ({ name: `DCA ${i + 1}`, limits: SCALE }));
+      await withDcas(page, dcas, async () => {
+        const marks = page.locator(".dgrid .cell .fader .limits .scale-mark");
+        await expect(marks).toHaveCount(last);
+        for (const k of [0, last - 2]) {
+          const probe = await marks.nth(k).evaluate((el) => {
+            const cell = el.closest(".cell")!.getBoundingClientRect();
+            const g = el.getBoundingClientRect();
+            const top = el.closest(".fader")!.querySelector("button.mute")!.getBoundingClientRect().top;
+            const hitAt = (x: number, py: number) => {
+              const hit = document.elementFromPoint(x, py);
+              return hit?.closest(".scale-mark") === el ? "this arrow" : (hit?.closest("button")?.className ?? hit?.className ?? "");
+            };
+            const y = g.top + g.height / 2;
+            // just past the cell's right edge, at the glyph's height: the next cell, never this arrow
+            return { right: [2, 6, 12].map((dx) => hitAt(cell.right + dx, y)), under: [1, 3, 6].map((dy) => hitAt(g.left + g.width / 2, top + dy)) };
+          });
+          for (const hit of probe.right) expect(hit, `DCA ${k + 1}: right of its cell`).not.toBe("this arrow");
+          for (const hit of probe.under) expect(hit, `DCA ${k + 1}: under the glyph, the top of M or F`).toMatch(/^(mute|flash)/);
+        }
+        // the last arrow at the bottom of the window (the window ends 12 px under it): its bubble opens above it, inside the window
+        const mark = marks.nth(last - 1);
+        await mark.evaluate((el) => el.scrollIntoView({ block: "center" }));
+        const before = (await mark.boundingBox())!;
+        const low = Math.ceil(before.y + before.height + 12);
+        await page.setViewportSize({ width, height: low });
+        await page.waitForTimeout(300);
+        const at = (await mark.boundingBox())!;
+        expect(at.y + at.height, "the arrow sits at the bottom of the window").toBeGreaterThan(low - 30);
+        await mark.tap();
+        const tip = page.locator(".scale-tip:popover-open");
+        await expect(tip).toBeVisible();
+        await expect(tip).toHaveCSS("visibility", "visible");
+        const box = (await tip.boundingBox())!;
+        expect(box.y, "inside the window's top").toBeGreaterThanOrEqual(0);
+        expect(box.y + box.height, "inside the window's bottom").toBeLessThanOrEqual(low);
+        expect(box.y + box.height, "above its arrow").toBeLessThanOrEqual(at.y);
+        expect(box.x, "inside the window's left").toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width, "inside the window's right").toBeLessThanOrEqual(width);
+      });
+    } finally {
+      await page.context().close();
+    }
+  });
+}
+
+test("editing on a phone held sideways (844 x 390): the cells keep the finger's rows, nothing of a DCA is cut", async ({ browser }) => {
+  const page = await touch(browser, 844, 390);
+  try {
+    await withDcas(page, [{ name: "Face" }, { name: LONG, limits: CLAMP }, { name: "Latéraux", limits: SCALE }, { name: "Douche", h: 3 }], async () => {
+      await page.getByRole("button", { name: "Modifier la disposition" }).click();
+      await expect(page.locator(".dgrid.fine.editing")).toBeVisible();
+      await page.locator(".dgrid .cell").first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+      const cut = await page.evaluate(() =>
+        [...document.querySelectorAll(".dgrid .cell")].flatMap((cell, i) => {
+          const c = cell.getBoundingClientRect();
+          return [...cell.querySelectorAll(".row button, .dca-label, .level-line, .track")]
+            .filter((el) => getComputedStyle(el).display !== "none")
+            .map((el) => ({ el, r: el.getBoundingClientRect() }))
+            .filter(({ r }) => r.left < c.left - 0.5 || r.right > c.right + 0.5 || r.top < c.top - 0.5 || r.bottom > c.bottom + 0.5)
+            .map(({ el }) => `DCA ${i + 1}: ${el.className || el.tagName}`);
+        }),
+      );
+      expect(cut, "M, F, the name, the level and the rail inside their cell").toEqual([]);
+      for (const [i, b] of (await boxes(page)).entries()) {
+        expect(b.mute.height, `DCA ${i}: M whole`).toBeGreaterThanOrEqual(44);
+        expect(b.flash.height, `DCA ${i}: F whole`).toBeGreaterThanOrEqual(44);
+      }
+    });
+  } finally {
+    await page.context().close();
+  }
+});
+
+test("a tablet held sideways with its keyboard up (1180 x 480) stays a tablet, a phone sideways (844 x 390) is a phone", async ({ browser }) => {
+  for (const [width, height, phone] of [
+    [1180, 480, false],
+    [844, 390, true],
+  ] as const) {
+    const page = await touch(browser, width, height);
+    try {
+      await withDcas(page, [{ name: "Face" }], async () => {
+        if (phone) await expect(page.locator(".dgrid")).not.toHaveClass(/\bfine\b/);
+        else await expect(page.locator(".dgrid")).toHaveClass(/\bfine\b/);
+        // a tablet's bar sits closer (0.35em, styles.css), as the CSS says it too
+        const bar = await page.locator(".dashboards .bar").evaluate((el) => ({ gap: Number.parseFloat(getComputedStyle(el).columnGap), em: Number.parseFloat(getComputedStyle(el).fontSize) }));
+        if (!phone) expect(Math.abs(bar.gap - 0.35 * bar.em), `${width} x ${height}: a tablet's bar`).toBeLessThanOrEqual(0.5);
+      });
+    } finally {
+      await page.context().close();
+    }
+  }
+});
+
+test("a phone's page keeps its side margin clear of the safe areas (a notch, rounded corners)", async ({ browser }) => {
+  const page = await touch(browser, 844, 390);
+  try {
+    // the margin as written for each phone: env() cannot be emulated, so the rule is read where the browser keeps it
+    const rules = await page.evaluate(() => {
+      const found: string[] = [];
+      const walk = (list: CSSRuleList, media: string) => {
+        for (const rule of [...list]) {
+          if (rule instanceof CSSMediaRule) walk(rule.cssRules, rule.conditionText);
+          else if (rule instanceof CSSStyleRule && rule.selectorText === "main" && matchMedia(media || "all").matches) {
+            const left = rule.style.getPropertyValue("padding-inline-start") || rule.style.getPropertyValue("padding-left") || rule.style.getPropertyValue("padding-inline");
+            if (left) found.push(left);
+          }
+        }
+      };
+      for (const sheet of [...document.styleSheets]) {
+        try {
+          walk(sheet.cssRules, "");
+        } catch {
+          // a sheet from elsewhere: not ours
+        }
+      }
+      return found;
+    });
+    expect(rules.at(-1), "the last margin that applies to a phone held sideways").toMatch(/max\(1em, env\(safe-area-inset-left/);
+    expect(await page.locator("main").evaluate((el) => Number.parseFloat(getComputedStyle(el).paddingLeft))).toBeGreaterThanOrEqual(15);
   } finally {
     await page.context().close();
   }

@@ -1223,11 +1223,13 @@ test("a button to confirm: the first press arms it, the second plays; stopping n
 });
 
 test("tablet, editing a dashboard: a blank strip on the right scrolls, widgets still move", async ({ browser }) => {
-  // a landscape tablet with the keyboard up: the page is always taller than the screen (520 px high: 500 or less would be a phone held sideways, decision of 2026-12-01)
-  const ctx = await browser.newContext({ hasTouch: true, viewport: { width: 820, height: 520 }, baseURL: `http://127.0.0.1:${PORT}`, locale: "fr-FR" });
+  // a landscape tablet with the keyboard up: the page is always taller than the screen. 480 px high but 1180 px wide: a
+  // tablet, not a phone held sideways (those are 950 px wide at most, decision of 2026-12-01)
+  const ctx = await browser.newContext({ hasTouch: true, viewport: { width: 1180, height: 480 }, baseURL: `http://127.0.0.1:${PORT}`, locale: "fr-FR" });
   const page = await ctx.newPage();
   const errors = watchErrors(page);
   await login(page);
+  await expect(page.locator(".dgrid")).toHaveClass(/\bfine\b/); // the tablet's grid of cells, not the phone's reading order
   await page.getByRole("button", { name: "Modifier la disposition" }).click();
   await page.getByLabel("Colonnes").fill("24"); // wider than the tablet: the grid scrolls sideways too
   await expect.poll(() => page.locator(".dgrid-scroll").evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
@@ -1239,8 +1241,8 @@ test("tablet, editing a dashboard: a blank strip on the right scrolls, widgets s
   // kept at the right edge of the screen, wherever the grid is scrolled
   await page.locator(".dgrid-scroll").evaluate((e) => (e.scrollLeft = e.scrollWidth));
   const box = (await gutter.boundingBox())!;
-  expect(box.x + box.width).toBeLessThanOrEqual(820);
-  expect(box.x + box.width).toBeGreaterThan(760);
+  expect(box.x + box.width).toBeLessThanOrEqual(1180);
+  expect(box.x + box.width).toBeGreaterThan(1120);
   // a finger dragged down the strip scrolls the page back up (taller than the screen, whatever the fonts)
   await page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)");
   const y0 = await page.evaluate<number>("window.scrollY");
@@ -1252,7 +1254,7 @@ test("tablet, editing a dashboard: a blank strip on the right scrolls, widgets s
   // from just under what sticks to the top of the screen (the page tabs, the pinned edit tools)
   const x = Math.round(gutterBox.x + gutterBox.width / 2);
   const y = Math.round(Math.max(gutterBox.y, await page.locator(".dash-top").evaluate((e) => e.getBoundingClientRect().bottom)) + 10);
-  expect(y + 120).toBeLessThan(520); // room left for the swipe
+  expect(y + 120).toBeLessThan(480); // room left for the swipe
   expect(await page.evaluate<boolean>(`document.elementFromPoint(${x}, ${y})?.classList.contains("scroll-gutter") ?? false`)).toBe(true);
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
   for (let i = 1; i <= 10; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + i * 12 }] });

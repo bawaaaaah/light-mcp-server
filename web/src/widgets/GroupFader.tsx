@@ -150,7 +150,7 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
       </label>
       {/* what « ↕ » says when pressed: out of the lines of limits (not in their text), drawn in the top layer */}
       {scale && (
-        <span id={tipId} popover="auto" role="note" className="scale-tip">
+        <span id={tipId} ref={placeTipOnOpen} popover="auto" role="note" className="scale-tip">
           {scaleHelp}
         </span>
       )}
@@ -178,18 +178,54 @@ function ScaleMark({ label, help, tip }: { label: string; help: string; tip: str
         title={help}
         popoverTarget={tip}
         onClick={(e) => {
-          // under the glyph, kept inside the window (the bubble is in the top layer, out of the cell's clipping)
-          const at = e.currentTarget.getBoundingClientRect();
+          // the bubble opens from the arrow pressed (a DCA has two, one shown): placed once open and measured
           const el = document.getElementById(tip);
-          if (!el) return;
-          el.style.top = `${Math.round(at.bottom + 6)}px`;
-          el.style.left = `${Math.round(Math.max(8, Math.min(at.left - 40, window.innerWidth - 8 - Math.min(288, window.innerWidth - 32))))}px`;
+          if (el) tipAnchors.set(el, e.currentTarget);
         }}
       >
         ↕
       </button>
     </>
   );
+}
+
+/** The arrow each bubble was last opened from. */
+const tipAnchors = new WeakMap<HTMLElement, HTMLElement>();
+
+/** A gap between the bubble and its arrow, and between the bubble and the window's edges (px). */
+const TIP_GAP = 6;
+const TIP_MARGIN = 8;
+
+/**
+ * Places a bubble once it is open and can be measured: under its arrow, or above it when it would leave the window by the
+ * bottom; centred on the arrow and kept inside the window's sides. Hidden from its opening until it is placed (the bubble
+ * is in the top layer, out of the cell's clipping).
+ */
+function placeTipOnOpen(tip: HTMLSpanElement | null): (() => void) | undefined {
+  if (!tip) return undefined;
+  const before = (e: Event) => {
+    if ((e as ToggleEvent).newState === "open") tip.style.visibility = "hidden";
+  };
+  const opened = (e: Event) => {
+    if ((e as ToggleEvent).newState !== "open") return;
+    const anchor = tipAnchors.get(tip);
+    if (anchor) {
+      const at = anchor.getBoundingClientRect();
+      const { width, height } = tip.getBoundingClientRect();
+      const left = Math.min(Math.max(TIP_MARGIN, at.left + at.width / 2 - width / 2), window.innerWidth - TIP_MARGIN - width);
+      const below = at.bottom + TIP_GAP;
+      const top = below + height <= window.innerHeight - TIP_MARGIN ? below : Math.max(TIP_MARGIN, at.top - TIP_GAP - height);
+      tip.style.left = `${Math.round(Math.max(TIP_MARGIN, left))}px`;
+      tip.style.top = `${Math.round(top)}px`;
+    }
+    tip.style.visibility = "";
+  };
+  tip.addEventListener("beforetoggle", before);
+  tip.addEventListener("toggle", opened);
+  return () => {
+    tip.removeEventListener("beforetoggle", before);
+    tip.removeEventListener("toggle", opened);
+  };
 }
 
 /**
