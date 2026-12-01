@@ -187,8 +187,11 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
    * leaves to undo. Nothing goes into the history before the drop: a drag called off leaves undo and redo as they were.
    */
   const dragBefore = useRef<Dashboard | null>(null);
-  /** Where the grid was on screen when the drag began: the page scrolling under a still pointer moves the widget too. */
-  const gridAt = useRef({ left: 0, top: 0 });
+  /**
+   * Where the grid was on screen at the drag's first move: the page scrolling under a still pointer moves the widget
+   * too. Not at the press: choosing a widget opens its panel in the pinned tools, and the page follows them.
+   */
+  const gridAt = useRef<{ left: number; top: number } | null>(null);
   /** A widget is held (moved or resized): near an edge, what holds the grid scrolls (edge-autoscroll.ts). */
   const [holding, setHolding] = useState(false);
   /**
@@ -208,8 +211,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     const rh = Number.parseFloat(getComputedStyle(grid).gridAutoRows) * SUB;
     drag.current = { id: w.id, mode, x0: w.x, y0: w.y, w0: w.w, h0: w.h, px: e.clientX, py: e.clientY, cw, rh, minH: minHeight(w.kind), ...reach(dash.widgets, w.id) };
     dragBefore.current = clone(dash);
-    const at = grid.getBoundingClientRect();
-    gridAt.current = { left: at.left, top: at.top };
+    gridAt.current = null; // measured at the first move
     setHeldRows(dash.widgets.reduce((m, c) => Math.max(m, c.y + c.h), 0) + EMPTY_ROWS_BELOW);
     setHolding(true);
     dragging.current = true; // no undo step while held: one at the drop, if the widget moved
@@ -221,7 +223,8 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     if (!g || !dash || !grid) return;
     // read against the grid where it is now: scrolled since the press, the pointer stands over another cell
     const at = grid.getBoundingClientRect();
-    const { x, y, w, h } = dragged(g, e.clientX - (at.left - gridAt.current.left), e.clientY - (at.top - gridAt.current.top), step, dash.columns);
+    const from = (gridAt.current ??= { left: at.left, top: at.top });
+    const { x, y, w, h } = dragged(g, e.clientX - (at.left - from.left), e.clientY - (at.top - from.top), step, dash.columns);
     const cur = dash.widgets.find((c) => c.id === g.id);
     if (cur && (cur.x !== x || cur.y !== y || cur.w !== w || cur.h !== h)) updateWidget(g.id, { x, y, w, h });
   };

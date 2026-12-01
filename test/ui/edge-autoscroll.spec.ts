@@ -319,6 +319,25 @@ test.describe("edge autoscroll", () => {
     expect(moved?.y).toBeLessThan(10);
   });
 
+  test("pressing a widget not chosen yet moves the grid (its panel opens): moved sideways, it keeps its row", async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 900 });
+    await login(page);
+    await tallDashboard(page, [{ id: "mid", kind: "label", label: "Au milieu", x: 0, y: 4, w: 3, h: 1 }]);
+    await editLayout(page);
+    await page.evaluate(() => scrollTo(0, 120));
+    await expect.poll(() => scrollY(page)).toBe(120);
+    const box = (await page.locator(".dgrid .cell", { hasText: "Au milieu" }).boundingBox())!;
+    const gridTop = () => page.locator(".dgrid").evaluate((el) => el.getBoundingClientRect().top);
+    const before = await gridTop();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await expect.poll(async () => Math.abs((await gridTop()) - before), { message: "the grid moved under the still mouse" }).toBeGreaterThan(20);
+    await page.mouse.move(box.x + box.width / 2 + 250, box.y + box.height / 2, { steps: 8 }); // sideways only
+    await page.mouse.up();
+    await saveLayout(page);
+    expect(await saved(page, "mid")).toMatchObject({ y: 4 });
+  });
+
   test("a drag in the XY pad, up to the window's edge, never scrolls the page", async ({ page }) => {
     await page.setViewportSize({ width: 1200, height: 640 });
     await login(page);
