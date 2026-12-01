@@ -182,6 +182,11 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   const step = snap ? 1 : 1 / SUB;
   const gridRef = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
+  /**
+   * The layout when the held widget was taken: what Escape (or a lost release) gives back, and the one step a drop
+   * leaves to undo. Nothing goes into the history before the drop: a drag called off leaves undo and redo as they were.
+   */
+  const dragBefore = useRef<Dashboard | null>(null);
   /** Where the grid was on screen when the drag began: the page scrolling under a still pointer moves the widget too. */
   const gridAt = useRef({ left: 0, top: 0 });
   /** A widget is held (moved or resized): near an edge, what holds the grid scrolls (edge-autoscroll.ts). */
@@ -202,11 +207,12 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     const cw = grid.getBoundingClientRect().width / dash.columns;
     const rh = Number.parseFloat(getComputedStyle(grid).gridAutoRows) * SUB;
     drag.current = { id: w.id, mode, x0: w.x, y0: w.y, w0: w.w, h0: w.h, px: e.clientX, py: e.clientY, cw, rh, minH: minHeight(w.kind), ...reach(dash.widgets, w.id) };
+    dragBefore.current = clone(dash);
     const at = grid.getBoundingClientRect();
     gridAt.current = { left: at.left, top: at.top };
     setHeldRows(dash.widgets.reduce((m, c) => Math.max(m, c.y + c.h), 0) + EMPTY_ROWS_BELOW);
     setHolding(true);
-    dragging.current = true; // the undo step is kept at the first real change: a click that only selects leaves none
+    dragging.current = true; // no undo step while held: one at the drop, if the widget moved
     setSelected(w.id);
   };
   const moveDrag = (e: React.PointerEvent) => {
@@ -217,29 +223,31 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     const at = grid.getBoundingClientRect();
     const { x, y, w, h } = dragged(g, e.clientX - (at.left - gridAt.current.left), e.clientY - (at.top - gridAt.current.top), step, dash.columns);
     const cur = dash.widgets.find((c) => c.id === g.id);
-    if (cur && (cur.x !== x || cur.y !== y || cur.w !== w || cur.h !== h)) {
-      if (!g.remembered) {
-        remember();
-        g.remembered = true;
-      }
-      updateWidget(g.id, { x, y, w, h });
-    }
+    if (cur && (cur.x !== x || cur.y !== y || cur.w !== w || cur.h !== h)) updateWidget(g.id, { x, y, w, h });
   };
   const endDrag = () => {
     const g = drag.current;
+    const before = dragBefore.current;
     drag.current = null;
+    dragBefore.current = null;
     setHolding(false);
     if (g) update((d) => ({ ...d, widgets: settle(d.widgets, g.id) }));
+    // the whole drag, one step to undo, kept at the drop: and only if the widget moved
+    const cur = g && dash?.widgets.find((c) => c.id === g.id);
+    if (g && before && cur && (cur.x !== g.x0 || cur.y !== g.y0 || cur.w !== g.w0 || cur.h !== g.h0)) {
+      past.current.push(before);
+      if (past.current.length > 100) past.current.shift();
+      future.current = [];
+    }
     dragging.current = false;
   };
-  /** Escape while a widget is held: it goes back where it was, and the drag leaves no step to undo. */
+  /** Escape, a lost release or ⌘Z while a widget is held: it goes back where it was; undo and redo stay as they were. */
   const cancelDrag = () => {
-    const g = drag.current;
+    const before = dragBefore.current;
     drag.current = null;
+    dragBefore.current = null;
     setHolding(false);
     dragging.current = false;
-    if (!g?.remembered) return; // nothing changed yet
-    const before = past.current.pop(); // the layout kept at the drag's first change: the one before it
     if (before) replaceCurrent(before);
   };
   const [error, setError] = useState("");
@@ -410,12 +418,14 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   };
   const replaceCurrent = (next: Dashboard) => setDashboards((ds) => ds.map((d, i) => (i === current ? next : d)));
   const undo = () => {
+    if (drag.current) return cancelDrag(); // ⌘Z while a widget is held undoes that gesture, no earlier step
     const prev = past.current.pop();
     if (!prev || !dash) return;
     future.current.push(clone(dash));
     replaceCurrent(prev);
   };
   const redo = () => {
+    if (drag.current) return; // nothing to redo over a gesture under way
     const next = future.current.pop();
     if (!next || !dash) return;
     past.current.push(clone(dash));

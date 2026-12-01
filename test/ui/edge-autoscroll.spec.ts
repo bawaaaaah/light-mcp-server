@@ -171,6 +171,57 @@ test.describe("edge autoscroll", () => {
     expect(await saved(page, "grab")).toMatchObject({ x: 0, y: 0 });
   });
 
+  test("a drag called off leaves undo and redo as they were; ⌘Z during a drag undoes only that drag", async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 640 });
+    await login(page);
+    await tallDashboard(page);
+    await editLayout(page);
+    const grab = page.locator(".dgrid .cell", { hasText: "Attrape-moi" });
+    const undo = page.getByRole("button", { name: "Défaire", exact: true });
+    const redo = page.getByRole("button", { name: "Rétablir", exact: true });
+    const colOf = () => grab.evaluate((el) => (el as HTMLElement).style.gridColumn);
+    const rowOf = () => grab.evaluate((el) => (el as HTMLElement).style.gridRow);
+    const press = async () => {
+      const at = (await grab.boundingBox())!;
+      await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+      await page.mouse.down();
+      return at;
+    };
+    // one drop: one step to undo, then undone: one step to redo
+    let box = await press();
+    await page.mouse.move(box.x + box.width / 2 + 250, box.y + box.height / 2, { steps: 8 });
+    await page.mouse.up();
+    const moved = await colOf();
+    await expect(undo).toBeEnabled();
+    await undo.click();
+    await expect(redo).toBeEnabled();
+    await expect(undo).toBeDisabled();
+    const home = await colOf();
+    expect(home).not.toBe(moved);
+    // a drag down to the edge, called off by Escape: back home, redo still there, no step to undo gained
+    box = await press();
+    await page.mouse.move(box.x + box.width / 2, 636, { steps: 12 });
+    await expect.poll(() => scrollY(page), { message: "it scrolls" }).toBeGreaterThan(200);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect.poll(rowOf).toMatch(/^1 \//);
+    expect(await colOf()).toBe(home);
+    await expect(redo, "redo kept").toBeEnabled();
+    await expect(undo, "no step gained").toBeDisabled();
+    // redone (one step to undo), then ⌘Z during a drag: that drag goes back, the step before it stays
+    await page.evaluate(() => scrollTo(0, 0));
+    await redo.click();
+    await expect.poll(colOf).toBe(moved);
+    box = await press();
+    await page.mouse.move(box.x + box.width / 2 - 200, box.y + box.height / 2 + 60, { steps: 8 });
+    await page.keyboard.press("ControlOrMeta+z");
+    await page.mouse.up();
+    await expect.poll(colOf, { message: "the drag went back" }).toBe(moved);
+    await expect(undo, "the earlier step is still there").toBeEnabled();
+    await undo.click();
+    await expect.poll(colOf, { message: "and undoes the drop before it" }).toBe(home);
+  });
+
   test("a lower corner held near the bottom edge stretches the widget down to 8 rows under the others, no further", async ({ page }) => {
     await page.setViewportSize({ width: 1200, height: 640 });
     await login(page);

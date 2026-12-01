@@ -91,8 +91,6 @@ export interface Drag {
   rh: number;
   /** The least height a widget of this kind may be resized to, in cells (`minHeight`). */
   minH?: number;
-  /** The layout was kept for undo at the first real change (a click that selects changes nothing). */
-  remembered?: boolean;
   /**
    * How low the held widget may reach (cells, `reach`): its top when moved, its bottom when a lower corner pulls it.
    * Held near the bottom edge, the page scrolls and the grid grows under the widget: without them, the grid would
