@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
@@ -381,6 +381,25 @@ describe("shared definitions: review, history and venue settings", () => {
         expect(refused.message).to.include("historique");
       }
       expect(readdirSync(path.join(root, "fixtures"))).to.deep.equal(["wash.qxf"]);
+    });
+
+    it("refuses a common history reached through a symbolic link", async () => {
+      const elsewhere = path.join(root, "..", path.basename(root) + "-elsewhere");
+      mkdirSync(elsewhere, { recursive: true });
+      mkdirSync(path.join(root, "backups"), { recursive: true });
+      symlinkSync(elsewhere, path.join(root, "backups", "shared-definitions"));
+      try {
+        const opened = await open();
+        channel(opened, "Gobo").capabilities[1]!.name = "Stars";
+        const { token } = await plan(opened, { everyone: true });
+        const refused = await failure(run("library.edit", { source: shared, draft: opened.draft, version: opened.version, token, everyone: true }));
+        expect(refused.message).to.include("Dossier refusé");
+        expect(readFileSync(sharedFile(), "utf8")).to.equal(wash);
+        expect(readdirSync(elsewhere)).to.deep.equal([]);
+        expect((await open()).versions).to.deep.equal([]);
+      } finally {
+        rmSync(elsewhere, { recursive: true, force: true });
+      }
     });
 
     it("leaves the file and its history untouched when the write fails", async () => {

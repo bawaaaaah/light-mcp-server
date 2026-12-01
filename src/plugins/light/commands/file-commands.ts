@@ -18,6 +18,7 @@ import { PatchedFixtureSchema, type PatchedFixture } from "../venue/venue.js";
 import type { HeadFlips } from "../show/motion-lock.js";
 import { pairFixtures, placementChange } from "../venue/positions-import.js";
 import { autoBackupDue, autoBackupsOf, autoBackupsToPrune, autoBackupTime, historyToPrune } from "../data/retention.js";
+import { realDirectory } from "../data/real-directory.js";
 import { CommandError, type CommandRegistry } from "./registry.js";
 import { say } from "../../../core/lang.js";
 
@@ -100,21 +101,25 @@ export function runAutoBackup(s: FileServices, changedSince: boolean, now = new 
     const last = autoBackupsOf(files, show)[0];
     const written = autoBackupDue(now, last ? autoBackupTime(last, show) : undefined, changedSince) ? save("auto") : undefined;
     for (const f of autoBackupsToPrune(written ? [...files, written] : files, show)) rmSync(path.join(backupsDir, f), { force: true });
+    // A store reached through a symbolic link is never pruned: the link could lead to any folder.
+    const real = (parts: string[]) => { try { return realDirectory(s.dataRoot, parts); } catch { return undefined; } };
+    const prune = (dir: string) => {
+      for (const entry of historyToPrune(readdirSync(dir), now)) {
+        if (lstatSync(path.join(dir, entry)).isDirectory()) rmSync(path.join(dir, entry), { recursive: true, force: true });
+      }
+    };
     // the copies of shows, venues and the personal intentions library (backups/private/library)
     for (const kind of ["shows", "venues", "private"]) {
-      const root = path.join(backupsDir, kind);
-      if (!existsSync(root)) continue;
+      const root = real(["backups", kind]);
+      if (!root) continue;
       for (const store of readdirSync(root)) {
-        const dir = path.join(root, store);
-        if (!statSync(dir).isDirectory()) continue;
-        for (const entry of historyToPrune(readdirSync(dir), now)) rmSync(path.join(dir, entry), { recursive: true, force: true });
+        const dir = real(["backups", kind, store]);
+        if (dir) prune(dir);
       }
     }
     // the common history of shared definitions (one store for every venue), by the same rule
-    const shared = path.join(backupsDir, "shared-definitions");
-    if (existsSync(shared) && statSync(shared).isDirectory()) {
-      for (const entry of historyToPrune(readdirSync(shared), now)) rmSync(path.join(shared, entry), { recursive: true, force: true });
-    }
+    const shared = real(["backups", "shared-definitions"]);
+    if (shared) prune(shared);
     return written;
   });
 }

@@ -9,6 +9,7 @@ import { say } from "../../../core/lang.js";
 import { MAX_DEFINITION_BYTES, normalisedDefinition } from "../data/archive-fixtures.js";
 import { type MigrationHistory, definitionMemberFile, isMigrationStamp, migrationHistoryFile, readMigrationHistory, sharedHistoryRoot } from "../data/definition-migration-journal.js";
 import { FolderStore, stableStringify } from "../data/store.js";
+import { realDirectory, realFile } from "../data/real-directory.js";
 import { settingsOn, showsOnVenue, unreadableWhy } from "../data/show-folders.js";
 import { PatchedFixtureSchema, type PatchedFixture } from "../venue/venue.js";
 import { AliasSchema, aliasOf } from "../venue/aliases.js";
@@ -77,6 +78,37 @@ const historyFile = (file: SourceFile) => path.join("fixture-definitions", file.
 const migrationHistory = (file: SourceFile) => migrationHistoryFile(file.file);
 /** Another venue using a shared file: its name (by its shows), its fixtures, the modes they use and those the edit touches. */
 export interface OtherVenueUse { venue: string; name: string; fixtures: string[]; modes: string[]; touched: string[] }
+type HistoryStore = Pick<FolderStore, "history" | "backup" | "readHistoryBytes" | "discardBackup" | "quarantined">;
+const SHARED_HISTORY = ["backups", "shared-definitions"];
+
+/** The common history of the shared library, reached through real directories only: a symbolic link planted in
+ * backups/ never takes a backup or a restore into another folder. */
+class SharedHistory implements HistoryStore {
+  constructor(private readonly root: string, private readonly store: FolderStore) {}
+  private entry(stamp: string, relative: string): string | undefined {
+    return realFile(this.root, [...SHARED_HISTORY, stamp, ...relative.split(path.sep).join("/").split("/")]);
+  }
+  get quarantined(): boolean { return this.store.quarantined; }
+  history(relative: string): { stamp: string; at: string }[] {
+    try {
+      if (!realDirectory(this.root, SHARED_HISTORY)) return [];
+    } catch {
+      return [];
+    }
+    return this.store.history(relative).filter(({ stamp }) => this.entry(stamp, relative));
+  }
+  readHistoryBytes(stamp: string, relative: string): Buffer | undefined {
+    return this.entry(stamp, relative) ? this.store.readHistoryBytes(stamp, relative) : undefined;
+  }
+  backup(relative: string, target: string, at?: Date, bytes?: Buffer): string | undefined {
+    realDirectory(this.root, SHARED_HISTORY, true);
+    return this.store.backup(relative, target, at, bytes);
+  }
+  discardBackup(stamp: string, relative: string): void {
+    if (this.entry(stamp, relative)) this.store.discardBackup(stamp, relative);
+  }
+}
+
 /** The venue settings carried over (`carried`) or no longer applying (`lost`) after an edit, per venue. */
 export interface CorrectionReview { venue: string; name: string; carried: string[]; lost: string[] }
 
@@ -86,9 +118,9 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
   let auditionSource: (QxfAuditionSource & { version: string; definition: FixtureDefinition }) | undefined;
   const place = () => [realpathSync(s.dataRoot), s.venue(), path.basename(s.runtime.store.root)];
   // A shared file's versions and receipts are common to every venue (decision of 2026-12-01).
-  let shared: FolderStore | undefined;
-  const historyOf = (file: SourceFile): FolderStore => file.folder === "venue" ? venue.store
-    : shared ??= new FolderStore(path.join(s.dataRoot, "fixtures"), sharedHistoryRoot(s.dataRoot));
+  let shared: SharedHistory | undefined;
+  const historyOf = (file: SourceFile): HistoryStore => file.folder === "venue" ? venue.store
+    : shared ??= new SharedHistory(s.dataRoot, new FolderStore(path.join(s.dataRoot, "fixtures"), sharedHistoryRoot(s.dataRoot)));
   type Plan = ReturnType<typeof savePlan>["review"] & { images?: GoboReference[]; receipt?: MigrationRestoreReview; sourceVersion: string; reviewVersion: string; token: string; previous?: string };
 
   function requireArtworkAccess(ctx: CommandContext): void {

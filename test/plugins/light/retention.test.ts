@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
@@ -86,6 +86,18 @@ describe("automatic backups and history retention", () => {
       }
       plugin.autoBackup(new Date(2026, 9, 16, 9, 0));
       expect(readdirSync(dir)).to.have.length(500);
+    });
+
+    it("never prunes through a symbolic link planted in the history", () => {
+      const elsewhere = join(dataRoot, "..", "elsewhere");
+      mkdirSync(elsewhere, { recursive: true });
+      const old = Array.from({ length: 505 }, (_, i) => `2026-01-01T10-00-${String(i % 60).padStart(2, "0")}-${String(i).padStart(3, "0")}Z-${i.toString(16).padStart(6, "0")}`);
+      for (const s of old) mkdirSync(join(elsewhere, s));
+      mkdirSync(join(dataRoot, "backups", "shows"), { recursive: true });
+      symlinkSync(elsewhere, join(dataRoot, "backups", "shared-definitions"));
+      symlinkSync(elsewhere, join(dataRoot, "backups", "shows", "linked"));
+      plugin.autoBackup(new Date(2026, 9, 16, 9, 0));
+      expect(readdirSync(elsewhere)).to.have.length(505);
     });
   });
 });
