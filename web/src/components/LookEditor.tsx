@@ -17,8 +17,8 @@ import { useT } from "../i18n-context";
 import { useTopic } from "../hooks/useTopic";
 import { defaultsFor, SchemaFields, type JsonSchema } from "./SchemaFields";
 import { BlockNames, StepsEditor, type StepEdit } from "./StepsEditor";
-import { canvasBlocks, canvasCovering, fixtureColors, stageOrder, type CanvasRender } from "../canvas-blocks";
-import { LiveStage } from "./StagePlan";
+import { canvasBlocks, canvasCovering, stageOrder, type CanvasRender } from "../canvas-blocks";
+import { LookVisualizer } from "./LookVisualizer";
 import { LookPreview, usePreviewFrame, type Preview } from "./LookPreview";
 import { useFrozenPreview } from "../hooks/useFrozenPreview";
 import { labelOf, slug, splitList, uniqueId } from "../util";
@@ -34,7 +34,7 @@ import { allWeightsZero, HEIGHT_MAX, lastName, NEW_PATH, PATH_STOP_LIMIT, PathEd
 import { SegmentedRadio } from "./SegmentedRadio";
 import { SubLookEditor } from "./SubLookEditor";
 import { FixtureColourChoices } from "./FixtureColourChoices";
-import { canvasFixtures, keptChoices, withChoices, type FixtureColour } from "../fixture-colour";
+import { canvasFixtures, keptChoices, type FixtureColour } from "../fixture-colour";
 import { cellTargets } from "../canvas-edit-view";
 import { cellChoices } from "../../../src/plugins/light/show/fixture-colour";
 import { Modal } from "./Modal";
@@ -673,8 +673,6 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   const [onStage, setOnStage] = useState(false);
   const frozen = useFrozenPreview(preview, look.timing, tempo?.bpm ?? 120);
   const frame = usePreviewFrame(preview, look.timing, tempo?.bpm ?? 120, frozen);
-  // the cells projected onto the fixtures, then each fixture's choice by its id: « off » black on every head, « others » left out
-  const stageColors = useMemo(() => (onStage ? withChoices(fixtureColors(frame, canvas?.render ?? []), draft.fixtureColour) : undefined), [onStage, frame, canvas, draft.fixtureColour]);
   // one grid for the strip, the names and the steps: the number, a column per cell, duplicate and delete
   const grid = { "--step-columns": `var(--step-index-width, 2em) repeat(${cells}, minmax(0.4em, 1.6em)) 2.2em 2.2em` } as CSSProperties;
 
@@ -867,7 +865,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
           )}
           {look.subLooks?.length ? <p className="hint">{t.subLooks.preview.replace("{n}", String(look.subLooks.length))}</p> : null}
           {frozen && <p className="peek-frozen" role="status">{t.previewFrozen}</p>}
-          {onStage && <LiveStage onError={setError} shownColors={stageColors} views />}
+          {onStage && <LookVisualizer draft={draft.move?.at?.path && (draft.move.at.path.stops.length === 0 || allWeightsZero(draft.move.at.path)) ? null : draft} frozen={frozen} steps={preview.steps.length} fixtures={fixtures} render={canvas?.render ?? []} heads={preview.heads} onError={setError} />}
         </div>
       )}
       <div className="fields">

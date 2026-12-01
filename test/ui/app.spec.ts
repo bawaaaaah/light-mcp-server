@@ -6205,7 +6205,7 @@ test("look editor: in a window, cells in the canvas's order by default, the stag
   await page.getByRole("button", { name: "Modifier Ordre scène" }).click();
   await expect(editor.getByLabel("dans l'ordre de la scène")).not.toBeChecked();
   await expect(editor.locator(".cells-view .step-blocks .block")).toHaveText(["Bar 0", "Bar 1"]);
-  await editor.getByRole("button", { name: "Voir sur la scène" }).click();
+  await editor.getByRole("button", { name: "Visualiser" }).click();
   await expect(editor.locator(".stage-plan")).toBeVisible();
   // cell 4 was painted: it lights Bar 1's first head on the plan, and no other head of either bar
   const heads = (id: string) => editor.locator(`.stage-plan g.fixture[data-fixture="${id}"] > g > rect:not(.selection):not(.strobe-outline):not(.bar-outline)`);

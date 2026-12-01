@@ -1595,6 +1595,61 @@ input.swatch {
   gap: 0.8em;
   margin-bottom: 0.3em;
 }
+/* « Visualiser » (look.frames): its controls, then the pan / tilt / level of each fixture under the plan */
+.look-visualizer {
+  display: grid;
+  gap: 0.4em;
+  margin-top: 0.4em;
+}
+.look-visualizer .visu-controls {
+  flex-wrap: wrap;
+  gap: 0.5em;
+  align-items: center;
+}
+.look-visualizer .visu-controls button {
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+}
+.look-visualizer .visu-clock {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.look-visualizer > .hint {
+  margin: 0;
+}
+.look-visualizer .visu-readout {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22em), 1fr));
+  gap: 0.3em 1em;
+  font-variant-numeric: tabular-nums;
+}
+.look-visualizer .visu-readout li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2em 0.6em;
+}
+.look-visualizer .visu-name {
+  font-weight: 600;
+}
+.look-visualizer .visu-swatch {
+  width: 0.9em;
+  height: 0.9em;
+  border-radius: 50%;
+  border: 1px solid var(--muted);
+}
+.look-visualizer .visu-state {
+  color: var(--muted);
+  font-style: italic;
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .look-editor .cells-tools button.toggle {
+    min-height: 2.75rem;
+  }
+}
 .look-editor .step-blocks .swatch-dot {
   margin-right: 0.25em;
 }

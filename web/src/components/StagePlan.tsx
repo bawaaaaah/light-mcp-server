@@ -135,6 +135,8 @@ export function StagePlan({
   compact = false,
   views = false,
   shownColors,
+  shownBeams,
+  shownStrobe,
   initialView = "top",
   initialPlacing = false,
   onZoneMenu,
@@ -163,6 +165,9 @@ export function StagePlan({
   views?: boolean;
   /** Colours to show instead of the live output (a look's preview): fixture → its heads. */
   shownColors?: Record<string, string[]>;
+  /** With `shownColors`: that preview's beams and strobing fixtures (the look editor's visualizer, look.frames). */
+  shownBeams?: Record<string, LiveBeam>;
+  shownStrobe?: Record<string, number | null>;
   /** The view it opens on. */
   initialView?: "top" | "front" | "3d";
   /** Open a dedicated placement preview ready to drag fixtures. */
@@ -199,15 +204,16 @@ export function StagePlan({
   const [projectGobos, setProjectGobos] = useStored("stageProjectGobos", false);
   const role = useMe();
   // « Viser » sends position.aim: without commands:position it would only meet a refusal
-  const mayAim = Boolean(role && can(role, "commands:position"));
-  const canProject = !shownColors && role && can(role, "dashboards:view");
+  const mayAim = Boolean(role && can(role, "commands:position")) && !shownColors;
+  // a preview with beams of its own (the look editor's visualizer) projects its gobos too; a preview never aims
+  const canProject = (!shownColors || shownBeams !== undefined) && role && can(role, "dashboards:view");
   const [liveColors, setColors] = useState<Record<string, string[]>>({});
   const [liveStrobe, setStrobe] = useState<Record<string, number | null>>({});
   const [liveBeams, setBeams] = useState<Record<string, LiveBeam>>({});
   // a preview shows its own colours, without the live output's strobe and beams
   const colors = shownColors ?? liveColors;
-  const strobe = shownColors ? {} : liveStrobe;
-  const beams = shownColors || !beamsShown ? {} : liveBeams;
+  const strobe = shownStrobe ?? (shownColors ? {} : liveStrobe);
+  const beams = !beamsShown ? {} : (shownBeams ?? (shownColors ? {} : liveBeams));
   const [aiming, setAiming] = useState(false);
   const [aimFeedback, setAimFeedback] = useState<string[]>([]);
   const aimSequence = useRef(0);
@@ -1521,6 +1527,8 @@ function AngleField({ label, value, min, max, onCommit }: { label: string; value
 export function LiveStage({
   onError,
   shownColors,
+  shownBeams,
+  shownStrobe,
   views = false,
   initialView,
   beamsShown,
@@ -1530,6 +1538,9 @@ export function LiveStage({
 }: {
   onError: (msg: string) => void;
   shownColors?: Record<string, string[]>;
+  /** With `shownColors`: the beams and strobing fixtures of that preview (the look editor's visualizer). */
+  shownBeams?: Record<string, LiveBeam>;
+  shownStrobe?: Record<string, number | null>;
   views?: boolean;
   initialView?: "top" | "front" | "3d";
   /** Open a dedicated placement preview ready to drag fixtures. */
@@ -1545,5 +1556,5 @@ export function LiveStage({
     void cmd<PlanFixture[]>("venue.fixture.list").then(setFixtures).catch(() => undefined);
     void cmd<PlanZone[]>("stage.zone.list").then(setZones).catch(() => undefined);
   }, []);
-  return <StagePlan fixtures={fixtures} zones={zones} onError={onError} compact views={views} shownColors={shownColors} initialView={initialView} beamsShown={beamsShown} controls={controls} collapsed={collapsed} height={height} />;
+  return <StagePlan fixtures={fixtures} zones={zones} onError={onError} compact views={views} shownColors={shownColors} shownBeams={shownBeams} shownStrobe={shownStrobe} initialView={initialView} beamsShown={beamsShown} controls={controls} collapsed={collapsed} height={height} />;
 }
