@@ -1,8 +1,8 @@
 import { expect } from "chai";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { moveToDeleted, type MoveOps } from "../../../src/plugins/light/data/move-to-deleted.js";
+import { moveToDeleted, NODE_OPS, type MoveOps } from "../../../src/plugins/light/data/move-to-deleted.js";
 
 describe("moveToDeleted", () => {
   let root: string;
@@ -97,5 +97,34 @@ describe("moveToDeleted", () => {
       error = e;
     }
     expect(error).to.equal(copyFailure);
+  });
+
+  const crossVolume: MoveOps = { ...NODE_OPS, rename: () => { throw Object.assign(new Error("cross-device"), { code: "EXDEV" }); } };
+
+  it("copies a link as a link on the cross-volume fallback, and keeps the folder it points to", () => {
+    const real = folder("real");
+    const link = join(root, "link");
+    symlinkSync(real, link);
+    const target = moveToDeleted(link, join(root, "bin"), "e", crossVolume);
+    expect(lstatSync(target).isSymbolicLink()).to.equal(true);
+    expect(lstatSync(link, { throwIfNoEntry: false })).to.equal(undefined);
+    expect(readFileSync(join(real, "a.json"), "utf8")).to.equal("real");
+  });
+
+  it("keeps a relative link inside the folder relative on the cross-volume fallback", () => {
+    const dir = folder("tree");
+    mkdirSync(join(dir, "sub"));
+    writeFileSync(join(dir, "sub", "b.json"), "b");
+    symlinkSync(join("sub", "b.json"), join(dir, "rel"));
+    const target = moveToDeleted(dir, join(root, "bin"), "e", crossVolume);
+    expect(readlinkSync(join(target, "rel"))).to.equal(join("sub", "b.json"));
+  });
+
+  it("numbers around a broken link that holds the name", () => {
+    mkdirSync(join(root, "bin"), { recursive: true });
+    symlinkSync(join(root, "nowhere"), join(root, "bin", "e"));
+    const target = moveToDeleted(folder("x"), join(root, "bin"), "e");
+    expect(target).to.equal(join(root, "bin", "e-2"));
+    expect(lstatSync(join(root, "bin", "e")).isSymbolicLink()).to.equal(true);
   });
 });

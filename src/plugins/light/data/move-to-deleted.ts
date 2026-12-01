@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { cpSync, lstatSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { say } from "../../../core/lang.js";
 
@@ -9,9 +9,10 @@ export interface MoveOps {
   remove(target: string): void;
 }
 
-const NODE_OPS: MoveOps = {
+/** The real file operations (what the tests build their injected ones from). */
+export const NODE_OPS: MoveOps = {
   rename: renameSync,
-  copy: (from, to) => cpSync(from, to, { recursive: true }),
+  copy: (from, to) => cpSync(from, to, { recursive: true, verbatimSymlinks: true }), // a link is copied as it is, a relative one stays relative
   remove: (target) => rmSync(target, { recursive: true, force: true }),
 };
 
@@ -23,7 +24,8 @@ const NODE_OPS: MoveOps = {
 export function moveToDeleted(source: string, bin: string, name: string, ops: MoveOps = NODE_OPS): string {
   mkdirSync(bin, { recursive: true });
   let target = path.join(bin, name);
-  for (let i = 2; existsSync(target); i++) target = path.join(bin, `${name}-${i}`);
+  for (let i = 2; lstatSync(target, { throwIfNoEntry: false }); i++) // lstat: a broken link is a taken name too
+    target = path.join(bin, `${name}-${i}`);
   try {
     ops.rename(source, target);
   } catch (error) {
