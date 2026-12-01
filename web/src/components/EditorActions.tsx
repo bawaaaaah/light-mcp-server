@@ -3,7 +3,7 @@ import { useT } from "../i18n-context";
 import { Versions } from "./Versions";
 
 /**
- * The footer of an editor (T47): « Enregistrer », what the editor adds beside it, « Fermer », « Supprimer » for a saved
+ * The footer of an editor (T47; below 1000 px, in an editor window, stuck to the bottom: `.editor-actions` in styles.css):« Enregistrer », what the editor adds beside it, « Fermer », « Supprimer » for a saved
  * item, the error, then its versions. Without `onSave` it closes a form: the save button submits it and the row is a
  * plain one.
  */
@@ -46,7 +46,7 @@ export function EditorActions({
   const form = !onSave;
   return (
     <>
-      <div className={form ? "row" : "row actions"}>
+      <div className={form ? "row editor-actions" : "row actions editor-actions"}>
         <button type={form ? "submit" : undefined} className="primary" disabled={saveDisabled} onClick={onSave}>
           {saveLabel ?? t.save}
         </button>

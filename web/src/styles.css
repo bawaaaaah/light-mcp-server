@@ -2855,6 +2855,36 @@ table.rules td {
     padding: 0.4em 0.7em 1em;
   }
 }
+/* The footer of an editor window (components/EditorActions.tsx) below 1000 px (the drawer's threshold, nav.ts; the window
+   is outside `.app`, so it cannot follow the `narrow` class): stuck to the bottom of the window, which is what scrolls, so
+   that « Enregistrer » and « Fermer » stay in reach of the thumb however long the editor is. It runs edge to edge over the
+   window's padding, keeps the notch's room, and « Supprimer » goes to the far end, away from the main actions.
+   `scroll-padding-bottom` keeps the field that has the focus above the bar. */
+@media (max-width: 999px) {
+  .modal-backdrop {
+    scroll-padding-bottom: calc(8rem + env(safe-area-inset-bottom, 0px));
+  }
+  .modal .editor-actions {
+    --edge: 1em; /* the window's side padding */
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    flex-wrap: wrap;
+    margin: 0.8em calc(-1 * var(--edge)) 0;
+    padding: 0.6em var(--edge) calc(0.6em + env(safe-area-inset-bottom, 0px));
+    background: var(--panel);
+    border-top: 1px solid var(--line);
+    box-shadow: 0 -6px 14px rgba(0, 0, 0, 0.25);
+  }
+  .modal .editor-actions .danger {
+    margin-inline-start: auto;
+  }
+}
+@media (max-width: 640px) {
+  .modal .editor-actions {
+    --edge: 0.7em;
+  }
+}
 /* the quick choice before a launch (components/PreviewBeforeLaunch.tsx): a card on a tablet, a sheet at the bottom of a phone, in reach of the thumb */
 .modal.sheet {
   width: min(420px, 100%);
