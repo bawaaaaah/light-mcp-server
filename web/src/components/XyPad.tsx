@@ -185,6 +185,8 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
   const releaseFocusAt = useRef(0);
   const dragRect = useRef<DOMRect | null>(null);
   const activePointer = useRef<number | null>(null);
+  /** Frees the page scroll held for the drag (see `holdPageScroll`). */
+  const releaseScroll = useRef<(() => void) | null>(null);
   /** Per-head base of the current key burst on mixed heads, and when its last key was pressed. */
   const keyBurst = useRef<{ base: Map<string, Position>; at: number } | null>(null);
   const hintId = useId();
@@ -353,22 +355,31 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
     const [pan, tilt] = fromView(zoomView ?? WHOLE_PAD, x, y);
     return { pan: clamp(pan), tilt: clamp(tilt) };
   };
-  /** Frees the page scroll held for the drag (see `holdPageScroll`). */
-  const releaseScroll = useRef<(() => void) | null>(null);
   useEffect(() => () => releaseScroll.current?.(), []);
   /**
    * The pad holds the pointer by capture, so the mouse leaves the frame without the drag ending; a wheel / trackpad
    * scroll made meanwhile would still scroll the page under it. Wheel events are not tied to the capture: stop them on
    * the window (non-passive) for the whole drag only, and the text-selection autoscroll starting with a press.
+   * Any wheel is stopped meanwhile, a wheel zoom of the pad included: on purpose. The hold also ends when the window
+   * loses the focus (the pointerup may then go elsewhere) and when the pointer capture is lost: a drag never outlives them.
    */
+  const abortDrag = (): void => {
+    activePointer.current = null;
+    dragRect.current = null;
+    tap.current = null;
+    setDragging(false);
+    releaseScroll.current?.();
+  };
   const holdPageScroll = (): void => {
     releaseScroll.current?.();
     const stop = (e: Event): void => e.preventDefault();
     window.addEventListener("wheel", stop, { passive: false });
     window.addEventListener("selectstart", stop);
+    window.addEventListener("blur", abortDrag);
     releaseScroll.current = () => {
       window.removeEventListener("wheel", stop);
       window.removeEventListener("selectstart", stop);
+      window.removeEventListener("blur", abortDrag);
       releaseScroll.current = null;
     };
   };
@@ -744,14 +755,15 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
         tabIndex={disabled ? -1 : 0}
         onKeyDown={onKeyDown}
         onPointerDown={(event) => {
-          if (disabled || activePointer.current !== null) return;
+          // a second finger is ignored; a mouse press while a drag seems on (its release was lost) starts afresh
+          if (disabled || (activePointer.current !== null && event.pointerType !== "mouse")) return;
           event.preventDefault();
-          holdPageScroll();
           pad.current?.focus({ preventScroll: true });
           dragRect.current = event.currentTarget.getBoundingClientRect();
           activePointer.current = event.pointerId;
           keyBurst.current = null;
           event.currentTarget.setPointerCapture(event.pointerId);
+          holdPageScroll();
           const at = fromEvent(event);
           // in an aiming zone (Alt / Option and « Point exact » aside): a tap, unless it turns into a drag
           const zone = hasZones && !exact && !event.altKey ? zoneAtPad(at) : undefined;
@@ -773,6 +785,7 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
         onMouseDown={(event) => event.preventDefault()} // Safari / Firefox: no text-selection autoscroll from a press here
         onPointerUp={endPointer}
         onPointerCancel={endPointer}
+        onLostPointerCapture={endPointer}
       >
         {!zoomView && <span className="cross" />}
         {allHard && (

@@ -1,63 +1,174 @@
-import { expect, test as base, chromium, firefox, webkit, type BrowserType, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { openPage } from "./nav.js";
 
 /**
  * A drag begun in an XY pad must not scroll the page, wherever the mouse goes (the pad holds the pointer by capture)
  * nor under the wheel / trackpad; at rest the wheel over the pad still scrolls the page. Desktop (mouse, no touch),
- * in the three engines. Reads only: nothing is saved on the server except the pad's own position moves (none here:
- * the pointer is pressed at a point the pad already sends to, then released).
+ * one run per project (Chromium, WebKit, Firefox). The press sends the pad's position to the shared server (the heads
+ * move): each test hands every head back to the looks at the end, through the API, in a `finally`.
  */
-const engines: [string, BrowserType][] = [["chromium", chromium], ["webkit", webkit], ["firefox", firefox]];
 
-async function openLongPage(page: Page): Promise<void> {
+async function login(page: Page): Promise<void> {
   await page.setViewportSize({ width: 1200, height: 700 });
   await page.goto("/");
   await page.locator("form.pin-login select").selectOption("regisseur");
   await page.getByPlaceholder(/PIN/).fill("1234");
   await page.locator("form.pin-login button").click();
   await expect(page.locator("header.top")).toBeVisible();
+}
+
+const pageY = (page: Page): Promise<number> => page.evaluate(() => window.scrollY);
+
+/** Makes the page long and scrolls it a little (the pad, when given, is brought near the top of the window); returns where it is. */
+async function scrollable(page: Page, pad?: Locator): Promise<number> {
   await page.evaluate(() => {
     const spacer = document.createElement("div");
     spacer.style.height = "3000px";
     document.body.appendChild(spacer);
-    scrollTo(0, 300);
   });
+  const by = pad ? (await pad.evaluate((el) => el.getBoundingClientRect().top)) - 100 : 300;
+  await page.evaluate((dy) => scrollBy(0, dy), by);
+  const y = await pageY(page);
+  expect(y, "the page scrolled").toBeGreaterThan(0);
+  return y;
 }
 
-for (const [name, type] of engines) {
-  base(`${name}: a drag in the XY pad keeps the page still, the wheel at rest still scrolls it`, async ({ baseURL }) => {
-    // an engine that cannot start on this machine (Firefox here fails on its profile folder) is skipped, said so
-    const browser = await type.launch().catch((e: Error) => {
-      base.skip(true, `${name} does not start here: ${e.message.split("\n")[0]}`);
-      throw e;
-    });
-    try {
-      const page = await (await browser.newContext({ baseURL, locale: "fr-FR" })).newPage();
-      await openLongPage(page);
-      const pad = page.locator(".xy .pad").first();
-      const box = (await pad.boundingBox())!;
-      const cx = box.x + box.width / 2;
-      const cy = box.y + box.height / 2;
-      const pageY = (): Promise<number> => page.evaluate(() => window.scrollY);
-      expect(await pageY()).toBe(300);
+const command = async (page: Page, name: string, args: unknown = {}): Promise<unknown> => {
+  const res = await page.request.post(`/api/plugins/light/commands/${name}`, { headers: { authorization: "Bearer ui-test-token" }, data: args });
+  return ((await res.json()) as { result: unknown }).result;
+};
 
-      await page.mouse.move(cx, cy);
-      await page.mouse.down();
-      for (const [tx, ty] of [[cx, box.y - 90], [cx, box.y + box.height + 300], [box.x - 300, cy], [1190, 695]]) {
-        for (let i = 1; i <= 6; i++) await page.mouse.move(cx + ((tx - cx) * i) / 6, cy + ((ty - cy) * i) / 6);
-        await page.waitForTimeout(150);
-        expect(await pageY(), `mouse out at ${tx},${ty}`).toBe(300);
-      }
-      await page.mouse.wheel(0, 250);
-      await page.waitForTimeout(300);
-      expect(await pageY(), "wheel during the drag").toBe(300);
-      await page.mouse.up();
+/** Every head back to the looks (what « Rendre la main » does), the pad having moved them. */
+async function handBack(page: Page): Promise<void> {
+  const heads = (await command(page, "position.list")) as { id: string }[];
+  await command(page, "position.releaseTop", { fixtures: heads.map((h) => h.id) });
+}
 
-      // the drag over, the wheel scrolls the page again
-      await page.mouse.move(cx, cy);
-      await page.mouse.wheel(0, 250);
-      await expect.poll(pageY).toBeGreaterThan(300);
-    } finally {
-      await browser.close();
-    }
+/** Presses the mouse at the pad's centre and checks that the drag holds the page (the wheel does nothing). */
+async function dragFrom(page: Page, pad: Locator, rest: number): Promise<{ cx: number; cy: number; pointerId: number }> {
+  const box = (await pad.boundingBox())!;
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  await pad.evaluate((el) => {
+    el.addEventListener("pointerdown", (e) => void ((window as unknown as { padPointer: number }).padPointer = (e as PointerEvent).pointerId), { once: true });
   });
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  // the press is seen by the page (WebKit reports it a moment after the call returns) before the wheel is turned
+  await page.waitForFunction(() => (window as unknown as { padPointer?: number }).padPointer !== undefined);
+  const pointerId = await page.evaluate(() => (window as unknown as { padPointer: number }).padPointer);
+  await page.waitForTimeout(200); // WebKit's scrolling thread learns of a new wheel listener a moment after it is added
+  await page.mouse.wheel(0, 250);
+  await page.waitForTimeout(300);
+  await stays(page, rest, "wheel during the drag");
+  return { cx, cy, pointerId };
+}
+
+/** The page has not scrolled (a wheel notch is 250 px here; a pixel or two of drift is the layout settling, not a scroll). */
+async function stays(page: Page, rest: number, why: string): Promise<void> {
+  expect(Math.abs((await pageY(page)) - rest), why).toBeLessThan(20);
+}
+
+async function wheelScrolls(page: Page, cx: number, cy: number, rest: number): Promise<void> {
+  await page.mouse.move(cx, cy);
+  await page.mouse.wheel(0, 250);
+  await expect.poll(() => pageY(page)).toBeGreaterThan(rest + 100);
+}
+
+test("a drag in the XY pad keeps the page still, the wheel at rest still scrolls it", async ({ page }) => {
+  await login(page);
+  const pad = page.locator(".xy .pad").first();
+  await expect(pad).toBeVisible();
+  const rest = await scrollable(page);
+  try {
+    const box = (await pad.boundingBox())!;
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    for (const [tx, ty] of [[cx, box.y - 90], [cx, box.y + box.height + 300], [box.x - 300, cy], [1190, 695]]) {
+      for (let i = 1; i <= 6; i++) await page.mouse.move(cx + ((tx - cx) * i) / 6, cy + ((ty - cy) * i) / 6);
+      await page.waitForTimeout(150);
+      await stays(page, rest, `mouse out at ${tx},${ty}`);
+    }
+    await page.mouse.wheel(0, 250);
+    await page.waitForTimeout(300);
+    await stays(page, rest, "wheel during the drag");
+    await page.mouse.up();
+    // the drag over, the wheel scrolls the page again
+    await wheelScrolls(page, cx, cy, rest);
+  } finally {
+    await handBack(page);
+  }
+});
+
+test("the window losing the focus during a drag gives the wheel back to the page", async ({ page }) => {
+  await login(page);
+  const pad = page.locator(".xy .pad").first();
+  await expect(pad).toBeVisible();
+  const rest = await scrollable(page);
+  try {
+    const { cx, cy } = await dragFrom(page, pad, rest);
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await wheelScrolls(page, cx, cy, rest);
+    await page.mouse.up();
+  } finally {
+    await handBack(page);
+  }
+});
+
+test("a pointer capture lost during a drag gives the wheel back to the page", async ({ page }) => {
+  await login(page);
+  const pad = page.locator(".xy .pad").first();
+  await expect(pad).toBeVisible();
+  const rest = await scrollable(page);
+  try {
+    const { cx, cy, pointerId } = await dragFrom(page, pad, rest);
+    // the event the browser fires when the capture is lost (an explicit release fires it in Chromium only: not seen
+    // from a script in Firefox), sent by hand so that it is the same in the three engines
+    await pad.evaluate((el, id) => el.dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: id, bubbles: true })), pointerId);
+    await wheelScrolls(page, cx, cy, rest);
+    await page.mouse.up();
+  } finally {
+    await handBack(page);
+  }
+});
+
+test("a pad changing head in the middle of a drag gives the wheel back once the mouse is released", async ({ page }) => {
+  await login(page);
+  // the assistant lists the heads placed in the venue: place « spot » and add a second head of the same model, and put
+  // the venue back at the end
+  type Fixture = { id: string; name: string; manufacturer: string; model: string; mode: string; universe: number; address: number };
+  const spot = ((await command(page, "venue.fixture.list")) as Fixture[]).find((f) => f.id === "spot")!;
+  const put = (fixture: Fixture, x: number): Promise<unknown> => command(page, "venue.fixture.put", { fixture: { ...fixture, position: { x, y: 2, z: 5 }, mount: "hung" } });
+  try {
+    await put(spot, 0);
+    await put({ ...spot, id: "spot-b", name: "Lyre B", address: 20 }, -2);
+    await switchingTarget(page);
+  } finally {
+    await command(page, "position.home", {});
+    await command(page, "venue.fixture.delete", { id: "spot-b", force: true });
+    await command(page, "venue.fixture.put", { fixture: spot });
+    await handBack(page);
+  }
+});
+
+async function switchingTarget(page: Page): Promise<void> {
+  await page.reload();
+  await expect(page.locator("header.top")).toBeVisible();
+  await openPage(page, "Lieu");
+  await page.getByText("Calibrer les lyres").click();
+  const box = page.locator(".calibration");
+  await box.getByRole("tab", { name: "Guidée" }).click();
+  const pad = box.locator(".calibration-pad .xy .pad");
+  await expect(pad).toBeVisible();
+  const heads = box.locator(".fields select").first();
+  const options = await heads.locator("option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
+  expect(options.length, "two heads to switch between").toBeGreaterThan(1);
+  await pad.scrollIntoViewIfNeeded();
+  const rest = await scrollable(page, pad);
+  const { cx, cy } = await dragFrom(page, pad, rest);
+  await heads.selectOption(options[1]!); // the pad's target changes under the held mouse
+  await page.mouse.up(); // its pointerup no longer ends a drag the pad has dropped
+  await wheelScrolls(page, cx, cy, rest);
 }
