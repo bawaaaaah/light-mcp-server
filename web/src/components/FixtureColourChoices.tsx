@@ -43,12 +43,13 @@ export function FixtureColourChoices({ fixtures, names, value, onChange, cannotT
   const { off, others } = choiceCounts(value);
   const counted = [off ? (off === 1 ? tc.countOff1 : tc.countOff.replace("{n}", String(off))) : "", others ? (others === 1 ? tc.countOthers1 : tc.countOthers.replace("{n}", String(others))) : ""].filter(Boolean);
   const count = fixtures.length === 1 ? tc.fixtures1 : tc.fixtures.replace("{n}", String(fixtures.length));
-  const option = (v: "look" | "off" | "others", long: string, short: string, disabled = false) => ({
+  // each choice is named with its fixture (« Éteint — Lyre 1 »), from its content rather than a label: the step editor's
+  // « éteint » brush keeps its own name, and a screen reader or a voice command tells the many « Éteint » apart
+  const option = (v: "look" | "off" | "others", long: string, short: string, name: string, disabled = false) => ({
     value: v,
-    ariaLabel: long,
     title: disabled ? `${long} · ${tc.cannotTurnOff}` : long,
     disabled,
-    label: <><span className="choice-long">{long}</span><span className="choice-short" aria-hidden="true">{short}</span></>,
+    label: <><span className="choice-long" aria-hidden="true">{long}</span><span className="choice-short" aria-hidden="true">{short}</span><span className="sr-only">{tc.named.replace("{choice}", () => long).replace("{name}", () => name)}</span></>,
   });
   return (
     <details className="fixture-colour" onToggle={measure}>
@@ -65,7 +66,7 @@ export function FixtureColourChoices({ fixtures, names, value, onChange, cannotT
                 <SegmentedRadio
                   label={tc.choice.replace("{name}", () => name)}
                   className="swatches fixture-colour-choice"
-                  options={[option("look", tc.look, tc.lookShort), option("off", tc.off, tc.offShort, stuck && value?.[f] !== "off"), option("others", tc.others, tc.othersShort)]}
+                  options={[option("look", tc.look, tc.lookShort, name), option("off", tc.off, tc.offShort, name, stuck && value?.[f] !== "off"), option("others", tc.others, tc.othersShort, name)]}
                   value={value?.[f] ?? "look"}
                   onChange={(choice) => choose(f, choice)}
                 />

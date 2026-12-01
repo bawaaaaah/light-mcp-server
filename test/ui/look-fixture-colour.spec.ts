@@ -160,6 +160,10 @@ test.describe("fourteen fixtures", () => {
       await expect(frame).toHaveAttribute("open", "");
       const rows = frame.locator(".fixture-colour-row");
       await expect(rows).toHaveCount(14);
+      // each choice named with its fixture: fourteen « Éteint » a screen reader or a voice command tells apart
+      await expect(rows.nth(0).getByRole("radio", { name: "Éteint" })).toHaveAccessibleName("Éteint — NC Projecteur de face numéro 1");
+      await expect(rows.nth(1).getByRole("radio", { name: "Éteint" })).toHaveAccessibleName("Éteint — NC Projecteur de face numéro 2");
+      await expect(rows.nth(1).getByRole("radio", { name: "Couleur du look" })).toHaveAccessibleName("Couleur du look — NC Projecteur de face numéro 2");
       await expect(frame.locator(".fixture-colour-scroll"), "more fixtures below: the list fades out").toHaveClass(/more/);
       const fourth = rows.nth(3).getByRole("radiogroup");
       await fourth.getByRole("radio", { name: "Couleur du look" }).focus();
@@ -182,8 +186,10 @@ test.describe("fourteen fixtures", () => {
       }
       if (width < 600) {
         const first = rows.nth(0).getByRole("radio", { name: "Laisser aux autres looks" });
-        expect(await first.evaluate((el) => (el as HTMLElement).innerText.trim()), "a short label shown").toBe("Autres looks");
-        await expect(first, "the full one as its name and title").toHaveAttribute("aria-label", "Laisser aux autres looks");
+        await expect(first.locator(".choice-short"), "a short label shown").toHaveText("Autres looks");
+        await expect(first.locator(".choice-short")).toBeVisible();
+        await expect(first.locator(".choice-long"), "the long one hidden").toBeHidden();
+        await expect(first, "the full one, with the fixture, as its name").toHaveAccessibleName("Laisser aux autres looks — NC Projecteur de face numéro 1");
         await expect(first).toHaveAttribute("title", "Laisser aux autres looks");
       }
       await expect(frame.locator(".fixture-colour-scroll"), "at the end of the list: no fade").not.toHaveClass(/more/);
