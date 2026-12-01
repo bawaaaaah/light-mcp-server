@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 import { useT } from "../i18n-context";
 import { Modal } from "./Modal";
 
@@ -28,6 +28,11 @@ export interface StatusEntry {
 export function StatusBadges({ entries, narrow }: { entries: StatusEntry[]; narrow: boolean }): ReactElement | null {
   const t = useT();
   const [list, setList] = useState(false);
+  // the list is only for what is on screen: once the badge is gone (no state left, a wide screen) it stays shut for the next time
+  const showable = narrow && entries.length > 0;
+  useEffect(() => {
+    if (!showable) setList(false);
+  }, [showable]);
   if (!entries.length) return null;
   if (!narrow) {
     return (
