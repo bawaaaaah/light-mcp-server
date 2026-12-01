@@ -34,6 +34,29 @@ test("a press that lands on « Confirmer » right as the question opens is ignor
   await expect.poll(() => standby(request)).toBe(true);
 });
 
+test("a route change asks first, except on standby where nothing is sent", async ({ page, request }) => {
+  const routed: unknown[] = [];
+  await page.route("**/api/plugins/light/commands/output.route", async (route) => {
+    routed.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ok: true, result: {} } }); // the machine config stays as it is
+  });
+  const row = page.locator(".routes .route", { hasText: "Univers 1" });
+  const save = async (address: string) => {
+    await row.getByRole("spinbutton", { name: "Univers 1 · Art-Net" }).fill(address);
+    await row.getByRole("button", { name: "Enregistrer" }).click();
+  };
+  await save("3");
+  await expect(question(page)).toHaveCount(1); // live: asked, nothing sent yet
+  expect(routed).toEqual([]);
+  await question(page).getByRole("button", { name: "Annuler" }).click();
+  await expect(question(page)).toHaveCount(0);
+  await command(request, "output.standby", { on: true });
+  await expect(page.getByRole("button", { name: "▶ Reprendre la main" })).toBeVisible({ timeout: 10_000 }); // the page has read the standby
+  await save("4");
+  await expect.poll(() => routed.length).toBe(1); // on standby: sent at once, with no question
+  await expect(question(page)).toHaveCount(0);
+});
+
 /** The window of a question that destroys something names the action and marks it as one (the red « danger » button). */
 async function expectDestructive(page: Page, label: string): Promise<void> {
   const yes = question(page).getByRole("button", { name: label, exact: true });

@@ -352,8 +352,8 @@ export function SettingsPage({ role }: { role: Role }): ReactElement {
   }, [load, loadPorts, showSettings]);
   // the light moves at once: asked first, unless nothing is sent (standby)
   const route = (universe: number, change: RouteChange, question = t.routeConfirm): void => {
-    // the ask answers true at once when nothing is sent (standby)
-    void (output?.standby ? Promise.resolve(true) : askConfirm(t, question)).then((yes) => (yes ? send(universe, change) : undefined));
+    if (output?.standby) return send(universe, change); // nothing is sent on standby: nothing to ask
+    void askConfirm(t, question).then((yes) => (yes ? send(universe, change) : undefined));
   };
   const send = (universe: number, change: RouteChange) => {
     setError("");
