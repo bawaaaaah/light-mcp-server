@@ -1164,6 +1164,13 @@ textarea {
 .cell .xy-release-info summary {
   border-radius: 6px;
 }
+/* « Enregistrer la position » in a Live cell: a square icon, as wide as it is tall (the « i » beside it) */
+.cell .xy-actions .xy-save-position.icon {
+  flex: 0 0 auto;
+  min-width: 32px;
+  padding: 2px 4px;
+  font-size: 1rem;
+}
 /* The error shows under the field without moving anything: a Save pressed as the field is left still gets the click. */
 .move-fade-input {
   position: relative;
@@ -1237,6 +1244,9 @@ textarea {
     min-width: 44px;
     height: 44px;
     border-radius: 6px;
+  }
+  .cell .xy-actions .xy-save-position.icon {
+    min-width: 44px;
   }
   .xy-actions {
     gap: 8px;
@@ -7337,7 +7347,21 @@ button.position-button.on {
   font-weight: 600;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--on) 40%, transparent), 0 0 18px color-mix(in srgb, var(--on) 45%, transparent);
 }
+/* « Enregistrer la position » under an XY pad: its short window (a name, the heads saved, the two buttons) */
+.pad-save-position form {
+  display: grid;
+  gap: 0.6em;
+}
+.pad-save-position h3 {
+  margin: 0;
+}
+.pad-save-position .hint {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 600px), (pointer: coarse) {
+  .pad-save-position button,
+  .pad-save-position input,
   .positions-panel button,
   .position-tools button,
   .position-form button,

@@ -62,8 +62,13 @@ export const WIDGETS: Record<WidgetKind, ComponentType<WidgetProps>> = {
     const { group, label, groupDeleted } = groupOf(w, env);
     return <MotionLockButton variant="widget" group={group} label={label} inert={env.edit} groupDeleted={groupDeleted} onError={env.onError} />;
   },
-  // edit mode: `inert` guards the keys too (its chips, « Rendre la main »), the widget is still moved and selected
-  xy: ({ w, env }) => <XyPad group={w.target || undefined} label={w.label} onError={env.onError} disabled={!env.may("commands:position")} compact zones={env.zoneChips} inert={env.edit} />,
+  // edit mode: `inert` guards the keys too (its chips, « Rendre la main », « Enregistrer la position »), the widget is
+  // still moved and selected; saving a position asks `show:write`: greyed with the reason without it, as the cells' writes
+  xy: ({ w, env }) => {
+    const group = w.target || undefined;
+    const groupName = group ? (env.groupById.get(group)?.name ?? group) : undefined;
+    return <XyPad group={group} label={w.label} onError={env.onError} disabled={!env.may("commands:position")} compact zones={env.zoneChips} inert={env.edit} savePosition={{ allowed: env.may("show:write"), deniedTitle: env.locked("show:write").title, groupName }} />;
+  },
   // a 3D target (T24): its pad, its Z fader and « Engager »; chosen in the widget's menu. Keyed by the target:
   // another target is another pad (its pending write goes out for the target it was made for)
   target: ({ w, env }) => <TargetWidget key={w.target ?? ""} canChoose={env.may("show:write")} id={w.target || undefined} label={w.label} stage={env.targetStage} onError={env.onError} disabled={!env.may("commands:position")} interactive={!env.edit} />,

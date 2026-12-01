@@ -19,6 +19,7 @@ import { fromView, toView, WHOLE_PAD, zoneStateTexts, zoneUnder, zonesView, type
 import { padCoordinate as clamp, padPoint } from "../xy-pad-input";
 import { textOn } from "../color";
 import { showLockToast } from "./MotionLockButton";
+import { PadSavePosition } from "./PadSavePosition";
 import type { AxisLayer } from "../../../src/plugins/light/engine/motion";
 import type { AxisReport } from "../../../src/plugins/light/show/motion-report";
 
@@ -62,6 +63,12 @@ type XyPadProps = {
   showZones?: boolean;
   /** The dashboard is arranged: the widget is moved, not played; no press or key acts (nothing is disabled). */
   inert?: boolean;
+  /**
+   * « Enregistrer la position » in the pad's buttons: where its heads are now, saved as a named position (PadSavePosition).
+   * Absent: not offered (a correction pad, the « Modifier à la main » pads, a role that may not save where the rule is to
+   * hide). `allowed` false: shown greyed with `deniedTitle` (a Live cell). `groupName`: the pad's group, for the window.
+   */
+  savePosition?: { allowed: boolean; deniedTitle?: string | undefined; groupName?: string | undefined };
 };
 
 /** The projected zones' names on the pad (px). */
@@ -109,7 +116,7 @@ const sameChips = (a: LayerChip[], b: LayerChip[]): boolean => a.length === b.le
  * XY pad for moving heads: X = pan, Y = tilt (top = 1). One write is in flight and only the latest pending batch is
  * kept (useThrottledSend, at most 25 a second), so a slow link never builds a queue behind the finger. The shared store supplies sent positions and owners.
  */
-export function XyPad({ group, fixture, label, onError, disabled: disabledByCaller = false, resync, restControls = false, compact = false, span, onMoved, onWritePending, requireStandby, onOutputLive, zones, showZones = false, inert = false }: XyPadProps): ReactElement {
+export function XyPad({ group, fixture, label, onError, disabled: disabledByCaller = false, resync, restControls = false, compact = false, span, onMoved, onWritePending, requireStandby, onOutputLive, zones, showZones = false, inert = false, savePosition }: XyPadProps): ReactElement {
   const t = useT();
   // the aiming zones as this head sees them (T27, lot 5): its own pad only, never a group's (each head its own frame)
   const zonesOn = showZones && Boolean(fixture) && !span;
@@ -454,6 +461,11 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
       directPending.current--;
       reportWritePending();
     }
+  };
+
+  /** Resolves once the pad's writes have settled (a second at most): a save captures where the pad was let go. */
+  const whenIdle = async (): Promise<void> => {
+    for (let i = 0; i < 50 && (!sender.idle() || directPending.current > 0); i++) await new Promise((resolve) => window.setTimeout(resolve, 20));
   };
 
   const head = scopedHeads[0];
@@ -967,6 +979,17 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
               {t.clearRest}
             </button>
           </>
+        )}
+        {savePosition && (
+          // saving captures, it moves nothing: offered under a hard lock too
+          <PadSavePosition
+            scope={{ group: fixture ? undefined : group, groupName: savePosition.groupName, heads: scopedHeads.map((h) => ({ id: h.id, name: h.name ?? h.id })) }}
+            allowed={savePosition.allowed && loaded}
+            deniedTitle={savePosition.deniedTitle}
+            inert={inert}
+            compact={compact}
+            whenIdle={whenIdle}
+          />
         )}
         {compact && infoBubble}
       </div>

@@ -11724,7 +11724,7 @@ test("motion fixture panel: set, clear and return to rest, with 44 px controls o
     expect(panelBox.x).toBeGreaterThanOrEqual(0);
     expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(390);
     const buttons = await panel.locator(".xy-actions button").evaluateAll((items) => items.map((b) => ({ width: b.getBoundingClientRect().width, height: b.getBoundingClientRect().height, right: b.getBoundingClientRect().right })));
-    expect(buttons).toHaveLength(4);
+    expect(buttons).toHaveLength(5); // with « Enregistrer la position » (a role with show:write)
     for (const button of buttons) {
       expect(button.height).toBeGreaterThanOrEqual(44);
       expect(button.right).toBeLessThanOrEqual(390);

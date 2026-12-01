@@ -355,7 +355,8 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
               <h4>{t.panelMovement}</h4>
               {may("commands:position") ? (
                 <>
-                  <XyPad fixture={fixture.id} label={fixture.name} onError={onError} restControls showZones />
+                  {/* the panel hides what the role may not write: « Enregistrer la position » only with `show:write` */}
+                  <XyPad fixture={fixture.id} label={fixture.name} onError={onError} restControls showZones {...(may("show:write") ? { savePosition: { allowed: true } } : {})} />
                   {may("midi:configure") && <FixtureMidiAxes fixture={fixture} onError={onError} />}
                   <FixturePositions fixture={fixture} canSave={may("show:write")} />
                   {may("show:write") && <button type="button" className="ghost panel-calibrate" title={t.manualCal.openHelp} onClick={() => openManualCalibration(fixture.id)}>{t.manualCal.open}<span aria-hidden="true"> →</span></button>}

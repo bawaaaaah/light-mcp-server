@@ -1,0 +1,154 @@
+/**
+ * « Enregistrer la position » under an XY pad (docs/specs/venue-fixtures-stage.md, « Positions nommées », Interface):
+ * where the pad's heads are now, saved as a named pan/tilt position by `position.preset.save` — the heads of the pad
+ * only (its head, its group, or every head it drives). A short window asks the name, a free one offered (« Position 3 »);
+ * a name already taken asks before replacing that position's values for these heads (`position.preset.save {id}`: its
+ * other heads keep theirs), or offers another name; a point position is never replaced by pan/tilt. Saving asks
+ * `show:write`: without it the button is greyed with the reason (a Live cell) or not drawn at all (the caller decides).
+ */
+import { useEffect, useRef, useState, type ReactElement } from "react";
+import { cmd } from "../api";
+import { useT } from "../i18n-context";
+import { positionsStore, usePositions } from "../hooks/usePositions";
+import { nextPositionName, positionNamed } from "../position-names";
+import type { SaveReply } from "../positionForm";
+import { quoted } from "../typography";
+import { useAsk } from "./AskConfirm";
+import { EditorActions } from "./EditorActions";
+import { Modal } from "./Modal";
+import { showLockToast } from "./MotionLockButton";
+
+export interface PadSaveScope {
+  /** The pad's group: saved as the group (its members now). */
+  group?: string | undefined;
+  /** The pad's group name, for the window. */
+  groupName?: string | undefined;
+  /** The heads the pad drives, with their names (a group's resolved members, the panel's head, or every head). */
+  heads: readonly { id: string; name: string }[];
+}
+
+export function PadSavePosition({
+  scope,
+  allowed,
+  deniedTitle,
+  inert,
+  compact,
+  whenIdle,
+}: {
+  scope: PadSaveScope;
+  /** Whether the role may save (`show:write`); false: the button is greyed with `deniedTitle`. */
+  allowed: boolean;
+  deniedTitle?: string | undefined;
+  /** The dashboard is being arranged: a press does nothing (the button is not disabled, the widget is still moved). */
+  inert?: boolean;
+  /**
+   * A Live cell: its row of buttons never wraps, and « Enregistrer » would not fit beside « Rendre la main » and « Retour
+   * au repos »: a square icon, named by `aria-label` (its help in the title, as everywhere).
+   */
+  compact?: boolean;
+  /** Resolves once the pad's last move has reached the server: the capture is where the pad was let go. */
+  whenIdle: () => Promise<void>;
+}): ReactElement {
+  const t = useT();
+  const w = t.positions;
+  const [open, setOpen] = useState(false);
+  const none = scope.heads.length === 0;
+  return (
+    <>
+      <button
+        type="button"
+        className={compact ? "xy-save-position icon" : "xy-save-position"}
+        data-testid="xy-save-position"
+        aria-label={compact ? w.padSave : undefined}
+        title={!allowed ? deniedTitle : none ? w.padNoHeads : w.padSaveHelp}
+        disabled={!allowed || none}
+        onClick={() => !inert && setOpen(true)}
+      >
+        {compact ? <span aria-hidden="true">💾</span> : w.padSave}
+      </button>
+      {open && <SaveWindow scope={scope} whenIdle={whenIdle} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function SaveWindow({ scope, whenIdle, onClose }: { scope: PadSaveScope; whenIdle: () => Promise<void>; onClose: () => void }): ReactElement {
+  const t = useT();
+  const w = t.positions;
+  const ask = useAsk();
+  const { positions, loaded } = usePositions();
+  const [name, setName] = useState("");
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement | null>(null);
+  /** The free name is offered once the positions are read, never over what was typed. */
+  const offered = useRef(false);
+  useEffect(() => {
+    if (!loaded || offered.current) return;
+    offered.current = true;
+    setName(nextPositionName(positions, w.padDefaultName));
+    window.requestAnimationFrame(() => input.current?.select());
+  }, [loaded, positions, w.padDefaultName]);
+  const names = scope.heads.map((h) => h.name).join(", ");
+  const who = scope.group
+    ? w.padHeadsGroup.replace("{name}", () => quoted(t, scope.groupName ?? scope.group!)).replace("{names}", () => names)
+    : scope.heads.length === 1
+      ? w.padHeadsOne.replace("{name}", () => quoted(t, scope.heads[0]!.name))
+      : w.padHeadsAll.replace("{names}", () => names);
+  /** Back to the name, all of it selected: typed over at once. */
+  const toName = () => window.requestAnimationFrame(() => input.current?.select());
+
+  const save = async () => {
+    const typed = name.trim();
+    if (!typed) {
+      toName();
+      return setProblem(w.nameRequired);
+    }
+    const taken = positionNamed(positions, typed);
+    if (taken?.kind === "point") {
+      toName();
+      return setProblem(w.padExistsPoint.replace("{name}", () => quoted(t, taken.name)));
+    }
+    if (taken && !(await ask(w.padExists.replace("{name}", () => quoted(t, taken.name)), { yes: w.padReplace }))) {
+      // not replaced: another name, free, offered in its place
+      setName(nextPositionName(positions, w.padDefaultName));
+      setProblem(w.padOtherName.replace("{name}", () => quoted(t, taken.name)));
+      toName();
+      return;
+    }
+    setBusy(true);
+    try {
+      await whenIdle();
+      const heads = scope.group ? { group: scope.group } : { fixtures: scope.heads.map((h) => h.id) };
+      const reply = await cmd<SaveReply>("position.preset.save", taken ? { id: taken.id, ...heads } : { name: typed, ...heads });
+      showLockToast((taken ? w.padReplaced : w.padSaved).replace("{name}", () => quoted(t, reply.position.name)), "neutral");
+      // the lists (the Show page, the panel's picker, the look editor, the Live's buttons) read it now
+      positionsStore.refresh();
+      onClose();
+    } catch (e) {
+      setProblem((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal label={w.padSaveTitle.replace("{name}", () => names)} className="narrow pad-save-position" onClose={busy ? undefined : onClose}>
+      <form
+        aria-label={w.padSave}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <h3>{w.padSave}</h3>
+        <label className="field">
+          <span>{t.name}</span>
+          <input ref={input} value={name} aria-required="true" aria-invalid={problem === w.nameRequired || undefined} onChange={(e) => (setName(e.target.value), setProblem(""))} />
+        </label>
+        <p className="hint" data-testid="pad-save-heads">{who}</p>
+        <small className="hint">{w.captureHelp}</small>
+        <EditorActions saveDisabled={busy || !loaded} onClose={onClose} error={problem} />
+      </form>
+    </Modal>
+  );
+}
