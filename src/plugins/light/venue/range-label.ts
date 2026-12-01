@@ -59,7 +59,7 @@ const FUNCTION_WORD = new RegExp(
       "fx", "transitions?", "blinders?", "beats?", "s2l", "microphones?", "mics?", "resets?", "resetting", "fad(?:e|es|ed|ing)", "waves?", "waved", "runs?", "running",
       "runner", "patterns?", "audio", "rates?", "speeds?", "hz", "fps",
       // a function by its word (« No function » stays a full negation below), a frequency, a tempo, a self test
-      "frequenc(?:y|ies)", "bpm", "tempo", "automat(?:ic|ically|ion)", "flashers?", "demos?", "selftest",
+      "frequenc(?:y|ies)", "bpm", "tempo", "automat(?:ic|ically|ion)", "flashers?", "demos?", "demonstrations?", "multifunctions?", "selftest",
     ].join("|") +
     ")$",
 );

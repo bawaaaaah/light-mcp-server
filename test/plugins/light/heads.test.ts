@@ -1325,7 +1325,7 @@ describe("heads: a cautious deduction", () => {
       // words of function by their root, with their inflections; the colour names near them stay levels
       ["Function 2", undefined, "function"], ["Special function", undefined, "function"], ["Functions", undefined, "function"], ["Frequency", undefined, "function"], ["Bpm", undefined, "function"], ["Tempo", undefined, "function"],
       ["Automatically", undefined, "function"], ["Automation", undefined, "function"], ["Automatic", undefined, "function"], ["Flasher", undefined, "function"], ["Demo", undefined, "function"], ["Self test", undefined, "function"], ["Selftest", undefined, "function"], ["Self-test", undefined, "function"],
-      ["Flashlight", undefined, "level"], ["Impulse", undefined, "level"], ["Flame", undefined, "level"], ["Sunset", undefined, "level"], ["Shell pink", undefined, "level"], ["Self", undefined, "level"], ["Demonstration", undefined, "level"],
+      ["Flashlight", undefined, "level"], ["Impulse", undefined, "level"], ["Flame", undefined, "level"], ["Sunset", undefined, "level"], ["Shell pink", undefined, "level"], ["Self", undefined, "level"], ["Demonstration", undefined, "function"], ["Demonstration mode", undefined, "function"], ["Multifunction (see Manual)", undefined, "function"], ["Multifunction", undefined, "function"], ["Multi-function", undefined, "function"],
       // the counterparts of the full negations
       ["Program off", undefined, "level"], ["No change", undefined, "level"], ["No preset", undefined, "level"], ["Without effect", undefined, "level"], ["Function off", undefined, "level"],
       ["Auto off 1-20", undefined, "function"], ["Without effect \u2192 max", undefined, "function"],
