@@ -333,3 +333,90 @@ for (const tracks of [false, true]) {
     });
   });
 }
+
+describe("« Éteint » decides on what the composition left", () => {
+  it("tracks, RGB bar with a dimmer: a red rising over a full « off » gives half its light half way, never faded twice", () => {
+    const { show, colour, dmx, tick } = setup(true);
+    colour("off", "#ffffff", { fixtureColour: { bar: "off" } });
+    colour("red", "#ff0000", { timing: { every: { beats: 1 }, attack: 0, order: "loop", entryFade: 2, exitFade: 0 } });
+    show.go("off");
+    dmx();
+    show.go("red");
+    tick(1000);
+    const [light] = barLight(dmx());
+    expect(light!, "about 50 %").to.be.within(110, 145);
+  });
+
+  it("tracks, RGB par without a dimmer: its shutter stays open while red is still composed in a crossfade to « off »", () => {
+    const { show, colour, dmx, tick } = setup(true, ["Red", "Green", "Blue"]); // its colours fade
+    colour("red", "#ff0000", { timing: { every: { beats: 1 }, attack: 0, order: "loop", entryFade: 0, exitFade: 2 } });
+    colour("off", "#ffffff", { fixtureColour: { par: "off" }, timing: { every: { beats: 1 }, attack: 0, order: "loop", entryFade: 1, exitFade: 0 } });
+    show.groups.put({ id: "x", name: "x", exclusive: true, members: { looks: ["red", "off"], groups: [] } });
+    show.go("red");
+    dmx();
+    show.go("off");
+    tick(1500);
+    let b = dmx();
+    expect(b[SHUTTER_PAR]!, "red still composed").to.be.greaterThan(0);
+    expect(b[SHUTTER_PAR + 3], "open meanwhile").to.equal(0);
+    tick(1000);
+    b = dmx();
+    expect([b[SHUTTER_PAR], b[SHUTTER_PAR + 3]], "red gone: closed").to.deep.equal([0, 8]);
+  });
+
+  it("no tracks, wash with a shared dimmer: a crossfade from a halo look to « off » keeps the dimmer up while the halo is lit", () => {
+    const { show, venue, dmx, tick } = setup(false);
+    venue.canvases.put({ id: "halo", name: "halo", topology: "line", cells: 1, render: [{ from: 0, to: 0, targets: [{ fixture: "wash", head: 3 }] }] });
+    show.looks.put({ id: "halo", name: "halo", canvas: "halo", technique: { kind: "plat", color: "#00ff00" }, timing: { every: { beats: 1 }, attack: 0, order: "loop", entryFade: 0, exitFade: 2 } });
+    show.looks.put({ id: "off", name: "off", canvas: "all", technique: { kind: "plat", color: "#ffffff" }, fixtureColour: { wash: "off" }, timing: { every: { beats: 1 }, attack: 0, order: "loop", entryFade: 1, exitFade: 0 } });
+    show.groups.put({ id: "x", name: "x", exclusive: true, members: { looks: ["halo", "off"], groups: [] } });
+    show.go("halo");
+    dmx();
+    show.go("off");
+    tick(1500);
+    let b = dmx();
+    expect(b[WASH + 15]!, "the halo still lit").to.be.greaterThan(0);
+    expect(b[WASH], "the dimmer stays up").to.equal(255);
+    tick(1000);
+    b = dmx();
+    expect([b[WASH], b[WASH + 15]], "the halo gone: off").to.deep.equal([0, 0]);
+  });
+
+  it("no tracks, lamp with a wheel and a shutter: a raw shutter write of the look turning it off does not reopen it", () => {
+    const { show, dmx } = setup(false);
+    show.looks.put({ id: "off", name: "off", canvas: "all", technique: { kind: "plat", color: "#ffffff" }, fixtureColour: { lamp: "off" }, channels: { targets: [{ fixture: "lamp", offset: 1 }], steps: [[0]] } });
+    show.go("off");
+    expect(dmx()[SHUTTER_LAMP + 1]).to.equal(8);
+  });
+
+  for (const tracks of [false, true]) {
+    it(`lamp with a wheel and no dimmer: a look choosing a red slot by the raw wheel channel reopens its shutter (tracks ${tracks})`, () => {
+      const { show, colour, dmx } = setup(tracks);
+      colour("off", "#ffffff", { fixtureColour: { lamp: "off" } });
+      show.looks.put({ id: "wheel", name: "wheel", canvas: "all", technique: { kind: "aucune" }, channels: { targets: [{ fixture: "lamp", offset: 0 }], steps: [[20]] } });
+      show.go("off");
+      expect(dmx()[SHUTTER_LAMP + 1], "closed").to.equal(8);
+      show.go("wheel");
+      const b = dmx();
+      expect([b[SHUTTER_LAMP], b[SHUTTER_LAMP + 1]], "the red slot, the shutter open").to.deep.equal([20, 0]);
+    });
+  }
+});
+
+describe("« Éteint » on a shutter lamp in a crossfade", () => {
+  for (const tracks of [false, true]) {
+    it(`keeps its shutter open while the red it leaves is still painted (tracks ${tracks})`, () => {
+      const { show, colour, dmx, tick } = setup(tracks);
+      colour("red", "#ff0000", { timing: { every: { beats: 1 }, attack: 0, order: "loop", entryFade: 0, exitFade: 2 } });
+      colour("off", "#ffffff", { fixtureColour: { lamp: "off" }, timing: { every: { beats: 1 }, attack: 0, order: "loop", entryFade: 1, exitFade: 0 } });
+      show.groups.put({ id: "x", name: "x", exclusive: true, members: { looks: ["red", "off"], groups: [] } });
+      show.go("red");
+      dmx();
+      show.go("off");
+      tick(1500);
+      expect(dmx()[SHUTTER_LAMP + 1], "red still painted: open").to.equal(0);
+      tick(1000);
+      expect(dmx()[SHUTTER_LAMP + 1], "red gone: closed").to.equal(8);
+    });
+  }
+});

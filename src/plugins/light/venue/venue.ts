@@ -245,11 +245,30 @@ export interface WheelChoice extends WheelHeld {
   gap: number;
 }
 
-/** Every full head of a fixture painted black, or none painted (look.fixtureColour « off »: the black still wins there). */
-function darkBody(r: ResolvedFixture, painted: ReadonlyMap<number, Color> | undefined): boolean {
-  const heads = [...r.heads.keys()].filter((h) => !r.accent.has(h));
-  const colours = heads.length ? heads.map((h) => painted?.get(h) ?? wholeColorAt(painted?.get(-1), h)) : [painted?.get(-1)];
+/** Every head of a fixture painted black or not at all, accents included (a shutter lamp's colour: it has no colour channel). */
+function paintedDark(r: ResolvedFixture, painted: ReadonlyMap<number, Color> | undefined): boolean {
+  const colours = [...allHeads(r).map((h) => painted?.get(h) ?? wholeColorAt(painted?.get(-1), h)), painted?.get(-1)];
   return colours.every((c) => !c || Object.values(c).every((v) => !v));
+}
+
+/**
+ * Condition (b) of « Éteint » (look.fixtureColour « off »), read after the whole composition of the fixture (painted colours,
+ * halo, raw channels, wheel, fades and crossfades): no colour left on any head sharing its dimmer or shutter, accents
+ * included — its colour bytes all at 0 (a function above a capped channel's ceiling is no colour), or a lamp's dimmer at 0,
+ * or, on a fixture with neither, nothing painted above 0 (`dark`) — and no colour wheel slot written by another look.
+ */
+function composedDark(r: ResolvedFixture, read: (offset: number) => number, dark: boolean, wheelByOthers: boolean): boolean {
+  if (wheelByOthers) return false;
+  const colours = [...r.heads.values()].flatMap((c) => Object.values(c));
+  if (colours.length) return colours.every((o) => read(o) === 0 || aboveCeiling(r.colourCeil, o, read(o)));
+  if (r.dimmers.length) return r.dimmers.every((d) => read(d) === 0);
+  return dark;
+}
+
+/** « Éteint » holds: every dimmer at 0, or on a fixture without one its shutter at its closed value (nothing when none is known). */
+function turnOff(r: ResolvedFixture, write: (offset: number, value: number) => void): void {
+  if (r.dimmers.length) for (const d of r.dimmers) write(d, 0);
+  else for (const [o, v] of r.shutterClosed) write(o, v);
 }
 
 /** Every head of a fixture, accents included, or [-1] for one without heads: those sharing its dimmer and shutter. */
@@ -257,18 +276,6 @@ const allHeads = (r: ResolvedFixture): number[] => (r.heads.size ? [...r.heads.k
 /** Its accent heads (a halo) that a whole-fixture colour does not reach. */
 const noFollow = (r: ResolvedFixture): Set<number> => (r.follow ? new Set() : new Set(r.accent));
 
-/**
- * The shutter of a fixture without a dimmer turned off (look.fixtureColour « off »): its closed value on each strobe
- * channel whose definition names one, else its open value as usual; a fixture with a dimmer is turned off by it and
- * its shutter is left as it is.
- */
-function writeShutter(r: ResolvedFixture, off: boolean, write: (offset: number, value: number) => void): void {
-  const closing = off && r.dimmers.length === 0;
-  for (const o of new Set([...r.shutterOpen.keys(), ...r.shutterClosed.keys()])) {
-    const value = closing ? (r.shutterClosed.get(o) ?? r.shutterOpen.get(o)) : r.shutterOpen.get(o);
-    if (value !== undefined) write(o, value);
-  }
-}
 
 /** Targets of each cell of a canvas (index → targets), from its render ranges: a range past the last cell stops there. */
 export function canvasCellTargets(canvas: Pick<Canvas, "cells" | "render">): { fixture: string; head: number }[][] {
@@ -916,6 +923,8 @@ export class Venue {
     // The raw channels go down after every fixture's painted colours: an offset reaching past its
     // fixture onto a neighbour's addresses is not painted over by that neighbour.
     const rawPass: (() => void)[] = [];
+    // « Éteint » decides last, on what the composition left (composedDark): after every fixture's raw channels
+    const offPass: (() => void)[] = [];
     for (const patch of this.fixtures.list()) {
       if (this.absent.has(patch.id)) continue;
       const r = this.resolve(patch.id);
@@ -948,19 +957,29 @@ export class Venue {
         // and offsets past the mode stay verbatim, after every fixture like any raw channel (rawOf kept only those here).
         // the black of a look turning it off at full weight wins every head (offWins, from its layers in paint order)
         const layers = frame.tracks.get(patch.id) ?? [];
-        const colourOffsets = new Set([...r.heads.values()].flatMap((c) => Object.values(c)));
         const off = offWins(allHeads(r), noFollow(r), layers.map((l) => ({
           look: l.look,
-          heads: [...(l.colors?.keys() ?? [])].concat([...l.raw].some(([o, v]) => colourOffsets.has(o) && v > 0 && !aboveCeiling(r.colourCeil, o, v)) ? [-1] : []),
+          heads: [...(l.colors?.keys() ?? [])],
           turnsOff: l.off === true,
           off: l.off === true && l.weight >= 1,
-          positive: [...(l.colors?.values() ?? [])].some((c) => Object.values(c).some((v) => (v ?? 0) > 0)) || [...l.raw].some(([o, v]) => colourOffsets.has(o) && v > 0 && !aboveCeiling(r.colourCeil, o, v)),
-        })).filter((p) => p.heads.length), at.merge, false);
-        if (off) frame.turnedOff.add(patch.id);
-        writeShutter(r, off, write);
+          positive: [...(l.colors?.values() ?? [])].some((c) => Object.values(c).some((v) => (v ?? 0) > 0)),
+        })).filter((p) => p.heads.length), at.merge);
+        for (const [o, v] of r.shutterOpen) write(o, v);
         const wheel = r.lampOnly && r.wheel ? this.wheelOn(patch.id, r, r.wheel, undefined, frame, wheels, at) : undefined;
         const composed = composeTracks(r, r.tracks, layers, { merge: at.merge, intensity, lit: frame.lit.has(patch.id), ...(wheel ? { wheel } : {}) });
-        for (const [o, v] of composed) if (!off || r.dimmers.length || !r.shutterClosed.has(o)) write(o, v);
+        for (const [o, v] of composed) write(o, v);
+        if (off) {
+          // (b): what is left once composed — a layer sharing the sheet of the look turning it off (a crossfade still
+          // leaving) or a raw colour wheel of another layer keeps it lit
+          const offSheets = new Set(layers.flatMap((l) => (l.off && l.weight >= 1 ? [l.sheet] : [])));
+          const residual = layers.some((l) => !l.off && l.weight > 0 && offSheets.has(l.sheet) && [...(l.colors?.values() ?? [])].some((c) => Object.values(c).some((v) => (v ?? 0) > 0)));
+          const wheelByOthers = r.wheel !== undefined && layers.some((l) => !l.off && l.weight > 0 && l.raw.has(r.wheel!.offset));
+          offPass.push(() => {
+            if (!composedDark(r, (o) => buf[base + o] ?? 0, !residual, wheelByOthers)) return;
+            frame.turnedOff.add(patch.id);
+            turnOff(r, write);
+          });
+        }
         if (r.pan || r.tilt) this.writePosition(r, frame.positions.get(patch.id) ?? { pan: 0.5, tilt: 0.5 }, write);
         const verbatim = verbatimOffsets(r);
         const placed = frame.positions.has(patch.id) ? motionOffsets(r) : undefined;
@@ -1020,14 +1039,19 @@ export class Venue {
       const selfDosed = Math.min(1, [...byColour.values()].reduce((sum, w) => sum + w, 0));
       const fade = machine === undefined || r.levelDimmer ? 1 : machineFade(machine, selfDosed);
       const hasDimmer = r.dimmers.length > 0;
-      // turned off by a look whose black still wins on its body (look.fixtureColour « off », under the show's merge): its
-      // dimmers at 0 and its shutter closed, as the look's own values — a later look colouring it lifts both again
-      // the black of a look turning it off wins every head sharing its dimmer and shutter (offWins: no later look on a
-      // head, no colour above 0 in « highest », no raw colour of another look), and the body is really black (not mid-crossfade)
-      const rawColour = [...(raws ?? [])].some(([o, writes]) => (colorOffsets.has(o) || accentOffsets.has(o)) && writes.some((x) => x.value > 0 && !isFunction(o, x.value)));
-      const turnedDark = offWins(allHeads(r), noFollow(r), frame.paintOrder.get(patch.id) ?? [], at.merge, rawColour) && darkBody(r, painted);
-      if (turnedDark) frame.turnedOff.add(patch.id);
-      writeShutter(r, turnedDark, write);
+      // « Éteint » (look.fixtureColour « off »): (a) its black is on top of every head sharing the dimmer or shutter (offWins);
+      // (b) once every raw channel is down, nothing is left lit (composedDark, offPass). Until then it is an ordinary black.
+      if (offWins(allHeads(r), noFollow(r), frame.paintOrder.get(patch.id) ?? [], at.merge)) {
+        const offLooks = new Set((frame.paintOrder.get(patch.id) ?? []).flatMap((p) => (p.turnsOff ? [p.look] : [])));
+        const wheelByOthers = r.wheel !== undefined && (raws?.get(r.wheel.offset) ?? []).some((x) => x.weight > 0 && !offLooks.has(x.look));
+        const dark = paintedDark(r, painted);
+        offPass.push(() => {
+          if (!composedDark(r, (o) => buf[base + o] ?? 0, dark, wheelByOthers)) return;
+          frame.turnedOff.add(patch.id);
+          turnOff(r, write);
+        });
+      }
+      for (const [o, v] of r.shutterOpen) write(o, v);
       if (r.levelDimmer) {
         // Lamp-only fixtures (and those no colour paints) are lit by what the looks paint on them, at its level (already dosed by
         // the painting looks' weights): a machine channel's weight does not reach their dimmer.
@@ -1045,8 +1069,8 @@ export class Venue {
           if (w.pick) write(r.wheel.offset, w.pick.value);
           dim = w.dim;
         }
-        for (const d of r.dimmers) write(d, color && !turnedDark ? intensity * levelOf(color) * dim * 255 : 0);
-      } else for (const d of r.dimmers) write(d, turnedDark ? 0 : intensity * fade * 255);
+        for (const d of r.dimmers) write(d, color ? intensity * levelOf(color) * dim * 255 : 0);
+      } else for (const d of r.dimmers) write(d, intensity * fade * 255);
       const colorScale = hasDimmer ? 1 : intensity;
       if (r.pan || r.tilt) this.writePosition(r, frame.positions.get(patch.id) ?? { pan: 0.5, tilt: 0.5 }, write);
       if (painted && !r.levelDimmer) {
@@ -1101,6 +1125,7 @@ export class Venue {
       }
     }
     for (const pass of rawPass) pass();
+    for (const pass of offPass) pass();
     return errors;
   }
 

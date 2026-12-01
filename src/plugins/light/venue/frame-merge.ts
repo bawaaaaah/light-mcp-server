@@ -367,14 +367,15 @@ export interface FixturePaint {
 }
 
 /**
- * Whether the black of a look turning a fixture off really wins every head sharing its dimmer or shutter (docs/specs/
+ * Whether the black of a look turning a fixture off is on top of every head sharing its dimmer or shutter (docs/specs/
  * engine-effects-timing.md, « Couleur par appareil »): « last », the last look laid on each head is one turning it off
  * (a whole-fixture paint reaches an accent head only when it follows: `noFollow`); « highest », no other look gives the
- * fixture a colour above 0. Never when another look writes one of its colours above 0 in a raw channel (`rawColour`).
+ * fixture a colour above 0. This is condition (a): venue.toDmx turns the fixture off only if, besides, nothing is left
+ * lit once it is composed (condition (b), raw channels, residues of fades and wheels included).
  * `heads`: every head of the fixture, accents included, or [-1] for one without heads.
  */
-export function offWins(heads: readonly number[], noFollow: ReadonlySet<number>, paints: readonly FixturePaint[], merge: LooksMerge, rawColour: boolean): boolean {
-  if (rawColour || !paints.some((p) => p.off)) return false;
+export function offWins(heads: readonly number[], noFollow: ReadonlySet<number>, paints: readonly FixturePaint[], merge: LooksMerge): boolean {
+  if (!paints.some((p) => p.off)) return false;
   if (merge === "highest") return !paints.some((p) => !p.off && p.positive);
   return heads.every((h) => {
     let winner: FixturePaint | undefined;
