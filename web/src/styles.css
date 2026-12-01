@@ -8086,8 +8086,8 @@ button.position-button.on {
     min-width: 0;
     min-height: 0;
   }
-  /* the box of a 44 px label keeps its own size, centred: the label is the target, not the box (a grid label would stretch it) */
-  :where(label > input[type="checkbox"], label > input[type="radio"]) { align-self: center; }
+  /* the box of a 44 px label keeps its own size, centred (a label.check keeps its own flex-start: the box stays at the first line of a wrapping text): the label is the target, not the box (a grid label would stretch it) */
+  :where(label:not(.check) > input[type="checkbox"], label:not(.check) > input[type="radio"]) { align-self: center; }
   .attack-slider { min-height: 44px; }
   /* WebKit (Safari on iPad, checked on the simulator) ignores min-height on a native select: it stays 29 px high. Without the native look
      the box obeys it, and the arrow the native look drew is given back as a background image */
