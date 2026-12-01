@@ -38,6 +38,8 @@ export interface SongServices {
   dataRoot: string;
   state: SongState;
   publish: (state: SongState) => void;
+  /** Saves what is playing for a resume after a restart (the plugin's saveLive): called when the stage setlist is left. */
+  persist?: () => void;
   /** Runs a timeline action through the command layer (origin "timeline"). */
   run?: (command: string, args: Record<string, unknown>) => Promise<unknown>;
   /** What the words of a song's mood are shown as (T15b): the labels of the intentions they name, else the words (read once per call). */
@@ -306,6 +308,7 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
       if (deleted && s.state.setlist === i) {
         delete s.state.setlist;
         s.publish({ ...s.state });
+        s.persist?.();
       }
       return { deleted };
     },
@@ -332,6 +335,7 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
       if (i === "") {
         delete s.state.setlist;
         s.publish({ ...s.state });
+        s.persist?.();
         return { setlist: null };
       }
       const sl = s.setlists.get(i);

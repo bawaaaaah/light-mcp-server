@@ -264,6 +264,7 @@ export class LightPlugin implements McpPlugin {
       dataRoot,
       state: { follow: true },
       publish: (state) => this.publish("song", state),
+      persist: () => this.saveLive(),
       run: (command, args) => this.commands.invoke(command, args, { origin: "timeline", can: () => true }),
     };
     this.songs = songs;
@@ -599,7 +600,8 @@ export class LightPlugin implements McpPlugin {
     this.runtime.restoreRoots(snap, { origin: "system" });
     const looks = this.runtime.activeLooks();
     this.engine.setBlackout(snap.blackout);
-    if (this.songs) Object.assign(this.songs.state, { setlist: snap.setlist, song: snap.song, section: snap.section });
+    // a setlist deleted since (by hand on the disk, or before a stop that did not save) is not put back on the stage
+    if (this.songs) Object.assign(this.songs.state, { setlist: snap.setlist && this.songs.setlists.get(snap.setlist) ? snap.setlist : undefined, song: snap.song, section: snap.section });
     this.resumed = { looks, blackout: snap.blackout, song: snap.song, section: snap.section };
     console.warn(`Reprise après redémarrage : ${looks.length} look(s)${snap.blackout ? ", Blackout actif" : ""}${snap.song ? `, chant ${snap.song}` : ""}.`);
     return true;
