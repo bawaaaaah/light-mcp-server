@@ -172,7 +172,6 @@ describe("the temporary directory of the mocha setup", function () {
   // checkout with many files (docs, web, other worktrees) chokidar runs out of file descriptors (EMFILE) before any cycle runs.
   it("sweeps again at the second cycle of a `mocha --watch`", async function () {
     this.timeout(60_000);
-    const mocha = mochaBin;
     const rootDir = join(base, rootName);
     mkdirSync(rootDir, { recursive: true, mode: 0o700 });
     const deadRun = (name: string): string => {
@@ -184,7 +183,7 @@ describe("the temporary directory of the mocha setup", function () {
       return dir;
     };
     const first = deadRun("mocha-FIRST1");
-    const launcher = spawn(process.execPath, [mocha, "--watch", "--watch-files", "test/fixtures/temp-dir-watch*.ts", "test/fixtures/temp-dir-watch.ts"], { cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, TMPDIR: base }, stdio: ["pipe", "pipe", "pipe"] });
+    const launcher = spawn(process.execPath, [mochaBin, "--watch", "--watch-files", "test/fixtures/temp-dir-watch*.ts", "test/fixtures/temp-dir-watch.ts"], { cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, TMPDIR: base }, stdio: ["pipe", "pipe", "pipe"] });
     children.push(launcher);
     let out = "";
     launcher.stdout!.on("data", (data) => { out += data; });
@@ -203,10 +202,9 @@ describe("the temporary directory of the mocha setup", function () {
 
   it("sweeps at the second cycle of a `mocha --parallel --watch` too (the workers' hook, on the common root)", async function () {
     this.timeout(90_000);
-    const mocha = mochaBin;
     const rootDir = join(base, rootName);
     mkdirSync(rootDir, { recursive: true, mode: 0o700 });
-    const launcher = spawn(process.execPath, [mocha, "--parallel", "--jobs", "2", "--watch", "--watch-files", "test/fixtures/temp-dir-watch*.ts", "test/fixtures/temp-dir-watch.ts", "test/fixtures/temp-dir-watch-b.ts"], { cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, TMPDIR: base }, stdio: ["pipe", "pipe", "pipe"] });
+    const launcher = spawn(process.execPath, [mochaBin, "--parallel", "--jobs", "2", "--watch", "--watch-files", "test/fixtures/temp-dir-watch*.ts", "test/fixtures/temp-dir-watch.ts", "test/fixtures/temp-dir-watch-b.ts"], { cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, TMPDIR: base }, stdio: ["pipe", "pipe", "pipe"] });
     children.push(launcher);
     let out = "";
     launcher.stdout!.on("data", (data) => { out += data; });
@@ -237,8 +235,7 @@ describe("the temporary directory of the mocha setup", function () {
     writeFileSync(`${staleRun}.owner`, JSON.stringify({ pid: 2147483000, started: "x", token: "t" }));
     const aged = new Date(Date.now() - 2 * 3600_000);
     utimesSync(`${staleRun}.owner`, aged, aged);
-    const mocha = mochaBin;
-    const launcher = spawn(process.execPath, [mocha, "--parallel", "--jobs", "2", "--timeout", "60000", "test/fixtures/temp-dir-parallel-a.ts", "test/fixtures/temp-dir-parallel-b.ts"], {
+    const launcher = spawn(process.execPath, [mochaBin, "--parallel", "--jobs", "2", "--timeout", "60000", "test/fixtures/temp-dir-parallel-a.ts", "test/fixtures/temp-dir-parallel-b.ts"], {
       cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, TMPDIR: base, PIDS_DIR: pids }, stdio: "ignore",
     });
     children.push(launcher);

@@ -1,5 +1,6 @@
 import { cpSync, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
+import { say } from "../../../core/lang.js";
 
 /** The file operations a move needs, injectable so the cross-volume fallback is testable without a second volume. */
 export interface MoveOps {
@@ -30,10 +31,25 @@ export function moveToDeleted(source: string, bin: string, name: string, ops: Mo
     try {
       ops.copy(source, target);
     } catch (copyError) {
-      ops.remove(target); // never leave half a copy that a later move would number around
+      try {
+        ops.remove(target); // never leave half a copy that a later move would number around
+      } catch {
+        // the copy's own error is the one to report, not that of its cleanup
+      }
       throw copyError;
     }
-    ops.remove(source);
+    try {
+      ops.remove(source);
+    } catch (removeError) {
+      const entry = path.relative(path.dirname(bin), target);
+      throw new Error(
+        say(
+          `la copie complète est en corbeille (${entry}), mais le dossier d'origine n'a pas pu être retiré : ${(removeError as Error).message}. Le retirer à la main.`,
+          `the full copy is in the bin (${entry}), but the original folder could not be removed: ${(removeError as Error).message}. Remove it by hand.`,
+        ),
+        { cause: removeError },
+      );
+    }
   }
   return target;
 }

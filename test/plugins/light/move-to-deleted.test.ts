@@ -63,4 +63,39 @@ describe("moveToDeleted", () => {
     })).to.throw("denied");
     expect(existsSync(join(source, "a.json"))).to.equal(true);
   });
+
+  it("names the entry and keeps the cause when the original cannot be removed after a full copy", () => {
+    const source = folder("stuck");
+    const denied = Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    let error: unknown;
+    try {
+      moveToDeleted(source, join(root, "bin"), "entry", {
+        rename: () => { throw Object.assign(new Error("cross-device"), { code: "EXDEV" }); },
+        copy: (from, to) => { mkdirSync(to, { recursive: true }); writeFileSync(join(to, "a.json"), readFileSync(join(from, "a.json"))); },
+        remove: () => { throw denied; },
+      });
+    } catch (e) {
+      error = e;
+    }
+    expect(error).to.be.instanceOf(Error);
+    expect((error as Error).message).to.match(/copie complète est en corbeille \(bin[\\/]entry\)/).and.contain("à la main").and.contain("EACCES");
+    expect((error as Error).cause).to.equal(denied);
+    expect(readFileSync(join(root, "bin", "entry", "a.json"), "utf8")).to.equal("stuck"); // the copy is kept
+  });
+
+  it("reports the copy's own error when removing the half copy fails too", () => {
+    const copyFailure = new Error("disk full");
+    const source = folder("half");
+    let error: unknown;
+    try {
+      moveToDeleted(source, join(root, "bin"), "entry", {
+        rename: () => { throw Object.assign(new Error("cross-device"), { code: "EXDEV" }); },
+        copy: () => { throw copyFailure; },
+        remove: () => { throw new Error("cleanup failed"); },
+      });
+    } catch (e) {
+      error = e;
+    }
+    expect(error).to.equal(copyFailure);
+  });
 });
