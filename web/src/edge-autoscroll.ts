@@ -1,0 +1,197 @@
+/**
+ * Edge autoscroll while dragging (docs/specs/ui-dashboards.md, « Défilement près des bords »): held near the edge of
+ * what scrolls, a drag scrolls it, slowly at the edge of the zone and faster towards the edge itself, as in a real-time
+ * strategy game. Pure: the clock, the frames and the scrolling areas are given, so the speed and the loop are tested
+ * without a browser (useEdgeAutoscroll wraps it for React and the DOM).
+ */
+
+/** A rectangle in client pixels. */
+export interface EdgeBox {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** What is left to scroll along one axis, in pixels: towards the start (up / left) and towards the end. */
+export interface AxisRoom {
+  before: number;
+  after: number;
+}
+
+/**
+ * One area that scrolls, nearest first: its visible box (on screen), and its room per axis (null: it does not scroll
+ * that way, `overflow: hidden` included).
+ */
+export interface ScrollArea {
+  view: EdgeBox;
+  x: AxisRoom | null;
+  y: AxisRoom | null;
+}
+
+export interface AutoscrollTuning {
+  /** The depth of the edge zone, in pixels, on a large area. */
+  edgePx: number;
+  /** On a small area, the zone is at most this share of its length (two opposite zones never meet). */
+  edgeShare: number;
+  /** Pixels per second, the pointer on the edge or beyond it. */
+  maxSpeed: number;
+  /** The same under `prefers-reduced-motion`: slower, never off (scrolling is a function here, not an animation). */
+  reducedMaxSpeed: number;
+  /** A frame longer than this (a busy or hidden tab) scrolls as if it lasted this long: no jump on return. */
+  maxFrameMs: number;
+  /** The pointer must have travelled this far since the drag began: a press that only selects never scrolls. */
+  armPx: number;
+}
+
+export const AUTOSCROLL_TUNING: AutoscrollTuning = { edgePx: 64, edgeShare: 0.2, maxSpeed: 1400, reducedMaxSpeed: 500, maxFrameMs: 50, armPx: 8 };
+
+/** The depth of the edge zone of an area `length` pixels long. */
+export function edgeZone(length: number, tuning: AutoscrollTuning = AUTOSCROLL_TUNING): number {
+  return Math.max(0, Math.min(tuning.edgePx, length * tuning.edgeShare));
+}
+
+/**
+ * The speed (px/s, signed: negative towards the start) for a pointer at `pos` on an axis that shows `start`..`end`.
+ * Zero outside both zones; inside, it grows with the square of the depth into the zone (slow on entering, fast against
+ * the edge); on the edge or beyond it, `maxSpeed`.
+ */
+export function edgeSpeed(pos: number, start: number, end: number, maxSpeed: number, tuning: AutoscrollTuning = AUTOSCROLL_TUNING): number {
+  const zone = edgeZone(end - start, tuning);
+  if (zone <= 0) return 0;
+  const depth = (gap: number) => {
+    const k = Math.min(1, Math.max(0, (zone - gap) / zone));
+    return maxSpeed * k * k;
+  };
+  if (pos - start < zone) return -depth(pos - start);
+  if (end - pos < zone) return depth(end - pos);
+  return 0;
+}
+
+export type Axis = "x" | "y";
+
+/**
+ * Which area scrolls along `axis` for a pointer at (`x`, `y`), and how fast: the nearest one whose edge zone the
+ * pointer is in and that still has room that way. An area against its stop hands over to the next one (an inner list
+ * at its bottom, then the page). The pointer must be across the area on the other axis (a list does not scroll for a
+ * pointer beside it).
+ */
+export function chooseScroll(areas: readonly ScrollArea[], axis: Axis, x: number, y: number, maxSpeed: number, tuning: AutoscrollTuning = AUTOSCROLL_TUNING): { area: number; speed: number } | null {
+  for (let i = 0; i < areas.length; i++) {
+    const a = areas[i]!;
+    const room = a[axis];
+    if (!room) continue;
+    const across = axis === "y" ? x >= a.view.left && x <= a.view.right : y >= a.view.top && y <= a.view.bottom;
+    if (!across) continue;
+    const speed = axis === "y" ? edgeSpeed(y, a.view.top, a.view.bottom, maxSpeed, tuning) : edgeSpeed(x, a.view.left, a.view.right, maxSpeed, tuning);
+    if (speed === 0) continue;
+    if ((speed < 0 ? room.before : room.after) < 1) continue; // against its stop: the next one out
+    return { area: i, speed };
+  }
+  return null;
+}
+
+/** The frames and the areas the loop runs on (requestAnimationFrame, performance.now and the DOM in a page). */
+export interface AutoscrollHost<H = unknown> {
+  now: () => number;
+  frame: (fn: () => void) => H;
+  cancelFrame: (handle: H) => void;
+  /** The scrolling areas, nearest first, measured now (their room changes as they scroll and as the page grows). */
+  areas: () => ScrollArea[];
+  /** Scrolls an area by whole pixels. */
+  scroll: (area: number, dx: number, dy: number) => void;
+  /** Something scrolled this frame: what is dragged is placed again under the still pointer. */
+  scrolled: (x: number, y: number) => void;
+  /** The top speed now (reduced motion read at each frame). */
+  maxSpeed: () => number;
+}
+
+export interface EdgeAutoscroller {
+  /** The pointer is here (in client pixels). The first point of a drag is its origin. */
+  point: (x: number, y: number) => void;
+  /** The drag is over (dropped, cancelled): no more frames until the next drag. */
+  stop: () => void;
+  /** A frame is pending: the loop is scrolling. */
+  running: () => boolean;
+}
+
+/**
+ * The loop of one drag: each frame scrolls by speed × elapsed time, so the speed in px/s does not depend on the frame
+ * rate; the fractions of a pixel are carried to the next frame (a slow speed still moves). It stops by itself out of
+ * the zones and against the stops, and starts again at the next pointer move.
+ */
+export function createEdgeAutoscroller<H>(host: AutoscrollHost<H>, tuning: AutoscrollTuning = AUTOSCROLL_TUNING): EdgeAutoscroller {
+  let pointer: { x: number; y: number } | null = null;
+  let origin: { x: number; y: number } | null = null;
+  let armed = false;
+  let handle: H | null = null;
+  let last = 0;
+  /** The fraction of a pixel not scrolled yet, per axis, for one area and one direction. */
+  const carry = { x: { key: "", px: 0 }, y: { key: "", px: 0 } };
+
+  const step = (axis: Axis, pick: { area: number; speed: number } | null, dt: number): number => {
+    const c = carry[axis];
+    if (!pick) {
+      c.key = "";
+      c.px = 0;
+      return 0;
+    }
+    const key = `${pick.area}${pick.speed < 0 ? "-" : "+"}`;
+    if (c.key !== key) {
+      c.key = key;
+      c.px = 0;
+    }
+    const total = c.px + (pick.speed * dt) / 1000;
+    const whole = Math.trunc(total);
+    c.px = total - whole;
+    return whole;
+  };
+
+  const tick = (): void => {
+    handle = null;
+    if (!pointer) return;
+    const now = host.now();
+    const dt = Math.min(tuning.maxFrameMs, Math.max(0, now - last));
+    last = now;
+    const areas = host.areas();
+    const max = host.maxSpeed();
+    const px = chooseScroll(areas, "x", pointer.x, pointer.y, max, tuning);
+    const py = chooseScroll(areas, "y", pointer.x, pointer.y, max, tuning);
+    if (!px && !py) {
+      step("x", null, 0);
+      step("y", null, 0);
+      return; // out of the zones or against the stops: idle until the pointer moves
+    }
+    const dx = step("x", px, dt);
+    const dy = step("y", py, dt);
+    if (px && py && px.area === py.area) {
+      if (dx || dy) host.scroll(px.area, dx, dy);
+    } else {
+      if (px && dx) host.scroll(px.area, dx, 0);
+      if (py && dy) host.scroll(py.area, 0, dy);
+    }
+    if (dx || dy) host.scrolled(pointer.x, pointer.y);
+    handle = host.frame(tick);
+  };
+
+  return {
+    point(x, y) {
+      pointer = { x, y };
+      origin ??= { x, y };
+      if (!armed && Math.hypot(x - origin.x, y - origin.y) >= tuning.armPx) armed = true;
+      if (!armed || handle !== null) return;
+      last = host.now();
+      handle = host.frame(tick);
+    },
+    stop() {
+      if (handle !== null) host.cancelFrame(handle);
+      handle = null;
+      pointer = null;
+      origin = null;
+      armed = false;
+      step("x", null, 0);
+      step("y", null, 0);
+    },
+    running: () => handle !== null,
+  };
+}

@@ -93,6 +93,21 @@ export interface Drag {
   minH?: number;
   /** The layout was kept for undo at the first real change (a click that selects changes nothing). */
   remembered?: boolean;
+  /**
+   * The lowest a moved widget may go (cells): just under the others (`lowestStart`). Held near the bottom edge, the
+   * page scrolls and the grid grows under the widget: without it, the grid would grow for as long as it is held.
+   */
+  maxY?: number;
+}
+
+/**
+ * Where a moved widget may go at the lowest: just under the other widgets, or where it already was if lower. Held
+ * near the bottom edge, the page scrolls down to there and stops (docs/specs/ui-dashboards.md).
+ */
+export function lowestStart(widgets: readonly Box[], movedId: string): number {
+  const self = widgets.find((w) => w.id === movedId);
+  const others = widgets.filter((w) => w.id !== movedId).reduce((m, w) => Math.max(m, w.y + w.h), 0);
+  return Math.max(others, self?.y ?? 0);
 }
 
 /** The least height, in cells, a kind of widget can be given: a DCA holds a rail, its level, M, F, the colour dot and its name. */
@@ -139,6 +154,7 @@ export function dragged(g: Drag, clientX: number, clientY: number, step: number,
   w = Math.max(step, Math.min(w, columns));
   h = Math.max(step, g.minH ?? 0, h);
   x = Math.max(0, Math.min(x, columns - w));
+  if (g.mode === "move" && g.maxY !== undefined) y = Math.min(y, g.maxY);
   y = Math.max(0, y);
   return { x, y, w, h };
 }

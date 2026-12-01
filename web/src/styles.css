@@ -4414,6 +4414,8 @@ html {
   user-select: none;
   touch-action: pan-x pan-y; /* the empty cells scroll; the widgets take the finger */
   min-height: calc(var(--row) * 8); /* room to drop, even on an empty dashboard */
+  /* room under the last widget: one held near the bottom edge scrolls the page down to just under the others */
+  padding-bottom: calc(var(--row) * 2);
   background-image:
     linear-gradient(to right, color-mix(in srgb, var(--line) 85%, transparent) 1px, transparent 1px),
     linear-gradient(to bottom, color-mix(in srgb, var(--line) 85%, transparent) 1px, transparent 1px);

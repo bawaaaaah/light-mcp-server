@@ -4,6 +4,7 @@ import type { CanvasTargetDetails } from "../../../src/plugins/light/commands/ca
 import { useMe } from "../app-context";
 import { useT } from "../i18n-context";
 import { useDomainEvents } from "../hooks/useTopic";
+import { useEdgeAutoscroll } from "../hooks/useEdgeAutoscroll";
 import { Modal } from "./Modal";
 import { screenHex } from "./ColourFavorites";
 import { Versions } from "./Versions";
@@ -565,6 +566,8 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
   const [drag, setDragState] = useState<{ cells: number[]; gap: number | null } | null>(null);
   const [frame, setFrame] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const ghost = useRef<HTMLDivElement>(null);
+  // squares carried near an edge: the strip scrolls, then the window, then the page (edge-autoscroll.ts)
+  useEdgeAutoscroll(strip, drag !== null);
   /** The click that ends a drag (or follows one cancelled) picks nothing. */
   const afterDrag = useRef(false);
   const onCellDown = (i: number) => (e: ReactPointerEvent) => {
@@ -591,7 +594,6 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
       return !!b && x >= b.left - DROP_MARGIN && x <= b.right + DROP_MARGIN && y >= b.top - DROP_MARGIN && y <= b.bottom + DROP_MARGIN;
     };
     let last = { x: 0, y: 0 };
-    let scroller: number | undefined;
     const setDrag = (d: { cells: number[]; gap: number | null } | null) => {
       if (d && dragRef.current && d.gap === dragRef.current.gap) return; // the same gap: nothing to draw again
       dragRef.current = d;
@@ -604,8 +606,6 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
     };
     const stop = () => {
       press.current = null;
-      window.clearInterval(scroller);
-      scroller = undefined;
       setFrame(null);
       setDrag(null);
     };
@@ -627,17 +627,8 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
         ghost.current.style.left = `${e.clientX + 14}px`;
         ghost.current.style.top = `${e.clientY + 14}px`;
       }
-      // near its top or bottom edge, the strip scrolls under a pointer that waits there
-      scroller ??= window.setInterval(() => {
-        const band = el();
-        const b = band?.getBoundingClientRect();
-        if (!band || !b || !press.current) return;
-        const by = last.y < b.top + 28 ? -14 : last.y > b.bottom - 28 ? 14 : 0;
-        if (!by) return;
-        const was = band.scrollTop;
-        band.scrollTop += by;
-        if (band.scrollTop !== was) aim();
-      }, 40);
+      // near an edge, the strip (then the window, then the page) scrolls under a pointer that waits there, and plays
+      // this move again: the gap is aimed anew (the useEdgeAutoscroll call above)
       aim();
     };
     const up = (e: PointerEvent) => {
@@ -666,20 +657,19 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
       e.preventDefault();
       cancel();
     };
+    // the strip, the window or the page scrolled: the squares are measured again
     const scrolled = () => press.current && (press.current.rects = null);
-    const s = el();
     window.addEventListener("pointermove", moveAt);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel); // a pen lifted too far, the system taking the gesture
     window.addEventListener("keydown", key, true);
-    s?.addEventListener("scroll", scrolled);
+    window.addEventListener("scroll", scrolled, true);
     return () => {
       window.removeEventListener("pointermove", moveAt);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
       window.removeEventListener("keydown", key, true);
-      s?.removeEventListener("scroll", scrolled);
-      window.clearInterval(scroller);
+      window.removeEventListener("scroll", scrolled, true);
     };
   }, [loaded, setSelection]); // the strip exists once the canvas is read
 

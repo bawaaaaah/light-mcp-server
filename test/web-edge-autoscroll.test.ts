@@ -1,0 +1,181 @@
+import { expect } from "chai";
+import { AUTOSCROLL_TUNING, chooseScroll, createEdgeAutoscroller, edgeSpeed, edgeZone, type ScrollArea } from "../web/src/edge-autoscroll.js";
+
+const MAX = AUTOSCROLL_TUNING.maxSpeed;
+
+describe("edge autoscroll: the speed near an edge", () => {
+  // an area shown from 0 to 800 px: 64 px zones at both ends
+  it("is zero outside the zones", () => {
+    expect(edgeSpeed(400, 0, 800, MAX)).to.equal(0);
+    expect(edgeSpeed(64, 0, 800, MAX)).to.equal(0); // the zone's own border: not in it yet
+    expect(edgeSpeed(800 - 64, 0, 800, MAX)).to.equal(0);
+  });
+
+  it("grows, quadratically, as the pointer nears the edge (signed: up is negative)", () => {
+    const at = [60, 48, 32, 16, 4].map((gap) => edgeSpeed(800 - gap, 0, 800, MAX));
+    for (let i = 1; i < at.length; i++) expect(at[i]!).to.be.greaterThan(at[i - 1]!);
+    expect(edgeSpeed(800 - 32, 0, 800, MAX)).to.be.closeTo(MAX / 4, 1e-9); // half way in: a quarter of the top speed
+    expect(edgeSpeed(32, 0, 800, MAX)).to.be.closeTo(-MAX / 4, 1e-9);
+    expect(edgeSpeed(800 - 60, 0, 800, MAX)).to.be.lessThan(MAX / 100); // slow on entering
+  });
+
+  it("reaches the top speed on the edge and beyond it, never more", () => {
+    expect(edgeSpeed(800, 0, 800, MAX)).to.equal(MAX);
+    expect(edgeSpeed(900, 0, 800, MAX)).to.equal(MAX);
+    expect(edgeSpeed(0, 0, 800, MAX)).to.equal(-MAX);
+    expect(edgeSpeed(-50, 0, 800, MAX)).to.equal(-MAX);
+    expect(edgeSpeed(800, 0, 800, AUTOSCROLL_TUNING.reducedMaxSpeed)).to.equal(AUTOSCROLL_TUNING.reducedMaxSpeed);
+  });
+
+  it("keeps the zones apart on a small area: a share of its length", () => {
+    expect(edgeZone(800)).to.equal(64);
+    expect(edgeZone(200)).to.equal(40);
+    expect(edgeSpeed(100, 0, 200, MAX)).to.equal(0); // the middle of a small area never scrolls
+    expect(edgeSpeed(200, 0, 200, MAX)).to.equal(MAX);
+  });
+});
+
+const area = (top: number, bottom: number, room: { before: number; after: number } | null, x: { before: number; after: number } | null = null): ScrollArea => ({ view: { left: 0, top, right: 1000, bottom }, x, y: room });
+
+describe("edge autoscroll: which area scrolls", () => {
+  it("the nearest one whose zone the pointer is in, with room that way", () => {
+    const areas = [area(100, 500, { before: 0, after: 300 }), area(0, 800, { before: 0, after: 2000 })];
+    expect(chooseScroll(areas, "y", 50, 495, MAX)?.area).to.equal(0); // near the list's bottom
+    expect(chooseScroll(areas, "y", 50, 300, MAX)).to.equal(null); // in the middle of both
+  });
+
+  it("an inner area against its stop hands over to the next one, and none at all stops", () => {
+    const list = area(100, 795, { before: 300, after: 0 }); // at its bottom
+    expect(chooseScroll([list, area(0, 800, { before: 0, after: 2000 })], "y", 50, 790, MAX)?.area).to.equal(1);
+    expect(chooseScroll([list, area(0, 800, { before: 2000, after: 0 })], "y", 50, 790, MAX)).to.equal(null);
+    expect(chooseScroll([area(0, 800, null)], "y", 50, 790, MAX)).to.equal(null); // overflow hidden that way
+  });
+
+  it("an area does not scroll for a pointer beside it", () => {
+    const narrow: ScrollArea = { view: { left: 200, top: 0, right: 400, bottom: 800 }, x: null, y: { before: 0, after: 500 } };
+    expect(chooseScroll([narrow], "y", 600, 790, MAX)).to.equal(null);
+    expect(chooseScroll([narrow], "y", 300, 790, MAX)?.area).to.equal(0);
+  });
+});
+
+/** A clock and a frame queue run by hand; one page of `height` px shown 800 px high. */
+function rig(opts: { frameMs: number; room?: number }) {
+  let t = 0;
+  let pending: (() => void) | null = null;
+  let scrollTop = 0;
+  const total = opts.room ?? 100_000;
+  const scrolledAt: { x: number; y: number }[] = [];
+  const loop = createEdgeAutoscroller<number>({
+    now: () => t,
+    frame: (fn) => ((pending = fn), 1),
+    cancelFrame: () => (pending = null),
+    areas: () => [area(0, 800, { before: scrollTop, after: total - scrollTop })],
+    scroll: (_i, _dx, dy) => (scrollTop = Math.max(0, Math.min(total, scrollTop + dy))),
+    scrolled: (x, y) => scrolledAt.push({ x, y }),
+    maxSpeed: () => MAX,
+  });
+  return {
+    loop,
+    scrolledAt,
+    get scrollTop() {
+      return scrollTop;
+    },
+    get pending() {
+      return pending !== null;
+    },
+    /** Runs frames for `ms` of time, one every `frameMs`. */
+    run(ms: number) {
+      for (let elapsed = 0; elapsed < ms && pending; elapsed += opts.frameMs) {
+        t += opts.frameMs;
+        const fn = pending;
+        pending = null;
+        fn();
+      }
+    },
+  };
+}
+
+describe("edge autoscroll: the loop", () => {
+  const holdAtEdge = (r: ReturnType<typeof rig>) => {
+    r.loop.point(500, 400);
+    r.loop.point(500, 800); // on the bottom edge: top speed
+  };
+
+  it("scrolls the same distance per second whatever the frame rate", () => {
+    const slow = rig({ frameMs: 1000 / 30 });
+    const fast = rig({ frameMs: 1000 / 144 });
+    holdAtEdge(slow);
+    holdAtEdge(fast);
+    slow.run(1000);
+    fast.run(1000);
+    expect(slow.scrollTop).to.be.closeTo(MAX, MAX * 0.03);
+    expect(fast.scrollTop).to.be.closeTo(MAX, MAX * 0.03);
+  });
+
+  it("carries the fractions of a pixel: a slow speed at the zone's entry still moves", () => {
+    const r = rig({ frameMs: 1000 / 120 });
+    r.loop.point(500, 400);
+    r.loop.point(500, 800 - 56); // speed (8/64)² × 1400 ≈ 21.9 px/s: 0.18 px per frame
+    r.run(1000);
+    expect(r.scrollTop).to.be.within(20, 23);
+  });
+
+  it("a frame after a long pause scrolls no more than the longest frame allowed", () => {
+    const r = rig({ frameMs: 1000 });
+    holdAtEdge(r);
+    r.run(1000);
+    expect(r.scrollTop).to.equal(Math.trunc((MAX * AUTOSCROLL_TUNING.maxFrameMs) / 1000));
+  });
+
+  it("places the dragged element again after each scroll, at the still pointer", () => {
+    const r = rig({ frameMs: 16 });
+    holdAtEdge(r);
+    r.run(100);
+    expect(r.scrolledAt.length).to.be.greaterThan(3);
+    expect(r.scrolledAt.every((p) => p.x === 500 && p.y === 800)).to.equal(true);
+  });
+
+  it("stops against the stop: no more frames, nothing more scrolled", () => {
+    const r = rig({ frameMs: 16, room: 300 });
+    holdAtEdge(r);
+    r.run(2000);
+    expect(r.scrollTop).to.equal(300);
+    expect(r.pending).to.equal(false);
+    expect(r.loop.running()).to.equal(false);
+  });
+
+  it("stops out of the zone, and starts again when the pointer comes back", () => {
+    const r = rig({ frameMs: 16 });
+    holdAtEdge(r);
+    r.run(100);
+    const at = r.scrollTop;
+    r.loop.point(500, 400);
+    r.run(100);
+    expect(r.loop.running()).to.equal(false);
+    expect(r.scrollTop - at).to.be.lessThan(30); // at most the frame that saw the pointer leave
+    const left = r.scrollTop;
+    r.loop.point(500, 800);
+    r.run(100);
+    expect(r.scrollTop).to.be.greaterThan(left);
+  });
+
+  it("stops when the drag ends", () => {
+    const r = rig({ frameMs: 16 });
+    holdAtEdge(r);
+    r.run(50);
+    r.loop.stop();
+    const at = r.scrollTop;
+    r.run(500);
+    expect(r.scrollTop).to.equal(at);
+    expect(r.loop.running()).to.equal(false);
+  });
+
+  it("a press that has not travelled never scrolls, even on the edge", () => {
+    const r = rig({ frameMs: 16 });
+    r.loop.point(500, 798);
+    r.loop.point(502, 799);
+    r.run(500);
+    expect(r.scrollTop).to.equal(0);
+    expect(r.loop.running()).to.equal(false);
+  });
+});

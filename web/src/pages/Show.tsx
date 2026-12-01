@@ -3,6 +3,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSPr
 import { cmd } from "../api";
 import { useT } from "../i18n-context";
 import { useDomainEvents } from "../hooks/useTopic";
+import { useEdgeAutoscroll } from "../hooks/useEdgeAutoscroll";
 import { labelOf } from "../util";
 import { folderLabel, folderOf, foldersOf, inTree, withParents, withoutFolderTag } from "../../../src/plugins/light/show/folders.js";
 import { plural, tagNames, tagsShown } from "../intentions";
@@ -143,6 +144,8 @@ export function ShowPage(): ReactElement {
   const afterDrag = useRef(false);
   /** The ghost label that follows the pointer while the picked looks are dragged. */
   const ghostEl = useRef<HTMLDivElement | null>(null);
+  // looks carried near the top or the bottom of the window: the page scrolls to the folder out of sight
+  useEdgeAutoscroll(ghostEl, carried !== null);
   /** A folder named here takes the looks picked in the list (a folder only exists through its looks). */
   const [folderBar, setFolderBar] = useState(false);
   const [folderDraft, setFolderDraft] = useState("");

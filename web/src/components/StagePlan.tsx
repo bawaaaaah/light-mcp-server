@@ -37,6 +37,7 @@ import { metresText } from "../target-status";
 import { aimMisses, type AimReply } from "../aim-feedback";
 import { textOn } from "../color";
 import { useStored } from "../hooks/useStored";
+import { useEdgeAutoscroll } from "../hooks/useEdgeAutoscroll";
 import { FixturePanel } from "./FixturePanel";
 import { mountHeight } from "../../../src/plugins/light/venue/arrange";
 import type { PositionUncertainty } from "../../../src/plugins/light/venue/placement-uncertainty";
@@ -305,6 +306,7 @@ export function StagePlan({
   // zoom: the drawing grows inside a scrolling frame, keeping what was at the centre there
   const [zoom, setZoom] = useState(1);
   const scroller = useRef<HTMLDivElement>(null);
+  useEdgeAutoscroll(scroller, Boolean(drag || band || zoneDrag || handleDrag)); // a fixture, a zone or a frame held near an edge
   const centre = useRef<[number, number] | null>(null);
   const zoomTo = (z: number) => {
     const el = scroller.current;

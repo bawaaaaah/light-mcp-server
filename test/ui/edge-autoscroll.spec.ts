@@ -1,0 +1,230 @@
+import { expect, test, type Page } from "@playwright/test";
+import { openPage } from "./nav.js";
+
+/**
+ * Edge autoscroll while dragging (docs/specs/ui-dashboards.md, « Défilement près des bords »): a widget held near the
+ * bottom of the window scrolls the page, the pointer still, and is dropped at the very bottom; the squares of a canvas
+ * scroll their strip the same way. Without nearing an edge nothing scrolls, and a drag in the XY pad never scrolls.
+ * Each test makes its own dashboard or canvas and removes it in a `finally` (one shared server).
+ */
+
+async function login(page: Page): Promise<void> {
+  await page.goto("/");
+  await page.locator("form.pin-login select").selectOption("regisseur");
+  await page.getByPlaceholder(/PIN/).fill("1234");
+  await page.locator("form.pin-login button").click();
+  await expect(page.locator("header.top")).toBeVisible();
+}
+
+async function api<T = unknown>(page: Page, name: string, args: unknown = {}): Promise<T> {
+  return page.evaluate(
+    async ([n, a]) => {
+      const res = await fetch(`/api/plugins/light/commands/${n}`, { method: "POST", headers: { authorization: `Bearer ${sessionStorage.getItem("token")}`, "content-type": "application/json" }, body: JSON.stringify(a) });
+      const body = (await res.json()) as { result?: unknown; error?: unknown };
+      if (!res.ok) throw new Error(`${n}: ${JSON.stringify(body.error ?? body)}`);
+      return body.result;
+    },
+    [name, args] as const,
+  ) as Promise<T>;
+}
+
+type W = { id: string; kind: string; label?: string; x: number; y: number; w: number; h: number };
+const DASH = "autoscroll-dash";
+/** The lowest row taken by the others: a widget moved « tout en bas » lands there. */
+const BOTTOM = 40;
+
+/** A dashboard much taller than the window: the widget to move at the top, the others down to row BOTTOM. */
+async function tallDashboard(page: Page, extra: W[] = []): Promise<void> {
+  const widgets: W[] = [{ id: "grab", kind: "label", label: "Attrape-moi", x: 0, y: 0, w: 3, h: 1 }, { id: "floor", kind: "label", label: "Plancher", x: 6, y: BOTTOM - 1, w: 3, h: 1 }, ...extra];
+  await api(page, "dashboard.put", { dashboard: { id: DASH, name: "Défilement auto", columns: 12, widgets } });
+  await page.reload();
+  await page.locator(".dash-top .bar .tab", { hasText: "Défilement auto" }).click();
+}
+
+async function editLayout(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Modifier la disposition" }).click();
+  await expect(page.locator(".dgrid.editing")).toBeVisible();
+}
+
+const scrollY = (page: Page) => page.evaluate(() => window.scrollY);
+const savedY = async (page: Page, id: string) => (await api<{ id: string; widgets: W[] }[]>(page, "dashboard.list")).find((d) => d.id === DASH)?.widgets.find((w) => w.id === id)?.y;
+
+async function saveLayout(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
+  await expect(page.locator(".dgrid.editing")).toHaveCount(0);
+}
+
+test.describe("edge autoscroll", () => {
+  test.afterEach(async ({ page }) => {
+    await api(page, "dashboard.delete", { id: DASH }).catch(() => undefined);
+  });
+
+  test("a widget held near the bottom edge scrolls the page, follows the still mouse, and drops at the very bottom", async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 640 });
+    await login(page);
+    await tallDashboard(page);
+    await editLayout(page);
+    const grab = page.locator(".dgrid .cell", { hasText: "Attrape-moi" });
+    const box = (await grab.boundingBox())!;
+    const start = await scrollY(page);
+    const x = box.x + box.width / 2;
+    await page.mouse.move(x, box.y + box.height / 2);
+    await page.mouse.down();
+    const vh = 640;
+    await page.mouse.move(x, vh - 4, { steps: 12 }); // in the bottom zone, then the mouse stays still
+    // on its way, the widget is placed again under the still mouse: measured in the page, at once. By whole rows, and
+    // a frame or two behind a scroll of more than a pixel per millisecond: within 150 px, twice (without being placed
+    // again, it would be left behind by the whole scroll)
+    const gap = () => grab.evaluate((el, y) => {
+      const r = el.getBoundingClientRect();
+      return y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+    }, vh - 4);
+    await page.waitForTimeout(300);
+    const first = await scrollY(page);
+    const t1 = Date.now();
+    expect(first, "the page scrolls under the still mouse").toBeGreaterThan(start + 150);
+    expect(await gap(), "the widget stays under the mouse").toBeLessThan(150);
+    await page.waitForTimeout(300);
+    const second = await scrollY(page);
+    expect(second).toBeGreaterThan(first + 150);
+    // never faster than the top speed (1400 px/s; with room for the timing): the browser's scroll anchoring, following
+    // the widget it anchors on, once made it ten times as fast
+    expect(((second - first) / (Date.now() - t1)) * 1000, "px/s").toBeLessThan(1800);
+    expect(await gap(), "the widget stays under the mouse").toBeLessThan(150);
+    // held long enough to reach the bottom: the page stops there, the widget still under the mouse
+    await expect.poll(async () => {
+      const a = await scrollY(page);
+      await page.waitForTimeout(300);
+      return (await scrollY(page)) === a;
+    }, { timeout: 15_000 }).toBe(true);
+    await expect(grab).toBeInViewport(); // at the bottom: just under the others, in view
+    await page.mouse.up();
+    await saveLayout(page);
+    // the pointer alone travelled less than 10 rows: the rest is the scrolling
+    expect(await savedY(page, "grab")).toBe(BOTTOM);
+  });
+
+  test("without nearing an edge, a drag scrolls nothing", async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 640 });
+    await login(page);
+    await tallDashboard(page);
+    await editLayout(page);
+    const grab = page.locator(".dgrid .cell", { hasText: "Attrape-moi" });
+    const box = (await grab.boundingBox())!;
+    const start = await scrollY(page);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 250, 500, { steps: 10 }); // well inside the window
+    await page.waitForTimeout(1200);
+    expect(await scrollY(page)).toBe(start);
+    await page.mouse.up();
+    await saveLayout(page);
+    const moved = (await api<{ id: string; widgets: W[] }[]>(page, "dashboard.list")).find((d) => d.id === DASH)?.widgets.find((w) => w.id === "grab");
+    expect(moved?.x, "the drag happened").toBeGreaterThan(0);
+    expect(moved?.y).toBeLessThan(10);
+  });
+
+  test("a drag in the XY pad, up to the window's edge, never scrolls the page", async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 640 });
+    await login(page);
+    await tallDashboard(page, [{ id: "pad", kind: "xy", x: 0, y: 2, w: 4, h: 4 }]);
+    const pad = page.locator('[data-widget="pad"] .pad');
+    await expect(pad).toBeVisible();
+    const box = (await pad.boundingBox())!;
+    const start = await scrollY(page);
+    try {
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2, 639, { steps: 12 });
+      await page.waitForTimeout(1200);
+      expect(await scrollY(page)).toBe(start);
+      await page.mouse.up();
+    } finally {
+      const heads = await api<{ id: string }[]>(page, "position.list");
+      await api(page, "position.releaseTop", { fixtures: heads.map((h) => h.id) });
+    }
+  });
+
+  test("the squares of a canvas held near the bottom of their strip scroll it, and drop at the end", async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 900 });
+    await login(page);
+    await openPage(page, "Lieu", true);
+    const id = "autoscroll-canvas";
+    const bars = (await api<{ id: string }[]>(page, "venue.fixture.list")).filter((f) => f.id !== "spot").map((f) => f.id);
+    try {
+      await api(page, "venue.canvas.auto", { id, name: "Défilement canevas", topology: "line", fixtures: bars });
+      const n0 = (await api<{ canvas: { cells: number } }>(page, "venue.canvas.get", { id })).canvas.cells;
+      const all = Array.from({ length: n0 }, (_, i) => i);
+      // eight times as many squares (the strip overflows), the first one marked: it drives nothing
+      await api(page, "venue.canvas.edit", { id, ops: [{ op: "duplicate", cells: all }, { op: "duplicate", cells: [...all, ...all.map((i) => i + n0)] }, { op: "duplicate", cells: Array.from({ length: n0 * 4 }, (_, i) => i) }, { op: "retarget", cells: [0], targets: [] }] });
+      const count = (await api<{ canvas: { cells: number } }>(page, "venue.canvas.get", { id })).canvas.cells;
+      expect(count).toBe(n0 * 8);
+      await page.reload();
+      await openPage(page, "Lieu", true);
+      await page.getByRole("button", { name: "Éditer Défilement canevas" }).click();
+      const editor = page.getByRole("dialog", { name: /Éditer le canevas/ });
+      const strip = editor.locator(".canvas-strip");
+      await expect(editor.locator("[data-cell]").first()).toBeVisible();
+      const stripTop = () => strip.evaluate((el) => el.scrollTop);
+      expect(await strip.evaluate((el) => el.scrollHeight - el.clientHeight), "the strip overflows").toBeGreaterThan(100);
+      const first = (await editor.locator("[data-cell]").first().boundingBox())!;
+      const s = (await strip.boundingBox())!;
+      await page.mouse.move(first.x + first.width / 2, first.y + first.height / 2);
+      await page.mouse.down();
+      const x = s.x + s.width - 6;
+      const y = s.y + s.height - 3; // on its bottom edge, at its right end
+      await page.mouse.move(x, y, { steps: 12 });
+      await page.waitForTimeout(500);
+      expect(await stripTop(), "the strip scrolls under the still mouse").toBeGreaterThan(0);
+      await expect.poll(() => strip.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop), { timeout: 10_000 }).toBeLessThan(2);
+      // dropped on the strip, after its last square (a drop away from the strip cancels)
+      const lastCell = (await editor.locator("[data-cell]").last().boundingBox())!;
+      await page.mouse.move(lastCell.x + lastCell.width - 2, lastCell.y + lastCell.height / 2, { steps: 4 });
+      await page.mouse.up();
+      await expect.poll(async () => {
+        const got = (await api<{ canvas: { render: { from: number; to: number; targets: unknown[] }[]; cells: number } }>(page, "venue.canvas.get", { id })).canvas;
+        const last = got.cells - 1;
+        return got.render.some((r) => r.from <= last && r.to >= last && r.targets.length) ? "last drives something" : got.render.some((r) => r.from === 0 && r.targets.length) ? "moved" : "first still empty";
+      }).toBe("moved");
+    } finally {
+      await page.keyboard.press("Escape").catch(() => undefined);
+      await api(page, "venue.canvas.delete", { id, force: true });
+    }
+  });
+});
+
+const touchTest = test.extend({ hasTouch: true, viewport: { width: 1100, height: 700 } });
+
+touchTest("a widget held by a finger near the bottom edge scrolls the page once (no native pan) and drops at the very bottom", async ({ page, browserName }) => {
+  touchTest.skip(browserName !== "chromium", "real touches through the Chrome DevTools Protocol");
+  await login(page);
+  try {
+    await tallDashboard(page);
+    await editLayout(page);
+    const grab = page.locator(".dgrid .cell", { hasText: "Attrape-moi" });
+    const box = (await grab.boundingBox())!;
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", tx: number, ty: number) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: tx, y: ty, id: 1 }] });
+    const x = box.x + box.width / 2;
+    let y = box.y + box.height / 2;
+    const start = await scrollY(page);
+    await touch("touchStart", x, y);
+    for (; y < 450; y += 20) await touch("touchMove", x, y); // down the middle: neither a native pan nor an autoscroll
+    await page.waitForTimeout(300);
+    expect(await scrollY(page), "a finger carrying a widget pans nothing").toBe(start);
+    for (; y < 696; y += 20) await touch("touchMove", x, y);
+    await touch("touchMove", x, 696); // on the bottom edge, then the finger stays still
+    await page.waitForTimeout(800);
+    expect(await scrollY(page), "the page scrolls under the still finger").toBeGreaterThan(start + 300);
+    await expect.poll(async () => {
+      const a = await scrollY(page);
+      await page.waitForTimeout(300);
+      return (await scrollY(page)) === a;
+    }, { timeout: 15_000 }).toBe(true);
+    await touch("touchEnd", x, 696);
+    await saveLayout(page);
+    expect(await savedY(page, "grab")).toBe(BOTTOM);
+  } finally {
+    await api(page, "dashboard.delete", { id: DASH }).catch(() => undefined);
+  }
+});
