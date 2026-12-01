@@ -8,14 +8,14 @@
  * the look stores one target per fixture and offset. A channel without named functions (a dimmer, a zoom) is typed in
  * per cent, one with functions (a wheel) by the name of its slot; the byte stays visible and editable beside either.
  */
-import { useEffect, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import type { NamedRange } from "../fader-functions";
 import { RangeThumbnail } from "./GoboArtwork";
 import { FloatingSearchPicker } from "./SearchPicker";
 import { cmd } from "../api";
 import { useT } from "../i18n-context";
 import type { FixtureChannels } from "./FaderEditor";
-import { channelsByName, columnsOf, defaultRawValue, fromPercent, numberedChannelName, targetsNamed, toPercent, type RawColumn } from "../raw-channels";
+import { channelsByName, columnsOf, defaultRawValue, fromPercent, numberedChannelName, splitKeysOf, targetsNamed, toPercent, type RawColumn } from "../raw-channels";
 
 export interface LookChannelsDraft {
   targets: { fixture: string; offset: number }[];
@@ -80,8 +80,18 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
     return wantedName ?? names[0]?.name ?? "";
   })();
   const byNumber = picked.length > 0 && names.length === 0;
-  const [perFixture, setPerFixture] = useState(false);
-  const columns = value ? columnsOf(value.targets, all, t.channel, value.steps, perFixture) : [];
+  // one column per fixture is sticky: set when the look is opened for the channels whose values differ, or by the user; only
+  // the user's own choice merges columns again (values meeting while one types must never do it)
+  const [splitAll, setSplitAll] = useState(false);
+  const [splitKeys, setSplitKeys] = useState<ReadonlySet<string>>(new Set());
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current || !all.length) return; // the definitions are read after the editor opens
+    opened.current = true;
+    if (value) setSplitKeys(splitKeysOf(value.targets, all, value.steps));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the definitions arrive
+  }, [all]);
+  const columns = value ? columnsOf(value.targets, all, t.channel, splitAll || splitKeys) : [];
   const columnLabel = (c: RawColumn) => (c.fixtures.length === 1 ? `${c.fixtures[0]} · ${c.name}` : `${c.name} (${t.partial.fixtureCount.replace("{n}", String(c.fixtures.length))})`);
 
   const chooseGroup = (id: string) => {
@@ -199,7 +209,7 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
       )}
       {value && new Set(value.targets.map((x) => x.fixture)).size > 1 && (
         <label className="inline raw-per-fixture">
-          <input type="checkbox" checked={perFixture} onChange={(e) => setPerFixture(e.target.checked)} /> {t.partial.perFixture}
+          <input type="checkbox" checked={splitAll || splitKeys.size > 0} onChange={(e) => { setSplitAll(e.target.checked); setSplitKeys(new Set()); }} /> {t.partial.perFixture}
         </label>
       )}
       {value && rows && (

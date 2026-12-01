@@ -78,20 +78,39 @@ export interface RawColumn {
   name: string;
 }
 
+/** What makes two targets the same channel for a column: its name (and number when homonyms), class and functions. */
+function baseKeyOf(t: RawTarget, channel: ChannelInfo | undefined, homonyms: ReadonlySet<string>): string {
+  return channel ? JSON.stringify([normalizedName(channel.name), homonyms.has(normalizedName(channel.name)) ? t.offset : null, channel.attribute, channel.ranges ?? []]) : `#${t.offset}`;
+}
+
+/**
+ * The channels (by column key) whose fixtures hold different values at some step: read when the look is opened, to start
+ * them one column per fixture. Never recomputed while typing: two values meeting by chance must not merge their columns.
+ */
+export function splitKeysOf(targets: readonly RawTarget[], all: readonly FixtureInfo[], steps: readonly (readonly number[])[]): Set<string> {
+  const homonyms = homonymsOf(all.filter((f) => targets.some((t) => t.fixture === f.id)));
+  const seen = new Map<string, number[]>();
+  targets.forEach((t, index) => {
+    const key = baseKeyOf(t, channelOf(all, t), homonyms);
+    seen.set(key, [...(seen.get(key) ?? []), index]);
+  });
+  return new Set([...seen].filter(([, at]) => steps.some((row) => at.some((i) => row[i] !== row[at[0]!]))).map(([key]) => key));
+}
+
 /**
  * The grid's columns for the targets of a look, in the order of their first target. Targets of one channel share a column
- * only while they hold the same value at every step (`steps`): a look whose fixtures differ gets one column each, so no
- * value is hidden. `perFixture` gives every target its own column.
+ * (one value for all of them) unless `split` says otherwise: `true` for every channel, or the set of channel keys
+ * (splitKeysOf) that stay one column per fixture. Nothing here reads the values: a column never merges or splits by itself.
  */
-export function columnsOf(targets: readonly RawTarget[], all: readonly FixtureInfo[], channelWord: string, steps: readonly (readonly number[])[] = [], perFixture = false): RawColumn[] {
+export function columnsOf(targets: readonly RawTarget[], all: readonly FixtureInfo[], channelWord: string, split: boolean | ReadonlySet<string> = false): RawColumn[] {
   const columns = new Map<string, RawColumn>();
   const fixtures = new Set(targets.map((t) => t.fixture));
   const homonyms = homonymsOf(all.filter((f) => fixtures.has(f.id)));
   targets.forEach((t, index) => {
     const channel = channelOf(all, t);
     const name = channel ? choiceName(channel, homonyms) : `${channelWord} ${t.offset + 1}`;
-    const own = perFixture ? index : steps.map((row) => row[index]);
-    const key = channel ? JSON.stringify([normalizedName(channel.name), homonyms.has(normalizedName(channel.name)) ? t.offset : null, channel.attribute, channel.ranges ?? [], own]) : JSON.stringify([`#${t.offset}`, own]);
+    const base = baseKeyOf(t, channel, homonyms);
+    const key = split === true || (split !== false && split.has(base)) ? JSON.stringify([base, index]) : base;
     const column = columns.get(key) ?? { key, at: [], ...(channel ? { channel } : {}), fixtures: [], name };
     column.at.push(index);
     column.fixtures.push(all.find((f) => f.id === t.fixture)?.name ?? t.fixture);

@@ -503,6 +503,35 @@ test.describe("a value per fixture", () => {
     await page.locator(".look-editor").getByRole("button", { name: "Fermer", exact: true }).click();
   });
 
+  test("typing key by key never merges two lyres whose values meet on the way", async ({ page, request }) => {
+    await put(request, { ...raw("pl-dim-typing", "PL Gradateurs", { [DIM]: 153 }, ["pl-a", "pl-b"]), channels: { targets: [{ fixture: "pl-a", offset: DIM }, { fixture: "pl-b", offset: DIM }], steps: [[153, 13]] } }); // 60 % and 5 %
+    await login(page);
+    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await page.getByRole("button", { name: "Modifier PL Gradateurs" }).click();
+    const editor = page.locator(".look-editor");
+    const percentOne = editor.getByLabel("pas 1 · Lyre Un · Dimmer · en %", { exact: true });
+    const percentTwo = editor.getByLabel("pas 1 · Lyre Deux · Dimmer · en %", { exact: true });
+    await expect(percentTwo).toHaveValue("5");
+    await percentOne.click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("50", { delay: 60 }); // « 5 » meets Lyre Deux's 5 %
+    await expect(percentOne).toHaveValue("50");
+    await expect(percentOne).toBeFocused();
+    await expect(percentTwo).toHaveValue("5"); // never overwritten
+    // the same on the byte field: 153 → « 1 », « 13 » (Lyre Deux's byte), « 130 »
+    const byteOne = editor.getByLabel("pas 1 · Lyre Un · Dimmer", { exact: true });
+    await byteOne.click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("130", { delay: 60 });
+    await expect(byteOne).toHaveValue("130");
+    await expect(byteOne).toBeFocused();
+    await expect(editor.getByLabel("pas 1 · Lyre Deux · Dimmer", { exact: true })).toHaveValue("13");
+    // only the user's own choice merges them again
+    await editor.getByRole("checkbox", { name: "Une valeur par projecteur" }).uncheck();
+    await expect(editor.getByLabel("pas 1 · Dimmer (2 projecteurs)", { exact: true })).toBeVisible();
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
   test("the badge of the Show list is at least 12 px", async ({ page, request }) => {
     await put(request, raw("pl-gobo-a", "PL Gobo A", { [GOBO]: 20 }));
     await login(page);

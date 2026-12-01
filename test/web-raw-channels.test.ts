@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { channelsByName, columnsOf, defaultRawValue, fromPercent, rawClassOfTarget, targetsNamed, toPercent, type FixtureInfo } from "../web/src/raw-channels.js";
+import { channelsByName, columnsOf, defaultRawValue, fromPercent, rawClassOfTarget, splitKeysOf, targetsNamed, toPercent, type FixtureInfo } from "../web/src/raw-channels.js";
 
 const gobo = { offset: 5, name: "Gobo Wheel", attribute: "other", ranges: [{ min: 0, max: 9, name: "Open" }, { min: 10, max: 19, name: "Dots" }, { min: 40, max: 255, name: "Shake" }] };
 const dimmer = { offset: 7, name: "Dimmer", attribute: "intensity" };
@@ -68,12 +68,17 @@ describe("raw channels: by name on several fixtures", () => {
       .to.deep.equal([["6. Gobo Wheel", [0]], ["9. Gobo Wheel", [1]]]);
   });
 
-  it("two fixtures holding different values get a column each, a common value stays one column, per fixture on demand", () => {
+  it("the columns never read the values: split once opened, merged only when asked", () => {
     const targets = [{ fixture: "a", offset: 5 }, { fixture: "b", offset: 6 }];
-    expect(columnsOf(targets, all, "canal", [[20, 30], [20, 30]]).map((c) => [c.fixtures, c.at])).to.deep.equal([[["Lyre A"], [0]], [["Lyre B"], [1]]]);
-    expect(columnsOf(targets, all, "canal", [[20, 20], [20, 30]])).to.have.length(2); // equal on one step only
-    expect(columnsOf(targets, all, "canal", [[20, 20]]).map((c) => c.at)).to.deep.equal([[0, 1]]);
-    expect(columnsOf(targets, all, "canal", [[20, 20]], true).map((c) => c.at)).to.deep.equal([[0], [1]]);
+    const open = splitKeysOf(targets, all, [[20, 30]]);
+    expect(open.size).to.equal(1); // the gobo wheels differ: one column per fixture from the start
+    expect(columnsOf(targets, all, "canal", open).map((c) => c.at)).to.deep.equal([[0], [1]]);
+    // typing makes the values meet: the split stays, nothing is read again
+    expect(columnsOf(targets, all, "canal", open).map((c) => c.at)).to.deep.equal([[0], [1]]);
+    expect(columnsOf(targets, all, "canal").map((c) => c.at)).to.deep.equal([[0, 1]]); // merged only by the caller's choice
+    expect(splitKeysOf(targets, all, [[20, 20], [20, 30]]).size).to.equal(1); // differing on one step only
+    expect(splitKeysOf(targets, all, [[20, 20]]).size).to.equal(0);
+    expect(columnsOf(targets, all, "canal", true).map((c) => c.at)).to.deep.equal([[0], [1]]);
   });
 
   it("a channel of a fixture with no definition is a column by its number", () => {
