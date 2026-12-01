@@ -917,9 +917,12 @@ test("keeps an in-flight definition copy and old library rows bound to their ori
   let holdRows = false;
   let editorOpened = 0;
   let originalSession: string | undefined;
+  let copied = false; // set once the server has written the copy, before its answer is let through
   page.on("request", (call) => {
     if (call.url().endsWith("/commands/library.edit.open")) editorOpened++;
   });
+  let bodyError: unknown;
+  let cleanupFailures: string[] = [];
   try {
     await openLibrary(page);
     const edit = page.getByRole("button", { name: "Modifier la définition de Test Spot 7", exact: true });
@@ -932,6 +935,7 @@ test("keeps an in-flight definition copy and old library rows bound to their ori
       originalSession = route.request().headers()["x-light-show-session"];
       const response = await route.fetch();
       expect(response.ok()).toBe(true);
+      copied = true;
       copyWritten();
       await copyHeld;
       await route.fulfill({ response });
@@ -960,11 +964,21 @@ test("keeps an in-flight definition copy and old library rows bound to their ori
     await expect(edit).toBeEnabled();
     const library = await command<{ definitions: { id: string }[] }>(request, "library.list");
     expect(library.definitions.some(({ id }) => id === "venue/spot.qxf")).toBe(false);
+  } catch (error) {
+    bodyError = error;
   } finally {
     releaseRows();
     releaseCopy();
-    await command(request, "show.venue.set", { venue: open.id });
-    await command(request, "library.delete", { id: "venue/spot.qxf" });
-    await command(request, "show.delete", { id: other.id });
+    // each step on its own: a failed one must not leave the extra show to the next tests
+    const steps: [string, () => Promise<unknown>][] = [
+      ["reopen the venue", () => command(request, "show.venue.set", { venue: open.id })],
+      ...(copied ? [["remove the copy", () => command(request, "library.delete", { id: "venue/spot.qxf" })] as [string, () => Promise<unknown>]] : []),
+      ["remove the extra show", () => command(request, "show.delete", { id: other.id })],
+    ];
+    const failed: string[] = [];
+    for (const [name, step] of steps) await step().catch((error: unknown) => { failed.push(`${name}: ${String(error)}`); });
+    cleanupFailures = failed;
   }
+  if (bodyError) throw bodyError instanceof Error ? bodyError : new Error("the scenario failed", { cause: bodyError }); // the scenario's own failure first
+  if (cleanupFailures.length) throw new Error(`cleanup steps that failed: ${cleanupFailures.join("; ")}`);
 });
