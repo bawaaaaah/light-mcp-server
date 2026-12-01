@@ -193,6 +193,22 @@ test.describe("touch tablet, 820 x 1180", () => {
     for (const size of sizes) expect(size).toBeGreaterThanOrEqual(16);
   });
 
+  test("Settings: the placeholder of the new user's PIN is not cut off at 16 px", async ({ page }) => {
+    await login(page, "9999");
+    await openPage(page, "Réglages", true);
+    const pin = page.locator(".new-user input[type=password]");
+    await expect(pin).toBeVisible();
+    const room = await pin.evaluate((el) => {
+      const input = el as HTMLInputElement;
+      const style = getComputedStyle(input);
+      const context = document.createElement("canvas").getContext("2d")!;
+      context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const inner = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      return inner - context.measureText(input.placeholder).width;
+    });
+    expect(room).toBeGreaterThanOrEqual(0);
+  });
+
   test("the look editor: the raw steps", async ({ page }) => {
     const canvas = { id: "mobile-leftovers-canvas", name: "Spot de test", topology: "line", cells: 1, render: [{ from: 0, to: 0, targets: [{ fixture: "spot", head: -1 }] }] };
     const look = {
