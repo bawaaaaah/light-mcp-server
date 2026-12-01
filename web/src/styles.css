@@ -1383,10 +1383,19 @@ textarea {
   align-items: flex-end;
   margin: 0.5em 0;
 }
+/* A select takes the width of its longest option: in a flex row of fields it would keep it on a phone and widen the page.
+   The field shrinks to its row and the select with it, cutting the label that does not fit. */
 .field {
   display: flex;
   flex-direction: column;
   gap: 0.2em;
+  max-width: 100%;
+  min-width: 0;
+}
+.field select {
+  max-width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
 }
 .field > span:first-child,
 .calibration .fields .field > label:first-child {
@@ -4113,15 +4122,6 @@ nav.jump a:hover {
 /* The rule form: fields top-aligned, the forbidden capabilities as one wrapping row. */
 .fields.rule-form {
   align-items: flex-start;
-}
-/* A select's long option label sets its natural width: on a phone the field shrinks to the window and the select with it. */
-.rule-form .field {
-  max-width: 100%;
-  min-width: 0;
-}
-.rule-form .field select {
-  max-width: 100%;
-  min-width: 0;
 }
 .rule-form fieldset.checklist {
   display: flex;
