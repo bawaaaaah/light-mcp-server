@@ -735,16 +735,22 @@ label.inline input {
   width: 4.5em;
 }
 /* a checkbox with a long text: the box stays at the first line, the text wraps beside it, never under it */
-label.inline.check {
-  display: flex;
+label.check {
   align-items: flex-start;
-  flex-wrap: nowrap;
+  flex-wrap: nowrap; /* cancels the wrap a .row gets under 600 px */
 }
-label.inline.check > input {
+label.check > input {
   flex: none;
 }
-label.inline.check > span {
+label.check > span {
   min-width: 0;
+}
+/* a finger-sized box (44 px on Import, Lieu, Fichiers, the canvas editor): the first line of the text sits at the box's middle, not at its top */
+.canvas-editor label.check > span,
+.venue label.check > span,
+.files label.check > span,
+.import label.check > span {
+  padding-block-start: max(0px, calc((44px - 1lh) / 2));
 }
 label.inline input[type="checkbox"],
 label.inline input[type="radio"] {
@@ -2325,10 +2331,6 @@ table.rules td {
 }
 .rule-form {
   margin-top: 0.8em;
-}
-.look-editor .raw-channels-toggle {
-  flex-wrap: nowrap;
-  align-items: flex-start;
 }
 .raw-steps-scroll {
   max-width: 100%;

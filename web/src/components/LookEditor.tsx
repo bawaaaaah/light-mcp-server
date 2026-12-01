@@ -1194,7 +1194,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
       )}
 
       <h3 ref={channelsSection} tabIndex={-1}>
-        <label className="row raw-channels-toggle">
+        <label className="row check">
           <input type="checkbox" checked={Boolean(look.channels) || rawOpen} onChange={(e) => (setRawOpen(e.target.checked), e.target.checked || set({ channels: undefined }))} />
           <span>{t.rawChannels}</span>
         </label>

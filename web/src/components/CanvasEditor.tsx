@@ -972,11 +972,13 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
                 .sort((a, b) => a.universe - b.universe || a.address - b.address)
                 .map((f) => (
                   <li key={f.id}>
-                    <label className="row">
+                    <label className="row check">
                       <input type="checkbox" checked={chosen.some((entry) => entry.id === f.id)} onChange={(e) => choose(f.id, e.target.checked)} />
                       {f.color && <span className="swatch-dot" style={{ background: f.color }} aria-hidden />}
-                      {f.name}
-                      {present.has(f.id) && <small className="hint">({tc.already})</small>}
+                      <span>
+                        {f.name}
+                        {present.has(f.id) && <small className="hint"> ({tc.already})</small>}
+                      </span>
                     </label>
                   </li>
                 ))}
