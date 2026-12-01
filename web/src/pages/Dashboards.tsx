@@ -30,7 +30,7 @@ import { useArm } from "../hooks/useArm";
 import { useKiosk } from "../hooks/useKiosk";
 import { useEdgeAutoscroll } from "../hooks/useEdgeAutoscroll";
 import { useSongs } from "../hooks/useSongs";
-import { added, clone, colorOf, CORNERS, dragged, dropCell, holdable, holdableOffTrack, lowestStart, minHeight, minimal, restored, settle, SUB, type Dashboard, type Drag, type Handle, type Widget, type WidgetKind } from "../dashboard-layout";
+import { added, clone, colorOf, CORNERS, dragged, dropCell, holdable, holdableOffTrack, minHeight, minimal, reach, restored, settle, SUB, type Dashboard, type Drag, type Handle, type Widget, type WidgetKind } from "../dashboard-layout";
 import { alertLines, cleared, dismissed, dropReads, failed, failuresTogether, latestRead, sentence, started, type ReadList, type ReadRetry, type ReadStates } from "../list-reads";
 import type { ChannelFader, Glide, Group, LightState, Look, Tempo, SongState, WidgetEnv } from "../widgets/env";
 import { WidgetView } from "../widgets/registry";
@@ -196,7 +196,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
     const cw = grid.getBoundingClientRect().width / dash.columns;
     const rh = Number.parseFloat(getComputedStyle(grid).gridAutoRows) * SUB;
-    drag.current = { id: w.id, mode, x0: w.x, y0: w.y, w0: w.w, h0: w.h, px: e.clientX, py: e.clientY, cw, rh, minH: minHeight(w.kind), maxY: lowestStart(dash.widgets, w.id) };
+    drag.current = { id: w.id, mode, x0: w.x, y0: w.y, w0: w.w, h0: w.h, px: e.clientX, py: e.clientY, cw, rh, minH: minHeight(w.kind), ...reach(dash.widgets, w.id) };
     const at = grid.getBoundingClientRect();
     gridAt.current = { left: at.left, top: at.top };
     setHolding(true);

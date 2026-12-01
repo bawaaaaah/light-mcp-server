@@ -94,20 +94,26 @@ export interface Drag {
   /** The layout was kept for undo at the first real change (a click that selects changes nothing). */
   remembered?: boolean;
   /**
-   * The lowest a moved widget may go (cells): just under the others (`lowestStart`). Held near the bottom edge, the
-   * page scrolls and the grid grows under the widget: without it, the grid would grow for as long as it is held.
+   * How low the held widget may reach (cells, `reach`): its top when moved, its bottom when a lower corner pulls it.
+   * Held near the bottom edge, the page scrolls and the grid grows under the widget: without them, the grid would
+   * grow for as long as it is held.
    */
   maxY?: number;
+  maxBottom?: number;
 }
 
+/** The empty rows a held widget may leave under the others, at most (the user's choice: between 5 and 10). */
+export const EMPTY_ROWS_BELOW = 8;
+
 /**
- * Where a moved widget may go at the lowest: just under the other widgets, or where it already was if lower. Held
- * near the bottom edge, the page scrolls down to there and stops (docs/specs/ui-dashboards.md).
+ * How low a held widget may reach: its top (moved) or its bottom (a lower corner pulled) at most `EMPTY_ROWS_BELOW`
+ * rows under the other widgets, or where it already is if lower (it is never pulled up). Held near the bottom edge, the
+ * page scrolls down to there and stops (docs/specs/ui-dashboards.md).
  */
-export function lowestStart(widgets: readonly Box[], movedId: string): number {
-  const self = widgets.find((w) => w.id === movedId);
-  const others = widgets.filter((w) => w.id !== movedId).reduce((m, w) => Math.max(m, w.y + w.h), 0);
-  return Math.max(others, self?.y ?? 0);
+export function reach(widgets: readonly Box[], heldId: string): { maxY: number; maxBottom: number } {
+  const self = widgets.find((w) => w.id === heldId);
+  const floor = widgets.filter((w) => w.id !== heldId).reduce((m, w) => Math.max(m, w.y + w.h), 0) + EMPTY_ROWS_BELOW;
+  return { maxY: Math.max(floor, self?.y ?? 0), maxBottom: Math.max(floor, self ? self.y + self.h : 0) };
 }
 
 /** The least height, in cells, a kind of widget can be given: a DCA holds a rail, its level, M, F, the colour dot and its name. */
@@ -155,6 +161,7 @@ export function dragged(g: Drag, clientX: number, clientY: number, step: number,
   h = Math.max(step, g.minH ?? 0, h);
   x = Math.max(0, Math.min(x, columns - w));
   if (g.mode === "move" && g.maxY !== undefined) y = Math.min(y, g.maxY);
+  if (g.mode.includes("s") && g.maxBottom !== undefined) h = Math.max(step, g.minH ?? 0, Math.min(h, g.maxBottom - y));
   y = Math.max(0, y);
   return { x, y, w, h };
 }

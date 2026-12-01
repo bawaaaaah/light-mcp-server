@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import { WidgetSchema } from "../src/plugins/light/dashboards/dashboards.js";
-import { added, autoColored, clone, colorOf, confirmable, defaultSize, dragged, dropCell, holdable, holdableOffTrack, KINDS, lowestStart, minHeight, minimal, restored, neutral, pressable, settle, shared, SUB, targetListOf, targetRequired, type Dashboard, type Drag, type Widget, type WidgetKind } from "../web/src/dashboard-layout.js";
+import { added, autoColored, clone, colorOf, confirmable, defaultSize, dragged, dropCell, holdable, holdableOffTrack, KINDS, minHeight, reach, EMPTY_ROWS_BELOW, minimal, restored, neutral, pressable, settle, shared, SUB, targetListOf, targetRequired, type Dashboard, type Drag, type Widget, type WidgetKind } from "../web/src/dashboard-layout.js";
 
 const widget = (id: string, x: number, y: number, w = 2, h = 1, more: Partial<Widget> = {}): Widget => ({ id, kind: "look", x, y, w, h, ...more });
 /** A drag of the widget `w`, taken at (100, 100) px, on cells of 50 × 40 px. */
@@ -76,14 +76,21 @@ describe("dashboard layout", () => {
       expect(dragged(drag(w, "se"), 100 + 5000, 100, 1, 4)).to.deep.equal({ x: 0, y: 3, w: 4, h: 2 });
     });
 
-    it("moves a widget no lower than just under the others (the page scrolling near the edge stops there)", () => {
-      const ws = [w, widget("b", 0, 0, 4, 6), widget("c", 6, 2, 2, 7)];
-      expect(lowestStart(ws, "a")).to.equal(9);
-      expect(lowestStart([widget("a", 0, 20), widget("b", 0, 0, 2, 3)], "a")).to.equal(20); // lower already: where it is
-      const held = { ...drag(w, "move"), maxY: lowestStart(ws, "a") };
-      expect(dragged(held, 100, 100 + 40 * 40, 1, 12)).to.deep.equal({ x: 2, y: 9, w: 2, h: 2 });
+    it("moves or stretches a widget at most 8 empty rows under the others (the page scrolling near the edge stops there)", () => {
+      expect(EMPTY_ROWS_BELOW).to.equal(8);
+      const ws = [w, widget("b", 0, 0, 4, 6), widget("c", 6, 2, 2, 7)]; // the others end at row 9
+      expect(reach(ws, "a")).to.deep.equal({ maxY: 17, maxBottom: 17 });
+      expect(reach([widget("a", 0, 30, 2, 2), widget("b", 0, 0, 2, 3)], "a")).to.deep.equal({ maxY: 30, maxBottom: 32 }); // lower already: never pulled up
+      expect(reach([widget("a", 0, 0, 2, 2)], "a")).to.deep.equal({ maxY: 8, maxBottom: 8 }); // alone: 8 rows down
+      const held = { ...drag(w, "move"), ...reach(ws, "a") };
+      expect(dragged(held, 100, 100 + 40 * 40, 1, 12)).to.deep.equal({ x: 2, y: 17, w: 2, h: 2 });
       expect(dragged(held, 100, 100 + 40 * 2, 1, 12)).to.deep.equal({ x: 2, y: 5, w: 2, h: 2 }); // above it, as before
-      expect(dragged({ ...drag(w, "se"), maxY: 0 }, 100, 100 + 40 * 2, 1, 12).h).to.equal(4); // a resize is not bound
+      // a lower corner: the bottom stops there, the top stays
+      expect(dragged({ ...drag(w, "se"), ...reach(ws, "a") }, 100, 100 + 40 * 40, 1, 12)).to.deep.equal({ x: 2, y: 3, w: 2, h: 14 });
+      expect(dragged({ ...drag(w, "sw"), ...reach(ws, "a") }, 100, 100 + 40 * 40, 1, 12)).to.deep.equal({ x: 2, y: 3, w: 2, h: 14 });
+      expect(dragged({ ...drag(w, "se"), ...reach(ws, "a") }, 100, 100 + 40 * 2, 1, 12).h).to.equal(4); // within it, as before
+      // an upper corner never meets it
+      expect(dragged({ ...drag(w, "ne"), maxY: 0, maxBottom: 0 }, 100, 100 + 40, 1, 12)).to.deep.equal({ x: 2, y: 4, w: 2, h: 1 });
     });
   });
 

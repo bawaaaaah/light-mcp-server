@@ -30,8 +30,10 @@ async function api<T = unknown>(page: Page, name: string, args: unknown = {}): P
 
 type W = { id: string; kind: string; label?: string; x: number; y: number; w: number; h: number };
 const DASH = "autoscroll-dash";
-/** The lowest row taken by the others: a widget moved « tout en bas » lands there. */
+/** The lowest row taken by the others. */
 const BOTTOM = 40;
+/** A widget held « tout en bas » reaches at most 8 empty rows under the others (EMPTY_ROWS_BELOW). */
+const FLOOR = BOTTOM + 8;
 
 /** A dashboard much taller than the window: the widget to move at the top, the others down to row BOTTOM. */
 async function tallDashboard(page: Page, extra: W[] = []): Promise<void> {
@@ -47,7 +49,8 @@ async function editLayout(page: Page): Promise<void> {
 }
 
 const scrollY = (page: Page) => page.evaluate(() => window.scrollY);
-const savedY = async (page: Page, id: string) => (await api<{ id: string; widgets: W[] }[]>(page, "dashboard.list")).find((d) => d.id === DASH)?.widgets.find((w) => w.id === id)?.y;
+const saved = async (page: Page, id: string) => (await api<{ id: string; widgets: W[] }[]>(page, "dashboard.list")).find((d) => d.id === DASH)?.widgets.find((w) => w.id === id);
+const savedY = async (page: Page, id: string) => (await saved(page, id))?.y;
 
 async function saveLayout(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
@@ -97,11 +100,33 @@ test.describe("edge autoscroll", () => {
       await page.waitForTimeout(300);
       return (await scrollY(page)) === a;
     }, { timeout: 15_000 }).toBe(true);
-    await expect(grab).toBeInViewport(); // at the bottom: just under the others, in view
+    await expect(grab).toBeInViewport(); // at the bottom: 8 rows under the others, in view
     await page.mouse.up();
     await saveLayout(page);
     // the pointer alone travelled less than 10 rows: the rest is the scrolling
-    expect(await savedY(page, "grab")).toBe(BOTTOM);
+    expect(await savedY(page, "grab")).toBe(FLOOR);
+  });
+
+  test("a lower corner held near the bottom edge stretches the widget down to 8 rows under the others, no further", async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 640 });
+    await login(page);
+    await tallDashboard(page);
+    await editLayout(page);
+    const corner = page.locator(".dgrid .cell", { hasText: "Attrape-moi" }).locator(".handle.se");
+    const box = (await corner.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, 636, { steps: 12 });
+    await expect.poll(() => scrollY(page), { message: "the page scrolls" }).toBeGreaterThan(300);
+    await expect.poll(async () => {
+      const a = await scrollY(page);
+      await page.waitForTimeout(300);
+      return (await scrollY(page)) === a;
+    }, { timeout: 15_000 }).toBe(true);
+    await page.mouse.up();
+    await saveLayout(page);
+    const w = (await saved(page, "grab"))!;
+    expect({ y: w.y, bottom: w.y + w.h }).toEqual({ y: 0, bottom: FLOOR });
   });
 
   test("without nearing an edge, a drag scrolls nothing", async ({ page }) => {
@@ -233,7 +258,7 @@ touchTest("a widget held by a finger near the bottom edge scrolls the page once 
     }, { timeout: 15_000 }).toBe(true);
     await touch("touchEnd", x, 696);
     await saveLayout(page);
-    expect(await savedY(page, "grab")).toBe(BOTTOM);
+    expect(await savedY(page, "grab")).toBe(FLOOR);
   } finally {
     await api(page, "dashboard.delete", { id: DASH }).catch(() => undefined);
   }
