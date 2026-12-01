@@ -377,14 +377,27 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
   };
   useEffect(() => () => releaseScroll.current?.(), []);
   /**
+   * A finger sliding out of the pad must start neither the page's scroll nor iOS's rubber band. The pad's
+   * `touch-action: none` is decided at the touch, and Safari honours only a non-passive touch listener already there when
+   * the gesture starts: so one native listener, put on the pad when it mounts (touch events stay aimed at the element
+   * the finger started on, wherever it goes), cancels each cancelable `touchmove` while a drag is on, and nothing else.
+   */
+  useEffect(() => {
+    const el = pad.current;
+    if (!el) return;
+    const hold = (event: TouchEvent): void => {
+      if (activePointer.current !== null && event.cancelable) event.preventDefault();
+    };
+    el.addEventListener("touchmove", hold, { passive: false });
+    return () => el.removeEventListener("touchmove", hold);
+  }, []);
+  /**
    * The pad holds the pointer by capture, so the mouse leaves the frame without the drag ending; a wheel / trackpad
    * scroll made meanwhile would still scroll the page under it. Wheel events are not tied to the capture: stop them on
    * the window (non-passive) for the whole drag only, and the text-selection autoscroll starting with a press.
-   * Any wheel is stopped meanwhile, a wheel zoom of the pad included: on purpose. A finger is held the same way: the
-   * pad's `touch-action: none` is decided at the touch, and a finger sliding out of the pad must start neither the
-   * page's own scroll nor iOS's rubber band, so every `touchmove` of the document is cancelled (non-passive) for the
-   * drag only. The hold also ends when the window loses the focus (the pointerup may then go elsewhere), on
-   * `pointercancel` and when the pointer capture is lost: a drag never outlives them. At rest the page scrolls as usual.
+   * Any wheel is stopped meanwhile, a wheel zoom of the pad included: on purpose. The hold also ends when the window
+   * loses the focus (the pointerup may then go elsewhere), on `pointercancel` and when the pointer capture is lost: a
+   * drag never outlives them. A finger is held by the pad's own `touchmove` listener (below). At rest the page scrolls.
    */
   const abortDrag = (): void => {
     activePointer.current = null;
@@ -397,12 +410,10 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
     releaseScroll.current?.();
     const stop = (e: Event): void => e.preventDefault();
     window.addEventListener("wheel", stop, { passive: false });
-    document.addEventListener("touchmove", stop, { passive: false });
     window.addEventListener("selectstart", stop);
     window.addEventListener("blur", abortDrag);
     releaseScroll.current = () => {
       window.removeEventListener("wheel", stop);
-      document.removeEventListener("touchmove", stop);
       window.removeEventListener("selectstart", stop);
       window.removeEventListener("blur", abortDrag);
       releaseScroll.current = null;
@@ -783,8 +794,6 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
       <div
         ref={pad}
         className="pad"
-        // a drag here is the pad's own: an edge autoscroll of the page (a drag and drop's) never starts from it
-        data-no-autoscroll=""
         role="slider"
         aria-label={label ?? t.heads}
         aria-valuemin={span ? -span.half : 0}

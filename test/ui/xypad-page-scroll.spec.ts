@@ -234,26 +234,27 @@ test.describe("on a touch screen", () => {
   test.use({ hasTouch: true });
 
   /**
-   * The contract a touch browser relies on (Chromium and WebKit): while a finger drags the pad, every `touchmove` of the
-   * document is cancelled (no page scroll, no rubber band) and the pad keeps following the finger out of its frame,
-   * held at its edge; released (pointerup or pointercancel), the touchmoves pass again. The finger is a synthetic pointer
-   * (no browser here drives a real one in WebKit): its capture is a no-op, as in the test above.
+   * The contract a touch browser relies on (Chromium and WebKit): while a finger drags the pad, every cancelable
+   * `touchmove` aimed at the pad (touch events stay aimed at the element the finger started on, out of its frame too) is
+   * cancelled (no page scroll, no rubber band) and the pad keeps following the finger out of its frame, held at its
+   * edge; released (pointerup or pointercancel), the touchmoves pass again. The finger is a synthetic pointer (no browser
+   * here drives a real one in WebKit): its capture is a no-op, as in the test above. A real iPhone remains to be tried
+   * (docs/tests-mac.md).
    */
-  test("a finger's drag cancels the document's touchmoves until it is released", async ({ page }) => {
+  test("a finger's drag cancels the pad's touchmoves until it is released", async ({ page }) => {
     await login(page);
     const pad = page.locator(".xy .pad").first();
     await expect(pad).toBeVisible();
-    await expect(pad).toHaveAttribute("data-no-autoscroll", "");
     try {
       const box = (await pad.boundingBox())!;
       const cx = box.x + box.width / 2;
       const cy = box.y + box.height / 2;
       const finger = (type: string, y: number) =>
         pad.evaluate((el, a) => el.dispatchEvent(new PointerEvent(a.type, { pointerId: 11, pointerType: "touch", isPrimary: true, bubbles: true, cancelable: true, clientX: a.x, clientY: a.y, button: 0, buttons: a.type === "pointerup" ? 0 : 1 })), { type, x: cx, y });
-      /** Whether a touchmove sent to the document now is cancelled. */
-      const cancelled = () => page.evaluate(() => {
+      /** Whether a touchmove aimed at the pad now is cancelled. */
+      const cancelled = () => pad.evaluate((el) => {
         const move = new Event("touchmove", { bubbles: true, cancelable: true });
-        document.body.dispatchEvent(move);
+        el.dispatchEvent(move);
         return move.defaultPrevented;
       });
       await pad.evaluate((el) => void (el.setPointerCapture = () => undefined));
@@ -269,6 +270,26 @@ test.describe("on a touch screen", () => {
       }
     } finally {
       await handBack(page);
+    }
+  });
+
+  /**
+   * Safari honours only a non-passive touch listener already there when the gesture starts: the pad's is put on at mount,
+   * before any touch (read through Chromium's DevTools protocol; the listener is the same in every engine).
+   */
+  test("the pad holds a non-passive touchmove listener from its mount, before any touch", async ({ page, browserName }) => {
+    test.skip(browserName !== "chromium", "event listeners read through the DevTools protocol");
+    await login(page);
+    const pad = page.locator(".xy .pad").first();
+    await expect(pad).toBeVisible();
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      await pad.evaluate((el) => void ((window as unknown as { xyPad: Element }).xyPad = el));
+      const { result } = (await cdp.send("Runtime.evaluate", { expression: "window.xyPad" })) as { result: { objectId: string } };
+      const { listeners } = (await cdp.send("DOMDebugger.getEventListeners", { objectId: result.objectId })) as { listeners: { type: string; passive: boolean }[] };
+      expect(listeners.filter((l) => l.type === "touchmove").map((l) => l.passive)).toEqual([false]);
+    } finally {
+      await cdp.detach();
     }
   });
 
