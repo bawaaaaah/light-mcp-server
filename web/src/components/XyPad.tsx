@@ -234,16 +234,7 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
             });
             if (reply?.refused?.length) refusedRef.current(reply.refused);
           } catch (error) {
-            if (error instanceof ApiError && error.detail?.reason === "output-live") {
-              // Drop the queued point before the in-flight write settles and the sender can start another.
-              void sender.drop();
-              abortDrag();
-              keyBurst.current = null;
-              setPos(null);
-              if (onOutputLive) onOutputLive();
-              else onErrorRef.current(error.message);
-              return;
-            }
+            if (liveRefused(error)) return;
             // frozen hard between the gesture and the light:motion update that turns the pad off: said as heads left in
             // place, not as an error banner
             const refused = error instanceof ApiError ? error.detail?.refused : undefined;
@@ -419,6 +410,22 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
   const zoneAtPad = (p: Position): ProjectedZone | undefined =>
     projection.head ? zoneUnder(projection.head, projected.filter((z) => z.aim), p.pan, p.tilt) : undefined;
 
+  /**
+   * The server refused a write made on the strength of a standby (`requireStandby`): the output is live. Nothing moved:
+   * the queued point is dropped before the in-flight write settles and the sender can start another, the gesture ends
+   * as an abort, and the panel is told (or, with nobody to tell, the user is). True when it was this refusal.
+   */
+  const liveRefused = (error: unknown): boolean => {
+    if (!(error instanceof ApiError && error.detail?.reason === "output-live")) return false;
+    void sender.drop();
+    abortDrag();
+    keyBurst.current = null;
+    setPos(null);
+    if (onOutputLive) onOutputLive();
+    else onErrorRef.current(error.message);
+    return true;
+  };
+
   const runMotion = async (name: "position.releaseTop" | "position.home" | "position.rest.set" | "position.rest.clear", args: Record<string, unknown> = {}): Promise<void> => {
     if (inert) return; // arranging: a key on a button acts no more than a press
     const actionTarget = cloneTarget(targetRef.current);
@@ -431,12 +438,13 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
         setPos(null);
         await sender.drop();
       }
-      await cmd(name, { ...actionTarget, ...args });
+      const guarded = requireStandby && (name === "position.releaseTop" || name === "position.home");
+      await cmd(name, { ...actionTarget, ...args, ...(guarded ? { requireStandby: true } : {}) });
       if (name === "position.rest.set") setConfirmation(t.restSaved);
       if (name !== "position.rest.set") setConfirmation("");
       refresh();
     } catch (error) {
-      onErrorRef.current((error as Error).message);
+      if (!liveRefused(error)) onErrorRef.current((error as Error).message);
     } finally {
       directPending.current--;
       reportWritePending();
@@ -603,7 +611,7 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
     if (inert) return;
     // someone may be up by a head: a second press, as for a look marked « À confirmer »; the target as it was when armed
     const fire = armUnfreeze("unfreeze", cloneTarget(targetRef.current));
-    if (fire) void cmd("motion.unfreeze", fire.payload).then(refresh, (error: Error) => onErrorRef.current(error.message));
+    if (fire) void cmd("motion.unfreeze", { ...fire.payload, ...(requireStandby ? { requireStandby: true } : {}) }).then(refresh, (error: Error) => { if (!liveRefused(error)) onErrorRef.current(error.message); });
   };
 
   useEffect(() => {

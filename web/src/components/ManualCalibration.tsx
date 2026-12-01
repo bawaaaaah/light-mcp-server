@@ -498,6 +498,18 @@ export function ManualCalibration({
   standbyOnlyRef.current = standbyOnly;
   const onOutputLiveRef = useRef(onOutputLive);
   onOutputLiveRef.current = onOutputLive;
+  /** What a command that moves a head or writes its patch adds when the panel acts on the strength of a standby it read. */
+  const guard = (): { requireStandby?: true } => (standbyOnlyRef.current ? { requireStandby: true } : {});
+  /** The server refused for a live output: nothing was written; the panel asks for the confirmation, else says it. */
+  const liveRefused = useCallback(
+    (e: unknown, key: "aim" | "orient" | "stops" | "travel" | "correct"): boolean => {
+      if (!(e instanceof ApiError && e.detail?.reason === "output-live")) return false;
+      if (onOutputLiveRef.current) onOutputLiveRef.current();
+      else say(key, e.message);
+      return true;
+    },
+    [say],
+  );
   const markRef = useRef(mark);
   markRef.current = mark;
   /** Bumped by every aim: an answer overtaken by a later aim (a field typed fast) is dropped. */
@@ -543,7 +555,7 @@ export function ManualCalibration({
     try {
       const r = await cmd<{
         results: { pan?: number; tilt?: number; error?: string }[];
-      }>("position.aim", { fixtures: [head], ...markRef.current, ...(standbyOnlyRef.current ? { requireStandby: true } : {}) });
+      }>("position.aim", { fixtures: [head], ...markRef.current, ...guard() });
       if (sequence !== aimSequence.current) {
         return;
       }
@@ -555,13 +567,13 @@ export function ManualCalibration({
         say("aim", res.error);
       }
     } catch (e) {
-      if (e instanceof ApiError && e.detail?.reason === "output-live") {
-        onOutputLiveRef.current?.(); // the output went live since the standby was read: nothing moved, the confirmation is asked
+      if (liveRefused(e, "aim")) {
+        // the output went live since the standby was read: nothing moved, the confirmation is asked (or the refusal said)
       } else if (sequence === aimSequence.current) {
         say("aim", (e as Error).message);
       }
     }
-  }, [head, say]);
+  }, [head, say, liveRefused]);
   // another mark: the aim and the measure no longer hold, aim again only when asked
   useEffect(() => {
     aimSequence.current++;
@@ -585,6 +597,7 @@ export function ManualCalibration({
       const r = await cmd<{ fixture: Patched }>("venue.fixture.orient", {
         id: head,
         ...change,
+        ...guard(),
       });
       setFixture(r.fixture);
       // a stop set (not removed) while frozen hard: the head may stay beyond it, said when it does
@@ -594,7 +607,7 @@ export function ManualCalibration({
       }
       await reaim();
     } catch (e) {
-      say(section, (e as Error).message);
+      if (!liveRefused(e, section)) say(section, (e as Error).message);
       throw e;
     }
   };
@@ -606,13 +619,14 @@ export function ManualCalibration({
         fixture: head,
         scope,
         ...axes,
+        ...guard(),
       });
       setTravel(r);
       setTravelDraft({});
       setKeeping(scope === "model" ? r.modesKeepingTravel : []);
       await reaim();
     } catch (e) {
-      say("travel", (e as Error).message);
+      if (!liveRefused(e, "travel")) say("travel", (e as Error).message);
     }
   };
 
@@ -630,7 +644,7 @@ export function ManualCalibration({
         fixture: head,
         ...markRef.current,
         apply,
-        ...(apply && standbyOnlyRef.current ? { requireStandby: true } : {}),
+        ...(apply ? guard() : {}),
       });
       if (sequence !== correctSequence.current) {
         return;
@@ -645,8 +659,8 @@ export function ManualCalibration({
         onApplied();
       }
     } catch (e) {
-      if (e instanceof ApiError && e.detail?.reason === "output-live") {
-        onOutputLiveRef.current?.();
+      if (liveRefused(e, "correct")) {
+        // asked again, or said: nothing was written
       } else if (sequence === correctSequence.current) {
         say("correct", (e as Error).message);
       }
@@ -746,13 +760,13 @@ export function ManualCalibration({
             <p className="warn">{m.finer.replace("{modes}", travel.finerModes.map((x) => quoted(t, x)).join(", "))}</p>
             <details>
               <summary>{m.changeMode}</summary>
-              <DmxModeSection fixture={fixture} onSaved={reload} />
+              <DmxModeSection fixture={fixture} onSaved={reload} requireStandby={standbyOnly === true} onOutputLive={onOutputLive} />
             </details>
           </div>
         )}
         {padSpan ? (
           <div className="calibration-pad">
-            <XyPad fixture={head} label={name} onError={(msg) => say("aim", msg)} span={padSpan} requireStandby={standbyOnlyRef.current === true} onOutputLive={onOutputLive} />
+            <XyPad fixture={head} label={name} onError={(msg) => say("aim", msg)} span={padSpan} requireStandby={standbyOnly === true} onOutputLive={onOutputLive} />
           </div>
         ) : (
           <p className="hint">{m.notAimed}</p>

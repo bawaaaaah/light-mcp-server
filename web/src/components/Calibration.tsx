@@ -108,12 +108,20 @@ export function Calibration({
   const [tab, setTab] = useState<Tab>("guided");
   /** The manual tab's « the head will move live » confirmed, until the tab is left (decision Q5). */
   const [confirmed, setConfirmed] = useState(false);
+  /** The head whose manual panel was shown: kept mounted (hidden) under the confirmation, so a refusal loses no state. */
+  const [shownFor, setShownFor] = useState<string | null>(null);
   const { standby, failed: standbyFailed, retry: readStandby, markLive } = useStandby();
   /** The output may move the head: live, or not known (its state could not be read). */
   const mayMove = standby === false || (standby === null && standbyFailed);
   const root = useRef<HTMLDivElement>(null);
   /** The manual tab's « Viser le repère »: focused once the move is confirmed. */
   const aimButton = useRef<HTMLButtonElement>(null);
+  // once the panel was shown for a head it stays mounted under any later confirmation, until the tab or the head changes
+  const panelShown = tab === "manual" && Boolean(head) && (confirmed || standby === true);
+  useEffect(() => {
+    if (panelShown) setShownFor(head);
+    else if (shownFor !== null && shownFor !== head) setShownFor(null);
+  }, [panelShown, head, shownFor]);
   const tabButtons = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({});
   /** A head asked by the panel's link before the heads were read: chosen once they are. */
   const asked = useRef<string | null>(null);
@@ -196,6 +204,7 @@ export function Calibration({
     // leaving the manual tab: opening it again asks again
     if (next !== "manual") {
       setConfirmed(false);
+      setShownFor(null);
     }
   };
   const onTabKey = (e: KeyboardEvent<HTMLButtonElement>, from: Tab) => {
@@ -323,9 +332,13 @@ export function Calibration({
                 </p>
               )
             )}
-            {head && (confirmed || standby === true) ? (
-              <ManualCalibration key={head} head={head} name={headName} mark={mark} markValid={heightValid} onApplied={onApplied} aimButton={aimButton} standbyOnly={!confirmed} onOutputLive={markLive} />
-            ) : (
+            {head && (confirmed || standby === true || shownFor === head) && (
+              // asked again (the output went live, the link was cut): hidden, not unmounted, so the hand correction in progress stays
+              <div hidden={!(confirmed || standby === true)} style={confirmed || standby === true ? undefined : { display: "none" }}>
+                <ManualCalibration key={head} head={head} name={headName} mark={mark} markValid={heightValid} onApplied={onApplied} aimButton={aimButton} standbyOnly={!confirmed} onOutputLive={markLive} />
+              </div>
+            )}
+            {head && (confirmed || standby === true) ? null : (
               head &&
               mayMove && (
                 // not a dialog (nothing modal, the rest of the page stays usable): a named group, its text said when it shows

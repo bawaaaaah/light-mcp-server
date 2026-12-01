@@ -77,7 +77,7 @@ export async function revertPass(t: Texts, e: unknown, pass: { overwrite?: true;
 /** The last change made from a fixture's menu in this page, so that reopening the menu still offers its undo. */
 const lastChange = new Map<string, Done>();
 
-export function DmxModeSection({ fixture, onSaved }: { fixture: { id: string; manufacturer?: string; model?: string; mode?: string; resolvesAs?: { manufacturer: string; model: string; mode: string } }; onSaved: () => void }): ReactElement | null {
+export function DmxModeSection({ fixture, onSaved, requireStandby = false, onOutputLive }: { fixture: { id: string; manufacturer?: string; model?: string; mode?: string; resolvesAs?: { manufacturer: string; model: string; mode: string } }; onSaved: () => void; /** The calibration panel acts on a standby it read: the server checks it when the mode is written (`requireStandby`). */ requireStandby?: boolean; onOutputLive?: () => void }): ReactElement | null {
   const t = useT();
   const unmounted = useUnmountSignal();
   const tm = t.fixtureMode;
@@ -155,7 +155,7 @@ export function DmxModeSection({ fixture, onSaved }: { fixture: { id: string; ma
     setBusy(true);
     setError("");
     try {
-      const r = await cmd<Plan>("venue.fixture.mode", { id: fixture.id, mode: plan.to, force: lost.length > 0 || plan.overlaps.length > 0, ...(choice ? { shared: choice } : {}) });
+      const r = await cmd<Plan>("venue.fixture.mode", { id: fixture.id, mode: plan.to, force: lost.length > 0 || plan.overlaps.length > 0, ...(choice ? { shared: choice } : {}), ...(requireStandby ? { requireStandby: true } : {}) });
       const next: Done = { mode: r.to, ...(r.proposal ? { proposal: r.proposal } : {}), ...(r.detached ? { detached: true } : {}) };
       lastChange.set(fixture.id, next);
       focusNext.current = "status"; // before the updates: the render that shows the status line takes it
@@ -164,7 +164,8 @@ export function DmxModeSection({ fixture, onSaved }: { fixture: { id: string; ma
       setChoice(undefined);
       onSaved();
     } catch (e) {
-      setError((e as Error).message);
+      if (requireStandby && onOutputLive && e instanceof ApiError && e.detail?.reason === "output-live") onOutputLive();
+      else setError((e as Error).message);
     } finally {
       setBusy(false);
     }
