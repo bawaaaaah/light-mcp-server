@@ -7492,6 +7492,11 @@ test("manual calibration: a pad drag refused mid-gesture sends one refused write
     await expect(box.getByTestId("cal-output")).toContainText("Sortie en direct");
     await expect(box.getByRole("group", { name: "La lyre va bouger en direct" })).toBeVisible();
     await page.mouse.move(r.x + r.width * 0.9, y); // the finger goes on: nothing more is sent
+    // the pad is still mounted (hidden under the confirmation): moves it receives anyway start nothing
+    await pad.evaluate((el) => {
+      const b = el.getBoundingClientRect();
+      for (const f of [0.92, 0.95, 0.98]) el.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 1, clientX: b.x + b.width * f, clientY: b.y + b.height / 2, buttons: 1 }));
+    });
     await page.mouse.up();
     await page.waitForTimeout(500);
     expect(writes).toEqual([expect.objectContaining({ requireStandby: true })]);
@@ -7505,6 +7510,209 @@ test("manual calibration: a pad drag refused mid-gesture sends one refused write
   }
   // the only errors are the refusal of the one write
   expect(errors.filter((e) => !/Failed to load resource.*position\.set/.test(e))).toEqual([]);
+});
+
+/**
+ * The output goes live without the panel hearing: the socket stays up but the topic's state messages are held back.
+ * Records each call of `commands` with its body, and says whether the panel was left believing in a standby.
+ */
+async function calUnheardLive(page: Page, commands: string[]): Promise<{ hold: (on: boolean) => void; calls: Record<string, Record<string, unknown>[]> }> {
+  let held = false;
+  await page.routeWebSocket(/\/api\/ws/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => server.send(message));
+    server.onMessage((message) => {
+      if (held && typeof message === "string" && message.includes("light:state")) return;
+      ws.send(message);
+    });
+  });
+  const calls: Record<string, Record<string, unknown>[]> = Object.fromEntries(commands.map((c) => [c, []]));
+  page.on("request", (r) => {
+    const name = commands.find((c) => r.method() === "POST" && r.url().endsWith(`/commands/${c}`));
+    if (name) calls[name]!.push(r.postDataJSON() as Record<string, unknown>);
+  });
+  return { hold: (on) => { held = on; }, calls };
+}
+/** Opens the manual tab on a standby, aims, then puts the output live behind the panel's back: it still says « en veille ». */
+async function calLiveBehindBack(page: Page, live: { hold: (on: boolean) => void }): Promise<Locator> {
+  await asDesk(page, "output.standby", { on: true });
+  const box = await calOpenManual(page, { confirm: false, aim: false });
+  await expect(box.getByTestId("cal-output")).toContainText("Sortie en veille");
+  await box.getByLabel("Repère").selectOption("marque");
+  await box.getByRole("button", { name: "Viser le repère" }).click();
+  await expect(box.locator(".calibration-pad .xy")).toBeVisible();
+  await expect.poll(() => calManual(page)).not.toBeNull();
+  live.hold(true);
+  await asDesk(page, "output.standby", { on: false });
+  await page.waitForTimeout(700);
+  await expect(box.getByTestId("cal-output")).toContainText("Sortie en veille");
+  return box;
+}
+const calAsksAgain = async (box: Locator): Promise<void> => {
+  await expect(box.getByTestId("cal-output")).toContainText("Sortie en direct");
+  await expect(box.getByRole("group", { name: "La lyre va bouger en direct" })).toBeVisible();
+};
+
+for (const [button, command] of [["Rendre la main", "position.releaseTop"], ["Retour au repos", "position.home"]] as const) {
+  test(`manual calibration: « ${button} » of the pad is refused when the output went live unheard, and the head stays`, async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.setViewportSize({ width: 1400, height: 900 });
+    const live = await calUnheardLive(page, [command]);
+    await login(page);
+    const spot = await calSetup(page);
+    try {
+      const box = await calLiveBehindBack(page, live);
+      const before = await calManual(page);
+      await box.locator(".calibration-pad").getByRole("button", { name: button, exact: true }).click();
+      await calAsksAgain(box);
+      expect(live.calls[command]).toEqual([expect.objectContaining({ requireStandby: true })]);
+      expect(await calManual(page)).toEqual(before); // still held where it was: nothing was released
+    } finally {
+      await asDesk(page, "output.standby", { on: false }).catch(() => undefined);
+      await calRestore(page, spot);
+    }
+    expect(errors.filter((e) => !new RegExp(`Failed to load resource.*${command.replace(".", "\\.")}`).test(e))).toEqual([]);
+  });
+}
+
+test("manual calibration: « Dégeler » of the pad is refused when the output went live unheard, and the head stays frozen", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const live = await calUnheardLive(page, ["motion.unfreeze"]);
+  await login(page);
+  const spot = await calSetup(page);
+  const lock = async () => ((await api(page, "position.list", { fixtures: ["spot"] })) as { id: string; lock?: unknown; locked?: unknown }[])[0];
+  try {
+    const box = await calLiveBehindBack(page, live);
+    await api(page, "motion.freeze", { fixtures: ["spot"], level: "hard" });
+    const frozen = JSON.stringify(await lock());
+    const unfreeze = box.locator(".calibration-pad").getByTestId("xy-unfreeze");
+    await unfreeze.click();
+    await expect(unfreeze).toHaveClass(/armed/);
+    await page.waitForTimeout(700); // a second press too close to the first is a double press, not a confirmation
+    await unfreeze.click(); // armed by the first press, fired by the second
+    await calAsksAgain(box);
+    expect(live.calls["motion.unfreeze"]).toEqual([expect.objectContaining({ requireStandby: true })]);
+    expect(JSON.stringify(await lock())).toBe(frozen);
+  } finally {
+    await api(page, "motion.unfreeze", { fixtures: ["spot"] }).catch(() => undefined);
+    await asDesk(page, "output.standby", { on: false }).catch(() => undefined);
+    await calRestore(page, spot);
+  }
+  expect(errors.filter((e) => !/Failed to load resource.*motion\.unfreeze/.test(e))).toEqual([]);
+});
+
+test("manual calibration: an inversion is refused when the output went live unheard, and the patch is not written", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const live = await calUnheardLive(page, ["venue.fixture.orient"]);
+  await login(page);
+  const spot = await calSetup(page);
+  try {
+    const box = await calLiveBehindBack(page, live);
+    const before = (await calHead(page)).orientation;
+    const written = live.calls["venue.fixture.orient"]!.length;
+    await box.getByRole("button", { name: "Inverser X (pan)", exact: true }).click();
+    await calAsksAgain(box);
+    expect(live.calls["venue.fixture.orient"]!.slice(written)).toEqual([expect.objectContaining({ requireStandby: true, invertPan: true })]);
+    expect((await calHead(page)).orientation).toEqual(before);
+  } finally {
+    await asDesk(page, "output.standby", { on: false }).catch(() => undefined);
+    await calRestore(page, spot);
+  }
+  expect(errors.filter((e) => !/Failed to load resource.*venue\.fixture\.orient/.test(e))).toEqual([]);
+});
+
+test("manual calibration: a travel correction is refused when the output went live unheard, and nothing is written", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const live = await calUnheardLive(page, ["venue.fixture.travel.set"]);
+  await login(page);
+  const spot = await calSetup(page);
+  try {
+    const box = await calLiveBehindBack(page, live);
+    await box.getByLabel("Course pan (°)").fill("500");
+    await box.getByRole("button", { name: "Corriger pour ce modèle" }).click();
+    await calAsksAgain(box);
+    expect(live.calls["venue.fixture.travel.set"]).toEqual([expect.objectContaining({ requireStandby: true, panMax: 500 })]);
+    expect(((await api(page, "venue.fixture.travel", { fixture: "spot" })) as CalTravel).model).toBeNull();
+  } finally {
+    await asDesk(page, "output.standby", { on: false }).catch(() => undefined);
+    await calRestore(page, spot);
+  }
+  expect(errors.filter((e) => !/Failed to load resource.*venue\.fixture\.travel\.set/.test(e))).toEqual([]);
+});
+
+test("manual calibration: a DMX mode change is refused when the output went live unheard, and the mode stays", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const live = await calUnheardLive(page, ["venue.fixture.mode"]);
+  await login(page);
+  const spot = await calSetup(page);
+  try {
+    await api(page, "venue.fixture.put", { fixture: { ...(await calHead(page)), mode: "Basic" } });
+    const box = await calLiveBehindBack(page, live);
+    const finer = box.getByTestId("manual-finer");
+    await finer.getByText("Changer de mode DMX").click();
+    await finer.getByRole("button", { name: /Standard/ }).first().click();
+    await finer.getByRole("region", { name: /Passer en « Standard »/ }).getByRole("button", { name: "Appliquer" }).click();
+    await calAsksAgain(box);
+    expect(live.calls["venue.fixture.mode"]!.filter((b) => !b.dryRun)).toEqual([expect.objectContaining({ requireStandby: true, mode: "Standard" })]);
+    expect((await calHead(page)).mode).toBe("Basic");
+  } finally {
+    await asDesk(page, "output.standby", { on: false }).catch(() => undefined);
+    await calRestore(page, spot);
+  }
+  expect(errors.filter((e) => !/Failed to load resource.*venue\.fixture\.mode/.test(e))).toEqual([]);
+});
+
+test("manual calibration: a pad arrow refused when the output went live unheard sends one refused write and asks for the confirmation", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const live = await calUnheardLive(page, ["position.set"]);
+  await login(page);
+  const spot = await calSetup(page);
+  try {
+    const box = await calLiveBehindBack(page, live);
+    const before = await calManual(page);
+    const pad = box.locator(".calibration-pad .xy .pad");
+    await pad.focus();
+    await pad.press("ArrowRight");
+    await calAsksAgain(box);
+    await page.waitForTimeout(400);
+    expect(live.calls["position.set"]).toEqual([expect.objectContaining({ requireStandby: true })]);
+    expect(await calManual(page)).toEqual(before);
+  } finally {
+    await asDesk(page, "output.standby", { on: false }).catch(() => undefined);
+    await calRestore(page, spot);
+  }
+  expect(errors.filter((e) => !/Failed to load resource.*position\.set/.test(e))).toEqual([]);
+});
+
+test("manual calibration: the correction by hand survives a refusal, and is still there once the move is confirmed", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const live = await calUnheardLive(page, ["calibration.correct"]);
+  await login(page);
+  const spot = await calSetup(page);
+  try {
+    const box = await calLiveBehindBack(page, live);
+    const center = (await calManual(page))!;
+    await box.getByRole("button", { name: "Mesurer l'écart" }).click(); // measuring moves nothing: not refused
+    await expect(box.getByTestId("manual-gap")).toContainText("avant");
+    await box.getByRole("button", { name: "Appliquer" }).click();
+    await calAsksAgain(box);
+    live.hold(false);
+    await page.getByRole("group", { name: "La lyre va bouger en direct" }).getByRole("button", { name: "Faire bouger la lyre" }).click();
+    // the panel was not torn down: its measure and its pad are there, no new aim was needed
+    await expect(box.getByTestId("manual-gap")).toContainText("avant");
+    await expect(box.locator(".calibration-pad .xy")).toBeVisible();
+    expect(await calManual(page)).toEqual(center);
+  } finally {
+    await asDesk(page, "output.standby", { on: false }).catch(() => undefined);
+    await calRestore(page, spot);
+  }
+  expect(errors.filter((e) => !/Failed to load resource.*(calibration\.correct|position\.set)/.test(e))).toEqual([]);
 });
 
 test("manual calibration: a live output said by a refused aim is not kept when the link is then cut", async ({ page }) => {
