@@ -784,6 +784,11 @@ textarea {
   touch-action: none;
   cursor: crosshair;
 }
+/* A pad that takes no gesture (every head frozen hard, no right to move them): a finger on it scrolls the page */
+.xy .pad[aria-disabled="true"] {
+  touch-action: auto;
+  cursor: default;
+}
 .xy .cross {
   position: absolute;
   inset: 0;

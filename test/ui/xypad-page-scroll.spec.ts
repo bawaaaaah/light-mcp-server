@@ -293,6 +293,37 @@ test.describe("on a touch screen", () => {
     }
   });
 
+  /** A pad that takes no gesture (every head frozen hard) gives the finger back to the page: it scrolls from there. */
+  test("a disabled pad lets a finger scroll the page from it", async ({ page, browserName }) => {
+    test.skip(browserName !== "chromium", "touch input through the DevTools protocol");
+    await login(page);
+    const pad = page.locator(".xy .pad").first();
+    await expect(pad).toBeVisible();
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", x: number, y: number) =>
+      cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y, id: 1 }] });
+    try {
+      await command(page, "motion.freeze", { level: "hard" });
+      await expect(pad).toHaveAttribute("aria-disabled", "true");
+      expect(await pad.evaluate((el) => getComputedStyle(el).touchAction)).toBe("auto");
+      const rest = await scrollable(page, pad);
+      const box = (await pad.boundingBox())!;
+      const cx = box.x + box.width / 2;
+      const from = box.y + box.height - 4;
+      await touch("touchStart", cx, from);
+      for (let i = 1; i <= 12; i++) {
+        await touch("touchMove", cx, from - (from - 20) * (i / 12));
+        await page.waitForTimeout(16);
+      }
+      await touch("touchEnd", cx, 20);
+      await expect.poll(() => pageY(page)).toBeGreaterThan(rest + 100);
+    } finally {
+      await cdp.detach();
+      await command(page, "motion.unfreeze");
+      await handBack(page);
+    }
+  });
+
   /** A real finger, from the browser's own input (Chromium's DevTools protocol; WebKit has none: the test above covers it). */
   test("a real finger dragged out of the pad leaves the page still, and scrolls it once released", async ({ page, browserName }) => {
     test.skip(browserName !== "chromium", "touch input through the DevTools protocol");
