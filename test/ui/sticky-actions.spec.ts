@@ -95,6 +95,19 @@ for (const [width, height] of [[375, 812], [520, 700], [820, 760], [812, 375]] a
       });
     }
 
+    test("Tab from the last field to Enregistrer does not move the window", async ({ page, browserName }) => {
+      test.skip(browserName === "webkit", "WebKit on a Mac does not Tab onto buttons");
+      const editor = await openLook(page);
+      await editor.getByPlaceholder("Notes").focus();
+      await expect.poll(async () => (await scrollState(page)).top).toBeGreaterThan(0);
+      const before = (await scrollState(page)).top;
+      const save = editor.getByRole("button", { name: "Enregistrer", exact: true });
+      for (let i = 0; i < 4 && !(await save.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Tab");
+      await expect(save).toBeFocused();
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      expect(Math.abs((await scrollState(page)).top - before)).toBeLessThanOrEqual(2);
+    });
+
     test("Supprimer is on the line of Fermer, well apart, and does not run to the edge", async ({ page }) => {
       const editor = await openLook(page);
       const b = await box(bar(editor));
@@ -148,6 +161,21 @@ test.describe("375 px: a long error", () => {
     await refused(page);
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     expect((await scrollState(page)).top).toBe(0);
+  });
+
+  test("Tab reaches the message, the arrow keys scroll it, and focusing it does not dismiss it", async ({ page, browserName }) => {
+    test.skip(browserName === "webkit", "WebKit on a Mac does not Tab onto buttons, nor scroll a focused box with the arrows");
+    const editor = await refused(page);
+    const error = editor.locator(".editor-actions .error");
+    // explicit, not left to the browser: Chromium and Firefox make a scroller focusable by themselves, Safari does not
+    await expect(error).toHaveAttribute("tabindex", "0");
+    await editor.getByRole("button", { name: "Enregistrer", exact: true }).focus();
+    for (let i = 0; i < 8 && !(await error.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Tab");
+    await expect(error).toBeFocused();
+    expect(await error.evaluate((el) => el.scrollTop)).toBe(0);
+    await page.keyboard.press("ArrowDown");
+    await expect.poll(() => error.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await expect(error).toBeVisible();
   });
 
   test("the whole message stays reachable: it scrolls in place", async ({ page }) => {

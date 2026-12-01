@@ -67,7 +67,8 @@ export function EditorActions({
         )}
         {status}
         {error && (
-          <span ref={errorRef} className="error" role={alert || form ? "alert" : undefined} onClick={onDismissError}>
+          // focusable: a message longer than its box (styles.css) scrolls with the arrow keys; only a click dismisses it
+          <span ref={errorRef} className="error" role={alert || form ? "alert" : undefined} tabIndex={0} onClick={onDismissError}>
             {error}
           </span>
         )}
