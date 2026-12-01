@@ -30,6 +30,17 @@ function sameReferences(before: ModeLayout, after: ModeLayout): boolean {
   return stableStringify(before.channels) === stableStringify(after.channels) && stableStringify([...before.heads]) === stableStringify([...after.heads]);
 }
 
+/** The used modes (by resolved name) that an edit removes or whose channels or heads move: the references
+ * another venue keeps would no longer hold. Head corrections of that venue are not read. */
+export function movedModes(old: FixtureDefinition | undefined, definition: FixtureDefinition, modes: readonly string[]): string[] {
+  return [...new Set(modes.filter((name) => {
+    const before = old && findMode(old, name);
+    if (!before) return false;
+    const after = findMode(definition, name);
+    return !after || !sameReferences(layout(old, before), layout(definition, after));
+  }))].sort();
+}
+
 export function engineValues(def: FixtureDefinition | undefined, mode: FixtureMode | undefined): string {
   if (!def || !mode) return "";
   return stableStringify({

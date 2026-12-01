@@ -26,13 +26,13 @@ import { managedGoboKey, type GoboReference } from "../venue/gobo-reference.js";
 import { draftValues } from "../venue/qxf-roundtrip.js";
 import { registerPhysicalAudition, type PhysicalAuditionServices } from "./library-audition-commands.js";
 import { auditionSelection, previewAudition } from "./library-edit-audition.js";
-import { modeLoss, type LibraryServices } from "./library-commands.js";
+import type { LibraryServices } from "./library-commands.js";
 import { withDefinitionLocks } from "../venue/definition-lock.js";
 import { checkMigrationVenue, readMigrationShow } from "./library-edit-inventory.js";
 import { definitionReferenceChanges, type DefinitionReferenceChanges, type DefinitionShow } from "./library-edit-migration.js";
 import { prepareDefinitionMigration } from "./library-edit-publication.js";
 import { checkCorrectionVenue, definitionCorrectionTargets } from "./definition-corrections.js";
-import { fixtureEditImpact, type FixtureEditImpact } from "./library-edit-impact.js";
+import { fixtureEditImpact, movedModes, type FixtureEditImpact } from "./library-edit-impact.js";
 import { ANSWERING_ORIGINS, CommandError, type CommandContext, type CommandRegistry } from "./registry.js";
 
 const sizeMessage = () => say("La définition dépasse la limite de 4 Mio des archives .lightshow.", "The definition exceeds the .lightshow archive limit of 4 MiB.");
@@ -219,8 +219,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     for (const use of otherVenues) {
       if (changedName) blockers.push(say(`${use.name} utilise ce modèle (${use.fixtures.join(", ")}). Conservez son fabricant et son modèle.`,
         `${use.name} uses this model (${use.fixtures.join(", ")}). Keep its manufacturer and model.`));
-      const loss = modeLoss(old, def, use.modes.map((mode) => ({ mode })));
-      const modes = [...loss.lostModes, ...loss.changedModes];
+      const modes = movedModes(old, def, use.modes);
       if (modes.length) blockers.push(say(
         `${use.name} utilise ${modes.map((mode) => `« ${mode} »`).join(", ")}, dont les canaux changeraient. Le report DMX ne s’applique qu’au lieu ouvert : faites une copie pour ce lieu.`,
         `${use.name} uses ${modes.map((mode) => `“${mode}”`).join(", ")}, whose channels would change. The DMX report applies to the open venue only: make a copy for this venue.`,

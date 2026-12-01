@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
-import { readMigrationHistory } from "../../../src/plugins/light/data/definition-migration-journal.js";
+import { prepareMigrationJournal, readMigrationHistory, recoverDefinitionMigrationOnStartup } from "../../../src/plugins/light/data/definition-migration-journal.js";
 import { systemContext, type CommandError } from "../../../src/plugins/light/commands/registry.js";
 import type { QxfEditSource, OtherVenueUse } from "../../../src/plugins/light/commands/library-edit-commands.js";
 import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
@@ -127,6 +127,39 @@ describe("shared definitions edited in place", () => {
     expect((await open(shared)).versions).to.deep.equal([{ stamp: saved.previous, at: "2026-01-01T00:00:00.000Z" }]);
     expect(plugin.runtime.faders.get("gobo")?.channels).to.deep.equal([{ fixture: "spot", offset: 1 }]);
     expect(capabilities()).to.deep.equal(["Open", "Stars"]);
+
+    // « Annuler l’enregistrement »: the plain history of the shared file, in place for everyone again
+    const undo = { id: "shared/probe.qxf", previous: saved.previous };
+    expect((await run<Plan>("library.edit.restore", { ...undo, dryRun: true })).blockers.join("\n")).to.include("Modifier pour tous");
+    const reviewedUndo = await run<Plan>("library.edit.restore", { ...undo, everyone: true, dryRun: true });
+    expect(reviewedUndo.blockers).to.deep.equal([]);
+    await run("library.edit.restore", { ...undo, everyone: true, token: reviewedUndo.token });
+    expect(readFileSync(sharedFile(), "utf8")).to.equal(spot);
+    expect(capabilities()).to.deep.equal(["Open", "Dots"]);
+  });
+
+  it("refuses a head change in a mode another venue uses", async () => {
+    await otherVenue();
+    const opened = await open(shared);
+    const mode = opened.draft.modes[0]!;
+    mode.heads = [{ id: "new-head-1", channels: [mode.channels[0]!.id] }];
+    const blocked = await plan(shared, opened, { everyone: true, confirmShared: true, confirmLosses: true, force: true });
+    expect(blocked.blockers.join("\n")).to.include("« 2 Channel »").and.include("« Elsewhere »");
+  });
+
+  it("recovers an interrupted report of a shared definition at startup", async () => {
+    const fader = path.join(root, "shows", "default", "faders", "gobo.json");
+    const before = { qxf: readFileSync(sharedFile()), fader: readFileSync(fader) };
+    const files = [
+      { file: "fixtures/probe.qxf", before: before.qxf, after: Buffer.from(spot.replace("Dots", "Stars")) },
+      { file: "shows/default/faders/gobo.json", before: before.fader, after: Buffer.from(before.fader.toString("utf8").replace("\"offset\": 1", "\"offset\": 0")) },
+    ];
+    expect(() => prepareMigrationJournal(root, files)).to.throw("member set");
+    expect(() => prepareMigrationJournal(root, files, "definition", new Date(), "missing")).to.throw("show changed venue");
+    prepareMigrationJournal(root, files, "definition", new Date(), "default");
+    for (const { file, after } of files) writeFileSync(path.join(root, file), after);
+    recoverDefinitionMigrationOnStartup(root);
+    expect(files.map(({ file }) => readFileSync(path.join(root, file)))).to.deep.equal([before.qxf, before.fader]);
   });
 
   it("requires the DMX report when a used mode changes channels, and refuses it while another venue uses that mode", async () => {
