@@ -7900,10 +7900,11 @@ button.position-button.on {
     min-width: 0;
   }
 }
-/* a phone held sideways: 8 columns, M and F side by side in each (88 px at least from 760 px); a smaller phone gets as many
-   columns of 88 px as fit (6 at 568 px, 5 at 480 px): there a widget 4 or more wide takes the whole row, whatever their
-   number (--spanfew), a narrower one fits in it. The page's margin is 1em, more over a notch. */
-@media (pointer: coarse) and (max-height: 500px) and (max-width: 950px) {
+/* a phone held sideways (landscape only: a short upright screen, 390 x 480, keeps its 4 columns): 8 columns from 760 px,
+   M and F side by side in each, 88 px at least (the grid scrolls sideways when a notch leaves less); a smaller phone gets
+   as many columns of 88 px as fit (6 at 568 px, 5 at 480 px): there a widget 4 or more wide takes the whole row, whatever
+   their number (--spanfew), a narrower one fits in it. The page's margin is 1em, more over a notch. */
+@media (pointer: coarse) and (max-height: 500px) and (max-width: 950px) and (orientation: landscape) {
   .dashboards .dgrid:not(.fine) {
     grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
   }
@@ -7914,9 +7915,9 @@ button.position-button.on {
     padding-inline: max(1em, env(safe-area-inset-left, 0px)) max(1em, env(safe-area-inset-right, 0px));
   }
 }
-@media (pointer: coarse) and (max-height: 500px) and (max-width: 950px) and (min-width: 760px) {
+@media (pointer: coarse) and (max-height: 500px) and (max-width: 950px) and (min-width: 760px) and (orientation: landscape) {
   .dashboards .dgrid:not(.fine) {
-    grid-template-columns: repeat(8, minmax(0, 1fr));
+    grid-template-columns: repeat(8, minmax(88px, 1fr)); /* never under 88 px (a notch can take 44 px a side): .dgrid-scroll scrolls what is left */
   }
   .dashboards .dgrid:not(.fine) > .cell {
     grid-column: var(--span8, span 1);

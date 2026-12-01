@@ -199,7 +199,7 @@ const TIP_MARGIN = 8;
 /**
  * Places a bubble once it is open and can be measured: under its arrow, or above it when it would leave the window by the
  * bottom; centred on the arrow and kept inside the window's sides. Hidden from its opening until it is placed (the bubble
- * is in the top layer, out of the cell's clipping).
+ * is in the top layer, out of the cell's clipping). Closed when the window is resized.
  */
 function placeTipOnOpen(tip: HTMLSpanElement | null): (() => void) | undefined {
   if (!tip) return undefined;
@@ -220,11 +220,17 @@ function placeTipOnOpen(tip: HTMLSpanElement | null): (() => void) | undefined {
     }
     tip.style.visibility = "";
   };
+  // a phone turned (or any resize) moves the arrow under a bubble placed for the old window: it closes, pressed again it is placed anew
+  const resized = () => {
+    if (tip.matches(":popover-open")) tip.hidePopover();
+  };
   tip.addEventListener("beforetoggle", before);
   tip.addEventListener("toggle", opened);
+  window.addEventListener("resize", resized);
   return () => {
     tip.removeEventListener("beforetoggle", before);
     tip.removeEventListener("toggle", opened);
+    window.removeEventListener("resize", resized);
   };
 }
 

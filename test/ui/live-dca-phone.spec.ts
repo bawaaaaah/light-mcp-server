@@ -176,6 +176,57 @@ for (const [width, height] of [
   });
 }
 
+test("sideways at 780 x 360 with a notch's 44 px a side, M and F keep 44 px: the grid scrolls sideways, the page does not", async ({ browser }) => {
+  const page = await touch(browser, 780, 360);
+  try {
+    const dcas = Array.from({ length: 8 }, (_, i) => ({ name: `DCA ${i + 1}` }));
+    await withDcas(page, dcas, async () => {
+      // the safe areas of a notched phone (env() is not emulated): the margin they would give, 44 px a side
+      await page.addStyleTag({ content: "main { padding-inline: 44px !important; }" });
+      await page.waitForTimeout(300);
+      const columns = await page.locator(".dgrid").evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").map(Number.parseFloat));
+      expect(columns.length, "8 columns sideways").toBe(8);
+      for (const w of columns) expect(w, "a column").toBeGreaterThanOrEqual(88);
+      for (const [i, b] of (await boxes(page)).entries()) {
+        expect(b.mute.width, `DCA ${i + 1}: M`).toBeGreaterThanOrEqual(44);
+        expect(b.flash.width, `DCA ${i + 1}: F`).toBeGreaterThanOrEqual(44);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth), "the page").toBeLessThanOrEqual(780);
+    });
+  } finally {
+    await page.context().close();
+  }
+});
+
+test("a short upright phone screen (390 x 480) keeps the upright layout: 4 columns, the upright margin", async ({ browser }) => {
+  const page = await touch(browser, 390, 480);
+  try {
+    await withDcas(page, [{ name: "Face" }, { name: "Douche" }, { name: "Large", w: 6 }], async () => {
+      await expect(page.locator(".dgrid")).not.toHaveClass(/\bfine\b/);
+      expect(await page.locator(".dgrid").evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length), "4 columns").toBe(4);
+      const margin = await page.locator("main").evaluate((el) => ({ left: Number.parseFloat(getComputedStyle(el).paddingLeft), em: Number.parseFloat(getComputedStyle(el).fontSize) }));
+      expect(Math.abs(margin.left - 0.6 * margin.em), "the upright margin (0.6em), not the sideways one (1em)").toBeLessThanOrEqual(0.5);
+    });
+  } finally {
+    await page.context().close();
+  }
+});
+
+test("the bubble of « ↕ » closes when the phone is turned", async ({ browser }) => {
+  const page = await touch(browser, 844, 390);
+  try {
+    await withDcas(page, [{ name: "Latéraux", limits: SCALE }], async () => {
+      await page.locator(".dgrid .limits .scale-mark").tap();
+      const tip = page.locator(".scale-tip:popover-open");
+      await expect(tip).toBeVisible();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(tip, "closed: placed for the old window, it would float away from its arrow").toHaveCount(0);
+    });
+  } finally {
+    await page.context().close();
+  }
+});
+
 test("a small phone held sideways (480 x 320): a wide widget takes the whole row, the page does not scroll sideways", async ({ browser }) => {
   const page = await touch(browser, 480, 320);
   try {
