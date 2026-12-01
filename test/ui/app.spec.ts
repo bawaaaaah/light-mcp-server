@@ -6031,7 +6031,8 @@ test("illustrated raw ranges keep keyboard focus and follow the button while the
     });
     expect(scrollers).toEqual({ gridOverflows: true, modalOverflow: 0 });
     await grid.focus();
-    await grid.evaluate((el) => { el.scrollLeft = 0; });
+    // two frames after the reset: a key pressed in the very frame of a programmatic scroll can lose its keyboard scroll animation
+    await grid.evaluate(async (el) => { el.scrollLeft = 0; await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))); });
     await grid.press("ArrowRight");
     await expect.poll(() => grid.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
     await lastCell.focus();

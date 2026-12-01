@@ -479,6 +479,39 @@ test.describe("the editor: templates, several fixtures, percentages, names", () 
   });
 });
 
+test.describe("a value per fixture", () => {
+  test("a look whose lyres differ shows each value; equal ones share a column that can be split", async ({ page, request }) => {
+    await put(request, { ...raw("pl-gobo-diff", "PL Gobo différent", { [GOBO]: 20 }, ["pl-a", "pl-b"]), channels: { targets: [{ fixture: "pl-a", offset: GOBO }, { fixture: "pl-b", offset: GOBO }], steps: [[20, 30]] } });
+    await put(request, raw("pl-gobo-same", "PL Gobo commun", { [GOBO]: 20 }, ["pl-a", "pl-b"]));
+    await login(page);
+    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await page.getByRole("button", { name: "Modifier PL Gobo différent" }).click();
+    const editor = page.locator(".look-editor");
+    const one = editor.getByLabel("pas 1 · Lyre Un · Gobo Wheel", { exact: true });
+    const two = editor.getByLabel("pas 1 · Lyre Deux · Gobo Wheel", { exact: true });
+    await expect(one).toHaveValue("20");
+    await expect(two).toHaveValue("30"); // never hidden behind a single « ≠ » column
+    await one.fill("25");
+    await expect(two).toHaveValue("30");
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+    await page.getByRole("button", { name: "Modifier PL Gobo commun" }).click();
+    const shared = page.locator(".look-editor").getByLabel("pas 1 · Gobo Wheel (2 projecteurs)", { exact: true });
+    await expect(shared).toHaveValue("20");
+    await page.locator(".look-editor").getByRole("checkbox", { name: "Une valeur par projecteur" }).check();
+    await page.locator(".look-editor").getByLabel("pas 1 · Lyre Un · Gobo Wheel", { exact: true }).fill("10");
+    await expect(page.locator(".look-editor").getByLabel("pas 1 · Lyre Deux · Gobo Wheel", { exact: true })).toHaveValue("20");
+    await page.locator(".look-editor").getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
+  test("the badge of the Show list is at least 12 px", async ({ page, request }) => {
+    await put(request, raw("pl-gobo-a", "PL Gobo A", { [GOBO]: 20 }));
+    await login(page);
+    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    const size = await page.locator('[data-look="pl-gobo-a"] .look-kind-pill').evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    expect(size).toBeGreaterThanOrEqual(12);
+  });
+});
+
 test.describe("sub-looks: the partial looks are proposed with their badge", () => {
   test("the picker offers a partial look with its badge, the parent plays it", async ({ page, request }) => {
     await put(request, raw("pl-gobo-a", "PL Gobo A", { [GOBO]: 20 }));
@@ -585,6 +618,29 @@ test.describe("D10: the new movement look of the sub-looks leaves no orphan", ()
     await versions.getByRole("button", { name: "Restaurer", exact: true }).first().click();
     await expect(page.locator(".look-editor")).toHaveCount(0);
     expect((await command<{ id: string }[]>(request, "look.list")).map((l) => l.id)).not.toContain("pl-enfant-restauration");
+  });
+});
+
+test.describe("D10: a deletion refused for good", () => {
+  test("Fermer says the movement look stays, then leaves anyway", async ({ page, request }) => {
+    await put(request, { ...RED, id: "pl-parent", name: "PL Parent" });
+    await login(page);
+    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await page.getByRole("button", { name: "Modifier PL Parent" }).click();
+    const editor = page.locator(".look-editor").first();
+    await editor.getByRole("button", { name: "Nouveau look de mouvement" }).click();
+    const child = page.getByRole("dialog", { name: "Nouveau look de mouvement" });
+    await nameField(child).fill("PL Enfant tenace");
+    await child.getByRole("button", { name: "Enregistrer", exact: true }).click();
+    await expect(child).toHaveCount(0);
+    owned.push("pl-enfant-tenace");
+    await page.route("**/commands/look.delete", (route) => route.fulfill({ status: 409, json: { error: "Suppression refusée" } }));
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+    await expect(editor.getByRole("alert")).toContainText("reste dans le Show");
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+    await expect(page.locator(".look-editor")).toHaveCount(0);
+    await page.unroute("**/commands/look.delete");
+    expect((await command<{ id: string }[]>(request, "look.list")).map((l) => l.id)).toContain("pl-enfant-tenace");
   });
 });
 

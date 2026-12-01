@@ -408,8 +408,14 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
     const failed = results.filter((result) => result.status === "rejected");
     if (failed.length) throw new Error(failed.map(({ reason }) => reason instanceof Error ? reason.message : String(reason)).join(" · "));
   };
+  /** A deletion refused is said; closing again tries once more, then leaves anyway, the movement look staying in the Show. */
+  const closeRefused = useRef(false);
   const closeDraft = (): void => {
-    void dropChildren().then(() => onClose(), (e: Error) => setError(e.message));
+    void dropChildren().then(() => onClose(), (e: Error) => {
+      if (closeRefused.current) return onClose();
+      closeRefused.current = true;
+      setError(`${e.message} · ${t.partial.childKept}`);
+    });
   };
   const isNew = !look.id;
   const [kinds, setKinds] = useState<{ kind: string; schema: JsonSchema }[]>([]);

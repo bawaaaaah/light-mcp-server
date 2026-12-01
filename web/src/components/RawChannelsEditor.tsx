@@ -80,7 +80,8 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
     return wantedName ?? names[0]?.name ?? "";
   })();
   const byNumber = picked.length > 0 && names.length === 0;
-  const columns = value ? columnsOf(value.targets, all, t.channel) : [];
+  const [perFixture, setPerFixture] = useState(false);
+  const columns = value ? columnsOf(value.targets, all, t.channel, value.steps, perFixture) : [];
   const columnLabel = (c: RawColumn) => (c.fixtures.length === 1 ? `${c.fixtures[0]} · ${c.name}` : `${c.name} (${t.partial.fixtureCount.replace("{n}", String(c.fixtures.length))})`);
 
   const chooseGroup = (id: string) => {
@@ -196,6 +197,11 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
           <small className="hint">{tooMany ? t.stepSync.rawTooMany : sync ? t.stepSync.selected.replace("{n}", String((selectedStep ?? 0) + 1)) : colorSteps === undefined ? t.stepSync.rawLegacyHelp : t.stepSync.rawHelp}</small>
         </label>
       )}
+      {value && new Set(value.targets.map((x) => x.fixture)).size > 1 && (
+        <label className="inline raw-per-fixture">
+          <input type="checkbox" checked={perFixture} onChange={(e) => setPerFixture(e.target.checked)} /> {t.partial.perFixture}
+        </label>
+      )}
       {value && rows && (
         <div className="raw-steps-scroll" role="region" aria-label={t.rawSteps} tabIndex={0}>
           <table className="raw-steps">
@@ -203,7 +209,7 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
               <tr>
                 <th>{t.step}</th>
                 {columns.map((c) => (
-                  <th key={c.key}>
+                  <th key={c.at[0]}>
                     {columnLabel(c)}{" "}
                     <button className="ghost" aria-label={`${t.delete} ${columnLabel(c)}`} onClick={() => removeColumn(c)}>
                       ×
@@ -226,7 +232,7 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
                     const cellLabel = `${t.step} ${s + 1} · ${columnLabel(c)}`;
                     const rangeLabel = `${cellLabel} · ${t.rangeName}`;
                     return (
-                      <td key={c.key}>
+                      <td key={c.at[0]}>
                         <input aria-label={cellLabel} type="number" min={0} max={255} value={v} onChange={(e) => setCell(s, c, Number(e.target.value))} />
                         {mixed && <small className="raw-mixed" title={t.partial.mixed} aria-label={t.partial.mixed}>≠</small>}
                         {!ranges && (

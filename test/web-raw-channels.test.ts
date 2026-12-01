@@ -16,6 +16,13 @@ describe("raw channels: the value a channel starts with", () => {
     expect(defaultRawValue(undefined)).to.equal(0);
   });
 
+  it("a control channel starts on « Safe », never on « Lamp off »", () => {
+    const control = { attribute: "other", ranges: [{ min: 0, max: 9, name: "Safe" }, { min: 10, max: 99, name: "Lamp on" }, { min: 100, max: 255, name: "Lamp off" }] };
+    expect(defaultRawValue(control)).to.equal(0);
+    expect(defaultRawValue({ attribute: "other", ranges: [{ min: 0, max: 9, name: "Lamp on" }, { min: 10, max: 99, name: "Lamp off" }, { min: 100, max: 255, name: "Safe" }] })).to.equal(100);
+    expect(defaultRawValue({ attribute: "other", ranges: [{ min: 0, max: 9, name: "Lamp on" }, { min: 10, max: 99, name: "Lamp off" }] })).to.equal(0); // no safe slot: 0
+  });
+
   it("never lands on the last byte of a wheel with no open slot", () => {
     expect(defaultRawValue({ attribute: "other", ranges: [{ min: 0, max: 9, name: "Dots" }, { min: 10, max: 255, name: "Shake" }] })).to.equal(0);
   });
@@ -59,6 +66,14 @@ describe("raw channels: by name on several fixtures", () => {
     const fixtures = [{ id: "a", name: "Lyre A", channels: [gobo, { ...gobo, offset: 8 }] }];
     expect(columnsOf([{ fixture: "a", offset: 5 }, { fixture: "a", offset: 8 }], fixtures, "canal").map(({ name, at }) => [name, at]))
       .to.deep.equal([["6. Gobo Wheel", [0]], ["9. Gobo Wheel", [1]]]);
+  });
+
+  it("two fixtures holding different values get a column each, a common value stays one column, per fixture on demand", () => {
+    const targets = [{ fixture: "a", offset: 5 }, { fixture: "b", offset: 6 }];
+    expect(columnsOf(targets, all, "canal", [[20, 30], [20, 30]]).map((c) => [c.fixtures, c.at])).to.deep.equal([[["Lyre A"], [0]], [["Lyre B"], [1]]]);
+    expect(columnsOf(targets, all, "canal", [[20, 20], [20, 30]])).to.have.length(2); // equal on one step only
+    expect(columnsOf(targets, all, "canal", [[20, 20]]).map((c) => c.at)).to.deep.equal([[0, 1]]);
+    expect(columnsOf(targets, all, "canal", [[20, 20]], true).map((c) => c.at)).to.deep.equal([[0], [1]]);
   });
 
   it("a channel of a fixture with no definition is a column by its number", () => {

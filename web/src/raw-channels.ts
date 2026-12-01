@@ -24,7 +24,7 @@ export interface RawTarget {
 }
 
 /** A function that leaves the beam as it is: an open wheel slot, no prism, no function, white. */
-const NEUTRAL = /\b(open|ouvert|ouverte|neutral|neutre|none|no (gobo|prism|function|effect|macro|frost|pattern)|off|white|blanc|sans|aucun|aucune)\b/i;
+const NEUTRAL = /\b(open|ouvert|ouverte|neutral|neutre|none|no (gobo|prism|function|effect|macro|frost|pattern)|safe|white|blanc|sans|aucun|aucune)\b/i;
 
 /**
  * The value a raw channel starts with once added (D1 of the partial looks): a dimmer at full; a wheel or a channel
@@ -78,15 +78,20 @@ export interface RawColumn {
   name: string;
 }
 
-/** The grid's columns for the targets of a look, in the order of their first target. */
-export function columnsOf(targets: readonly RawTarget[], all: readonly FixtureInfo[], channelWord: string): RawColumn[] {
+/**
+ * The grid's columns for the targets of a look, in the order of their first target. Targets of one channel share a column
+ * only while they hold the same value at every step (`steps`): a look whose fixtures differ gets one column each, so no
+ * value is hidden. `perFixture` gives every target its own column.
+ */
+export function columnsOf(targets: readonly RawTarget[], all: readonly FixtureInfo[], channelWord: string, steps: readonly (readonly number[])[] = [], perFixture = false): RawColumn[] {
   const columns = new Map<string, RawColumn>();
   const fixtures = new Set(targets.map((t) => t.fixture));
   const homonyms = homonymsOf(all.filter((f) => fixtures.has(f.id)));
   targets.forEach((t, index) => {
     const channel = channelOf(all, t);
     const name = channel ? choiceName(channel, homonyms) : `${channelWord} ${t.offset + 1}`;
-    const key = channel ? JSON.stringify([normalizedName(channel.name), homonyms.has(normalizedName(channel.name)) ? t.offset : null, channel.attribute, channel.ranges ?? []]) : `#${t.offset}`;
+    const own = perFixture ? index : steps.map((row) => row[index]);
+    const key = channel ? JSON.stringify([normalizedName(channel.name), homonyms.has(normalizedName(channel.name)) ? t.offset : null, channel.attribute, channel.ranges ?? [], own]) : JSON.stringify([`#${t.offset}`, own]);
     const column = columns.get(key) ?? { key, at: [], ...(channel ? { channel } : {}), fixtures: [], name };
     column.at.push(index);
     column.fixtures.push(all.find((f) => f.id === t.fixture)?.name ?? t.fixture);

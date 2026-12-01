@@ -7803,7 +7803,7 @@ button.position-button.on {
   padding: 0 0.5em;
   border: 1px solid var(--accent);
   border-radius: 999px;
-  font-size: 0.75em;
+  font-size: max(12px, 0.75em); /* never under 12 px, whatever the small text it sits in */
   font-weight: 600;
   line-height: 1.5;
   letter-spacing: 0.02em;
