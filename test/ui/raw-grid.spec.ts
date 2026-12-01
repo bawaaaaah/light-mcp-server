@@ -59,6 +59,22 @@ test.describe("the raw channels grid, after the interface review", () => {
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
   });
 
+  test("3. a successful add says what was added and moves to the next channel, never « Déjà ajouté »", async ({ page }) => {
+    await loginWithPin(page);
+    await openTemplate(page, "Gobo / optique seul");
+    const editor = page.locator(".look-editor");
+    for (const name of ["Gobo Un", "Gobo Deux"]) await editor.getByRole("checkbox", { name }).check();
+    const channel = editor.getByLabel("canal", { exact: true });
+    await channel.selectOption("Prism");
+    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
+    const hint = editor.locator(".raw-pick-hint");
+    await expect(hint).toContainText("Ajouté : Prism (2 projecteurs)");
+    await expect(hint).not.toContainText("Déjà ajouté");
+    await expect(channel).toHaveValue("Dimmer"); // the next channel, still to add
+    await expect(editor.getByRole("button", { name: "+ Ajouter le canal" })).toBeEnabled();
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
   test("6. the ≠ mark sits in the column header, not between the byte and the percentage", async ({ page, request }) => {
     await putDimmerLook(request, "rg-mixed", "RG Valeurs différentes", { "rg-a": 100, "rg-b": 200 });
     await loginWithPin(page);

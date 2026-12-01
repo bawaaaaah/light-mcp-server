@@ -578,7 +578,10 @@ test.describe("the editor: templates, several fixtures, percentages, names", () 
     await editor.getByRole("checkbox", { name: "Lyre Un" }).check();
     await editor.getByLabel("canal", { exact: true }).selectOption({ label: "6. Gobo Wheel" });
     await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
-    await expect(editor.locator(".raw-pick-hint")).toContainText("Déjà ajouté");
+    await expect(editor.locator(".raw-pick-hint")).toContainText("Ajouté : Gobo Wheel (1 projecteur)"); // not « déjà ajouté »: it moved on to the next channel
+    await expect(editor.locator(".raw-pick-hint")).not.toContainText("Déjà ajouté");
+    await editor.getByLabel("canal", { exact: true }).selectOption({ label: "6. Gobo Wheel" });
+    await expect(editor.locator(".raw-pick-hint")).toContainText("Déjà ajouté"); // chosen again by hand, it is
     await expect(editor.getByRole("button", { name: "+ Ajouter le canal" })).toBeDisabled();
     await editor.getByRole("checkbox", { name: "Lyre Deux" }).check();
     await expect(editor.getByRole("button", { name: "+ Ajouter le canal" })).toBeEnabled(); // Lyre Deux is new

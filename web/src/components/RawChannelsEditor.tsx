@@ -66,6 +66,8 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
   const [groups, setGroups] = useState<GroupInfo[]>([]);
   const [group, setGroup] = useState("");
   const [channelName, setChannelName] = useState("");
+  /** What the last add did (the channel and how many fixtures), told until the choice changes. */
+  const [added, setAdded] = useState<{ channel: string; count: number }>();
   const [offset, setOffset] = useState(0);
   const [picker, setPicker] = useState<{ step: number; column: number; anchor: HTMLButtonElement }>();
   useEffect(() => void cmd<GroupInfo[]>("group.list").then(setGroups).catch(() => undefined), []);
@@ -94,14 +96,19 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
   const columns = value ? columnsOf(value.targets, all, t.channel, splitAll || splitKeys) : [];
   const columnLabel = (c: RawColumn) => (c.fixtures.length === 1 ? `${c.fixtures[0]} · ${c.name}` : `${c.name} (${t.partial.fixtureCount.replace("{n}", String(c.fixtures.length))})`);
 
+  /** Another set of fixtures: what the last add said is no longer about it. */
+  const pick = (next: string[] | ((now: string[]) => string[])) => {
+    setAdded(undefined);
+    setPicked(next);
+  };
   const chooseGroup = (id: string) => {
     setGroup(id);
     const ids = groups.find((g) => g.id === id)?.fixtureIds;
-    if (ids) setPicked(all.filter((f) => ids.includes(f.id)).map((f) => f.id));
+    if (ids) pick(all.filter((f) => ids.includes(f.id)).map((f) => f.id));
   };
   const toggle = (id: string, on: boolean) => {
     setGroup("");
-    setPicked((now) => (on ? [...now, id] : now.filter((x) => x !== id)));
+    pick((now) => (on ? [...now, id] : now.filter((x) => x !== id)));
   };
   /** The targets the choice gives, each with the channel its start value reads. */
   const wanted = byNumber
@@ -118,9 +125,14 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
     const before = value ? splitKeysOf(value.targets, all, value.steps) : new Set<string>();
     setSplitKeys((now) => new Set([...now, ...[...splitKeysOf(next.targets, all, next.steps)].filter((key) => !before.has(key))]));
     onChange(next);
+    // the next channel not yet on every ticked fixture is offered: adding the channels of a model is a run of clicks
+    const later = names.slice(names.findIndex((n) => n.name === chosen) + 1).find((n) => targetsNamed(all, picked, n.name).some(({ target }) => !value?.targets.some((x) => x.fixture === target.fixture && x.offset === target.offset)));
+    if (later) setChannelName(later.name);
+    setAdded({ channel: chosen, count: fresh.length });
   };
   const removeColumn = (c: RawColumn) => {
     if (!value) return;
+    setAdded(undefined);
     const drop = new Set(c.at);
     const targets = value.targets.filter((_, i) => !drop.has(i));
     onChange(targets.length ? { ...value, targets, steps: value.steps.map((row) => row.filter((_, i) => !drop.has(i))) } : undefined);
@@ -166,8 +178,8 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
               ))}
             </select>
           </label>
-          <button type="button" className="ghost" onClick={() => (setGroup(""), setPicked(all.map((f) => f.id)))}>{t.partial.all}</button>
-          <button type="button" className="ghost" onClick={() => (setGroup(""), setPicked([]))}>{t.partial.none}</button>
+          <button type="button" className="ghost" onClick={() => (setGroup(""), pick(all.map((f) => f.id)))}>{t.partial.all}</button>
+          <button type="button" className="ghost" onClick={() => (setGroup(""), pick([]))}>{t.partial.none}</button>
         </div>
         <div className="raw-fixture-list" role="group" aria-label={t.partial.fixtures}>
           {all.map((f) => (
@@ -183,7 +195,7 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
           {byNumber ? (
             <input aria-label={t.channel} type="number" min={1} max={512} value={offset + 1} onChange={(e) => setOffset(Math.max(0, Number(e.target.value) - 1))} />
           ) : (
-            <select aria-label={t.channel} value={chosen} disabled={!names.length} onChange={(e) => setChannelName(e.target.value)}>
+            <select aria-label={t.channel} value={chosen} disabled={!names.length} onChange={(e) => (setAdded(undefined), setChannelName(e.target.value))}>
               {!names.length && <option value="">—</option>}
               {names.map((n) => {
                 const channel = single?.channels.find((c) => c.name === n.name);
@@ -199,7 +211,8 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
       </div>
       <p className="hint raw-pick-hint" role="status">
         {picked.length === 0 ? t.partial.nobody : !wanted.length ? t.partial.noChannel : picked.length > 1 ? t.partial.haveChannel.replace("{n}", String(wanted.length)).replace("{total}", String(picked.length)) : ""}
-        {picked.length > 0 && wanted.length > 0 && !fresh.length ? ` ${t.partial.alreadyThere}` : ""}
+        {added ? ` ${t.partial.added.replace("{channel}", added.channel).replace("{count}", added.count === 1 ? t.partial.fixtureOne : t.partial.fixtureCount.replace("{n}", String(added.count)))}`
+          : picked.length > 0 && wanted.length > 0 && !fresh.length ? ` ${t.partial.alreadyThere}` : ""}
       </p>
       {value && (
         <label className="field">
