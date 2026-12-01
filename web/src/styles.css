@@ -3785,14 +3785,16 @@ select:disabled,
   font-weight: 600;
   white-space: nowrap;
   min-width: 0;
-  flex-shrink: 3; /* the page's name gives way before the show's */
+  flex: 0 100 auto; /* the page's name gives way first, before anything the header reports */
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .app.narrow header.top .status {
-  flex: 1 1 0;
+  flex: 1 1 auto;
   flex-wrap: nowrap;
   overflow: hidden;
+  /* never less than its parts: a few letters of the show, the lock (2 x 44), one compact badge, the gaps */
+  min-width: calc(56px + 88px + 44px + 1.5em);
 }
 .app.narrow header.top .status .badge,
 .app.narrow header.top .status .motion-lock {
