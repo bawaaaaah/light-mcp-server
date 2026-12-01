@@ -404,7 +404,9 @@ for (const [pin, role] of [["1357", "lecture"], ["5678", "bénévole"]] as const
     await expect(page.locator("table.listing")).toBeVisible();
     await expect(page.getByText("Lecture seule : vous pouvez consulter cette page, pas la modifier.")).toBeVisible();
     await expect(page.getByRole("heading", { name: "Ajouter un appareil" })).toHaveCount(0);
-    await expect(page.locator("table.listing").getByRole("button")).toHaveCount(0);
+    // consulting a definition is the only action left to a read-only account (decision of 2026-12-01)
+    await expect(page.locator("table.listing button:not(.fixture-definition-action)")).toHaveCount(0);
+    await expect(page.locator("table.listing").getByRole("button", { name: /^Consulter la définition de / }).first()).toBeVisible();
     await expect(page.locator("table.listing input:not([disabled])")).toHaveCount(0);
     await expect(page.getByRole("group", { name: "Nouveau canevas" })).toHaveCount(0);
     await expect(page.locator("#zone-add-state, details.calibration-box, #venue-rules, #venue-targets")).toHaveCount(0);
