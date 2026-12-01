@@ -41,3 +41,17 @@ test("a hash forbidden to the role is ignored", async ({ page }) => {
   // followed, the page would be said reserved to this role; ignored, it stays where it was
   await expect(page.locator("section.reserved-page")).toHaveCount(0);
 });
+
+test("the sign-in screen fits a 375 px phone: no sideways scroll, forms inside their box", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 700 });
+  await page.goto("/");
+  await expect(page.locator("form.token-login")).toBeVisible();
+  const m = await page.evaluate(() => ({
+    scroll: document.documentElement.scrollWidth,
+    client: document.documentElement.clientWidth,
+    box: document.querySelector(".login")!.getBoundingClientRect().width,
+    forms: [...document.querySelectorAll(".login form")].map((f) => f.getBoundingClientRect().width),
+  }));
+  expect(m.scroll).toBeLessThanOrEqual(m.client);
+  for (const w of m.forms) expect(w).toBeLessThanOrEqual(m.box + 0.5);
+});

@@ -152,11 +152,14 @@ h2 {
   max-width: 300px;
   margin: 18vh auto;
   display: grid;
+  /* WebKit sizes an implicit grid column to its min-content (a PIN field is about 490 px wide): pin it to the box */
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.8em;
   text-align: center;
 }
 .login form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.6em;
 }
 /* A token is long and not typed by hand: no PIN-sized digits. */
