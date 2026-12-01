@@ -167,8 +167,14 @@ async function launchFromSheet(page: Page, name: string): Promise<void> {
 
 /** Leaves the edit mode without saving; what was changed is asked about first, and given up. */
 async function leaveEdit(page: Page): Promise<void> {
-  onceDialog(page, (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "Quitter sans enregistrer" }).click();
+  const cancel = onceDialog(page, (dialog) => dialog.accept());
+  try {
+    await page.getByRole("button", { name: "Quitter sans enregistrer" }).click();
+    // with nothing changed no question comes: the watcher is stopped once the mode is left, not left waiting for a later question
+    await expect(page.getByRole("button", { name: "Quitter sans enregistrer" })).toHaveCount(0);
+  } finally {
+    cancel();
+  }
 }
 
 /** A bare look for the folder tests, seeded over the five looks of the imported show. */

@@ -47,4 +47,15 @@ test.describe("the dialog watchers", () => {
     expect(all.length + first.length).toBe(3);
     expect(first.length).toBeLessThanOrEqual(1);
   });
+
+  test("a cancelled watcher leaves the next question alone", async ({ page }) => {
+    await page.setContent("<body></body>");
+    const seen: string[] = [];
+    const cancel = onceDialog(page, (d) => { seen.push(d.message()); return d.accept(); });
+    cancel();
+    await ask(page, "Pour personne");
+    await page.waitForTimeout(400);
+    await expect(page.locator(".ask-confirm")).toHaveCount(1);
+    expect(seen).toEqual([]);
+  });
 });

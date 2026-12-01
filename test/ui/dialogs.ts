@@ -7,19 +7,27 @@ import type { Dialog, Page } from "@playwright/test";
  */
 export type Asked = Pick<Dialog, "type" | "message" | "accept" | "dismiss">;
 
-function builtIn(page: Page, handler: (d: Asked) => unknown, once: boolean): void {
+/** Stops a watcher that waits for a question (one already being answered is finished). */
+export type Cancel = () => void;
+
+function builtIn(page: Page, handler: (d: Asked) => unknown, once: boolean): Cancel {
   let closed = false;
+  let cancelled = false;
+  let wake!: () => void;
+  const woken = new Promise<void>((resolve) => { wake = resolve; });
   page.once("close", () => { closed = true; });
   // a failure that is not the page going away fails the test, instead of silencing the watcher
   const fail = (e: unknown): void => { if (!closed) void Promise.reject(e instanceof Error ? e : new Error(String(e))); };
   void (async () => {
-    while (!closed) {
+    while (!closed && !cancelled) {
       const fresh = page.locator(".ask-confirm:not([data-answered])").first();
       try {
-        await fresh.waitFor({ state: "visible", timeout: 0 });
+        // never settles on its own when no question comes: `woken` ends the wait of a cancelled watcher
+        await Promise.race([fresh.waitFor({ state: "visible", timeout: 0 }), woken]);
       } catch {
         return; // the page closed
       }
+      if (cancelled) return;
       const handle = await fresh.elementHandle({ timeout: 2000 }).catch(() => null);
       if (!handle) continue;
       let message: string;
@@ -53,6 +61,7 @@ function builtIn(page: Page, handler: (d: Asked) => unknown, once: boolean): voi
       if (once) return;
     }
   })();
+  return () => { cancelled = true; wake(); };
 }
 
 /** A browser dialog is a regression: it is dismissed (the page must not hang) and fails the test. */
@@ -63,14 +72,14 @@ function refuseNative(page: Page): void {
   });
 }
 
-/** Answers the next question in the built-in window. */
-export function onceDialog(page: Page, handler: (d: Asked) => unknown): void {
+/** Answers the next question in the built-in window; the result stops the wait when no question was asked. */
+export function onceDialog(page: Page, handler: (d: Asked) => unknown): Cancel {
   refuseNative(page);
-  builtIn(page, handler, true);
+  return builtIn(page, handler, true);
 }
 
-/** Answers every question until the page closes. */
-export function onDialog(page: Page, handler: (d: Asked) => unknown): void {
+/** Answers every question until the page closes or the result is called. */
+export function onDialog(page: Page, handler: (d: Asked) => unknown): Cancel {
   refuseNative(page);
-  builtIn(page, handler, false);
+  return builtIn(page, handler, false);
 }
