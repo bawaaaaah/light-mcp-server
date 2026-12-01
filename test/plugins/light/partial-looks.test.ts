@@ -156,6 +156,18 @@ describe("partial looks: raw machine channels, the last launched wins", () => {
     });
   }
 
+  it("without tracks, an incoming gobo takes the channel at launch, even in a crossfade (a choice of 2026-12-01)", () => {
+    const { show, partial, dmx, advance } = setup(false);
+    partial("a", { [GOBO]: 3 }, { exitFade: 2 });
+    partial("b", { [GOBO]: 5 }, { entryFade: 2 });
+    show.groups.put({ id: "x", name: "X", exclusive: true, members: { looks: ["a", "b"] } });
+    show.go("a");
+    show.go("b");
+    expect(dmx().gobo).to.equal(5);
+    advance(900);
+    expect(dmx().gobo).to.equal(5);
+  });
+
   for (const tracks of [false, true]) {
     it(`two partial looks without a fade: the last launched wins at once (tracks ${tracks})`, () => {
       const { show, partial, dmx } = setup(tracks);
