@@ -532,6 +532,31 @@ test.describe("a value per fixture", () => {
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
   });
 
+  test("a lyre added with another value keeps its own column, through the typing", async ({ page, request }) => {
+    await put(request, { ...raw("pl-dim-add", "PL Ajout", { [DIM]: 64 }, ["pl-a"]) });
+    await login(page);
+    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await page.getByRole("button", { name: "Modifier PL Ajout" }).click();
+    const editor = page.locator(".look-editor");
+    await editor.getByRole("checkbox", { name: "Lyre Deux" }).check();
+    await editor.getByLabel("canal", { exact: true }).selectOption({ label: "8. Dimmer" });
+    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
+    const one = editor.getByLabel("pas 1 · Lyre Un · Dimmer", { exact: true });
+    const two = editor.getByLabel("pas 1 · Lyre Deux · Dimmer", { exact: true });
+    await expect(one).toHaveValue("64");
+    await expect(two).toHaveValue("255"); // a new fixture starts at full: its value is not hidden behind the first one's
+    await two.click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("64", { delay: 60 }); // the values meet
+    await expect(two).toHaveValue("64");
+    await expect(two).toBeFocused();
+    await one.click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("10", { delay: 60 });
+    await expect(two).toHaveValue("64"); // still its own column
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
   test("the badge of the Show list is at least 12 px", async ({ page, request }) => {
     await put(request, raw("pl-gobo-a", "PL Gobo A", { [GOBO]: 20 }));
     await login(page);
@@ -670,6 +695,39 @@ test.describe("D10: a deletion refused for good", () => {
     await expect(page.locator(".look-editor")).toHaveCount(0);
     await page.unroute("**/commands/look.delete");
     expect((await command<{ id: string }[]>(request, "look.list")).map((l) => l.id)).toContain("pl-enfant-tenace");
+  });
+});
+
+test.describe("D10: a restoration followed by a refused cleanup", () => {
+  test("the stale draft can no longer be saved over the restored look, Fermer still leaves", async ({ page, request }) => {
+    await put(request, { ...RED, id: "pl-parent", name: "PL Parent" });
+    await put(request, { ...RED, id: "pl-parent", name: "PL Parent", technique: { kind: "plat", color: "#00ff00" } }); // a version to restore
+    await login(page);
+    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await page.getByRole("button", { name: "Modifier PL Parent" }).click();
+    const editor = page.locator(".look-editor").first();
+    await editor.getByRole("button", { name: "Nouveau look de mouvement" }).click();
+    const child = page.getByRole("dialog", { name: "Nouveau look de mouvement" });
+    await nameField(child).fill("PL Enfant restauré");
+    await child.getByRole("button", { name: "Enregistrer", exact: true }).click();
+    await expect(child).toHaveCount(0);
+    owned.push("pl-enfant-restaure");
+    await page.route("**/commands/look.delete", (route) => route.fulfill({ status: 409, json: { error: "Suppression refusée" } }));
+    const versions = editor.locator(".versions");
+    await versions.getByText("Versions précédentes", { exact: true }).click();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await versions.getByRole("button", { name: "Restaurer", exact: true }).first().click();
+    await expect(editor.getByRole("alert")).toContainText("reste dans le Show");
+    // the restoration is done: the old draft must not be saved over it
+    await expect(editor.getByRole("button", { name: "Enregistrer", exact: true })).toBeDisabled();
+    await expect(editor.getByRole("button", { name: "Enregistrer et lancer", exact: true })).toBeDisabled();
+    const restored = await command<{ technique: { color: string }; subLooks?: unknown }>(request, "look.get", { id: "pl-parent" });
+    expect(restored.technique.color).toBe("#ff0000");
+    expect(restored.subLooks).toBeUndefined();
+    // the way out stays
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+    await expect(page.locator(".look-editor")).toHaveCount(0);
+    await page.unroute("**/commands/look.delete");
   });
 });
 

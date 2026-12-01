@@ -410,6 +410,8 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   };
   /** A deletion refused is said; closing again tries once more, then leaves anyway, the movement look staying in the Show. */
   const closeRefused = useRef(false);
+  /** A version of the look was restored: this draft is out of date, saving it would write over the restoration. */
+  const [restored, setRestored] = useState(false);
   const closeDraft = (): void => {
     void dropChildren().then(() => onClose(), (e: Error) => {
       if (closeRefused.current) return onClose();
@@ -714,6 +716,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   ];
 
   const save = async (andPlay = false) => {
+    if (restored) return;
     if (!look.name.trim()) return setError(t.nameRequired);
     const invalidSubLook = subLookSection.current?.querySelector<HTMLInputElement>("input:invalid");
     if (invalidSubLook && subLookSection.current) {
@@ -1231,16 +1234,17 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
 
       <EditorActions
         onSave={() => void save()}
+        saveDisabled={restored}
         onClose={closeDraft}
         onDelete={isNew ? undefined : () => void confirmDelete("look", initial.id, initial.name, t).then((done) => (done ? closeDraft() : undefined), (e: Error) => setError(e.message))}
         error={error || previewError}
         onDismissError={() => (setError(""), setPreviewError(""))}
         alert
         errorRef={errorEl}
-        versions={isNew ? undefined : { collection: "looks", id: initial.id, onRestored: closeDraft }}
+        versions={isNew ? undefined : { collection: "looks", id: initial.id, onRestored: () => (setRestored(true), closeDraft()) }}
       >
-        <button onClick={() => void save(true)}>{t.saveAndPlay}</button>
-        {!isNew && <button onClick={() => setLook({ ...look, id: "", name: `${look.name} (${t.copySuffix})` })}>{t.duplicate}</button>}
+        <button disabled={restored} onClick={() => void save(true)}>{t.saveAndPlay}</button>
+        {!isNew && <button disabled={restored} onClick={() => setLook({ ...look, id: "", name: `${look.name} (${t.copySuffix})` })}>{t.duplicate}</button>}
       </EditorActions>
       {savedWarnings && (
         <div className="path-warnings saved" role="alert" data-testid="look-saved-warnings">
