@@ -114,7 +114,9 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
     const targets = fresh.map((x) => x.target);
     const next = value ? { ...value, targets: [...value.targets, ...targets], steps: value.steps.map((row) => [...row, ...starts]) } : { targets, steps: [starts] };
     // a fixture added with a value that differs from the channel's keeps its own column, for good (never read again while typing)
-    setSplitKeys((now) => new Set([...now, ...splitKeysOf(next.targets, all, next.steps)]));
+    // only for the channels this add made differ: one the user merged by hand stays merged when another channel is added
+    const before = value ? splitKeysOf(value.targets, all, value.steps) : new Set<string>();
+    setSplitKeys((now) => new Set([...now, ...[...splitKeysOf(next.targets, all, next.steps)].filter((key) => !before.has(key))]));
     onChange(next);
   };
   const removeColumn = (c: RawColumn) => {

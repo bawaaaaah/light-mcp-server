@@ -557,6 +557,35 @@ test.describe("a value per fixture", () => {
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
   });
 
+  test("adding another channel leaves the columns the user merged merged", async ({ page, request }) => {
+    await put(request, { ...raw("pl-dim-merge", "PL Fusion", { [DIM]: 153 }, ["pl-a", "pl-b"]), channels: { targets: [{ fixture: "pl-a", offset: DIM }, { fixture: "pl-b", offset: DIM }], steps: [[64, 255]] } });
+    await login(page);
+    await page.locator("nav.pages button", { hasText: "Show" }).click();
+    await page.getByRole("button", { name: "Modifier PL Fusion" }).click();
+    const editor = page.locator(".look-editor");
+    const split = editor.getByRole("checkbox", { name: "Une valeur par projecteur" });
+    await expect(split).toBeChecked(); // the values differ: one column each when opened
+    await split.uncheck();
+    const shared = editor.getByLabel("pas 1 · Dimmer (2 projecteurs)", { exact: true });
+    await expect(shared).toBeVisible();
+    // a gobo for the first lyre only
+    await editor.getByRole("checkbox", { name: "Lyre Un" }).check();
+    await editor.getByLabel("canal", { exact: true }).selectOption({ label: "6. Gobo Wheel" });
+    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
+    await expect(editor.getByLabel("pas 1 · Lyre Un · Gobo Wheel", { exact: true })).toBeVisible();
+    await expect(split).not.toBeChecked();
+    await expect(shared).toBeVisible(); // still merged
+    // a common value drives both lyres
+    await shared.click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("100", { delay: 60 });
+    await editor.getByRole("button", { name: "Enregistrer", exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    const saved = await command<{ channels: { targets: { fixture: string; offset: number }[]; steps: number[][] } }>(request, "look.get", { id: "pl-dim-merge" });
+    const at = (fixture: string, offset: number) => saved.channels.steps[0]![saved.channels.targets.findIndex((t) => t.fixture === fixture && t.offset === offset)];
+    expect([at("pl-a", DIM), at("pl-b", DIM)]).toEqual([100, 100]);
+  });
+
   test("the badge of the Show list is at least 12 px", async ({ page, request }) => {
     await put(request, raw("pl-gobo-a", "PL Gobo A", { [GOBO]: 20 }));
     await login(page);
@@ -721,6 +750,7 @@ test.describe("D10: a restoration followed by a refused cleanup", () => {
     // the restoration is done: the old draft must not be saved over it
     await expect(editor.getByRole("button", { name: "Enregistrer", exact: true })).toBeDisabled();
     await expect(editor.getByRole("button", { name: "Enregistrer et lancer", exact: true })).toBeDisabled();
+    await expect(editor.getByRole("button", { name: "Dupliquer", exact: true })).toBeDisabled();
     const restored = await command<{ technique: { color: string }; subLooks?: unknown }>(request, "look.get", { id: "pl-parent" });
     expect(restored.technique.color).toBe("#ff0000");
     expect(restored.subLooks).toBeUndefined();
