@@ -1628,7 +1628,7 @@ export class ShowRuntime {
       const playing = [...[...this.active.values()].map(({ look }) => look), ...leaving];
       // a look turning the fixture off paints black: no colour (look.fixtureColour « off »)
       coloured = this.paintingLooks(fixture.id, (heads) => this.venue.lightsBody(fixture.id, heads)).some((l) => this.looks.get(l.id)?.fixtureColour?.[fixture.id] !== "off")
-        || playing.some((look) => (look.channels?.targets ?? []).some((t, k) => t.fixture === fixture.id && givesColour(givers, t.offset, writtenNow(look, k) ?? 0)));
+        || playing.some((look) => (look.channels?.targets ?? []).some((t, k) => t.fixture === fixture.id && !this.rawSkipped(look, this.rawRowNow(look))?.has(k) && givesColour(givers, t.offset, writtenNow(look, k) ?? 0)));
       return coloured;
     };
     const heldDark = (look: Look): boolean => kind === "dimmer" && look.dimmerAlone === "dark" && !isColoured();
@@ -2665,9 +2665,14 @@ export class ShowRuntime {
    */
   private paints(pass: ComposePass, colors: FrameColors, weight: number, look: Look, player: LookPlayer, sheet: string): FrameColors {
     const { frame } = pass;
-    // the fixtures it turns off (look.fixtureColour « off »): its black is told apart from a colour
-    if (look.fixtureColour)
-      for (const [f, choice] of Object.entries(look.fixtureColour)) if (choice === "off" && colors.has(f)) frame.turnedOff?.set(f, (frame.turnedOff.get(f) ?? new Set()).add(look.id));
+    // who paints each fixture, in the order the looks are laid: the black of a look turning it off (look.fixtureColour « off »)
+    // is told apart from a colour, and wins its dimmer and shutter only once at full weight and on top (venue offWins)
+    for (const [f, heads] of colors) {
+      const order = frame.paintOrder.get(f) ?? [];
+      const turnsOff = look.fixtureColour?.[f] === "off";
+      order.push({ look: look.id, heads: [...heads.keys()], turnsOff, off: turnsOff && weight >= 1, positive: [...heads.values()].some((c) => Object.values(c).some((v) => (v ?? 0) > 0)) });
+      frame.paintOrder.set(f, order);
+    }
     for (const [f, heads] of colors) {
       if (!this.venue.lightsBody(f, heads.keys())) continue;
       const byLook = frame.painted.get(f) ?? new Map<string, number>();

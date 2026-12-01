@@ -162,7 +162,7 @@ export interface TrackLayer {
   leftFrom?: number;
   /** Its look stays dark without a colour (look.dimmerAlone « dark »): its raw dimmer counts only as far as a layer colours the fixture. */
   darkAlone?: boolean;
-  /** Its look turns the fixture off (look.fixtureColour « off »): it paints black, gives no colour, and holds the dimmers at 0. */
+  /** Its look turns the fixture off (look.fixtureColour « off »): it paints black, gives no colour, and at full weight holds the dimmers at 0. */
   off?: boolean;
 }
 
@@ -397,7 +397,7 @@ export function composeTracks(r: TrackFixture, tracks: ResolvedTracks, given: re
       // the show holds a colour fixture's dimmer at full (« scènes sans intensité »): the layer lighting it brings it
       // up; a lamp's dimmer is its painted level
       let v = raw;
-      if (v === undefined && l.off) v = 0; // turned off: the look's dimmer is 0, weighed like any look's value
+      if (v === undefined && l.off && l.weight >= 1) v = 0; // turned off: the look's dimmer is 0 once it is at full weight, before as any black of a look
       if (v === undefined && lit(l)) {
         const body = r.levelDimmer ? bodyLevel(l) : 1;
         if (body !== undefined) v = body * 255;

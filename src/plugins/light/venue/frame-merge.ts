@@ -351,3 +351,34 @@ export interface CoarseFine {
   coarse: number;
   fine?: number;
 }
+
+/**
+ * One look painting a fixture on a frame, in the order the looks are laid (look.fixtureColour « off »): the heads it
+ * paints (-1: the whole fixture), whether it turns the fixture off (`turnsOff`, at any weight: its black is no colour) and
+ * does so at full weight (`off`: only then can its black hold the dimmer and the shutter), and whether any colour it gives
+ * there is above 0 (`positive`).
+ */
+export interface FixturePaint {
+  look: string;
+  heads: readonly number[];
+  turnsOff: boolean;
+  off: boolean;
+  positive: boolean;
+}
+
+/**
+ * Whether the black of a look turning a fixture off really wins every head sharing its dimmer or shutter (docs/specs/
+ * engine-effects-timing.md, « Couleur par appareil »): « last », the last look laid on each head is one turning it off
+ * (a whole-fixture paint reaches an accent head only when it follows: `noFollow`); « highest », no other look gives the
+ * fixture a colour above 0. Never when another look writes one of its colours above 0 in a raw channel (`rawColour`).
+ * `heads`: every head of the fixture, accents included, or [-1] for one without heads.
+ */
+export function offWins(heads: readonly number[], noFollow: ReadonlySet<number>, paints: readonly FixturePaint[], merge: LooksMerge, rawColour: boolean): boolean {
+  if (rawColour || !paints.some((p) => p.off)) return false;
+  if (merge === "highest") return !paints.some((p) => !p.off && p.positive);
+  return heads.every((h) => {
+    let winner: FixturePaint | undefined;
+    for (const p of paints) if (p.heads.includes(h) || (p.heads.includes(-1) && !noFollow.has(h))) winner = p;
+    return winner?.off === true;
+  });
+}

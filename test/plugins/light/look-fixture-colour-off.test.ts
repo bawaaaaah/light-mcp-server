@@ -14,7 +14,8 @@ import type { Look } from "../../../src/plugins/light/show/model.js";
  * it composes with fades, « highest », a halo that does not follow, a group's exclusion and auto white.
  * Synthetic fixtures: gobo-spot (lamp, colour wheel, dimmer) at 1, bar4 (Dimmer, Strobe, four RGB heads) at 100,
  * wash-zones (three RGBW zones, an RGB halo) at 200, and two written here: a lamp with a wheel and a shutter but no
- * dimmer at 300, a wheel with an RGB ring and a dimmer at 320; capped-red (red cut into a strobe above 127) at 340.
+ * dimmer (its closed value named « Blackout ») at 300, a wheel with an RGB ring and a dimmer at 320, a lamp whose shutter
+ * names no closed value at 360; capped-red (red cut into a strobe above 127) at 340.
  */
 const SPOT_WHEEL = 4;
 const SPOT_DIM = 7;
@@ -24,6 +25,8 @@ const WASH = 199;
 const SHUTTER_LAMP = 299;
 const RING = 319;
 const CAPPED = 339;
+const OPEN_LAMP = 359;
+const SHUTTER_PAR = 379;
 
 const def = (model: string, channels: string, mode: string) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE FixtureDefinition>
@@ -40,12 +43,17 @@ const WHEEL = `<Channel Name="Color Wheel"><Group Byte="0">Colour</Group>
 const SHUTTER_LAMP_QXF = def("Shutter Lamp", `${WHEEL}
  <Channel Name="Shutter"><Group Byte="0">Shutter</Group>
   <Capability Min="0" Max="7" Preset="ShutterOpen">Open</Capability>
-  <Capability Min="8" Max="15" Preset="ShutterClose">Closed</Capability>
+  <Capability Min="8" Max="15">Blackout</Capability>
   <Capability Min="16" Max="255" Preset="StrobeSlowToFast">Strobe</Capability></Channel>`, `<Channel Number="0">Color Wheel</Channel><Channel Number="1">Shutter</Channel>`);
+const OPEN_LAMP_QXF = def("Open Lamp", `${WHEEL}
+ <Channel Name="Shutter"><Group Byte="0">Shutter</Group><Capability Min="0" Max="9" Preset="StrobeSlowToFast">Strobe</Capability><Capability Min="10" Max="255" Preset="ShutterOpen">Open</Capability></Channel>`, `<Channel Number="0">Color Wheel</Channel><Channel Number="1">Shutter</Channel>`);
 const RING_QXF = def("Ring Wheel", ` <Channel Name="Dimmer" Preset="IntensityMasterDimmer"/>
 ${WHEEL}
- <Channel Name="Red" Preset="IntensityRed"/><Channel Name="Green" Preset="IntensityGreen"/><Channel Name="Blue" Preset="IntensityBlue"/>`,
-`<Channel Number="0">Dimmer</Channel><Channel Number="1">Color Wheel</Channel><Channel Number="2">Red</Channel><Channel Number="3">Green</Channel><Channel Number="4">Blue</Channel>`);
+ <Channel Name="Red" Preset="IntensityRed"/><Channel Name="Green" Preset="IntensityGreen"/><Channel Name="Blue" Preset="IntensityBlue"/>
+ <Channel Name="Shutter"><Group Byte="0">Shutter</Group><Capability Min="0" Max="7" Preset="ShutterOpen">Open</Capability><Capability Min="8" Max="15" Preset="ShutterClose">Closed</Capability><Capability Min="16" Max="255" Preset="StrobeSlowToFast">Strobe</Capability></Channel>`,
+`<Channel Number="0">Dimmer</Channel><Channel Number="1">Color Wheel</Channel><Channel Number="2">Red</Channel><Channel Number="3">Green</Channel><Channel Number="4">Blue</Channel><Channel Number="5">Shutter</Channel>`);
+const SHUTTER_PAR_QXF = def("Shutter Par", ` <Channel Name="Red" Preset="IntensityRed"/><Channel Name="Green" Preset="IntensityGreen"/><Channel Name="Blue" Preset="IntensityBlue"/>
+ <Channel Name="Shutter"><Group Byte="0">Shutter</Group><Capability Min="0" Max="7" Preset="ShutterOpen">Open</Capability><Capability Min="8" Max="15" Preset="ShutterClose">Closed</Capability><Capability Min="16" Max="255" Preset="StrobeSlowToFast">Strobe</Capability></Channel>`, `<Channel Number="0">Red</Channel><Channel Number="1">Green</Channel><Channel Number="2">Blue</Channel><Channel Number="3">Shutter</Channel>`);
 
 function setup(tracks: boolean, fade: string[] = ["Dimmer", "R1", "G1", "B1"]) {
   const dir = mkdtempSync(join(tmpdir(), "light-fixture-off-"));
@@ -54,6 +62,8 @@ function setup(tracks: boolean, fade: string[] = ["Dimmer", "R1", "G1", "B1"]) {
   for (const f of ["gobo-spot.qxf", "bar4.qxf", "wash-zones.qxf", "capped-red.qxf"]) copyFileSync(new URL(`../../fixtures/${f}`, import.meta.url), join(defs, f));
   writeFileSync(join(defs, "shutter-lamp.qxf"), SHUTTER_LAMP_QXF);
   writeFileSync(join(defs, "ring-wheel.qxf"), RING_QXF);
+  writeFileSync(join(defs, "open-lamp.qxf"), OPEN_LAMP_QXF);
+  writeFileSync(join(defs, "shutter-par.qxf"), SHUTTER_PAR_QXF);
   const venue = new Venue(new FolderStore(join(dir, "venue")), [defs]);
   const ov = tracks ? { overrides: { tracks: { enabled: true, fade } } } : {};
   const put = (id: string, model: string, mode: string, address: number) => venue.fixtures.put({ id, name: id, manufacturer: "Test", model, mode, universe: 1, address, ...ov });
@@ -62,8 +72,10 @@ function setup(tracks: boolean, fade: string[] = ["Dimmer", "R1", "G1", "B1"]) {
   put("wash", "Wash Zones", "18 Channel", WASH + 1);
   put("lamp", "Shutter Lamp", "Standard", SHUTTER_LAMP + 1);
   put("ring", "Ring Wheel", "Standard", RING + 1);
+  put("open", "Open Lamp", "Standard", OPEN_LAMP + 1);
+  put("par", "Shutter Par", "Standard", SHUTTER_PAR + 1);
   put("capped", "Capped Red", "3 Channel", CAPPED + 1);
-  const ids = ["spot", "bar", "wash", "lamp", "ring", "capped"];
+  const ids = ["spot", "bar", "wash", "lamp", "ring", "capped", "open", "par"];
   venue.canvases.put({ id: "all", name: "all", topology: "line", cells: ids.length, render: ids.map((fixture, i) => ({ from: i, to: i, targets: [{ fixture, head: -1 }] })) });
   let now = 0;
   const show = new ShowRuntime(new FolderStore(join(dir, "show")), venue, { state: () => ({ beats: now / 500 }) }, () => now);
@@ -153,27 +165,30 @@ for (const tracks of [false, true]) {
   });
 }
 
-describe("« Éteint » through fades, without tracks: as an ordinary black of the look", () => {
-  const run = (look: Partial<Look>) => {
-    const { show, colour, dmx, tick } = setup(false);
-    colour("red", "#ff0000");
-    show.looks.put({ id: "x", name: "x", canvas: "all", technique: { kind: "pas", steps: [["#ffffff", "#000000", "#ffffff", "#ffffff", "#ffffff", "#ffffff"]] }, timing: { every: { beats: 1 }, attack: 0, order: "loop", entryFade: 2, exitFade: 2 }, ...look });
-    show.go("red");
-    dmx();
-    show.go("x");
-    const seen: number[][] = [];
-    for (let t = 0; t <= 2000; t += 250, tick(250)) seen.push(barLight(dmx()));
-    show.stop("x");
-    for (let t = 0; t <= 2000; t += 250, tick(250)) seen.push(barLight(dmx()));
-    return seen;
-  };
-  it("the bar shows the same light in and out as under a black cell", () => {
-    const black = run({});
-    const off = run({ fixtureColour: { bar: "off" } });
-    expect(off).to.deep.equal(black);
-    expect(black.some((l) => l[0]! > 0) && black.some((l) => l[0] === 0), "the light really changes").to.equal(true);
+for (const tracks of [false, true]) {
+  describe(`« Éteint » through a crossfade and an entry fade: as an ordinary black of the look (tracks ${tracks})`, () => {
+    const run = (look: Partial<Look>, crossfade: boolean) => {
+      const { show, colour, dmx, tick } = setup(tracks);
+      colour("red", "#ff0000");
+      show.looks.put({ id: "x", name: "x", canvas: "all", technique: { kind: "pas", steps: [["#ffffff", "#000000", "#ffffff", "#ffffff", "#ffffff", "#ffffff", "#ffffff", "#ffffff"]] }, timing: { every: { beats: 1 }, attack: 0, order: "loop", entryFade: 2, exitFade: 2 }, ...look });
+      if (crossfade) show.groups.put({ id: "x-red", name: "x-red", exclusive: true, members: { looks: ["red", "x"], groups: [] } });
+      show.go("red");
+      dmx();
+      show.go("x");
+      const seen: number[][] = [];
+      for (let t = 0; t <= 2000; t += 250, tick(250)) seen.push(barLight(dmx()));
+      return seen;
+    };
+    for (const crossfade of [true, false]) {
+      it(`gives the bar the same light at every step of the ${crossfade ? "crossfade" : "entry fade"} as a black cell`, () => {
+        const black = run({}, crossfade);
+        const off = run({ fixtureColour: { bar: "off" } }, crossfade);
+        expect(off, `${JSON.stringify(off)} vs ${JSON.stringify(black)}`).to.deep.equal(black);
+        if (crossfade) expect(black[4]![0]!, "half way, the red is in between").to.be.within(20, 235);
+      });
+    }
   });
-});
+}
 
 describe("« Éteint » under « highest » with tracks", () => {
   it("leaves the lyre lit by a look colouring it (black darkens nothing), its wheel on that colour", () => {
@@ -200,6 +215,121 @@ for (const tracks of [false, true]) {
       expect(dmx()[WASH + 15], "the halo is green").to.equal(255);
       show.go("off");
       expect(Array.from(dmx().slice(WASH + 14, WASH + 17))).to.deep.equal([0, 0, 0]);
+    });
+  });
+}
+
+for (const tracks of [false, true]) {
+  describe(`« Éteint » holds the dimmer and the shutter only where its black really wins (tracks ${tracks})`, () => {
+    it("opens the shutter of a lamp without a dimmer again under a look launched after it, under « highest », and never claps under a chaser", () => {
+      const { show, colour, dmx, tick } = setup(tracks);
+      const SHUTTER = SHUTTER_LAMP + 1;
+      colour("off", "#ffffff", { fixtureColour: { lamp: "off" } });
+      colour("red", "#ff0000");
+      show.go("off");
+      expect(dmx()[SHUTTER], "closed by « Blackout »").to.equal(8);
+      show.go("red");
+      expect(dmx()[SHUTTER], "the red look launched after opens it").to.equal(0);
+      show.stop("red");
+      show.saveSettings({ looksMerge: "highest" });
+      show.go("red");
+      show.stop("off");
+      show.go("off");
+      expect(dmx()[SHUTTER], "« highest »: a colour above 0 wins").to.equal(0);
+      show.stopAll();
+      show.saveSettings({ looksMerge: "last" });
+      show.go("off");
+      show.looks.put({ id: "chaser", name: "chaser", canvas: "all", technique: { kind: "pas", steps: [Array(8).fill("#ff0000"), Array(8).fill("#000000")] }, timing: { every: { seconds: 0.2 }, attack: 0, order: "loop", entryFade: 0, exitFade: 0 } });
+      show.go("chaser");
+      const seen = new Set<number>();
+      for (let t = 0; t < 1000; t += 50, tick(50)) seen.add(dmx()[SHUTTER]!);
+      expect([...seen], "the chaser's black steps never close it").to.deep.equal([0]);
+    });
+
+    it("leaves the shutter of a fixture with a dimmer alone, even one naming a closed value, and turns it off by its dimmer", () => {
+      const { show, colour, dmx } = setup(tracks);
+      colour("red", "#ff0000");
+      colour("off", "#ffffff", { fixtureColour: { ring: "off" } });
+      show.go("red");
+      show.go("off");
+      const b = dmx();
+      expect([b[RING], b[RING + 5]], "dimmer 0, shutter open").to.deep.equal([0, 0]);
+    });
+
+    for (const order of [["off", "raw"], ["raw", "off"]] as const) {
+      it(`opens the shutter of a fixture without a dimmer whose red another look writes raw (launched ${order.join(" then ")})`, () => {
+        const { show, dmx } = setup(tracks);
+        show.looks.put({ id: "off", name: "off", canvas: "all", technique: { kind: "plat", color: "#ffffff" }, fixtureColour: { par: "off" } });
+        show.looks.put({ id: "raw", name: "raw", canvas: "all", technique: { kind: "aucune" }, channels: { targets: [{ fixture: "par", offset: 0 }], steps: [[255]] } });
+        show.go("off");
+        expect(dmx()[SHUTTER_PAR + 3], "alone: closed").to.equal(8);
+        if (order[0] === "raw") {
+          show.stop("off");
+          show.go("raw");
+          show.go("off");
+        } else show.go("raw");
+        const b = dmx();
+        if (order[1] === "raw") expect([b[SHUTTER_PAR], b[SHUTTER_PAR + 3]], "the raw red on top: open").to.deep.equal([255, 0]);
+        else expect(b[SHUTTER_PAR + 3], tracks ? "under « off » laid on top, the raw red is covered: closed" : "a raw red always wins over painting: open").to.equal(tracks ? 8 : 0);
+      });
+    }
+
+    it("writes nothing on a shutter that names no closed value", () => {
+      const { show, colour, dmx } = setup(tracks);
+      const strobe = (out: Uint8Array) => out[BAR + 1]!;
+      colour("red", "#ff0000");
+      show.go("red");
+      const open = [strobe(dmx()), dmx()[OPEN_LAMP + 1]];
+      colour("off", "#ffffff", { fixtureColour: { bar: "off", open: "off" } });
+      show.go("off");
+      const b = dmx();
+      expect([strobe(b), b[OPEN_LAMP + 1]]).to.deep.equal(open);
+      expect(b[BAR], "the bar goes off by its dimmer").to.equal(0);
+    });
+
+    it("closes the shutter of a lamp without a dimmer only once the look turning it off is in at full weight", () => {
+      const { show, dmx, tick } = setup(tracks);
+      show.looks.put({ id: "off", name: "off", canvas: "all", technique: { kind: "plat", color: "#ffffff" }, fixtureColour: { lamp: "off" }, timing: { every: { beats: 1 }, attack: 0, order: "loop", entryFade: 1, exitFade: 0 } });
+      show.go("off");
+      tick(500);
+      expect(dmx()[SHUTTER_LAMP + 1], "half way in: still open, as under a black cell").to.equal(0);
+      tick(600);
+      expect(dmx()[SHUTTER_LAMP + 1], "in at full: closed").to.equal(8);
+    });
+
+    for (const order of [["off", "raw"], ["raw", "off"]] as const) {
+      it(`lights the bar as a black cell would when another look writes its red raw (launched ${order.join(" then ")})`, () => {
+        const light = (choice: Partial<Look>) => {
+          const { show, dmx } = setup(tracks);
+          show.looks.put({ id: "off", name: "off", canvas: "all", technique: { kind: "pas", steps: [["#ffffff", "#000000", "#ffffff", "#ffffff", "#ffffff", "#ffffff", "#ffffff", "#ffffff"]] }, ...choice });
+          show.looks.put({ id: "raw", name: "raw", canvas: "all", technique: { kind: "aucune" }, channels: { targets: [{ fixture: "bar", offset: 3 }], steps: [[255]] } });
+          for (const id of order) show.go(id);
+          return barLight(dmx());
+        };
+        expect(light({ fixtureColour: { bar: "off" } })).to.deep.equal(light({}));
+      });
+    }
+
+    for (const order of [["off", "halo"], ["halo", "off"]] as const) {
+      it(`keeps the shared dimmer of a wash up when a look colouring its halo wins it (launched ${order.join(" then ")})`, () => {
+        const { show, venue, dmx } = setup(tracks);
+        venue.canvases.put({ id: "halo", name: "halo", topology: "line", cells: 1, render: [{ from: 0, to: 0, targets: [{ fixture: "wash", head: 3 }] }] });
+        show.looks.put({ id: "halo", name: "halo", canvas: "halo", technique: { kind: "plat", color: "#00ff00" } });
+        show.looks.put({ id: "off", name: "off", canvas: "all", technique: { kind: "plat", color: "#ffffff" }, fixtureColour: { wash: "off" } });
+        for (const id of order) show.go(id);
+        const b = dmx();
+        if (order[1] === "halo") expect([b[WASH], b[WASH + 15]], "the halo wins: the dimmer stays up, the halo green").to.deep.equal([255, 255]);
+        else expect([b[WASH], b[WASH + 15]], "« off » wins every head").to.deep.equal([0, 0]);
+      });
+    }
+
+    it("dmx.explain does not count a raw colour the look's own choice drops as a colour for a dark dimmer", () => {
+      const { show } = setup(tracks);
+      show.looks.put({ id: "dark", name: "dark", canvas: "all", technique: { kind: "aucune" }, dimmerAlone: "dark", channels: { targets: [{ fixture: "bar", offset: 0 }], steps: [[150]] } });
+      show.looks.put({ id: "leave", name: "leave", canvas: "all", technique: { kind: "plat", color: "#0000ff" }, fixtureColour: { bar: "others" }, channels: { targets: [{ fixture: "bar", offset: 3 }], steps: [[200]] } });
+      show.go("dark");
+      show.go("leave");
+      expect(show.explainChannel(1, BAR + 1).rawLooks.find((l) => l.id === "dark")?.heldDark).to.equal(true);
     });
   });
 }

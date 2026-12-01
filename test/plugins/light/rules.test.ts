@@ -20,6 +20,7 @@ const fx: ResolvedFixture = {
   panMax: 540,
   tiltMax: 270,
   shutterOpen: new Map(),
+  shutterClosed: new Map(),
   lampOnly: false,
   levelDimmer: false,
 };
