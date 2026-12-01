@@ -1287,11 +1287,20 @@ async function oneDca(browser: Browser, name: string, limits: object | undefined
 }
 const FIT_NOW = `(() => { const f = document.querySelector(".dgrid .fader"); return { two: f.classList.contains("two-lines"), quiet: f.classList.contains("limits-quiet"), overflow: f.hasAttribute("data-overflow"), level: f.querySelector(".level-line").tabIndex, role: f.querySelector(".level-line").getAttribute("role") }; })()`;
 
-test("T8: a level that changes while it has the focus keeps the last resort measured at rest and focused", async ({ browser }) => {
+test("T8: a level that changes while it has the focus is still measured at rest and focused", async ({ browser }) => {
   await oneDca(browser, "Contres bleus et rouges du fond et encore quelques mots", LIMITS.scale, async (page, target) => {
     const level = page.locator(".dgrid .fader.limits-quiet .level-line");
     await level.tap();
     await expect(level).toBeFocused();
+    // only the rested level overflows: the percentage made wide, while the focused range (in its place) still fits
+    await page.addStyleTag({ content: ".cell .fader.limits-quiet:not(.probe-focus) .level-num { display: inline-block; min-width: 400px; }" });
+    await desk(page, "group.level", { id: target, level: 0.09 }); // one digit: a new measure, the focus held
+    await expect.poll(() => page.evaluate(FIT_NOW)).toMatchObject({ overflow: true });
+    await expect(level).toBeFocused(); // nothing moved the user's focus
+    await expect(level.locator(".limits-inline")).toBeVisible();
+    await page.addStyleTag({ content: ".cell .fader.limits-quiet .level-num { min-width: 0 !important; }" });
+    await desk(page, "group.level", { id: target, level: 1 });
+    await expect.poll(() => page.evaluate(FIT_NOW)).toMatchObject({ overflow: false });
     for (const to of [0.09, 1, 0.5]) {
       await desk(page, "group.level", { id: target, level: to });
       await page.waitForTimeout(400);
@@ -1301,6 +1310,20 @@ test("T8: a level that changes while it has the focus keeps the last resort meas
     }
     await page.evaluate("document.activeElement.blur()");
     expect(await page.evaluate(FIT_NOW)).toMatchObject({ quiet: true, overflow: false });
+  });
+});
+
+test("T12: a drag of the level from 0 to 100 % measures the cell only when the digits change", async ({ browser }) => {
+  await oneDca(browser, "Contres bleus et rouges du fond", undefined, async (page, target) => {
+    await desk(page, "group.level", { id: target, level: 0 });
+    await page.waitForTimeout(500);
+    const runs = () => page.evaluate(() => Number(document.querySelector(".dgrid .fader")!.getAttribute("data-fits") ?? 0));
+    const before = await runs();
+    for (let percent = 1; percent <= 100; percent++) await desk(page, "group.level", { id: target, level: percent / 100 });
+    await expect(page.locator(".dgrid .fader .level-num")).toHaveText("100%");
+    await page.waitForTimeout(300);
+    // 9 -> 10 and 99 -> 100 widen the level: three measures at most (and none for the other steps)
+    expect((await runs()) - before).toBeLessThanOrEqual(3);
   });
 });
 
