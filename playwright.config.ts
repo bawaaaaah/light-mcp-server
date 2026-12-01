@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { defineConfig } from "@playwright/test";
 import { makeRunDir, removeRunDir, sweepDeadRuns, testRoot } from "./test/setup/temp-root.js";
 
@@ -19,6 +20,12 @@ if (!process.env.UI_RUN_DIR) {
   process.env.UI_RUN_DIR = runDir;
   process.on("exit", () => removeRunDir(runDir));
 }
+// On a Mac that protects the data folder of an installed Firefox, Playwright's Firefox stops with « Could not find
+// profile folder »: unless MOZ_APP_DATA is given, it gets a folder of its own in the run directory (removed with it)
+if (process.platform === "darwin" && !process.env.MOZ_APP_DATA) {
+  process.env.MOZ_APP_DATA = join(process.env.UI_RUN_DIR, "firefox-data");
+  mkdirSync(process.env.MOZ_APP_DATA, { recursive: true });
+}
 export default defineConfig({
   testDir: "test/ui",
   testMatch: "*.spec.ts",
@@ -33,8 +40,7 @@ export default defineConfig({
   outputDir: "test-results",
   projects: [
     { name: "chromium", use: { browserName: "chromium" } },
-    // Firefox runs only the specs written for a gap between the browsers. On a Mac that protects the data folder of an
-    // installed Firefox, Playwright's Firefox stops with « Could not find profile folder »: give it another one with MOZ_APP_DATA=<dir>
+    // Firefox runs only the specs written for a gap between the browsers (its data folder: see MOZ_APP_DATA above)
     { name: "firefox", testMatch: "hover-peek-browsers.spec.ts", use: { browserName: "firefox" } },
   ],
   webServer: {
