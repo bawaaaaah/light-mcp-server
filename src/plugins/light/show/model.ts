@@ -280,6 +280,8 @@ export const SnapshotSchema = z.object({
   looks: z.array(z.string()).default([]),
   playbackHolds: PlaybackHoldsSchema.optional(),
   subLookHolds: SubLookHoldsSchema.optional(),
+  /** All active players, including adopted children, in launch order. */
+  lookOrder: z.array(z.string()).optional(),
   lookGuards: LookGuardsSchema.optional(),
   /** DCA levels and mutes, by group id. */
   groups: z.record(z.string(), z.object({ level: z.number().min(0).max(1), mute: z.boolean().default(false) })).prefault({}),

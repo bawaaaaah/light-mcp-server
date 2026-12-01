@@ -60,7 +60,7 @@ export type HeadOverrides = z.infer<typeof HeadOverridesSchema>;
  * T5 — the channels that follow the transitions (venue/tracks.ts, docs/specs/engine-effects-timing.md, « Pistes
  * fondables »). `enabled` is read on the fixture only: its channels then follow `fade` (absent or false: the engine
  * as before, to the byte). `fade`: the channels that fade, by their name in the definition (the same in every mode;
- * a fine channel follows its coarse one); every other channel jumps (at mid-fade in a crossfade).
+ * a fine channel follows its coarse one); every other channel jumps. An unchecked raw machine channel follows the last launch.
  */
 export const TrackOverridesSchema = z
   .object({

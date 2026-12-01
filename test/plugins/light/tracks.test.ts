@@ -124,7 +124,7 @@ describe("fadeable tracks in the engine (T5)", () => {
     expect([t.dmx()[0], t.dmx()[3]]).to.deep.equal([255, 255]);
   });
 
-  it("switches a jumping channel once, at mid-fade, while the ticked ones cross without a jump", () => {
+  it("switches the unchecked program at launch while the ticked light tracks cross smoothly", () => {
     const t = setup({ tracks: { fade: LIGHT } });
     t.show.looks.put(look("a", "#ff0000", {}, [[2, 0]]));
     t.show.looks.put(look("b", "#0000ff", { entryFade: 2 }, [[2, 200]]));
@@ -135,13 +135,13 @@ describe("fadeable tracks in the engine (T5)", () => {
     const program = rows.map((r) => r[1]!);
     const switched = program.findIndex((v) => v === 200);
     expect(program.slice(switched).every((v) => v === 200), "a single switch").to.equal(true);
-    expect(switched * 20).to.be.within(960, 1040); // at mid-fade (1 s of 2)
+    expect(switched).to.equal(0); // The raw machine channel belongs to B from the launch frame.
     const [dimmer, , red, blue] = steepest(rows);
     for (const s of [dimmer!, red!, blue!]) expect(s).to.be.at.most(bound(2, 2));
     expect(Math.min(...rows.map((r) => r[0]!))).to.be.at.least(250); // the dimmer never dips
   });
 
-  it("jumps on every channel when nothing is ticked: at once on entry, at mid-fade in a crossfade, at the end on exit", () => {
+  it("jumps on unchecked light channels at once on entry and at the end on exit", () => {
     const t = setup({ tracks: { fade: [] } });
     t.show.looks.put(look("a", "#ff0000", { entryFade: 2, exitFade: 2 }));
     t.show.go("a");
@@ -249,7 +249,7 @@ describe("fadeable tracks in the engine (T5)", () => {
     expect(t.show.strictBounds("a")).to.have.length(1);
   });
 
-  it("switches a mode channel only one of two crossing looks writes at mid-fade, both ways", () => {
+  it("holds the only unchecked program writer until it leaves the queue, or writes at launch if incoming", () => {
     for (const writer of ["a", "b"]) {
       const t = setup({ tracks: { fade: LIGHT } });
       t.show.looks.put(look("a", "#ff0000", {}, writer === "a" ? [[2, 200]] : []));
@@ -260,9 +260,9 @@ describe("fadeable tracks in the engine (T5)", () => {
       const program = sample(t, 2500, [2], (i) => i === 0 && t.show.go("b")).map((r) => r[0]!);
       const [from, to] = writer === "a" ? [200, 0] : [0, 200];
       const switched = program.findIndex((v) => v === to);
-      expect(program[0], writer).to.equal(from);
+      expect(switched * 20, writer).to.equal(writer === "a" ? 2000 : 0);
+      expect(program.slice(0, switched).every((v) => v === from), writer).to.equal(true);
       expect(program.slice(switched).every((v) => v === to), `${writer}: a single switch`).to.equal(true);
-      expect(switched * 20, writer).to.be.within(960, 1040);
     }
   });
 

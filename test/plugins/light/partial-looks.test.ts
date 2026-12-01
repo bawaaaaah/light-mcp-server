@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FolderStore } from "../../../src/plugins/light/data/store.js";
 import { Venue } from "../../../src/plugins/light/venue/venue.js";
+import { SnapshotSchema } from "../../../src/plugins/light/show/model.js";
 import { ShowRuntime } from "../../../src/plugins/light/show/runtime.js";
 
 /**
@@ -18,13 +19,13 @@ const DIM = 7;
 
 type Timing = { entryFade?: number; exitFade?: number };
 
-function setup() {
+function setup(tracks = false) {
   const dir = mkdtempSync(join(tmpdir(), "light-partial-"));
   const defs = join(dir, "fixtures");
   mkdirSync(defs);
   copyFileSync(new URL("../../fixtures/gobo-spot.qxf", import.meta.url), join(defs, "gobo-spot.qxf"));
   const venue = new Venue(new FolderStore(join(dir, "venue")), [defs]);
-  venue.fixtures.put({ id: "spot", name: "spot", manufacturer: "Test", model: "Gobo Spot", mode: "Standard", universe: 1, address: 1 });
+  venue.fixtures.put({ id: "spot", name: "spot", manufacturer: "Test", model: "Gobo Spot", mode: "Standard", universe: 1, address: 1, ...(tracks ? { overrides: { tracks: { enabled: true, fade: ["Dimmer"] } } } : {}) });
   venue.canvases.put({ id: "all", name: "all", topology: "line", cells: 1, render: [{ from: 0, to: 0, targets: [{ fixture: "spot", head: -1 }] }] });
   let now = 0;
   const show = new ShowRuntime(new FolderStore(join(dir, "show")), venue, { state: () => ({ beats: now / 500 }) }, () => now);
@@ -92,6 +93,51 @@ describe("partial looks: raw machine channels, the last launched wins", () => {
     expect(dmx().gobo).to.equal(0);
   });
 
+  for (const tracks of [false, true]) {
+    it(`recalls an adopted child at its original launch rank (tracks ${tracks})`, () => {
+      const { show, partial, dmx } = setup(tracks);
+      partial("child", { [GOBO]: 30 });
+      partial("independent", { [GOBO]: 20 });
+      for (const id of ["old-parent", "new-parent"]) {
+        show.looks.put({ id, name: id, canvas: "all", technique: { kind: "aucune" }, subLooks: [{ look: "child", restart: "continue" }] });
+      }
+      show.go("old-parent");
+      show.go("independent");
+      show.go("new-parent");
+      show.stop("old-parent");
+      expect(show.heldBy("child")).to.deep.equal(["new-parent"]);
+      expect(dmx().gobo).to.equal(20);
+
+      const saved = SnapshotSchema.parse(JSON.parse(JSON.stringify({ id: "saved", name: "Saved", ...show.captureSnapshot(false) })));
+      expect(show.applySnapshot(saved).skipped).to.deep.equal([]);
+      expect(dmx().gobo).to.equal(20);
+      show.stop("independent");
+      expect(dmx().gobo).to.equal(30);
+      show.go("independent");
+      expect(dmx().gobo).to.equal(20);
+    });
+  }
+
+  for (const tracks of [false, true]) {
+    it(`ranks outgoing gobos by launch even when the groups release them in reverse order (tracks ${tracks})`, () => {
+      const { show, partial, dmx, advance } = setup(tracks);
+      partial("first", { [GOBO]: 30 }, { exitFade: 2 });
+      partial("second", { [GOBO]: 20 }, { exitFade: 1 });
+      partial("incoming", { [PRISM]: 80 }, { entryFade: 2 });
+      show.groups.put({ id: "a", name: "A", exclusive: true, members: { looks: ["second", "incoming"] } });
+      show.groups.put({ id: "b", name: "B", exclusive: true, members: { looks: ["first", "incoming"] } });
+      show.go("first");
+      show.go("second");
+      show.go("incoming");
+      advance(250);
+      expect(dmx().gobo).to.equal(20);
+      show.stop("incoming");
+      expect(dmx().gobo).to.equal(20);
+      advance(1000);
+      expect(dmx().gobo).to.equal(30);
+    });
+  }
+
   it("the prism is a machine channel like the gobo: the last launched wins", () => {
     const { show, partial, dmx } = setup();
     partial("p1", { [PRISM]: 200 });
@@ -144,7 +190,7 @@ describe("partial looks: the dimmer", () => {
     expect(dmx()).to.deep.equal({ wheel: 0, gobo: 20, prism: 0, dim: 0 }); // nothing paints: the fixture stays dark
   });
 
-  it("the grand master and the DCAs dose a dimmer look, a gobo is not dosed", () => {
+  it("a DCA doses a dimmer look and leaves the gobo byte intact", () => {
     const { show, colour, partial, dmx } = setup();
     colour("red", "#ff0000");
     partial("d60", { [DIM]: 153, [GOBO]: 20 });
@@ -158,16 +204,29 @@ describe("partial looks: the dimmer", () => {
     expect(dmx().dim).to.equal(153);
   });
 
-  it("a dimmer look in an exit fade keeps its place until it is gone, then gives the painted dimmer back", () => {
-    const { show, colour, partial, dmx, advance } = setup();
-    colour("red", "#ff0000");
-    partial("d60", { [DIM]: 153 }, { exitFade: 2 });
-    show.go("red");
+  it("the grand master alone doses the raw dimmer and leaves the gobo byte intact", () => {
+    const { show, partial, dmx } = setup();
+    partial("d60", { [DIM]: 153, [GOBO]: 20 });
     show.go("d60");
-    show.stop("d60");
-    advance(1000);
-    expect(dmx().dim).to.be.within(153, 255);
-    advance(3000);
-    expect(dmx().dim).to.equal(255);
+    expect(dmx()).to.include({ dim: 153, gobo: 20 });
+    show.saveSettings({ grandMaster: 0.25 });
+    expect(dmx()).to.include({ dim: 38, gobo: 20 });
   });
+
+  for (const tracks of [false, true]) {
+    it(`a dimmer exit smoothly returns to the painted level (tracks ${tracks})`, () => {
+      const { show, colour, partial, dmx, advance } = setup(tracks);
+      colour("red", "#ff0000");
+      partial("d60", { [DIM]: 153 }, { exitFade: 2 });
+      show.go("red");
+      show.go("d60");
+      expect(dmx().dim).to.equal(153);
+      show.stop("d60");
+      expect(dmx().dim).to.equal(153);
+      for (const expected of [169, 204, 239, 255]) {
+        advance(500);
+        expect(dmx().dim).to.equal(expected);
+      }
+    });
+  }
 });

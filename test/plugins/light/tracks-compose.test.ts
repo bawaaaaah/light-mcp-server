@@ -12,7 +12,7 @@ function venue(): Venue {
   const dir = mkdtempSync(join(tmpdir(), "light-tracks-"));
   const defs = join(dir, "fixtures");
   mkdirSync(defs);
-  for (const f of ["bar4.qxf", "spot.qxf", "wheel-spot.qxf"]) copyFileSync(new URL(`../../fixtures/${f}`, import.meta.url), join(defs, f));
+  for (const f of ["bar4.qxf", "spot.qxf", "wheel-spot.qxf", "gobo-spot.qxf"]) copyFileSync(new URL(`../../fixtures/${f}`, import.meta.url), join(defs, f));
   // a dimmer and a 16-bit zoom
   writeFileSync(
     join(defs, "zoom-par.qxf"),
@@ -22,6 +22,7 @@ function venue(): Venue {
   v.fixtures.put({ id: "bar", name: "Bar", manufacturer: "Test", model: "Bar 4", mode: "15 Channel", universe: 1, address: 1 });
   v.fixtures.put({ id: "spot", name: "Spot", manufacturer: "Test", model: "Spot 7", mode: "Standard", universe: 1, address: 100 });
   v.fixtures.put({ id: "lamp", name: "Lamp", manufacturer: "Test", model: "Wheel Spot", mode: "Standard", universe: 1, address: 200 });
+  v.fixtures.put({ id: "gobo", name: "Gobo", manufacturer: "Test", model: "Gobo Spot", mode: "Standard", universe: 1, address: 250 });
   v.fixtures.put({ id: "zoom", name: "Zoom", manufacturer: "Test", model: "Zoom Par", mode: "3 Channel", universe: 1, address: 300 });
   return v;
 }
@@ -108,7 +109,7 @@ describe("fadeable tracks: composition (composeTracks)", () => {
     const layers = [layer("a", 1, { raw: [[2, 20]] }), layer("b", 1, { raw: [[2, 120]] }),
       layer("c", 0.25, { raw: [[2, 180]] })];
     expect(composeTracks(r, t, layers, opts).get(2)).to.equal(135);
-    expect(composeTracks(r, t, layers, { ...opts, merge: "highest" }).get(2)).to.equal(120);
+    expect(composeTracks(r, t, layers, { ...opts, merge: "highest" }).get(2)).to.equal(135);
   });
 
   it("holds an intervening program until the incoming look outweighs its masked predecessor", () => {
@@ -122,24 +123,24 @@ describe("fadeable tracks: composition (composeTracks)", () => {
     }
   });
 
-  it("selects only visible programs when a protected HTP transition cuts", () => {
+  it("cuts a protected machine transition towards the last launch even in highest merge", () => {
     const r = resolved(venue(), "bar");
     const t = tracks(r, ["Program"]);
     t.ranges = new Map([[2, [{ offset: 2, min: 150, max: 160 }]]]);
     for (const w of [0.25, 0.99, 1]) {
       const layers = [layer("a", 1, { raw: [[2, 120]] }), layer("b", 1, { raw: [[2, 20]] }),
         layer("c", w, { raw: [[2, 200]] })];
-      expect(composeTracks(r, t, layers, { ...opts, merge: "highest" }).get(2)).to.equal(w < 1 ? 120 : 200);
+      expect(composeTracks(r, t, layers, { ...opts, merge: "highest" }).get(2)).to.equal(200);
     }
   });
 
-  it("preserves a crossfade whose low programs are covered by a full higher sheet", () => {
+  it("cuts a crossfade across a protected program even with an independent program underneath", () => {
     const r = resolved(venue(), "bar");
     const t = tracks(r, ["Program"]);
     t.ranges = new Map([[2, [{ offset: 2, min: 50, max: 60 }]]]);
     const layers = [layer("a", 1, { raw: [[2, 140]] }), layer("x", 0.1, { look: "b", raw: [[2, 10]] }),
       layer("x", 0.9, { look: "c", raw: [[2, 220]] })];
-    expect(composeTracks(r, t, layers, { ...opts, merge: "highest" }).get(2)).to.equal(199);
+    expect(composeTracks(r, t, layers, { ...opts, merge: "highest" }).get(2)).to.equal(220);
   });
 
   it("keeps the winning coarse and fine bytes together across a forbidden coarse range", () => {
@@ -174,13 +175,32 @@ describe("fadeable tracks: composition (composeTracks)", () => {
     expect([out.get(0), out.get(2), out.get(3)]).to.deep.equal([255, 200, 255]);
   });
 
-  it("switches a jumping channel at mid-fade in a crossfade (one sheet: the heaviest; on equal weights the later)", () => {
-    const r = resolved(venue(), "bar");
-    const at = (w: number) => composeTracks(r, tracks(r, LIGHT), [layer("x:b", 1 - w, { look: "a", colors: [RED], raw: [[2, 0]] }), layer("x:b", w, { look: "b", colors: [BLUE], raw: [[2, 200]] })], opts).get(2);
-    expect(at(0.4)).to.equal(0);
-    expect(at(0.5)).to.equal(200);
-    expect(at(0.6)).to.equal(200);
+  it("gives an unchecked gobo to the last launched look at the start of a crossfade", () => {
+    const r = resolved(venue(), "gobo");
+    // The 2026-11-30 decision supersedes the T5 midpoint for unchecked raw machine channels.
+    for (const merge of ["last", "highest"] as const) {
+      const at = (w: number) => composeTracks(r, tracks(r, ["Dimmer"]), [layer("x:b", 1 - w, { look: "a", raw: [[5, 30]] }), layer("x:b", w, { look: "b", raw: [[5, 20]] })], { ...opts, merge }).get(5);
+      expect([at(0), at(0.25), at(0.5)]).to.deep.equal([20, 20, 20]);
+    }
   });
+
+  for (const merge of ["last", "highest"] as const) for (const fade of [[], ["Dimmer"]]) {
+    it(`keeps raw dimmers HTP and above painted dimmers (${merge}, ${fade.length ? "ticked" : "unchecked"})`, () => {
+      const r = resolved(venue(), "lamp");
+      const bright = layer("bright", 1, { colors: [RED] });
+      const dark = layer("dark", 1, { colors: [[-1, { red: 0.3 }]] });
+      const high = layer("high", 1, { raw: [[3, 153]] });
+      const low = layer("low", 1, { raw: [[3, 102]] });
+      const read = (...layers: TrackLayer[]) => composeTracks(r, tracks(r, fade), layers, { ...opts, merge }).get(3);
+      expect(read(high, low)).to.equal(153);
+      expect(read(low, high)).to.equal(153);
+      expect(read(high, bright)).to.equal(153);
+      expect(read(bright, high)).to.equal(153);
+      expect(read(dark, high)).to.equal(153);
+      expect(read(bright)).to.equal(255);
+      expect(read(dark)).to.be.closeTo(76.5, 1e-9);
+    });
+  }
 
   it("crossfades the ticked channels without a dip and without a jump", () => {
     const r = resolved(venue(), "bar");
@@ -201,10 +221,10 @@ describe("fadeable tracks: composition (composeTracks)", () => {
     expect(out.get(3)).to.equal(255); // the colours still A's: B weighs nothing yet
   });
 
-  it("keeps the heaviest across sheets with « highest »", () => {
+  it("uses the last launch even across sheets with « highest »", () => {
     const r = resolved(venue(), "bar");
     const out = composeTracks(r, tracks(r, LIGHT), [layer("look:a", 1, { raw: [[2, 50]] }), layer("look:b", 0.3, { raw: [[2, 200]] })], { ...opts, merge: "highest" });
-    expect(out.get(2)).to.equal(50);
+    expect(out.get(2)).to.equal(200);
   });
 
   it("glides another ticked channel from one value to the other and holds it while a look leaves alone", () => {
@@ -212,6 +232,15 @@ describe("fadeable tracks: composition (composeTracks)", () => {
     const t = tracks(r, [...LIGHT, "Program"]);
     expect(composeTracks(r, t, [layer("x:b", 0.5, { raw: [[2, 100]] }), layer("x:b", 0.5, { raw: [[2, 200]] })], opts).get(2)).to.be.closeTo(150, 1e-9);
     expect(composeTracks(r, t, [layer("exit:a", 0.2, { raw: [[2, 100]] })], opts).get(2)).to.be.closeTo(100, 1e-9);
+  });
+
+  it("glides a ticked machine channel to the last launch even in highest merge", () => {
+    const r = resolved(venue(), "bar");
+    const read = (weight: number) => composeTracks(r, tracks(r, ["Program"]), [
+      layer("first", 1, { raw: [[2, 200]] }),
+      layer("last", weight, { raw: [[2, 100]] }),
+    ], { ...opts, merge: "highest" }).get(2);
+    expect([read(0), read(0.5), read(1)]).to.deep.equal([200, 150, 100]);
   });
 
   it("rests at the show's values without a layer, and never divides by a light of 0", () => {
@@ -242,13 +271,13 @@ describe("fadeable tracks: composition (composeTracks)", () => {
     expect(composeTracks(r, t, [layer("look:a", 1, { raw: [[0, 200]], level: light.map((o) => [o, 0.5]) })], opts).get(0)).to.equal(100);
   });
 
-  it("switches a mode channel only one look writes at mid-fade too: the other counts at the channel's rest", () => {
+  it("holds an unchecked mode channel until its sole writer leaves the queue", () => {
     const r = resolved(venue(), "bar");
     const t = tracks(r, LIGHT);
     const at = (w: number, aWrites: boolean) =>
       composeTracks(r, t, [layer("x:b", 1 - w, { look: "a", colors: [RED], ...(aWrites ? { raw: [[2, 200]] as [number, number][] } : {}) }), layer("x:b", w, { look: "b", colors: [BLUE], ...(aWrites ? {} : { raw: [[2, 200]] as [number, number][] }) })], opts).get(2);
-    expect([at(0.1, true), at(0.4, true), at(0.6, true), at(0.9, true)]).to.deep.equal([200, 200, 0, 0]);
-    expect([at(0.1, false), at(0.4, false), at(0.6, false), at(0.9, false)]).to.deep.equal([0, 0, 200, 200]);
+    expect([at(0.1, true), at(0.4, true), at(0.6, true), at(0.9, true)]).to.deep.equal([200, 200, 200, 200]);
+    expect([at(0.1, false), at(0.4, false), at(0.6, false), at(0.9, false)]).to.deep.equal([200, 200, 200, 200]);
     // a look that leaves alone still holds it to the end
     expect(composeTracks(r, t, [layer("exit:a", 0.05, { colors: [RED], raw: [[2, 200]] })], opts).get(2)).to.equal(200);
   });

@@ -15,6 +15,8 @@ export const LiveSnapshotSchema = z.object({
   looks: z.array(z.string()).default([]),
   playbackHolds: PlaybackHoldsSchema.optional(),
   subLookHolds: SubLookHoldsSchema.optional(),
+  /** All active players, including adopted children, in launch order. */
+  lookOrder: z.array(z.string()).optional(),
   lookGuards: LookGuardsSchema.optional(),
   blackout: z.boolean().default(false),
   setlist: z.string().optional(),

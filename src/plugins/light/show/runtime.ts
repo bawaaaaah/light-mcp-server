@@ -303,6 +303,8 @@ export class ShowRuntime {
   private faderGlide = new Glide();
   get glide(): Glide { return this.faderGlide; }
   private playback = new Playback();
+  /** The saved player ranks during recall, independent of the order in which the graph is replayed. */
+  private recalledRanks: Map<string, number> | undefined;
   /** During a synchronous recall only: the edges that really played, and the relative order of their parents. */
   private recalling: Map<string, { order: number; children: Set<string>; blocked: Set<string> }> | undefined;
   private get active(): Map<string, ActiveLook> { return this.playback.active; }
@@ -692,29 +694,33 @@ export class ShowRuntime {
   }
 
   /** The independent roots only, in their original launch order. Replay their ownership along with them. */
-  captureRoots(): Pick<Snapshot, "looks" | "playbackHolds" | "subLookHolds" | "lookGuards"> {
+  captureRoots(): Pick<Snapshot, "looks" | "playbackHolds" | "subLookHolds" | "lookGuards" | "lookOrder"> {
     const looks = Array.from(this.active.keys()).filter((id) => this.playback.owners.isRoot(id));
     const subLookHolds = Array.from(this.active.values()).filter((a) => a.look.subLooks?.length).sort((a, b) => a.order - b.order).map((a) => ({
       parent: a.look.id,
       children: (a.look.subLooks ?? []).filter((link) => this.heldBy(link.look).includes(a.look.id)).map((link) => link.look),
       ...(a.blockedLinks.size ? { blocked: Array.from(a.blockedLinks) } : {}),
     }));
+    const lookOrder = [...this.active.values()].sort((a, b) => (this.launchOrder.get(a.player) ?? a.order) - (this.launchOrder.get(b.player) ?? b.order)).map((a) => a.look.id);
     const playbackHolds = this.playback.owners.playbackHolds();
     const guards = looks.flatMap((id) => {
       const guard = this.active.get(id)?.look.subLooks?.length ? this.playback.owners.savedGuards(id) : undefined;
       return guard ? [[id, guard] as const] : [];
     });
-    return { looks, subLookHolds, ...(guards.length ? { lookGuards: Object.fromEntries(guards) } : {}), ...(this.groups.list().some((g) => g.playback) ? { playbackHolds } : {}) };
+    return { looks, subLookHolds, lookOrder, ...(guards.length ? { lookGuards: Object.fromEntries(guards) } : {}), ...(this.groups.list().some((g) => g.playback) ? { playbackHolds } : {}) };
   }
 
   /** Remember suppressed links as well as roots. An older snapshot has no edge list and follows the definitions. */
-  restoreRoots(roots: Pick<Snapshot, "looks" | "playbackHolds" | "subLookHolds" | "lookGuards">, caller: LaunchCaller = {}, legacyMasters = false): string[] {
+  restoreRoots(roots: Pick<Snapshot, "looks" | "playbackHolds" | "subLookHolds" | "lookGuards" | "lookOrder">, caller: LaunchCaller = {}, legacyMasters = false): string[] {
     const before = this.recalling;
+    const beforeRanks = this.recalledRanks;
     try {
       this.recalling = roots.subLookHolds && new Map(roots.subLookHolds.map(({ parent, children, blocked }) => [parent, { children: new Set(children), blocked: new Set(blocked), order: ++this.launches }]));
+      this.recalledRanks = roots.lookOrder && new Map(roots.lookOrder.map((id) => [id, ++this.launches]));
       return this.replayRoots(roots, caller, legacyMasters && !roots.subLookHolds && !roots.playbackHolds);
     } finally {
       this.recalling = before;
+      this.recalledRanks = beforeRanks;
     }
   }
 
@@ -895,7 +901,7 @@ export class ShowRuntime {
       const rank = from > 0 && again ? this.launchOrder.get(again.player) : undefined;
       const order = ++this.launches;
       a = { look, player, settings, order: this.recalling?.get(id)?.order ?? order, priority: order, wasHeld: Boolean(link), caller: walk.caller, blockedLinks: new Set() };
-      this.launchOrder.set(player, order);
+      this.launchOrder.set(player, this.recalledRanks?.get(id) ?? order);
       this.active.set(id, a);
       this.playback.parked.delete(id);
       this.releasing.delete(id);
@@ -2470,6 +2476,7 @@ export class ShowRuntime {
       raw.set(t.fixture, (raw.get(t.fixture) ?? new Map<number, number>()).set(t.offset, row[k] ?? 0));
     });
     const included = doses.isIncluded(look.id);
+    const queued = this.active.get(look.id)?.player !== player;
     for (const f of trackFixtures.keys()) {
       const colors = excluded.has(f) ? undefined : painted?.get(f);
       const own = raw.get(f);
@@ -2481,7 +2488,7 @@ export class ShowRuntime {
           const l = doses.lookLevel(look.id, f, o);
           if (l !== 1) (level ??= new Map()).set(o, l);
         }
-      const layer: TrackLayer = { look: look.id, sheet, weight, raw: own ?? new Map(), ...(colors ? { colors } : {}), ...(level ? { level } : {}) };
+      const layer: TrackLayer = { ...(queued ? { queued } : {}), look: look.id, sheet, weight, raw: own ?? new Map(), ...(colors ? { colors } : {}), ...(level ? { level } : {}) };
       pass.ranks.set(layer, rank);
       const stack = frame.tracks.get(f);
       if (stack) stack.push(layer);
@@ -2508,13 +2515,15 @@ export class ShowRuntime {
     }
     if (!look.channels || !row) return;
     const included = doses.isIncluded(look.id);
+    const rank = this.launchOrder.get(player) ?? 0;
+    const queued = this.active.get(look.id)?.player !== player;
     look.channels.targets.forEach((t, k) => {
       // a fixture with tracks keeps only its raw pan/tilt and offsets past its mode here (verbatim): the rest rides on its layers
       const verbatim = trackFixtures.get(t.fixture);
       if (verbatim && !verbatim(t.offset)) return;
       const byOffset = lookChannels.get(t.fixture) ?? new Map<number, RawWrite[]>();
       const level = included ? doses.lookLevel(look.id, t.fixture, t.offset) : 1;
-      byOffset.set(t.offset, [...(byOffset.get(t.offset) ?? []), { value: row[k] ?? 0, weight, look: look.id, sheet, ...(level === 1 ? {} : { level }) }]);
+      byOffset.set(t.offset, [...(byOffset.get(t.offset) ?? []), { value: row[k] ?? 0, weight, look: look.id, sheet, rank, queued, ...(level === 1 ? {} : { level }) }]);
       lookChannels.set(t.fixture, byOffset);
     });
   }

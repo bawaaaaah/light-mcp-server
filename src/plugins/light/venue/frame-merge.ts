@@ -54,6 +54,8 @@ export interface RawWrite {
   look: string;
   sheet: string;
   level?: number;
+  rank?: number;
+  queued?: boolean;
 }
 
 /**
@@ -124,12 +126,18 @@ export function rawLevelApplies(channel: "dimmer" | "colour" | "machine", look: 
 
 /**
  * The value a machine channel (a wheel, a prism, a macro, a speed) holds, verbatim: the last launched wins, like a colour
- * and the movement (decision of 2026-11-30). The writes come in composition order — the looks fading out first, then
- * those leaving under an incoming look, then the playing ones in launch order — so the last write is the last launched
- * look still playing, and a look that is leaving never takes the channel back. When it stops, the one before it holds
- * it again. A dimmer or a colour offset is not read here (rawOver: the highest wins, dosed by its weight).
+ * and the movement (decision of 2026-11-30). Active writers have priority over any queue. Within either class the
+ * launch rank wins, even when several outgoing looks were released in group member order.
  */
-export const rawValue = (writes: readonly RawWrite[]): number => writes.at(-1)?.value ?? 0;
+export function rawValue(writes: readonly RawWrite[]): number {
+  let winner: RawWrite | undefined;
+  for (const write of writes) {
+    if (!winner || (Boolean(write.queued) === Boolean(winner.queued)
+      ? (write.rank ?? 0) >= (winner.rank ?? 0)
+      : !write.queued)) winner = write;
+  }
+  return winner?.value ?? 0;
+}
 
 /** fixtureId → head (-1 = whole fixture) → colour: the colours of a frame (AttributeFrame.colors) or of one look. */
 export type FrameColors = Map<string, Map<number, Color>>;

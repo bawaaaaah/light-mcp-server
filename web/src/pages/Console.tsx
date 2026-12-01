@@ -38,7 +38,7 @@ interface Explain extends Pick<ChannelExplanation, "blockedBy"> {
   /** `level`: what the groups including the look give it on this fixture, when below 100 %. */
   rawLooks: { id: string; name: string; leaving?: true; level?: number }[];
   clamps: { rule: string; name?: string; from: number; to: number }[];
-  /** On a fixture whose tracks are enabled (T5): whether this channel follows the fades or jumps at mid-fade. */
+  /** On a fixture whose tracks are enabled (T5): whether this channel follows the fades or jumps. */
   track?: "fade" | "jump";
   /** A pan/tilt channel: who places that axis in the motion layer, the glide under way, and who it masks. */
   motion?: {

@@ -123,7 +123,7 @@ describe("fadeable tracks: a look leaving through a crossfade stays under the lo
     expect(overSheets([c("x", 0, 60, 0), c("c", 1, 250, 1), c("x", 1, 10, 2)], "last", 0).value).to.equal(10);
   });
 
-  it("crosses A to B under a look C launched in between without lifting A over C: no jump of the dimmer nor of the light", () => {
+  it("crosses A to B while its outgoing raw dimmer fades back to the painted level", () => {
     const frames = play({
       looks: [painted("a", "#ff0000", [[0, 60]]), painted("c", "#00ff00"), painted("b", "#0000ff")],
       exclusive: ["a", "b"],
@@ -133,8 +133,8 @@ describe("fadeable tracks: a look leaving through a crossfade stays under the lo
         [6000, "go", "b"],
       ],
     });
-    expect(at(frames, 5980).slice(0, 6)).to.deep.equal([255, 0, 0, 0, 255, 0]);
-    expect(at(frames, 6000).slice(0, 6)).to.deep.equal([255, 0, 0, 0, 255, 0]);
+    expect(at(frames, 5980).slice(0, 6)).to.deep.equal([60, 0, 0, 0, 255, 0]);
+    expect(at(frames, 6000).slice(0, 6)).to.deep.equal([60, 0, 0, 0, 255, 0]);
     expect(steepest(frames).dimmer).to.be.at.most(SMOOTH);
     expect(steepest(frames).light).to.be.at.most(SMOOTH);
     expect(at(frames, 10000).slice(0, 6)).to.deep.equal([255, 0, 0, 0, 0, 255]);
@@ -151,8 +151,9 @@ describe("fadeable tracks: a look leaving through a crossfade stays under the lo
       ],
     });
     expect(path(frames, 2)).to.deep.equal([10, 20, 30]);
-    // at mid-fade (2 s from 6000 ms)
-    expect(at(frames, 6980)[2]).to.equal(20);
+    // The unchecked program follows the incoming look from its launch.
+    expect(at(frames, 5980)[2]).to.equal(20);
+    expect(at(frames, 6000)[2]).to.equal(30);
     expect(at(frames, 7040)[2]).to.equal(30);
     const c = (sheet: string, weight: number, value: number, order: number) => ({ sheet, weight, value, order });
     expect(dominantLayer([c("x", 0.8, 10, 0), c("c", 1, 20, 1), c("x", 0.2, 30, 2)], "last")!.value).to.equal(20);
@@ -357,8 +358,8 @@ describe("fadeable tracks: a look coming back in two layers is still one look (T
     tail: 7000,
   });
   for (const merge of ["last", "highest"] as const) {
-    it(`never gives a jumping channel to the look it releases while it is still the heavier (« ${merge} »)`, () => {
-      // back before mid-fade: a never stopped being the heavier, nothing switches — whatever the fades
+    it(`gives a jumping channel back immediately on a reprise before mid-fade (« ${merge} »)`, () => {
+      // Each launch takes the channel immediately, even when its entry is still lighter.
       for (const [entry, exit] of [
         [0.5, 5],
         [1, 2],
@@ -367,13 +368,13 @@ describe("fadeable tracks: a look coming back in two layers is still one look (T
       ] as [number, number][]) {
         for (const ticked of [undefined, ["Dimmer"], []]) {
           const frames = play({ ...back(900, entry, exit, ticked), merge });
-          expect(path(frames, 2), `Program, entry ${entry} exit ${exit}, ticked ${ticked?.join("+") ?? "light"}`).to.deep.equal([50]);
+          expect(path(frames, 2), `Program, entry ${entry} exit ${exit}, ticked ${ticked?.join("+") ?? "light"}`).to.deep.equal([50, 200, 50]);
           if (ticked) expect([path(frames, 3), path(frames, 4)], `colours, entry ${entry} exit ${exit}`).to.deep.equal([[255], [0]]);
         }
       }
     });
 
-    it(`switches a jumping channel once each way when it comes back past mid-fade, with no chatter (« ${merge} »)`, () => {
+    it(`switches a jumping channel once each way on a later reprise (« ${merge} »)`, () => {
       for (const [entry, exit] of [
         [1, 1],
         [2, 0],
@@ -381,8 +382,7 @@ describe("fadeable tracks: a look coming back in two layers is still one look (T
       ] as [number, number][])
         for (const ms of [1000, 1100, 1500]) {
           const program = path(play({ ...back(ms, entry, exit), merge }), 2);
-          // right at mid-fade the weights are equal: b may not have taken the channel yet
-          expect(program, `entry ${entry} exit ${exit}, back after ${ms} ms`).to.deep.equal(ms === 1000 && program.length === 1 ? [50] : [50, 200, 50]);
+          expect(program, `entry ${entry} exit ${exit}, back after ${ms} ms`).to.deep.equal([50, 200, 50]);
         }
     });
   }
