@@ -70,14 +70,15 @@ export function remembered(): boolean {
  * `#user=<role>&pin=<PIN>` (share link, Settings) with a PIN. Read once, then wiped from the
  * address bar and its history entry. A fragment never reaches the server or its logs.
  */
-const link = /^#(token|user|pin)=/.test(location.hash) ? new URLSearchParams(location.hash.slice(1)) : null;
+export const SIGN_IN_LINK = /^#(token|user|pin)=/;
+const link = SIGN_IN_LINK.test(location.hash) ? new URLSearchParams(location.hash.slice(1)) : null;
 if (link) history.replaceState(null, "", location.pathname + location.search);
 const linkToken = link?.get("token");
 const linkPin = link?.get("pin") ? { pin: link.get("pin")!, user: link.get("user") ?? undefined } : null;
 if (linkToken) setToken(linkToken);
 // Pasted into a tab already on the app, a link only changes the fragment: reload to read it.
 window.addEventListener("hashchange", () => {
-  if (/^#(token|user|pin)=/.test(location.hash)) location.reload();
+  if (SIGN_IN_LINK.test(location.hash)) location.reload();
 });
 
 /** A sign-in link for a user: anyone who opens it enters with that role (until the PIN changes). */

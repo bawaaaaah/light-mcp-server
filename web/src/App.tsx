@@ -1,5 +1,5 @@
 import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode, type ReactElement } from "react";
-import { ApiError, can, keysUsableHere, lightState, login, loginUsers, loginWithKey, loginWithToken, logout, onSignedOut, rememberOnDevice, remembered, restoreSession, setApiLang, switchInProgress, unreachable, type Role } from "./api";
+import { ApiError, can, SIGN_IN_LINK, keysUsableHere, lightState, login, loginUsers, loginWithKey, loginWithToken, logout, onSignedOut, rememberOnDevice, remembered, restoreSession, setApiLang, switchInProgress, unreachable, type Role } from "./api";
 import { initialLang, roleLabel, TEXTS, type Lang, type Texts } from "./i18n";
 import { control, stream } from "./ws";
 import { useTopic } from "./hooks/useTopic";
@@ -307,6 +307,8 @@ export function App(): ReactElement | null {
   // The back button, a swipe or an address typed in this tab only change the hash.
   useEffect(() => {
     const follow = () => {
+      // a sign-in link pasted into this tab: api.ts reloads the page to read it, and it must reach the reload as it is
+      if (SIGN_IN_LINK.test(location.hash)) return;
       const next = location.hash.slice(1) as Page;
       if (next === pageRef.current) return;
       // a window is open (an editor, the drawer): back closes it the way its own buttons would (asking before a draft is lost),
