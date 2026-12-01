@@ -45,12 +45,16 @@ describe("web visualizer (Visualiser)", () => {
     const held = [frame(2, 0, "#000000"), frame(6, 0, "#000000")];
     expect(nextWindow(held, 4)).to.equal(undefined);
     expect(nextWindow(held, 4.6)).to.deep.equal({ from: 6.1, span: 4, step: 0.1 });
-    expect(mergeFrames(held, [frame(6.1, 0, "#000000"), frame(6, 1, "#000000")], 5).map((f) => [f.t, f.fixtures.spot!.pan])).to.deep.equal([[6, 1], [6.1, 0]]);
+    // a window refused for this edit is not asked again (no request on every animation frame)
+    expect(nextWindow(held, 4.6, 6.1)).to.equal(undefined);
+    expect(nextWindow(held, 4.6, 2)).to.deep.equal({ from: 6.1, span: 4, step: 0.1 });
+    expect(mergeFrames(held, [frame(6.2, 0, "#000000"), frame(6.1, 0, "#000000"), frame(6, 1, "#000000")], 5).map((f) => [f.t, f.fixtures.spot!.pan])).to.deep.equal([[6, 1], [6.1, 0], [6.2, 0]]);
   });
 
   it("says a fixture left to other looks, dark or lit", () => {
     expect(fixtureState({ colors: ["#000000"], untouched: true })).to.equal("untouched");
     expect(fixtureState({ colors: ["#ff0000"], level: 0 })).to.equal("dark");
     expect(fixtureState({ colors: ["#ff0000"], level: 1 })).to.equal("lit");
+    expect(fixtureState({ colors: ["#00ff00"], untouched: true })).to.equal("lit"); // left by the look, lit by a sub-look
   });
 });

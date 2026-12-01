@@ -62,11 +62,17 @@ async function openEditor(page: Page): Promise<Locator> {
 
 const head = (editor: Locator) => editor.locator('[data-testid="visu-head"][data-fixture="spot"]');
 const pan = async (editor: Locator) => Number(await head(editor).getAttribute("data-pan"));
+/** The visualizer in view, captured with the page around it (an element capture inside the scrolling dialog shows what is under it). */
+async function shot(page: Page, editor: Locator, path: string): Promise<void> {
+  await editor.getByTestId("look-visualizer").evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await page.screenshot({ path });
+}
 const beam = (editor: Locator) => editor.locator('.stage-plan [data-beam="spot"] polygon');
 
 test("Visualiser: the beams and the pan/tilt shown follow the move edited, and no DMX is sent", async ({ page }) => {
+  test.setTimeout(60_000); // it waits on purpose: a window refused, then asked again 2 s later
   const errors = watchErrors(page);
-  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.setViewportSize({ width: 1280, height: 1400 }); // tall enough for the plan and its readout in one capture
   await login(page);
   await withLook(page, async () => {
     // the output before: steady (nothing plays the head)
@@ -104,19 +110,40 @@ test("Visualiser: the beams and the pan/tilt shown follow the move edited, and n
     expect(await pan(editor)).toBe(held);
     await editor.getByTestId("visu-play").click();
     await expect(editor.getByTestId("visu-play")).toHaveAttribute("aria-pressed", "true");
-    await editor.getByTestId("look-visualizer").screenshot({ path: "test-results/visu-1280-top.png" });
+    await shot(page, editor, "test-results/visu-1280-top.png");
     // front and 3D views draw the same frames
     await editor.getByRole("button", { name: "Face", exact: true }).click();
     await expect(beam(editor)).toHaveCount(1);
-    await editor.getByTestId("look-visualizer").screenshot({ path: "test-results/visu-1280-front.png" });
+    await shot(page, editor, "test-results/visu-1280-front.png");
     await editor.getByRole("button", { name: "3D", exact: true }).click();
-    await page.waitForTimeout(800);
-    await editor.getByTestId("look-visualizer").screenshot({ path: "test-results/visu-1280-3d.png" });
+    const view = editor.locator(".stage-3d canvas");
+    await expect(view).toBeVisible();
+    // seen from above (the 3D view's first framing is the live stage's own)
+    const box = (await view.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, 1500);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 120, { steps: 10 });
+    await page.mouse.up();
+    await page.waitForTimeout(1200);
+    await shot(page, editor, "test-results/visu-1280-3d.png");
     // nothing reached the output all along, nor while it plays
     for (let k = 0; k < 3; k++) {
       expect(await universe2(page)).toBe(before);
       await page.waitForTimeout(200);
     }
+    // a window refused is said in the visualizer and not asked again on every frame
+    await editor.getByRole("button", { name: "Dessus", exact: true }).click();
+    let refusals = 0;
+    await page.route("**/commands/look.frames", (route) => {
+      refusals++;
+      return route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "refusé pour l'essai" }) });
+    });
+    await expect(editor.getByTestId("visu-error")).toHaveText("refusé pour l'essai", { timeout: 6000 });
+    await page.waitForTimeout(1500);
+    expect(refusals).toBeLessThanOrEqual(2);
+    await page.unroute("**/commands/look.frames");
+    await expect(editor.getByTestId("visu-error")).toHaveCount(0);
     // closed: no more frames asked
     await toggle.click();
     await expect(editor.getByTestId("look-visualizer")).toHaveCount(0);
@@ -128,11 +155,12 @@ test("Visualiser: the beams and the pan/tilt shown follow the move edited, and n
     // the look saved is untouched by the draft played
     expect((await desk<{ move: { shape: string } }>(page, "look.get", { id: LOOK })).move.shape).toBe("fixe");
   });
-  expect(errors).toEqual([]);
+  // the refusals made up above are logged by the browser as failed loads: nothing else
+  expect(errors.filter((e) => !/status of 400/.test(e))).toEqual([]);
 });
 
-test("Visualiser on a phone: 44 px controls, the plan and the readout fit", async ({ browser }) => {
-  const page = await phone(browser, { user: "regisseur", pin: "1234" });
+for (const touch of [true, false]) test(`Visualiser on a phone (${touch ? "touch" : "narrow window, mouse"}): 44 px controls, the plan and the readout fit`, async ({ browser }) => {
+  const page = await phone(browser, { user: "regisseur", pin: "1234", touch });
   const errors = watchErrors(page);
   await withLook(page, async () => {
     const editor = await openEditor(page);
@@ -144,8 +172,7 @@ test("Visualiser on a phone: 44 px controls, the plan and the readout fit", asyn
       expect(box.height).toBeGreaterThanOrEqual(44);
       expect(box.width).toBeGreaterThanOrEqual(44);
     }
-    await editor.getByTestId("look-visualizer").scrollIntoViewIfNeeded();
-    await editor.getByTestId("look-visualizer").screenshot({ path: "test-results/visu-375.png" });
+    await shot(page, editor, `test-results/visu-375${touch ? "" : "-mouse"}.png`);
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
   });
   expect(errors).toEqual([]);

@@ -5,6 +5,8 @@ import type { LookFrame } from "../../../src/plugins/light/show/look-frames";
 
 /** Frames shown per second at most: the plan is redrawn no more often. */
 const SHOWN_PER_SECOND = 30;
+/** How long a refused window waits before it is asked again (ms). */
+const RETRY_MS = 2000;
 
 export interface LookFrames {
   /** The frame of the moment (none before the first answer). */
@@ -12,6 +14,8 @@ export interface LookFrames {
   playing: boolean;
   /** Frames for the current edit not there yet. */
   loading: boolean;
+  /** Why the server refused the frames of this edit (said in the visualizer, as the preview says its own), or "". */
+  error: string;
   toggle: () => void;
   restart: () => void;
 }
@@ -21,9 +25,10 @@ export interface LookFrames {
  * server (`look.frames`) 250 ms after the last edit, then window after window while it plays, and the frame of the
  * moment. The draft keeps the clock: an edit is seen at once where the look is, not from its start. Nothing is
  * animated while paused, `frozen` (a look that flashes too fast, kept on its start), or the tab hidden; unmounted,
- * everything stops. `now`: the time source (milliseconds), injectable.
+ * everything stops. A window the server refuses is asked again only 2 s later. `now`: the time source
+ * (milliseconds), injectable.
  */
-export function useLookFrames(draft: unknown, frozen: boolean, onError: (message: string) => void, now: () => number = () => performance.now()): LookFrames {
+export function useLookFrames(draft: unknown, frozen: boolean, now: () => number = () => performance.now()): LookFrames {
   const clock = useRef<PlayClock>(null);
   clock.current ??= new PlayClock(now);
   const frames = useRef<LookFrame[]>([]);
@@ -34,8 +39,9 @@ export function useLookFrames(draft: unknown, frozen: boolean, onError: (message
   const [playing, setPlaying] = useState(!frozen);
   const [loading, setLoading] = useState(true);
   const shownAt = useRef(-1);
-  const errorRef = useRef(onError);
-  errorRef.current = onError;
+  /** The window refused for the current edit (its start), not asked again for RETRY_MS. */
+  const refused = useRef<number | undefined>(undefined);
+  const [error, setError] = useState("");
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
@@ -48,20 +54,33 @@ export function useLookFrames(draft: unknown, frozen: boolean, onError: (message
   }, []);
 
   /** Asks a window for the current edit; `replace`: a new edit (or the start again), whose frames replace the others. */
-  const ask = useCallback((window: FramesWindow, replace: boolean) => {
+  const ask = useCallback((w: FramesWindow, replace: boolean) => {
     const rev = replace ? ++revision.current : revision.current;
-    const key = `${rev}:${window.from}`;
+    const key = `${rev}:${w.from}`;
     if (!replace && asking.current === key) return;
     asking.current = key;
-    if (replace) setLoading(true);
-    void cmd<{ frames: LookFrame[]; errors: string[] }>("look.frames", { look: draftRef.current, window })
+    if (replace) {
+      setLoading(true);
+      refused.current = undefined;
+    }
+    void cmd<{ frames: LookFrame[]; errors: string[] }>("look.frames", { look: draftRef.current, window: w })
       .then((reply) => {
         if (rev !== revision.current) return;
         frames.current = replace ? reply.frames : mergeFrames(frames.current, reply.frames, clock.current!.time());
         setLoading(false);
+        setError("");
         show(true);
       })
-      .catch((e: Error) => rev === revision.current && errorRef.current(e.message))
+      .catch((e: Error) => {
+        if (rev !== revision.current) return;
+        refused.current = w.from;
+        // asked again a while later (a server back, a palette restored), never on every animation frame
+        window.setTimeout(() => {
+          if (rev === revision.current && refused.current === w.from) refused.current = undefined;
+        }, RETRY_MS);
+        setLoading(false);
+        setError(e.message);
+      })
       .finally(() => {
         if (asking.current === key) asking.current = null;
       });
@@ -89,7 +108,7 @@ export function useLookFrames(draft: unknown, frozen: boolean, onError: (message
     let raf = 0;
     const tick = () => {
       const t = clock.current!.time();
-      const next = nextWindow(frames.current, t);
+      const next = nextWindow(frames.current, t, refused.current);
       if (next) ask(next, false);
       show();
       raf = requestAnimationFrame(tick);
@@ -127,5 +146,5 @@ export function useLookFrames(draft: unknown, frozen: boolean, onError: (message
     ask(windowAt(0), true);
   }, [ask]);
 
-  return { frame, playing: playing && !frozen, loading, toggle, restart };
+  return { frame, playing: playing && !frozen, loading, error, toggle, restart };
 }

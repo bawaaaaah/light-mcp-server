@@ -3,8 +3,8 @@
  * injectable), the windows of frames it asks of the server (`look.frames`, computed by the show's own frame code) and
  * the frame shown between two of them. Nothing here works a light out: the server's frames are only played in time.
  */
-import type { FixtureFrame, LookFrame } from "../../src/plugins/light/show/look-frames";
-import type { LiveBeam } from "../../src/plugins/light/venue/venue";
+import type { FixtureFrame, LookFrame } from "../../src/plugins/light/show/look-frames.js";
+import type { LiveBeam } from "../../src/plugins/light/venue/venue.js";
 
 /** Seconds between two frames asked, seconds a window lasts, and how early (seconds) the next one is asked. */
 export const VISU_STEP = 0.1;
@@ -62,11 +62,15 @@ export function windowAt(t: number, step = VISU_STEP, span = VISU_SPAN): FramesW
   return { from: ms(Math.max(0, Math.floor(t / step + 1e-9) * step)), span, step };
 }
 
-/** The window to ask next while playing at `t`: the one after the last frame held, once `t` comes within `lead` of it. */
-export function nextWindow(frames: readonly LookFrame[], t: number, lead = VISU_LEAD, step = VISU_STEP, span = VISU_SPAN): FramesWindow | undefined {
+/**
+ * The window to ask next while playing at `t`: the one after the last frame held, once `t` comes within `lead` of it.
+ * `refused`: the start of a window the server refused for this edit, not asked again (the next edit asks afresh).
+ */
+export function nextWindow(frames: readonly LookFrame[], t: number, refused?: number, lead = VISU_LEAD, step = VISU_STEP, span = VISU_SPAN): FramesWindow | undefined {
   const last = frames.at(-1);
-  if (!last) return undefined;
-  return t >= last.t - lead ? { from: ms(last.t + step), span, step } : undefined;
+  if (!last || t < last.t - lead) return undefined;
+  const from = ms(last.t + step);
+  return from === refused ? undefined : { from, span, step };
 }
 
 /** Frames held after a window arrives: in time order, one per instant, none older than `keep` seconds before `t`. */
@@ -134,9 +138,9 @@ export const frameColors = (f: LookFrame | undefined): Record<string, string[]> 
 export const frameStrobe = (f: LookFrame | undefined): Record<string, number | null> =>
   Object.fromEntries(Object.entries(f?.fixtures ?? {}).flatMap(([id, x]) => (x.strobe === undefined ? [] : [[id, x.strobe] as const])));
 
-/** How a fixture reads in the list under the plan: left to other looks, dark, or lit. */
+/** How a fixture reads in the list under the plan: lit (by the look or one of its sub-looks), left to other looks, or dark. */
 export function fixtureState(f: FixtureFrame | undefined): "untouched" | "dark" | "lit" {
-  if (!f || f.untouched) return "untouched";
-  const lit = f.colors.some((c) => c !== "#000000") && (f.level === undefined || f.level > 0);
-  return lit ? "lit" : "dark";
+  if (!f) return "untouched";
+  if (f.colors.some((c) => c !== "#000000") && (f.level === undefined || f.level > 0)) return "lit";
+  return f.untouched ? "untouched" : "dark";
 }

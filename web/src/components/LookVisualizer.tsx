@@ -26,7 +26,7 @@ export function LookVisualizer({ draft, frozen, steps, fixtures, render, heads, 
 }): ReactElement {
   const t = useT();
   const v = t.visualizer;
-  const { frame, playing, loading, toggle, restart } = useLookFrames(draft, frozen, onError);
+  const { frame, playing, loading, error, toggle, restart } = useLookFrames(draft, frozen);
   const colors = useMemo(() => frameColors(frame), [frame]);
   const strobe = useMemo(() => frameStrobe(frame), [frame]);
   const listed = useMemo(() => new Set([...render.flatMap((r) => r.targets.map((x) => x.fixture)), ...(heads ?? [])]), [render, heads]);
@@ -47,6 +47,7 @@ export function LookVisualizer({ draft, frozen, steps, fixtures, render, heads, 
         {loading && <small className="hint">{v.loading}</small>}
       </div>
       <p className="hint">{v.note}</p>
+      {error && <p className="error" role="status" data-testid="visu-error">{error}</p>}
       <LiveStage onError={onError} shownColors={colors} shownBeams={frame?.beams ?? {}} shownStrobe={strobe} views />
       {rows.length > 0 && (
         <ul className="visu-readout" aria-label={v.readout}>
