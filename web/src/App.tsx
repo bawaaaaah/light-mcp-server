@@ -86,10 +86,14 @@ type LightState = Awaited<ReturnType<typeof lightState>>;
 /** A refused PIN reads as such; anything else (too many tries) keeps the server's words. */
 const pinError = (e: unknown, t: Texts) => (e instanceof ApiError && e.status !== 401 ? e.message : t.badPin);
 
-/** The master token first (default), a hardware key where it works, then a PIN for a user picked below. */
-/** A finger, not a mouse: the on-screen keyboard would open on an autofocused field and cover the form. */
+/**
+ * A finger, not a mouse: the on-screen keyboard would open on an autofocused field and cover the form. The primary pointer
+ * (`pointer`, not `any-pointer`): a laptop with a touch screen is used with its keyboard and keeps the autofocus, while
+ * the 44 px targets elsewhere follow `any-pointer` (a touch screen is there to be pressed whatever the main pointer).
+ */
 const touchScreen = () => window.matchMedia?.("(pointer: coarse)").matches ?? false;
 
+/** The master token first (default), a hardware key where it works, then a PIN for a user picked below. */
 function Login({ onLogin, t, initialError = "" }: { onLogin: (r: Role) => void; t: Texts; initialError?: string }) {
   const [token, setToken] = useState("");
   const [users, setUsers] = useState<{ id: string; name: string }[]>([]);
@@ -291,16 +295,22 @@ export function App(): ReactElement | null {
       stream.close();
     };
   }, [role]);
+  const pageRef = useRef(page);
+  pageRef.current = page;
   useEffect(() => {
-    // the hash it already has adds no history entry: following the back button or a typed address does not stack one
-    location.hash = page;
+    if (location.hash.slice(1) === page) return;
+    // an address with no page (the first visit, or a stray one) is given its page in place: a new entry would make the first back do nothing
+    if (PAGES.includes(location.hash.slice(1) as Page)) location.hash = page;
+    else history.replaceState(null, "", `#${page}`);
   }, [page]);
-  // The back button, a swipe or an address typed in this tab only change the hash: follow it, to a page this role may open.
-  const canOpen = useRef<(p: Page) => boolean>(() => false);
+  // The back button, a swipe or an address typed in this tab only change the hash.
   useEffect(() => {
     const follow = () => {
       const next = location.hash.slice(1) as Page;
-      if (PAGES.includes(next) && canOpen.current(next)) setPage(next);
+      if (next === pageRef.current) return;
+      // a page the role may not open is shown reserved, as at a reload; an address that names no page is put right
+      if (PAGES.includes(next)) setPage(next);
+      else history.replaceState(null, "", `#${pageRef.current}`);
     };
     window.addEventListener("hashchange", follow);
     return () => window.removeEventListener("hashchange", follow);
@@ -327,7 +337,6 @@ export function App(): ReactElement | null {
   if (!checked) return unreachableServer ? <p className="unreachable" role="alert">{t.serverUnreachable}</p> : null;
   if (!role) return <Login t={t} onLogin={setRole} initialError={linkError} />;
   const allowed = (p: Page) => !PAGE_RIGHTS[p] || can(role, PAGE_RIGHTS[p]) || (p === "settings" && can(role, "auth:admin"));
-  canOpen.current = allowed;
   const pages = PAGES.filter(allowed);
   const home: Page = pages[0] ?? "account";
   // a page the role has no right to says so, with the way back (never a silent redirect)

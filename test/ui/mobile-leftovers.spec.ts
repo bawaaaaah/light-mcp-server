@@ -1,45 +1,64 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openPage } from "./nav.js";
+import { afterResize, loginWithPin as login, openPage } from "./nav.js";
 
 /**
  * What a phone leaves behind in the navigation and the sign-in screen: the back button and a typed address,
  * the sign-in boxes' width, the keyboard that opens by itself, the fields that make iOS zoom.
  */
-const PIN_USERS: Record<string, string> = { "1234": "regisseur", "5678": "benevole", "9999": "admin" };
-
-async function login(page: Page, pin = "1234"): Promise<void> {
-  await page.goto("/");
-  await page.locator("form.pin-login select").selectOption(PIN_USERS[pin]!);
-  await page.getByPlaceholder(/PIN/).fill(pin);
-  await page.locator("form.pin-login button[type=submit]").click();
-  await expect(page.locator("header.top")).toBeVisible();
-}
 const current = (page: Page) => page.locator("nav.pages button[aria-current=page]");
+const hash = (page: Page) => page.evaluate(() => location.hash);
 
-test("the back button and a typed address open the page the address names, never one the role may not open", async ({ page }) => {
+test("the back button and a typed address open the page the address names", async ({ page }) => {
   await login(page);
   await openPage(page, "Chants");
   await expect(current(page)).toHaveText(/Chants/);
   await openPage(page, "Show", true);
   await expect(current(page)).toHaveText(/Show/);
+  await expect(page.locator("main")).toContainText("Instantanés");
   await page.goBack();
-  expect(page.url()).toContain("#songs");
   await expect(current(page)).toHaveText(/Chants/);
+  await expect(page.locator("main")).not.toContainText("Instantanés");
+  expect(await hash(page)).toBe("#songs");
   // an address typed by hand
   await page.evaluate(() => (location.hash = "#settings"));
   await expect(current(page)).toHaveText(/Réglages/);
-  // an unknown hash changes nothing
-  await page.evaluate(() => (location.hash = "#nowhere"));
-  await page.evaluate(() => new Promise((r) => setTimeout(r, 200)));
-  await expect(current(page)).toHaveText(/Réglages/);
+  await expect(page.locator("main")).toContainText("Sortie DMX");
 });
 
-test("a hash forbidden to the role is ignored", async ({ page }) => {
+test("an address that names no page is put right, and the page is not stuck after it", async ({ page }) => {
+  await login(page);
+  await openPage(page, "Réglages");
+  await expect(page.locator("main")).toContainText("Sortie DMX");
+  await page.evaluate(() => (location.hash = "#nowhere"));
+  // the address comes back to the page that stays: that is the marker, not a pause
+  await expect.poll(() => hash(page)).toBe("#settings");
+  await expect(current(page)).toHaveText(/Réglages/);
+  await page.evaluate(() => (location.hash = "#songs"));
+  await expect(current(page)).toHaveText(/Chants/);
+});
+
+test("a page the role may not open is shown reserved, as at a reload", async ({ page }) => {
   await login(page, "5678");
   await page.evaluate(() => (location.hash = "#show"));
-  await page.evaluate(() => new Promise((r) => setTimeout(r, 200)));
-  // followed, the page would be said reserved to this role; ignored, it stays where it was
-  await expect(page.locator("section.reserved-page")).toHaveCount(0);
+  const reserved = page.locator("section.reserved-page");
+  await expect(reserved).toBeVisible();
+  const said = await reserved.innerText();
+  expect(await hash(page)).toBe("#show");
+  await page.reload();
+  await expect(reserved).toBeVisible();
+  expect(await reserved.innerText()).toBe(said);
+});
+
+test("the first page opens in place: back from the second is the first, one more leaves the app", async ({ page }) => {
+  await page.goto("about:blank");
+  await login(page);
+  await openPage(page, "Chants");
+  await expect(current(page)).toHaveText(/Chants/);
+  await page.goBack();
+  await expect(current(page)).toHaveText(/Live/);
+  // no stray entry for the empty address: the next back goes to what was before the app
+  await page.goBack();
+  await expect.poll(() => page.url()).toBe("about:blank");
 });
 
 const focused = (page: Page) => page.evaluate(() => document.activeElement?.tagName ?? "");
@@ -55,7 +74,7 @@ test.describe("touch screen", () => {
     await page.goto("/");
     await expect(page.locator("form.token-login")).toBeVisible();
     expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
-    await page.waitForTimeout(300);
+    await afterResize(page); // two frames: an autofocus would have happened
     expect(await focused(page)).toBe("BODY");
   });
 });

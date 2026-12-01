@@ -32,3 +32,15 @@ export async function openPage(page: Page, name: string, exact = false): Promise
 export async function afterResize(page: Page): Promise<void> {
   await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 }
+
+/** PINs set by test/ui/server.ts, and the user each one belongs to. */
+export const PIN_USERS: Record<string, string> = { "1234": "regisseur", "9999": "admin", "5678": "benevole", "1357": "lecture" };
+
+/** Signs in with a PIN from the sign-in screen and waits for the header. */
+export async function loginWithPin(page: Page, pin = "1234"): Promise<void> {
+  await page.goto("/");
+  await page.locator("form.pin-login select").selectOption(PIN_USERS[pin]!);
+  await page.getByPlaceholder(/PIN/).fill(pin);
+  await page.locator("form.pin-login button[type=submit]").click();
+  await page.locator("header.top").waitFor();
+}
