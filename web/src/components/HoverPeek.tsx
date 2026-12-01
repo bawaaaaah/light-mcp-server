@@ -41,7 +41,7 @@ export interface HoverPeek {
   bind: (id: string, title: string) => {
     onPointerEnter: (e: ReactPointerEvent<HTMLElement>) => void;
     onPointerMove: (e: ReactPointerEvent<HTMLElement>) => void;
-    onPointerLeave: () => void;
+    onPointerLeave: (e: ReactPointerEvent<HTMLElement>) => void;
     onPointerDownCapture: () => void;
   };
   node: ReactElement | null;
@@ -119,7 +119,8 @@ export function useHoverPeek(enabled: boolean): HoverPeek {
     bind: (id: string, title: string) => ({
       onPointerEnter: (e: ReactPointerEvent<HTMLElement>) => arm(e, id, title),
       onPointerMove: (e: ReactPointerEvent<HTMLElement>) => arm(e, id, title),
-      onPointerLeave: close,
+      // a finger lifting off another button is not the mouse leaving this one (it would forget a dismissal)
+      onPointerLeave: (e: ReactPointerEvent<HTMLElement>) => e.pointerType === "mouse" && close(),
       onPointerDownCapture: dismiss,
     }),
     node: peek ? <HoverPeekBox key={peek.id} peek={peek} onClose={dismiss} /> : null,

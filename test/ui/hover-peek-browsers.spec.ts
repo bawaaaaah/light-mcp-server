@@ -145,5 +145,41 @@ for (const screen of ["windowed", "full screen"] as const) {
       });
       expect(errors).toEqual([]);
     });
+
+    test("a finger touching and lifting off another button does not bring a closed preview back", async ({ page }) => {
+      const errors = watchErrors(page);
+      await login(page);
+      if (screen === "full screen") await fullScreen(page);
+      const a = lookButton(page);
+      const other = page.locator(".dgrid .cell button.look", { hasNotText: "checker" }).first(); // B: another look button
+      await expect(other).toBeVisible();
+      const tip = page.locator(".hover-peek");
+      await mouseOnto(page, a);
+      await expect(tip).toBeVisible();
+      // closed by a click on A; the mouse stays on A
+      await page.mouse.down();
+      await page.mouse.up();
+      await expect(tip).toHaveCount(0);
+      // a finger touches then lifts off B: pointerover/down/up/out/leave of a touch pointer, as a hybrid device reports them
+      await other.evaluate((el) => {
+        const init = { bubbles: true, pointerType: "touch", pointerId: 7, isPrimary: true };
+        el.dispatchEvent(new PointerEvent("pointerover", init));
+        el.dispatchEvent(new PointerEvent("pointerenter", { ...init, bubbles: false }));
+        el.dispatchEvent(new PointerEvent("pointerdown", init));
+        el.dispatchEvent(new PointerEvent("pointerup", init));
+        el.dispatchEvent(new PointerEvent("pointerout", init));
+        el.dispatchEvent(new PointerEvent("pointerleave", { ...init, bubbles: false }));
+      });
+      // a little mouse move on A: still closed
+      const b = (await a.boundingBox())!;
+      await page.mouse.move(b.x + b.width / 2 + 3, b.y + b.height / 2 + 1, { steps: 2 });
+      await page.waitForTimeout(700); // longer than the hover delay
+      await expect(tip).toHaveCount(0);
+      await page.mouse.move(2, 300);
+      await page.evaluate(async () => {
+        await fetch("/api/plugins/light/commands/look.stopall", { method: "POST", headers: { authorization: `Bearer ${sessionStorage.getItem("token")}`, "content-type": "application/json" }, body: "{}" });
+      });
+      expect(errors).toEqual([]);
+    });
   });
 }
