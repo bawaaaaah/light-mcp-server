@@ -56,13 +56,13 @@ describe("AppleMIDI codec", () => {
 
 describe("RTP-MIDI session (loopback)", () => {
   it("invites, syncs clocks and carries MIDI both ways", async () => {
-    const a = new RtpMidiSession({ name: "A", port: 15004, host: "127.0.0.1" });
-    const b = new RtpMidiSession({ name: "B", port: 15006, host: "127.0.0.1" });
+    const a = new RtpMidiSession({ name: "A", port: 0, host: "127.0.0.1" });
+    const b = new RtpMidiSession({ name: "B", port: 0, host: "127.0.0.1" });
     await a.start();
-    await b.start();
+    const portB = await b.start(); // the control port the system really gave
     try {
       const synced = new Promise((res) => a.once("clockSync", res));
-      const peer = await a.invite("127.0.0.1", 15006);
+      const peer = await a.invite("127.0.0.1", portB);
       expect(peer.name).to.equal("B");
       await synced;
       const gotB = new Promise<number[]>((res) => b.once("midi", res));
@@ -79,8 +79,9 @@ describe("RTP-MIDI session (loopback)", () => {
 
   it("rejects when its port is taken instead of waiting forever", async () => {
     const squatter = createSocket("udp4");
-    await new Promise<void>((res) => squatter.bind(15104, "127.0.0.1", res));
-    const session = new RtpMidiSession({ name: "A", port: 15104, host: "127.0.0.1" });
+    await new Promise<void>((res) => squatter.bind(0, "127.0.0.1", res));
+    const taken = squatter.address().port; // a free port the system gave, now held by the squatter
+    const session = new RtpMidiSession({ name: "A", port: taken, host: "127.0.0.1" });
     try {
       let error: Error | undefined;
       await session.start().catch((err: Error) => (error = err));
