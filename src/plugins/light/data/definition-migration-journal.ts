@@ -28,7 +28,8 @@ const v2 = z.object({
 const bindingSchema = z.object({ fixture: z.string().regex(ID_RE), before: sha256, after: sha256 }).strict();
 export type MigrationBinding = z.infer<typeof bindingSchema>;
 const bindingList = z.array(bindingSchema).min(1);
-const v3 = v2.extend({ version: z.literal(3), members: z.array(z.object({
+// `venue` names the venue whose shows and patch a shared library definition (`fixtures/<file>.qxf`) migrates.
+const v3 = v2.extend({ version: z.literal(3), venue: z.string().regex(ID_RE).optional(), members: z.array(z.object({
   file: z.string(), before: z.base64().nullable(), after: z.base64().nullable(),
   beforeHash: sha256.nullable(), afterHash: sha256.nullable(), mode: z.number().int().min(0).max(0o777).optional(), exact: z.literal(true).optional(),
   bindings: bindingList.optional(),
@@ -38,8 +39,15 @@ const journalSchema = z.discriminatedUnion("version", [legacyJournalSchema, v2, 
 // Both images can occupy 64 MiB before base64 encoding. Bound paths and the JSON envelope too.
 const maxEnvelopeBytes = Math.ceil(MAX_MIGRATION_BYTES * 4 / 3) + MAX_MIGRATION_MEMBERS * 1024;
 type Receipt = z.infer<typeof receiptSchema>;
+const sharedVenueOf = (record: z.infer<typeof journalSchema>): string | undefined => record.version === 3 ? record.venue : undefined;
 
 export const migrationHistoryFile = (definitionName: string): string => "definition-migrations/" + hash(Buffer.from(definitionName)) + ".json";
+/** The history name of a library file in its venue's store. A shared file edited from a venue keeps its own
+ * versions there, apart from a private copy of the same name. */
+export const definitionHistoryName = (folder: "venue" | "shared", file: string): string => folder === "shared" ? "shared/" + file : file;
+/** The journal path of a definition file relative to the data root. */
+export const definitionMemberFile = (folder: "venue" | "shared", venue: string, file: string): string =>
+  folder === "shared" ? "fixtures/" + file : "venues/" + venue + "/fixture-definitions/" + file;
 
 export interface MigrationFile<Image extends Buffer | null = Buffer | null> { file: string; before: Image; after: Image; mode?: number; exact?: true; bindings?: MigrationBinding[] }
 const imageHash = (image: Buffer | null) => image === null ? null : hash(image);
@@ -59,12 +67,16 @@ function checkImages(member: MigrationFile): void {
       !absent && member.mode !== undefined) throw new Error("Invalid absent migration image: " + member.file);
 }
 
-/** Only existing regular entity/definition files directly under their expected collections. */
+const qxfLeaf = (leaf: string | undefined): leaf is string => Boolean(leaf?.endsWith(".qxf") && !(process.platform === "win32" && leaf.includes(":")) &&
+  parseLibraryId("venue/" + leaf).file === leaf);
+
+/** Only existing regular entity/definition files directly under their expected collections. A shared
+ * library definition (`fixtures/<file>.qxf`) reads as scope `fixtures` without an owner. */
 function checkedParts(file: string): [string, string, string, string] {
   const [scope, id, collection, leaf, ...more] = file.split("/");
+  if (scope === "fixtures" && collection === undefined && qxfLeaf(id) && !file.includes("\\")) return ["fixtures", "", "fixture-definitions", id];
   const json = leaf?.endsWith(".json") && ID_RE.test(leaf.slice(0, -5));
-  const qxf = leaf?.endsWith(".qxf") && !(process.platform === "win32" && leaf.includes(":")) &&
-    parseLibraryId("venue/" + leaf).file === leaf;
+  const qxf = qxfLeaf(leaf);
   const allowed = scope === "venues" && (collection === "fixture-definitions" ? qxf : json && ["fixtures", "canvases"].includes(collection))
     || scope === "shows" && json && ["looks", "faders"].includes(collection);
   if (!allowed || !id || !ID_RE.test(id) || more.length || file.includes("\\")) throw new Error("Invalid definition migration path: " + file);
@@ -72,7 +84,8 @@ function checkedParts(file: string): [string, string, string, string] {
 }
 
 export function migrationFilePath(root: string, file: string, allowAbsent = false): string {
-  const parts = checkedParts(file);
+  const checked = checkedParts(file);
+  const parts = checked[0] === "fixtures" ? ["fixtures", checked[3]] : checked;
   let full = root;
   for (const [i, part] of parts.entries()) {
     full = path.join(full, part);
@@ -116,7 +129,8 @@ function writeImage(root: string, file: string, next: Buffer | null, expected: s
   } else write(target, next, expected === null, verify, permissions);
 }
 
-function checkMemberSet(members: readonly { file: string }[], kind: JournalKind): void {
+/** The venue of a definition batch: its private definition's, or the one named for a shared file. */
+function checkMemberSet(members: readonly { file: string }[], kind: JournalKind, sharedVenue?: string): string | undefined {
   const names = members.map(member => member.file);
   const invalid = () => new Error("Invalid definition migration member set");
   if (!names.length || names.length > MAX_MIGRATION_MEMBERS || new Set(names).size !== names.length) throw invalid();
@@ -126,23 +140,33 @@ function checkMemberSet(members: readonly { file: string }[], kind: JournalKind)
       const [scope, id, collection] = name.split("/");
       return scope !== "venues" || id !== trackVenue || collection !== "fixtures";
     })) throw invalid();
-    return;
+    if (sharedVenue !== undefined) throw invalid();
+    return undefined;
   }
-  const definitions = names.filter(file => file.split("/")[2] === "fixture-definitions");
-  const venue = definitions[0]?.split("/")[1];
-  if (definitions.length !== 1 || names.some(file => file.startsWith("venues/") && file.split("/")[1] !== venue)) throw invalid();
+  const definitions = names.filter(file => checkedParts(file)[2] === "fixture-definitions");
+  const [definitionScope, owner] = definitions.length === 1 ? checkedParts(definitions[0]!) : [];
+  const venue = ownerVenue(definitionScope, owner, sharedVenue);
+  if (!venue || names.some(file => file.startsWith("venues/") && file.split("/")[1] !== venue)) throw invalid();
+  return venue;
 }
 
-function definitionMember(members: readonly { file: string }[]): string {
-  checkMemberSet(members, "definition");
-  return members.find(member => member.file.split("/")[2] === "fixture-definitions")!.file;
+/** A private definition names its venue; a shared one needs the venue given alongside, and only it. */
+function ownerVenue(scope: string | undefined, owner: string | undefined, sharedVenue: string | undefined): string | undefined {
+  if (scope === "fixtures") return sharedVenue !== undefined && ID_RE.test(sharedVenue) ? sharedVenue : undefined;
+  return scope === "venues" && sharedVenue === undefined ? owner : undefined;
 }
 
-function receiptPath(root: string, stamp: string, definition: string, create = false): string {
+function definitionMember(members: readonly { file: string }[], sharedVenue?: string): string {
+  checkMemberSet(members, "definition", sharedVenue);
+  return members.find(member => checkedParts(member.file)[2] === "fixture-definitions")!.file;
+}
+
+function receiptPath(root: string, stamp: string, definition: string, sharedVenue?: string, create = false): string {
   if (!stampPattern.test(stamp)) throw new Error("Invalid migration history stamp");
-  const [scope, venue, collection, name] = checkedParts(definition);
-  if (scope !== "venues" || collection !== "fixture-definitions") throw new Error("Invalid migration history definition");
-  const relative = migrationHistoryFile(name);
+  const [scope, owner, collection, name] = checkedParts(definition);
+  const venue = ownerVenue(scope, owner, sharedVenue);
+  if (collection !== "fixture-definitions" || !venue) throw new Error("Invalid migration history definition");
+  const relative = migrationHistoryFile(definitionHistoryName(scope === "fixtures" ? "shared" : "venue", name));
   let folder = root;
   for (const part of ["backups", "venues", venue, stamp, path.dirname(relative)]) {
     folder = path.join(folder, part);
@@ -161,7 +185,7 @@ function readEnvelope(file: string): Buffer | undefined {
 }
 
 function decodeReceipt(receipt: Receipt): Map<string, MigrationFile> {
-  checkMemberSet(receipt.members, "definition");
+  checkMemberSet(receipt.members, "definition", sharedVenueOf(receipt));
   let size = 0;
   const files = new Map<string, MigrationFile>();
   for (const member of receipt.members) {
@@ -188,15 +212,18 @@ export interface MigrationHistory {
 
 export const isMigrationStamp = (stamp: string): boolean => stampPattern.test(stamp);
 
-export function readMigrationHistory(root: string, stamp: string, definition: string): MigrationHistory | undefined {
+/** `sharedVenue`: the venue whose history keeps the receipts of a shared definition (`fixtures/<file>.qxf`). */
+export function readMigrationHistory(root: string, stamp: string, definition: string, sharedVenue?: string): MigrationHistory | undefined {
   if (!stampPattern.test(stamp)) return undefined;
-  const bytes = readEnvelope(receiptPath(root, stamp, definition));
+  const bytes = readEnvelope(receiptPath(root, stamp, definition, sharedVenue));
   if (!bytes) return undefined;
   const record = receiptSchema.parse(JSON.parse(bytes.toString("utf8")));
-  if (record.stamp !== stamp || definitionMember(record.members) !== definition) throw new Error("Mismatched definition migration history");
+  if (record.stamp !== stamp || sharedVenueOf(record) !== sharedVenue || definitionMember(record.members, sharedVenue) !== definition) {
+    throw new Error("Mismatched definition migration history");
+  }
   const revision = hash(bytes);
   return { files: decodeReceipt(record), revision, isCurrent() {
-    const current = readEnvelope(receiptPath(root, stamp, definition));
+    const current = readEnvelope(receiptPath(root, stamp, definition, sharedVenue));
     return current !== undefined && hash(current) === revision;
   } };
 }
@@ -228,9 +255,9 @@ function checkShowMembership(root: string, venue: string, id: string): void {
   }
 }
 
-function checkMigrationShows(root: string, members: readonly { file: string }[], kind: JournalKind): string | undefined {
+function checkMigrationShows(root: string, members: readonly { file: string }[], kind: JournalKind, sharedVenue?: string): string | undefined {
   if (kind === "fixture-tracks") return undefined;
-  const [, venue] = checkedParts(definitionMember(members));
+  const venue = checkMemberSet(members, kind, sharedVenue)!;
   const shows = new Set<string>();
   for (const { file } of members) {
     const [scope, id] = checkedParts(file);
@@ -241,15 +268,15 @@ function checkMigrationShows(root: string, members: readonly { file: string }[],
 }
 
 /** Check every precondition first, including duplicate paths and the total recovery size. */
-function startMigrationJournal(root: string, files: readonly MigrationFile[], kind: JournalKind, at = new Date()) {
-  checkMemberSet(files, kind);
-  const venue = checkMigrationShows(root, files, kind);
+function startMigrationJournal(root: string, files: readonly MigrationFile[], kind: JournalKind, at = new Date(), sharedVenue?: string) {
+  const venue = checkMigrationShows(root, files, kind, sharedVenue);
+  if (kind === "fixture-tracks") checkMemberSet(files, kind, sharedVenue);
   if (preparedAnchor(root)) throw new Error("A prepared definition migration needs recovery");
   if (files.reduce((size, f) => size + imageSize(f.before) + imageSize(f.after), 0) > MAX_MIGRATION_BYTES) throw new Error("Definition migration exceeds recovery limit");
   const stamp = kind === "definition" ? at.toISOString().replace(/[:.]/g, "-") + "-" + randomUUID() + "-migration" : undefined;
-  const receipt = stamp && receiptPath(root, stamp, definitionMember(files));
+  const receipt = stamp && receiptPath(root, stamp, definitionMember(files, sharedVenue), sharedVenue);
   if (receipt && lstatSync(receipt, { throwIfNoEntry: false })) throw new Error("Definition migration history already exists");
-  const extended = files.some(f => f.exact || f.before === null || f.after === null);
+  const extended = sharedVenue !== undefined || files.some(f => f.exact || f.before === null || f.after === null);
   if (extended && !stamp) throw new Error("Unsupported track migration images");
   const members = files.map(member => {
     checkImages(member);
@@ -259,7 +286,7 @@ function startMigrationJournal(root: string, files: readonly MigrationFile[], ki
     return { file, before: before?.toString("base64") ?? null, beforeHash: imageHash(before), afterHash: imageHash(after),
       ...(stamp && { after: after?.toString("base64") ?? null }), ...(exact && { exact }), ...(bindings && { bindings }), ...(mode !== undefined && { mode }) };
   });
-  const bytes = Buffer.from(JSON.stringify(stamp ? { version: extended ? 3 : 2, stamp, members } : { version: 1, kind, members }));
+  const bytes = Buffer.from(JSON.stringify(stamp ? { version: extended ? 3 : 2, stamp, ...(sharedVenue !== undefined && { venue: sharedVenue }), members } : { version: 1, kind, members }));
   if (bytes.length > (stamp ? maxEnvelopeBytes : MAX_MIGRATION_BYTES)) throw new Error("Definition migration journal exceeds recovery limit");
   const pending = path.join(root, journalName);
   const anchor = path.join(root, anchorName(bytes));
@@ -276,13 +303,13 @@ function startMigrationJournal(root: string, files: readonly MigrationFile[], ki
       if (venue && scope === "shows") checkShowMembership(root, venue, show);
     },
     commit(this: void) {
-      checkMigrationShows(root, files, kind);
+      checkMigrationShows(root, files, kind, sharedVenue);
       const assertPending = () => {
         if (!readEnvelope(pending)?.equals(bytes)) throw new Error("Definition migration journal changed before commit");
       };
       assertPending();
       if (receipt && stamp) {
-        receiptPath(root, stamp, definitionMember(files), true);
+        receiptPath(root, stamp, definitionMember(files, sharedVenue), sharedVenue, true);
         // Publish the captured bytes, independently of any externally mutable journal name.
         writeWhole(receipt, bytes, true, assertPending, 0o600);
         if (!readEnvelope(receipt)?.equals(bytes)) throw new Error("Definition migration receipt changed before commit");
@@ -301,16 +328,16 @@ function startMigrationJournal(root: string, files: readonly MigrationFile[], ki
   };
 }
 
-export function prepareMigrationJournal(root: string, files: readonly MigrationFile[], kind: JournalKind = "definition", at = new Date()): () => string | undefined {
-  return startMigrationJournal(root, files, kind, at).commit;
+export function prepareMigrationJournal(root: string, files: readonly MigrationFile[], kind: JournalKind = "definition", at = new Date(), sharedVenue?: string): () => string | undefined {
+  return startMigrationJournal(root, files, kind, at, sharedVenue).commit;
 }
 
 /** Publish all prepared files under the caller’s writer lock, or roll them back before returning. */
 export function publishMigrationFiles(root: string, files: readonly MigrationFile[], kind: JournalKind, options: {
-  at?: Date; write?: typeof writeWhole; checkPublished?: () => void; requireRecovery: () => void;
+  at?: Date; write?: typeof writeWhole; checkPublished?: () => void; requireRecovery: () => void; sharedVenue?: string;
 }): string | undefined {
   const write = options.write ?? writeWhole;
-  const journal = startMigrationJournal(root, files, kind, options.at);
+  const journal = startMigrationJournal(root, files, kind, options.at, options.sharedVenue);
   try {
     for (const member of files) {
       writeImage(root, member.file, member.after, imageHash(member.before), member.mode, () => journal.checkMember(member.file), write);
@@ -373,11 +400,12 @@ function recoverJournal(root: string, expected?: Buffer): string | undefined {
   const record = journalSchema.parse(JSON.parse(bytes.toString("utf8")));
   const { members } = record;
   const kind = record.version !== 1 ? "definition" : record.kind ?? "definition";
-  checkMemberSet(members, kind);
-  const venue = checkMigrationShows(root, members, kind);
+  const sharedVenue = sharedVenueOf(record);
+  checkMemberSet(members, kind, sharedVenue);
+  const venue = checkMigrationShows(root, members, kind, sharedVenue);
   if (record.version !== 1) {
     decodeReceipt(record);
-    const receipt = readEnvelope(receiptPath(root, record.stamp, definitionMember(members)));
+    const receipt = readEnvelope(receiptPath(root, record.stamp, definitionMember(members, sharedVenue), sharedVenue));
     if (receipt) {
       if (!receipt.equals(bytes)) throw new Error("Conflicting definition migration history: " + record.stamp);
       for (const member of members) {
@@ -407,7 +435,7 @@ function recoverJournal(root: string, expected?: Buffer): string | undefined {
       if (venue && scope === "shows") checkShowMembership(root, venue, id);
     }, writeWhole);
   }
-  checkMigrationShows(root, members, kind);
+  checkMigrationShows(root, members, kind, sharedVenue);
   for (const member of members) {
     if (!matchesImage(root, member.file, member.beforeHash, "mode" in member ? member.mode : undefined)) throw new Error("Definition migration recovery changed: " + member.file);
   }

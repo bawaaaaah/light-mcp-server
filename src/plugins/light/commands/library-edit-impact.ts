@@ -25,6 +25,11 @@ export function migratedPatch(fixture: PatchedFixture, definition: FixtureDefini
   return { ...patch, manufacturer: definition.manufacturer, model: definition.model, mode };
 }
 
+/** Every offset keeps its channel name and every head its offsets: stored references stay valid. */
+function sameReferences(before: ModeLayout, after: ModeLayout): boolean {
+  return stableStringify(before.channels) === stableStringify(after.channels) && stableStringify([...before.heads]) === stableStringify([...after.heads]);
+}
+
 export function engineValues(def: FixtureDefinition | undefined, mode: FixtureMode | undefined): string {
   if (!def || !mode) return "";
   return stableStringify({
@@ -46,6 +51,9 @@ interface ModeImpact {
 
 export interface FixtureEditImpact {
   usedBy: { id: string; name: string }[];
+  /** Patched fixtures whose engine values change with every offset and head in place (a renamed
+   * capability, for instance). Their stored references stay valid, so no report runs. */
+  relabelled: string[];
   fixtures: ModeImpact[];
   writes: Replacement<PatchedFixture>[];
   remaps: Map<string, Remap>;
@@ -65,6 +73,7 @@ export function fixtureEditImpact(
 ): FixtureEditImpact {
   const venue = show.venue;
   const usedBy: { id: string; name: string }[] = [];
+  const relabelled: string[] = [];
   const fixtures: ModeImpact[] = [];
   const blockers: string[] = [];
   const writes: Replacement<PatchedFixture>[] = [];
@@ -127,6 +136,10 @@ export function fixtureEditImpact(
     const overrides = venue.overridesOf(fixture).heads;
     const oldLayout = layout(def, before, overrides);
     const newLayout = layout(definition, after, overrides);
+    if (after && updated === fixture && sameReferences(oldLayout, newLayout)) {
+      relabelled.push(fixture.id);
+      continue;
+    }
     const remap = remapByName(oldLayout, newLayout);
     const offsets = after ? before.channels.map((_, i) => remap.channel(i)).filter((c) => c.kind !== "same") : [];
     fixtures.push({ id: fixture.id, name: fixture.name, from: before.name, to: after?.name,
@@ -166,5 +179,5 @@ export function fixtureEditImpact(
     .map((o) => ({ ...o, message: overlapMessage(o, fixtureName) }));
   const beyond = patchBeyondUniverse(ranges).filter((b) => counts.has(b.id) && (existingBeyond.get(b.id) ?? 0) < b.last)
     .map((b) => ({ ...b, message: beyondMessage(b, fixtureName) }));
-  return { usedBy, fixtures, writes, remaps, inverse, blockers, irreversiblePatches, aliasModes, mappingRequired: [...mappingRequired], modes: definition.modes.map((m) => m.name), overlaps, beyond };
+  return { usedBy, relabelled, fixtures, writes, remaps, inverse, blockers, irreversiblePatches, aliasModes, mappingRequired: [...mappingRequired], modes: definition.modes.map((m) => m.name), overlaps, beyond };
 }

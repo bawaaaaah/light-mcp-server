@@ -822,7 +822,7 @@ describe("private definition editor commands", () => {
     expect(files.map(({ file }) => readFileSync(path.join(root, file)))).to.deep.equal(files.map(f => f.before));
   });
 
-  it("copies a shared definition under a free model, refuses in-place writes and detects replaced source bytes", async () => {
+  it("copies a shared definition under a free model, opens it in place without writing and detects replaced source bytes", async () => {
     const shared = path.join(root, "fixtures");
     mkdirSync(shared, { recursive: true });
     const file = path.join(shared, "shared.qxf");
@@ -830,7 +830,9 @@ describe("private definition editor commands", () => {
     const copy = { kind: "library", action: "copy", id: "shared/shared.qxf" } as const;
     const draft = await open(copy);
     expect((await preview(copy, draft)).blockers).not.to.be.empty;
-    expect((await failure(open({ ...copy, action: "edit" }))).code).to.equal("invalid");
+    const inPlace = { ...copy, action: "edit" } as const;
+    expect((await preview(inPlace, await open(inPlace))).blockers.join("\n")).to.include("Modifier pour tous");
+    expect(existsSync(own)).to.equal(false);
     draft.draft.model = "New RGB";
     const plan = await preview(copy, draft);
     const edit = { source: copy, ...draft, token: plan.token };

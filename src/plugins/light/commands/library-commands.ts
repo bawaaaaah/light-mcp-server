@@ -96,13 +96,13 @@ function usageByFile(venue: Venue, winners = winnersOf(venue.libraryFiles())): M
 const named = (fs: readonly PatchedFixture[]) => fs.map((f) => ({ id: f.id, name: f.name }));
 
 /** What a mode change does to fixtures: modes gone from the new version, and modes of the same name laid out otherwise. */
-interface ModeLoss {
+export interface ModeLoss {
   lostModes: string[];
   changedModes: string[];
 }
 
 /** The modes in use (`who`: where, for the message) that a new version drops or lays out otherwise than the old one. */
-function modeLoss(oldDef: FixtureDefinition | undefined, newDef: FixtureDefinition, used: readonly { who?: string; mode: string }[]): ModeLoss {
+export function modeLoss(oldDef: FixtureDefinition | undefined, newDef: FixtureDefinition, used: readonly { who?: string; mode: string }[]): ModeLoss {
   const out: ModeLoss = { lostModes: [], changedModes: [] };
   for (const u of used) {
     const label = u.who ? `${u.who} : ${u.mode}` : u.mode;

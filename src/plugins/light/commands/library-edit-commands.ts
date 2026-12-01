@@ -1,18 +1,19 @@
 /** Versioned definition drafts. Each write repeats the read-only plan before publishing an entire
- * private file. The proposal token binds that plan, its source bytes and the open show and venue. */
+ * file: a private one, or a shared one in place for every venue using it. The proposal token binds that
+ * plan, its source bytes and the open show and venue. */
 import { createHash, createHmac } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { say } from "../../../core/lang.js";
 import { MAX_DEFINITION_BYTES, normalisedDefinition } from "../data/archive-fixtures.js";
-import { type MigrationHistory, isMigrationStamp, migrationHistoryFile, readMigrationHistory } from "../data/definition-migration-journal.js";
+import { type MigrationHistory, definitionHistoryName, definitionMemberFile, isMigrationStamp, migrationHistoryFile, readMigrationHistory } from "../data/definition-migration-journal.js";
 import { FolderStore, stableStringify } from "../data/store.js";
 import { settingsOn, showsOnVenue, unreadableWhy } from "../data/show-folders.js";
 import { PatchedFixtureSchema } from "../venue/venue.js";
 import { AliasSchema, aliasOf } from "../venue/aliases.js";
 import { decodeDefinition, encodeDefinition, readDefinitionText } from "../venue/definition-files.js";
-import { freeFileName, libraryId, parseLibraryId, writeWhole } from "../venue/library.js";
+import { emptyTrash, freeFileName, libraryId, moveToTrash, otherVenuesUsing, writeWhole } from "../venue/library.js";
 import type { FixtureCarried } from "../venue/mode-change.js";
 import { fixtureNameKey, isGenericDimmer } from "../venue/names.js";
 import { dmxSpan, UNIVERSE_SLOTS } from "../venue/patch-check.js";
@@ -25,7 +26,7 @@ import { managedGoboKey, type GoboReference } from "../venue/gobo-reference.js";
 import { draftValues } from "../venue/qxf-roundtrip.js";
 import { registerPhysicalAudition, type PhysicalAuditionServices } from "./library-audition-commands.js";
 import { auditionSelection, previewAudition } from "./library-edit-audition.js";
-import type { LibraryServices } from "./library-commands.js";
+import { modeLoss, type LibraryServices } from "./library-commands.js";
 import { withDefinitionLocks } from "../venue/definition-lock.js";
 import { checkMigrationVenue, readMigrationShow } from "./library-edit-inventory.js";
 import { definitionReferenceChanges, type DefinitionReferenceChanges, type DefinitionShow } from "./library-edit-migration.js";
@@ -56,8 +57,9 @@ const confirmation = {
   force: z.boolean().default(false).describe("Confirm the listed new DMX overlaps."),
   confirmLosses: z.boolean().default(false).describe("Confirm the listed losses of stored DMX references."),
   confirmShared: z.boolean().default(false).describe("Confirm the migration for every show sharing the venue."),
+  everyone: z.boolean().default(false).describe("Write a shared library file in place, for every venue and show using it. Without it, a shared file is refused: copy it into this venue with library.duplicate {sameName: true} instead."),
 };
-type ReviewOptions = { modeMap: Record<string, string>; force: boolean; confirmLosses: boolean; confirmShared: boolean };
+type ReviewOptions = { modeMap: Record<string, string>; force: boolean; confirmLosses: boolean; confirmShared: boolean; everyone: boolean };
 export type DefinitionMigrationReport = Pick<FixtureEditImpact, "fixtures" | "mappingRequired" | "modes" | "overlaps" | "beyond" | "irreversiblePatches" | "aliasModes">
   & Omit<DefinitionReferenceChanges, "writes"> & {
     beyondReferences: (FixtureCarried & {
@@ -68,7 +70,10 @@ export type DefinitionMigrationReport = Pick<FixtureEditImpact, "fixtures" | "ma
   };
 const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
 
-const historyFile = (name: string) => path.join("fixture-definitions", name);
+const historyFile = (file: SourceFile) => path.join("fixture-definitions", definitionHistoryName(file.folder, file.file));
+const migrationHistory = (file: SourceFile) => migrationHistoryFile(definitionHistoryName(file.folder, file.file));
+/** Another venue using a shared file: where, by whom, and the shows playing on it. */
+export interface OtherVenueUse { venue: string; name: string; fixtures: string[]; modes: string[]; shows: { id: string; name: string }[] }
 
 export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServices, libraryFile: (id: string, refresh?: boolean) => SourceFile, artwork: GoboImageStore, physicalAudition?: PhysicalAuditionServices): void {
   const venue = s.runtime.venue;
@@ -119,9 +124,6 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     let read: DefinitionText | undefined;
     if (source.kind === "library") {
       file = libraryFile(source.id, refresh);
-      if (source.action === "edit" && file.folder !== "venue") {
-        throw new CommandError("invalid", say("Le fichier partagé s’édite en copie privée.", "Edit a shared file as a private copy."));
-      }
       checkSize(statSync(file.path).size);
       read = readDefinitionText(file.path);
     } else if (source.kind === "import") {
@@ -167,14 +169,18 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
   function savePlan(file: SourceFile | undefined, current: DefinitionText | undefined, bytes: Buffer, options: ReviewOptions) {
     const read = decodeDefinition(bytes);
     const def = parseQxf(read.text);
-    const dir = venue.libraryDirs[0];
-    if (!dir || path.resolve(dir) !== path.resolve(venue.store.root, "fixture-definitions") || lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) {
-      throw new Error(say("Dossier privé du lieu indisponible.", "The private venue folder is unavailable."));
+    // A new draft or a private file lives in the venue folder; a shared file is written in place.
+    const folder = file?.folder ?? "venue";
+    const dir = folder === "shared" ? venue.libraryDirs.at(-1) : venue.libraryDirs[0];
+    const expected = folder === "shared" ? path.join(s.dataRoot, "fixtures") : path.join(venue.store.root, "fixture-definitions");
+    if (!dir || path.resolve(dir) !== path.resolve(expected) || lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Error(folder === "shared" ? say("Dossier partagé de la bibliothèque indisponible.", "The shared library folder is unavailable.")
+        : say("Dossier privé du lieu indisponible.", "The private venue folder is unavailable."));
     }
     const name = file?.file ?? freeFileName(dir, qxfFileName(def.manufacturer, def.model));
     const target = path.join(dir, name);
-    if (file && (file.folder !== "venue" || path.resolve(file.path) !== path.resolve(target) || !lstatSync(target).isFile())) {
-      throw new Error(say("Fichier privé du lieu attendu.", "Expected a private file of this venue."));
+    if (file && (path.resolve(file.path) !== path.resolve(target) || !lstatSync(target).isFile())) {
+      throw new Error(say("Fichier de la bibliothèque attendu.", "Expected a library file."));
     }
     const existing = file && current;
     const unchanged = Boolean(existing?.bytes.equals(bytes));
@@ -206,6 +212,20 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     }
     const sharedShows = usedBy.length ? showsOnVenue(s.dataRoot, s.venue(), openShow, failedShow)
       .map(({ id, settings }) => ({ id, name: settings.name || id })).sort(byId) : [];
+    // The report migrates the open venue only. Elsewhere a used mode must keep its channels.
+    const otherVenues: OtherVenueUse[] = folder === "shared" ? otherVenuesUsing(s.dataRoot, s.venue(), target).map((use) => ({
+      ...use, shows: showsOnVenue(s.dataRoot, use.venue, undefined, failedShow).map(({ id, settings }) => ({ id, name: settings.name || id })).sort(byId),
+    })) : [];
+    for (const use of otherVenues) {
+      if (changedName) blockers.push(say(`${use.name} utilise ce modèle (${use.fixtures.join(", ")}). Conservez son fabricant et son modèle.`,
+        `${use.name} uses this model (${use.fixtures.join(", ")}). Keep its manufacturer and model.`));
+      const loss = modeLoss(old, def, use.modes.map((mode) => ({ mode })));
+      const modes = [...loss.lostModes, ...loss.changedModes];
+      if (modes.length) blockers.push(say(
+        `${use.name} utilise ${modes.map((mode) => `« ${mode} »`).join(", ")}, dont les canaux changeraient. Le report DMX ne s’applique qu’au lieu ouvert : faites une copie pour ce lieu.`,
+        `${use.name} uses ${modes.map((mode) => `“${mode}”`).join(", ")}, whose channels would change. The DMX report applies to the open venue only: make a copy for this venue.`,
+      ));
+    }
     const shows: DefinitionShow[] = [];
     if (impact.remaps.size) {
       for (const show of [{ id: openShow, name: s.runtime.settings.name || openShow }, ...sharedShows]) {
@@ -263,13 +283,16 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       fixtures: impact.fixtures, mappingRequired: impact.mappingRequired, modes: impact.modes, ...records,
       overlaps: impact.overlaps, beyond: impact.beyond, beyondReferences, irreversiblePatches: impact.irreversiblePatches, aliasModes: impact.aliasModes, hasLosses, canConfirm, requiresForce, requiresShared, requiresLossConfirmation, unreadable,
     };
-    return { target, writes, remaps: impact.remaps, inverse: impact.inverse, review: { id: libraryId("venue", name), file: name, manufacturer: def.manufacturer, model: def.model, usedBy, references, blockers, sharedShows, unchanged, migration } };
+    return { target, writes, remaps: impact.remaps, inverse: impact.inverse, relabelled: impact.relabelled, review: {
+      id: libraryId(folder, name), file: name, folder, requiresEveryone: folder === "shared", otherVenues,
+      manufacturer: def.manufacturer, model: def.model, usedBy, references, blockers, sharedShows, unchanged, migration,
+    } };
   }
 
   function finish(file: SourceFile | undefined, read: DefinitionText | undefined, bytes: Buffer, revision: string, check: ReviewOptions & { dryRun: boolean; token?: string }, ctx: CommandContext, key: string | undefined, assertSource: () => void, images?: GoboReference[], receipt?: MigrationHistory) {
     checkSize(bytes.length);
     venue.refreshDefinitions();
-    const { target, review: fixture, writes, remaps, inverse } = savePlan(file, read, bytes, check);
+    const { target, review: fixture, writes, remaps, inverse, relabelled } = savePlan(file, read, bytes, check);
     const verify = () => {
       assertSource();
       checkShowVenue(path.basename(s.runtime.store.root));
@@ -298,11 +321,14 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       if (fixture.migration.requiresForce && !check.force) fixture.blockers.push(say("Confirmez le chevauchement DMX.", "Confirm the DMX overlap."));
       if (fixture.migration.requiresShared && !check.confirmShared) fixture.blockers.push(say("Confirmez la modification du lieu pour les shows qui le partagent.", "Confirm the venue edit for the shows sharing it."));
     }
+    if (fixture.requiresEveryone && !check.everyone) fixture.blockers.push(say(
+      "Cette définition est partagée. Choisissez « Modifier pour tous » ou « Copie pour ce lieu ».", "This definition is shared. Choose “Edit for everyone” or “Copy for this venue”.",
+    ));
     const receiptReview = prepared?.receiptReview ?? (receipt && { members: receipt.files.size, restored: [], remapped: [] });
     const review = { ...fixture, ...(images?.length && { images }), ...(receiptReview && { receipt: receiptReview }) };
     const sourceVersion = digest(stableStringify([place(), target, read && digest(read.bytes)]));
     const reviewVersion = digest(stableStringify([sourceVersion, revision, digest(bytes), writes, review.migration, review.sharedShows, images, prepared?.sourceRevision]));
-    const options = { modeMap: check.modeMap, force: review.migration.requiresForce && check.force, confirmLosses: review.migration.requiresLossConfirmation && check.confirmLosses, confirmShared: review.migration.requiresShared && check.confirmShared };
+    const options = { modeMap: check.modeMap, force: review.migration.requiresForce && check.force, confirmLosses: review.migration.requiresLossConfirmation && check.confirmLosses, confirmShared: review.migration.requiresShared && check.confirmShared, everyone: review.requiresEveryone && check.everyone };
     const payload = stableStringify(["library.edit/v2", ctx.origin, ctx.role, ctx.who, reviewVersion, options, review]);
     // The server and offline CLI sign with the installation credential. An embedded runtime without
     // authentication uses a content revision, like shared calibration; rights are checked on every invocation.
@@ -314,19 +340,28 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     if (check.token !== token) throw stale();
     if (review.unchanged) return plan;
     let previous: string | undefined;
+    const at = new Date(s.now?.() ?? Date.now());
     if (file && read && !remaps.size) {
       if (!readDefinitionText(target).bytes.equals(read.bytes)) throw stale();
-      previous = venue.store.backup(historyFile(file.file), target, new Date(s.now?.() ?? Date.now()), read.bytes);
+      previous = venue.store.backup(historyFile(file), target, at, read.bytes);
       if (!previous) throw new Error(say("Historique du lieu indisponible.", "The venue history is unavailable."));
     }
+    // The version a shared edit replaces also goes to the trash, as « Remplacer » does: every venue can recover it.
+    let trashed: string | undefined;
+    const forget = () => { if (trashed) emptyTrash(s.dataRoot, [trashed]); };
     try {
+      if (file?.folder === "shared" && read) {
+        const old = parseQxf(read.text);
+        trashed = moveToTrash(s.dataRoot, target, { folder: "shared", manufacturer: old.manufacturer, model: old.model, reason: "replaced", ...(ctx.who ? { who: ctx.who } : {}) }, at.getTime(), true);
+      }
       if (remaps.size) {
         previous = (prepared ?? prepare()).publish();
-        return { ...plan, previous };
+        return { ...plan, previous, ...(trashed && { trash: trashed }) };
       }
       writeWhole(target, bytes, !file, verify);
     } catch (error) {
-      if (file && previous && !venue.store.quarantined) venue.store.discardBackup(previous, historyFile(file.file));
+      if (file && previous && !venue.store.quarantined) venue.store.discardBackup(previous, historyFile(file));
+      forget();
       throw error;
     }
     try {
@@ -336,23 +371,26 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       if (existsSync(target) && readFileSync(target).equals(bytes)) {
         if (file && read) writeWhole(target, read.bytes);
         else rmSync(target);
+        forget();
       }
       venue.refreshDefinitions(true);
       throw error;
     }
-    return { ...plan, previous };
+    // A renamed capability keeps every reference: only the values held at rest are read again.
+    if (relabelled.length) s.runtime.prepareDefinitionPlayback(new Map(), new Map())();
+    return { ...plan, previous, ...(trashed && { trash: trashed }) };
   }
 
   reg.register({
     name: "library.edit.open", title: "Ouvrir une définition dans l’éditeur", titleEn: "Open a fixture definition for editing",
-    description: "Open an empty draft, the exact base64 bytes of a QXF, or a library file. Edit private files in place or copy any file. Returns the draft, the availability of its artwork references, its source version and the private file’s earlier versions.",
+    description: "Open an empty draft, the exact base64 bytes of a QXF, or a library file, without writing anything. action edit opens a private or shared file in place; copy starts a new model from any file. Returns the draft, the file’s folder, the availability of its artwork references, its source version and the file’s earlier versions kept by this venue.",
     right: "show:write", readOnly: true, profiles: ["setup"], schema: z.object({ source: qxfSourceSchema }),
     run: ({ source }, ctx) => {
       const { file, read, version } = open(source);
       const draft = read ? readQxfDraft(read.text) : emptyQxfDraft();
-      return { draft, images: imagesInDraft(draft, ctx), version, versions: file ? [
-        ...venue.store.history(historyFile(file.file)),
-        ...venue.store.history(migrationHistoryFile(file.file)).map(entry => ({ ...entry, migration: true })),
+      return { draft, images: imagesInDraft(draft, ctx), version, ...(file && { folder: file.folder }), versions: file ? [
+        ...venue.store.history(historyFile(file)),
+        ...venue.store.history(migrationHistory(file)).map(entry => ({ ...entry, migration: true })),
       ].sort((a, b) => b.at.localeCompare(a.at) || b.stamp.localeCompare(a.stamp)) : [] };
     },
   });
@@ -388,8 +426,8 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     return definition;
   });
   reg.register({
-    name: "library.edit", title: "Enregistrer une définition privée", titleEn: "Save a private fixture definition",
-    description: "Preview the edited draft against its original bytes and patch. Set a capability image to an uploaded reference, omit it to keep the original, or use null to remove it. Submit the reviewed draft, source, modeMap, confirmations and token to migrate mode and channel references, including reviewed stored losses, in all affected shows. A changed private file keeps its previous version for library.edit.restore.",
+    name: "library.edit", title: "Enregistrer une définition", titleEn: "Save a fixture definition",
+    description: "Preview the edited draft against its original bytes and patch. A shared file opened with action edit is written in place with everyone: true; the preview names the other venues and shows using it and blocks a used mode whose channels change elsewhere. Set a capability image to an uploaded reference, omit it to keep the original, or use null to remove it. Submit the reviewed draft, source, modeMap, confirmations and token to migrate mode and channel references, including reviewed stored losses, in all affected shows. A changed file keeps its previous version for library.edit.restore, and a replaced shared file also goes to the trash.",
     right: "show:write", hints: "D", changes: ["definitions", "patch", "looks", "faders", "canvases", "motion"], profiles: ["setup"],
     schema: z.object({ source: qxfSourceSchema, version: z.string(), draft: qxfDraftSchema, ...confirmation }),
     dry: (a) => a.dryRun, eventArgs: ({ draft }) => ({ manufacturer: draft.manufacturer, model: draft.model }),
@@ -422,13 +460,12 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     run: async (a, ctx) => {
       const key = await s.definitionReviewKey?.();
       return withDefinitionLocks(venue.libraryDirs, a.dryRun, () => {
-        if (parseLibraryId(a.id).folder !== "venue") throw new CommandError("invalid", say("Une version privée du lieu est requise.", "A private venue version is required."));
         const file = libraryFile(a.id);
         const read = readDefinitionText(file.path);
         if (a.version !== undefined && a.version !== openedVersion({ kind: "library", action: "edit", id: a.id }, read)) throw stale();
-        const definition = ["venues", s.venue(), "fixture-definitions", file.file].join("/");
-        const receipt = readMigrationHistory(s.dataRoot, a.previous, definition);
-        const bytes = isMigrationStamp(a.previous) ? receipt?.files.get(definition)?.before : venue.store.readHistoryBytes(a.previous, historyFile(file.file));
+        const definition = definitionMemberFile(file.folder, s.venue(), file.file);
+        const receipt = readMigrationHistory(s.dataRoot, a.previous, definition, file.folder === "shared" ? s.venue() : undefined);
+        const bytes = isMigrationStamp(a.previous) ? receipt?.files.get(definition)?.before : venue.store.readHistoryBytes(a.previous, historyFile(file));
         if (!bytes) throw new CommandError("invalid", say("Version inconnue pour cette définition.", "Unknown version of this definition."));
         const current = qxfArtworkBindings(read.text);
         const restored = qxfArtworkBindings(decodeDefinition(bytes).text);
@@ -439,7 +476,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
         const images = imageStates();
         const revision = stableStringify([a.id, a.previous, digest(read.bytes), receipt?.revision]);
         return finish(file, read, bytes, revision, a, ctx, key, () => {
-          if ((receipt ? !receipt.isCurrent() : !venue.store.readHistoryBytes(a.previous, historyFile(file.file))?.equals(bytes)) ||
+          if ((receipt ? !receipt.isCurrent() : !venue.store.readHistoryBytes(a.previous, historyFile(file))?.equals(bytes)) ||
               stableStringify(imageStates()) !== stableStringify(images)) throw stale();
         }, images, receipt);
       });

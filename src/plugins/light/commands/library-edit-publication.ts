@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import path from "node:path";
 import type { ZodType } from "zod";
-import { MAX_MIGRATION_BYTES, MAX_MIGRATION_MEMBERS, publishMigrationFiles, readMigrationFile, readMigrationImage, type MigrationFile } from "../data/definition-migration-journal.js";
+import { MAX_MIGRATION_BYTES, MAX_MIGRATION_MEMBERS, definitionMemberFile, publishMigrationFiles, readMigrationFile, readMigrationImage, type MigrationFile } from "../data/definition-migration-journal.js";
 import { readExactJson, isRawJson } from "../data/exact-json.js";
 import { say } from "../../../core/lang.js";
 import { migratedPatch } from "./library-edit-impact.js";
@@ -85,10 +85,14 @@ export function prepareDefinitionMigration(input: Publication): PreparedPublicat
   const { venue } = runtime;
   runtime.store.assertAvailable();
   const activeShow = path.basename(runtime.store.root);
-  const venueRoot = path.posix.join("venues", path.basename(venue.store.root));
+  const venueId = path.basename(venue.store.root);
+  const venueRoot = path.posix.join("venues", venueId);
+  // A shared library file migrates the open venue only, whose history keeps the receipt.
+  const directory = path.dirname(path.resolve(qxf.target));
+  const folder = directory === path.resolve(dataRoot, "fixtures") ? "shared" : "venue";
   if (path.resolve(dataRoot, venueRoot) !== path.resolve(venue.store.root) ||
       path.resolve(dataRoot, "shows", activeShow) !== path.resolve(runtime.store.root) ||
-      path.dirname(path.resolve(qxf.target)) !== path.resolve(venue.store.root, "fixture-definitions")) {
+      (folder === "venue" && directory !== path.resolve(venue.store.root, "fixture-definitions"))) {
     throw new Error("Definition migration outside the active venue or show");
   }
   const definition = parseQxf(decodeDefinition(qxf.after).text);
@@ -101,7 +105,7 @@ export function prepareDefinitionMigration(input: Publication): PreparedPublicat
   const count = 1 + writes.fixtures.length + writes.canvases.length + writes.shows.reduce((n, show) => n + show.looks.length + show.faders.length + show.emptied.length, 0);
   if (count > MAX_MIGRATION_MEMBERS) throw new Error("Definition migration exceeds recovery limit");
   let size = qxf.before.length + qxf.after.length;
-  const files: MigrationFile[] = [{ file: venueRoot + "/fixture-definitions/" + path.basename(qxf.target), before: qxf.before, after: qxf.after }];
+  const files: MigrationFile[] = [{ file: definitionMemberFile(folder, venueId, path.basename(qxf.target)), before: qxf.before, after: qxf.after }];
   const addFile = (member: MigrationFile) => {
     size += (member.before?.length ?? 0) + (member.after?.length ?? 0);
     if (size > MAX_MIGRATION_BYTES || files.length >= MAX_MIGRATION_MEMBERS) throw new Error("Definition migration exceeds recovery limit");
@@ -281,7 +285,7 @@ export function prepareDefinitionMigration(input: Publication): PreparedPublicat
       let adoptDefinitions: (() => void) | undefined;
       const stamp = publishMigrationFiles(dataRoot, files, "definition", {
         at: input.at, write, checkPublished: () => { adoptDefinitions = venue.prepareDefinitionRefresh(true, qxf.target); },
-        requireRecovery: () => runtime.requireDefinitionRecovery(),
+        requireRecovery: () => runtime.requireDefinitionRecovery(), ...(folder === "shared" && { sharedVenue: venueId }),
       });
       // No I/O or callbacks between the disk commit and these in-memory assignments.
       adoptDefinitions?.();
