@@ -157,4 +157,24 @@ describe("partial looks: the badge and the « lights » flag of look.list", () =
     expect(await lit("gobo-a")).to.equal(true); // its cell is painted
     expect(await lit("gobo-b")).to.equal(false); // its cell stays empty
   });
+
+  it("a dimmer look set to stay dark lights nothing alone, and is no light for the gobo look beside it", async () => {
+    const run = await plugin();
+    await run("look.put", { look: { id: "dark-dim", name: "Dark dim", canvas: "all", technique: { kind: "aucune" }, dimmerAlone: "dark", channels: { targets: [{ fixture: "spot", offset: DIM }], steps: [[153]] } } });
+    await run("look.put", { look: { id: "white-dim", name: "White dim", canvas: "all", technique: { kind: "aucune" }, channels: { targets: [{ fixture: "spot", offset: DIM }], steps: [[153]] } } });
+    await run("look.put", { look: { id: "gobo", name: "Gobo", canvas: "all", technique: { kind: "aucune" }, channels: { targets: [{ fixture: "spot", offset: GOBO }], steps: [[20]] } } });
+    await run("look.put", { look: { id: "red", name: "red", canvas: "all", technique: { kind: "plat", color: "#ff0000" } } });
+    const row = async (id: string) => ((await run("look.list")) as Row[]).find((l) => l.id === id)!;
+    expect(await row("dark-dim")).to.include({ lights: false, lit: false });
+    expect((await row("white-dim")).lights).to.equal(true); // the default still lights
+    const alone = (await run("look.go", { id: "dark-dim" })) as { notes?: string[] };
+    expect(alone.notes?.join()).to.match(/Dark dim.*(n'éclaire pas seul|does not light)/);
+    expect((await row("gobo")).lit).to.equal(false); // a dark dimmer is no light for the gobo beside it
+    await run("look.go", { id: "red" });
+    expect((await row("dark-dim")).lit).to.equal(true); // a colour look now lights the lyre
+    expect((await row("gobo")).lit).to.equal(true);
+    await run("look.stopall");
+    await run("look.go", { id: "white-dim" });
+    expect((await row("gobo")).lit).to.equal(true); // the default dimmer is a light
+  });
 });

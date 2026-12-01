@@ -16,11 +16,13 @@ export interface PartialLookParts {
   technique: { kind: string };
   channels?: { targets: readonly { fixture: string; offset: number }[] };
   move?: { enabled?: boolean };
+  /** « dark »: a dimmer without a colour does not light the fixture (decision of 2026-12-01). */
+  dimmerAlone?: "white" | "dark";
 }
 
 export interface PartialSummary {
   kind: PartialKind;
-  /** Whether the look writes a colour or a dimmer: alone, it lights nothing otherwise. */
+  /** Whether the look lights a fixture by itself: it writes a colour there, or a dimmer unless `dimmerAlone` is « dark » (a dimmer without a colour then stays dark). */
   lights: boolean;
   /**
    * On at least one fixture it writes a dimmer and no colour (a dimmer alone, or with a gobo, a move…; a colour written
@@ -44,7 +46,6 @@ export function partialSummary(look: PartialLookParts, classOf: (target: { fixtu
   const classes = new Set((look.channels?.targets ?? []).map(classOf));
   if (look.move && look.move.enabled !== false) classes.add("motion");
   if (!classes.size) return undefined;
-  const lights = [...classes].some(rawLevelClass);
   const only = (c: RawClass) => classes.size === 1 && classes.has(c);
   const kind: PartialKind = only("machine") ? "gobo" : only("dimmer") ? "dimmer" : only("motion") ? "move" : "partial";
   const byFixture = new Map<string, Set<RawClass>>();
@@ -52,12 +53,10 @@ export function partialSummary(look: PartialLookParts, classOf: (target: { fixtu
     const own = byFixture.get(t.fixture) ?? new Set<RawClass>();
     byFixture.set(t.fixture, own.add(classOf(t)));
   }
+  const lights = [...byFixture.values()].some((own) => own.has("colour") || (own.has("dimmer") && look.dimmerAlone !== "dark"));
   const dimmerWithoutColour = [...byFixture.values()].some((own) => own.has("dimmer") && !own.has("colour"));
   return { kind, lights, dimmerWithoutColour };
 }
-
-/** Whether a raw channel of this class lights a fixture by itself: a dimmer or a colour component. */
-export const rawLevelClass = (c: RawClass): boolean => c === "dimmer" || c === "colour";
 
 /**
  * What a partial look writes, for its row in the Show list: one entry per channel name, « Lyre A, Lyre B · Gobo Wheel »

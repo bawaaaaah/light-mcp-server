@@ -19,7 +19,7 @@ import { UNIVERSE_SLOTS } from "../venue/patch-check.js";
 import { planFixtureReferences, type Remap } from "../venue/mode-change.js";
 import type { Collection, FolderStore } from "../data/store.js";
 import { Glide } from "../engine/glide.js";
-import { rawLevelClass, type RawClass } from "./partial-look.js";
+import type { RawClass } from "./partial-look.js";
 import { LookPlayer, ease } from "../engine/player.js";
 import { MANUAL_COLOUR_FADE_MS } from "./manual-colour.js";
 import { ColourLayer } from "./colour-layer.js";
@@ -1095,7 +1095,11 @@ export class ShowRuntime {
         }
         for (const f of this.excludedFrom(look)) lit.delete(f);
       }
-      for (const t of look.channels?.targets ?? []) if (rawLevelClass(classOf(t))) lit.add(t.fixture);
+      // a look staying dark without a colour (dimmerAlone « dark »): its raw dimmer is no light, its colours are
+      for (const t of look.channels?.targets ?? []) {
+        const c = classOf(t);
+        if (c === "colour" || (c === "dimmer" && look.dimmerAlone !== "dark")) lit.add(t.fixture);
+      }
       for (const f of lit) index.set(f, (index.get(f) ?? new Set()).add(look.id));
     }
     return index;
