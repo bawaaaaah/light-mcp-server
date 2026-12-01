@@ -151,9 +151,9 @@ export function SongsPage(): ReactElement {
         <section key={song.id} className={song.id === state.song ? "song current" : "song"}>
           <h2>
             {/* only the name selects: a touch that misses a button must not select the song */}
-            <span className="song-name" onClick={() => void run("song.select", { id: song.id })}>
+            <button type="button" className="song-name" onClick={() => void run("song.select", { id: song.id })}>
               {song.title} <small>{[song.key, `${song.bpm} ${t.bpm}`, moodsOf(song.mood)].filter(Boolean).join(" · ")}</small>
-            </span>{" "}
+            </button>{" "}
             {song.id === state.song && state.transport?.playing ? (
               <button className="ghost" aria-label={`${t.stop} ${song.title}`} onClick={(e) => (e.stopPropagation(), void run("song.stop"))}>
                 ■
