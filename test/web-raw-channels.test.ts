@@ -132,7 +132,7 @@ describe("raw channels: the dimmer is one function", () => {
   });
 
   it("takes the channel the server designates, whatever its name, and none when several are", () => {
-    const channel = (offset: number, name: string, dimmer = false) => ({ offset, name, attribute: "intensity", ...(dimmer ? { dimmer } : {}) });
+    const channel = (offset: number, name: string, flagged = false) => ({ offset, name, attribute: "intensity", ...(flagged ? { dimmer: true } : {}) });
     const withMaster: FixtureInfo = { id: "m", name: "Barre M", channels: [channel(0, "Dimmer 1"), channel(1, "Dimmer 2"), channel(2, "Dimmer", true)] };
     const french: FixtureInfo = { id: "f", name: "Projo F", channels: [channel(0, "Gradateur", true)] };
     const unclear: FixtureInfo = { id: "u", name: "Barre U", channels: [channel(0, "Niveau A", true), channel(1, "Niveau B", true)] };
