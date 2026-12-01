@@ -4,6 +4,7 @@ import { impliedBy } from "../rights";
 import { useT } from "../i18n-context";
 import { roleLabel } from "../i18n";
 import { quoted, beforeMark } from "../typography";
+import { askConfirm } from "./AskConfirm";
 
 interface RoleRow {
   id: string;
@@ -73,7 +74,7 @@ export function RolesPanel(): ReactElement {
               <th key={r.id}>
                 {roleLabel(t, r.id, r.name)}
                 {!BUILT_IN.includes(r.id) && (
-                  <button className="ghost" title={t.delete} onClick={() => confirm(`${t.delete} ${quoted(t, roleLabel(t, r.id, r.name))}${beforeMark(t)}?`) && void api(`/api/auth/roles/${r.id}`, "DELETE").then(load, (e: Error) => setError(e.message))}>
+                  <button className="ghost" title={t.delete} onClick={() => void askConfirm(t, `${t.delete} ${quoted(t, roleLabel(t, r.id, r.name))}${beforeMark(t)}?`, { danger: true, yes: t.delete }).then((yes) => (yes ? api(`/api/auth/roles/${r.id}`, "DELETE").then(load, (e: Error) => setError(e.message)) : undefined))}>
                     ✕
                   </button>
                 )}

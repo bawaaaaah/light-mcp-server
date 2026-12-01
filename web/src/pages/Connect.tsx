@@ -3,6 +3,7 @@ import { api, can, getToken, serverInfo, type Role } from "../api";
 import { useT } from "../i18n-context";
 import { CodeBlock, CopyButton } from "../components/Copy";
 import { quoted } from "../typography";
+import { askConfirm } from "../components/AskConfirm";
 
 interface OAuthClient {
   clientId: string;
@@ -187,7 +188,7 @@ export function ConnectPage({ role }: { role: Role }): ReactElement {
                     {c.activeGrants} {t.grants} · {c.approvedBy.map((u) => u || t.masterToken).join(", ")}
                   </td>
                   <td>
-                    <button className="ghost" onClick={() => confirm(`${t.revokeClientConfirm} ${quoted(t, c.clientName ?? c.clientId)}`) && void api(`/api/auth/oauth/clients/${encodeURIComponent(c.clientId)}`, "DELETE").then(loadClients)}>
+                    <button className="ghost" onClick={() => void askConfirm(t, `${t.revokeClientConfirm} ${quoted(t, c.clientName ?? c.clientId)}`, { danger: true, yes: t.revoke }).then((yes) => yes && api(`/api/auth/oauth/clients/${encodeURIComponent(c.clientId)}`, "DELETE").then(loadClients))}>
                       {t.revoke}
                     </button>
                   </td>

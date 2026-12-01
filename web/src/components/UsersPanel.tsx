@@ -6,6 +6,7 @@ import { CopyButton } from "./Copy";
 import { QrCode } from "./QrCode";
 import { quoted } from "../typography";
 import { PasskeyTable } from "./PasskeyTable";
+import { askConfirm } from "./AskConfirm";
 
 interface RoleRow {
   id: string;
@@ -123,7 +124,7 @@ export function UsersPanel({ role }: { role: Role }): ReactElement {
                         <label className="inline">
                           <input type="checkbox" checked={!u.disabled} onChange={(e) => patch(u.id, { disabled: !e.target.checked })} /> {t.enabled}
                         </label>
-                        <button className="ghost" onClick={() => confirm(`${t.deleteUserConfirm} ${quoted(t, u.name)}`) && act(api(`/api/auth/users/${u.id}`, "DELETE"), t.deleted)}>
+                        <button className="ghost" onClick={() => void askConfirm(t, `${t.deleteUserConfirm} ${quoted(t, u.name)}`, { danger: true, yes: t.delete }).then((yes) => yes && act(api(`/api/auth/users/${u.id}`, "DELETE"), t.deleted))}>
                           {t.delete}
                         </button>
                       </div>

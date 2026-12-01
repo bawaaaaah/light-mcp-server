@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 import { api, type KeyRow } from "../api";
 import { useT } from "../i18n-context";
 import { quoted } from "../typography";
+import { askConfirm } from "./AskConfirm";
 
 const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString() : "—");
 
@@ -23,7 +24,7 @@ export function PasskeyTable({ keys, ownerOf, onRemoved }: { keys: readonly KeyR
               {k.rpId} · {day(k.createdAt)} · {t.lastUsed} {day(k.lastUsedAt)}
             </td>
             <td>
-              <button className="ghost" onClick={() => confirm(`${t.removeKeyConfirm} ${quoted(t, k.name)}`) && onRemoved(api(`/api/auth/passkeys/${encodeURIComponent(k.id)}`, "DELETE"))}>
+              <button className="ghost" onClick={() => void askConfirm(t, `${t.removeKeyConfirm} ${quoted(t, k.name)}`, { danger: true, yes: t.delete }).then((yes) => yes && onRemoved(api(`/api/auth/passkeys/${encodeURIComponent(k.id)}`, "DELETE")))}>
                 {t.delete}
               </button>
             </td>
