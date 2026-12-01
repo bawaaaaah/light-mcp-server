@@ -24,6 +24,7 @@ import { PositionsPanel } from "../components/PositionsPanel";
 import { ColourPresetsPanel } from "../components/ColourPresetsPanel";
 import { themeLabel, themesOf, type KnowledgeMoods } from "../themes";
 import { SubLookMarks, SubLookWarnings, type LookLinkStatus } from "../components/SubLookStatus";
+import { askConfirm } from "../components/AskConfirm";
 
 interface Look extends LookLinkStatus {
   id: string;
@@ -312,7 +313,7 @@ export function ShowPage(): ReactElement {
   const recall = async (snapshot: Snapshot) => {
     if (recalling) return; // the button keeps the focus while it works: a second press waits
     const name = quoted(t, snapshot.name);
-    if (!confirm(t.snapshotRecallConfirm.replace("{name}", () => name))) return;
+    if (!(await askConfirm(t, t.snapshotRecallConfirm.replace("{name}", () => name)))) return;
     setRecalling(true);
     setRecallFeedback(null);
     try {
@@ -592,10 +593,10 @@ export function ShowPage(): ReactElement {
           title={t.autopresetsHelp}
           onClick={() =>
             void cmd<{ created: string[]; kept: string[]; canvas: string; safeLook?: string }>("show.autopresets", {})
-              .then((p) => {
+              .then(async (p) => {
                 if (!p.created.length) return setError(t.autopresetsNothing);
                 const summary = `${t.autopresets} (${p.canvas}) :\n${p.created.join("\n")}${p.safeLook ? `\n\n${t.safeLook} : ${p.safeLook}` : ""}`;
-                if (confirm(summary)) return cmd("show.autopresets", { apply: true }).then(refresh);
+                if (await askConfirm(t, summary)) return cmd("show.autopresets", { apply: true }).then(refresh);
               })
               .catch((e: Error) => setError(e.message))
           }
@@ -666,10 +667,10 @@ export function ShowPage(): ReactElement {
                 <td>
                   <div className="row snapshot-actions">
                     <button aria-busy={recalling} onClick={() => void recall(s)}>{t.recall}</button>
-                    <button title={t.overwriteHelp} onClick={() => confirm(`${t.overwriteConfirm} ${quoted(t, s.name)}`) && void run("snapshot.save", { id: s.id, name: s.name })}>
+                    <button title={t.overwriteHelp} onClick={() => void askConfirm(t, `${t.overwriteConfirm} ${quoted(t, s.name)}`).then((yes) => yes && run("snapshot.save", { id: s.id, name: s.name }))}>
                       {t.overwrite}
                     </button>
-                    <button className="ghost" onClick={() => confirm(`${t.delete} ${quoted(t, s.name)}${beforeMark(t)}?`) && void run("snapshot.delete", { id: s.id })}>
+                    <button className="ghost" onClick={() => void askConfirm(t, `${t.delete} ${quoted(t, s.name)}${beforeMark(t)}?`, { danger: true, yes: t.delete }).then((yes) => yes && run("snapshot.delete", { id: s.id }))}>
                       {t.delete}
                     </button>
                   </div>
