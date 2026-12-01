@@ -591,7 +591,9 @@ export function MidiPage({ showSession }: { showSession?: string }): ReactElemen
               const active = i.lastMessageAt !== undefined && now - i.lastMessageAt < 3000;
               return (
                 <li key={i.name}>
-                  <input type="checkbox" aria-label={`${t.watch} ${i.name}`} checked={i.watched} disabled={!status.profileConfig} onChange={(e) => toggleWatch(i.name, e.target.checked)} />{" "}
+                  <label>
+                    <input type="checkbox" aria-label={`${t.watch} ${i.name}`} checked={i.watched} disabled={!status.profileConfig} onChange={(e) => toggleWatch(i.name, e.target.checked)} />
+                  </label>{" "}
                   <span className={active ? "dot ok" : i.open ? "dot idle" : "dot ko"} /> {i.name}{" "}
                   <small>{i.watched ? `${t.watched}, ${active ? t.active : t.silent}` : ""}</small>
                 </li>

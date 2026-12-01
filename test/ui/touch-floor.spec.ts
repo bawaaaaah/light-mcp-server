@@ -66,6 +66,24 @@ test.describe("touch floor", () => {
       const editor = page.getByRole("dialog", { name: look.name });
       await expect(editor).toBeVisible();
       expect(await tooShort(editor)).toEqual([]);
+      // the sections that open on a tick: the movement, and the raw channels grid with its fixture choice
+      await editor.getByRole("checkbox", { name: /^Mouvement/ }).check();
+      await editor.getByRole("checkbox", { name: /^Canaux bruts/ }).check();
+      await expect(editor.locator(".raw-channels").first()).toBeVisible();
+      expect(await tooShort(editor), "movement and raw channels open").toEqual([]);
+      for (const name of [/^Mouvement/, /^Canaux bruts/, /^Une valeur par projecteur/]) {
+        const box = editor.getByRole("checkbox", { name });
+        if (await box.count()) expect(await box.first().evaluate((el) => (el.closest("label") ?? el).getBoundingClientRect().height), String(name)).toBeGreaterThanOrEqual(FLOOR);
+      }
+      // « Tous » / « Aucun » look like buttons: a border and a size, not bare text
+      for (const name of ["Tous", "Aucun"]) {
+        const shown = await editor.locator(".raw-fixtures").getByRole("button", { name, exact: true }).evaluate((el) => {
+          const style = getComputedStyle(el);
+          return { border: parseFloat(style.borderTopWidth), bg: style.backgroundColor, h: el.getBoundingClientRect().height };
+        });
+        expect(shown.border, `${name} border`).toBeGreaterThanOrEqual(1);
+        expect(shown.h, `${name} height`).toBeGreaterThanOrEqual(FLOOR);
+      }
       const attack = editor.locator('label:has(> input[type="range"]):has-text("Attaque")');
       expect((await attack.locator("input").boundingBox())!.height).toBeGreaterThanOrEqual(FLOOR);
     } finally { await page.context().close(); }

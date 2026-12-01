@@ -507,7 +507,7 @@ for (const [device, size] of [["phone", phone], ["tablet", tablet]] as const)
       for (const radio of await radios.all()) expect((await radio.boundingBox())!.height).toBeLessThan(40);
       await intention.getByRole("button", { name: "Annuler" }).click();
       await expect(intention).toHaveCount(0);
-      // a check box and a slider of another dialog (the look editor) keep their size too
+      // a check box of another dialog (the look editor) keeps its size, its slider is a 44 px target
       await page.locator("tr[data-look=\"checker\"]").click({ button: "right" });
       await page.getByRole("dialog", { name: "Look", exact: true }).getByRole("button", { name: /Modifier/ }).click();
       const editor = page.locator(".modal");
@@ -515,7 +515,10 @@ for (const [device, size] of [["phone", phone], ["tablet", tablet]] as const)
       for (const type of ["checkbox", "range"]) {
         const fields = editor.locator(`input[type=${type}]`);
         expect(await fields.count()).toBeGreaterThan(0);
-        expect((await fields.first().boundingBox())!.height).toBeLessThan(40);
+        const height = (await fields.first().boundingBox())!.height;
+        // the box keeps its own size; the « Attaque » slider is a 44 px target (touch floor, touch-floor.spec.ts)
+        if (type === "checkbox") expect(height).toBeLessThan(40);
+        else expect(height).toBeGreaterThanOrEqual(43.5);
       }
       await editor.getByRole("button", { name: "Fermer" }).click();
       await expect(editor).toHaveCount(0);

@@ -7658,9 +7658,10 @@ button.position-button.on {
   .ch button.num { min-width: 44px; min-height: 44px; }
   .channels { grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); }
   .why .row button { min-height: 44px; min-width: 44px; }
-  .midi button, [role="dialog"] button, .osc td button, .users-table button, .users-table select { min-width: 44px; }
-  /* the height of buttons and fields is the global floor at the end of this file */
-  [role="dialog"] input[type="color"] { min-height: 44px; }
+  .midi button, [role="dialog"] button, .osc td button, .users-table button, .users-table select { min-height: 44px; min-width: 44px; }
+  .users-table input:not([type="checkbox"]) { min-height: 44px; }
+  /* the fields of a dialog (text, number, colour, select, textarea) are as tall as its buttons; checkboxes and radios keep their own size */
+  [role="dialog"] :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea) { min-height: 44px; }
 }
 
 /* Phone: the OSC addresses and the users are one card each; the connection command wraps. */
@@ -8066,6 +8067,8 @@ button.position-button.on {
     min-width: 44px;
     min-height: 44px;
   }
+  /* the box of a 44 px label keeps its own size, centred: the label is the target, not the box (a grid label would stretch it) */
+  :where(label > input[type="checkbox"], label > input[type="radio"]) { align-self: center; }
   .attack-slider { min-height: 44px; }
   /* WebKit (Safari on iPad, checked on the simulator) ignores min-height on a native select: it stays 29 px high. Without the native look
      the box obeys it, and the arrow the native look drew is given back as a background image */
@@ -8118,4 +8121,10 @@ button.position-button.on {
 /* the page is a landmark the skip link moves the focus to: no ring around the whole page */
 main:focus {
   outline: none;
+}
+
+/* « Tous » / « Aucun » of the fixture choice are buttons, not text: the ghost style (no border) is for icons and toggles */
+.raw-fixtures .fields > button.ghost {
+  border: 1px solid var(--line);
+  color: var(--text);
 }
