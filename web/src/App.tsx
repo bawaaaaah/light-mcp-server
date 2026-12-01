@@ -450,7 +450,7 @@ export function App(): ReactElement | null {
           )}
         </div>
       </header>
-      <main tabIndex={-1}>
+      <main id="main" tabIndex={-1}>
         <PageGuard key={shown ?? "reserved"} failed={t.pageFailed} reload={t.reload}>
         <Suspense fallback={<p className="hint page-loading" role="status">{t.loading}</p>}>
         {reserved && <ReservedPage role={roleLabel(t, role.id, role.name)} backLabel={t[home] as string} onBack={() => setPage(home)} />}

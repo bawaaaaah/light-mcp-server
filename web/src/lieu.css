@@ -112,6 +112,10 @@
   .page-message button {
     min-width: 44px;
   }
+  /* the message's ✕ is set to 32 px above (a close box on a toast): a finger needs the 44 px */
+  .page-message button {
+    min-height: 44px;
+  }
   .venue input[type="checkbox"],
   .venue input[type="radio"],
   .files input[type="checkbox"],

@@ -31,9 +31,10 @@ async function tooShort(root: Locator): Promise<string[]> {
       const own = el.getBoundingClientRect();
       if (own.width === 0 || own.height === 0) continue;
       const box = el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio") ? (el.closest("label") ?? el).getBoundingClientRect() : own;
-      if (box.height >= floor) continue;
+      if (box.height >= floor && (box === own || box.width >= floor - 1)) continue; // a box counts through its label: the label is about 44 px wide too (a grid column may be 43.5), not only high
       const text = (el.getAttribute("aria-label") || el.innerText || (el as HTMLInputElement).value || (el as HTMLInputElement).placeholder || "").trim().replace(/\s+/g, " ").slice(0, 36);
-      const line = `${el.tagName.toLowerCase()}${el.className && typeof el.className === "string" ? "." + el.className.split(" ")[0] : ""} «${text}» ${Math.round(box.width)}x${box.height.toFixed(1)}`;
+      const via = box === own ? "" : ` (label.${(el.closest("label")?.className ?? "").split(" ").join(".")} in ${el.closest("label")?.parentElement?.className ?? ""})`;
+      const line = `${el.tagName.toLowerCase()}${el.className && typeof el.className === "string" ? "." + el.className.split(" ")[0] : ""} «${text}» ${box.width.toFixed(1)}x${box.height.toFixed(1)}${via}`;
       if (!seen.has(line)) { seen.add(line); out.push(line); }
     }
     return out;
@@ -53,6 +54,74 @@ test.describe("touch floor", () => {
         if (process.env.UI_SHOTS_DIR) await page.screenshot({ path: `${process.env.UI_SHOTS_DIR}/${process.env.UI_SHOTS_PREFIX ?? "touch"}-${name}.png` }); // UI_SHOTS_DIR: also writes screenshots there
         expect(await tooShort(page.locator("main")), name).toEqual([]);
       }
+    } finally { await page.context().close(); }
+  });
+
+  test("no control of Lieu, Bibliothèque, Import, Notes and Live is shorter than 44 px under a finger", async ({ browser }) => {
+    const page = await phone(browser);
+    try {
+      for (const name of ["Lieu", "Bibliothèque", "Import", "Notes", "Live"]) {
+        await openPage(page, name, true);
+        await page.waitForTimeout(700);
+        expect(await tooShort(page.locator("main")), name).toEqual([]);
+      }
+    } finally { await page.context().close(); }
+  });
+
+  test("the canvas editor of Lieu has no control under 44 px", async ({ browser }) => {
+    const page = await phone(browser);
+    try {
+      await desk(page, "venue.canvas.put", { canvas });
+      await openPage(page, "Lieu", true);
+      await page.getByRole("button", { name: `Éditer ${canvas.name}` }).click();
+      const editor = page.locator(".canvas-editor").first();
+      await expect(editor).toBeVisible();
+      expect(await tooShort(editor)).toEqual([]);
+    } finally { await page.context().close(); }
+  });
+
+  test("the close box of a page message is a 44 px target", async ({ browser }) => {
+    const page = await phone(browser);
+    try {
+      await openPage(page, "Lieu", true);
+      // the toast appears after an action: the same markup is put in place (PageMessage.tsx), the rule is what is measured
+      const size = await page.evaluate(() => {
+        const toast = document.createElement("div");
+        toast.className = "page-message info";
+        toast.innerHTML = '<span>Fait</span><button type="button" class="ghost" aria-label="Fermer">✕</button>';
+        document.body.append(toast);
+        const box = toast.querySelector("button")!.getBoundingClientRect();
+        toast.remove();
+        return { w: box.width, h: box.height };
+      });
+      expect(size.h).toBeGreaterThanOrEqual(FLOOR);
+      expect(size.w).toBeGreaterThanOrEqual(FLOOR);
+    } finally { await page.context().close(); }
+  });
+
+  test("a label mixing text and inline elements keeps flowing as text, and is 44 px high", async ({ browser }) => {
+    const page = await phone(browser);
+    try {
+      await openPage(page, "Show", true);
+      const measured = await page.evaluate(() => {
+        const host = document.createElement("div");
+        host.style.cssText = "position:fixed;top:0;left:0;width:200px;background:#fff;z-index:99999";
+        host.innerHTML =
+          '<label id="aij-plain"><input type="checkbox"> texte simple</label><br>' +
+          '<label id="aij-mixed"><input type="checkbox"> début <strong>au milieu</strong> et la fin du texte qui revient à la ligne</label>';
+        document.body.append(host);
+        const read = (id: string) => {
+          const el = document.getElementById(id)!;
+          return { display: getComputedStyle(el).display, height: el.getBoundingClientRect().height };
+        };
+        const out = { plain: read("aij-plain"), mixed: read("aij-mixed") };
+        host.remove();
+        return out;
+      });
+      expect(measured.plain.display).toBe("inline-flex");
+      expect(measured.mixed.display, "not cut into flex items").toBe("inline-block");
+      expect(measured.plain.height).toBeGreaterThanOrEqual(FLOOR);
+      expect(measured.mixed.height).toBeGreaterThanOrEqual(FLOOR);
     } finally { await page.context().close(); }
   });
 

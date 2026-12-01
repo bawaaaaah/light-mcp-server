@@ -256,7 +256,16 @@ export function StagePlan({
     if (f) onFixtureMenu?.(f, at);
   });
   const [orienting, setOrienting] = useState(false);
-  const coarsePointer = typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
+  // follows a change of pointer (a mouse plugged into a tablet): the CSS does, so the touch zones must too
+  const [coarsePointer, setCoarsePointer] = useState(() => typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia("(pointer: coarse)");
+    const follow = () => setCoarsePointer(query.matches);
+    follow();
+    query.addEventListener?.("change", follow);
+    return () => query.removeEventListener?.("change", follow);
+  }, []);
   /**
    * The selected fixture, held outside the modes: a click on a fixture selects it (in « Orienter » it
    * starts a turn too), the control panel below the plan lets it go (Escape too, while orienting). Survives leaving a mode.
@@ -427,7 +436,8 @@ export function StagePlan({
   }
   const [VW, VH] = [W + pad.left + pad.right, H + pad.top + pad.bottom];
   const wantedRatio = Math.max(0.3, W / VW);
-  useEffect(() => {
+  // before the paint: a name never shows once at the size of the previous frame
+  useLayoutEffect(() => {
     if (Math.abs(wantedRatio - frameRatio) > 0.005) setFrameRatio(wantedRatio);
   }, [wantedRatio, frameRatio]);
   // « Placer »: the fixtures without a position wait in a row in front of the stage, which a tall plan puts below the fold of its
@@ -1206,7 +1216,19 @@ export function StagePlan({
           const menu = onFixtureMenu && !drawing ? fixtureMenu(f.id) : undefined;
           const eyePlacement = initialPlacing && Boolean(onMove);
           const hitRadius = 18 / drawScale;
-          const touchSide = 44 / drawScale; // a finger: the touch zone is 44 px on screen, whatever the size of the drawing
+          // a finger: the touch zone is 44 px on screen, whatever the size of the drawing, but never over the body of another fixture
+          // (its rect would sit above that body and take its touches): at most up to where the nearest body begins
+          let touchHalf = 22 / drawScale;
+          if (coarsePointer) {
+            for (const other of fixtures) {
+              if (other.id === f.id) continue;
+              const q = placeOf(other.id);
+              const ob = bodyOf(other);
+              touchHalf = Math.min(touchHalf, Math.max(Math.abs(sx(q.x) - sx(p.x)) - ob.halfWidth, Math.abs(sy(q.y) - sy(p.y)) - ob.halfHeight));
+            }
+            touchHalf = Math.max(touchHalf, 0);
+          }
+          const touchSide = touchHalf * 2;
           return (
             <g
               key={f.id}

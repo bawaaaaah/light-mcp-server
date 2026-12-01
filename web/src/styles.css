@@ -8054,11 +8054,20 @@ button.position-button.on {
     min-height: 44px;
   }
   /* a label that holds a box is the target: the whole label, text included, is 44 px high and toggles it */
-  :where(label:has(> input[type="checkbox"], > input[type="radio"])) {
+  :where(label:has(> input[type="checkbox"], > input[type="radio"]):not(:has(> :is(strong, small, a, em, b, i, code, abbr)))) {
     display: inline-flex;
     align-items: center;
     gap: 0.4em;
     min-height: 44px;
+    min-width: 44px;
+  }
+  /* a label that mixes its text with inline elements (strong, small, a…) must keep flowing as text: a flex container would cut it
+     into one box per element and per run of text. It stays inline-block, padded up to 44 px. */
+  :where(label:has(> input[type="checkbox"], > input[type="radio"]):has(> :is(strong, small, a, em, b, i, code, abbr))) {
+    display: inline-block;
+    min-width: 44px;
+    padding-block: calc((44px - 1.4em) / 2);
+    padding-block: max(0px, calc((44px - 1lh) / 2));
   }
   /* a rights-matrix cell: the label fills the cell, so a tap anywhere in it toggles the right */
   .roles-table td.check > label {

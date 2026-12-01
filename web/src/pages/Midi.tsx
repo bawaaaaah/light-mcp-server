@@ -592,10 +592,10 @@ export function MidiPage({ showSession }: { showSession?: string }): ReactElemen
               return (
                 <li key={i.name}>
                   <label>
-                    <input type="checkbox" aria-label={`${t.watch} ${i.name}`} checked={i.watched} disabled={!status.profileConfig} onChange={(e) => toggleWatch(i.name, e.target.checked)} />
-                  </label>{" "}
-                  <span className={active ? "dot ok" : i.open ? "dot idle" : "dot ko"} /> {i.name}{" "}
-                  <small>{i.watched ? `${t.watched}, ${active ? t.active : t.silent}` : ""}</small>
+                    <input type="checkbox" aria-label={`${t.watch} ${i.name}`} checked={i.watched} disabled={!status.profileConfig} onChange={(e) => toggleWatch(i.name, e.target.checked)} />{" "}
+                    <span className={active ? "dot ok" : i.open ? "dot idle" : "dot ko"} /> {i.name}{" "}
+                    <small>{i.watched ? `${t.watched}, ${active ? t.active : t.silent}` : ""}</small>
+                  </label>
                 </li>
               );
             })}

@@ -131,4 +131,33 @@ test.describe("stage plan", () => {
       expect(cursors).toEqual(["default", "default"]);
     } finally { await dropEdge(page); }
   });
+
+  test("phone: two close fixtures keep their own body, a neighbour's touch zone does not cover it", async ({ browser }) => {
+    const page = await phone(browser);
+    const near = [
+      { id: "plan-near-a", name: "Proche A", manufacturer: "Test", model: "Spot 7", mode: "Standard", universe: 2, address: 321, position: { x: 0, y: 1, z: 3 } },
+      { id: "plan-near-b", name: "Proche B", manufacturer: "Test", model: "Spot 7", mode: "Standard", universe: 2, address: 341, position: { x: 0.2, y: 1, z: 3 } },
+    ];
+    try {
+      for (const fixture of near) await command(page.request, "venue.fixture.put", { fixture });
+      await page.reload();
+      await expect(page.locator("header.top")).toBeVisible();
+      await openPage(page, "Lieu", true);
+      await page.locator("#venue-stage").scrollIntoViewIfNeeded();
+      for (const [index, { id }] of near.entries()) {
+        const body = page.locator(`.stage-plan g.fixture[data-fixture="${id}"] .bar-outline`);
+        await body.scrollIntoViewIfNeeded();
+        // the centre of the body and its corner on the outer side (the inner one may lie under the neighbour's own body): what is under the finger there must be this fixture
+        const owners = await body.evaluate((el, outerLeft) => {
+          const box = el.getBoundingClientRect();
+          const points: [number, number][] = [[box.left + box.width / 2, box.top + box.height / 2], outerLeft ? [box.left + 1, box.top + 1] : [box.right - 1, box.bottom - 1]];
+          return points.map(([x, y]) => document.elementFromPoint(x, y)?.closest("g.fixture")?.getAttribute("data-fixture") ?? null);
+        }, index === 0);
+        expect(owners, `under ${id}'s body`).toEqual([id, id]);
+      }
+    } finally {
+      for (const { id } of near) await command(page.request, "venue.fixture.delete", { id, force: true });
+      await page.context().close();
+    }
+  });
 });

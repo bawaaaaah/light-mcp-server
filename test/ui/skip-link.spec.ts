@@ -27,3 +27,9 @@ test("the skip link is out of sight until it has the focus, and is worded in Eng
   await expect(english).toBeAttached();
   await expect(page.getByRole("link", { name: "Aller au contenu" })).toHaveCount(0);
 });
+
+test("main carries the id the skip link points at", async ({ page }) => {
+  await loginWithPin(page, "9999");
+  await expect(page.locator("main#main")).toHaveAttribute("tabindex", "-1");
+  await expect(page.getByRole("link", { name: "Aller au contenu" })).toHaveAttribute("href", "#main");
+});
