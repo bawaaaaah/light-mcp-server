@@ -124,13 +124,14 @@ for (const [width, height] of [
   test(`the target of « ↕ » takes nothing from M, F or the next cell, and its bubble stays on the screen (${width} x ${height})`, async ({ browser }) => {
     const page = await touch(browser, width, height);
     try {
-      // a ↕ in the last column of the row, the widest limits: what reaches the screen's right edge and the next cell
+      // a full row, a ↕ every other cell (the widest limits) and limits without ↕ between: the next cell has no target of
+      // its own, so a target that went past its cell's side would answer there; the last ↕ is in the row's last column
       const last = width > 600 ? 8 : 4;
-      const dcas = Array.from({ length: last }, (_, i) => ({ name: `DCA ${i + 1}`, limits: SCALE }));
+      const dcas = Array.from({ length: last }, (_, i) => ({ name: `DCA ${i + 1}`, limits: i % 2 === (last - 1) % 2 ? SCALE : CLAMP }));
       await withDcas(page, dcas, async () => {
         const marks = page.locator(".dgrid .cell .fader .limits .scale-mark");
-        await expect(marks).toHaveCount(last);
-        for (const k of [0, last - 2]) {
+        await expect(marks).toHaveCount(last / 2);
+        for (const k of [0, last / 2 - 2]) {
           const probe = await marks.nth(k).evaluate((el) => {
             const cell = el.closest(".cell")!.getBoundingClientRect();
             const g = el.getBoundingClientRect();
@@ -141,13 +142,13 @@ for (const [width, height] of [
             };
             const y = g.top + g.height / 2;
             // just past the cell's right edge, at the glyph's height: the next cell, never this arrow
-            return { right: [2, 6, 12].map((dx) => hitAt(cell.right + dx, y)), under: [1, 3, 6].map((dy) => hitAt(g.left + g.width / 2, top + dy)) };
+            return { right: [1, 2, 4].map((dx) => hitAt(cell.right + dx, y)), under: [1, 3, 6].map((dy) => hitAt(g.left + g.width / 2, top + dy)) };
           });
           for (const hit of probe.right) expect(hit, `DCA ${k + 1}: right of its cell`).not.toBe("this arrow");
           for (const hit of probe.under) expect(hit, `DCA ${k + 1}: under the glyph, the top of M or F`).toMatch(/^(mute|flash)/);
         }
         // the last arrow at the bottom of the window (the window ends 12 px under it): its bubble opens above it, inside the window
-        const mark = marks.nth(last - 1);
+        const mark = marks.nth(last / 2 - 1);
         await mark.evaluate((el) => el.scrollIntoView({ block: "center" }));
         const before = (await mark.boundingBox())!;
         const low = Math.ceil(before.y + before.height + 12);
