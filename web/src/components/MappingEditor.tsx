@@ -16,6 +16,7 @@ import { EditorActions } from "./EditorActions";
 import { fill } from "../intentions";
 import { beforeMark, quoted } from "../typography";
 import "../mapping-editor.css";
+import { askConfirm } from "./AskConfirm";
 
 export { actionOf, build, newMapping, type Action, type LearntInput, type MappingDraft } from "../mappingActions";
 
@@ -392,7 +393,7 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
         </div>
         {positionAxis && <p className="hint" id={positionFeedbackHintId}>{t.positionMidi.feedbackHint}</p>}
       </fieldset>
-      <EditorActions onSave={save} saveDisabled={learning} alert={positionAxis} onClose={onClose} onDelete={initial.id ? () => { if (confirm(`${t.delete} ${quoted(t, initial.label || initial.id)}${beforeMark(t)}?`)) void cmd("midi.mapping.delete", { id: initial.id }, axisScoped ? scope : undefined).then(onClose, (e: Error) => setError(e.message)); } : undefined} error={error} onDismissError={() => setError("")} />
+      <EditorActions onSave={save} saveDisabled={learning} alert={positionAxis} onClose={onClose} onDelete={initial.id ? () => void askConfirm(t, `${t.delete} ${quoted(t, initial.label || initial.id)}${beforeMark(t)}?`, { danger: true, yes: t.delete }).then((yes) => (yes ? cmd("midi.mapping.delete", { id: initial.id }, axisScoped ? scope : undefined).then(onClose, (e: Error) => setError(e.message)) : undefined)) : undefined} error={error} onDismissError={() => setError("")} />
     </section>
   );
 }

@@ -14,6 +14,7 @@ import { labelOf, plain, slug, splitList, uniqueId } from "../util";
 import { TempoFromAudio } from "./TempoFromAudio";
 import { quoted, beforeMark } from "../typography";
 import { EditorActions } from "./EditorActions";
+import { askConfirm } from "./AskConfirm";
 
 export interface SectionDraft {
   id: string;
@@ -203,8 +204,9 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
           onBpm={(bpm) => set({ bpm })}
           onSections={(bars) => {
             // a draft: named by their order, their looks to choose; asked first over sections already there
-            if (song.sections.length > 1 && !confirm(t.sectionsReplace)) return;
-            set({ sections: bars.map((n, i) => ({ id: `partie-${i + 1}`, name: `${t.sectionPart} ${i + 1}`, bars: n })) });
+            const apply = () => set({ sections: bars.map((n, i) => ({ id: `partie-${i + 1}`, name: `${t.sectionPart} ${i + 1}`, bars: n })) });
+            if (song.sections.length > 1) void askConfirm(t, t.sectionsReplace).then((yes) => (yes ? apply() : undefined));
+            else apply();
           }}
         />
         <label className="field">
@@ -423,7 +425,7 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
           isNew
             ? undefined
             : () => {
-                if (confirm(`${t.delete} ${quoted(t, initial.title)}${beforeMark(t)}?`)) void cmd("song.delete", { id: initial.id }).then(onClose);
+                void askConfirm(t, `${t.delete} ${quoted(t, initial.title)}${beforeMark(t)}?`, { danger: true, yes: t.delete }).then((yes) => (yes ? cmd("song.delete", { id: initial.id }).then(onClose) : undefined));
               }
         }
         error={error}

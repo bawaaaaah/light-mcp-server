@@ -7,11 +7,13 @@ import { useT } from "../i18n-context";
 import { startLiveGamepad, type GamepadHead } from "../live-gamepad";
 import { control } from "../ws";
 import { invalidatesGamepad, type Domain } from "../../../src/plugins/light/commands/domains.js";
+import { useAsk } from "./AskConfirm";
 
 interface NamedTarget { id: string; name: string }
 
 export function LiveGamepad({ generation, show, role }: { generation: string; show: string; role: Role }): ReactElement {
   const t = useT().gamepad;
+  const ask = useAsk();
   const panelId = useId();
   const [open, setOpen] = useState(false);
   const [visible, setVisible] = useState(() => !document.hidden);
@@ -287,10 +289,12 @@ export function LiveGamepad({ generation, show, role }: { generation: string; sh
                   <button className="primary" disabled={!loaded || !validDraft?.success || !validTargets(draft) || conflictingZoom(draft)} type="submit">{t.saveScene}</button>
                   <button type="button" onClick={() => setDraft(undefined)}>{t.cancel}</button>
                   {scene?.id === draft.id && <button type="button" onClick={() => {
-                    if (!window.confirm(t.deleteQuestion.replace("{name}", scene.name))) return;
-                    setStoredScenes(scenes.filter(({ id }) => id !== scene.id));
-                    setDraft(undefined);
-                    choose("");
+                    void ask(t.deleteQuestion.replace("{name}", scene.name), { danger: true, yes: t.deleteScene }).then((yes) => {
+                      if (!yes) return;
+                      setStoredScenes(scenes.filter(({ id }) => id !== scene.id));
+                      setDraft(undefined);
+                      choose("");
+                    });
                   }}>{t.deleteScene}</button>}
                 </div>
                 <p className="hint">{conflictingZoom(draft) ? t.overlap : t.storedHere}</p>

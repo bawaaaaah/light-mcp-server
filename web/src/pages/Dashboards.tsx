@@ -36,6 +36,7 @@ import { WidgetView } from "../widgets/registry";
 import { ManyEditor, WidgetEditor } from "../widgets/WidgetEditor";
 import { DRAG_TYPE, Palette } from "../widgets/Palette";
 import { SubLookWarnings } from "../components/SubLookStatus";
+import { askConfirm } from "../components/AskConfirm";
 
 /** How long the failed reads of one refresh wait for each other before they are said (ms). */
 const FAILURES_TOGETHER_MS = 150;
@@ -327,8 +328,8 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
 
   // a rule may ask before a look is launched (onViolation: confirm): the question, then again with the yes
   const run = (name: string, args: unknown = {}): Promise<unknown> =>
-    cmd(name, args).catch((e: ApiError | Error) => {
-      if (e instanceof ApiError && e.detail?.confirm && confirm(e.message)) return run(name, { ...(args as object), confirm: true });
+    cmd(name, args).catch(async (e: ApiError | Error) => {
+      if (e instanceof ApiError && e.detail?.confirm && (await askConfirm(t, e.message))) return run(name, { ...(args as object), confirm: true });
       setError(e.message);
     });
   const dash = dashboards[current];
@@ -439,7 +440,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     try {
       await cmd("dashboard.put", { dashboard: dash });
       if (action === "delete") {
-        if (dashboards.length < 2 || !confirm(`${t.deleteDashboardConfirm} ${quoted(t, dash.name)}`)) return;
+        if (dashboards.length < 2 || !(await askConfirm(t, `${t.deleteDashboardConfirm} ${quoted(t, dash.name)}`, { danger: true, yes: t.delete }))) return;
         await cmd("dashboard.delete", { id: dash.id });
         return await reloadDashboards();
       }
@@ -623,15 +624,15 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
             <button
               title={t.liveWidgets.leaveHelp}
               aria-label={t.liveWidgets.leave}
-              onClick={() => {
+              onClick={() => void (async () => {
                 // changes made since the last save are lost: asked first
-                if (past.current.length && !confirm(t.liveWidgets.leaveConfirm)) return;
+                if (past.current.length && !(await askConfirm(t, t.liveWidgets.leaveConfirm))) return;
                 setEdit(false);
                 setSelected(null);
                 past.current = [];
                 future.current = [];
                 void cmd<Dashboard[]>("dashboard.list").then((l) => setDashboards(mine(l)));
-              }}
+              })()}
             >
               ✕
             </button>
