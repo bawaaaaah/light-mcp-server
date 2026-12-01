@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { expect, request as pwRequest, test as base, type APIRequestContext, type Locator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
 import { afterResize, openPage } from "./nav.js";
 import { command as runCommand } from "./command.js";
-import { onceDialog, onDialog } from "./dialogs.js";
+import { onceDialog, onDialog, pressYes } from "./dialogs.js";
 
 /** The UI test server's port, as playwright.config.ts starts it (UI_PORT, 8799 by default). */
 const PORT = Number(process.env.UI_PORT ?? 8799);
@@ -13643,7 +13643,7 @@ test.describe("Show, Songs and Notes review", () => {
     await expect(ask).toHaveCount(0);
     await expect(selector.locator("option[value=ui-del]")).toHaveCount(1);
     await del.click();
-    await ask.getByRole("button", { name: "Supprimer", exact: true }).click();
+    await pressYes(ask.getByRole("button", { name: "Supprimer", exact: true }));
     await expect(selector.locator("option[value=ui-del]")).toHaveCount(0);
     await expect(page.getByRole("status").filter({ hasText: "Setlist « Setlist à supprimer » supprimée." })).toBeVisible();
     expect(await stageSetlist(desk)).toBe("ui-keep");
@@ -13663,7 +13663,7 @@ test.describe("Show, Songs and Notes review", () => {
     const ask = page.locator(".ask-confirm");
     await page.getByRole("button", { name: "Supprimer la setlist « Setlist de régie »" }).click();
     await expect(ask).toContainText("C'est la setlist en régie : la régie repassera à « aucune setlist ».");
-    await ask.getByRole("button", { name: "Supprimer", exact: true }).click();
+    await pressYes(ask.getByRole("button", { name: "Supprimer", exact: true }));
     await expect(selector.locator("option[value=ui-stage]")).toHaveCount(0);
     await expect.poll(() => stageSetlist(desk)).toBe(undefined);
     await expect(selector).toHaveValue("");
@@ -13671,7 +13671,7 @@ test.describe("Show, Songs and Notes review", () => {
     const bin = page.locator("section details.recently-deleted");
     await bin.locator("summary").click();
     await bin.locator("li", { hasText: "Setlist de régie" }).getByRole("button", { name: "Restaurer" }).click();
-    await ask.getByRole("button", { name: "Confirmer" }).click();
+    await pressYes(ask.getByRole("button", { name: "Confirmer" }));
     await expect(selector.locator("option[value=ui-stage]")).toHaveCount(1);
     expect(await stageSetlist(desk)).toBe(undefined);
     expect(nativeDialogs).toEqual([]);
@@ -13693,7 +13693,7 @@ test.describe("Show, Songs and Notes review", () => {
     await page.getByRole("button", { name: "Modifier la setlist « Setlist retirée d'ici »" }).click();
     await expect(editor).toBeVisible();
     await page.getByRole("button", { name: "Supprimer la setlist « Setlist retirée d'ici »" }).click();
-    await page.locator(".ask-confirm").getByRole("button", { name: "Supprimer", exact: true }).click();
+    await pressYes(page.locator(".ask-confirm").getByRole("button", { name: "Supprimer", exact: true }));
     await expect(editor).toHaveCount(0);
     expect(((await desk.call("setlist.list")) as SetlistRow[]).map((s) => s.id)).not.toContain("ui-gone2");
   });
@@ -13720,7 +13720,7 @@ test.describe("Show, Songs and Notes review", () => {
     await ask.getByRole("button", { name: "Annuler" }).click();
     await expect(name).toHaveValue("Brouillon B modifié");
     await page.getByRole("button", { name: "Modifier la setlist « Brouillon A »" }).click();
-    await ask.getByRole("button", { name: "Abandonner" }).click();
+    await pressYes(ask.getByRole("button", { name: "Abandonner" }));
     await expect(name).toHaveValue("Brouillon A");
     await expect(name).toBeFocused();
   });
@@ -13740,7 +13740,7 @@ test.describe("Show, Songs and Notes review", () => {
     const rowButton = (id: string) => page.locator(`[data-setlist="${id}"] button`).first();
     const remove = async (name: string) => {
       await page.getByRole("button", { name: `Supprimer la setlist « ${name} »` }).click();
-      await page.locator(".ask-confirm").getByRole("button", { name: "Supprimer", exact: true }).click();
+      await pressYes(page.locator(".ask-confirm").getByRole("button", { name: "Supprimer", exact: true }));
     };
     const order = (await Promise.all(mine.map((m) => rowButton(m.id).evaluate((b) => Array.from(b.closest("ul")!.children).indexOf(b.closest("li")!))))).map((index, i) => ({ index, ...mine[i]! })).sort((a, b) => a.index - b.index);
     const [first, second, third] = order as [(typeof order)[number], (typeof order)[number], (typeof order)[number]];
@@ -13758,7 +13758,7 @@ test.describe("Show, Songs and Notes review", () => {
     await login(page);
     await openPage(page, "Chants", true);
     const ask = page.locator(".ask-confirm");
-    const sure = () => ask.getByRole("button", { name: "Supprimer", exact: true }).click();
+    const sure = () => pressYes(ask.getByRole("button", { name: "Supprimer", exact: true }));
     // a refused delete shows an error ...
     let refuse = true;
     await page.route("**/commands/setlist.delete", (route) => (refuse ? route.fulfill({ status: 500, json: { error: "refus d'essai" } }) : route.continue()));
@@ -13846,7 +13846,7 @@ test.describe("Show, Songs and Notes review", () => {
     await add.click();
     await editor.getByLabel("Nom").fill("Brouillon rejeté");
     await add.click();
-    await page.locator(".ask-confirm").getByRole("button", { name: "Abandonner" }).click();
+    await pressYes(page.locator(".ask-confirm").getByRole("button", { name: "Abandonner" }));
     await expect(editor.getByLabel("Nom")).toHaveValue("");
     await expect(editor.getByLabel("Nom")).toBeFocused();
     expect(((await desk.call("setlist.list")) as SetlistRow[]).map((s) => s.name)).not.toContain("Brouillon rejeté");
@@ -13861,7 +13861,7 @@ test.describe("Show, Songs and Notes review", () => {
     await selector.selectOption({ label: "Tous les chants" });
     await expect(selector).toHaveValue("");
     await page.getByRole("button", { name: "Supprimer la setlist « Filtre B »" }).click();
-    await page.locator(".ask-confirm").getByRole("button", { name: "Supprimer", exact: true }).click();
+    await pressYes(page.locator(".ask-confirm").getByRole("button", { name: "Supprimer", exact: true }));
     await expect(selector.locator("option[value=ui-filter-b]")).toHaveCount(0);
     await expect(selector).toHaveValue(""); // still « Tous les chants »
     expect(await stageSetlist(desk)).toBe("ui-filter-a");
