@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 
-/** Under this width (px) the page's name would show as a fragment of a letter: it is hidden instead. */
+/** Under this width (px), and only if its text is really truncated, the page's name would show as a fragment: it is hidden instead. */
 const MIN_SHOWN_PX = 36;
 
 /**
@@ -14,7 +14,8 @@ export function PageTitle({ text }: { text: string }): ReactElement {
   useEffect(() => {
     const el = box.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const measure = () => setCut(el.getBoundingClientRect().width < MIN_SHOWN_PX);
+    // a short word that fits whole (« MIDI » is about 31 px) stays shown: only a truncated one would be a stub
+    const measure = () => setCut(el.getBoundingClientRect().width < MIN_SHOWN_PX && el.scrollWidth > el.clientWidth + 1);
     const watch = new ResizeObserver(measure);
     watch.observe(el);
     measure();
