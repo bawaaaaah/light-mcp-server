@@ -9,7 +9,8 @@
  * per cent, one with functions (a wheel) by the name of its slot; the byte stays visible and editable beside either.
  */
 import { useEffect, useRef, useState, type ReactElement } from "react";
-import type { NamedRange } from "../fader-functions";
+import { rangeAt, type NamedRange } from "../fader-functions";
+import { ActiveFunction } from "./ActiveFunction";
 import { RangeThumbnail } from "./GoboArtwork";
 import { FloatingSearchPicker } from "./SearchPicker";
 import { cmd } from "../api";
@@ -350,7 +351,9 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
                   {columns.map((c, k) => {
                     const v = row[c.at[0]!] ?? 0;
                     const ranges = c.channel?.ranges as NamedRange[] | undefined;
-                    const at = ranges?.findIndex((r) => v >= r.min && v <= r.max) ?? -1;
+                    // the same range for the list and the label under the byte, overlaps included (activeRange)
+                    const current = ranges && rangeAt(ranges, v);
+                    const at = ranges && current ? ranges.indexOf(current) : -1;
                     const cellLabel = `${t.step} ${s + 1} · ${columnLabel(c)}`;
                     const rangeLabel = `${cellLabel} · ${t.rangeName}`;
                     return (
@@ -365,6 +368,7 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
                           <span className="raw-byte-label" aria-hidden>{t.partial.dmx}</span>
                           <input aria-label={cellLabel} type="number" min={0} max={255} value={v} onChange={(e) => setCell(s, c, Number(e.target.value))} />
                         </label>
+                        <ActiveFunction ranges={ranges} value={v} label={cellLabel} />
                         {ranges?.some((r) => r.artwork) ? (
                           <IllustratedRangePicker ranges={ranges} at={at} label={rangeLabel}
                             anchor={picker?.step === s && picker.column === k ? picker.anchor : undefined}

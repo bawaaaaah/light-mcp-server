@@ -5511,6 +5511,26 @@ fieldset.checklist .checklist-search {
 .range-ladder small {
   font-variant-numeric: tabular-nums;
 }
+/* the function a value is in, under the value: one short line, cut by an ellipsis (the whole name is in its title) */
+.active-function {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  color: var(--muted);
+}
+.active-function[data-function="on"] {
+  color: var(--text);
+  font-weight: 600;
+}
+.ch .active-function {
+  font-size: 0.6rem;
+  text-align: center;
+}
 /* the mode's name shortens, its ▾ never goes (the whole text is in the title) */
 .fixture-panel .mode-button {
   display: inline-flex;

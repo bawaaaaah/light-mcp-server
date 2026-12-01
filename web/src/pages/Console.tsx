@@ -4,6 +4,8 @@ import { useT } from "../i18n-context";
 import { control, stream } from "../ws";
 import { quoted } from "../typography";
 import { FixtureReset } from "../components/FixtureReset";
+import { ActiveFunction } from "../components/ActiveFunction";
+import type { NamedRange } from "../fader-functions";
 import type { ChannelExplanation, ResetPreview } from "../../../src/plugins/light/show/runtime";
 
 interface Patched {
@@ -11,7 +13,8 @@ interface Patched {
   name: string;
   universe: number;
   address: number;
-  channels: { offset: number; name: string }[];
+  /** `ranges`: the functions of a channel cut into several (venue.fixture.channels), none for a dimmer or a colour. */
+  channels: { offset: number; name: string; ranges?: NamedRange[] }[];
 }
 
 const PATCHED_ONLY = "console.patchedOnly";
@@ -347,7 +350,7 @@ export function ConsolePage(): ReactElement {
       .catch(() => undefined);
     void Promise.all([
       cmd<{ id: string; name: string; universe: number; address: number }[]>("venue.fixture.list"),
-      cmd<{ id: string; channels: { offset: number; name: string }[] }[]>("venue.fixture.channels"),
+      cmd<{ id: string; channels: { offset: number; name: string; ranges?: NamedRange[] }[] }[]>("venue.fixture.channels"),
     ])
       .then(([list, channels]) => setPatch(list.map((f) => ({ ...f, channels: channels.find((c) => c.id === f.id)?.channels ?? [] }))))
       .catch(() => undefined);
@@ -411,8 +414,8 @@ export function ConsolePage(): ReactElement {
   };
 
   const fixtures = (patch ?? []).filter((f) => f.universe === universe && f.channels.length > 0).sort((a, b) => a.address - b.address);
-  const names = new Map<number, { fixture: string; channel: string }>();
-  for (const f of fixtures) for (const c of f.channels) names.set(f.address + c.offset, { fixture: f.name, channel: c.name });
+  const names = new Map<number, { fixture: string; channel: string; ranges?: NamedRange[] }>();
+  for (const f of fixtures) for (const c of f.channels) names.set(f.address + c.offset, { fixture: f.name, channel: c.name, ...(c.ranges && { ranges: c.ranges }) });
   const byFixture = patchedOnly && fixtures.length > 0;
 
   const fader = (ch: number) => {
@@ -449,6 +452,8 @@ export function ConsolePage(): ReactElement {
         <span className="val">
           {v ?? "—"}
         </span>
+        {/* the function of the value, following the cursor while it moves (the output frame comes after it); announced only then (a frame changes it without a gesture) */}
+        <ActiveFunction ranges={name?.ranges} value={own ?? v ?? undefined} moving={own !== undefined} label={name ? `${name.fixture} ${name.channel}` : undefined} />
         {name && <span className="lbl">{name.channel}</span>}
       </div>
     );
