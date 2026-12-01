@@ -13330,8 +13330,57 @@ test.describe("Show, Songs and Notes review", () => {
     }
   });
 
-  // Last of the file on purpose: the server has no command to deselect a setlist or delete one, so the empty
-  // setlist this test creates stays selected on the test server (a later spec that reads the songs page picks « Tous les chants »).
+  const stageSetlist = async (page: Page) => ((await api(page, "song.state")) as { setlist?: string }).setlist;
+
+  test("« Aucune setlist » puts the stage back to none and says so in the selector", async ({ page }) => {
+    await login(page);
+    await api(page, "setlist.put", { setlist: { id: "ui-none", name: "Setlist à quitter", songs: [] } });
+    await api(page, "setlist.select", { id: "ui-none" });
+    await openPage(page, "Chants", true);
+    const selector = page.getByLabel("Setlist", { exact: true });
+    await expect(selector).toHaveValue("ui-none");
+    await selector.selectOption({ label: "Aucune setlist" });
+    await expect.poll(() => stageSetlist(page)).toBe(undefined);
+    await expect(selector).toHaveValue("");
+    // nothing left to leave: the choice goes away, and the stage line with it
+    await expect(selector.locator("option", { hasText: "Aucune setlist" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Supprimer la setlist" })).toHaveCount(0);
+    await api(page, "setlist.delete", { id: "ui-none" });
+  });
+
+  test("deleting the stage setlist asks first (built-in window), goes back to none, and comes back from « Récemment supprimés »", async ({ page }) => {
+    const nativeDialogs: string[] = [];
+    page.on("dialog", (d) => { nativeDialogs.push(d.message()); void d.dismiss(); });
+    await login(page);
+    await api(page, "setlist.put", { setlist: { id: "ui-del", name: "Setlist à supprimer", songs: [] } });
+    await api(page, "setlist.select", { id: "ui-del" });
+    await openPage(page, "Chants", true);
+    const selector = page.getByLabel("Setlist", { exact: true });
+    const ask = page.locator(".ask-confirm");
+    await page.getByRole("button", { name: "Supprimer la setlist" }).click();
+    await expect(ask).toContainText("Setlist à supprimer");
+    // « Annuler » : nothing is deleted
+    await ask.getByRole("button", { name: "Annuler" }).click();
+    await expect(ask).toHaveCount(0);
+    await expect(selector.locator("option[value=ui-del]")).toHaveCount(1);
+    expect(await stageSetlist(page)).toBe("ui-del");
+    // « Supprimer » : gone, and the stage has none
+    await page.getByRole("button", { name: "Supprimer la setlist" }).click();
+    await ask.getByRole("button", { name: "Supprimer", exact: true }).click();
+    await expect(selector.locator("option[value=ui-del]")).toHaveCount(0);
+    await expect.poll(() => stageSetlist(page)).toBe(undefined);
+    await expect(selector).toHaveValue("");
+    // the bin gives it back, in the list but not on the stage
+    const bin = page.locator("details.recently-deleted");
+    await bin.locator("summary").click();
+    await bin.locator("li", { hasText: "Setlist à supprimer" }).getByRole("button", { name: "Restaurer" }).click();
+    await ask.getByRole("button", { name: "Confirmer" }).click();
+    await expect(selector.locator("option[value=ui-del]")).toHaveCount(1);
+    expect(await stageSetlist(page)).toBe(undefined);
+    expect(nativeDialogs).toEqual([]);
+    await api(page, "setlist.delete", { id: "ui-del" });
+  });
+
   test("selecting an empty setlist keeps it chosen in the selector", async ({ page }) => {
     await open(page, "Chants");
     await api(page, "setlist.put", { setlist: { id: "ui-empty", name: "Setlist vide d'essai", songs: [] } });
@@ -13340,6 +13389,11 @@ test.describe("Show, Songs and Notes review", () => {
     await selector.selectOption("ui-empty");
     await expect(selector).toHaveValue("ui-empty");
     await expect(page.locator("section.song")).toHaveCount(0);
-    expect(((await api(page, "song.state")) as { setlist?: string }).setlist).toBe("ui-empty");
+    expect(await stageSetlist(page)).toBe("ui-empty");
+    // the test server is shared: leave it as found, no setlist on the stage and none left over
+    await selector.selectOption({ label: "Aucune setlist" });
+    await expect.poll(() => stageSetlist(page)).toBe(undefined);
+    await api(page, "setlist.delete", { id: "ui-empty" });
+    await expect(selector.locator("option[value=ui-empty]")).toHaveCount(0);
   });
 });

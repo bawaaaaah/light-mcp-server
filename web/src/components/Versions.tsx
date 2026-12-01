@@ -5,7 +5,7 @@ import type { Texts } from "../i18n";
 import { quoted, beforeMark } from "../typography";
 import { askConfirm } from "./AskConfirm";
 
-type Versioned = "looks" | "groups" | "faders" | "dashboards" | "canvases" | "fixtures" | "positions" | "colours";
+type Versioned = "looks" | "groups" | "faders" | "dashboards" | "canvases" | "fixtures" | "positions" | "colours" | "setlists";
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "short", timeStyle: "medium" });
 
 /**
@@ -151,7 +151,7 @@ export function RecentlyDeleted({ collections, onRestored, watch }: { collection
               {lists[c]!.map((g) => (
                 <li key={g.id}>
                   <span>
-                    {g.name ?? g.id} <small className="hint">{c === "positions" || c === "colours" ? t.deletedOnFeminine : t.deletedOn} {when(g.at)}</small>
+                    {g.name ?? g.id} <small className="hint">{c === "positions" || c === "colours" || c === "setlists" ? t.deletedOnFeminine : t.deletedOn} {when(g.at)}</small>
                   </span>{" "}
                   <button onClick={() => restore(c, g)}>{t.restore}</button>
                 </li>

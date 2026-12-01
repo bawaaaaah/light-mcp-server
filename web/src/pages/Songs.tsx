@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
-import { cmd, saveBlob } from "../api";
+import { can, cmd, saveBlob } from "../api";
+import { useMe } from "../app-context";
+import { askConfirm } from "../components/AskConfirm";
+import { RecentlyDeleted } from "../components/Versions";
+import { beforeMark, quoted } from "../typography";
 import { useT } from "../i18n-context";
 import { useDomainEvents, useTopicState } from "../hooks/useTopic";
 import { newSong, SetlistEditor, SongEditor, type SetlistDraft, type SongDraft } from "../components/SongEditor";
@@ -21,8 +25,13 @@ interface SongState {
   position?: number;
 }
 
+/** The selector's value for « no setlist on the stage » (« all songs », the empty value, only changes the page's view). */
+const NO_SETLIST = "__none__";
+
 export function SongsPage(): ReactElement {
   const t = useT();
+  const me = useMe();
+  const canWrite = me !== null && can(me, "show:write");
   const [songs, setSongs] = useState<Song[]>([]);
   const [setlists, setSetlists] = useState<Setlist[]>([]);
   const [sheet, setSheet] = useState<string | null>(null);
@@ -77,6 +86,16 @@ export function SongsPage(): ReactElement {
     return () => clearInterval(timer);
   }, []);
 
+  const deleteSetlist = async (sl: Setlist): Promise<void> => {
+    try {
+      if (!(await askConfirm(t, `${t.delete} ${quoted(t, sl.name)}${beforeMark(t)}?\n\n${t.deleteSetlistConfirm}`, { danger: true, yes: t.delete }))) return;
+      await cmd("setlist.delete", { id: sl.id });
+      setShowAllSongs(false);
+      refresh();
+    } catch (failure) {
+      setError((failure as Error).message);
+    }
+  };
   const current = setlists.find((s) => s.id === state.setlist);
   const ordered = current && !showAllSongs ? current.songs.map((id) => songs.find((s) => s.id === id)).filter((s): s is Song => Boolean(s)) : songs;
 
@@ -88,6 +107,12 @@ export function SongsPage(): ReactElement {
           value={showAllSongs ? "" : current?.id ?? ""}
           onChange={(e) => {
             const id = e.target.value;
+            if (id === NO_SETLIST) {
+              void cmd("setlist.select", { id: "" })
+                .then(() => setShowAllSongs(false))
+                .catch((failure: Error) => setError(failure.message));
+              return;
+            }
             if (!id) {
               setShowAllSongs(true);
               return;
@@ -107,6 +132,8 @@ export function SongsPage(): ReactElement {
               {s.name}
             </option>
           ))}
+          {/* back to « no setlist on the stage » (setlist.select with no id); only offered when there is one to leave */}
+          {current && <option value={NO_SETLIST}>{t.noSetlist}</option>}
         </select>
         <button onClick={() => void run("setlist.prev")}>◀ {t.song}</button>
         <button onClick={() => void run("setlist.next")}>
@@ -124,6 +151,11 @@ export function SongsPage(): ReactElement {
         {current && (
           <button className="ghost" onClick={() => setEditingSetlist({ ...current })}>
             ✎ {t.editSetlist}
+          </button>
+        )}
+        {current && canWrite && (
+          <button className="ghost danger" onClick={() => void deleteSetlist(current)}>
+            {t.deleteSetlist}
           </button>
         )}
         {/* « all songs » shows the whole catalogue, but these controls still act on the stage's setlist */}
@@ -160,6 +192,7 @@ export function SongsPage(): ReactElement {
           }}
         />
       )}
+      {canWrite && <RecentlyDeleted collections={["setlists"]} onRestored={refresh} watch={setlists.map((s) => s.id).join()} />}
       {ordered.length === 0 && <p className="hint">{t.noSongs}</p>}
       {ordered.map((song) => (
         <section key={song.id} className={song.id === state.song ? "song current" : "song"}>
