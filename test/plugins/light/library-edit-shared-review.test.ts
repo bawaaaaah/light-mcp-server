@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
@@ -510,6 +510,34 @@ describe("shared definitions: review, history and venue settings", () => {
         expect(readdirSync(elsewhere)).to.deep.equal([]);
         expect((await open()).versions).to.deep.equal([]);
       } finally {
+        rmSync(elsewhere, { recursive: true, force: true });
+      }
+    });
+
+    it("refuses a venue history reached through a symbolic link, to write or to read", async () => {
+      const { id } = await run<{ id: string }>("library.duplicate", { id: "shared/wash.qxf", sameName: true });
+      const own: QxfEditSource = { kind: "library", id, action: "edit" };
+      const first = await open(own);
+      channel(first, "Gobo").capabilities[1]!.name = "Stars";
+      const saved = await save(first, {}, own);
+      const history = path.join(root, "backups", "venues", "default");
+      const elsewhere = path.join(root, "..", path.basename(root) + "-venue-history");
+      rmSync(elsewhere, { recursive: true, force: true });
+      cpSync(history, elsewhere, { recursive: true });
+      rmSync(history, { recursive: true, force: true });
+      symlinkSync(elsewhere, history);
+      try {
+        expect((await open(own)).versions).to.deep.equal([]);
+        const restore = await failure(run("library.edit.restore", { id, previous: saved.previous, dryRun: true }));
+        expect(restore.message).to.include("Version inconnue");
+        const next = await open(own);
+        channel(next, "Gobo").capabilities[1]!.name = "Rings";
+        const { token } = await plan(next, {}, own);
+        const refused = await failure(run("library.edit", { source: own, draft: next.draft, version: next.version, token }));
+        expect(refused.message).to.include("Dossier refusé");
+        expect(readFileSync(path.join(ownDir(), "wash.qxf"), "utf8")).to.include("Stars");
+      } finally {
+        rmSync(history, { force: true });
         rmSync(elsewhere, { recursive: true, force: true });
       }
     });

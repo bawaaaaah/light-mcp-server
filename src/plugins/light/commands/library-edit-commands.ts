@@ -81,17 +81,17 @@ export interface OtherVenueUse { venue: string; name: string; fixtures: string[]
 type HistoryStore = Pick<FolderStore, "history" | "backup" | "readHistoryBytes" | "discardBackup" | "quarantined">;
 const SHARED_HISTORY = ["backups", "shared-definitions"];
 
-/** The common history of the shared library, reached through real directories only: a symbolic link planted in
- * backups/ never takes a backup or a restore into another folder. */
-class SharedHistory implements HistoryStore {
-  constructor(private readonly root: string, private readonly store: FolderStore) {}
+/** A definition history (the venue's own, or the shared library's common one) reached through real directories
+ * only: a symbolic link planted in backups/ never takes a backup or a restore into another folder. */
+class GuardedHistory implements HistoryStore {
+  constructor(private readonly root: string, private readonly parts: readonly string[], private readonly store: FolderStore) {}
   private entry(stamp: string, relative: string): string | undefined {
-    return realFile(this.root, [...SHARED_HISTORY, stamp, ...relative.split(path.sep).join("/").split("/")]);
+    return realFile(this.root, [...this.parts, stamp, ...relative.split(path.sep).join("/").split("/")]);
   }
   get quarantined(): boolean { return this.store.quarantined; }
   history(relative: string): { stamp: string; at: string }[] {
     try {
-      if (!realDirectory(this.root, SHARED_HISTORY)) return [];
+      if (!realDirectory(this.root, this.parts)) return [];
     } catch {
       return [];
     }
@@ -101,7 +101,7 @@ class SharedHistory implements HistoryStore {
     return this.entry(stamp, relative) ? this.store.readHistoryBytes(stamp, relative) : undefined;
   }
   backup(relative: string, target: string, at?: Date, bytes?: Buffer): string | undefined {
-    realDirectory(this.root, SHARED_HISTORY, true);
+    realDirectory(this.root, this.parts, true);
     return this.store.backup(relative, target, at, bytes);
   }
   discardBackup(stamp: string, relative: string): void {
@@ -118,9 +118,11 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
   let auditionSource: (QxfAuditionSource & { version: string; definition: FixtureDefinition }) | undefined;
   const place = () => [realpathSync(s.dataRoot), s.venue(), path.basename(s.runtime.store.root)];
   // A shared file's versions and receipts are common to every venue (decision of 2026-12-01).
-  let shared: SharedHistory | undefined;
-  const historyOf = (file: SourceFile): HistoryStore => file.folder === "venue" ? venue.store
-    : shared ??= new SharedHistory(s.dataRoot, new FolderStore(path.join(s.dataRoot, "fixtures"), sharedHistoryRoot(s.dataRoot)));
+  let shared: GuardedHistory | undefined;
+  // The venue's own history is the venue store's (backups/venues/<venue>), checked the same way.
+  const historyOf = (file: SourceFile): HistoryStore => file.folder === "venue"
+    ? new GuardedHistory(s.dataRoot, ["backups", "venues", path.basename(venue.store.root)], venue.store)
+    : shared ??= new GuardedHistory(s.dataRoot, SHARED_HISTORY, new FolderStore(path.join(s.dataRoot, "fixtures"), sharedHistoryRoot(s.dataRoot)));
   type Plan = ReturnType<typeof savePlan>["review"] & { images?: GoboReference[]; receipt?: MigrationRestoreReview; sourceVersion: string; reviewVersion: string; token: string; previous?: string };
 
   function requireArtworkAccess(ctx: CommandContext): void {
