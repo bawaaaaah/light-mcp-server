@@ -326,6 +326,11 @@ export async function lightState(): Promise<{
   parked?: number;
   /** AI clients may touch up the service live (show settings). */
   liveAi?: boolean;
+  /** The grand master (0 to 1), and whether its moves are smoothed. */
+  grandMaster?: number;
+  grandMasterSmoothed?: boolean;
+  /** « Annuler » the last Panic is still possible. */
+  panicUndo?: boolean;
   /** « Figer les lyres » (T26): the global level, each head's own, and the strictest effective level of an installed head. */
   motionLock?: MotionLockSummary;
   /** The installed moving heads, and how many a lock holds. */
