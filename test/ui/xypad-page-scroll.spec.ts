@@ -201,3 +201,117 @@ test("a mouse click during a finger's drag leaves the finger's drag, and its hol
     await handBack(page);
   }
 });
+
+/** The pad's manual position, as the server holds it, of every head that has one. */
+const manuals = async (page: Page): Promise<{ pan: number; tilt: number }[]> =>
+  ((await command(page, "position.list")) as { manual?: { pan: number; tilt: number } | null }[]).flatMap((h) => (h.manual ? [h.manual] : []));
+
+test("a mouse drag that leaves the pad far below keeps driving it, held at its edge, and the page still", async ({ page }) => {
+  await login(page);
+  const pad = page.locator(".xy .pad").first();
+  await expect(pad).toBeVisible();
+  const rest = await scrollable(page, pad);
+  try {
+    const box = (await pad.boundingBox())!;
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    // far below the pad, then far above it: the pad follows to its bottom edge (tilt 0), then its top edge (tilt 1)
+    for (const [ty, tilt] of [[box.y + box.height + 400, 0], [Math.max(2, box.y - 400), 1]] as const) {
+      for (let i = 1; i <= 8; i++) await page.mouse.move(cx, cy + ((ty - cy) * i) / 8);
+      await expect.poll(async () => (await manuals(page)).map((m) => m.tilt), { message: `tilt held at ${tilt}` }).toEqual(expect.arrayContaining([tilt]));
+      await stays(page, rest, `mouse out at y ${ty}`);
+    }
+    await page.mouse.up();
+    await wheelScrolls(page, cx, cy, rest);
+  } finally {
+    await handBack(page);
+  }
+});
+
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true });
+
+  /**
+   * The contract a touch browser relies on (Chromium and WebKit): while a finger drags the pad, every `touchmove` of the
+   * document is cancelled (no page scroll, no rubber band) and the pad keeps following the finger out of its frame,
+   * held at its edge; released (pointerup or pointercancel), the touchmoves pass again. The finger is a synthetic pointer
+   * (no browser here drives a real one in WebKit): its capture is a no-op, as in the test above.
+   */
+  test("a finger's drag cancels the document's touchmoves until it is released", async ({ page }) => {
+    await login(page);
+    const pad = page.locator(".xy .pad").first();
+    await expect(pad).toBeVisible();
+    await expect(pad).toHaveAttribute("data-no-autoscroll", "");
+    try {
+      const box = (await pad.boundingBox())!;
+      const cx = box.x + box.width / 2;
+      const cy = box.y + box.height / 2;
+      const finger = (type: string, y: number) =>
+        pad.evaluate((el, a) => el.dispatchEvent(new PointerEvent(a.type, { pointerId: 11, pointerType: "touch", isPrimary: true, bubbles: true, cancelable: true, clientX: a.x, clientY: a.y, button: 0, buttons: a.type === "pointerup" ? 0 : 1 })), { type, x: cx, y });
+      /** Whether a touchmove sent to the document now is cancelled. */
+      const cancelled = () => page.evaluate(() => {
+        const move = new Event("touchmove", { bubbles: true, cancelable: true });
+        document.body.dispatchEvent(move);
+        return move.defaultPrevented;
+      });
+      await pad.evaluate((el) => void (el.setPointerCapture = () => undefined));
+      expect(await cancelled(), "at rest the page scrolls").toBe(false);
+      for (const end of ["pointerup", "pointercancel"]) {
+        await finger("pointerdown", cy);
+        expect(await cancelled(), "during the drag").toBe(true);
+        await finger("pointermove", box.y + box.height + 500); // far below the pad
+        await expect.poll(async () => (await manuals(page)).map((m) => m.tilt)).toEqual(expect.arrayContaining([0]));
+        expect(await cancelled(), "the finger out of the pad").toBe(true);
+        await finger(end, box.y + box.height + 500);
+        expect(await cancelled(), `after ${end}`).toBe(false);
+      }
+    } finally {
+      await handBack(page);
+    }
+  });
+
+  /** A real finger, from the browser's own input (Chromium's DevTools protocol; WebKit has none: the test above covers it). */
+  test("a real finger dragged out of the pad leaves the page still, and scrolls it once released", async ({ page, browserName }) => {
+    test.skip(browserName !== "chromium", "touch input through the DevTools protocol");
+    await login(page);
+    const pad = page.locator(".xy .pad").first();
+    await expect(pad).toBeVisible();
+    const rest = await scrollable(page, pad);
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", x: number, y: number) =>
+      cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y, id: 1 }] });
+    const swipe = async (x: number, from: number, to: number) => {
+      await touch("touchStart", x, from);
+      for (let i = 1; i <= 12; i++) {
+        await touch("touchMove", x, from + ((to - from) * i) / 12);
+        await page.waitForTimeout(16);
+      }
+    };
+    try {
+      const box = (await pad.boundingBox())!;
+      const cx = box.x + box.width / 2;
+      const viewport = page.viewportSize()!;
+      // from the pad's middle down to the window's bottom edge, far out of the pad
+      await swipe(cx, box.y + box.height / 2, viewport.height - 4);
+      await page.waitForTimeout(300);
+      await stays(page, rest, "finger out of the pad, below");
+      await expect.poll(async () => (await manuals(page)).map((m) => m.tilt)).toEqual(expect.arrayContaining([0]));
+      await touch("touchEnd", cx, viewport.height - 4);
+      // released: a finger swiped up on the page (left of the content, clear of any widget) scrolls it
+      await page.evaluate(() => {
+        const strip = document.createElement("div");
+        strip.id = "xy-scroll-strip";
+        strip.style.cssText = "position:fixed;left:0;top:0;bottom:0;width:24px;z-index:9999";
+        document.body.appendChild(strip);
+      });
+      await swipe(10, viewport.height - 60, 60);
+      await touch("touchEnd", 10, 60);
+      await expect.poll(() => pageY(page)).toBeGreaterThan(rest + 100);
+    } finally {
+      await cdp.detach();
+      await handBack(page);
+    }
+  });
+});
