@@ -306,6 +306,34 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
   });
 
   reg.register({
+    name: "venue.delete",
+    title: "Supprimer un lieu",
+    titleEn: "Delete a venue",
+    hints: "D",
+    changes: ["shows"],
+    description:
+      "Moves a venue that no show plays on to data/backups/deleted-venues/ (recoverable by hand: move the folder back under data/venues), with its patch, canvases, zones and own fixture definitions. Refused while a show still plays on it: the error names those shows (point them at another venue with show.venue.set, or give them a copy with show.venue.detach, or delete them). A show whose settings cannot be read refuses it too, named. The open show's venue is always in use.",
+    right: "show:admin",
+    profiles: ["setup"],
+    schema: z.object({ id: z.string() }),
+    run: ({ id }) => withDefinitionLocks(sharedDefinitions, false, () => {
+      knownVenue(id);
+      const users = showsOnVenueOrThrow(s.dataRoot, id).map(({ id: show, settings }) => (settings.name && settings.name !== show ? `${settings.name} (${show})` : show));
+      if (users.length) {
+        throw new CommandError("failed", say(
+          `le lieu « ${id} » sert encore à ${users.length > 1 ? "des shows" : "un show"} : ${users.join(", ")}. Les rattacher à un autre lieu (show.venue.set) ou les supprimer d'abord.`,
+          `venue “${id}” is still used by ${users.length > 1 ? "shows" : "a show"}: ${users.join(", ")}. Point them at another venue (show.venue.set) or delete them first.`,
+        ));
+      }
+      const deletedDir = path.join(backupsDir, "deleted-venues");
+      mkdirSync(deletedDir, { recursive: true });
+      const target = path.join(deletedDir, freeId(`${stamp()}-${id}`, deletedDir));
+      renameSync(path.join(venuesDir, id), target);
+      return { id, movedTo: path.relative(s.dataRoot, target) };
+    }),
+  });
+
+  reg.register({
     name: "show.venue.set",
     title: "Changer le lieu d'un show",
     titleEn: "Change a show's venue",

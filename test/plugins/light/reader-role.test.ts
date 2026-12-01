@@ -44,7 +44,7 @@ describe("read-only role on the venue and library pages", () => {
       expect(allowed, `writing commands ${role} may call: ${allowed.join(", ")}`).to.deep.equal([]);
     }
     const reader = asRole(BUILT_IN_ROLE_IDS.lecture);
-    for (const name of ["venue.fixture.put", "venue.fixture.delete", "venue.canvas.put", "stage.zone.put"]) {
+    for (const name of ["venue.fixture.put", "venue.fixture.delete", "venue.delete", "venue.canvas.put", "stage.zone.put"]) {
       let code = "";
       await plugin.commands.invoke(name, {}, reader).catch((e: CommandError) => (code = e.code));
       expect(code, name).to.equal("forbidden");

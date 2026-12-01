@@ -1,7 +1,7 @@
 import express from "express";
 import { EventEmitter, once } from "node:events";
 import { expect } from "chai";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { errorHandler } from "../../../src/core/http-errors.js";
@@ -265,6 +265,60 @@ describe("show files (new, open, duplicate, reset, backups)", () => {
       () => expect.fail("an unknown venue is refused"),
       (e: Error) => expect(e.message).to.contain("nope"),
     );
+  });
+
+  describe("venue.delete", () => {
+    type VenueRow = { id: string; shows: string[] };
+    const venues = async () => (await run("venue.list")) as VenueRow[];
+    /** The open show moved to its own copy "concert"; "default" is then played on by the other show, which is moved too. */
+    const emptyDefault = async () => {
+      await run("show.create", { name: "Concert" });
+      await run("show.venue.detach");
+      await run("show.venue.set", { show: "default", venue: "concert" });
+    };
+
+    it("moves a venue no show plays on to the deleted-venues folder, and a move back restores it", async () => {
+      await emptyDefault();
+      expect((await venues()).find((v) => v.id === "default")!.shows).to.deep.equal([]);
+      const moved = (await run("venue.delete", { id: "default" })) as { id: string; movedTo: string };
+      expect(moved.id).to.equal("default");
+      expect(moved.movedTo).to.match(/^backups[\\/]deleted-venues[\\/]/);
+      expect((await venues()).map((v) => v.id)).to.deep.equal(["concert"]);
+      expect(existsSync(join(dataRoot, "venues", "default"))).to.equal(false);
+      expect(readdirSync(join(dataRoot, moved.movedTo, "fixtures")).length).to.be.greaterThan(0); // the patch went along
+      // by hand, as the description says: moved back, the venue is listed again
+      renameSync(join(dataRoot, moved.movedTo), join(dataRoot, "venues", "default"));
+      expect((await venues()).map((v) => v.id)).to.have.members(["concert", "default"]);
+    });
+
+    it("refuses a venue a show plays on, naming the shows, and leaves it in place", async () => {
+      await run("show.create", { name: "Concert", open: false }); // plays on default, as the open show does
+      const refused = await run("venue.delete", { id: "default" }).then(() => "deleted", (e: Error) => e);
+      expect(refused).to.be.instanceOf(CommandError);
+      expect((refused as Error).message).to.contain("default").and.contain("concert").and.contain("show.venue.set");
+      expect(existsSync(join(dataRoot, "venues", "default"))).to.equal(true);
+      expect((await venues()).find((v) => v.id === "default")!.shows).to.have.members(["default", "concert"]);
+    });
+
+    it("refuses an unknown venue, and a venue while a show cannot be read", async () => {
+      await run("venue.delete", { id: "nope" }).then(
+        () => expect.fail("an unknown venue is refused"),
+        (e: Error) => expect(e.message).to.match(/lieu inconnu|unknown venue/).and.contain("nope"),
+      );
+      await emptyDefault();
+      mkdirSync(join(dataRoot, "shows", "abime"), { recursive: true });
+      writeFileSync(join(dataRoot, "shows", "abime", "show.json"), "{ not json");
+      await run("venue.delete", { id: "default" }).then(
+        () => expect.fail("an unreadable show may play on it: refused"),
+        (e: Error) => expect(e.message).to.contain("abime"),
+      );
+      expect(existsSync(join(dataRoot, "venues", "default"))).to.equal(true);
+    });
+
+    it("needs the administrator right, as show.delete does", () => {
+      const right = (name: string) => plugin.commands.list().find((d) => d.name === name)?.right;
+      expect(right("venue.delete")).to.equal("show:admin").and.equal(right("show.delete"));
+    });
   });
 
   it("lists the venues past a show whose settings cannot be read, and names it", async () => {

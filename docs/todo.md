@@ -254,7 +254,8 @@ Revue de la structure après T43 à T51 (commit 7f341c1) : jscpd 0,05 % de ligne
 
 ## 🟠 Patch et lieu
 
-### T58 — Supprimer un lieu
+### ✅ T58 — Supprimer un lieu
+- **Fait (2026-12-01)** : `venue.delete {id}` (droit `show:admin`, CLI `light venue delete`) déplace le lieu vers `data/backups/deleted-venues/` ; refusé, shows nommés, tant qu’un show y joue ; pas de `force`, pas d’interface (aucune liste des lieux). Les tests UI d’import et de dissociation (`app.spec.ts`) retirent leurs lieux orphelins par cette commande. Spec [venue-fixtures-stage](specs/venue-fixtures-stage.md). **Reste** : d’autres specs UI (`definition-editor`, `fixture-patch-move`, `quick-placement`) créent encore des lieux avec `show.create` sans les retirer.
 - **Constat** : aucune commande ne permet de supprimer un lieu. Les tests d’import et de dissociation laissent des lieux orphelins après leur nettoyage.
 - **À faire** : ajouter une commande qui supprime un lieu sans show associé, puis l’utiliser dans le nettoyage des tests d’import et de dissociation. Vérifier qu’un lieu encore associé à un show est protégé.
 

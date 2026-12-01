@@ -51,6 +51,7 @@ const USAGE = `light <commande>
   show venue set <lieu> [--show id]  fait jouer un show sur un lieu existant (partagé avec ses autres shows)
   show venue detach [--show id]   donne au show sa propre copie du lieu qu'il partage
   venue list                      lieux de la machine et shows qui les utilisent
+  venue delete <lieu>             supprime un lieu sans show (corbeille data/backups/deleted-venues)
   venue positions <lieu> [--apply]  reprend les positions d'un autre lieu (aperçu sans --apply)
   backup list|create [libellé]|restore <fichier> [--check] [--fixtures missing|replace|none] [--keep-machine <ids>]
                                   sauvegardes .lightshow gardées dans data/backups
@@ -294,7 +295,8 @@ async function runCommand(name: string, argv: string[]): Promise<number> {
           for (const v of venues) console.log(`${v.active ? "▶" : " "} ${v.id.padEnd(40)} ${String(v.fixtures).padStart(3)} projecteurs  ${v.shared ? "partagé : " : ""}${v.shows.join(", ")}`);
           if (venues[0]?.warning) console.error(`attention : ${venues[0].warning}`);
         } else if (action === "positions" && arg) json(await caller.call("venue.positions.import", { from: arg, apply: values.apply }));
-        else throw new CliError("usage : light venue list|positions <lieu-source> [--apply]");
+        else if (action === "delete" && arg) json(await caller.call("venue.delete", { id: arg }));
+        else throw new CliError("usage : light venue list|positions <lieu-source> [--apply]|delete <lieu>");
         return 0;
       }
       case "backup": {
