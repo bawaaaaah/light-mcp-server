@@ -4422,6 +4422,10 @@ html {
   background-size: calc(100% / var(--cols)) var(--row);
   border-radius: 6px;
 }
+/* a widget held: the grid keeps its height at rest (min-height set by the page), the rows under it no longer follow it */
+.dgrid.fine.editing.holding {
+  padding-bottom: 0;
+}
 .dgrid.fine.editing.free {
   background-image:
     linear-gradient(to right, color-mix(in srgb, var(--line) 85%, transparent) 1px, transparent 1px),

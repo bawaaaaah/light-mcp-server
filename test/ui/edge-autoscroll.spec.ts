@@ -112,6 +112,10 @@ test.describe("edge autoscroll", () => {
     expect(v, "px/s").toBeLessThan(1600);
     expect(await gap(), "the widget stays under the mouse").toBeLessThan(150);
     await settled(page); // held long enough to reach the bottom: the page stops there
+    // ...with the widget, not 8 rows past it: still under the mouse, and in view under the pinned tools
+    expect(await gap(), "the widget stays under the mouse at the bottom").toBeLessThan(150);
+    const covered = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop));
+    expect((await grab.boundingBox())!.y, "the widget shows under the pinned tools").toBeGreaterThan(covered);
     await expect(grab).toBeInViewport(); // at the bottom: 8 rows under the others, in view
     await page.mouse.up();
     await saveLayout(page);

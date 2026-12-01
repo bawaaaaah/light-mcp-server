@@ -30,7 +30,7 @@ import { useArm } from "../hooks/useArm";
 import { useKiosk } from "../hooks/useKiosk";
 import { useEdgeAutoscroll } from "../hooks/useEdgeAutoscroll";
 import { useSongs } from "../hooks/useSongs";
-import { added, clone, colorOf, CORNERS, dragged, dropCell, holdable, holdableOffTrack, minHeight, minimal, reach, restored, settle, SUB, type Dashboard, type Drag, type Handle, type Widget, type WidgetKind } from "../dashboard-layout";
+import { added, clone, colorOf, CORNERS, dragged, dropCell, holdable, holdableOffTrack, EMPTY_ROWS_BELOW, minHeight, minimal, reach, restored, settle, SUB, type Dashboard, type Drag, type Handle, type Widget, type WidgetKind } from "../dashboard-layout";
 import { alertLines, cleared, dismissed, dropReads, failed, failuresTogether, latestRead, sentence, started, type ReadList, type ReadRetry, type ReadStates } from "../list-reads";
 import type { ChannelFader, Glide, Group, LightState, Look, Tempo, SongState, WidgetEnv } from "../widgets/env";
 import { WidgetView } from "../widgets/registry";
@@ -186,6 +186,11 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   const gridAt = useRef({ left: 0, top: 0 });
   /** A widget is held (moved or resized): near an edge, what holds the grid scrolls (edge-autoscroll.ts). */
   const [holding, setHolding] = useState(false);
+  /**
+   * The grid's height while a widget is held, in rows: as at rest (the lowest widget and the 8 rows under it), fixed.
+   * The rows shown under the widgets would otherwise follow the held one down, and the page would scroll 8 rows past it.
+   */
+  const [heldRows, setHeldRows] = useState(0);
   // (a palette chip is an HTML5 drag: the browser scrolls near the edges by itself)
   useEdgeAutoscroll(gridRef, holding, { onCancel: () => cancelDrag() });
   const startDrag = (e: React.PointerEvent, w: Widget, mode: Handle) => {
@@ -199,6 +204,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     drag.current = { id: w.id, mode, x0: w.x, y0: w.y, w0: w.w, h0: w.h, px: e.clientX, py: e.clientY, cw, rh, minH: minHeight(w.kind), ...reach(dash.widgets, w.id) };
     const at = grid.getBoundingClientRect();
     gridAt.current = { left: at.left, top: at.top };
+    setHeldRows(dash.widgets.reduce((m, c) => Math.max(m, c.y + c.h), 0) + EMPTY_ROWS_BELOW);
     setHolding(true);
     dragging.current = true; // the undo step is kept at the first real change: a click that only selects leaves none
     setSelected(w.id);
@@ -824,11 +830,11 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
         <div className={`dgrid-scroll${edit ? " editing" : ""}`}>
         <div
           ref={gridRef}
-          className={narrow && !edit ? "dgrid" : `dgrid fine${edit ? " editing" : ""}${edit && !snap ? " free" : ""}`}
+          className={narrow && !edit ? "dgrid" : `dgrid fine${edit ? " editing" : ""}${edit && !snap ? " free" : ""}${edit && holding ? " holding" : ""}`}
           style={
             narrow && !edit
               ? { gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gridAutoFlow: "row" }
-              : ({ "--cols": dash.columns, gridTemplateColumns: `repeat(${dash.columns * SUB}, minmax(calc(var(--colmin) / ${SUB}), 1fr))`, minWidth: `calc(${dash.columns} * var(--colmin))` } as React.CSSProperties)
+              : ({ "--cols": dash.columns, gridTemplateColumns: `repeat(${dash.columns * SUB}, minmax(calc(var(--colmin) / ${SUB}), 1fr))`, minWidth: `calc(${dash.columns} * var(--colmin))`, ...(edit && holding ? { minHeight: `calc(var(--row) * ${heldRows})` } : {}) } as React.CSSProperties)
           }
           onPointerMove={moveDrag}
           onPointerUp={endDrag}
