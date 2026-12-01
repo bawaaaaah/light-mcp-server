@@ -4114,6 +4114,15 @@ nav.jump a:hover {
 .fields.rule-form {
   align-items: flex-start;
 }
+/* A select's long option label sets its natural width: on a phone the field shrinks to the window and the select with it. */
+.rule-form .field {
+  max-width: 100%;
+  min-width: 0;
+}
+.rule-form .field select {
+  max-width: 100%;
+  min-width: 0;
+}
 .rule-form fieldset.checklist {
   display: flex;
   flex-wrap: wrap;
