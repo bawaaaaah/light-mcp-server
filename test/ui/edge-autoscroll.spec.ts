@@ -184,8 +184,8 @@ test.describe("edge autoscroll", () => {
     // measured in the page, frame by frame, once it runs
     const speed = await page.evaluate(() => new Promise<number>((done) => {
       const t0 = performance.now();
-      const y0 = scrollY;
-      const f = () => (performance.now() - t0 < 600 ? requestAnimationFrame(f) : done(((scrollY - y0) / (performance.now() - t0)) * 1000));
+      const y0 = window.scrollY;
+      const f = () => (performance.now() - t0 < 600 ? requestAnimationFrame(f) : done(((window.scrollY - y0) / (performance.now() - t0)) * 1000));
       requestAnimationFrame(f);
     }));
     await page.mouse.up();
