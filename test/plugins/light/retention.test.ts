@@ -91,14 +91,15 @@ describe("automatic backups and history retention", () => {
     it("refuses a backups folder that is itself a symbolic link, to write, list or prune", async () => {
       const elsewhere = join(dataRoot, "..", "elsewhere-backups");
       mkdirSync(elsewhere, { recursive: true });
-      const old = "default-2026-01-01_09-00-00-auto.lightshow";
-      writeFileSync(join(elsewhere, old), "x");
+      // fifteen automatic backups, the last one today: nothing is due, and only the pruning would touch them
+      const old = Array.from({ length: 15 }, (_, i) => `default-2026-10-${String(i + 2).padStart(2, "0")}_09-00-00-auto.lightshow`);
+      for (const file of old) writeFileSync(join(elsewhere, file), "x");
       rmSync(join(dataRoot, "backups"), { recursive: true, force: true });
       symlinkSync(elsewhere, join(dataRoot, "backups"));
       // the automatic backup reports the refusal and writes nothing
       expect(plugin.autoBackup(new Date(2026, 9, 16, 9, 0))).to.equal(undefined);
       expect((await run("backup.create", {}).then(() => "", (error: Error) => error.message))).to.include("Dossier refusé");
-      expect(readdirSync(elsewhere)).to.deep.equal([old]);
+      expect(readdirSync(elsewhere).sort()).to.deep.equal(old);
       expect(await run("backup.list")).to.deep.equal([]);
     });
 

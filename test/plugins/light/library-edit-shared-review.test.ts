@@ -269,9 +269,10 @@ describe("shared definitions: review, history and venue settings", () => {
     });
 
     it("previews the corrections a receipt restores and binds them to the token", async () => {
-      plugin.venue.models.put({ ...settings(), overrides: slot });
+      // a rename re-signs the record without any report: the receipt holds the definition and that record only
+      plugin.venue.models.put(settings());
       const opened = await open();
-      withOrange(opened);
+      channel(opened, "Gobo").capabilities[1]!.name = "Stars";
       const saved = await run<Plan>("library.edit", { source: shared, draft: opened.draft, version: opened.version, token: (await plan(opened, confirmAll)).token, ...confirmAll });
       const undo = { id: "shared/wash.qxf", previous: saved.previous, ...confirmAll };
       const preview = await run<Plan & { receipt?: { restored: string[] } }>("library.edit.restore", { ...undo, dryRun: true });
