@@ -76,23 +76,49 @@ test.describe("stage plan", () => {
     } finally { await dropEdge(page); }
   });
 
-  test("phone: every fixture has a 44 px touch zone", async ({ browser }) => {
-    const page = await planPage(browser, {});
-    try {
-      const zones = await page.locator(".stage-plan g.fixture").evaluateAll((groups) =>
-        groups.map((group) => {
-          const hit = group.querySelector<SVGGraphicsElement>(".fixture-hit");
-          const box = hit?.getBoundingClientRect();
-          return { name: group.getAttribute("aria-label"), w: box?.width ?? 0, h: box?.height ?? 0 };
-        }),
-      );
-      expect(zones.length).toBeGreaterThan(0);
-      for (const zone of zones) {
-        expect(zone.w, `${zone.name} width`).toBeGreaterThanOrEqual(43.5);
-        expect(zone.h, `${zone.name} height`).toBeGreaterThanOrEqual(43.5);
+  // A stage and a marked zone beside it, as the big spec leaves them: the plan is then wider, the three fixtures not placed yet sit in a
+  // row of 27 px between centres, and 44 px zones cannot all fit. The rule is exact: a zone is 44 px, cut back only on the side of a
+  // neighbour whose body begins nearer than 22 px from the fixture's centre (StagePlan.tsx: it never sits over another body).
+  const roomZones = [
+    { id: "touch-zone-marque", name: "Marque", type: "stage", polygon: [[-3, 0], [-2, 0], [-2, 1], [-3, 1]], floorHeight: 0 },
+    { id: "touch-zone-scene", name: "Scène", type: "stage", polygon: [[-4, 0], [4, 0], [4, 5], [-4, 5]], floorHeight: 0 },
+  ];
+  for (const [label, withZones] of [["on the default plan", false], ["on a plan with a stage and a marked zone", true]] as const) {
+    test(`phone: every touch zone is 44 px, cut back only where a neighbour's body is nearer, ${label}`, async ({ browser }) => {
+      const page = await phone(browser);
+      try {
+        if (withZones) for (const zone of roomZones) await command(page.request, "stage.zone.put", { zone });
+        await command(page.request, "venue.fixture.put", { fixture: edge });
+        await page.reload();
+        await expect(page.locator("header.top")).toBeVisible();
+        await openPage(page, "Lieu", true);
+        await page.locator("#venue-stage").scrollIntoViewIfNeeded();
+        await expect(page.locator(".stage-plan g.fixture").first()).toBeVisible();
+        const fixtures = await page.locator(".stage-plan g.fixture").evaluateAll((groups) =>
+          groups.map((group) => {
+            const body = group.querySelector(".bar-outline")!.getBoundingClientRect();
+            const hit = group.querySelector(".fixture-hit")!.getBoundingClientRect();
+            return { id: group.getAttribute("data-fixture")!, cx: body.x + body.width / 2, cy: body.y + body.height / 2, hw: body.width / 2, hh: body.height / 2, w: hit.width, h: hit.height };
+          }),
+        );
+        expect(fixtures.length).toBeGreaterThan(1);
+        for (const f of fixtures) {
+          // the nearest the next body comes, seen from this centre: the half-side of the zone cannot be more
+          const room = Math.min(...fixtures.filter((o) => o.id !== f.id).map((o) => Math.max(Math.abs(o.cx - f.cx) - o.hw, Math.abs(o.cy - f.cy) - o.hh)));
+          const expected = Math.min(44, 2 * Math.max(room, 0));
+          expect(f.w, `${f.id} width (room ${room.toFixed(1)})`).toBeGreaterThanOrEqual(expected - 0.7);
+          expect(f.h, `${f.id} height`).toBeGreaterThanOrEqual(expected - 0.7);
+          expect(f.w, `${f.id} width, not over a neighbour`).toBeLessThanOrEqual(expected + 0.7);
+        }
+        // and the fixture alone on its side of the plan has the whole 44 px
+        const alone = fixtures.find((f) => f.id === edge.id)!;
+        expect(Math.min(alone.w, alone.h)).toBeGreaterThanOrEqual(43.5);
+      } finally {
+        for (const { id } of roomZones) await command(page.request, "stage.zone.delete", { id, force: true }).catch(() => undefined);
+        await dropEdge(page);
       }
-    } finally { await dropEdge(page); }
-  });
+    });
+  }
 
   test("phone: the touch zones are 44 px from the first paint of the plan, not after a later measure", async ({ browser }) => {
     const page = await phone(browser);

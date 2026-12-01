@@ -368,7 +368,7 @@ export function StagePlan({
   const measure = useCallback(() => {
     const el = svg.current;
     if (!el) return;
-    const width = el.getBoundingClientRect().width;
+    const width = el.clientWidth; // inside its border: the viewBox is fitted to that width, not to the box that includes the border
     if (width > 0) setDrawnWidth(width);
     const capped = parseFloat(getComputedStyle(el).maxHeight);
     setCapHeight(Number.isFinite(capped) ? capped : Infinity);
