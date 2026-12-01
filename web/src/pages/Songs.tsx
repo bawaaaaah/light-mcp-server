@@ -31,6 +31,7 @@ export function SongsPage(): ReactElement {
   const canWrite = me !== null && can(me, "show:write");
   const [songs, setSongs] = useState<Song[]>([]);
   const [setlists, setSetlists] = useState<Setlist[]>([]);
+  const [setlistsLoaded, setSetlistsLoaded] = useState(false);
   const [sheet, setSheet] = useState<string | null>(null);
   const [board, setBoard] = useState<{ title: string; svg: string; url: string } | null>(null);
   // the shown board's blob URL, let go when another board replaces it, when it is closed and when the page leaves
@@ -62,7 +63,7 @@ export function SongsPage(): ReactElement {
 
   const refresh = useCallback(() => {
     void cmd<Song[]>("song.list").then(setSongs).catch((e: Error) => setError(e.message));
-    void cmd<Setlist[]>("setlist.list").then(setSetlists).catch(() => undefined);
+    void cmd<Setlist[]>("setlist.list").then((l) => (setSetlists(l), setSetlistsLoaded(true))).catch(() => undefined);
   }, []);
   useEffect(refresh, [refresh]);
   useDomainEvents(["songs"], refresh);
@@ -84,12 +85,55 @@ export function SongsPage(): ReactElement {
   }, []);
 
   const selector = useRef<HTMLSelectElement>(null);
+  const listTitle = useRef<HTMLHeadingElement>(null);
+  const editorBox = useRef<HTMLDivElement>(null);
+  /** Where the focus goes once the list has been read again after a delete: a setlist's id, or the section title. */
+  const focusAfter = useRef<string | null>(null);
   const [status, setStatus] = useState("");
+  // what is typed in the open setlist editor, to ask before throwing it away
+  const [draft, setDraft] = useState<SetlistDraft | null>(null);
+  const dirty = editingSetlist !== null && draft !== null && JSON.stringify(draft) !== JSON.stringify(editingSetlist);
+  /** Opens the setlist editor, asking first when the open one holds changes that would be lost. */
+  const openSetlistEditor = async (next: SetlistDraft): Promise<void> => {
+    if (editingSetlist && next.id !== "" && next.id === editingSetlist.id) return;
+    if (editingSetlist && dirty) {
+      const name = draft?.name.trim() || t.newSetlist;
+      if (!(await askConfirm(t, `${t.discardSetlistDraft} ${quoted(t, name)}${beforeMark(t)}?`, { danger: true, yes: t.discardSetlistYes }))) return;
+    }
+    setEditingSetlist(next);
+    setDraft(next);
+  };
+  // an editor just opened is brought into view, on its name
+  useEffect(() => {
+    const box = editorBox.current;
+    if (!editingSetlist || !box) return;
+    box.scrollIntoView({ block: "nearest" });
+    // a tick later: the question that was just answered gives the focus back to what asked it, after this effect
+    const timer = setTimeout(() => box.querySelector<HTMLInputElement>("input")?.focus(), 0);
+    return () => clearTimeout(timer);
+  }, [editingSetlist]);
+  // a setlist deleted meanwhile (here, or by another client) is not written back by its open editor
+  useEffect(() => {
+    if (!setlistsLoaded || !editingSetlist?.id || setlists.some((s) => s.id === editingSetlist.id)) return;
+    setEditingSetlist(null);
+    setDraft(null);
+    setStatus(t.setlistGone.replace("{name}", () => editingSetlist.name));
+  }, [setlistsLoaded, setlists, editingSetlist, t]);
+  // the focus a delete leaves behind: the next setlist of the list (else the previous), else the section's title
+  useEffect(() => {
+    const id = focusAfter.current;
+    if (id === null) return;
+    focusAfter.current = null;
+    const row = id ? document.querySelector<HTMLElement>(`[data-setlist="${CSS.escape(id)}"] button`) : null;
+    (row ?? listTitle.current)?.focus();
+  }, [setlists]);
   /** Back to no setlist on the stage: the light does not change (the current song stays). */
   const releaseSetlist = async (): Promise<void> => {
+    setStatus("");
     try {
       await cmd("setlist.select", { id: "" });
       setShowAllSongs(false);
+      setError("");
       setStatus(t.setlistReleased);
       selector.current?.focus();
     } catch (failure) {
@@ -98,14 +142,17 @@ export function SongsPage(): ReactElement {
   };
   /** Deletes any setlist, the stage's or not: only the stage's is a change to the stage (it goes back to none). */
   const deleteSetlist = async (sl: Setlist): Promise<void> => {
+    setStatus("");
     try {
       const onStage = sl.id === state.setlist ? `\n${t.deleteSetlistOnStage}` : "";
       if (!(await askConfirm(t, `${t.delete} ${quoted(t, sl.name)}${beforeMark(t)}?\n\n${t.deleteSetlistConfirm}${onStage}`, { danger: true, yes: t.delete }))) return;
+      const at = setlists.findIndex((s) => s.id === sl.id);
       await cmd("setlist.delete", { id: sl.id });
       setShowAllSongs(false);
+      focusAfter.current = (setlists[at + 1] ?? setlists[at - 1])?.id ?? "";
       refresh();
+      setError("");
       setStatus(t.setlistDeleted.replace("{name}", () => sl.name));
-      selector.current?.focus();
     } catch (failure) {
       setError((failure as Error).message);
     }
@@ -152,11 +199,11 @@ export function SongsPage(): ReactElement {
         <button className="ghost" onClick={() => setEditing(newSong())}>
           + {t.newSong}
         </button>
-        <button className="ghost" onClick={() => setEditingSetlist({ id: "", name: "", songs: [] })}>
+        <button className="ghost" onClick={() => void openSetlistEditor({ id: "", name: "", songs: [] })}>
           + {t.newSetlist}
         </button>
         {current && (
-          <button className="ghost" onClick={() => setEditingSetlist({ ...current })}>
+          <button className="ghost" onClick={() => void openSetlistEditor({ ...current })}>
             ✎ {t.editSetlist}
           </button>
         )}
@@ -190,16 +237,20 @@ export function SongsPage(): ReactElement {
         />
       )}
       {editingSetlist && (
-        <SetlistEditor
-          key={editingSetlist.id || "new-setlist"}
-          initial={editingSetlist}
-          songs={songs}
-          existing={setlists.map((s) => s.id)}
-          onClose={() => {
-            setEditingSetlist(null);
-            refresh();
-          }}
-        />
+        <div ref={editorBox}>
+          <SetlistEditor
+            key={editingSetlist.id || "new-setlist"}
+            initial={editingSetlist}
+            songs={songs}
+            existing={setlists.map((s) => s.id)}
+            onChange={setDraft}
+            onClose={() => {
+              setEditingSetlist(null);
+              setDraft(null);
+              refresh();
+            }}
+          />
+        </div>
       )}
       {ordered.length === 0 && <p className="hint">{t.noSongs}</p>}
       {ordered.map((song) => (
@@ -293,17 +344,18 @@ export function SongsPage(): ReactElement {
           <pre className="monitor">{sheet}</pre>
         </section>
       )}
-      {setlists.length > 0 && (
+      {(setlists.length > 0 || setlistsLoaded) && (
         <section className="setlist-list">
-          <h2>{t.setlistsTitle}</h2>
+          <h2 ref={listTitle} tabIndex={-1}>{t.setlistsTitle}</h2>
+          {setlists.length === 0 && <p className="hint">{t.noSetlists}</p>}
           <ul>
             {setlists.map((s) => (
-              <li key={s.id} className="row">
+              <li key={s.id} data-setlist={s.id}>
                 <span className="grow">
                   {s.name}
-                  {s.id === state.setlist && <small className="hint"> · {t.stageSetlist.replace("{name}", () => s.name)}</small>}
+                  {s.id === state.setlist && <small className="hint"> · {t.setlistOnStage}</small>}
                 </span>
-                <button className="ghost" aria-label={`${t.editSetlist} ${quoted(t, s.name)}`} onClick={() => setEditingSetlist({ ...s })}>
+                <button className="ghost" aria-label={`${t.editSetlist} ${quoted(t, s.name)}`} onClick={() => void openSetlistEditor({ ...s })}>
                   ✎
                 </button>
                 {canWrite && (

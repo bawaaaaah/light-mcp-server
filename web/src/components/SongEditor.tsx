@@ -446,9 +446,10 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
   );
 }
 
-export function SetlistEditor({ initial, songs, existing, onClose }: { initial: SetlistDraft; songs: { id: string; title: string }[]; existing: string[]; onClose: () => void }): ReactElement {
+export function SetlistEditor({ initial, songs, existing, onClose, onChange }: { initial: SetlistDraft; songs: { id: string; title: string }[]; existing: string[]; onClose: () => void; /** Told the draft at each change (the page asks before throwing a modified one away) */ onChange?: (draft: SetlistDraft) => void }): ReactElement {
   const t = useT();
   const [list, setList] = useState<SetlistDraft>(initial);
+  useEffect(() => onChange?.(list), [list, onChange]);
   const [error, setError] = useState("");
   const isNew = !list.id;
   const id = isNew ? uniqueId(slug(list.name, "setlist"), existing) : list.id;
