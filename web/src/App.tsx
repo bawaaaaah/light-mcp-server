@@ -238,10 +238,10 @@ export function App(): ReactElement | null {
   const narrow = useNarrow();
   const drawer = useDrawer(narrow);
   // a session lost behind an open drawer (a refused call, a revoked token) must not leave the page locked or the drawer waiting for the next sign-in
-  const { close: closeDrawer } = drawer;
+  const { reset: resetDrawer } = drawer;
   useEffect(() => {
-    if (!role) closeDrawer();
-  }, [role, closeDrawer]);
+    if (!role) resetDrawer();
+  }, [role, resetDrawer]);
 
   useEffect(() => {
     let stop = false;

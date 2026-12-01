@@ -20,6 +20,8 @@ export interface Drawer {
   open: boolean;
   toggle: () => void;
   close: () => void;
+  /** Back to the closed, still state (a lost session, a turn of the screen): shut at once, nothing slides. */
+  reset: () => void;
   /** True once the user has toggled it on this screen: only then does it slide (a rotation must not make it sweep across). */
   animate: boolean;
   /** ☰: the focus comes back to it when the drawer closes. */
@@ -58,6 +60,10 @@ export function useDrawer(narrow: boolean): Drawer {
     setAnimate(true);
     setWanted(false);
   }, []);
+  const reset = useCallback(() => {
+    setWanted(false);
+    setAnimate(false);
+  }, []);
   const toggle = useCallback(() => {
     setAnimate(true);
     setWanted((o) => !o);
@@ -88,5 +94,5 @@ export function useDrawer(narrow: boolean): Drawer {
       start.current = null;
     },
   };
-  return { open, animate, toggle, close, opener, panel, swipe };
+  return { open, animate, toggle, close, reset, opener, panel, swipe };
 }
