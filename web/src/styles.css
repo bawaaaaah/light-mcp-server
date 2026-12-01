@@ -7971,6 +7971,10 @@ button.position-button.on {
 /* the dimmer-only option, its warning beside it (look.dimmerAlone) */
 .dimmer-alone { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4em 1.2em; margin: 0.6rem 0; border: 1px solid var(--line); border-radius: 8px; padding: 0.4em 0.8em; min-width: 0; }
 .dimmer-alone-warning { flex-basis: 100%; margin: 0; color: var(--warn); overflow-wrap: anywhere; }
+.fixture-colour { border: 1px solid var(--line); border-radius: 8px; margin: 0.6rem 0; padding: 0.4em 0.8em 0.6em; min-width: 0; }
+.fixture-colour > .hint { margin: 0 0 0.4em; }
+.fixture-colour-row { flex-wrap: wrap; align-items: center; gap: 0.3em 0.8em; padding: 0.2em 0; }
+.fixture-colour-name { min-width: 8em; overflow-wrap: anywhere; }
 .raw-fixtures { border: 1px solid var(--line); border-radius: 8px; margin: 0.5em 0; padding: 0.3em 0.8em 0.6em; min-width: 0; }
 .raw-fixture-list { display: flex; flex-wrap: wrap; gap: 0.2em 1.2em; max-height: 11em; overflow-y: auto; }
 .raw-fixture { display: inline-flex; align-items: center; gap: 0.4em; }

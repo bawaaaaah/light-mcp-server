@@ -33,6 +33,7 @@ import type { MoveFade } from "../../../src/plugins/light/engine/move";
 import { allWeightsZero, HEIGHT_MAX, lastName, NEW_PATH, PATH_STOP_LIMIT, PathEditor, PathWarnings, rememberZones, ZoneButtons, type PathDraft, type PathOrder, type PathZone } from "./PathEditor";
 import { SegmentedRadio } from "./SegmentedRadio";
 import { SubLookEditor } from "./SubLookEditor";
+import { canvasFixtures, FixtureColourChoices, keptChoices, type FixtureColour } from "./FixtureColourChoices";
 import { Modal } from "./Modal";
 import { launchMessages, type LookLaunch } from "./SubLookStatus";
 import type { SubLook } from "../../../src/plugins/light/show/model";
@@ -71,6 +72,8 @@ export interface LookDraft {
   channels?: LookChannelsDraft;
   /** A raw dimmer on a fixture no look gives a colour: « white » (absent) lights it, « dark » leaves it off. */
   dimmerAlone?: "white" | "dark";
+  /** A choice per fixture of the canvas: « off » (black in this look) or « others » (its colour left to the other looks). */
+  fixtureColour?: FixtureColour;
   subLooks?: SubLook[];
   mirror?: boolean;
   manualOnly: boolean;
@@ -574,8 +577,14 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   // once saved (a new look whose warnings keep the editor open), its id is the one saved: saved again, it is updated,
   // never saved a second time under « nom-2 »
   const id = savedId ?? (isNew ? uniqueId(slug(look.name, "look"), existing) : look.id);
-  const draft = useMemo(() => ({ ...look, id: id || "look" }), [look, id]);
   const canvas = canvases.find((c) => c.id === look.canvas);
+  const onCanvas = useMemo(() => (canvas?.render ? canvasFixtures(canvas.render) : undefined), [canvas]);
+  // the colour choices go with a colour technique only, on the fixtures of the canvas chosen (another canvas drops the others)
+  const draft = useMemo(() => {
+    const fixtureColour = look.technique.kind === "aucune" ? undefined : keptChoices(look.fixtureColour, onCanvas);
+    const { fixtureColour: _choices, ...rest } = look;
+    return { ...rest, id: id || "look", ...(fixtureColour ? { fixtureColour } : {}) };
+  }, [look, id, onCanvas]);
   const movementGroup = look.move?.group;
   const [groupHeads, setGroupHeads] = useState<{ group: string; heads: Named[] }>();
   useEffect(() => {
@@ -941,6 +950,10 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
           selected={synced ? selectedStep : undefined} onSelect={synced ? setSelectedStep : undefined}
           limit={syncedMove ? PATH_STOP_LIMIT : undefined} onChange={editColorSteps}
         />
+      )}
+      {look.technique.kind !== "aucune" && onCanvas && (
+        <FixtureColourChoices fixtures={onCanvas} names={new Map(fixtures.map((f) => [f.id, f.name]))}
+          value={keptChoices(look.fixtureColour, onCanvas)} onChange={(fixtureColour) => set({ fixtureColour })} />
       )}
       {synced && (
         <div className="row sync-step-navigation">
