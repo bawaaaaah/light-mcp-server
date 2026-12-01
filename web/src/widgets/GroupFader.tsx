@@ -107,7 +107,7 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
           <span className="level-num">{Math.round(shown * 100)}%</span>
           {/* the limits when their own line does not fit (see fitDcaCell) */}
           {range && (
-            <small className="limits-inline">
+            <small className={scale ? "limits-inline has-scale" : "limits-inline"}>
               <span aria-hidden="true">{range}</span>
               {scale && <ScaleMark label={t.liveWidgets.scaleTravel} help={scaleHelp} tip={tipId} />}
             </small>
@@ -120,7 +120,7 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
       </span>
       {/* always there, empty without limits: on a phone the rails of a row line up (styles.css hides it elsewhere) */}
       {range ? (
-        <small className="limits">
+        <small className={scale ? "limits has-scale" : "limits"}>
           <span aria-hidden="true">{range}</span>
           {scale && <ScaleMark label={t.liveWidgets.scaleTravel} help={scaleHelp} tip={tipId} />}
         </small>

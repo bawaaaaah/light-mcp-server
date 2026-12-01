@@ -875,7 +875,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
               style={{
                 ...tint(w).style,
                 ...(narrow && !edit
-                  ? ({ "--span4": `span ${Math.min(Math.ceil(w.w), 4)}`, "--span6": `span ${Math.min(Math.ceil(w.w), 6)}`, "--span8": `span ${Math.min(Math.ceil(w.w), 8)}`, gridRow: `span ${Math.ceil(w.h)}` } as React.CSSProperties) // the columns it takes: styles.css, by the phone's columns
+                  ? ({ "--span4": `span ${Math.min(Math.ceil(w.w), 4)}`, "--spanfew": Math.ceil(w.w) >= 4 ? "1 / -1" : `span ${Math.ceil(w.w)}`, "--span8": `span ${Math.min(Math.ceil(w.w), 8)}`, gridRow: `span ${Math.ceil(w.h)}` } as React.CSSProperties) // the columns it takes: styles.css, by the phone's columns
                   : { gridColumn: `${Math.round(w.x * SUB) + 1} / span ${Math.round(w.w * SUB)}`, gridRow: `${Math.round(w.y * SUB) + 1} / span ${Math.round(w.h * SUB)}` }),
               }}
               onClickCapture={(e) => {

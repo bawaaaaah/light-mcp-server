@@ -173,6 +173,28 @@ for (const [width, height] of [
   });
 }
 
+test("a small phone held sideways (480 x 320): a wide widget takes the whole row, the page does not scroll sideways", async ({ browser }) => {
+  const page = await touch(browser, 480, 320);
+  try {
+    await withDcas(page, [{ name: "Face" }, { name: "Large", w: 6 }, { name: "Plus large", w: 12 }, { name: "Douche", w: 2 }], async () => {
+      const grid = page.locator(".dgrid");
+      await expect(grid).not.toHaveClass(/\bfine\b/);
+      const columns = await grid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length);
+      expect(columns, "fewer than 6 columns of 88 px fit: the case where a 6-wide widget overflowed").toBeLessThan(6);
+      const g = (await grid.boundingBox())!;
+      for (const k of [1, 2]) {
+        const cell = (await page.locator(".dgrid .cell").nth(k).boundingBox())!;
+        expect(Math.abs(cell.x - g.x), `widget ${k + 1}: starts the row`).toBeLessThanOrEqual(1);
+        expect(Math.abs(cell.x + cell.width - (g.x + g.width)), `widget ${k + 1}: ends the row`).toBeLessThanOrEqual(1);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth), "the page").toBeLessThanOrEqual(480);
+      expect(await page.locator(".dgrid-scroll").evaluate((el) => el.scrollWidth - el.clientWidth), "the grid's own scroll").toBeLessThanOrEqual(0);
+    });
+  } finally {
+    await page.context().close();
+  }
+});
+
 test("editing on a phone held sideways (844 x 390): the cells keep the finger's rows, nothing of a DCA is cut", async ({ browser }) => {
   const page = await touch(browser, 844, 390);
   try {
