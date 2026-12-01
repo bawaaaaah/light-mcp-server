@@ -991,7 +991,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
           <span>
             {t.attack} · {look.timing.attack < 0.2 ? t.snap : look.timing.attack > 0.8 ? t.breathe : `${Math.round(look.timing.attack * 100)} %`}
           </span>
-          <input type="range" min={0} max={1} step={0.05} value={look.timing.attack} onChange={(e) => setTiming({ attack: Number(e.target.value) })} />
+          <input className="attack-slider" type="range" min={0} max={1} step={0.05} value={look.timing.attack} onChange={(e) => setTiming({ attack: Number(e.target.value) })} />
         </label>
         <label className="field">
           <span>{t.order}</span>

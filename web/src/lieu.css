@@ -104,22 +104,8 @@
   overflow-wrap: anywhere;
 }
 
-/* fingers: every control of these pages at least 44 px */
+/* fingers: the 44 px floor of every button, field, select and summary is global (styles.css); what stays here is wider or taller than it */
 @media (pointer: coarse) {
-  .venue button,
-  .venue select,
-  .venue input:not([type="checkbox"]):not([type="radio"]),
-  .venue textarea,
-  .files button,
-  .files select,
-  .files input:not([type="checkbox"]):not([type="radio"]),
-  .import button,
-  .import select,
-  .import input:not([type="checkbox"]):not([type="radio"]),
-  .reserved-page button,
-  .page-message button {
-    min-height: 44px;
-  }
   .venue button.ghost,
   .files button.ghost,
   .files table button,
@@ -161,7 +147,6 @@
   }
   .venue summary,
   .files summary {
-    min-height: 44px;
     align-content: center;
   }
 }
@@ -191,13 +176,6 @@
   .fixture-menu .swatch {
     width: 44px;
     height: 44px;
-  }
-  .canvas-editor button,
-  .canvas-editor select,
-  .canvas-editor input:not([type="checkbox"]):not([type="radio"]),
-  .canvas-editor summary,
-  .canvas-editor label.row {
-    min-height: 44px;
   }
   .canvas-editor input[type="checkbox"],
   .canvas-editor input[type="radio"] {

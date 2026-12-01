@@ -7658,10 +7658,9 @@ button.position-button.on {
   .ch button.num { min-width: 44px; min-height: 44px; }
   .channels { grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); }
   .why .row button { min-height: 44px; min-width: 44px; }
-  .midi button, [role="dialog"] button, .osc td button, .users-table button, .users-table select { min-height: 44px; min-width: 44px; }
-  .users-table input:not([type="checkbox"]) { min-height: 44px; }
-  /* the fields of a dialog (text, number, colour, select, textarea) are as tall as its buttons; checkboxes and radios keep their own size */
-  [role="dialog"] :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea) { min-height: 44px; }
+  .midi button, [role="dialog"] button, .osc td button, .users-table button, .users-table select { min-width: 44px; }
+  /* the height of buttons and fields is the global floor at the end of this file */
+  [role="dialog"] input[type="color"] { min-height: 44px; }
 }
 
 /* Phone: the OSC addresses and the users are one card each; the connection command wraps. */
@@ -8040,5 +8039,51 @@ button.position-button.on {
 @media (pointer: coarse) {
   :where(input, select, textarea):not([type="checkbox"], [type="radio"], [type="range"], .login input, .login select) {
     font-size: max(1rem, 16px) !important;
+  }
+}
+
+/*
+ * The touch floor: under a finger every control is at least 44 px high, on every page, so that a page or an editor
+ * added later needs no rule of its own. :where() gives these rules no weight at all: any rule of a page or a component
+ * (a taller box, or a deliberate exception such as a swatch) still wins over them. Range sliders, colour wells and file
+ * pickers keep their own size, set where they are drawn (the « Attaque » slider below).
+ */
+@media (pointer: coarse) {
+  :where(button, select, textarea, summary, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="hidden"])) {
+    min-height: 44px;
+  }
+  /* a label that holds a box is the target: the whole label, text included, is 44 px high and toggles it */
+  :where(label:has(> input[type="checkbox"], > input[type="radio"])) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4em;
+    min-height: 44px;
+  }
+  /* a rights-matrix cell: the label fills the cell, so a tap anywhere in it toggles the right */
+  .roles-table td.check > label {
+    display: flex;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .attack-slider { min-height: 44px; }
+  /* WebKit (Safari on iPad, checked on the simulator) ignores min-height on a native select: it stays 29 px high. Without the native look
+     the box obeys it, and the arrow the native look drew is given back as a background image */
+  select:not([multiple]) {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-inline-end: 2em;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23888' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.7em center;
+    background-size: 0.8em auto;
+  }
+  /* the fixture and channel boxes of the channel tree sit bare in their row (no label to widen): the box itself is 44 px */
+  .channel-tree .fixture-row input[type="checkbox"],
+  .channel-tree .channel-row input[type="checkbox"] {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    margin: 0;
   }
 }

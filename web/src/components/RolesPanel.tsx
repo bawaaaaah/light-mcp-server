@@ -98,13 +98,15 @@ export function RolesPanel(): ReactElement {
                   const byName = by && (t.rightNames[by as keyof typeof t.rightNames] ?? by);
                   return (
                     <td key={r.id} className="check" title={byName ? `${t.rightImpliedBy} ${quoted(t, byName)}` : undefined}>
-                      <input
-                        type="checkbox"
-                        aria-label={`${roleLabel(t, r.id, r.name)} · ${t.rightNames[right as keyof typeof t.rightNames] ?? right}${byName ? ` (${t.rightImpliedBy} ${quoted(t, byName)})` : ""}`}
-                        checked={grants(r.rights, right)}
-                        disabled={r.id === "admin" || by !== undefined}
-                        onChange={() => patch(r.id, { rights: toggle(r.rights, right) })}
-                      />
+                      <label>
+                        <input
+                          type="checkbox"
+                          aria-label={`${roleLabel(t, r.id, r.name)} · ${t.rightNames[right as keyof typeof t.rightNames] ?? right}${byName ? ` (${t.rightImpliedBy} ${quoted(t, byName)})` : ""}`}
+                          checked={grants(r.rights, right)}
+                          disabled={r.id === "admin" || by !== undefined}
+                          onChange={() => patch(r.id, { rights: toggle(r.rights, right) })}
+                        />
+                      </label>
                     </td>
                   );
                 })}
@@ -119,17 +121,19 @@ export function RolesPanel(): ReactElement {
               <td>{d.name}</td>
               {roles.map((r) => (
                 <td key={r.id} className="check">
-                  <input
-                    type="checkbox"
-                    aria-label={`${roleLabel(t, r.id, r.name)} · ${d.name}`}
-                    checked={!r.dashboards?.length || r.dashboards.includes(d.id)}
-                    disabled={r.id === "admin"}
-                    onChange={(e) => {
-                      const current = r.dashboards?.length ? r.dashboards : dashboards.map((x) => x.id);
-                      const next = e.target.checked ? [...current, d.id] : current.filter((x) => x !== d.id);
-                      patch(r.id, { dashboards: next.length === dashboards.length ? null : next });
-                    }}
-                  />
+                  <label>
+                    <input
+                      type="checkbox"
+                      aria-label={`${roleLabel(t, r.id, r.name)} · ${d.name}`}
+                      checked={!r.dashboards?.length || r.dashboards.includes(d.id)}
+                      disabled={r.id === "admin"}
+                      onChange={(e) => {
+                        const current = r.dashboards?.length ? r.dashboards : dashboards.map((x) => x.id);
+                        const next = e.target.checked ? [...current, d.id] : current.filter((x) => x !== d.id);
+                        patch(r.id, { dashboards: next.length === dashboards.length ? null : next });
+                      }}
+                    />
+                  </label>
                 </td>
               ))}
             </tr>
