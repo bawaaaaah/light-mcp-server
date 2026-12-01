@@ -6037,7 +6037,7 @@ test("illustrated raw ranges keep keyboard focus and follow the button while the
   await editor.getByRole("checkbox", { name: /^Canaux bruts/ }).check();
   await editor.getByRole("checkbox", { name: "Roue" }).check();
   for (let offset = 0; offset < channelNames.length; offset++) {
-    await editor.getByLabel("canal", { exact: true }).selectOption({ label: `${offset + 1}. ${channelNames[offset]}` });
+    await editor.getByLabel("canal", { exact: true }).selectOption({ label: channelNames[offset]! });
     await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
   }
   const grid = editor.getByRole("region", { name: "Pas des canaux bruts" });
