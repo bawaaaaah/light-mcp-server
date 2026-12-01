@@ -18,8 +18,8 @@ test.afterAll(async () => {
   await browser.close();
 });
 
-async function open(device: string, user: string, pin: string): Promise<Page> {
-  const context = await browser.newContext({ ...devices[device]!, locale: "fr-FR", baseURL: base });
+async function open(device: string, user: string, pin: string, viewport?: { width: number; height: number }): Promise<Page> {
+  const context = await browser.newContext({ ...devices[device]!, ...(viewport && { viewport }), locale: "fr-FR", baseURL: base });
   const page = await context.newPage();
   await page.goto("/");
   await page.locator("form.pin-login select").selectOption(user);
@@ -360,6 +360,27 @@ test("iPhone 15: the list of states, closed by the states ending, does not come 
     await command("output.standby", { on: true }); // one comes back
     await expect(page.locator("header .status-compact")).toBeVisible();
     await expect(page.getByRole("dialog", { name: "États en cours" })).toHaveCount(0);
+    await page.context().close();
+  } finally {
+    await states(false);
+  }
+});
+
+test("a 320 px window with states: the header stays one line, nothing scrolls sideways, every part shows whole", async () => {
+  await states(true);
+  try {
+    const page = await open("iPhone 15", "regisseur", "1234", { width: 320, height: 568 });
+    for (const where of ["Live", "Connexion IA"]) {
+      if (where !== "Live") await openPage(page, where);
+      const parts = await shown(page, "header.top .status > button, header.top .status .motion-lock > button, header.top .status > .status-compact");
+      expect(parts.length).toBeGreaterThanOrEqual(3);
+      for (const part of parts) {
+        expect(part.visibleW, `« ${part.name} » is cut at ${where} (${part.visibleW} of ${part.w} px)`).toBe(part.w);
+        expect(part.h).toBeGreaterThanOrEqual(44);
+      }
+      expect(await page.evaluate("document.documentElement.scrollWidth"), `${where} scrolls sideways`).toBeLessThanOrEqual(320);
+      expect((await page.locator("header.top").boundingBox())!.height).toBeLessThanOrEqual(72);
+    }
     await page.context().close();
   } finally {
     await states(false);
