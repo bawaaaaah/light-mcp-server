@@ -16,6 +16,14 @@ export function closeTopDialog(): boolean {
   top.back();
   return true;
 }
+/** A window is open (the stack is not empty). */
+export const windowOpen = (): boolean => dialogs.top() !== undefined;
+
+/** Told when the first window opens and when the last one closes (the page history's guard, `usePageHistory`). */
+let windowsWatcher: ((open: boolean) => void) | undefined;
+export function watchWindows(watcher: (open: boolean) => void): void {
+  windowsWatcher = watcher;
+}
 /** The page's scroll lock as it was before the first overlay opened, put back when the last one closes. */
 let pageOverflow = "";
 
@@ -45,7 +53,10 @@ export function useDialogBehaviour(
     if (!active) return;
     const opener = document.activeElement as HTMLElement | null;
     const me = { back: () => close.current?.() };
-    if (dialogs.push(me).first) pageOverflow = document.body.style.overflow;
+    if (dialogs.push(me).first) {
+      pageOverflow = document.body.style.overflow;
+      windowsWatcher?.(true);
+    }
     document.body.style.overflow = "hidden";
     (first.current?.() ?? box.current?.querySelector<HTMLElement>("input, select, textarea, button"))?.focus({ preventScroll: true });
     // a quick choice owns the keyboard wherever the focus is (a press on the backdrop sends it to the page): at the document, before
@@ -89,7 +100,10 @@ export function useDialogBehaviour(
     return () => {
       document.removeEventListener("keydown", keys, true);
       const gone = dialogs.remove(me);
-      if (gone.last) document.body.style.overflow = pageOverflow;
+      if (gone.last) {
+        document.body.style.overflow = pageOverflow;
+        windowsWatcher?.(false);
+      }
       // under another window that closed first, the focus stays where that one left it
       if (!gone.wasTop) return;
       if (opener && opener !== document.body && opener.isConnected) opener.focus({ preventScroll: true });

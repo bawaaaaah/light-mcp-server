@@ -1,5 +1,5 @@
 import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode, type ReactElement } from "react";
-import { ApiError, can, SIGN_IN_LINK, keysUsableHere, lightState, login, loginUsers, loginWithKey, loginWithToken, logout, onSignedOut, rememberOnDevice, remembered, restoreSession, setApiLang, switchInProgress, unreachable, type Role } from "./api";
+import { ApiError, can, keysUsableHere, lightState, login, loginUsers, loginWithKey, loginWithToken, logout, onSignedOut, rememberOnDevice, remembered, restoreSession, setApiLang, switchInProgress, unreachable, type Role } from "./api";
 import { initialLang, roleLabel, TEXTS, type Lang, type Texts } from "./i18n";
 import { control, stream } from "./ws";
 import { useTopic } from "./hooks/useTopic";
@@ -8,7 +8,7 @@ import { newerBuild } from "./freshness";
 import { ReservedPage } from "./components/ReservedPage";
 import { LockToastHost, MotionLockButton } from "./components/MotionLockButton";
 import { I18n } from "./i18n-context";
-import { closeTopDialog } from "./hooks/useDialogBehaviour";
+import { usePageHistory } from "./hooks/usePageHistory";
 import { useDrawer, useNarrow } from "./nav-drawer";
 import { directAccount, PAGES } from "./nav";
 import { NavGroups, SessionFoot } from "./components/AppNav";
@@ -296,34 +296,7 @@ export function App(): ReactElement | null {
       stream.close();
     };
   }, [role]);
-  const pageRef = useRef(page);
-  pageRef.current = page;
-  useEffect(() => {
-    if (location.hash.slice(1) === page) return;
-    // an address with no page (the first visit, or a stray one) is given its page in place: a new entry would make the first back do nothing
-    if (PAGES.includes(location.hash.slice(1) as Page)) location.hash = page;
-    else history.replaceState(null, "", `#${page}`);
-  }, [page]);
-  // The back button, a swipe or an address typed in this tab only change the hash.
-  useEffect(() => {
-    const follow = () => {
-      // a sign-in link pasted into this tab: api.ts reloads the page to read it, and it must reach the reload as it is
-      if (SIGN_IN_LINK.test(location.hash)) return;
-      const next = location.hash.slice(1) as Page;
-      if (next === pageRef.current) return;
-      // a window is open (an editor, the drawer): back closes it the way its own buttons would (asking before a draft is lost),
-      // and the address goes back to the page that stays
-      if (closeTopDialog()) {
-        history.pushState(null, "", `#${pageRef.current}`);
-        return;
-      }
-      // a page the role may not open is shown reserved, as at a reload; an address that names no page is put right
-      if (PAGES.includes(next)) setPage(next);
-      else history.replaceState(null, "", `#${pageRef.current}`);
-    };
-    window.addEventListener("hashchange", follow);
-    return () => window.removeEventListener("hashchange", follow);
-  }, []);
+  usePageHistory(page, setPage);
   // Another show opened (here or on another screen): every page reloads its data.
   useEffect(() => {
     const id = output?.show?.id;

@@ -1,0 +1,73 @@
+import { expect, test, type Page } from "@playwright/test";
+import { loginWithPin as login, openPage } from "./nav.js";
+
+/**
+ * The browser's history at its edges: the app opened straight on a page from another site, forward with a window
+ * open, an address typed by hand that names no page. Each time, one back must lead where the user came from.
+ */
+const current = (page: Page) => page.locator("nav.pages button[aria-current=page]");
+const hash = (page: Page) => page.evaluate(() => location.hash);
+
+test("opened straight on the library from another site: back asks before a definition draft is lost", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await login(page, "9999");
+  // another site, then the app's page by its address: the app has no entry before this one
+  await page.goto("about:blank");
+  await page.goto("/#library");
+  await page.locator("header.top").waitFor();
+  await page.getByRole("button", { name: "Nouvelle définition" }).click();
+  const editor = page.getByRole("dialog", { name: "Éditeur de définition", exact: true });
+  await expect(editor).toBeVisible();
+  await editor.getByRole("textbox", { name: "Fabricant" }).fill("Brouillon de retour");
+  await page.goBack();
+  const question = page.getByRole("dialog", { name: /abandonner les modifications/ });
+  await expect(question).toBeVisible();
+  await expect(editor).toBeVisible();
+  await expect.poll(() => page.url()).toMatch(/#library$/);
+  // the draft given up, nothing of the window is left in the history: one back leaves the app
+  await question.getByRole("button", { name: "Confirmer" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(editor).toBeHidden();
+  await expect(current(page)).toHaveText(/Bibliothèque/);
+  await page.goBack();
+  await expect.poll(() => page.url()).toBe("about:blank");
+});
+
+test("forward with the drawer open keeps the history as it was: back is Live, forward is still Show", async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 1000 });
+  await login(page);
+  await openPage(page, "Chants");
+  await openPage(page, "Show", true);
+  await expect(current(page)).toHaveText(/Show/);
+  await page.goBack();
+  await expect(current(page)).toHaveText(/Chants/);
+  const drawer = page.getByRole("dialog", { name: "Navigation" });
+  await page.getByRole("button", { name: "Ouvrir le menu" }).click();
+  await expect(drawer).toBeVisible();
+  await page.goForward();
+  await expect(drawer).toBeHidden();
+  await expect.poll(() => hash(page)).toBe("#songs");
+  await expect(current(page)).toHaveText(/Chants/);
+  await page.goBack();
+  await expect(current(page)).toHaveText(/Live/);
+  expect(await hash(page)).toBe("#live");
+  await page.goForward();
+  await expect(current(page)).toHaveText(/Chants/);
+  await page.goForward();
+  await expect(current(page)).toHaveText(/Show/);
+  expect(await hash(page)).toBe("#show");
+});
+
+test("an address that names no page leaves no entry behind: one back is the page before", async ({ page }) => {
+  await login(page);
+  await openPage(page, "Chants");
+  await expect(current(page)).toHaveText(/Chants/);
+  await openPage(page, "Réglages");
+  await expect(page.locator("main")).toContainText("Sortie DMX");
+  await page.evaluate(() => (location.hash = "#nowhere"));
+  await expect.poll(() => hash(page)).toBe("#settings");
+  await expect(current(page)).toHaveText(/Réglages/);
+  await page.goBack();
+  await expect(current(page)).toHaveText(/Chants/);
+  expect(await hash(page)).toBe("#songs");
+});
