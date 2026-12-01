@@ -268,18 +268,23 @@ export function dominantLayer<T extends { sheet: string; weight: number; order: 
  * mid-fade. Writes are weighed per look (the two layers of a look started again while it left count as one) and are
  * ranked by launch (`order`). The latest active look holding at least half its weight wins; failing that, the latest
  * look still leaving (`queued`) holds the channel to the end of its exit, so a crossfade switches at mid-fade and an
- * outgoing gobo holds while the incoming look does not write it; failing that, the latest active look takes it at once
- * (a look entering alone has nothing to switch from). The show's merge plays no part.
+ * outgoing gobo holds while the incoming look does not write it; failing that, the heaviest active look takes it, the
+ * latest on equal weights (a look entering alone takes it at once). The show's merge plays no part.
  */
 export function machineWinner<T extends { look: string; weight: number; order: number; queued: boolean }>(writes: readonly T[]): T | undefined {
+  if (writes.length <= 1) return writes[0];
+  // a look's later layer says where it lies now; Map order is first insertion, so the looks are ranked once below
   const looks = new Map<string, { last: T; weight: number; queued: boolean }>();
-  for (const w of [...writes].sort((a, b) => a.order - b.order)) {
+  for (const w of writes) {
     const seen = looks.get(w.look);
-    looks.set(w.look, { last: w, weight: (seen?.weight ?? 0) + Math.max(0, w.weight), queued: (seen?.queued ?? true) && w.queued });
+    looks.set(w.look, { last: seen && seen.last.order > w.order ? seen.last : w, weight: (seen?.weight ?? 0) + Math.max(0, w.weight), queued: (seen?.queued ?? true) && w.queued });
   }
   const ranked = [...looks.values()].sort((a, b) => a.last.order - b.last.order);
   const latest = (keep: (x: { weight: number; queued: boolean }) => boolean) => ranked.filter(keep).at(-1)?.last;
-  return latest((x) => !x.queued && x.weight >= 0.5) ?? latest((x) => x.queued) ?? latest((x) => !x.queued);
+  // two looks still entering, both under half: the heavier holds it (the later on equal weights), so the channel
+  // switches once, when the later one reaches half — not to it at its launch and back to the earlier one at its half
+  const heaviest = () => ranked.filter((x) => !x.queued).reduce<(typeof ranked)[number] | undefined>((best, x) => (!best || x.weight >= best.weight ? x : best), undefined)?.last;
+  return latest((x) => !x.queued && x.weight >= 0.5) ?? latest((x) => x.queued) ?? heaviest();
 }
 
 /**

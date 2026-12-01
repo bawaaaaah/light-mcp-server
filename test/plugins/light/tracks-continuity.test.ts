@@ -380,10 +380,10 @@ describe("fadeable tracks: a look coming back in two layers is still one look (T
         [2, 0],
         [0.5, 2],
       ] as [number, number][])
-        for (const ms of [1000, 1100, 1500]) {
+        for (const ms of [1020, 1100, 1500]) {
+          // just past mid-fade (b at half after 1000 ms, one 20 ms frame later): b has taken the channel, a takes it back
           const program = path(play({ ...back(ms, entry, exit), merge }), 2);
-          // right at mid-fade the weights are equal: b may not have taken the channel yet
-          expect(program, `entry ${entry} exit ${exit}, back after ${ms} ms`).to.deep.equal(ms === 1000 && program.length === 1 ? [50] : [50, 200, 50]);
+          expect(program, `entry ${entry} exit ${exit}, back after ${ms} ms`).to.deep.equal([50, 200, 50]);
         }
     });
   }

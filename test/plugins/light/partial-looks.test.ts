@@ -186,6 +186,22 @@ describe("partial looks: raw machine channels, the last launched wins", () => {
     });
   }
 
+  it("with tracks, two looks entering under half: the channel switches once, when the later one reaches half", () => {
+    const { show, partial, dmx, advance } = setup(true);
+    partial("a", { [GOBO]: 3 }, { entryFade: 4 });
+    partial("b", { [GOBO]: 5 }, { entryFade: 4 });
+    show.go("a");
+    advance(500);
+    show.go("b");
+    const seen = [dmx().gobo];
+    for (let t = 0; t < 4500; t += 50) {
+      advance(50);
+      seen.push(dmx().gobo);
+    }
+    const changes = seen.filter((v, k) => k === 0 || v !== seen[k - 1]);
+    expect(changes).to.deep.equal([3, 5]);
+  });
+
   it("with tracks, a look stopped with an exit fade gives the gobo back to the playing one at once", () => {
     const { show, partial, dmx } = setup(true);
     partial("a", { [GOBO]: 3 });
