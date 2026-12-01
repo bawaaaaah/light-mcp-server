@@ -1481,7 +1481,8 @@ test.describe("a dashboard opened after the topic spoke", () => {
         await openReview(page);
         await expect(page.locator(".dgrid .song-nav")).toContainText("Chant test");
       } finally {
-        // no command goes back to « no song »: when there was none, the chosen one stays current (the other tests choose their own)
+        // no command goes back to « no song »: when there was none, the chosen one stays current (the other tests choose their own).
+        // The section that was playing before the test is not put back either: that would launch its look again.
         if (before.song) await desk(page, "song.select", { id: before.song, start: false });
       }
     });

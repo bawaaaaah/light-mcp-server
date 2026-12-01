@@ -7228,22 +7228,30 @@ test("manual calibration: a late answer of the output state does not undo the st
   const spot = await calSetup(page);
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
-  let held = false;
+  let requested = 0;
+  let held = 0;
+  let delivered = 0;
   try {
     await asDesk(page, "output.standby", { on: false });
-    // the read is made now (live), but its answer is held back
+    await openPage(page, "Lieu"); // the page's own read of /state is made before the route exists: only the panel's is held
+    // every read answers « live » (stale by construction: the standby comes right after) and is held back
     await page.route("**/api/plugins/light/state", async (route) => {
+      requested++;
       const answer = await route.fetch();
-      held = true;
+      const body = (await answer.json()) as Record<string, unknown>;
+      held++;
       await gate;
-      await route.fulfill({ response: answer }).catch(() => undefined);
+      await route.fulfill({ response: answer, json: { ...body, standby: false } }).catch(() => undefined);
+      delivered++;
     });
     const box = await calOpenManual(page, { confirm: false, aim: false });
-    await expect.poll(() => held).toBe(true); // the live answer is read, and held
+    await expect.poll(() => requested).toBeGreaterThanOrEqual(1);
+    await expect.poll(() => held).toBe(requested); // the panel's read is out, and held
     await asDesk(page, "output.standby", { on: true }); // the event comes first
     await expect(box.getByTestId("cal-output")).toContainText("Sortie en veille");
-    release(); // the stale « live » answer arrives after it
-    await page.waitForTimeout(500);
+    release(); // the stale « live » answers arrive after it
+    await expect.poll(() => delivered).toBe(requested);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))); // rendered
     // read once, without waiting: a later event could put the right text back and hide the stale write
     expect(await box.getByTestId("cal-output").innerText()).toContain("Sortie en veille");
   } finally {
