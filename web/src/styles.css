@@ -8098,3 +8098,24 @@ button.position-button.on {
     gap: 0.5em 1.2em;
   }
 }
+
+/* « Aller au contenu »: out of sight until the keyboard reaches it, then at the top left over everything */
+.skip-link {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  z-index: 1000;
+  padding: 0.6em 1em;
+  background: var(--panel);
+  color: var(--text);
+  border: 2px solid var(--accent);
+  border-radius: 0 0 8px 0;
+  transform: translateY(-120%);
+}
+.skip-link:focus {
+  transform: none;
+}
+/* the page is a landmark the skip link moves the focus to: no ring around the whole page */
+main:focus {
+  outline: none;
+}

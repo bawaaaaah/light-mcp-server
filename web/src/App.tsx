@@ -352,6 +352,17 @@ export function App(): ReactElement | null {
       <ShowGeneration.Provider value={output?.showGeneration}>
       <ShowSession.Provider value={output?.showSession}>
       <div className={["app", narrow && "narrow", drawer.open && "drawer-open", drawer.animate && "drawer-anim", narrow && shown !== "live" && "with-live-fab"].filter(Boolean).join(" ")} ref={keepChromeTop}>
+      {/* first stop of the page for a keyboard: jumps over the navigation to the page itself (the address is left alone: it is the router's) */}
+      <a
+        className="skip-link"
+        href="#main"
+        onClick={(e) => {
+          e.preventDefault();
+          document.querySelector("main")?.focus();
+        }}
+      >
+        {t.skipToContent}
+      </a>
       {/* below 1000 px this is the drawer; above, the side bar */}
       <aside
         className="sidebar"
@@ -439,7 +450,7 @@ export function App(): ReactElement | null {
           )}
         </div>
       </header>
-      <main>
+      <main tabIndex={-1}>
         <PageGuard key={shown ?? "reserved"} failed={t.pageFailed} reload={t.reload}>
         <Suspense fallback={<p className="hint page-loading" role="status">{t.loading}</p>}>
         {reserved && <ReservedPage role={roleLabel(t, role.id, role.name)} backLabel={t[home] as string} onBack={() => setPage(home)} />}
