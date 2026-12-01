@@ -11,6 +11,7 @@ const FIXTURES = [
   ["rg-a", "Gobo Un", "Gobo Spot", 300],
   ["rg-b", "Gobo Deux", "Gobo Spot", 320],
   ["rg-c", "Spot 1", "Dimmer One Spot", 340],
+  ["rg-e", "Niveaux", "Two Dimmer Spot", 380],
 ] as const;
 const owned: string[] = [];
 const DIM = 7; // the dimmer's offset, in the two models
@@ -31,7 +32,7 @@ async function openTemplate(page: Page, name: string): Promise<void> {
 
 test.beforeAll(async ({ request }) => {
   for (const [id, name, model, address] of FIXTURES) await command(request, "venue.fixture.put", { fixture: { id, name, manufacturer: "Test", model, mode: "Standard", universe: 2, address } });
-  await command(request, "venue.canvas.put", { canvas: { id: "rg-canvas", name: "RG trois projecteurs", topology: "line", cells: 3, render: FIXTURES.map(([id], index) => ({ from: index, to: index, targets: [{ fixture: id, head: -1 }] })) } });
+  await command(request, "venue.canvas.put", { canvas: { id: "rg-canvas", name: "RG trois projecteurs", topology: "line", cells: FIXTURES.length, render: FIXTURES.map(([id], index) => ({ from: index, to: index, targets: [{ fixture: id, head: -1 }] })) } });
 });
 test.afterEach(async ({ request }) => {
   await command(request, "group.delete", { id: "rg-dca", force: true }).catch(() => undefined);
@@ -76,7 +77,7 @@ test.describe("the raw channels grid, after the interface review", () => {
     await expect(editor).toHaveCount(0);
     owned.push("rg-gradateur-seul");
     const saved = await command<{ channels: { targets: { fixture: string; offset: number }[]; steps: number[][] } }>(request, "look.get", { id: "rg-gradateur-seul" });
-    expect(saved.channels).toEqual({ targets: FIXTURES.map(([fixture]) => ({ fixture, offset: DIM })), steps: [[153, 153, 153]] });
+    expect(saved.channels).toEqual({ targets: FIXTURES.slice(0, 3).map(([fixture]) => ({ fixture, offset: DIM })), steps: [[153, 153, 153]] });
     // by name: « Dimmer » is not on Spot 1, and the editor says it has « Dimmer 1 » instead of leaving it ticked, unexplained
     await page.getByRole("button", { name: "Modifier RG Gradateur seul" }).click();
     for (const name of ["Gobo Un", "Gobo Deux", "Spot 1"]) await page.locator(".look-editor").getByRole("checkbox", { name }).check();
@@ -138,11 +139,11 @@ test.describe("the raw channels grid, after the interface review", () => {
     const columns = editor.locator(".raw-steps thead th .raw-column-fixtures, .raw-steps thead th:has(button)");
     await editor.getByRole("checkbox", { name: "Gobo Un" }).check();
     await expect(editor.getByLabel("pas 1 · Gobo Un · Gobo Wheel", { exact: true })).toBeVisible();
-    await expect(channel).toHaveValue("Gobo Wheel"); // an automatic add does not move the choice
+    await expect(channel).toHaveValue("Prism"); // an automatic add moves on to the next channel while nothing was chosen by hand
     await channel.selectOption("Zoom");
     await editor.getByRole("checkbox", { name: "Gobo Deux" }).check();
     await expect(editor.getByLabel("pas 1 · Gobo Wheel (2 projecteurs)", { exact: true })).toBeVisible();
-    await expect(channel).toHaveValue("Zoom"); // still the user's
+    await expect(channel).toHaveValue("Zoom"); // the user's choice: an automatic add leaves it
     // unticking removes nothing, and ticking it again adds nothing twice
     await editor.getByRole("checkbox", { name: "Gobo Deux" }).uncheck();
     await expect(editor.getByLabel("pas 1 · Gobo Wheel (2 projecteurs)", { exact: true })).toBeVisible();
@@ -181,14 +182,55 @@ test.describe("the raw channels grid, after the interface review", () => {
     }
     await expect.poll(() => reads.filter((channel) => channel === 307).length).toBe(1); // Gobo Un's dimmer, read once however often the look changes
     expect(reads.filter((channel) => channel === 327).length).toBe(1);
-    // a failing read: no line, and a note in the console
+    // a failing read of one dimmer: the answers of the others are kept (« pour Gobo Un »), and no console noise
     await page.unroute("**/commands/dmx.explain");
-    await page.route("**/commands/dmx.explain", (route) => route.fulfill({ status: 500, json: { ok: false, error: "boom" } }));
-    const notes: string[] = [];
-    page.on("console", (message) => { if (message.type() === "warning") notes.push(message.text()); });
+    await page.route("**/commands/dmx.explain", (route) => (((route.request().postDataJSON() as { channel: number }).channel === 347)
+      ? route.fulfill({ status: 500, json: { ok: false, error: "boom" } }) : route.continue()));
+    const warnings: string[] = [];
+    page.on("console", (message) => { if (message.type() === "warning") warnings.push(message.text()); });
     await editor.getByRole("checkbox", { name: "Spot 1" }).check();
-    await expect.poll(() => notes.some((note) => note.includes("dmx.explain failed"))).toBe(true);
-    await expect(editor.locator(".raw-doses")).toHaveCount(0);
+    await expect(editor.locator(".raw-doses")).toHaveText("Dosé par le DCA « RG Spots » (50 %) pour Gobo Un, Gobo Deux"); // Gobo Deux stays in the look once unticked
+    expect(warnings.filter((w) => w.includes("dmx.explain"))).toEqual([]);
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
+  test("4. the DCA line is read again when a group changes", async ({ page, request }) => {
+    await command(request, "group.put", { group: { id: "rg-dca", name: "RG Spots", members: { fixtures: ["rg-a"], looks: [], groups: [] }, master: { level: 0.5, mute: false } } });
+    await loginWithPin(page);
+    await openTemplate(page, "Gradateur seul");
+    const editor = page.locator(".look-editor");
+    await editor.getByRole("checkbox", { name: "Gobo Un" }).check();
+    await expect(editor.locator(".raw-doses")).toHaveText("Dosé par le DCA « RG Spots » (50 %)");
+    await command(request, "group.put", { group: { id: "rg-dca", name: "RG Spots", members: { fixtures: ["rg-a"], looks: [], groups: [] }, master: { level: 0.25, mute: false } } });
+    await expect(editor.locator(".raw-doses")).toHaveText("Dosé par le DCA « RG Spots » (25 %)"); // no new tick, no reopening
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
+  test("2. a fixture with several unnamed intensity channels gets no automatic dimmer and is listed as left out", async ({ page }) => {
+    await loginWithPin(page);
+    await openTemplate(page, "Gradateur seul");
+    const editor = page.locator(".look-editor");
+    await editor.getByRole("checkbox", { name: "Niveaux" }).check();
+    await expect(editor.locator(".raw-steps")).toHaveCount(0);
+    await expect(editor.locator(".raw-missing")).toContainText("Niveaux : plusieurs canaux d'intensité");
+    await editor.getByRole("checkbox", { name: "Gobo Un" }).check(); // the others still get theirs
+    await expect(editor.getByLabel("pas 1 · Gobo Un · Dimmer", { exact: true })).toBeVisible();
+    await expect(editor.getByLabel("pas 1 · Niveaux · Niveau A", { exact: true })).toHaveCount(0);
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
+  test("5. removing a column that is not the template's does not stop the automatic add", async ({ page }) => {
+    await loginWithPin(page);
+    await openTemplate(page, "Gradateur seul");
+    const editor = page.locator(".look-editor");
+    await editor.getByRole("checkbox", { name: "Gobo Un" }).check();
+    await editor.getByRole("checkbox", { name: "Niveaux" }).check();
+    await editor.getByLabel("canal", { exact: true }).selectOption("Niveau A");
+    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
+    await editor.getByRole("button", { name: /^Supprimer Niveaux · Niveau A/ }).click(); // an intensity column, but not the dimmer the template adds
+    await editor.getByRole("checkbox", { name: "Gobo Deux" }).check();
+    await expect(editor.getByLabel("pas 1 · Gobo Un · Dimmer", { exact: false }).first()).toBeVisible();
+    await expect(editor.getByLabel("pas 1 · Dimmer (2 projecteurs)", { exact: true })).toBeVisible();
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
   });
 

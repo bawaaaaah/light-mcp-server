@@ -302,7 +302,7 @@ test.describe("the editor: templates, several fixtures, percentages, names", () 
     await expect(editor.getByRole("checkbox", { name: "Lyre Trois" })).not.toBeChecked();
     // the gobo wheel comes with the fixtures, by its name, and the next channel is offered
     await expect(editor.locator(".raw-pick-hint")).toContainText("Ajouté : Gobo Wheel (2 projecteurs)");
-    await expect(editor.getByLabel("canal", { exact: true })).toHaveValue("Gobo Wheel"); // an automatic add leaves the choice where it is
+    await expect(editor.getByLabel("canal", { exact: true })).toHaveValue("Prism"); // the automatic add moves on while nothing was chosen by hand
     await expect(editor.locator(".raw-pick-hint")).toContainText("2 projecteurs sur 2 ont ce canal");
     const cell = editor.getByLabel("pas 1 · Gobo Wheel (2 projecteurs)", { exact: true });
     await expect(cell).toHaveValue("0"); // D1: the open slot, never 255 (« Shake »)

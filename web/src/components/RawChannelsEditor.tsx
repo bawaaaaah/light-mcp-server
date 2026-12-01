@@ -13,9 +13,11 @@ import type { NamedRange } from "../fader-functions";
 import { RangeThumbnail } from "./GoboArtwork";
 import { FloatingSearchPicker } from "./SearchPicker";
 import { cmd } from "../api";
+import { fill } from "../intentions";
+import { useDomainEvents } from "../hooks/useTopic";
 import { useT } from "../i18n-context";
 import type { FixtureChannels } from "./FaderEditor";
-import { channelsByName, columnsOf, DIMMER_FUNCTION, defaultRawValue, fromPercent, missingFor, opticsFirst, splitKeysOf, targetsNamed, toPercent, type RawColumn } from "../raw-channels";
+import { channelsByName, columnsOf, DIMMER_FUNCTION, defaultRawValue, dimmerOf, unclearDimmers, fromPercent, missingFor, opticsFirst, splitKeysOf, targetsNamed, toPercent, type RawColumn } from "../raw-channels";
 
 export interface LookChannelsDraft {
   targets: { fixture: string; offset: number }[];
@@ -66,6 +68,8 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
   const [groups, setGroups] = useState<GroupInfo[]>([]);
   const [group, setGroup] = useState("");
   const [channelName, setChannelName] = useState("");
+  /** The user chose a channel by hand: from then on an automatic add does not move the choice. */
+  const touched = useRef(false);
   /** What the last add did (the channel and how many fixtures), told until the choice changes. */
   const [added, setAdded] = useState<{ channel: string; count: number }>();
   const [offset, setOffset] = useState(0);
@@ -82,6 +86,7 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
   const byNumber = picked.length > 0 && names.length === 0;
   const chosenLabel = chosen === DIMMER_FUNCTION ? t.partial.fnDimmer : chosen;
   /** The ticked fixtures the choice leaves out, each told by its name (with the dimmer it has under another one). */
+  const unclear = preset === "dimmer" ? unclearDimmers(all, picked) : [];
   const missing = byNumber ? [] : missingFor(all, picked, chosen);
   // one column per fixture is sticky: set when the look is opened for the channels whose values differ, or by the user; only
   // the user's own choice merges columns again (values meeting while one types must never do it)
@@ -95,8 +100,6 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the definitions arrive
   }, [all]);
   const columns = value ? columnsOf(value.targets, all, t.channel, splitAll || splitKeys, t.partial.fnDimmer) : [];
-  /** A text with its {placeholders} filled in one pass (a value is never read as a pattern, nor searched for placeholders). */
-  const fill = (text: string, values: Record<string, string | number>): string => text.replace(/\{(\w+)\}/g, (whole, key: string) => (key in values ? String(values[key]) : whole));
   const columnLabel = (c: RawColumn) => (c.fixtures.length === 1 ? `${c.fixtures[0]} · ${c.name}` : `${c.name} (${fill(t.partial.fixtureCount, { n: c.fixtures.length })})`);
 
   /** Another set of fixtures: what the last add said is no longer about it. */
@@ -131,7 +134,7 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
     onChange(next);
     // the next channel not yet on every ticked fixture is offered: adding the channels of a model is a run of clicks
     const later = names.slice(names.findIndex((n) => n.name === name) + 1).find((n) => targetsNamed(all, picked, n.name).some(({ target }) => !value?.targets.some((x) => x.fixture === target.fixture && x.offset === target.offset)));
-    if (later && !auto) setChannelName(later.name); // an add the editor makes itself leaves the user's choice where it is
+    if (later && (!auto || !touched.current)) setChannelName(later.name); // the next one, unless an add the editor makes itself would move a choice the user made
     setAdded({ channel: name === DIMMER_FUNCTION ? t.partial.fnDimmer : name, count: list.length });
   };
   // a gobo or dimmer template: the channel it is about comes with the fixtures ticked since, one click less (the ones it leaves
@@ -143,13 +146,20 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
     const newly = picked.filter((id) => !ticked.current.includes(id));
     ticked.current = picked;
     if (!preset || !presetName || !startedEmpty.current || autoOff.current || !newly.length) return;
-    addTargets(presetName, targetsNamed(all, newly, presetName).filter(({ target }) => !value?.targets.some((x) => x.fixture === target.fixture && x.offset === target.offset)), true);
+    // the dimmer template takes the dimmer the server designates on each fixture, whatever its name; a gobo template the gobo wheel by its name
+    addTargets(presetName, targetsNamed(all, newly, preset === "dimmer" ? DIMMER_FUNCTION : presetName).filter(({ target }) => !value?.targets.some((x) => x.fixture === target.fixture && x.offset === target.offset)), true);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- when the ticked fixtures change, not at every edit of the look
   }, [picked]);
   const removeColumn = (c: RawColumn) => {
     if (!value) return;
     setAdded(undefined);
-    if (preset && (preset === "dimmer" ? c.channel?.attribute === "intensity" : /gobo/i.test(c.name))) autoOff.current = true; // the user does not want the template's channel
+    // the user does not want the template's channel (the one the template adds: its dimmer, its gobo wheel)
+    const templates = c.at.some((i) => {
+      const x = value.targets[i]!;
+      const fixture = all.find((f) => f.id === x.fixture);
+      return preset === "dimmer" ? fixture !== undefined && dimmerOf(fixture)?.offset === x.offset : c.name === presetName;
+    });
+    if (preset && templates) autoOff.current = true;
     const drop = new Set(c.at);
     const targets = value.targets.filter((_, i) => !drop.has(i));
     onChange(targets.length ? { ...value, targets, steps: value.steps.map((row) => row.filter((_, i) => !drop.has(i))) } : undefined);
@@ -183,8 +193,13 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
   });
   const dimmerKey = dimmerTargets.map(({ fixture, offset: at }) => `${fixture.id}:${at}`).join(",");
   const [doses, setDoses] = useState<{ id: string; name: string; level: number; fixtures: string[] }[]>([]);
-  /** dmx.explain's answer per dimmer channel (fixture id and offset): one read each, kept while the editor is open. */
+  /** dmx.explain's answer per dimmer channel (fixture id and offset): one read each, until a group changes (a DCA's level or members). */
   const explained = useRef(new Map<string, Promise<{ id: string; name: string; effective: number }[]>>());
+  const [groupsAt, setGroupsAt] = useState(0);
+  useDomainEvents(["groups"], () => {
+    explained.current.clear();
+    setGroupsAt((n) => n + 1);
+  });
   useEffect(() => {
     let current = true;
     const reads = dimmerTargets.map(({ fixture, offset: at }) => {
@@ -197,19 +212,16 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
       }
       return read.then((dcas) => dcas.map((d) => ({ ...d, fixture: fixture.id })));
     });
-    Promise.all(reads).then((per) => {
+    // the answers that came are kept; a dimmer whose read failed only adds nothing to the line
+    void Promise.allSettled(reads).then((settled) => {
       if (!current) return;
       const byId = new Map<string, { id: string; name: string; level: number; fixtures: string[] }>();
-      for (const d of per.flat()) byId.set(d.id, { id: d.id, name: d.name, level: d.effective, fixtures: [...(byId.get(d.id)?.fixtures ?? []), d.fixture] });
+      for (const one of settled) if (one.status === "fulfilled") for (const d of one.value) byId.set(d.id, { id: d.id, name: d.name, level: d.effective, fixtures: [...(byId.get(d.id)?.fixtures ?? []), d.fixture] });
       setDoses([...byId.values()]);
-    }, (error: unknown) => {
-      // the DCA line is left out rather than shown half-known: the dimmer itself is not affected
-      console.warn("dmx.explain failed, the DCA line of the raw dimmers is not shown", error);
-      if (current) setDoses([]);
     });
     return () => { current = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the dimmers of the look, not the array made at each render
-  }, [dimmerKey]);
+  }, [dimmerKey, groupsAt]);
   const dosedCount = new Set(dimmerTargets.map(({ fixture }) => fixture.id)).size;
   const nameOf = (id: string): string => all.find((f) => f.id === id)?.name ?? id;
   const rows = value?.steps.entries();
@@ -247,7 +259,7 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
           {byNumber ? (
             <input aria-label={t.channel} type="number" min={1} max={512} value={offset + 1} onChange={(e) => setOffset(Math.max(0, Number(e.target.value) - 1))} />
           ) : (
-            <select aria-label={t.channel} value={chosen} disabled={!names.length} onChange={(e) => (setAdded(undefined), setChannelName(e.target.value))}>
+            <select aria-label={t.channel} value={chosen} disabled={!names.length} onChange={(e) => (setAdded(undefined), (touched.current = true), setChannelName(e.target.value))}>
               {!names.length && <option value="">—</option>}
               {names.map((n) => {
                 // the name alone (the number only tells apart channels of the same name, channelsByName), and « 3 sur 5 » for the fixtures that have it
@@ -268,8 +280,11 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
           : picked.length > 0 && wanted.length > 0 && !fresh.length ? ` ${t.partial.alreadyThere}` : ""}
       </p>
       <div role="status">
-        {missing.length > 0 && wanted.length > 0 && (
+        {(unclear.length > 0 || (missing.length > 0 && wanted.length > 0)) && (
           <ul className="hint raw-missing">
+            {unclear.map(({ id, name }) => (
+              <li key={`unclear-${id}`}>{fill(t.partial.dimmerUnclear, { fixture: name })}</li>
+            ))}
             {missing.map(({ id, name, alike }) => (
               <li key={id}>{fill(alike ? t.partial.missingAlike : t.partial.missing, { fixture: name, channel: chosenLabel, alike: alike ?? "" })}</li>
             ))}

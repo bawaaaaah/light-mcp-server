@@ -11,6 +11,8 @@ export interface ChannelInfo {
   offset: number;
   name: string;
   attribute: string;
+  /** The channel that carries the fixture's light, designated by the server (venue.fixture.channels, show/doses.ts). */
+  dimmer?: boolean;
   ranges?: readonly { min: number; max: number; name: string }[];
 }
 export interface FixtureInfo {
@@ -79,17 +81,21 @@ export interface RawColumn {
 }
 
 /**
- * The channel that is a fixture's dimmer: its one channel of the intensity attribute that is not « fine » (a fine one only
- * when it has nothing else). Models name it differently (« Dimmer », « Dimmer 1 », « Master »): it is one function. With
- * several coarse ones (« Dimmer 1 », « Dimmer 2 », « Master ») the master is the dimmer; with none of them named so there is
- * no telling which one, and the fixture has no dimmer function (it stays reachable by the name of its channels).
+ * The channel that is a fixture's dimmer: the one the server designates (`dimmer`, by the rule of the frame: the master
+ * dimmer, else its coarse intensity channels), whatever its name (« Dimmer », « Dimmer 1 », « Gradateur »). With several
+ * designated there is no telling which one: the fixture has no dimmer function (it stays reachable by its channels' names).
  */
 export function dimmerOf(fixture: FixtureInfo): ChannelInfo | undefined {
-  const dimmers = fixture.channels.filter((c) => c.attribute === "intensity");
-  const coarse = dimmers.filter((c) => !/fine/i.test(c.name));
-  if (coarse.length <= 1) return coarse[0] ?? dimmers[0];
-  const masters = coarse.filter((c) => /master/i.test(c.name));
-  return masters.length === 1 ? masters[0] : undefined;
+  const designated = fixture.channels.filter((c) => c.dimmer);
+  return designated.length === 1 ? designated[0] : undefined;
+}
+
+/** The ticked fixtures that have intensity channels but no single dimmer to take: the template cannot choose for them. */
+export function unclearDimmers(all: readonly FixtureInfo[], picked: readonly string[]): { id: string; name: string }[] {
+  return picked.flatMap((id) => {
+    const fixture = all.find((f) => f.id === id);
+    return fixture && !dimmerOf(fixture) && fixture.channels.some((c) => c.dimmer) ? [{ id, name: fixture.name }] : [];
+  });
 }
 
 /** The choice that stands for the dimmer of every ticked fixture, whatever each model calls it. */

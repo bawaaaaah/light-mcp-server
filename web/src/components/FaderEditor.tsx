@@ -37,7 +37,7 @@ export interface FixtureChannels {
   /** Manufacturer and model (two models may cut a channel of the same name differently). */
   model?: string;
   /** ranges: the named functions of a channel cut into several (a mode, a colour preset, a macro). */
-  channels: { offset: number; name: string; attribute: string; color?: string; ranges?: NamedRange[] }[];
+  channels: { offset: number; name: string; attribute: string; dimmer?: boolean; color?: string; ranges?: NamedRange[] }[];
 }
 
 export const newFader = (): FaderDraft => ({ id: "", name: "", channels: [], level: 0 });

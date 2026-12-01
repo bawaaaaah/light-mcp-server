@@ -1,10 +1,10 @@
 import { expect } from "chai";
-import { channelsByName, columnsOf, DIMMER_FUNCTION, defaultRawValue, dimmerOf, fromPercent, missingFor, opticsFirst, rawClassOfTarget, splitKeysOf, targetsNamed, toPercent, type FixtureInfo } from "../web/src/raw-channels.js";
+import { channelsByName, columnsOf, DIMMER_FUNCTION, defaultRawValue, dimmerOf, unclearDimmers, fromPercent, missingFor, opticsFirst, rawClassOfTarget, splitKeysOf, targetsNamed, toPercent, type FixtureInfo } from "../web/src/raw-channels.js";
 
 const gobo = { offset: 5, name: "Gobo Wheel", attribute: "other", ranges: [{ min: 0, max: 9, name: "Open" }, { min: 10, max: 19, name: "Dots" }, { min: 40, max: 255, name: "Shake" }] };
-const dimmer = { offset: 7, name: "Dimmer", attribute: "intensity" };
+const dimmer = { offset: 7, name: "Dimmer", attribute: "intensity", dimmer: true };
 const spot = (id: string, name: string, shift = 0): FixtureInfo => ({ id, name, channels: [{ ...gobo, offset: gobo.offset + shift }, { ...dimmer, offset: dimmer.offset + shift }] });
-const all: FixtureInfo[] = [spot("a", "Lyre A"), spot("b", "Lyre B", 1), { id: "c", name: "Barre", channels: [{ offset: 0, name: "Dimmer", attribute: "intensity" }] }];
+const all: FixtureInfo[] = [spot("a", "Lyre A"), spot("b", "Lyre B", 1), { id: "c", name: "Barre", channels: [{ offset: 0, name: "Dimmer", attribute: "intensity", dimmer: true }] }];
 
 describe("raw channels: the value a channel starts with", () => {
   it("a dimmer starts at full, a wheel on its open slot, anything else at 0", () => {
@@ -82,8 +82,8 @@ describe("raw channels: by name on several fixtures", () => {
   });
 
   it("the split of two lyres does not move when a fixture with twin channels joins", () => {
-    const twin: FixtureInfo = { id: "c", name: "Lyre C", channels: [{ offset: 0, name: "Gobo Wheel", attribute: "other" }, { offset: 1, name: "Dimmer", attribute: "intensity" }, { offset: 2, name: "Dimmer", attribute: "intensity" }] };
-    const fixtures: FixtureInfo[] = [{ id: "a", name: "A", channels: [{ offset: 7, name: "Dimmer", attribute: "intensity" }] }, { id: "b", name: "B", channels: [{ offset: 7, name: "Dimmer", attribute: "intensity" }] }, twin];
+    const twin: FixtureInfo = { id: "c", name: "Lyre C", channels: [{ offset: 0, name: "Gobo Wheel", attribute: "other" }, { offset: 1, name: "Dimmer", attribute: "intensity", dimmer: true }, { offset: 2, name: "Dimmer", attribute: "intensity", dimmer: true }] };
+    const fixtures: FixtureInfo[] = [{ id: "a", name: "A", channels: [{ offset: 7, name: "Dimmer", attribute: "intensity", dimmer: true }] }, { id: "b", name: "B", channels: [{ offset: 7, name: "Dimmer", attribute: "intensity", dimmer: true }] }, twin];
     const before = [{ fixture: "a", offset: 7 }, { fixture: "b", offset: 7 }];
     const after = [...before, { fixture: "c", offset: 0 }];
     const was = splitKeysOf(before, fixtures, [[64, 255]]);
@@ -105,7 +105,7 @@ describe("raw channels: by name on several fixtures", () => {
 });
 
 describe("raw channels: the dimmer is one function", () => {
-  const bar: FixtureInfo = { id: "d", name: "Spot 1", channels: [{ offset: 0, name: "Dimmer 1", attribute: "intensity" }, { offset: 1, name: "Dimmer 1 fine", attribute: "intensity" }, { offset: 2, name: "Gobo Wheel", attribute: "other" }] };
+  const bar: FixtureInfo = { id: "d", name: "Spot 1", channels: [{ offset: 0, name: "Dimmer 1", attribute: "intensity", dimmer: true }, { offset: 1, name: "Dimmer 1 fine", attribute: "intensity" }, { offset: 2, name: "Gobo Wheel", attribute: "other" }] };
   const world = [...all, bar];
 
   it("offers it first when the ticked fixtures name their dimmer differently, never when they agree", () => {
@@ -131,13 +131,17 @@ describe("raw channels: the dimmer is one function", () => {
     expect(columns.map((c) => [c.name, c.at])).to.deep.equal([["Pan Fine", [0, 1]]]);
   });
 
-  it("takes the master of a bar with several dimmers, and offers no function when none is named so", () => {
-    const channel = (offset: number, name: string) => ({ offset, name, attribute: "intensity" });
-    const withMaster: FixtureInfo = { id: "m", name: "Barre M", channels: [channel(0, "Dimmer 1"), channel(1, "Dimmer 2"), channel(2, "Master")] };
-    const unclear: FixtureInfo = { id: "u", name: "Barre U", channels: [channel(0, "Dimmer 1"), channel(1, "Dimmer 2")] };
-    expect(dimmerOf(withMaster)?.name).to.equal("Master");
+  it("takes the channel the server designates, whatever its name, and none when several are", () => {
+    const channel = (offset: number, name: string, dimmer = false) => ({ offset, name, attribute: "intensity", ...(dimmer ? { dimmer } : {}) });
+    const withMaster: FixtureInfo = { id: "m", name: "Barre M", channels: [channel(0, "Dimmer 1"), channel(1, "Dimmer 2"), channel(2, "Dimmer", true)] };
+    const french: FixtureInfo = { id: "f", name: "Projo F", channels: [channel(0, "Gradateur", true)] };
+    const unclear: FixtureInfo = { id: "u", name: "Barre U", channels: [channel(0, "Niveau A", true), channel(1, "Niveau B", true)] };
+    expect(dimmerOf(withMaster)?.offset).to.equal(2); // the master named « Dimmer », not the « Dimmer 1 » that comes first
+    expect(dimmerOf(french)?.name).to.equal("Gradateur");
     expect(dimmerOf(unclear)).to.equal(undefined);
-    expect(targetsNamed([...world, withMaster, unclear], ["a", "m", "u"], DIMMER_FUNCTION).map(({ target }) => target)).to.deep.equal([{ fixture: "a", offset: 7 }, { fixture: "m", offset: 2 }]);
+    const crowd = [...world, withMaster, french, unclear];
+    expect(targetsNamed(crowd, ["a", "m", "f", "u"], DIMMER_FUNCTION).map(({ target }) => target)).to.deep.equal([{ fixture: "a", offset: 7 }, { fixture: "m", offset: 2 }, { fixture: "f", offset: 0 }]);
+    expect(unclearDimmers(crowd, ["a", "m", "u"])).to.deep.equal([{ id: "u", name: "Barre U" }]);
   });
 
   it("tells fixtures of the same name apart by their id", () => {
