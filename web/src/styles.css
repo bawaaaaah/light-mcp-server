@@ -3871,6 +3871,13 @@ select:disabled,
 .status-list p {
   margin: 0.2em 0 0.4em;
 }
+@media (pointer: coarse) {
+  .status-list button,
+  .status-close {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
 /* « ◉ Live » under the thumb on every page but the Live, over the page, clear of the home indicator */
 .app.narrow .live-fab {
   position: fixed;

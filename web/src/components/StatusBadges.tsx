@@ -86,7 +86,7 @@ export function StatusBadges({ entries, narrow }: { entries: StatusEntry[]; narr
               </li>
             ))}
           </ul>
-          <button className="primary" onClick={() => setList(false)}>
+          <button className="primary status-close" onClick={() => setList(false)}>
             {t.close}
           </button>
         </Modal>
