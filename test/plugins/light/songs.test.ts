@@ -133,12 +133,20 @@ describe("songs", () => {
       await run("setlist.select", { id: "dimanche" });
     });
 
+    it("refuses an unknown setlist id, and the stage keeps the setlist it has", async () => {
+      await run("setlist.select", { id: "dimanche" });
+      expect(await run("setlist.select", { id: "n-existe-pas" }).then(() => "ok", (e: Error) => e.message)).to.match(/setlist inconnue|unknown setlist/);
+      expect(((await run("song.state")) as { setlist?: string }).setlist).to.equal("dimanche");
+    });
+
     it("keeps the rights: deleting needs show:write, going back to none needs only commands:trigger", async () => {
       await run("setlist.put", { setlist: { id: "droits", name: "Droits", songs: [] } });
       const asOperator = { origin: "ui" as const, can: (right: string) => right === "commands:trigger" };
       expect(await plugin.commands.invoke("setlist.delete", { id: "droits" }, asOperator).then(() => "ok", (e: Error) => e.message)).to.match(/droit requis : show:write|right required: show:write/);
       expect(((await run("setlist.list")) as { id: string }[]).map((x) => x.id)).to.include("droits");
+      await run("setlist.select", { id: "dimanche" });
       await plugin.commands.invoke("setlist.select", { id: "" }, asOperator);
+      expect(((await run("song.state")) as { setlist?: string }).setlist).to.equal(undefined);
       await run("setlist.delete", { id: "droits" });
       await run("setlist.select", { id: "dimanche" });
     });
