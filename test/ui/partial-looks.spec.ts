@@ -565,7 +565,6 @@ test.describe("the editor: templates, several fixtures, percentages, names", () 
     const editor = page.locator(".look-editor");
     await expect(editor.locator(".dimmer-alone-warning")).toHaveCount(0); // no channel yet: nothing lights
     await editor.getByRole("checkbox", { name: "Lyre Un" }).check();
-    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
     await expect(editor.locator(".dimmer-alone-warning")).toHaveText("⚠ Sans look couleur, ce look allume le projecteur seul (une lyre à roue montre la case où est sa roue)");
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
   });
@@ -1000,7 +999,6 @@ test.describe("a readable preview: the canvas of the ticked fixtures, and the wa
       const editor = page.locator(".look-editor");
       await editor.getByLabel("Groupe de projecteurs").selectOption({ label: "PL Duo (2)" });
       await expect(editor.getByRole("checkbox", { name: "Lyre Un" })).toBeChecked();
-      await editor.getByRole("button", { name: "+ Ajouter le canal" }).click(); // the look now writes a channel of the ticked fixtures
       await expect(editor.locator("label.field", { hasText: /^Canevas/ }).locator("select")).toHaveValue("pl-canvas");
     });
   }
@@ -1170,11 +1168,9 @@ test.describe("a one-cell Live button, and the canvas choice of the editor", () 
     const editor = page.locator(".look-editor");
     const canvas = editor.locator("label.field", { hasText: /^Canevas/ }).locator("select");
     await editor.getByLabel("Groupe de projecteurs").selectOption({ label: "PL Duo (2)" });
-    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
     await expect(canvas).toHaveValue("pl-canvas"); // not picked by hand yet: adapted
     await canvas.selectOption("qlc"); // the user's own choice
     await editor.getByRole("checkbox", { name: "Lyre Trois" }).check();
-    await editor.getByRole("button", { name: "+ Ajouter le canal" }).click(); // the channel now reaches the third lyre too
     await expect(editor.locator(".raw-column-fixtures").first()).toContainText("Lyre Trois");
     await expect(canvas).toHaveValue("qlc"); // left alone from now on
   });
