@@ -12889,6 +12889,14 @@ test.describe("Show, Songs and Notes review", () => {
           }
         });
 
+        test("the song title is 44 pixels high to the touch", async ({ page }) => {
+          await login(page);
+          await page.locator("nav.pages").getByRole("button", { name: "Chants", exact: true }).click();
+          const title = page.locator("section.song", { hasText: "Chant test" }).locator("h2 button.song-name").first();
+          await title.scrollIntoViewIfNeeded();
+          expect((await title.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        });
+
         test("a touch beside the song header buttons does not select the song", async ({ page }) => {
           const selected: string[] = [];
           await page.route("**/commands/song.select", (route) => {
@@ -13019,6 +13027,53 @@ test.describe("Show, Songs and Notes review", () => {
       await expect(row("Parent unique")).toContainText(/1 sous-groupe(?!s)/);
     } finally {
       for (const id of created.reverse()) await api(page, "group.delete", { id, force: true }).catch(() => undefined);
+    }
+  });
+
+  test("a group driving one channel fader says 1 fader, not 1 faders", async ({ page }) => {
+    await login(page);
+    try {
+      await api(page, "group.put", { group: { id: "ui-one-fader", name: "Un seul fader", master: { level: 1 }, members: {} } });
+      await api(page, "fader.put", { fader: { id: "ui-one-fader-f", name: "Fader seul", channels: [{ fixture: "spot", offset: 0 }], level: 0, dca: "ui-one-fader" } });
+      await page.locator("nav.pages").getByRole("button", { name: "Show", exact: true }).click();
+      const row = page.getByRole("row").filter({ has: page.getByRole("button", { name: "Modifier Un seul fader", exact: true }) });
+      await expect(row).toContainText(/1 fader(?!s)/);
+    } finally {
+      await api(page, "fader.delete", { id: "ui-one-fader-f", force: true }).catch(() => undefined);
+      await api(page, "group.delete", { id: "ui-one-fader", force: true }).catch(() => undefined);
+    }
+  });
+
+  test("the song title is a button: Tab reaches it and Enter selects the song", async ({ page }) => {
+    const selected: string[] = [];
+    await page.route("**/commands/song.select", (route) => {
+      selected.push((route.request().postDataJSON() as { id: string }).id);
+      return route.fulfill({ json: { result: { song: "chant" } } });
+    });
+    await open(page, "Chants");
+    const section = page.locator("section.song", { hasText: "Chant test" });
+    const title = section.locator("h2 button.song-name").first();
+    await section.getByRole("button", { name: "Lecture Chant test", exact: true }).focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(title).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => selected).toEqual(["chant"]);
+  });
+
+  test("a note saved out of the search takes the focus back to the search field", async ({ page }) => {
+    await open(page, "Notes");
+    await api(page, "notes.set", { collection: "looks", id: "checker", notes: "répétition générale" });
+    try {
+      const search = page.getByRole("searchbox");
+      await search.fill("répétition");
+      const row = page.locator(".note-group li").filter({ has: page.locator("strong", { hasText: /^checker$/ }) });
+      await row.getByRole("button", { name: /^répétition/ }).click();
+      await row.getByRole("textbox").fill("concert");
+      await row.getByRole("button", { name: "Enregistrer", exact: true }).click();
+      await expect(row).toHaveCount(0);
+      await expect(search).toBeFocused();
+    } finally {
+      await api(page, "notes.set", { collection: "looks", id: "checker", notes: "note de test" });
     }
   });
 
