@@ -28,11 +28,23 @@ export function NotesPage(): ReactElement {
   const [error, setError] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const focus = useRef<{ key: string; editor: boolean } | null>(null);
+  /** The note saved with the focus on it: if the search that follows no longer finds it, the focus goes to the search field. */
+  const savedKey = useRef<string | null>(null);
 
   useEffect(() => {
     let current = true;
     void cmd<Note[]>("notes.search", { query })
-      .then((found) => { if (current) setNotes(found); })
+      .then((found) => {
+        if (!current) return;
+        setNotes(found);
+        // the note just saved left the search: its row goes, and the focus goes back to the search field
+        const saved = savedKey.current;
+        savedKey.current = null;
+        if (saved && !found.some((n) => noteKey(n) === saved)) {
+          const active = document.activeElement;
+          if (!active || active === document.body || active.closest(".note-group")) search.current?.focus();
+        }
+      })
       .catch((e: Error) => { if (current) setError(e.message); });
     return () => { current = false; };
   }, [query, revision]);
@@ -64,6 +76,7 @@ export function NotesPage(): ReactElement {
     try {
       const { notes: savedText } = await cmd<{ notes?: string }>("notes.set", { collection: n.collection, id: n.id, notes: editing[key] });
       const restoreFocus = editor.contains(document.activeElement) || document.activeElement === document.body;
+      savedKey.current = restoreFocus ? key : null;
       if (savedText) {
         setNotes((previous) => previous.map((note) => noteKey(note) === key ? { ...note, notes: savedText } : note));
         finish(key, restoreFocus);
