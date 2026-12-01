@@ -7344,6 +7344,51 @@ test("manual calibration: while the link is cut, a remembered standby is not kep
   expect(errors).toEqual([]);
 });
 
+test("manual calibration: aiming on a standby that went live unheard is refused by the server, moves nothing and asks for the confirmation", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  // the socket stays up, but the topic's state messages are held back: the panel is not told that the output went live
+  let hold = false;
+  await page.routeWebSocket(/\/api\/ws/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => server.send(message));
+    server.onMessage((message) => {
+      if (hold && typeof message === "string" && message.includes("light:state")) return;
+      ws.send(message);
+    });
+  });
+  const aims: { requireStandby?: boolean }[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/commands/position.aim")) aims.push(r.postDataJSON() as { requireStandby?: boolean });
+  });
+  await login(page);
+  const spot = await calSetup(page);
+  const manual = async () => ((await api(page, "position.list")) as { id: string; manual: unknown }[]).find((h) => h.id === "spot")?.manual;
+  try {
+    await asDesk(page, "output.standby", { on: true });
+    const box = await calOpenManual(page, { confirm: false, aim: false });
+    await expect(box.getByTestId("cal-output")).toContainText("Sortie en veille");
+    await box.getByLabel("Repère").selectOption("marque");
+    hold = true;
+    await asDesk(page, "output.standby", { on: false }); // live, and nothing says it to the panel
+    await page.waitForTimeout(700); // several ticks of the server: the panel still believes the standby
+    await expect(box.getByTestId("cal-output")).toContainText("Sortie en veille");
+    await box.getByRole("button", { name: "Viser le repère" }).click();
+    // the server checked when it applied the move: refused, the head stayed, the panel says « live » and asks
+    await expect(box.getByTestId("cal-output")).toContainText("Sortie en direct");
+    await expect(box.getByRole("group", { name: "La lyre va bouger en direct" })).toBeVisible();
+    await expect(box.getByRole("button", { name: "Viser le repère" })).toHaveCount(0);
+    expect(aims).toEqual([expect.objectContaining({ requireStandby: true })]);
+    expect(await manual()).toBeNull();
+  } finally {
+    hold = false;
+    await asDesk(page, "output.standby", { on: false }).catch(() => undefined);
+    await calRestore(page, spot);
+  }
+  // the only errors are the refusal of the aim
+  expect(errors.filter((e) => !/Failed to load resource.*position\.aim/.test(e))).toEqual([]);
+});
+
 test("manual calibration: the correction pad moves the head around the aim, then the gap is corrected on the mark", async ({ page }) => {
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1400, height: 900 });

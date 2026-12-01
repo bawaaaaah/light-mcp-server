@@ -42,7 +42,7 @@ const ARRIVED = 1.5 / 255;
  * not run), so a command that reads what was really sent sees the commands just before it: a mark recorded right after
  * a pad gesture.
  */
-export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, engine: DmxEngine, nextFrame: () => Promise<boolean> = () => Promise.resolve(true), sharedCalibration?: SharedCalibrationOptions): void {
+export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, engine: DmxEngine, nextFrame: () => Promise<boolean> = () => Promise.resolve(true), sharedCalibration?: SharedCalibrationOptions, standby: () => boolean = () => false): void {
   const targets = (t: z.infer<typeof Target>): string[] => {
     const heads = new Set(show.movingHeads());
     if (t.group && !show.groups.get(t.group)) throw new Error(say(`groupe inconnu : ${t.group}`, `unknown group: ${t.group}`));
@@ -244,11 +244,12 @@ export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, en
     titleEn: "Aim",
     hints: "I",
     changes: ["motion"],
-    description: "Points moving heads at a stage zone (its aiming point: the centre of its surface unless one was placed; at `height` metres above its floor, by default the zone's own aiming height, else 1.5 = a standing person's face) or at a point {x,y,z} in metres. Needs the fixtures' position, mount and orientation (yaw, calibration). Sets a manual position, direct like the XY pad (no glide: the heads go there at once, bounded by the speed rules only); out-of-reach fixtures are reported (with `unplaced: true` when the fixture has no stage position); the zone the heads then hold is reported as `aimed` by position.list (the Live's « Zones » widget, T28) until a gesture replaces it. To make a look go to a zone or along a path of zones, see look.put move.at.zone and move.at.path. For an uncertain placement each successful result includes missBy in metres; optional targetSigma overrides the mark uncertainty (drawn zone: 0.3 m). Heads frozen hard (motion.freeze) are left out and listed in refused; refused when all are.",
+    description: "Points moving heads at a stage zone (its aiming point: the centre of its surface unless one was placed; at `height` metres above its floor, by default the zone's own aiming height, else 1.5 = a standing person's face) or at a point {x,y,z} in metres. Needs the fixtures' position, mount and orientation (yaw, calibration). Sets a manual position, direct like the XY pad (no glide: the heads go there at once, bounded by the speed rules only); out-of-reach fixtures are reported (with `unplaced: true` when the fixture has no stage position); the zone the heads then hold is reported as `aimed` by position.list (the Live's « Zones » widget, T28) until a gesture replaces it. To make a look go to a zone or along a path of zones, see look.put move.at.zone and move.at.path. For an uncertain placement each successful result includes missBy in metres; optional targetSigma overrides the mark uncertainty (drawn zone: 0.3 m). With `requireStandby: true` the aim is applied only while the output is on standby (nothing goes out), checked when it is applied; otherwise it is refused with the detail { reason: output-live } and nothing moves: a panel that aims without asking, on the strength of a standby it read earlier, says so. Heads frozen hard (motion.freeze) are left out and listed in refused; refused when all are.",
     right: "commands:position",
     profiles: ["live", "design", "setup"],
-    schema: Target.extend({ zone: z.string().optional(), point: z.object({ x: z.number(), y: z.number(), z: z.number() }).optional(), height: z.number().optional(), targetSigma: z.number().finite().nonnegative().optional() }),
-    run: ({ zone, point, height, targetSigma, ...t }) => {
+    schema: Target.extend({ zone: z.string().optional(), point: z.object({ x: z.number(), y: z.number(), z: z.number() }).optional(), height: z.number().optional(), targetSigma: z.number().finite().nonnegative().optional(), requireStandby: z.boolean().optional() }),
+    run: ({ zone, point, height, targetSigma, requireStandby, ...t }) => {
+      if (requireStandby && !standby()) throw new CommandError("failed", say("la sortie est en direct : la lyre bougerait réellement, confirmer d'abord", "the output is live: the head would really move, confirm first"), { reason: "output-live" });
       let target = point;
       if (zone) {
         const zn = show.zones.get(zone);

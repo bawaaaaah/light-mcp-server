@@ -8,7 +8,7 @@
  * assistant (Calibration.tsx), once when the tab opens.
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactElement, type RefObject } from "react";
-import { cmd } from "../api";
+import { ApiError, cmd } from "../api";
 import { useT } from "../i18n-context";
 import { useDomainEvents } from "../hooks/useTopic";
 import { useMotionHeads } from "../hooks/useMotionHeads";
@@ -448,6 +448,8 @@ export function ManualCalibration({
   markValid,
   onApplied,
   aimButton,
+  standbyOnly,
+  onOutputLive,
 }: {
   head: string;
   name: string;
@@ -457,6 +459,12 @@ export function ManualCalibration({
   onApplied: () => void;
   /** « Viser le repère », focused by the assistant once the move is confirmed. */
   aimButton?: RefObject<HTMLButtonElement | null>;
+  /**
+   * The tab is open on the strength of a standby it read, without the confirmation: the aim asks the server to check it
+   * when it applies the move (`requireStandby`), and `onOutputLive` hears the refusal (the output went live since).
+   */
+  standbyOnly?: boolean;
+  onOutputLive?: () => void;
 }): ReactElement {
   const t = useT();
   const m = t.manualCal;
@@ -486,6 +494,10 @@ export function ManualCalibration({
   manualRef.current = manual;
   const say = useCallback((key: keyof typeof errors, message = "") => setErrors((e) => ({ ...e, [key]: message })), []);
   const markKey = JSON.stringify(mark);
+  const standbyOnlyRef = useRef(standbyOnly);
+  standbyOnlyRef.current = standbyOnly;
+  const onOutputLiveRef = useRef(onOutputLive);
+  onOutputLiveRef.current = onOutputLive;
   const markRef = useRef(mark);
   markRef.current = mark;
   /** Bumped by every aim: an answer overtaken by a later aim (a field typed fast) is dropped. */
@@ -531,7 +543,7 @@ export function ManualCalibration({
     try {
       const r = await cmd<{
         results: { pan?: number; tilt?: number; error?: string }[];
-      }>("position.aim", { fixtures: [head], ...markRef.current });
+      }>("position.aim", { fixtures: [head], ...markRef.current, ...(standbyOnlyRef.current ? { requireStandby: true } : {}) });
       if (sequence !== aimSequence.current) {
         return;
       }
@@ -543,7 +555,9 @@ export function ManualCalibration({
         say("aim", res.error);
       }
     } catch (e) {
-      if (sequence === aimSequence.current) {
+      if (e instanceof ApiError && e.detail?.reason === "output-live") {
+        onOutputLiveRef.current?.(); // the output went live since the standby was read: nothing moved, the confirmation is asked
+      } else if (sequence === aimSequence.current) {
         say("aim", (e as Error).message);
       }
     }

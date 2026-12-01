@@ -243,7 +243,7 @@ export class LightPlugin implements McpPlugin {
     });
     registerMoveCommands(this.commands, this.runtime, this.engine, () => this.nextFrame(), {
       dataRoot, place: () => ({ venue: this.config.venue, show: this.config.show }), sharedWith: otherShowsSharing, proposals: showApi,
-    });
+    }, () => this.router.isStandby());
     registerTargetCommands(this.commands, this.runtime);
     registerTracksCommands(this.commands, this.runtime, dataRoot);
 

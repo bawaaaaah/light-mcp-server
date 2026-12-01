@@ -27,12 +27,16 @@ function useStandby(): {
   standby: boolean | null;
   failed: boolean;
   retry: () => void;
+  /** The server refused an aim for a live output: the standby said is no longer true. */
+  markLive: () => void;
 } {
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
   // what was remembered is not known again until an answer or an event comes: a read that fails (the link came back and
   // the output may have gone live meanwhile) must not leave an old « standby » standing, which skips the confirmation
   const [known, setKnown] = useState(true);
+  // the server said the output is live (an aim refused): live until a state arrives
+  const [forcedLive, setForcedLive] = useState(false);
   // a new `read` (« Réessayer ») follows the topic again; a read that came back clears the failure
   const read = useCallback(() => {
     void attempt; // a new attempt is a new read
@@ -53,11 +57,13 @@ function useStandby(): {
     if (state) {
       setFailed(false);
       setKnown(true);
+      setForcedLive(false);
     }
   }, [state]);
-  const standby = state && known ? Boolean(state.standby) : null;
+  const standby = forcedLive ? false : state && known ? Boolean(state.standby) : null;
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
-  return { standby, failed, retry };
+  const markLive = useCallback(() => setForcedLive(true), []);
+  return { standby, failed, retry, markLive };
 }
 
 interface Head {
@@ -97,7 +103,7 @@ export function Calibration({
   const [tab, setTab] = useState<Tab>("guided");
   /** The manual tab's « the head will move live » confirmed, until the tab is left (decision Q5). */
   const [confirmed, setConfirmed] = useState(false);
-  const { standby, failed: standbyFailed, retry: readStandby } = useStandby();
+  const { standby, failed: standbyFailed, retry: readStandby, markLive } = useStandby();
   /** The output may move the head: live, or not known (its state could not be read). */
   const mayMove = standby === false || (standby === null && standbyFailed);
   const root = useRef<HTMLDivElement>(null);
@@ -313,7 +319,7 @@ export function Calibration({
               )
             )}
             {head && (confirmed || standby === true) ? (
-              <ManualCalibration key={head} head={head} name={headName} mark={mark} markValid={heightValid} onApplied={onApplied} aimButton={aimButton} />
+              <ManualCalibration key={head} head={head} name={headName} mark={mark} markValid={heightValid} onApplied={onApplied} aimButton={aimButton} standbyOnly={!confirmed} onOutputLive={markLive} />
             ) : (
               head &&
               mayMove && (
