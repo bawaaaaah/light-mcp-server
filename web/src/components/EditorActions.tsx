@@ -3,9 +3,9 @@ import { useT } from "../i18n-context";
 import { Versions } from "./Versions";
 
 /**
- * The footer of an editor (T47; below 1000 px, in an editor window, stuck to the bottom: `.editor-actions` in styles.css):« Enregistrer », what the editor adds beside it, « Fermer », « Supprimer » for a saved
- * item, the error, then its versions. Without `onSave` it closes a form: the save button submits it and the row is a
- * plain one.
+ * The footer of an editor (T47): « Enregistrer », what the editor adds beside it, « Fermer » and « Supprimer » (a saved
+ * item), the error, then its versions. Without `onSave` it closes a form: the save button submits it and the row is a
+ * plain one. Below 1000 px, in an editor window, the row is stuck to the bottom (`.editor-actions` in styles.css).
  */
 export function EditorActions({
   onSave,
@@ -51,15 +51,19 @@ export function EditorActions({
           {saveLabel ?? t.save}
         </button>
         {children}
-        {onClose && (
-          <button type={form ? "button" : undefined} className="ghost" onClick={() => onClose()}>
-            {t.close}
-          </button>
-        )}
-        {onDelete && (
-          <button type={form ? "button" : undefined} className="ghost danger" onClick={onDelete}>
-            {t.delete}
-          </button>
+        {(onClose || onDelete) && (
+          <span className="row editor-actions-end">
+            {onClose && (
+              <button type={form ? "button" : undefined} className="ghost" onClick={() => onClose()}>
+                {t.close}
+              </button>
+            )}
+            {onDelete && (
+              <button type={form ? "button" : undefined} className="ghost danger" onClick={onDelete}>
+                {t.delete}
+              </button>
+            )}
+          </span>
         )}
         {status}
         {error && (
