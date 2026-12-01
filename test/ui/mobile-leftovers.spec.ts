@@ -151,10 +151,16 @@ test("a sign-in link pasted into a tab that is open signs in as its user", async
   await expect(page.locator(".role")).toHaveText("Administrateur du lieu");
   // the page must not touch the address while api.ts reloads to read the link: its writes are logged where a reload keeps them
   await page.evaluate(() => {
-    const write = history.replaceState.bind(history);
+    const log = (url: string | URL | null | undefined) => sessionStorage.setItem("address-writes", `${sessionStorage.getItem("address-writes") ?? ""}${String(url)}|`);
+    const replace = history.replaceState.bind(history);
+    const push = history.pushState.bind(history);
     history.replaceState = (state, title, url) => {
-      sessionStorage.setItem("address-writes", `${sessionStorage.getItem("address-writes") ?? ""}${String(url)}|`);
-      write(state, title, url);
+      log(url);
+      replace(state, title, url);
+    };
+    history.pushState = (state, title, url) => {
+      log(url);
+      push(state, title, url);
     };
     location.hash = "#user=benevole&pin=5678";
   });

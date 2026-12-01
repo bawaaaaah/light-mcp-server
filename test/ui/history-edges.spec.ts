@@ -157,6 +157,25 @@ test("a window opened again while the guard is going gets a guard again: back cl
   await expect.poll(() => page.url()).toMatch(/#live$/);
 });
 
+test("a page chosen in the drawer on the first entry takes the guard's place: back is Live, forward is that page", async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 1000 });
+  await page.goto("about:blank");
+  await login(page);
+  await expect(current(page)).toHaveText(/Live/);
+  // the drawer opened on the first entry pushes the guard; the page chosen in it is written in the guard's place
+  await openPage(page, "Chants");
+  await expect(current(page)).toHaveText(/Chants/);
+  await page.goBack();
+  await expect(current(page)).toHaveText(/Live/);
+  await page.goForward();
+  await expect(current(page)).toHaveText(/Chants/);
+  expect(await hash(page)).toBe("#songs");
+  await page.goBack();
+  await expect(current(page)).toHaveText(/Live/);
+  await page.goBack();
+  await expect.poll(() => page.url()).toBe("about:blank");
+});
+
 test("an address that names no page leaves no entry behind: one back is the page before", async ({ page }) => {
   await login(page);
   await openPage(page, "Chants");
