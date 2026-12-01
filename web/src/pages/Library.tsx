@@ -238,6 +238,8 @@ export function LibraryPage(): ReactElement {
   const mayEmpty = me ? can(me, "show:admin") : false;
   const editor = t.definitionEditor;
   const mayEdit = me ? can(me, "show:write") : false;
+  // A read-only account consults a definition (decision of 2026-12-01).
+  const mayView = me ? can(me, "dashboards:view") : false;
 
   return (
     <div className="library-page">
@@ -330,14 +332,14 @@ export function LibraryPage(): ReactElement {
                       <span className="model">{r.model}</span>
                       <span className="maker">{r.manufacturer}</span>
                       <Chips row={r} l={l} />
-                      {mayEdit && r.winner && !r.aliasedTo && r.folder !== "builtin" && (
+                      {mayView && r.winner && !r.aliasedTo && r.folder !== "builtin" && (
                         <button type="button" className="ghost fixture-definition-action" aria-haspopup="dialog"
-                          aria-label={fill(editor.editDefinitionOf, { name: named(r) })} disabled={!currentSession}
+                          aria-label={fill(mayEdit ? editor.editDefinitionOf : editor.viewDefinitionOf, { name: named(r) })} disabled={!currentSession}
                           onClick={(event) => {
                             const { id, folder, manufacturer, model } = r;
                             if (folder !== "builtin" && currentSession) openFrom(event.currentTarget, { kind: "edit-definition", target: { id, folder, manufacturer, model }, showSession: currentSession });
                           }}>
-                          {editor.editDefinition}
+                          {mayEdit ? editor.editDefinition : editor.viewDefinition}
                         </button>
                       )}
                     </th>
@@ -517,7 +519,7 @@ export function LibraryPage(): ReactElement {
       )}
       {dialog?.kind === "definition" && <DefinitionEditor initialSource={dialog.source} onClose={closeDialog} onSaved={() => void refresh()} />}
       {dialog?.kind === "edit-definition" && (
-        <EditFixtureDefinition target={dialog.target} showSession={dialog.showSession} onClose={closeDialog} onSaved={() => void refresh()} />
+        <EditFixtureDefinition target={dialog.target} showSession={dialog.showSession} readOnly={!mayEdit} onClose={closeDialog} onSaved={() => void refresh()} />
       )}
       {dialog?.kind === "definition-template" && (
         <DefinitionTemplate rows={rows} onClose={closeDialog} onPick={(source) => setDialog({ kind: "definition", source })} />

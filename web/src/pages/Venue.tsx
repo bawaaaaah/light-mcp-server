@@ -80,6 +80,7 @@ export function VenuePage(): ReactElement {
   const [fixturesSession, setFixturesSession] = useState<string | null>(null);
   const currentSession = fixturesSession === showSession ? fixturesSession : undefined;
   const canWrite = me !== null && can(me, "show:write");
+  const canView = me !== null && can(me, "dashboards:view");
   const [surveyOpened, setSurveyOpened] = useState(false);
   const lockView = useMotionLock();
   const [library, setLibrary] = useState<Def[]>([]);
@@ -339,14 +340,14 @@ export function VenuePage(): ReactElement {
                       </span>
                     )}
                     <PhysicalModeStatus fixture={f} canWrite={canWrite} onOpen={setPhysicalReview} />
-                    {canWrite && f.definition && (
+                    {canView && f.definition && (
                       <button type="button" className="ghost fixture-definition-action" aria-haspopup="dialog"
-                        aria-label={t.definitionEditor.editDefinitionOf.replace("{name}", () => f.name)}
+                        aria-label={(canWrite ? t.definitionEditor.editDefinitionOf : t.definitionEditor.viewDefinitionOf).replace("{name}", () => f.name)}
                         disabled={!currentSession}
                         onClick={() => {
                           if (f.definition && currentSession) setDefinitionTarget({ target: f.definition, showSession: currentSession });
                         }}>
-                        {t.definitionEditor.editDefinition}
+                        {canWrite ? t.definitionEditor.editDefinition : t.definitionEditor.viewDefinition}
                       </button>
                     )}
                   </td>
@@ -372,7 +373,7 @@ export function VenuePage(): ReactElement {
           {/* a deleted appareil comes back from here (history.deleted), with the checks of a patch */}
           {canWrite && <RecentlyDeleted collections={["fixtures"]} onRestored={refresh} watch={fixtures.map((f) => f.id).join()} />}
           {definitionTarget && (
-            <EditFixtureDefinition {...definitionTarget} onClose={() => setDefinitionTarget(undefined)} onSaved={refresh} />
+            <EditFixtureDefinition {...definitionTarget} readOnly={!canWrite} onClose={() => setDefinitionTarget(undefined)} onSaved={refresh} />
           )}
           {physicalReview && (
             <PhysicalModeDialog

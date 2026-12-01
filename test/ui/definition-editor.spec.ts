@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { openPage } from "./nav.js";
+import { loginWithPin, openPage } from "./nav.js";
 import type { FadeRangesView } from "../../src/plugins/light/venue/fade-ranges.js";
 import { parseQxf } from "../../src/plugins/light/venue/qxf-import.js";
 import type { WheelOverrides } from "../../src/plugins/light/venue/overrides.js";
@@ -901,9 +901,11 @@ test("opens the effective shared definition without a copy and saves the patched
     await expect(editor.getByRole("button", { name: "Modifier pour tous", exact: true })).toBeVisible();
     await editor.getByRole("button", { name: "Copie pour ce lieu", exact: true }).click();
     await expect(editor.getByText("Dossier privé du lieu", { exact: true })).toBeVisible();
-    expect(await fixture()).toMatchObject({ id: `venue/${filename}`, mode: "Pixels" });
+    // the copy is created by the confirmation only: the review still reads the shared file
+    expect(await fixture()).toMatchObject({ id: shared, mode: "Pixels" });
     await editor.getByRole("button", { name: "Enregistrer la définition" }).click();
     await expect(editor.getByRole("status").filter({ hasText: "Définition enregistrée." })).toBeVisible();
+    expect(await fixture()).toMatchObject({ id: `venue/${filename}`, mode: "Pixels" });
     const channels = await command<{ id: string; channels: { color?: string }[] }[]>(request, "venue.fixture.channels");
     expect(channels.find(({ id }) => id === fixedId)?.channels.map(({ color }) => color)).toEqual(["red", "green", "blue"]);
     const saved = await command<{ xml: string }>(request, "library.get", { id: `venue/${filename}` });
@@ -966,27 +968,39 @@ test("edits a used shared definition for everyone: renaming a function writes no
   expect(fixtures.find(({ id }) => id === fixedId)?.definition).toMatchObject({ id: shared, mode: "Standard" });
 });
 
-test("keeps an in-flight definition copy and old library rows bound to their original venue", async ({ page, request }) => {
+test("lets a read-only account consult a shared definition without any way to save it", async ({ page }) => {
+  page.setDefaultTimeout(5000);
+  await loginWithPin(page, "1357");
+  await openPage(page, "Bibliothèque", true);
+  await page.getByRole("button", { name: "Consulter la définition de Test Spot 7", exact: true }).click();
+  const editor = editorOf(page);
+  await expect(editor).toContainText("Lecture seule");
+  await expect(editor.getByRole("tab", { name: "Canaux" })).toBeVisible();
+  await expect(editor.getByRole("tab", { name: "Simulation DMX" })).toHaveCount(0);
+  await expect(editor.getByRole("button", { name: "Vérifier avant d’enregistrer" })).toHaveCount(0);
+  await expect(editor.getByRole("textbox", { name: "Modèle", exact: true })).toBeDisabled();
+  await snap(editor, "desktop-read-only");
+});
+
+test("keeps an in-flight copy for this venue and old library rows bound to their original venue", async ({ page, request }) => {
   const open = (await command<{ id: string; active: boolean }[]>(request, "venue.list")).find(({ active }) => active);
   if (!open) throw new Error("Expected an active venue");
   const other = await command<{ id: string; venue: string }>(request, "show.create", { name: "Show test copie définition", venue: "new", open: false });
   let releaseCopy!: () => void;
-  let copyWritten!: () => void;
-  let copyFailed!: (error: unknown) => void;
+  let copySent!: () => void;
   let releaseRows!: () => void;
-  // a failed copy rejects it, so the scenario reaches its cleanup instead of waiting forever
-  const copyReady = new Promise<void>((resolve, reject) => { copyWritten = resolve; copyFailed = reject; });
+  const copyReady = new Promise<void>((resolve) => { copySent = resolve; });
   const copyHeld = new Promise<void>((resolve) => { releaseCopy = resolve; });
   const rowsHeld = new Promise<void>((resolve) => { releaseRows = resolve; });
   let holdRows = false;
   let editorOpened = 0;
-  let originalSession: string | undefined;
-  let copied = false; // set once the server has written the copy, before its answer is let through
+  let copyStatus: number | undefined;
   page.on("request", (call) => {
     if (call.url().endsWith("/commands/library.edit.open")) editorOpened++;
   });
   let bodyError: unknown;
   let cleanupFailures: string[] = [];
+  const ownCopy = async () => (await command<{ definitions: { id: string }[] }>(request, "library.list")).definitions.some(({ id }) => id === "venue/spot.qxf");
   try {
     await openLibrary(page);
     const edit = page.getByRole("button", { name: "Modifier la définition de Test Spot 7", exact: true });
@@ -995,49 +1009,41 @@ test("keeps an in-flight definition copy and old library rows bound to their ori
       if (holdRows) await rowsHeld;
       await route.continue();
     });
-    await page.route("**/commands/library.duplicate", async (route) => {
-      originalSession = route.request().headers()["x-light-show-session"];
-      let response;
-      try {
-        response = await route.fetch();
-        expect(response.ok(), "the copy is written").toBe(true);
-      } catch (error) {
-        // the scenario gets the error and goes to its cleanup; the request is ended here, not left hanging
-        copyFailed(error);
-        await (response ? route.fulfill({ response }) : route.abort()).catch(() => undefined);
-        return;
-      }
-      copied = true;
-      copyWritten();
+    // the confirmation of « Copie pour ce lieu » is held until the venue has changed: the copy is created by it, or not at all
+    await page.route("**/commands/library.edit", async (route) => {
+      if ((route.request().postDataJSON() as { dryRun?: boolean }).dryRun) return route.continue();
+      copySent();
       await copyHeld;
+      const response = await route.fetch();
+      copyStatus = response.status();
       await route.fulfill({ response });
-    }, { times: 1 });
-
-    const copyResponse = page.waitForResponse("**/commands/library.duplicate");
-    copyResponse.catch(() => undefined); // not awaited when the copy fails: its rejection must not go unhandled
-    await editorOf(page).getByRole("button", { name: "Vérifier avant d’enregistrer", exact: true }).click();
-    await editorOf(page).getByRole("button", { name: "Copie pour ce lieu", exact: true }).click();
+    });
+    const editor = editorOf(page);
+    await editor.getByRole("button", { name: "Vérifier avant d’enregistrer", exact: true }).click();
+    await editor.getByRole("button", { name: "Copie pour ce lieu", exact: true }).click();
+    await expect(editor.getByText("Dossier privé du lieu", { exact: true })).toBeVisible();
+    expect(await ownCopy(), "the review writes nothing").toBe(false);
+    const copyResponse = page.waitForResponse((response) => response.url().endsWith("/commands/library.edit") &&
+      !(response.request().postDataJSON() as { dryRun?: boolean }).dryRun);
+    copyResponse.catch(() => undefined);
+    await editor.getByRole("button", { name: "Enregistrer la définition", exact: true }).click();
     await copyReady;
     holdRows = true;
     await command(request, "show.venue.set", { venue: other.venue });
-    if (!originalSession) throw new Error("Expected the copy to carry its original show session");
-    const staleCopy = await request.post("/api/plugins/light/commands/library.duplicate", {
-      headers: { authorization: "Bearer ui-test-token", "x-light-show-session": originalSession },
-      data: { id: "shared/spot.qxf", sameName: true, requireEffective: true },
-    });
-    expect(staleCopy.status()).toBe(409);
     const warning = page.getByRole("dialog", { name: "Modifier la définition", exact: true });
     await expect(warning.getByRole("alert")).toContainText("Le show ou le lieu ouvert a changé.");
     releaseCopy();
     await copyResponse;
+    expect(copyStatus).toBe(409);
     await warning.getByRole("button", { name: "Fermer", exact: true }).click();
-    expect(editorOpened).toBe(1); // read once on opening, never on the copy answered after the venue changed
+    expect(editorOpened).toBe(1);
     await expect(editorOf(page)).toHaveCount(0);
     await expect(edit).toBeDisabled();
     releaseRows();
     await expect(edit).toBeEnabled();
-    const library = await command<{ definitions: { id: string }[] }>(request, "library.list");
-    expect(library.definitions.some(({ id }) => id === "venue/spot.qxf")).toBe(false);
+    expect(await ownCopy()).toBe(false);
+    await command(request, "show.venue.set", { venue: open.id });
+    expect(await ownCopy(), "no copy was created in the original venue either").toBe(false);
   } catch (error) {
     bodyError = error;
   } finally {
@@ -1046,7 +1052,7 @@ test("keeps an in-flight definition copy and old library rows bound to their ori
     // each step on its own: a failed one must not leave the extra show to the next tests
     const steps: [string, () => Promise<unknown>][] = [
       ["reopen the venue", () => command(request, "show.venue.set", { venue: open.id })],
-      ...(copied ? [["remove the copy", () => command(request, "library.delete", { id: "venue/spot.qxf" })] as [string, () => Promise<unknown>]] : []),
+      ["remove a copy", async () => { if (await ownCopy()) await command(request, "library.delete", { id: "venue/spot.qxf" }); }],
       ["remove the extra show", () => command(request, "show.delete", { id: other.id })],
     ];
     const failed: string[] = [];
@@ -1061,4 +1067,67 @@ test("keeps an in-flight definition copy and old library rows bound to their ori
     throw error;
   }
   if (cleanupNote) throw new Error(cleanupNote);
+});
+
+test("blocks « Modifier pour tous » for a mode another venue uses, offers the copy there, and « Retour » leaves nothing", async ({ page, request }) => {
+  const model = "Lyre partagée ailleurs";
+  const filename = "test-editor-shared-elsewhere.qxf";
+  const xml = `<FixtureDefinition><Manufacturer>${manufacturer}</Manufacturer><Model>${model}</Model><Type>Moving Head</Type>
+    <Channel Name="Dimmer" Preset="IntensityDimmer"/>
+    <Channel Name="Gobo"><Group Byte="0">Gobo</Group><Capability Min="0" Max="127">Open</Capability><Capability Min="128" Max="255">Dots</Capability></Channel>
+    <Mode Name="Standard"><Channel Number="0">Dimmer</Channel><Channel Number="1">Gobo</Channel></Mode>
+    </FixtureDefinition>`;
+  const open = (await command<{ id: string; active: boolean }[]>(request, "venue.list")).find(({ active }) => active);
+  if (!open) throw new Error("Expected an active venue");
+  await command(request, "fixture.definition.add", { name: filename, xml });
+  const other = await command<{ id: string; venue: string }>(request, "show.create", { name: "Show test autre lieu", venue: "new", open: false });
+  const far = "definition-editor-far";
+  let farPatched = false;
+  let bodyError: unknown;
+  const writes: string[] = [];
+  page.on("request", (call) => {
+    if (/\/commands\/library\.(?:duplicate|edit)$/.test(call.url()) && !(call.postDataJSON() as { dryRun?: boolean } | null)?.dryRun) writes.push(call.url());
+  });
+  try {
+    await command(request, "show.venue.set", { venue: other.venue });
+    await command(request, "venue.fixture.put", { fixture: { id: far, name: "Lyre test ailleurs", manufacturer, model, mode: "Standard", universe: 1, address: 501 } });
+    farPatched = true;
+    await command(request, "show.venue.set", { venue: open.id });
+    await command(request, "venue.fixture.put", { fixture: { id: fixedId, name: "Lyre test ici", manufacturer, model, mode: "Standard", universe: 2, address: 221 } });
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await openLibrary(page);
+    await page.getByRole("button", { name: `Modifier la définition de ${manufacturer} ${model}`, exact: true }).click();
+    const editor = editorOf(page);
+    await expect(editor.getByText("définition partagée", { exact: true })).toBeVisible();
+    await editor.getByRole("tab", { name: "Modes" }).click();
+    await editor.getByRole("button", { name: "Descendre Dimmer", exact: true }).click();
+    await editor.getByRole("button", { name: "Vérifier avant d’enregistrer" }).click();
+    await expect(editor.getByText("Autres lieux qui l’utilisent : 1.", { exact: true })).toBeVisible();
+    await editor.getByRole("button", { name: "Modifier pour tous", exact: true }).click();
+    const blockers = editor.locator(".qxf-save-blockers");
+    await expect(blockers).toContainText("« Show test autre lieu »");
+    await expect(blockers).toContainText("copie pour ce lieu");
+    await expect(editor.getByRole("button", { name: "Enregistrer la définition" })).toBeDisabled();
+    await snap(editor, "desktop-shared-blocked");
+    await blockers.getByRole("button", { name: "Copie pour ce lieu", exact: true }).click();
+    await expect(editor.getByText("Dossier privé du lieu", { exact: true })).toBeVisible();
+    await snap(editor, "desktop-copy-review");
+    await editor.getByRole("button", { name: "Revenir au brouillon", exact: true }).click();
+    const library = await command<{ definitions: { id: string }[] }>(request, "library.list");
+    expect(library.definitions.some(({ id }) => id === `venue/${filename}`)).toBe(false);
+    expect(writes).toEqual([]);
+  } catch (error) {
+    bodyError = error;
+  }
+  // the other venue goes before the definition: a patched shared file could not be removed by the cleanup
+  const failed: string[] = [];
+  const step = async (name: string, work: () => Promise<unknown>) => { await work().catch((error: unknown) => { failed.push(`${name}: ${String(error)}`); }); };
+  if (farPatched) {
+    await step("open the other venue", () => command(request, "show.venue.set", { venue: other.venue }));
+    await step("remove its fixture", () => command(request, "venue.fixture.delete", { id: far, force: true }));
+  }
+  await step("reopen the venue", () => command(request, "show.venue.set", { venue: open.id }));
+  await step("remove the extra show", () => command(request, "show.delete", { id: other.id }));
+  if (bodyError) throw bodyError instanceof Error ? bodyError : new Error("the scenario failed", { cause: bodyError });
+  if (failed.length) throw new Error(`cleanup steps that failed: ${failed.join("; ")}`);
 });

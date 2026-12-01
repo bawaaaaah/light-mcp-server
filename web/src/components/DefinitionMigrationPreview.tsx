@@ -9,12 +9,14 @@ export interface MigrationOptions {
   force?: boolean;
   confirmLosses?: boolean;
   confirmShared?: boolean;
+  /** The venue settings listed as no longer applying. */
+  confirmCorrections?: boolean;
 }
 
 export function sameMigrationOptions(a: MigrationOptions, b?: MigrationOptions): boolean {
   const first = new Map(Object.entries(a.modeMap ?? {}));
   const second = new Map(Object.entries(b?.modeMap ?? {}));
-  return !!a.confirmLosses === !!b?.confirmLosses && !!a.force === !!b?.force && !!a.confirmShared === !!b?.confirmShared && first.size === second.size &&
+  return !!a.confirmLosses === !!b?.confirmLosses && !!a.force === !!b?.force && !!a.confirmShared === !!b?.confirmShared && !!a.confirmCorrections === !!b?.confirmCorrections && first.size === second.size &&
     [...first].every(([from, to]) => second.get(from) === to);
 }
 

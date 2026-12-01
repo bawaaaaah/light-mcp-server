@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import { askConfirm, useUnmountSignal } from "./AskConfirm";
-import type { DefinitionMigrationReport, OtherVenueUse, QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands";
+import type { CorrectionReview, DefinitionMigrationReport, OtherVenueUse, QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands";
 import type { MigrationRestoreReview } from "../../../src/plugins/light/commands/library-edit-publication";
 import type { Carried } from "../../../src/plugins/light/venue/mode-change";
 import type { QxfDraft } from "../../../src/plugins/light/venue/qxf-draft";
@@ -26,6 +26,8 @@ interface EditableDefinition {
   version: string;
   versions: DefinitionVersion[];
   folder?: "venue" | "shared";
+  /** How many other venues use a shared file. */
+  elsewhere?: number;
 }
 
 interface DefinitionPlan {
@@ -35,6 +37,8 @@ interface DefinitionPlan {
   model: string;
   folder?: "venue" | "shared";
   otherVenues?: OtherVenueUse[];
+  corrections?: CorrectionReview[];
+  requiresCorrections?: boolean;
   token: string;
   sourceVersion: string;
   reviewVersion: string;
@@ -49,7 +53,7 @@ interface DefinitionPlan {
   migration?: DefinitionMigrationReport;
 }
 
-type Change = ({ kind: "save"; args: { source: QxfEditSource; version: string; draft: QxfDraft; everyone?: boolean } } |
+type Change = ({ kind: "save"; args: { source: QxfEditSource; version: string; draft: QxfDraft; everyone?: boolean; copy?: boolean } } |
   { kind: "restore"; args: { id: string; previous: string; version: string; everyone?: boolean } }) & { migrationOptions?: MigrationOptions };
 
 type Review = { change: Change; plan: DefinitionPlan };
@@ -57,9 +61,11 @@ const commandOf = (change: Change) => change.kind === "save" ? "library.edit" : 
 const sections = ["identity", "channels", "modes", "physical", "audition", "corrections", "history"] as const;
 type Section = (typeof sections)[number];
 
-export function DefinitionEditor({ initialSource, initialMode, showSession, onClose, onSaved }: {
+export function DefinitionEditor({ initialSource, initialMode, showSession, readOnly = false, onClose, onSaved }: {
   initialSource: QxfEditSource;
   initialMode?: string;
+  /** Consultation only (a read-only account): nothing can be saved, simulated or corrected. */
+  readOnly?: boolean;
   showSession?: string;
   onClose: () => void;
   onSaved: () => void;
@@ -88,9 +94,6 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
   /** A shared file being saved: the choice between editing it for everyone and a copy for this venue. */
   const [choosing, setChoosing] = useState(false);
   const working = useRef(false);
-  const alive = useRef(true);
-  /** The private copy just made from a shared file, already opened with the draft kept. */
-  const adopted = useRef<QxfEditSource>(undefined);
   const count = useRef(0);
   const body = useRef<HTMLDivElement>(null);
   const errorBox = useRef<HTMLParagraphElement>(null);
@@ -99,7 +102,7 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
   const privateFile = source.kind === "library" && source.action === "edit";
   const sharedFile = privateFile && opened?.folder === "shared";
   const template = source.kind === "library" && source.action === "copy";
-  const available = privateFile ? sections : sections.slice(0, -1);
+  const available = (privateFile ? sections : sections.slice(0, -1)).filter((section) => !readOnly || (section !== "audition" && section !== "corrections"));
   const newId = (stem: string) => `new-${stem}-${++count.current}`;
   const ready = draft ? draftReadiness(draft) : undefined;
   const migrationPending = review && !sameMigrationOptions(migrationOptions, review.change.migrationOptions);
@@ -115,14 +118,6 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
     ready.invalidColours.length > 0 || ready.missingGroups.length > 0 || ready.invalidBeam || ready.invalidPhysical || ready.emptyHeads.length > 0);
 
   useEffect(() => {
-    alive.current = true;
-    return () => { alive.current = false; };
-  }, []);
-  useEffect(() => {
-    if (adopted.current === source) {
-      adopted.current = undefined;
-      return;
-    }
     let disposed = false;
     void cmd<EditableDefinition>("library.edit.open", { source }, showSession ? { showSession } : undefined).then(
       (next) => {
@@ -200,7 +195,9 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
   const requestReview = async (change: Change) => {
     const requestPlan = async (reviewOptions: MigrationOptions) => {
       const next = await cmd<DefinitionPlan>(commandOf(change), { ...change.args, ...reviewOptions, dryRun: true }, showSession ? { showSession } : undefined);
-      if (review && next.sourceVersion !== review.plan.sourceVersion) {
+      // The same change reviewed again: a moved source is said. « Copie pour ce lieu » reviews another target.
+      const again = review && (review.change.kind !== "save" || change.kind !== "save" || !review.change.args.copy === !change.args.copy);
+      if (again && next.sourceVersion !== review.plan.sourceVersion) {
         sourceChanged();
         window.requestAnimationFrame(() => errorBox.current?.focus());
         return undefined;
@@ -212,7 +209,7 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
     if (!plan) return;
     // Confirmations belong to the report the operator saw. An intervening patch or show edit
     // may alter the scope even during the dry run that carries a confirmation.
-    const changedScope = (options.force || options.confirmLosses || options.confirmShared) && review && review.plan.reviewVersion !== plan.reviewVersion;
+    const changedScope = (options.force || options.confirmLosses || options.confirmShared || options.confirmCorrections) && review && review.plan.reviewVersion !== plan.reviewVersion;
     if (changedScope) {
       options = { modeMap: options.modeMap };
       plan = await requestPlan(options);
@@ -227,21 +224,11 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
   };
   // A shared file restores in place, for everyone, like the save it undoes.
   const preview = (change: Change) => void run(() => requestReview(change.kind === "restore" && sharedFile ? { ...change, args: { ...change.args, everyone: true } } : change));
-  /** « Copie pour ce lieu »: the existing same-name copy, then the review of the draft against it. */
-  const copyForVenue = () => void run(async () => {
-    if (source.kind !== "library" || !draft) return;
-    const session = showSession ? { showSession } : undefined;
-    const { id: copy } = await cmd<{ id: string }>("library.duplicate", { id: source.id, sameName: true, requireEffective: true }, session);
-    if (!alive.current) return;
-    const copied: QxfEditSource = { kind: "library", id: copy, action: "edit" };
-    const next = await cmd<EditableDefinition>("library.edit.open", { source: copied }, session);
-    if (!alive.current) return;
-    adopted.current = copied;
-    setSource(copied);
-    setOpened(next);
-    onSaved();
-    await requestReview({ kind: "save", args: { source: copied, version: next.version, draft } });
-  });
+  /** « Copie pour ce lieu »: the review of the draft as this venue's copy. The server creates the copy only at
+   * confirmation, so going back leaves nothing behind. */
+  const copyForVenue = () => {
+    if (opened && draft) preview({ kind: "save", args: { source, version: opened.version, draft, copy: true } });
+  };
   const commit = () => {
     if (!review || stale || migrationPending || review.plan.blockers.length) return;
     void run(async () => {
@@ -311,7 +298,7 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
   return (
     <Modal label={t.title} className={review ? "qxf-editor qxf-editor-review" : "qxf-editor"} onClose={dismiss}>
       <header className="qxf-editor-header">
-        <div><span className="hint">{t.title}</span><h2>{label}</h2></div>
+        <div><span className="hint">{t.title}</span><h2>{label}</h2>{sharedFile && <span className="badge qxf-shared-badge">{t.sharedBadge}</span>}</div>
         {!review && <button type="button" className="ghost" onClick={dismiss} disabled={busy}>{texts.close}</button>}
       </header>
       {draft && !review && !choosing && (
@@ -327,18 +314,20 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
         {review ? (
           <section className="qxf-review" aria-labelledby={`${id}-review`}>
             <h3 ref={reviewTitle} tabIndex={-1} id={`${id}-review`}>{review.change.kind === "save" ? t.previewTitle : t.restoreTitle}</h3>
-            {!stale && <ReviewContents review={review} opened={opened} versions={versions} images={images} migrationOptions={migrationOptions} busy={busy} onMigrationOptions={setMigrationOptions} />}
+            {!stale && <ReviewContents review={review} opened={opened} versions={versions} images={images} migrationOptions={migrationOptions} busy={busy} onMigrationOptions={setMigrationOptions}
+              onCopy={sharedFile && review.change.kind === "save" && !review.change.args.copy ? copyForVenue : undefined} />}
           </section>
         ) : choosing && draft ? (
-          <SharedSaveChoice busy={busy} onEveryone={() => { if (opened) preview({ kind: "save", args: { source, version: opened.version, draft, everyone: true } }); }}
+          <SharedSaveChoice busy={busy} elsewhere={opened?.elsewhere} onEveryone={() => { if (opened) preview({ kind: "save", args: { source, version: opened.version, draft, everyone: true } }); }}
             onCopy={copyForVenue} />
         ) : draft ? (
-          <fieldset className="qxf-panel" disabled={busy} id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-tab-${tab}`}>
+          <fieldset className="qxf-panel" disabled={busy || readOnly} id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-tab-${tab}`}>
             {tab === "identity" && (
               <>
                 <h3>{t.identity}</h3>
                 {template && <p className="hint">{t.copyHelp}</p>}
-                {privateFile && opened && <p className="hint">{sharedFile ? t.sharedHelp : t.privateHelp}</p>}
+                {readOnly && <p className="hint">{t.readOnlyHelp}</p>}
+                {privateFile && opened && !readOnly && <p className="hint">{sharedFile ? t.sharedHelp : t.privateHelp}</p>}
                 <div className="qxf-fields">
                   <DraftText label={texts.libraryPage.manufacturer} value={draft.manufacturer} onChange={(manufacturer) => changeDraft({ ...draft, manufacturer })} />
                   <DraftText label={texts.libraryPage.colModel} value={draft.model} onChange={(model) => changeDraft({ ...draft, model })} />
@@ -374,7 +363,7 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
                   {versions.map(({ stamp, at, label: timeLabel, migration }) => (
                     <li key={stamp}><span><time dateTime={at}>{timeLabel}</time>
                       {migration && <> · {t.migrationVersion}</>}</span>
-                      <button type="button" className="ghost" disabled={sourceUnverified} onClick={() => void restore(stamp)}>{t.restoreReview}</button></li>
+                      {!readOnly && <button type="button" className="ghost" disabled={sourceUnverified} onClick={() => void restore(stamp)}>{sharedFile ? t.restoreEveryone : t.restoreReview}</button>}</li>
                   ))}
                 </ul>
               </>
@@ -424,7 +413,7 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
                 </button>
               ) : (
                 <button type="button" className="primary" disabled={busy || stale !== undefined || review.plan.blockers.length > 0} onClick={commit}>
-                  {busy ? texts.loading : review.change.kind === "save" ? t.save : t.restore}
+                  {busy ? texts.loading : review.change.kind === "save" ? t.save : sharedFile ? t.restoreEveryone : t.restore}
                 </button>
               )}
             </>
@@ -435,8 +424,8 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
                   await downloadLibraryDefinition(source.id);
                 })}>{texts.qxfExport}</button>
               )}
-              {lastVersion && <button type="button" className="ghost" disabled={busy || !opened || sourceUnverified} onClick={() => void restore(lastVersion)}>{t.undoSave}</button>}
-              {draft && opened && (
+              {lastVersion && !readOnly && <button type="button" className="ghost" disabled={busy || !opened || sourceUnverified} onClick={() => void restore(lastVersion)}>{sharedFile ? t.undoSaveEveryone : t.undoSave}</button>}
+              {draft && opened && !readOnly && (
                 <button ref={previewButton} className="primary" type="button" disabled={busy || sourceUnverified || !ready?.complete || Boolean(invalid)}
                   onClick={() => sharedFile ? setChoosing(true) : preview({ kind: "save", args: { source, version: opened.version, draft } })}>
                   {busy ? texts.loading : stale === "plan" ? t.refreshPreview : t.previewSave}
@@ -450,9 +439,11 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, onCl
   );
 }
 
-/** The two ways of saving a shared definition, offered at its first save rather than on opening. */
-function SharedSaveChoice({ busy, onEveryone, onCopy }: { busy: boolean; onEveryone: () => void; onCopy: () => void }): ReactElement {
+/** The two ways of saving a shared definition, offered at its first save rather than on opening. Neither is
+ * the default; while one is reviewed both stay focusable and say they wait. */
+function SharedSaveChoice({ busy, elsewhere, onEveryone, onCopy }: { busy: boolean; elsewhere?: number; onEveryone: () => void; onCopy: () => void }): ReactElement {
   const t = useT().definitionEditor;
+  const unlessBusy = (action: () => void) => () => { if (!busy) action(); };
   const id = useId();
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => title.current?.focus(), []);
@@ -460,13 +451,14 @@ function SharedSaveChoice({ busy, onEveryone, onCopy }: { busy: boolean; onEvery
     <section className="qxf-review qxf-shared-choice" aria-labelledby={`${id}-title`}>
       <h3 ref={title} tabIndex={-1} id={`${id}-title`}>{t.sharedChoiceTitle}</h3>
       <p>{t.sharedChoiceHelp}</p>
+      {elsewhere !== undefined && <p>{elsewhere ? t.otherVenuesCount.replace("{n}", String(elsewhere)) : t.noOtherVenue}</p>}
       <ul className="qxf-shared-options">
         <li>
-          <button type="button" className="primary" disabled={busy} aria-describedby={`${id}-everyone`} onClick={onEveryone}>{t.editEveryone}</button>
+          <button type="button" aria-disabled={busy || undefined} aria-busy={busy || undefined} aria-describedby={`${id}-everyone`} onClick={unlessBusy(onEveryone)}>{t.editEveryone}</button>
           <p className="hint" id={`${id}-everyone`}>{t.editEveryoneHelp}</p>
         </li>
         <li>
-          <button type="button" disabled={busy} aria-describedby={`${id}-copy`} onClick={onCopy}>{t.copyVenue}</button>
+          <button type="button" aria-disabled={busy || undefined} aria-busy={busy || undefined} aria-describedby={`${id}-copy`} onClick={unlessBusy(onCopy)}>{t.copyVenue}</button>
           <p className="hint" id={`${id}-copy`}>{t.copyVenueHelp}</p>
         </li>
       </ul>
@@ -474,7 +466,7 @@ function SharedSaveChoice({ busy, onEveryone, onCopy }: { busy: boolean; onEvery
   );
 }
 
-function ReviewContents({ review, opened, versions, images, migrationOptions, busy, onMigrationOptions }: {
+function ReviewContents({ review, opened, versions, images, migrationOptions, busy, onMigrationOptions, onCopy }: {
   review: Review;
   opened?: EditableDefinition;
   versions: ReturnType<typeof labelDefinitionVersions>;
@@ -482,6 +474,8 @@ function ReviewContents({ review, opened, versions, images, migrationOptions, bu
   migrationOptions: MigrationOptions;
   busy: boolean;
   onMigrationOptions: (options: MigrationOptions) => void;
+  /** A shared file's review offers the copy for this venue next to its blocks. */
+  onCopy?: () => void;
 }): ReactElement {
   const texts = useT();
   const t = texts.definitionEditor;
@@ -535,10 +529,29 @@ function ReviewContents({ review, opened, versions, images, migrationOptions, bu
         <section className="qxf-subsection">
           <h4>{t.otherVenues}</h4>
           {plan.otherVenues?.length ? (
-            <ul>{plan.otherVenues.map(({ venue, name, fixtures, shows }) => (
-              <li key={venue}>{name} · {fixtures.join(", ")}{shows.length > 0 && <> · {t.otherVenueShows.replace("{list}", () => shows.map((show) => show.name).join(", "))}</>}</li>
+            <ul>{plan.otherVenues.map(({ venue, name, fixtures, touched }) => (
+              <li key={venue}>{name} · {fixtures.join(", ")}{touched.length > 0 && <> · {t.touchedModes.replace("{list}", () => touched.join(", "))}</>}</li>
             ))}</ul>
           ) : <p className="hint">{t.noOtherVenue}</p>}
+          {change.kind === "restore" && <p className="hint">{t.restoreEveryoneHint}</p>}
+        </section>
+      )}
+      {!!plan.corrections?.length && (
+        <section className="qxf-subsection">
+          <h4>{t.venueSettings}</h4>
+          <ul>{plan.corrections.map(({ venue, name, carried, lost }) => (
+            <li key={venue}>{name}
+              {carried.length > 0 && <> · {t.carriedSettings.replace("{list}", () => carried.join(", "))}</>}
+              {lost.length > 0 && <> · {t.lostSettings.replace("{list}", () => lost.join(", "))}</>}
+            </li>
+          ))}</ul>
+          {plan.requiresCorrections && (
+            <label className="check">
+              <input type="checkbox" checked={migrationOptions.confirmCorrections ?? false} disabled={busy}
+                onChange={(event) => onMigrationOptions({ ...migrationOptions, confirmCorrections: event.currentTarget.checked })} />
+              {t.confirmCorrections}
+            </label>
+          )}
         </section>
       )}
       {plan.unchanged && <p className="hint">{t.unchanged}</p>}
@@ -546,6 +559,7 @@ function ReviewContents({ review, opened, versions, images, migrationOptions, bu
         <div className="qxf-save-blockers" role="alert">
           <strong>{change.kind === "restore" ? t.restoreBlocked : t.blocked}</strong>
           <ul>{plan.blockers.map((message, index) => <li key={index}>{message}</li>)}</ul>
+          {onCopy && <button type="button" aria-disabled={busy || undefined} onClick={() => { if (!busy) onCopy(); }}>{t.copyVenue}</button>}
         </div>
       )}
       {!migration && (plan.usedBy.length > 0 ? (

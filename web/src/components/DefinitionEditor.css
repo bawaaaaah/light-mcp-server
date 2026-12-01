@@ -583,3 +583,7 @@
 .qxf-shared-options .hint {
   margin: 0;
 }
+.qxf-shared-badge {
+  display: inline-block;
+  margin-top: 0.25rem;
+}

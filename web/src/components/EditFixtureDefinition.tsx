@@ -14,9 +14,11 @@ export interface FixtureDefinitionTarget {
 
 /** Opens the definition a model uses, in place and without writing anything. A shared file offers its
  * two ways of saving (for everyone, or a copy for this venue) only when it is saved. */
-export function EditFixtureDefinition({ target, showSession, onClose, onSaved }: {
+export function EditFixtureDefinition({ target, showSession, readOnly, onClose, onSaved }: {
   target: FixtureDefinitionTarget;
   showSession: string;
+  /** A read-only account consults the definition and saves nothing. */
+  readOnly?: boolean;
   onClose: () => void;
   onSaved: () => void;
 }): ReactElement {
@@ -24,7 +26,7 @@ export function EditFixtureDefinition({ target, showSession, onClose, onSaved }:
   const labels = t.definitionEditor;
   if (useShowSession() === showSession) return (
     <DefinitionEditor initialSource={{ kind: "library", id: target.id, action: "edit" }}
-      initialMode={target.mode} showSession={showSession} onClose={onClose} onSaved={onSaved} />
+      initialMode={target.mode} showSession={showSession} readOnly={readOnly} onClose={onClose} onSaved={onSaved} />
   );
   return (
     <Modal label={labels.editDefinition} className="narrow" onClose={onClose}>
