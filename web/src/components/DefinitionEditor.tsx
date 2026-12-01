@@ -499,6 +499,7 @@ function ReviewContents({ review, opened, versions, images, migrationOptions, bu
         <dt>{t.migrationFiles}</dt><dd>{plan.receipt.members}</dd>
         {plan.receipt.restored.length > 0 && <><dt>{t.exactRestore}</dt><dd>{plan.receipt.restored.length}</dd></>}
         {plan.receipt.remapped.length > 0 && <><dt>{t.currentRemap}</dt><dd><ul className="qxf-remap-files">{plan.receipt.remapped.map(file => <li key={file}>{file}</li>)}</ul></dd></>}
+        {plan.receipt.kept.length > 0 && <><dt>{t.keptSettings}</dt><dd><ul className="qxf-remap-files">{plan.receipt.kept.map(file => <li key={file}>{file}</li>)}</ul></dd></>}
       </dl>}
       {migration && <DefinitionMigrationPreview report={migration} sharedShows={plan.sharedShows} options={migrationOptions}
         appliedOptions={change.migrationOptions} disabled={busy} onChange={onMigrationOptions} />}

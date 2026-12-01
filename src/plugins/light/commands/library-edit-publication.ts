@@ -12,7 +12,7 @@ import { ID_RE, stableStringify, type Collection } from "../data/store.js";
 import { ChannelFaderSchema, LookSchema } from "../show/model.js";
 import type { ShowRuntime } from "../show/runtime.js";
 import { decodeDefinition } from "../venue/definition-files.js";
-import { writeWhole } from "../venue/library.js";
+import { resolvesInVenue, writeWhole } from "../venue/library.js";
 import { parseQxf } from "../venue/qxf-import.js";
 import { planFixtureReferences, type Remap } from "../venue/mode-change.js";
 import { CanvasSchema, PatchedFixtureSchema, type PatchedFixture } from "../venue/venue.js";
@@ -82,6 +82,8 @@ export interface MigrationRestoreReview {
   members: number;
   restored: string[];
   remapped: string[];
+  /** Venue corrections the receipt wrote that stay as they are: their model or fixture no longer reads the restored file. */
+  kept: string[];
 }
 
 interface PreparedPublication {
@@ -132,6 +134,7 @@ export function prepareDefinitionMigration(input: Publication): PreparedPublicat
   };
   const bindings = referenceBindings(venue, writes.fixtures, qxf, definition);
   const restored = new Set<string>();
+  const kept: string[] = [];
   const remapped: string[] = [];
   const adopt: (() => void)[] = [];
   const historical = [...input.restore?.values() ?? []].filter(member => member.exact);
@@ -315,10 +318,18 @@ export function prepareDefinitionMigration(input: Publication): PreparedPublicat
       continue;
     }
     const [, owner, collection] = file.split("/");
+    const schema = collection === "models" ? ModelOverridesSchema : PatchedFixtureSchema;
+    const desired = schema.parse(JSON.parse(prior.before.toString("utf8")));
+    // Only a record whose model or fixture still reads the restored file, in its own venue, gets its old settings
+    // back: a venue that took its own copy since keeps its current corrections.
+    const reads = owner === venueId ? path.resolve(venue.definitionFileFor(desired.manufacturer, desired.model)?.path ?? "") === path.resolve(qxf.target)
+      : resolvesInVenue(dataRoot, owner!, desired, qxf.target);
+    if (!reads) {
+      kept.push(file);
+      continue;
+    }
     if (owner === venueId) {
       const live = collection === "models" ? venue.models : venue.fixtures;
-      const schema = collection === "models" ? ModelOverridesSchema : PatchedFixtureSchema;
-      const desired = schema.parse(JSON.parse(prior.before.toString("utf8")));
       const now = schema.parse(JSON.parse(current.toString("utf8")));
       if (live.hasPendingLive(now.id) || stableStringify(live.get(now.id)) !== stableStringify(now)) conflict(file);
       adopt.push(() => (live as Collection<typeof desired>).adoptPersisted(desired));
@@ -331,7 +342,7 @@ export function prepareDefinitionMigration(input: Publication): PreparedPublicat
   const sourceRevision = (input.restore || files.some(member => member.exact)) ? createHash("sha256").update(JSON.stringify(files.map(file =>
     [file.file, file.before === null ? null : createHash("sha256").update(file.before).digest("hex"), file.mode, file.bindings]))).digest("hex") : undefined;
   return {
-    receiptReview: input.restore && { members: input.restore.size, restored: [...restored], remapped }, sourceRevision,
+    receiptReview: input.restore && { members: input.restore.size, restored: [...restored], remapped, kept }, sourceRevision,
     publish(write = writeWhole) {
       runtime.assertExclusiveDefinitionPublication?.();
       input.assertSource();

@@ -486,7 +486,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     if (fixture.requiresCorrections && !check.confirmCorrections) fixture.blockers.push(say(
       "Confirmez les réglages des lieux qui ne s’appliqueront plus.", "Confirm the venue settings that will no longer apply.",
     ));
-    const receiptReview = prepared?.receiptReview ?? (receipt && { members: receipt.files.size, restored: [], remapped: [] });
+    const receiptReview = prepared?.receiptReview ?? (receipt && { members: receipt.files.size, restored: [], remapped: [], kept: [] });
     const review = { ...fixture, ...(images?.length && { images }), ...(receiptReview && { receipt: receiptReview }) };
     const sourceVersion = digest(stableStringify([place(), target, read && digest(read.bytes)]));
     const reviewVersion = digest(stableStringify([sourceVersion, revision, digest(bytes), writes, corrections, review.migration, review.sharedShows, images, prepared?.sourceRevision]));

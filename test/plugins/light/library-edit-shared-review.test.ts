@@ -283,6 +283,26 @@ describe("shared definitions: review, history and venue settings", () => {
       expect(stale.detail).to.deep.equal({ stale: true });
     });
 
+    it("keeps the corrections of a venue that took its own copy since the receipt", async () => {
+      const elsewhere = await venueWith("Copied since", {
+        "fixtures/far.json": { id: "far", name: "Far", manufacturer: "Synthetic", model: "Review Wash", mode: "3 Channel", universe: 1, address: 1, overrides: slot },
+      });
+      const opened = await open();
+      withOrange(opened);
+      const saved = await run<Plan>("library.edit", { source: shared, draft: opened.draft, version: opened.version, token: (await plan(opened, confirmAll)).token, ...confirmAll });
+      const far = venueFile(elsewhere, "fixtures/far.json");
+      expect(json(far).overrides?.wheel?.slots).to.deep.equal({});
+      // that venue now reads its own copy of the edited definition
+      mkdirSync(venueFile(elsewhere, "fixture-definitions"), { recursive: true });
+      writeFileSync(venueFile(elsewhere, "fixture-definitions/wash.qxf"), readFileSync(sharedFile()));
+      const undo = { id: "shared/wash.qxf", previous: saved.previous, ...confirmAll };
+      const preview = await run<Plan & { receipt?: { kept: string[] } }>("library.edit.restore", { ...undo, dryRun: true });
+      expect(preview.receipt?.kept).to.deep.equal([`venues/${elsewhere}/fixtures/far.json`]);
+      await run("library.edit.restore", { ...undo, token: preview.token });
+      expect(readFileSync(sharedFile(), "utf8")).to.equal(wash);
+      expect(json(far).overrides?.wheel?.slots).to.deep.equal({});
+    });
+
     it("brings a dropped wheel key back when its version is restored", async () => {
       plugin.venue.models.put({ ...settings(), overrides: slot });
       const opened = await open();

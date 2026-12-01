@@ -304,6 +304,15 @@ export function otherVenuesUsing(dataRoot: string, current: string, full: string
     });
 }
 
+/** Whether `names` (a model or a patched fixture) read the library file `full` in venue `venue`, through its aliases. */
+export function resolvesInVenue(dataRoot: string, venue: string, names: { manufacturer: string; model: string }, full: string): boolean {
+  if (!ID_RE.test(venue)) return false;
+  const files = venueJson(path.join(dataRoot, "venues", venue));
+  const lookup = aliasLookup(Object.entries(files).flatMap(([name, text]) => (name.startsWith("aliases/") ? parseOr(AliasSchema, text) : [])));
+  const to = aliasTarget(lookup, names);
+  return path.resolve(resolveModels(definitionDirsFor(dataRoot, venue), [{ manufacturer: to.manufacturer, model: to.model }])[0]?.full ?? "") === path.resolve(full);
+}
+
 /**
  * A venue as people know it: by the shows that play on it (« le lieu de « Concert » »), its folder's id only when no
  * show names it. Venues have no name of their own.
