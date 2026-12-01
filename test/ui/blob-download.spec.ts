@@ -30,6 +30,9 @@ async function openSongs(page: Page): Promise<void> {
   await page.getByPlaceholder(/PIN/).fill("1234");
   await page.locator("form.pin-login button").click();
   await page.locator("nav.pages button", { hasText: "Chants" }).click();
+  // an earlier spec leaves an empty setlist selected on the test server (no command deselects one): show every song
+  await page.getByLabel("Setlist", { exact: true }).selectOption("");
+  await expect(page.getByRole("button", { name: "Planche Chant test" })).toBeVisible();
   // stop the time before any click: a slow machine must not let the 60 s lifetime start to run out on its own
   await page.clock.pauseAt(new Date(Date.now() + 1000));
 }

@@ -13247,7 +13247,7 @@ test.describe("Show, Songs and Notes review", () => {
   });
 
   // Last of the file on purpose: the server has no command to deselect a setlist or delete one, so the empty
-  // setlist this test creates stays selected on the test server (nothing after this file reads the songs page).
+  // setlist this test creates stays selected on the test server (a later spec that reads the songs page picks « Tous les chants »).
   test("selecting an empty setlist keeps it chosen in the selector", async ({ page }) => {
     await open(page, "Chants");
     await api(page, "setlist.put", { setlist: { id: "ui-empty", name: "Setlist vide d'essai", songs: [] } });
