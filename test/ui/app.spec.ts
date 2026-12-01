@@ -13537,6 +13537,101 @@ test.describe("Show, Songs and Notes review", () => {
     expect(remove!.x + remove!.width).toBeLessThanOrEqual(375);
   });
 
+  test("saving an editor whose setlist another client deleted is refused by the server: the editor closes and says so, nothing is recreated", async ({ page, desk, restore }) => {
+    await makeSetlists(desk, restore, [{ id: "ui-race", name: "Setlist disputée" }]);
+    await login(page);
+    await openPage(page, "Chants", true);
+    // the page keeps listing it, as if the news of the delete had not reached it yet
+    const before = (await desk.call("setlist.list")) as SetlistRow[];
+    await page.route("**/commands/setlist.list", (route) => route.fulfill({ json: { ok: true, result: before } }));
+    const editor = page.locator(".setlist-editor");
+    await page.getByRole("button", { name: "Modifier la setlist « Setlist disputée »" }).click();
+    await editor.getByLabel("Nom").fill("Setlist disputée, modifiée");
+    await desk.call("setlist.delete", { id: "ui-race" });
+    await editor.getByRole("button", { name: "Enregistrer" }).click();
+    await expect(editor).toHaveCount(0);
+    await expect(page.getByRole("status").filter({ hasText: "Setlist « Setlist disputée » supprimée : son éditeur est fermé." })).toBeVisible();
+    expect(((await desk.call("setlist.list")) as SetlistRow[]).map((s) => s.id)).not.toContain("ui-race");
+  });
+
+  test("a late list that shows a setlist deleted, read before it was restored, does not close its editor", async ({ page, desk, restore }) => {
+    await makeSetlists(desk, restore, [{ id: "ui-late", name: "Setlist rendue" }]);
+    await login(page);
+    await openPage(page, "Chants", true);
+    const editor = page.locator(".setlist-editor");
+    await page.getByRole("button", { name: "Modifier la setlist « Setlist rendue »" }).click();
+    await expect(editor).toBeVisible();
+    // the first list read after the delete is answered late, after the restore
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let reads = 0;
+    await page.route("**/commands/setlist.list", async (route) => {
+      if (++reads !== 1) return route.continue();
+      const response = await route.fetch(); // what the server says now: without it
+      await gate;
+      await route.fulfill({ response });
+    });
+    await desk.call("setlist.delete", { id: "ui-late" });
+    await expect.poll(() => reads).toBe(1);
+    const gone = ((await desk.call("history.deleted", { collection: "setlists" })) as { id: string; stamp: string }[]).find((x) => x.id === "ui-late")!;
+    await desk.call("history.restore", { collection: "setlists", id: "ui-late", stamp: gone.stamp });
+    release();
+    await expect.poll(() => reads).toBeGreaterThanOrEqual(2);
+    await expect(page.getByRole("button", { name: "Modifier la setlist « Setlist rendue »" })).toBeVisible();
+    await expect(editor).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "son éditeur est fermé" })).toHaveCount(0);
+  });
+
+  test("a new setlist draft thrown away does not come back in the next one", async ({ page, desk }) => {
+    await login(page);
+    await openPage(page, "Chants", true);
+    const editor = page.locator(".setlist-editor");
+    const add = page.getByRole("button", { name: "+ Nouvelle setlist" });
+    await add.click();
+    await editor.getByLabel("Nom").fill("Brouillon rejeté");
+    await add.click();
+    await page.locator(".ask-confirm").getByRole("button", { name: "Abandonner" }).click();
+    await expect(editor.getByLabel("Nom")).toHaveValue("");
+    await expect(editor.getByLabel("Nom")).toBeFocused();
+    expect(((await desk.call("setlist.list")) as SetlistRow[]).map((s) => s.name)).not.toContain("Brouillon rejeté");
+  });
+
+  test("deleting a setlist leaves the songs filter as the user chose it", async ({ page, desk, restore }) => {
+    await makeSetlists(desk, restore, [{ id: "ui-filter-a", name: "Filtre A" }, { id: "ui-filter-b", name: "Filtre B" }]);
+    await desk.call("setlist.select", { id: "ui-filter-a" });
+    await login(page);
+    await openPage(page, "Chants", true);
+    const selector = page.getByLabel("Setlist", { exact: true });
+    await selector.selectOption({ label: "Tous les chants" });
+    await expect(selector).toHaveValue("");
+    await page.getByRole("button", { name: "Supprimer la setlist « Filtre B »" }).click();
+    await page.locator(".ask-confirm").getByRole("button", { name: "Supprimer", exact: true }).click();
+    await expect(selector.locator("option[value=ui-filter-b]")).toHaveCount(0);
+    await expect(selector).toHaveValue(""); // still « Tous les chants »
+    expect(await stageSetlist(desk)).toBe("ui-filter-a");
+  });
+
+  test("the pencil of the setlist already open brings its editor back into view on its name, draft kept", async ({ page, desk, restore }) => {
+    await makeSetlists(desk, restore, [{ id: "ui-again", name: "Déjà ouverte" }]);
+    await login(page);
+    await page.setViewportSize({ width: 390, height: 320 });
+    await openPage(page, "Chants", true);
+    const editor = page.locator(".setlist-editor");
+    const name = editor.getByLabel("Nom");
+    const pencil = page.getByRole("button", { name: "Modifier la setlist « Déjà ouverte »" });
+    await pencil.click();
+    await name.fill("Déjà ouverte, brouillon");
+    // out of view, and the focus elsewhere
+    await page.locator("section.setlist-list").scrollIntoViewIfNeeded();
+    await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+    await expect(editor).not.toBeInViewport();
+    await pencil.click();
+    await expect(editor).toBeInViewport();
+    await expect(name).toBeFocused();
+    await expect(name).toHaveValue("Déjà ouverte, brouillon");
+    await expect(page.locator(".ask-confirm")).toHaveCount(0);
+  });
+
   test("selecting an empty setlist keeps it chosen in the selector", async ({ page, desk, restore }) => {
     await makeSetlists(desk, restore, [{ id: "ui-empty", name: "Setlist vide d'essai" }]);
     await login(page);

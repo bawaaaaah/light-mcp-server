@@ -6,16 +6,13 @@ import { RecentlyDeleted } from "../components/Versions";
 import { beforeMark, quoted } from "../typography";
 import { useT } from "../i18n-context";
 import { useDomainEvents, useTopicState } from "../hooks/useTopic";
+import { useSetlists, type SetlistRow } from "../hooks/useSetlists";
 import { newSong, SetlistEditor, SongEditor, type SetlistDraft, type SongDraft } from "../components/SongEditor";
 import { originsOf, type KnowledgeIntentions } from "../intentions";
 
 /** A song as song.list gives it: the stored song, every default filled in (songs/songs.ts SongSchema). */
 type Song = SongDraft;
-interface Setlist {
-  id: string;
-  name: string;
-  songs: string[];
-}
+type Setlist = SetlistRow;
 interface SongState {
   setlist?: string;
   song?: string;
@@ -30,8 +27,7 @@ export function SongsPage(): ReactElement {
   const me = useMe();
   const canWrite = me !== null && can(me, "show:write");
   const [songs, setSongs] = useState<Song[]>([]);
-  const [setlists, setSetlists] = useState<Setlist[]>([]);
-  const [setlistsLoaded, setSetlistsLoaded] = useState(false);
+  const { setlists, loaded: setlistsLoaded, refresh: refreshSetlists } = useSetlists();
   const [sheet, setSheet] = useState<string | null>(null);
   const [board, setBoard] = useState<{ title: string; svg: string; url: string } | null>(null);
   // the shown board's blob URL, let go when another board replaces it, when it is closed and when the page leaves
@@ -63,8 +59,8 @@ export function SongsPage(): ReactElement {
 
   const refresh = useCallback(() => {
     void cmd<Song[]>("song.list").then(setSongs).catch((e: Error) => setError(e.message));
-    void cmd<Setlist[]>("setlist.list").then((l) => (setSetlists(l), setSetlistsLoaded(true))).catch(() => undefined);
-  }, []);
+    refreshSetlists();
+  }, [refreshSetlists]);
   useEffect(refresh, [refresh]);
   useDomainEvents(["songs"], refresh);
   // each song's intentions said with where they come from (show, this machine, shipped: T15)
@@ -94,31 +90,54 @@ export function SongsPage(): ReactElement {
   const [draft, setDraft] = useState<SetlistDraft | null>(null);
   const dirty = editingSetlist !== null && draft !== null && JSON.stringify(draft) !== JSON.stringify(editingSetlist);
   /** Opens the setlist editor, asking first when the open one holds changes that would be lost. */
+  // one more per accepted opening: a draft thrown away never comes back through a key that did not change
+  const [editorKey, setEditorKey] = useState(0);
+  /** Brings the open editor to the screen, on its name; returns how to cancel the focus still waiting. */
+  const showEditor = useCallback((): (() => void) => {
+    const box = editorBox.current;
+    if (!box) return () => undefined;
+    box.scrollIntoView({ block: "nearest" });
+    // a tick later: the question that was just answered gives the focus back to what asked it, after this
+    const timer = setTimeout(() => box.querySelector<HTMLInputElement>("input")?.focus(), 0);
+    return () => clearTimeout(timer);
+  }, []);
   const openSetlistEditor = async (next: SetlistDraft): Promise<void> => {
-    if (editingSetlist && next.id !== "" && next.id === editingSetlist.id) return;
+    // the setlist already open: the editor comes back to the screen, its draft kept
+    if (editingSetlist && next.id !== "" && next.id === editingSetlist.id) {
+      showEditor();
+      return;
+    }
     if (editingSetlist && dirty) {
       const name = draft?.name.trim() || t.newSetlist;
       if (!(await askConfirm(t, `${t.discardSetlistDraft} ${quoted(t, name)}${beforeMark(t)}?`, { danger: true, yes: t.discardSetlistYes }))) return;
     }
+    setEditorKey((k) => k + 1);
     setEditingSetlist(next);
     setDraft(next);
   };
   // an editor just opened is brought into view, on its name
-  useEffect(() => {
-    const box = editorBox.current;
-    if (!editingSetlist || !box) return;
-    box.scrollIntoView({ block: "nearest" });
-    // a tick later: the question that was just answered gives the focus back to what asked it, after this effect
-    const timer = setTimeout(() => box.querySelector<HTMLInputElement>("input")?.focus(), 0);
-    return () => clearTimeout(timer);
-  }, [editingSetlist]);
+  useEffect(() => (editingSetlist ? showEditor() : undefined), [editingSetlist, showEditor]);
+  /** The editor of a setlist that no longer exists is closed, and the page says so: a save would only bring it back. */
+  const closeGone = useCallback((name: string): void => {
+    setEditingSetlist(null);
+    setDraft(null);
+    setStatus(t.setlistGone.replace("{name}", () => name));
+  }, [t]);
   // a setlist deleted meanwhile (here, or by another client) is not written back by its open editor
   useEffect(() => {
     if (!setlistsLoaded || !editingSetlist?.id || setlists.some((s) => s.id === editingSetlist.id)) return;
-    setEditingSetlist(null);
-    setDraft(null);
-    setStatus(t.setlistGone.replace("{name}", () => editingSetlist.name));
-  }, [setlistsLoaded, setlists, editingSetlist, t]);
+    // a list read before the setlist was restored can still be arriving: the editor closes on a read made now, the latest one alone counting
+    const { id, name } = editingSetlist;
+    let superseded = false;
+    void cmd<Setlist[]>("setlist.list")
+      .then((list) => {
+        if (!superseded && !list.some((s) => s.id === id)) closeGone(name);
+      })
+      .catch(() => undefined);
+    return () => {
+      superseded = true;
+    };
+  }, [setlistsLoaded, setlists, editingSetlist, closeGone]);
   // the focus a delete leaves behind: the next setlist of the list (else the previous), else the section's title
   useEffect(() => {
     const id = focusAfter.current;
@@ -148,7 +167,6 @@ export function SongsPage(): ReactElement {
       if (!(await askConfirm(t, `${t.delete} ${quoted(t, sl.name)}${beforeMark(t)}?\n\n${t.deleteSetlistConfirm}${onStage}`, { danger: true, yes: t.delete }))) return;
       const at = setlists.findIndex((s) => s.id === sl.id);
       await cmd("setlist.delete", { id: sl.id });
-      setShowAllSongs(false);
       focusAfter.current = (setlists[at + 1] ?? setlists[at - 1])?.id ?? "";
       refresh();
       setError("");
@@ -239,11 +257,15 @@ export function SongsPage(): ReactElement {
       {editingSetlist && (
         <div ref={editorBox}>
           <SetlistEditor
-            key={editingSetlist.id || "new-setlist"}
+            key={editorKey}
             initial={editingSetlist}
             songs={songs}
             existing={setlists.map((s) => s.id)}
             onChange={setDraft}
+            onGone={() => {
+              closeGone(editingSetlist.name);
+              refresh();
+            }}
             onClose={() => {
               setEditingSetlist(null);
               setDraft(null);

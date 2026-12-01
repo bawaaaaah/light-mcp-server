@@ -8,7 +8,7 @@ import { ThemePicker } from "./ThemePicker";
 import { themesOf, type KnowledgeMoods } from "../themes";
 import { useDomainEvents } from "../hooks/useTopic";
 import { IntentionOrigins } from "./IntentionOrigins";
-import { cmd } from "../api";
+import { ApiError, cmd } from "../api";
 import { useT } from "../i18n-context";
 import { labelOf, plain, slug, splitList, uniqueId } from "../util";
 import { TempoFromAudio } from "./TempoFromAudio";
@@ -446,7 +446,7 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
   );
 }
 
-export function SetlistEditor({ initial, songs, existing, onClose, onChange }: { initial: SetlistDraft; songs: { id: string; title: string }[]; existing: string[]; onClose: () => void; /** Told the draft at each change (the page asks before throwing a modified one away) */ onChange?: (draft: SetlistDraft) => void }): ReactElement {
+export function SetlistEditor({ initial, songs, existing, onClose, onChange, onGone }: { initial: SetlistDraft; songs: { id: string; title: string }[]; existing: string[]; onClose: () => void; /** The setlist no longer exists: the page closes the editor and says so */ onGone?: () => void; /** Told the draft at each change (the page asks before throwing a modified one away) */ onChange?: (draft: SetlistDraft) => void }): ReactElement {
   const t = useT();
   const [list, setList] = useState<SetlistDraft>(initial);
   useEffect(() => onChange?.(list), [list, onChange]);
@@ -497,9 +497,10 @@ export function SetlistEditor({ initial, songs, existing, onClose, onChange }: {
       <EditorActions
         onSave={() => {
           if (!list.name.trim()) return setError(t.nameRequired);
-          void cmd("setlist.put", { setlist: { ...list, id } })
+          // an existing setlist is only updated: one another client deleted meanwhile is not brought back
+          void cmd("setlist.put", { setlist: { ...list, id }, ...(isNew ? {} : { mustExist: true }) })
             .then(onClose)
-            .catch((e: Error) => setError(e.message));
+            .catch((e: Error) => (e instanceof ApiError && e.detail?.gone && onGone ? onGone() : setError(e.message)));
         }}
         onClose={onClose}
         error={error}
