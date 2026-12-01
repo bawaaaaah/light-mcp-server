@@ -1,5 +1,5 @@
 import { useEffect, type RefObject } from "react";
-import { AUTOSCROLL_TUNING, boundChain, createDragFollower, createEdgeAutoscroller, replayTarget, type EdgeAutoscroller, type EdgeBox, type ScrollArea, type ScrollLink } from "../edge-autoscroll";
+import { AUTOSCROLL_TUNING, boundChain, createAnchorLocks, createDragFollower, createEdgeAutoscroller, replayTarget, type EdgeAutoscroller, type EdgeBox, type ScrollArea, type ScrollLink } from "../edge-autoscroll";
 
 const SCROLLS = /^(auto|scroll|overlay)$/;
 
@@ -39,6 +39,9 @@ function measure(link: { el: Element; x: boolean; y: boolean }): ScrollArea {
   };
 }
 
+/** Scroll anchoring off while a drag lasts, per element and counted (two drags at once give nothing back too early). */
+const anchorLocks = createAnchorLocks<HTMLElement>({ get: (el) => el.style.overflowAnchor, set: (el, value) => void (el.style.overflowAnchor = value) });
+
 const reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /**
@@ -61,8 +64,7 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
     const chain = scrollChain(ref.current);
     // no scroll anchoring while it lasts: the browser would scroll again by what the dragged element moves (it is often
     // the anchor), which moves it again, and so on: a scroll ten times as fast as asked
-    const anchoring = chain.map(({ el }) => (el instanceof HTMLElement ? el.style.overflowAnchor : ""));
-    for (const { el } of chain) if (el instanceof HTMLElement) el.style.overflowAnchor = "none";
+    const release = anchorLocks.hold(chain.flatMap(({ el }) => (el instanceof HTMLElement ? [el] : [])));
     const loop = createEdgeAutoscroller<number>({
       now: () => performance.now(),
       frame: (fn) => requestAnimationFrame(fn),
@@ -72,14 +74,11 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
       scrolled: onScrolled,
       maxSpeed: () => (reduced() ? AUTOSCROLL_TUNING.reducedMaxSpeed : AUTOSCROLL_TUNING.maxSpeed),
     }, AUTOSCROLL_TUNING, { armed });
-    let restored = false;
     return {
       ...loop,
       stop() {
         loop.stop();
-        if (restored) return;
-        restored = true;
-        chain.forEach(({ el }, i) => el instanceof HTMLElement && (el.style.overflowAnchor = anchoring[i] ?? ""));
+        release();
       },
     };
   };

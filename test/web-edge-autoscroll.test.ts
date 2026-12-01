@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { AUTOSCROLL_TUNING, boundChain, chooseScroll, createDragFollower, replayTarget, createEdgeAutoscroller, edgeSpeed, edgeZone, type ScrollArea } from "../web/src/edge-autoscroll.js";
+import { AUTOSCROLL_TUNING, boundChain, chooseScroll, createAnchorLocks, createDragFollower, replayTarget, createEdgeAutoscroller, edgeSpeed, edgeZone, type ScrollArea } from "../web/src/edge-autoscroll.js";
 
 const MAX = AUTOSCROLL_TUNING.maxSpeed;
 
@@ -247,5 +247,21 @@ describe("edge autoscroll: where the move is played again", () => {
     expect(replayTarget("cell", true, "other", "window")).to.equal("cell");
     expect(replayTarget("row 3", false, "row 9", "window")).to.equal("row 9"); // scrolled: another row under the pointer
     expect(replayTarget(null, false, null, "window")).to.equal("window");
+  });
+});
+
+describe("edge autoscroll: scroll anchoring off while dragging", () => {
+  it("counted per element: two drags at once give the element's own value back after the last one only", () => {
+    const styles = new Map<string, string>([["page", "auto"], ["strip", ""]]);
+    const locks = createAnchorLocks<string>({ get: (el) => styles.get(el) ?? "", set: (el, v) => void styles.set(el, v) });
+    const first = locks.hold(["page", "strip"]);
+    expect([...styles.values()]).to.deep.equal(["none", "none"]);
+    const second = locks.hold(["page"]);
+    first();
+    first(); // twice: nothing more
+    expect(styles.get("page")).to.equal("none"); // the second drag still holds it
+    expect(styles.get("strip")).to.equal("");
+    second();
+    expect(styles.get("page")).to.equal("auto");
   });
 });

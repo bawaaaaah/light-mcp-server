@@ -259,3 +259,36 @@ export function replayTarget<T>(last: T | null, captured: boolean, under: T | nu
   if (last !== null && captured) return last;
   return under ?? fallback;
 }
+
+/**
+ * Scroll anchoring turned off on elements while drags last, counted per element: two drags at once (or one ending as
+ * the next begins) never give the first one's saved value back over the other's, and the element's own value comes
+ * back once the last of them ends.
+ */
+export function createAnchorLocks<E>(style: { get: (el: E) => string; set: (el: E, value: string) => void }): { hold: (els: readonly E[]) => () => void } {
+  const held = new Map<E, { count: number; was: string }>();
+  return {
+    hold(els) {
+      const mine = [...new Set(els)];
+      for (const el of mine) {
+        const h = held.get(el);
+        if (h) h.count++;
+        else {
+          held.set(el, { count: 1, was: style.get(el) });
+          style.set(el, "none");
+        }
+      }
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        for (const el of mine) {
+          const h = held.get(el);
+          if (!h || --h.count > 0) continue;
+          held.delete(el);
+          style.set(el, h.was);
+        }
+      };
+    },
+  };
+}
