@@ -302,8 +302,14 @@ for (const device of ["iPhone 15", "iPhone 15 landscape", "iPad (gen 7)"]) {
       const list = page.getByRole("dialog", { name: "États en cours" });
       await expect(list).toContainText("Veille");
       await expect(list).toContainText("3 canal(aux) forcé(s)");
+      for (const button of await list.getByRole("button").all()) {
+        const b = (await button.boundingBox())!;
+        expect(b.height, `a button of the list is ${b.height} px high`).toBeGreaterThanOrEqual(44);
+        expect(b.width, `a button of the list is ${b.width} px wide`).toBeGreaterThanOrEqual(44);
+      }
       await list.getByRole("button", { name: "Ouvrir" }).click(); // the parked channels lead to the console
-      await expect(page.getByRole("heading", { name: /Console DMX/ }).first().or(page.locator(".page-title"))).toBeVisible();
+      await expect(list).toBeHidden();
+      await expect(page.locator(".page-title")).toHaveText("Console DMX");
       await page.context().close();
     } finally {
       await command("output.standby", { on: false });
@@ -311,6 +317,54 @@ for (const device of ["iPhone 15", "iPhone 15 landscape", "iPad (gen 7)"]) {
     }
   });
 }
+
+const states = async (on: boolean) => {
+  if (on) {
+    for (const channel of [1, 2, 3]) await command("dmx.set", { universe: 1, channel, value: 100 });
+    await command("output.standby", { on: true });
+  } else {
+    await command("output.standby", { on: false });
+    await command("dmx.release", {});
+  }
+};
+
+test("iPhone 15, volunteer: on its account page the state badge and the lock show whole, whatever the page's name", async () => {
+  await states(true);
+  try {
+    const page = await open("iPhone 15", "benevole", "5678");
+    await page.getByRole("button", { name: "Compte", exact: true }).click();
+    await expect(page.locator(".page-title")).toHaveText("Mon compte");
+    const parts = await shown(page, "header.top .status > button, header.top .status .motion-lock > button, header.top .status > .status-compact");
+    expect(parts.length).toBeGreaterThanOrEqual(3);
+    for (const part of parts) {
+      expect(part.visibleW, `« ${part.name} » is cut (${part.visibleW} of ${part.w} px)`).toBe(part.w);
+      expect(part.h).toBeGreaterThanOrEqual(44);
+    }
+    await page.context().close();
+  } finally {
+    await states(false);
+  }
+});
+
+test("iPhone 15: the list of states, closed by the states ending, does not come back with the next one", async () => {
+  await states(true);
+  try {
+    const page = await open("iPhone 15", "regisseur", "1234");
+    await page.locator("header .status-compact").click();
+    await expect(page.getByRole("dialog", { name: "États en cours" })).toBeVisible();
+    await page.keyboard.press("Escape"); // shut, then reopened and left open below
+    await page.locator("header .status-compact").click();
+    await expect(page.getByRole("dialog", { name: "États en cours" })).toBeVisible();
+    await states(false); // nothing left to report: the badge, and the list with it, go
+    await expect(page.locator("header .status-compact")).toHaveCount(0);
+    await command("output.standby", { on: true }); // one comes back
+    await expect(page.locator("header .status-compact")).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "États en cours" })).toHaveCount(0);
+    await page.context().close();
+  } finally {
+    await states(false);
+  }
+});
 
 test("iPhone 15: one state alone is one compact badge that goes where the wide badge went", async () => {
   for (const channel of [1, 2, 3]) await command("dmx.set", { universe: 1, channel, value: 100 });
