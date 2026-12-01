@@ -62,7 +62,7 @@ test("the storyboard's blob URL is let go when it is closed and when the page le
   await page.getByRole("button", { name: "Planche Chant test" }).click();
   await expect(page.locator(".board a", { hasText: "SVG" })).toBeVisible();
   expect(await readable(page)).toBe(true);
-  await page.locator(".board").getByRole("button", { name: "✕" }).click();
+  await page.locator(".board").getByRole("button", { name: /^(Fermer l[ae] (planche|tableau)|Close the storyboard)$/ }).click();
   expect(await readable(page)).toBe(false);
   await page.getByRole("button", { name: "Planche Chant test" }).click();
   await expect(page.locator(".board a", { hasText: "SVG" })).toBeVisible();
