@@ -67,7 +67,7 @@ export function inventoryInstallFiles(root: string, artworkSelection?: ReadonlyS
       const name = dir + "/" + entry.name;
       if (!portableInstallPath(name)) continue;
       if (entry.isDirectory()) {
-        if (dir === "backups" && !["shows", "venues", "private", "deleted", "deleted-definitions"].includes(entry.name) && !entry.name.startsWith("restore-")) continue;
+        if (dir === "backups" && !["shows", "venues", "private", "deleted", "deleted-venues", "deleted-definitions"].includes(entry.name) && !entry.name.startsWith("restore-")) continue;
         walk(name);
       } else if (entry.isFile()) {
         const owner = installOwner(name);

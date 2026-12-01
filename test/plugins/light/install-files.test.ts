@@ -183,6 +183,19 @@ describe("installation archive and file restore", () => {
     expect(existsSync(path.join(target, added))).to.equal(false);
   });
 
+  it("exports and imports a deleted venue's folder (backups/deleted-venues) as history, like backups/deleted", async () => {
+    const entry = "backups/deleted-venues/2026-01-01_00-00-00-old";
+    const files = [entry + "/venue.json", entry + "/fixtures/h1.json"];
+    for (const file of files) put(source, file, '{"id":"old"}');
+    const reg = registry(source);
+    const { items } = await run(reg, "inventory") as { items: InstallItem[] };
+    expect(items.filter((i) => i.kind === "history" && files.includes(i.key)).map((i) => i.key).sort()).to.deep.equal([...files].sort());
+    const { archive } = await run(reg, "export", { selected: files }) as { archive: string };
+    const result = await run(registry(target), "apply", { archive, selected: files }) as { errors?: unknown[] };
+    expect(result.errors ?? []).to.deep.equal([]);
+    for (const file of files) expect(readFileSync(path.join(target, file), "utf8")).to.equal('{"id":"old"}');
+  });
+
   it("validates the internal filename recorded in a trash entry", async () => {
     const bin = "backups/deleted-definitions/item";
     const pathToNote = bin + "/meta.json";
