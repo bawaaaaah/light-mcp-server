@@ -1,4 +1,5 @@
-import type { Dialog, Page } from "@playwright/test";
+import type { Dialog, Locator, Page } from "@playwright/test";
+import { SHEET_GUARD_MS } from "../../web/src/preview-first.js";
 
 /**
  * What a test answers a question with: the built-in window of `askConfirm` (components/AskConfirm.tsx), through the same
@@ -43,10 +44,16 @@ function builtIn(page: Page, handler: (d: Asked) => unknown, once: boolean): Can
         continue; // the window closed under us: the next question is still ours
       }
       let answered = false;
+      const seenAt = Date.now();
       const asked: Asked = {
         type: () => "confirm",
         message: () => message,
-        accept: async () => { answered = true; await buttons[buttons.length - 1]!.click(); },
+        // a « oui » in the guard time of the window is the second press of a double click, ignored: wait it out like a person
+        accept: async () => {
+          answered = true;
+          await page.waitForTimeout(Math.max(0, SHEET_GUARD_MS + 100 - (Date.now() - seenAt)));
+          await buttons[buttons.length - 1]!.click();
+        },
         dismiss: async () => { answered = true; await buttons[0]!.click(); },
       };
       try {
@@ -62,6 +69,16 @@ function builtIn(page: Page, handler: (d: Asked) => unknown, once: boolean): Can
     }
   })();
   return () => { cancelled = true; wake(); };
+}
+
+/**
+ * Presses the « oui » of a question like a person: after the guard time of the window, in which a press is the second one of
+ * a double click and ignored (SHEET_GUARD_MS in web/src/preview-first.ts).
+ */
+export async function pressYes(yes: Locator): Promise<void> {
+  await yes.waitFor();
+  await yes.page().waitForTimeout(SHEET_GUARD_MS + 100);
+  await yes.click();
 }
 
 /** A browser dialog is a regression: it is dismissed (the page must not hang) and fails the test. */

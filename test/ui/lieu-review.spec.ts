@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { firstFreeAddress } from "../../web/src/patch-space.js";
+import { pressYes } from "./dialogs.js";
 import { openPage } from "./nav.js";
 
 /**
@@ -79,7 +80,7 @@ test("I1: the address proposed is the first free one, an overlap is said and ask
     await expect(ask).toHaveCount(0);
     expect((await fixtures(page)).length).toBe(before.length);
     await patch.click();
-    await page.getByRole("dialog", { name: /Cet appareil prendrait/ }).getByRole("button", { name: "Patcher", exact: true }).click();
+    await pressYes(page.getByRole("dialog", { name: /Cet appareil prendrait/ }).getByRole("button", { name: "Patcher", exact: true }));
     await expect.poll(async () => (await fixtures(page)).length).toBe(before.length + 1);
     // patched, and said as a warning (never as a failure)
     await expect(page.locator(".page-message.warning")).toBeVisible();
@@ -194,13 +195,13 @@ test("I5, M10, M15: a deleted appareil comes back from « Récemment supprimés 
     await expect(row).toBeVisible();
     await row.getByRole("button", { name: "Supprimer Lampe test" }).click();
     const ask = page.getByRole("dialog", { name: /Supprimer/ });
-    await ask.getByRole("button", { name: "Supprimer", exact: true }).click();
+    await pressYes(ask.getByRole("button", { name: "Supprimer", exact: true }));
     await expect(row).toHaveCount(0);
     const gone = page.locator("details.recently-deleted", { has: page.locator("summary") }).first();
     await gone.locator("summary").click();
     await expect(gone).toContainText("Lampe test");
     await gone.locator("li", { hasText: "Lampe test" }).getByRole("button", { name: "Restaurer" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Confirmer" }).click();
+    await pressYes(page.getByRole("dialog").getByRole("button", { name: "Confirmer" }));
     await expect(row).toBeVisible();
     expect(native).toBe(0);
     // M10: the fields are named for a reader, not by their placeholder only
@@ -290,7 +291,7 @@ test("I8, M6: « Effacer les repères » is off at 0 marks and asks first; « + 
     await ask.getByRole("button", { name: "Annuler" }).click();
     await expect(clear).toBeEnabled();
     await clear.click();
-    await page.getByRole("dialog", { name: /Effacer les 1 repères/ }).getByRole("button", { name: "Effacer les repères" }).click();
+    await pressYes(page.getByRole("dialog", { name: /Effacer les 1 repères/ }).getByRole("button", { name: "Effacer les repères" }));
     await expect(clear).toBeDisabled();
   } finally {
     await api(page, "calibration.clear", { fixture: "spot" });
@@ -423,7 +424,7 @@ for (const [pin, role] of [["1357", "lecture"], ["5678", "bénévole"]] as const
 const bar = (id: string, name: string, address: number) => ({ id, name, manufacturer: "Test", model: "Bar 4", mode: "15 Channel", universe: 2, address });
 const deleteRow = async (page: Page, name: string) => {
   await page.locator("table.listing tbody tr", { hasText: name }).getByRole("button", { name: `Supprimer ${name}` }).click();
-  await page.getByRole("dialog", { name: /Supprimer/ }).getByRole("button", { name: "Supprimer", exact: true }).click();
+  await pressYes(page.getByRole("dialog", { name: /Supprimer/ }).getByRole("button", { name: "Supprimer", exact: true }));
 };
 
 test("review: « Récemment supprimés » is read again at each opening, and says what a restore warns of", async ({ page }) => {
@@ -444,7 +445,7 @@ test("review: « Récemment supprimés » is read again at each opening, and say
     // an appareil took its channels meanwhile: the restore says so
     await api(page, "venue.fixture.put", { fixture: bar("rel-b", "Relue B", 305), create: true });
     await gone.locator("li", { hasText: "Relue A" }).getByRole("button", { name: "Restaurer" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Confirmer" }).click();
+    await pressYes(page.getByRole("dialog").getByRole("button", { name: "Confirmer" }));
     await expect(gone.locator(".warn[role=status]")).toBeVisible();
   } finally {
     for (const f of await fixtures(page)) if (!before.some((b) => b.id === f.id)) await api(page, "venue.fixture.delete", { id: f.id, force: true });
@@ -496,7 +497,7 @@ test("review: after a patch the next free address is proposed, and an id of « R
     await address.fill("1");
     await adding(page).getByRole("textbox", { name: "Nom de l’appareil" }).fill("Temoin");
     await adding(page).getByRole("button", { name: "Patcher", exact: true }).click();
-    await page.getByRole("dialog", { name: /Cet appareil prendrait/ }).getByRole("button", { name: "Patcher", exact: true }).click();
+    await pressYes(page.getByRole("dialog", { name: /Cet appareil prendrait/ }).getByRole("button", { name: "Patcher", exact: true }));
     await expect.poll(async () => (await fixtures(page)).some((f) => f.id === "temoin-2")).toBe(true);
     expect((await fixtures(page)).some((f) => f.id === "temoin")).toBe(false);
     const now = await fixtures(page);
@@ -558,7 +559,7 @@ test("review: a question asked from the definition editor owns the keyboard (Tab
   await expect(ask).toHaveCount(0);
   await expect(editor).toBeVisible();
   await editor.getByRole("button", { name: "Fermer" }).click();
-  await page.locator(".ask-confirm").getByRole("button", { name: "Confirmer" }).click();
+  await pressYes(page.locator(".ask-confirm").getByRole("button", { name: "Confirmer" }));
   await expect(editor).toHaveCount(0);
 });
 
