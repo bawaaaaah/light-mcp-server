@@ -108,6 +108,8 @@ test("à 320 px, la page Lieu ne défile pas horizontalement avec un nom de zone
     await openLieu(page);
     await expect(page.locator("li", { hasText: ZONE.name })).toBeVisible();
     await expect(page.locator("li", { hasText: CANVAS.name })).toBeVisible();
+    // the form shows before rule.list answers: wait for the long rule's row, or the page could be measured without it
+    await expect(page.locator("table.rules tr", { hasText: RULE.name })).toBeVisible();
     await expectNoSidewaysScroll(page);
   });
 });
