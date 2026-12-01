@@ -529,7 +529,8 @@ export function LibraryPage(): ReactElement {
       {dialog?.kind === "alias" && <AliasDialog row={dialog.row} rows={rows} initial={dialog.target} l={l} onClose={closeDialog} onDone={done} />}
       {dialog?.kind === "pick" && <PickDialog keep={dialog.keep} drop={dialog.drop} l={l} onClose={closeDialog} onDone={done} />}
       {dialog?.kind === "unalias" && <UnaliasDialog alias={dialog.alias} l={l} onClose={closeDialog} onDone={done} />}
-      {dialog?.kind === "restore" && <RestoreDialog entry={dialog.entry} l={l} onClose={closeDialog} onDone={done} />}
+      {dialog?.kind === "restore" && <RestoreDialog entry={dialog.entry} l={l} onClose={closeDialog} onDone={done}
+        onHistory={currentSession ? (file) => setDialog({ kind: "edit-definition", target: { id: `shared/${file}`, folder: "shared", manufacturer: dialog.entry.manufacturer, model: dialog.entry.model }, showSession: currentSession }) : undefined} />}
       {dialog?.kind === "empty" && <EmptyTrashDialog l={l} onClose={closeDialog} onDone={done} />}
     </div>
   );
@@ -1041,7 +1042,7 @@ function FileName({ file }: { file: string }): ReactElement {
 }
 
 /** « Restaurer »: where it goes back, whether it then wins for its model and whose definition changes, then a yes. */
-function RestoreDialog({ entry, l, onClose, onDone }: { entry: TrashRow; l: L; onClose: () => void; onDone: (m: string) => void }): ReactElement {
+function RestoreDialog({ entry, l, onClose, onDone, onHistory }: { entry: TrashRow; l: L; onClose: () => void; onDone: (m: string) => void; onHistory?: (file: string) => void }): ReactElement {
   const t = useT();
   type Plan = {
     file: string;
@@ -1055,12 +1056,19 @@ function RestoreDialog({ entry, l, onClose, onDone }: { entry: TrashRow; l: L; o
     usedBy: { name: string }[];
     otherVenues: { venue: string; name?: string; fixtures: string[] }[];
     refused: boolean;
+    /** A shared file in use changes only through its history: « beside » is all that is left here. */
+    throughHistory?: boolean;
+    message?: string;
   };
   const [plan, setPlan] = useState<Plan | null>(null);
   const [as, setAs] = useState<"auto" | "replace" | "beside">("auto");
   const [force, setForce] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => void cmd<Plan>("library.restore", { id: entry.id, dryRun: true }).then(setPlan, (e: Error) => setError(e.message)), [entry.id]);
+  useEffect(() => void cmd<Plan>("library.restore", { id: entry.id, dryRun: true }).then((next) => {
+    setPlan(next);
+    if (next.throughHistory) setAs("beside");
+  }, (e: Error) => setError(e.message)), [entry.id]);
+  const throughHistory = Boolean(plan?.throughHistory);
   const go = () => void cmd<{ file: string; toShared?: boolean }>("library.restore", { id: entry.id, as, force }).then((r) => onDone(fill(r.toShared ? l.restoredToShared : l.restored, { file: r.file })), (e: Error) => setError(e.message));
   const title = fill(l.restoreTitle, { file: entry.file });
   const affected = plan ? [...plan.usedBy.map((u) => u.name), ...plan.otherVenues.map((v) => `${v.name ?? v.venue} (${v.fixtures.join(", ")})`)] : [];
@@ -1074,7 +1082,13 @@ function RestoreDialog({ entry, l, onClose, onDone }: { entry: TrashRow; l: L; o
         {entry.venue ? ` (${entry.venueName ?? entry.venue})` : ""}
       </p>
       {!plan && !error && <p role="status">{t.loading}</p>}
-      {plan && (
+      {plan?.throughHistory && (
+        <>
+          <p className="warn" role="alert">{plan.message}</p>
+          {plan.displaces && onHistory && <button type="button" onClick={() => onHistory(plan.displaces!)}>{l.openHistory}</button>}
+        </>
+      )}
+      {plan && !plan.throughHistory && (
         <>
           {plan.toShared && <p className="warn">{fill(l.willGoToShared, { file: plan.file })}</p>}
           {plan.displaces && !plan.options && (
@@ -1108,9 +1122,9 @@ function RestoreDialog({ entry, l, onClose, onDone }: { entry: TrashRow; l: L; o
       <DialogError error={error} />
       <div className="row">
         <button onClick={onClose}>{t.cancel}</button>
-        <button className="primary" disabled={!plan || (needsYes && !force)} onClick={go}>
-          {l.restoreIt}
-        </button>
+        {(!throughHistory || plan?.options) && <button className="primary" disabled={!plan || (needsYes && !force)} onClick={go}>
+          {throughHistory ? fill(l.restoreBesideOnly, { file: plan?.options?.beside ?? "" }) : l.restoreIt}
+        </button>}
       </div>
     </Modal>
   );

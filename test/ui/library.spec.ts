@@ -266,6 +266,34 @@ test("library: a dialog opened from the trash gives the keyboard back to its but
   await api(page, "library.delete", { id: copy.id });
 });
 
+test("library: an old version of a shared definition in use goes back through its history, or beside", async ({ page }) => {
+  const xml = (gobo: string) => `<FixtureDefinition><Manufacturer>Test</Manufacturer><Model>History Probe</Model><Type>Moving Head</Type>
+    <Channel Name="Dimmer" Preset="IntensityDimmer"/><Channel Name="Gobo"><Group Byte="0">Gobo</Group><Capability Min="0" Max="127">Open</Capability><Capability Min="128" Max="255">${gobo}</Capability></Channel>
+    <Mode Name="Standard"><Channel Number="0">Dimmer</Channel><Channel Number="1">Gobo</Channel></Mode></FixtureDefinition>`;
+  const fixture = "library-history-probe";
+  let previous: string | undefined;
+  try {
+    await scenario!.call("fixture.definition.add", { name: "test-history-probe.qxf", xml: xml("Dots") });
+    await scenario!.call("venue.fixture.put", { fixture: { id: fixture, name: "History probe", manufacturer: "Test", model: "History Probe", mode: "Standard", universe: 2, address: 301 } });
+    previous = (await scenario!.call<{ previous?: string }>("fixture.definition.add", { name: "test-history-probe.qxf", xml: xml("Stars"), replace: true, force: true })).previous;
+    expect(previous).toBeTruthy();
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await signIn(page);
+    await openPage(page, "Bibliothèque");
+    await page.getByRole("button", { name: "Restaurer Test History Probe" }).click();
+    const restore = page.getByRole("dialog", { name: /^Restaurer/ });
+    await expect(restore.getByRole("alert")).toContainText("historique");
+    await expect(restore.getByRole("button", { name: "Restaurer", exact: true })).toHaveCount(0);
+    await expect(restore.getByRole("button", { name: /^Restaurer à côté/ })).toBeVisible();
+    await page.screenshot({ path: "test-results/library-restore-through-history.png" });
+    await restore.getByRole("button", { name: "Ouvrir l’historique de la définition" }).click();
+    await expect(page.getByRole("dialog", { name: "Éditeur de définition", exact: true })).toContainText("History Probe");
+  } finally {
+    await scenario!.call("venue.fixture.delete", { id: fixture }).catch(() => undefined);
+    if (previous) await scenario!.call("library.trash.empty", { ids: [previous] }).catch(() => undefined);
+  }
+});
+
 /** By the keyboard only: the row's menu (Shift+F10), its last entry « Supprimer », then « Mettre à la corbeille ». */
 async function deleteByKeyboard(page: Page, model: string): Promise<void> {
   await page.getByRole("button", { name: `Actions sur Test ${model}`, exact: true }).focus();
