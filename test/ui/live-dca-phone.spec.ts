@@ -183,7 +183,11 @@ test("a small phone held sideways (480 x 320): a wide widget takes the whole row
       const grid = page.locator(".dgrid");
       await expect(grid).not.toHaveClass(/\bfine\b/);
       // fewer than 6 columns of 88 px fit (5): the case where a 6-wide widget made an implicit column
-      expect(Math.floor(((await grid.boundingBox())!.width + 2) / 89), "the columns of 88 px that fit").toBeLessThan(6);
+      const fit = Math.floor(((await grid.boundingBox())!.width + 2) / 89);
+      expect(fit, "the columns of 88 px that fit").toBeLessThan(6);
+      // no implicit column added for a widget wider than the row (its tracks would be listed beyond those that fit)
+      const tracks = await grid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length);
+      expect(tracks, "the grid's columns: only those that fit").toBe(fit);
       const g = (await grid.boundingBox())!;
       for (const k of [1, 2]) {
         const cell = (await page.locator(".dgrid .cell").nth(k).boundingBox())!;
