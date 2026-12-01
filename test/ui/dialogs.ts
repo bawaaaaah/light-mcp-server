@@ -7,30 +7,32 @@ import type { Dialog, Page } from "@playwright/test";
  */
 export type Asked = Pick<Dialog, "type" | "message" | "accept" | "dismiss">;
 
-function builtIn(page: Page, handler: (d: Asked) => unknown, once: boolean, taken: { value: boolean }): void {
+function builtIn(page: Page, handler: (d: Asked) => unknown, once: boolean): void {
   let closed = false;
   page.once("close", () => { closed = true; });
+  // a failure that is not the page going away fails the test, instead of silencing the watcher
+  const fail = (e: unknown): void => { if (!closed) void Promise.reject(e instanceof Error ? e : new Error(String(e))); };
   void (async () => {
     while (!closed) {
-      // a question already answered (its window still closing) is never answered twice
       const fresh = page.locator(".ask-confirm:not([data-answered])").first();
       try {
         await fresh.waitFor({ state: "visible", timeout: 0 });
       } catch {
-        return;
+        return; // the page closed
       }
-      if (taken.value) return;
       const handle = await fresh.elementHandle({ timeout: 2000 }).catch(() => null);
       if (!handle) continue;
-      if (once) taken.value = true;
       let message: string;
       let buttons: Awaited<ReturnType<typeof handle.$$>>;
       try {
-        await handle.evaluate((el) => el.setAttribute("data-answered", ""));
+        // the question is claimed in one evaluation: of two watchers on the same window, only one gets it, the other waits for the next
+        const claimed = await handle.evaluate((el) => (el.hasAttribute("data-answered") ? false : (el.setAttribute("data-answered", ""), true)));
+        if (!claimed) continue;
         message = await handle.$eval(".ask-confirm-text", (el) => (el as HTMLElement).innerText);
         buttons = await handle.$$("button");
       } catch {
-        return; // the page went away while the question was read
+        if (closed) return; // the page went away while the question was read
+        continue; // the window closed under us: the next question is still ours
       }
       let answered = false;
       const asked: Asked = {
@@ -43,8 +45,10 @@ function builtIn(page: Page, handler: (d: Asked) => unknown, once: boolean, take
         await handler(asked);
         if (!answered) await asked.dismiss();
         await handle.waitForElementState("hidden");
-      } catch {
-        return;
+      } catch (e) {
+        fail(e);
+        if (once) return;
+        continue;
       }
       if (once) return;
     }
@@ -62,11 +66,11 @@ function refuseNative(page: Page): void {
 /** Answers the next question in the built-in window. */
 export function onceDialog(page: Page, handler: (d: Asked) => unknown): void {
   refuseNative(page);
-  builtIn(page, handler, true, { value: false });
+  builtIn(page, handler, true);
 }
 
 /** Answers every question until the page closes. */
 export function onDialog(page: Page, handler: (d: Asked) => unknown): void {
   refuseNative(page);
-  builtIn(page, handler, false, { value: false });
+  builtIn(page, handler, false);
 }

@@ -1,0 +1,50 @@
+import { expect, test, type Page } from "@playwright/test";
+import { onceDialog, onDialog } from "./dialogs.js";
+
+/** A page with the markup of `askConfirm`'s window: one question, answered by removing the window. */
+async function ask(page: Page, text: string): Promise<void> {
+  await page.evaluate((message) => {
+    const box = document.createElement("div");
+    box.className = "ask-confirm";
+    const p = document.createElement("p");
+    p.className = "ask-confirm-text";
+    p.textContent = message;
+    box.appendChild(p);
+    for (const label of ["Annuler", "Confirmer"]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.addEventListener("click", () => box.remove());
+      box.appendChild(b);
+    }
+    document.body.appendChild(box);
+  }, text);
+}
+
+test.describe("the dialog watchers", () => {
+  test("two watchers on one window: only one answers a question", async ({ page }) => {
+    await page.setContent("<body></body>");
+    const seen: string[] = [];
+    onDialog(page, (d) => { seen.push(`a:${d.message()}`); return d.accept(); });
+    onDialog(page, (d) => { seen.push(`b:${d.message()}`); return d.accept(); });
+    await ask(page, "Une question");
+    await expect(page.locator(".ask-confirm")).toHaveCount(0);
+    await page.waitForTimeout(300);
+    expect(seen).toHaveLength(1);
+  });
+
+  test("a permanent watcher answers every question, a once watcher only the next one", async ({ page }) => {
+    await page.setContent("<body></body>");
+    const all: string[] = [];
+    const first: string[] = [];
+    onDialog(page, (d) => { all.push(d.message()); return d.accept(); });
+    onceDialog(page, (d) => { first.push(d.message()); return d.accept(); });
+    for (const q of ["un", "deux", "trois"]) {
+      await ask(page, q);
+      await expect(page.locator(".ask-confirm")).toHaveCount(0);
+    }
+    await page.waitForTimeout(300);
+    expect(all.length + first.length).toBe(3);
+    expect(first.length).toBeLessThanOrEqual(1);
+  });
+});
