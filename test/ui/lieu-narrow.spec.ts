@@ -68,17 +68,39 @@ async function openLieu(page: Page): Promise<void> {
   await expect(page.locator(".fields.rule-form select").first()).toBeVisible();
 }
 
+/**
+ * Makes the data, runs the body, then removes the data. Each removal is a step of its own, so a failed one leaves the
+ * others to run. The body's own failure comes first, with the removals that failed added to it; when the body passed, a
+ * failed removal fails the test. Nothing is thrown from the `finally`. A deleted canvas stays in « Récemment supprimés »
+ * (no command purges it): the server is disposable, so that entry goes with it.
+ */
 async function withData(page: Page, body: () => Promise<void>): Promise<void> {
+  let bodyError: unknown;
+  let cleanupFailures: string[] = [];
   try {
     await command(page.request, "stage.zone.put", { zone: ZONE });
     await command(page.request, "venue.canvas.put", { canvas: CANVAS });
     await command(page.request, "rule.put", { where: "venue", rule: RULE });
     await body();
+  } catch (error) {
+    bodyError = error;
   } finally {
-    await command(page.request, "venue.canvas.delete", { id: CANVAS.id, force: true }).catch(() => undefined);
-    await command(page.request, "rule.delete", { where: "venue", id: RULE.id }).catch(() => undefined);
-    await command(page.request, "stage.zone.delete", { id: ZONE.id, force: true }).catch(() => undefined);
+    const steps: [string, () => Promise<unknown>][] = [
+      ["remove the canvas", () => command(page.request, "venue.canvas.delete", { id: CANVAS.id, force: true })],
+      ["remove the rule", () => command(page.request, "rule.delete", { where: "venue", id: RULE.id })],
+      ["remove the zone", () => command(page.request, "stage.zone.delete", { id: ZONE.id, force: true })],
+    ];
+    const failed: string[] = [];
+    for (const [name, step] of steps) await step().catch((error: unknown) => { failed.push(`${name}: ${String(error)}`); });
+    cleanupFailures = failed;
   }
+  const cleanupNote = cleanupFailures.length ? `cleanup steps that failed: ${cleanupFailures.join("; ")}` : "";
+  if (bodyError) {
+    const error = bodyError instanceof Error ? bodyError : new Error("the test failed", { cause: bodyError });
+    if (cleanupNote) error.message += `\n${cleanupNote}`;
+    throw error;
+  }
+  if (cleanupNote) throw new Error(cleanupNote);
 }
 
 test("à 320 px, la page Lieu ne défile pas horizontalement avec un nom de zone et de règle long", async ({ page }) => {

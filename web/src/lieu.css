@@ -70,12 +70,12 @@
   margin-inline-start: 0.6em;
 }
 
-/* the rules of a venue, on a phone: one card per rule instead of columns squeezed to nothing */
 /* the names of the zones and of the canvases: a long one without a space wraps in its row, it does not widen the page */
 .venue li {
   overflow-wrap: anywhere;
 }
 
+/* the rules of a venue, on a phone: one card per rule instead of columns squeezed to nothing */
 @media (max-width: 600px) {
   table.rules,
   table.rules tbody,
