@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { directAccount, drawerTaps, GROUPS, NARROW_MAX_WIDTH, NARROW_QUERY, PAGES, settleDrawer, swipeClosesDrawer } from "../web/src/nav.js";
+import { directAccount, GROUPS, NARROW_MAX_WIDTH, NARROW_QUERY, PAGES, settleDrawer, swipeClosesDrawer } from "../web/src/nav.js";
 
 describe("page drawer", () => {
   it("lists the fourteen pages once, in five groups", () => {
@@ -29,11 +29,5 @@ describe("page drawer", () => {
     expect(directAccount(PAGES)).to.equal(false);
     expect(directAccount(["live", "songs", "account"])).to.equal(false);
     expect(directAccount(["live"])).to.equal(false);
-  });
-  it("counts taps: one back to the Live, two through ☰, one to a direct account", () => {
-    expect(drawerTaps(PAGES, "midi", "live")).to.equal(2);
-    expect(drawerTaps(PAGES, "live", "midi")).to.equal(1);
-    expect(drawerTaps(PAGES, "midi", "midi")).to.equal(0);
-    expect(drawerTaps(["live", "account"], "account", "live")).to.equal(1);
   });
 });

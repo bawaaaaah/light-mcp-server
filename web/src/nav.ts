@@ -31,9 +31,3 @@ export const settleDrawer = (wanted: boolean, narrow: boolean): boolean => wante
  * holding two pages is not worth a tap. Its language and sign-out then sit at the foot of the account page.
  */
 export const directAccount = (allowed: readonly Page[]): boolean => allowed.includes("account") && allowed.every((p) => p === "live" || p === "account");
-
-/** Taps from `from` to reach `to`: one for Live (« ◉ Live ») and for a direct account, two through ☰ and the drawer. */
-export function drawerTaps(allowed: readonly Page[], to: Page, from: Page): number {
-  if (from === to) return 0;
-  return to === "live" || (to === "account" && directAccount(allowed)) ? 1 : 2;
-}
