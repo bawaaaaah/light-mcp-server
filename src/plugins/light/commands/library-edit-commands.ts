@@ -192,7 +192,8 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       if (model) {
         const { overrides, carried, lost } = carryCorrections(old, def, model.overrides);
         review.lost.push(...lost);
-        if (carried.length) {
+        // A carried setting, or a wheel key dropped so it cannot land on another slot, rewrites the record.
+        if (stableStringify(overrides) !== stableStringify(model.overrides)) {
           models.push({ before: model, after: { ...model, overrides } });
           review.carried.push(...carried);
         }
@@ -203,8 +204,9 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
         const named = (rows: string[]) => rows.map((row) => `${fixture.name} : ${row}`);
         review.lost.push(...named(lost));
         // A fixture whose mode the report renames keeps its record in that write: its settings are named, not carried.
-        if (carried.length && moved.has(fixture.id)) review.lost.push(...named(carried));
-        else if (carried.length) {
+        const changed = stableStringify(overrides) !== stableStringify(fixture.overrides);
+        if (changed && moved.has(fixture.id)) review.lost.push(...named(carried));
+        else if (changed) {
           patched.push({ before: fixture, after: { ...fixture, overrides } });
           review.carried.push(...named(carried));
         }

@@ -142,6 +142,43 @@ describe("shared definitions: review, history and venue settings", () => {
     });
   });
 
+  describe("wheel slots followed by their DMX range", () => {
+    /** The wheel of the edited draft, then what the preview says about slot 64 and what is left after agreeing. */
+    async function wheelEdit(ranges: { name: string; min: number; max: number; color: string }[]) {
+      plugin.venue.models.put({ ...settings(), overrides: { wheel: { slots: { 64: { off: true } } } } });
+      const opened = await open();
+      const wheel = channel(opened, "Wheel");
+      wheel.capabilities = ranges.map((range, index) => ({ id: wheel.capabilities[index]?.id ?? `new-cap-${index}`, ...range }));
+      const options = { everyone: true, confirmCorrections: true, confirmShared: true };
+      const reviewed = await plan(opened, options);
+      expect(reviewed.blockers).to.deep.equal([]);
+      await run("library.edit", { source: shared, draft: opened.draft, version: opened.version, token: reviewed.token, ...options });
+      return { corrections: reviewed.corrections, slots: plugin.venue.models.get(key)?.overrides.wheel?.slots };
+    }
+
+    it("drops a slot whose range is shared out after « Orange » is added before it", async () => {
+      const { corrections, slots } = await wheelEdit([
+        { name: "Red", min: 0, max: 31, color: "#ff0000" }, { name: "Orange", min: 32, max: 95, color: "#ff8000" }, { name: "Blue", min: 96, max: 255, color: "#0000ff" },
+      ]);
+      expect(corrections[0]?.lost).to.include("case de roue 64");
+      expect(slots).to.deep.equal({});
+    });
+
+    it("drops a slot whose range is cut into a « Split » and another slot", async () => {
+      const { corrections, slots } = await wheelEdit([
+        { name: "Red", min: 0, max: 31, color: "#ff0000" }, { name: "Split", min: 32, max: 159, color: "#ff00ff" }, { name: "Blue", min: 160, max: 255, color: "#0000ff" },
+      ]);
+      expect(corrections[0]?.lost).to.include("case de roue 64");
+      expect(slots).to.deep.equal({});
+    });
+
+    it("keeps the key of a range that still starts at the same value", async () => {
+      const { corrections, slots } = await wheelEdit([{ name: "Red", min: 0, max: 63, color: "#ff0000" }, { name: "Blue", min: 64, max: 200, color: "#0000ff" }, { name: "Green", min: 201, max: 255, color: "#00ff00" }]);
+      expect(corrections.flatMap(({ lost, carried }) => [...lost, ...carried]).filter((row) => row.includes("case"))).to.deep.equal([]);
+      expect(slots).to.deep.equal({ 64: { off: true } });
+    });
+  });
+
   describe("only labels skip the review", () => {
     it("sends a preset change through the preview, which names the fixtures, with confirmShared for a private file shared between shows", async () => {
       secondShow();

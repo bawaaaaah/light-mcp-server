@@ -20,47 +20,39 @@ const exactMode = (def: FixtureDefinition, name: string): FixtureMode | undefine
   return modes.length === 1 ? modes[0] : undefined;
 };
 
-/** The capability of the edited channel standing for an old one: same position in an unchanged count, else
- * the only one of the same, unique, name. */
-function counterpart(before: readonly FixtureCapability[], after: readonly FixtureCapability[], index: number): FixtureCapability | undefined {
-  if (before.length === after.length) return after[index];
-  const name = before[index]?.name;
-  const same = (caps: readonly FixtureCapability[]) => caps.filter((cap) => cap.name === name);
-  return name !== undefined && same(before).length === 1 && same(after).length === 1 ? same(after)[0] : undefined;
+/** Where a wheel slot's range goes, followed by its DMX values: a range of the edited channel starting at the
+ * same value keeps the key; otherwise the only range overlapping the old one takes it. */
+function followRange(range: FixtureCapability, after: readonly FixtureCapability[]): number | undefined {
+  if (after.some((cap) => cap.min === range.min)) return range.min;
+  const overlapping = after.filter((cap) => cap.min <= range.max && cap.max >= range.min);
+  return overlapping.length === 1 ? overlapping[0]!.min : undefined;
 }
 
+/** A key that cannot follow its range is dropped once the operator agrees: it must not land on another slot. */
 function carryWheel(old: FixtureDefinition, definition: FixtureDefinition, wheel: WheelOverrides, carried: string[], lost: string[]): WheelOverrides {
   const slots = wheel.slots;
   if (!slots) return wheel;
   const wheels = [...old.channels.values()].filter((channel) => channel.attribute === "colorWheel");
-  const next: NonNullable<WheelOverrides["slots"]> = {};
-  const moves = new Map<string, string>();
+  const moves = new Map<string, string | undefined>();
   for (const key of Object.keys(slots)) {
-    const targets = new Set<string>();
-    let found = false;
-    let unknown = false;
+    const targets = new Set<string | undefined>();
     for (const channel of wheels) {
-      const index = channel.capabilities.findIndex((cap) => cap.min === Number(key));
-      if (index < 0) continue;
-      found = true;
+      const range = channel.capabilities.find((cap) => cap.min === Number(key));
+      if (!range) continue;
       const now = definition.channels.get(channel.name);
-      const match = now?.attribute === "colorWheel" ? counterpart(channel.capabilities, now.capabilities, index) : undefined;
-      if (match) targets.add(String(match.min));
-      else unknown = true;
+      const to = now?.attribute === "colorWheel" ? followRange(range, now.capabilities) : undefined;
+      targets.add(to === undefined ? undefined : String(to));
     }
     // A key no range of the old wheel starts at was already without effect: left as it is.
-    if (!found || (!unknown && targets.size === 1 && targets.has(key))) continue;
-    if (unknown || targets.size !== 1) lost.push(say(`case de roue ${key}`, `wheel slot ${key}`));
-    else moves.set(key, [...targets][0]!);
+    if (targets.size) moves.set(key, targets.size === 1 ? [...targets][0] : undefined);
   }
-  const taken = new Set(Object.keys(slots).filter((key) => !moves.has(key)));
+  const next: NonNullable<WheelOverrides["slots"]> = {};
+  const stays = (key: string) => !moves.has(key) || moves.get(key) === key;
   for (const [key, value] of Object.entries(slots)) {
-    const to = moves.get(key);
-    if (to === undefined) next[key] = value;
-    else if (taken.has(to) || Object.hasOwn(next, to)) {
-      lost.push(say(`case de roue ${key}`, `wheel slot ${key}`));
-      next[key] = value;
-    } else {
+    const to = stays(key) ? key : moves.get(key);
+    if (to === key) next[key] = value;
+    else if (to === undefined || (Object.hasOwn(slots, to) && stays(to)) || Object.hasOwn(next, to)) lost.push(say(`case de roue ${key}`, `wheel slot ${key}`));
+    else {
       next[to] = value;
       carried.push(say(`case de roue ${key} → ${to}`, `wheel slot ${key} → ${to}`));
     }
