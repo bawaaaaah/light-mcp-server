@@ -89,28 +89,41 @@ function SaveWindow({ scope, whenIdle, onClose }: { scope: PadSaveScope; whenIdl
     if (!loaded || offered.current) return;
     offered.current = true;
     setName(nextPositionName(positions, w.padDefaultName));
-    window.requestAnimationFrame(() => input.current?.select());
+    window.requestAnimationFrame(() => {
+      input.current?.focus();
+      input.current?.select();
+    });
   }, [loaded, positions, w.padDefaultName]);
   const names = scope.heads.map((h) => h.name).join(", ");
-  const who = scope.group
-    ? w.padHeadsGroup.replace("{name}", () => quoted(t, scope.groupName ?? scope.group!)).replace("{names}", () => names)
+  const group = scope.group;
+  const groupName = group ? (scope.groupName ?? group) : undefined;
+  const who = groupName
+    ? w.padHeadsGroup.replace("{name}", () => quoted(t, groupName)).replace("{names}", () => names)
     : scope.heads.length === 1
       ? w.padHeadsOne.replace("{name}", () => quoted(t, scope.heads[0]!.name))
       : w.padHeadsAll.replace("{names}", () => names);
   /** Back to the name, all of it selected: typed over at once. */
-  const toName = () => window.requestAnimationFrame(() => input.current?.select());
+  const toName = () =>
+    window.requestAnimationFrame(() => {
+      input.current?.focus();
+      input.current?.select();
+    });
+  /** The name is what is wrong (empty, taken by a point, no head held to replace, or declined): said on the field too. */
+  const [nameWrong, setNameWrong] = useState(false);
+  /** A problem with the name: said, the field marked invalid, the name selected to be typed over. */
+  const wrongName = (message: string): void => {
+    setProblem(message);
+    setNameWrong(true);
+    toName();
+  };
+  /** The window's name: its group, else its heads (their count beyond three). */
+  const title = w.padSaveTitle.replace("{name}", () => (groupName ? quoted(t, groupName) : scope.heads.length > 3 ? w.padHeadsCount.replace("{n}", String(scope.heads.length)) : names));
 
   const save = async () => {
     const typed = name.trim();
-    if (!typed) {
-      toName();
-      return setProblem(w.nameRequired);
-    }
+    if (!typed) return wrongName(w.nameRequired);
     const taken = positionNamed(positions, typed);
-    if (taken?.kind === "point") {
-      toName();
-      return setProblem(w.padExistsPoint.replace("{name}", () => quoted(t, taken.name)));
-    }
+    if (taken?.kind === "point") return wrongName(w.padExistsPoint.replace("{name}", () => quoted(t, taken.name)));
     setBusy(true);
     try {
       // still sending after a second: nothing is saved, rather than a position the pad has already left
@@ -125,10 +138,7 @@ function SaveWindow({ scope, whenIdle, onClose }: { scope: PadSaveScope; whenIdl
           const head = now(h.id);
           return head !== undefined && head.manual !== null && head.recalled !== taken.id;
         });
-        if (!held.length) {
-          toName();
-          return setProblem(w.padNoneHeld.replace("{name}", () => quoted(t, taken.name)));
-        }
+        if (!held.length) return wrongName(w.padNoneHeld.replace("{name}", () => quoted(t, taken.name)));
         const kept = scope.heads.filter((h) => !held.includes(h));
         const recalledBy = holding(taken.id, everyHead).map((id) => now(id)?.name ?? id);
         const question = [
@@ -139,12 +149,10 @@ function SaveWindow({ scope, whenIdle, onClose }: { scope: PadSaveScope; whenIdl
         if (!(await ask(question.join("\n"), { yes: w.padReplace }))) {
           // not replaced: another name, free, offered in its place
           setName(nextPositionName(positions, w.padDefaultName));
-          setProblem(w.padOtherName.replace("{name}", () => quoted(t, taken.name)));
-          toName();
-          return;
+          return wrongName(w.padOtherName.replace("{name}", () => quoted(t, taken.name)));
         }
       }
-      const heads = scope.group ? { group: scope.group } : { fixtures: scope.heads.map((h) => h.id) };
+      const heads = group ? { group } : { fixtures: scope.heads.map((h) => h.id) };
       // the name goes with the id: a position renamed while the question was open keeps the name it was asked about
       const reply = await cmd<SaveReply>("position.preset.save", taken ? { id: taken.id, name: taken.name, fixtures: held.map((h) => h.id) } : { name: typed, ...heads });
       showLockToast((taken ? w.padReplaced : w.padSaved).replace("{name}", () => quoted(t, reply.position.name)), "neutral");
@@ -159,7 +167,7 @@ function SaveWindow({ scope, whenIdle, onClose }: { scope: PadSaveScope; whenIdl
   };
 
   return (
-    <Modal label={w.padSaveTitle.replace("{name}", () => names)} className="narrow pad-save-position" onClose={busy ? undefined : onClose}>
+    <Modal label={title} className="narrow pad-save-position" onClose={busy ? undefined : onClose}>
       <form
         aria-label={w.padSave}
         onSubmit={(e) => {
@@ -170,11 +178,12 @@ function SaveWindow({ scope, whenIdle, onClose }: { scope: PadSaveScope; whenIdl
         <h3>{w.padSave}</h3>
         <label className="field">
           <span>{t.name}</span>
-          <input ref={input} value={name} aria-required="true" aria-invalid={problem === w.nameRequired || undefined} onChange={(e) => (setName(e.target.value), setProblem(""))} />
+          <input ref={input} value={name} aria-required="true" aria-invalid={nameWrong || undefined} onChange={(e) => (setName(e.target.value), setProblem(""), setNameWrong(false))} />
         </label>
         <p className="hint" data-testid="pad-save-heads">{who}</p>
         <small className="hint">{w.captureHelp}</small>
-        <EditorActions saveDisabled={busy || !loaded} onClose={onClose} error={problem} />
+        {/* « Fermer » waits for the save under way: closing would hide its answer (a refusal, or the busy pad) */}
+        <EditorActions saveDisabled={busy || !loaded} closeDisabled={busy} onClose={onClose} error={problem} />
       </form>
     </Modal>
   );

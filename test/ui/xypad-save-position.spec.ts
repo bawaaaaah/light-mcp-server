@@ -92,6 +92,9 @@ async function tapPad(page: Page, cell: Locator, x: number, y: number): Promise<
   await page.mouse.click(box.x + box.width * x, box.y + box.height * y);
 }
 
+/** Whether the whole of a text field is selected (typed over at once). */
+const selectedWhole = (input: Locator) => input.evaluate((el) => (el as HTMLInputElement).selectionStart === 0 && (el as HTMLInputElement).selectionEnd === (el as HTMLInputElement).value.length);
+
 /** The window opened by « Enregistrer la position ». */
 const saveWindow = (page: Page) => page.getByRole("dialog").filter({ has: page.getByRole("form", { name: "Enregistrer la position" }) });
 
@@ -111,6 +114,9 @@ test("a pad's position saved under the name offered, listed at once, recalled to
     const dialog = saveWindow(page);
     const name = dialog.getByRole("textbox", { name: "Nom" });
     await expect(name).toHaveValue(`Position ${count + 1}`);
+    await expect(name).toBeFocused();
+    await expect.poll(() => selectedWhole(name), { message: "the name offered, selected" }).toBe(true);
+    await expect(dialog).toHaveAttribute("aria-label", "Enregistrer la position : « Duo XY »");
     await expect(dialog.getByTestId("pad-save-heads")).toHaveText("Le groupe « Duo XY » : Lyre, Lyre B");
     await page.screenshot({ path: "test-results/xysave-window-1280.png" });
     await dialog.getByRole("button", { name: "Enregistrer", exact: true }).click();
@@ -156,6 +162,7 @@ test("a pad without a group saves every head it drives", async ({ page }) => {
       await cell.getByRole("button", { name: "Enregistrer la position" }).click();
       const dialog = saveWindow(page);
       await expect(dialog.getByTestId("pad-save-heads")).toHaveText("Toutes les lyres du pad : Lyre, Lyre B, Lyre C");
+      await expect(dialog).toHaveAttribute("aria-label", "Enregistrer la position : Lyre, Lyre B, Lyre C");
       await dialog.getByRole("textbox", { name: "Nom" }).fill("Tout XY");
       await dialog.getByRole("button", { name: "Enregistrer", exact: true }).click();
       await expect(page.getByTestId("lock-toast")).toHaveText("Position « Tout XY » enregistrée");
@@ -184,6 +191,12 @@ test("a name already taken asks before replacing for the pad's heads, or offers 
     await name.fill("point xy");
     await dialog.getByRole("button", { name: "Enregistrer", exact: true }).click();
     await expect(dialog.getByRole("alert")).toHaveText("« Point XY » est un point de la scène : il ne se remplace pas par des pan/tilt. Choisir un autre nom.");
+    await expect(name).toHaveAttribute("aria-invalid", "true");
+    await expect(name, "back on the name, after the press on « Enregistrer »").toBeFocused();
+    await expect.poll(() => selectedWhole(name)).toBe(true);
+    await name.press("End");
+    await name.type(" ");
+    await expect(name, "typing clears it").not.toHaveAttribute("aria-invalid");
     // the same name written otherwise: asked; « Annuler » offers another name, nothing changes
     await name.fill("  face xy ");
     await dialog.getByRole("button", { name: "Enregistrer", exact: true }).click();
@@ -194,6 +207,9 @@ test("a name already taken asks before replacing for the pad's heads, or offers 
     await expect(ask).toHaveCount(0);
     await expect(name).toHaveValue(offered);
     await expect(dialog.getByRole("alert")).toHaveText("« Face XY » existe déjà : un autre nom est proposé.");
+    await expect(name).toHaveAttribute("aria-invalid", "true");
+    await expect(name).toBeFocused();
+    await expect.poll(() => selectedWhole(name), { message: "the name offered, selected" }).toBe(true);
     expect((await listed(page)).find((p) => p.id === "xysave-face")!.values).toEqual({ spot: { pan: 0.1, tilt: 0.1 }, "spot-c": { pan: 0.9, tilt: 0.9 } });
     // asked again, replaced: the pad's heads take the new values, « Lyre C » keeps its own; no second position
     await name.fill("Face XY");
@@ -284,6 +300,8 @@ test("replacing takes only the pad's heads held by hand: not one following a loo
         await name.fill("Face XY");
         await dialog.getByRole("button", { name: "Enregistrer", exact: true }).click();
         await expect(dialog.getByRole("alert")).toHaveText("Aucune lyre de ce pad n'est tenue à la main : seules les lyres placées au pad remplacent les valeurs de « Face XY ». Les placer au pad, ou choisir un autre nom.");
+        await expect(name).toHaveAttribute("aria-invalid", "true");
+        await expect(dialog).toHaveAttribute("aria-label", "Enregistrer la position : 4 lyres");
         await expect(page.locator(".ask-confirm")).toHaveCount(0);
         await dialog.getByRole("button", { name: "Fermer" }).click();
         // every head at the pad, then: B handed back to its look's circle, C handed back and frozen hard, D recalled to « Face XY »
@@ -341,7 +359,9 @@ test("a pad still sending saves nothing and says so; once its write has landed, 
       const dialog = saveWindow(page);
       await dialog.getByRole("textbox", { name: "Nom" }).fill("Attente XY");
       await dialog.getByRole("button", { name: "Enregistrer", exact: true }).click();
+      await expect(dialog.getByRole("button", { name: "Fermer" }), "« Fermer » waits for the save under way").toBeDisabled();
       await expect(dialog.getByRole("alert")).toHaveText("Le pad envoie encore, réessayez.", { timeout: 2000 });
+      await expect(dialog.getByRole("button", { name: "Fermer" }), "free again once answered").toBeEnabled();
       expect((await listed(page)).length, "nothing saved").toBe(before);
       release();
       await expect.poll(async () => Math.round(((await sentOf(page, "spot-b"))?.pan ?? 0) * 10)).toBe(7);
