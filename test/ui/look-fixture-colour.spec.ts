@@ -145,8 +145,13 @@ test.describe("fourteen fixtures", () => {
       const frame = editor.locator("details.fixture-colour");
       const summary = frame.locator("summary");
       await expect(frame).not.toHaveAttribute("open", /.*/);
-      await expect(summary).toHaveText("Couleur par appareil — 2 éteints, 1 laissé");
+      await expect(summary).toHaveText("Couleur par appareil (14 appareils) — 2 éteints, 1 laissé");
       await summary.scrollIntoViewIfNeeded();
+      // on two lines at 375 px, the text keeps its own column beside the triangle
+      const text = (await summary.locator("span").boundingBox())!;
+      const box = (await summary.boundingBox())!;
+      expect(text.x, "the summary's text never under its triangle").toBeGreaterThan(box.x + 6);
+      if (width < 600) expect(text.height, "two lines at 375 px").toBeGreaterThan(20);
       await shot(page, `many-${width}-closed`);
 
       // the keyboard: the summary opens the frame, Tab reaches the first fixture's checked choice, the arrows move it
@@ -155,12 +160,13 @@ test.describe("fourteen fixtures", () => {
       await expect(frame).toHaveAttribute("open", "");
       const rows = frame.locator(".fixture-colour-row");
       await expect(rows).toHaveCount(14);
+      await expect(frame.locator(".fixture-colour-scroll"), "more fixtures below: the list fades out").toHaveClass(/more/);
       const fourth = rows.nth(3).getByRole("radiogroup");
       await fourth.getByRole("radio", { name: "Couleur du look" }).focus();
       await page.keyboard.press("ArrowRight");
       await expect(fourth.getByRole("radio", { name: "Éteint" })).toBeFocused();
       await expect(fourth.getByRole("radio", { name: "Éteint" })).toHaveAttribute("aria-checked", "true");
-      await expect(summary).toHaveText("Couleur par appareil — 3 éteints, 1 laissé");
+      await expect(summary).toHaveText("Couleur par appareil (14 appareils) — 3 éteints, 1 laissé");
 
       // one row per fixture: the name and its three choices side by side, the choices on one line
       for (const k of [0, 13]) {
@@ -180,11 +186,14 @@ test.describe("fourteen fixtures", () => {
         await expect(first, "the full one as its name and title").toHaveAttribute("aria-label", "Laisser aux autres looks");
         await expect(first).toHaveAttribute("title", "Laisser aux autres looks");
       }
-      await rows.nth(0).scrollIntoViewIfNeeded();
+      await expect(frame.locator(".fixture-colour-scroll"), "at the end of the list: no fade").not.toHaveClass(/more/);
+      await frame.locator(".fixture-colour-list").evaluate((el) => el.scrollTo({ top: 0 }));
+      await expect(frame.locator(".fixture-colour-scroll")).toHaveClass(/more/);
+      await summary.scrollIntoViewIfNeeded();
       await shot(page, `many-${width}-open`);
 
       await frame.getByRole("button", { name: "Tout remettre à la couleur du look" }).click();
-      await expect(summary).toHaveText("Couleur par appareil — tous en couleur du look");
+      await expect(summary).toHaveText("Couleur par appareil (14 appareils) — tous en couleur du look");
     });
   }
 });

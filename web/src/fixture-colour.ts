@@ -37,3 +37,17 @@ export function choiceCounts(choices: FixtureColour | undefined): { off: number;
   const values = Object.values(choices ?? {});
   return { off: values.filter((v) => v === "off").length, others: values.filter((v) => v === "others").length };
 }
+
+/**
+ * The colours the stage preview shows per fixture (canvas-blocks fixtureColors) with the choices applied by fixture id:
+ * a fixture turned off black on every head, one left to the other looks taken out.
+ */
+export function withChoices(colours: Record<string, string[]>, choices: FixtureColour | undefined): Record<string, string[]> {
+  if (!choices) return colours;
+  const out: Record<string, string[]> = {};
+  for (const [id, heads] of Object.entries(colours)) {
+    if (choices[id] === "others") continue;
+    out[id] = choices[id] === "off" ? heads.map(() => "#000000") : heads;
+  }
+  return out;
+}

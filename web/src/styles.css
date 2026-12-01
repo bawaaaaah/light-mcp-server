@@ -7973,9 +7973,17 @@ button.position-button.on {
 .dimmer-alone-warning { flex-basis: 100%; margin: 0; color: var(--warn); overflow-wrap: anywhere; }
 /* « Couleur par appareil »: a frame closed by default, its summary styled as the editor's sections */
 .fixture-colour { border: 1px solid var(--line); border-radius: 8px; margin: 0.6rem 0; padding: 0 0.8em; min-width: 0; }
-.fixture-colour > summary { cursor: pointer; padding-block: 0.65rem; font-size: 0.8rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+/* its own triangle beside the text: a summary on two lines never wraps under it */
+.fixture-colour > summary { display: flex; gap: 0.45em; align-items: baseline; list-style: none; cursor: pointer; padding-block: 0.65rem; font-size: 0.8rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.fixture-colour > summary::-webkit-details-marker { display: none; }
+.fixture-colour > summary::before { content: "▸"; flex: none; }
+.fixture-colour[open] > summary::before { content: "▾"; }
 .fixture-colour > .hint { margin: 0 0 0.5em; }
-.fixture-colour-list { max-height: 18em; overflow-y: auto; min-width: 0; }
+.fixture-colour-scroll { position: relative; }
+.fixture-colour-list { max-height: min(60vh, 28em); overflow-y: auto; min-width: 0; }
+/* more fixtures below: the bottom of the list fades out */
+.fixture-colour-scroll.more::after { content: ""; position: absolute; inset: auto 0 0 0; height: 2.2em; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--panel)); }
+.fixture-colour-note { grid-column: 2; margin: 0; }
 /* a fixed name column, the name wrapping; one fixture per row, a line between them */
 .fixture-colour-row { display: grid; grid-template-columns: minmax(6em, 11em) minmax(0, 1fr); align-items: center; gap: 0.3em 0.8em; padding: 0.35em 0; border-top: 1px solid var(--line); }
 .fixture-colour-row:first-child { border-top: none; }
@@ -7988,6 +7996,9 @@ button.position-button.on {
   .fixture-colour-choice button { padding-inline: 0.45em; }
   .fixture-colour-choice .choice-long { display: none; }
   .fixture-colour-choice .choice-short { display: inline; }
+}
+@media (pointer: coarse) {
+  .fixture-colour-choice button, .fixture-colour-reset { min-height: 44px; }
 }
 /* the preview: a fixture turned off reads apart from the page (an outline and a ✕), one left to the others keeps its stripes */
 .preview .cell.choice-off,

@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { canvasFixtures, choiceCounts, keptChoices } from "../web/src/fixture-colour.js";
+import { canvasFixtures, choiceCounts, keptChoices, withChoices } from "../web/src/fixture-colour.js";
 
 /** The look editor's « Couleur par appareil » (web/src/fixture-colour.ts): the fixtures offered, the choices kept, the summary. */
 describe("web: the colour choice per fixture of the look editor", () => {
@@ -28,5 +28,11 @@ describe("web: the colour choice per fixture of the look editor", () => {
   it("counts the fixtures turned off and those left to the others", () => {
     expect(choiceCounts({ a: "off", b: "off", c: "others" })).to.deep.equal({ off: 2, others: 1 });
     expect(choiceCounts(undefined)).to.deep.equal({ off: 0, others: 0 });
+  });
+
+  it("applies the choices to the stage preview by fixture id: black heads for « off », none for « others »", () => {
+    const colours = { a: ["#ff0000", "#00ff00"], b: ["#0000ff"], c: ["#ffffff"] };
+    expect(withChoices(colours, { a: "off", b: "others" })).to.deep.equal({ a: ["#000000", "#000000"], c: ["#ffffff"] });
+    expect(withChoices(colours, undefined)).to.equal(colours);
   });
 });

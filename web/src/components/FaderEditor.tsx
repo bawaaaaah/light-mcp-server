@@ -36,6 +36,8 @@ export interface FixtureChannels {
   color?: string;
   /** Manufacturer and model (two models may cut a channel of the same name differently). */
   model?: string;
+  /** False when « Éteint » (look.fixtureColour) cannot turn it off: no dimmer, no colour, no shutter with a closed value. */
+  turnsOff?: false;
   /** ranges: the named functions of a channel cut into several (a mode, a colour preset, a macro). */
   channels: { offset: number; name: string; attribute: string; dimmer?: boolean; color?: string; ranges?: NamedRange[] }[];
 }

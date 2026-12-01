@@ -34,7 +34,7 @@ import { allWeightsZero, HEIGHT_MAX, lastName, NEW_PATH, PATH_STOP_LIMIT, PathEd
 import { SegmentedRadio } from "./SegmentedRadio";
 import { SubLookEditor } from "./SubLookEditor";
 import { FixtureColourChoices } from "./FixtureColourChoices";
-import { canvasFixtures, keptChoices, type FixtureColour } from "../fixture-colour";
+import { canvasFixtures, keptChoices, withChoices, type FixtureColour } from "../fixture-colour";
 import { cellTargets } from "../canvas-edit-view";
 import { cellChoices } from "../../../src/plugins/light/show/fixture-colour";
 import { Modal } from "./Modal";
@@ -96,6 +96,9 @@ interface Named {
   /** A fixture's place on the stage. */
   position?: { x: number; y: number; z: number };
 }
+
+/** A canvas as venue.canvas.list gives it: its cells and which fixture each drives. */
+type CanvasNamed = Named & { cells: number; render: CanvasRender[] };
 
 export function newLook(canvas: string): LookDraft {
   return { id: "", name: "", canvas, technique: { kind: "plat", color: "#ffffff" }, timing: { every: { beats: 1 }, attack: 0, order: "loop", entryFade: 0, exitFade: 0 }, manualOnly: false, noCut: false, danger: false, tags: [] };
@@ -431,7 +434,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   };
   const isNew = !look.id;
   const [kinds, setKinds] = useState<{ kind: string; schema: JsonSchema }[]>([]);
-  const [canvases, setCanvases] = useState<Named[]>([]);
+  const [canvases, setCanvases] = useState<CanvasNamed[]>([]);
   const [palettes, setPalettes] = useState<Named[]>([]);
   const [groups, setGroups] = useState<Named[]>([]);
   const [fixtures, setFixtures] = useState<Named[]>([]);
@@ -563,7 +566,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
 
   useEffect(() => {
     void cmd<{ kind: string; schema: JsonSchema }[]>("look.techniques").then(setKinds);
-    void cmd<Named[]>("venue.canvas.list").then(setCanvases);
+    void cmd<CanvasNamed[]>("venue.canvas.list").then(setCanvases);
     void cmd<Named[]>("palette.list").then(setPalettes);
     void cmd<(Named & { exclusive?: boolean; members?: { looks: string[] } })[]>("group.list").then((rows) => (setGroups(rows), setGroupRows(rows)));
     void cmd<Named[]>("venue.fixture.list").then(setFixtures).catch(() => undefined);
@@ -582,7 +585,9 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   const id = savedId ?? (isNew ? uniqueId(slug(look.name, "look"), existing) : look.id);
   const canvas = canvases.find((c) => c.id === look.canvas);
   // the fixtures of the canvas that have a light channel (a dimmer, a colour, a shutter): those a colour choice can turn off
-  const onCanvas = useMemo(() => (canvas?.render ? canvasFixtures(canvas.cells ?? 0, canvas.render, fixtureChannels) : undefined), [canvas, fixtureChannels]);
+  const onCanvas = useMemo(() => (canvas ? canvasFixtures(canvas.cells, canvas.render, fixtureChannels) : undefined), [canvas, fixtureChannels]);
+  /** Those « Éteint » cannot turn off (no dimmer, colour or closed shutter): the choice is disabled there. */
+  const cannotTurnOff = useMemo(() => new Set(fixtureChannels.filter((f) => f.turnsOff === false).map((f) => f.id)), [fixtureChannels]);
   const fixtureNames = useMemo(() => new Map(fixtures.map((f) => [f.id, f.name])), [fixtures]);
   // the colour choices go with a colour technique only, on the fixtures of the canvas chosen (another canvas drops the others)
   const draft = useMemo(() => {
@@ -591,7 +596,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
     return { ...rest, id: id || "look", ...(fixtureColour ? { fixtureColour } : {}) };
   }, [look, id, onCanvas]);
   /** Per cell, the choice every fixture it drives shares (« off », « others »): the preview marks it. */
-  const choiceMarks = useMemo(() => (draft.fixtureColour && canvas?.render ? cellChoices(draft, cellTargets(canvas.cells ?? 0, canvas.render)) : []), [draft, canvas]);
+  const choiceMarks = useMemo(() => (draft.fixtureColour && canvas ? cellChoices(draft, cellTargets(canvas.cells, canvas.render)) : []), [draft, canvas]);
   const movementGroup = look.move?.group;
   const [groupHeads, setGroupHeads] = useState<{ group: string; heads: Named[] }>();
   useEffect(() => {
@@ -668,7 +673,8 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   const [onStage, setOnStage] = useState(false);
   const frozen = useFrozenPreview(preview, look.timing, tempo?.bpm ?? 120);
   const frame = usePreviewFrame(preview, look.timing, tempo?.bpm ?? 120, frozen);
-  const stageColors = useMemo(() => (onStage ? fixtureColors(frame, canvas?.render ?? []) : undefined), [onStage, frame, canvas]);
+  // the cells projected onto the fixtures, then each fixture's choice by its id: « off » black on every head, « others » left out
+  const stageColors = useMemo(() => (onStage ? withChoices(fixtureColors(frame, canvas?.render ?? []), draft.fixtureColour) : undefined), [onStage, frame, canvas, draft.fixtureColour]);
   // one grid for the strip, the names and the steps: the number, a column per cell, duplicate and delete
   const grid = { "--step-columns": `var(--step-index-width, 2em) repeat(${cells}, minmax(0.4em, 1.6em)) 2.2em 2.2em` } as CSSProperties;
 
@@ -854,7 +860,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
           {preview.topology !== "grid" && <BlockNames blocks={shown.blocks} />}
           <LookPreview preview={preview} frame={frame} label={t.preview} order={shown.order} starts={starts} marks={choiceMarks} />
           {choiceMarks.some(Boolean) && (
-            <p className="fixture-colour-legend hint" aria-label={t.fixtureColour.legend}>
+            <p className="fixture-colour-legend hint" role="group" aria-label={t.fixtureColour.legend}>
               {choiceMarks.includes("off") && <span><span className="legend-cell choice-off" aria-hidden="true" /> {t.fixtureColour.legendOff}</span>}
               {choiceMarks.includes("others") && <span><span className="legend-cell cell free" aria-hidden="true" /> {t.fixtureColour.legendOthers}</span>}
             </p>
@@ -965,7 +971,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
         />
       )}
       {look.technique.kind !== "aucune" && onCanvas && (
-        <FixtureColourChoices fixtures={onCanvas} names={fixtureNames}
+        <FixtureColourChoices fixtures={onCanvas} names={fixtureNames} cannotTurnOff={cannotTurnOff}
           value={keptChoices(look.fixtureColour, onCanvas)} onChange={(fixtureColour) => set({ fixtureColour })} />
       )}
       {synced && (
