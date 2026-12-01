@@ -140,10 +140,15 @@ describe("raw channels: the dimmer is one function", () => {
     expect(targetsNamed([...world, withMaster, unclear], ["a", "m", "u"], DIMMER_FUNCTION).map(({ target }) => target)).to.deep.equal([{ fixture: "a", offset: 7 }, { fixture: "m", offset: 2 }]);
   });
 
+  it("tells fixtures of the same name apart by their id", () => {
+    const twin = (id: string): FixtureInfo => ({ id, name: "Spot", channels: [{ offset: 0, name: "Zoom", attribute: "other" }] });
+    expect(missingFor([twin("t1"), twin("t2")], ["t1", "t2"], "Dimmer")).to.deep.equal([{ id: "t1", name: "Spot" }, { id: "t2", name: "Spot" }]);
+  });
+
   it("tells a fixture a name leaves out, with the dimmer it has instead", () => {
-    expect(missingFor(world, ["a", "d"], "Dimmer")).to.deep.equal([{ fixture: "Spot 1", alike: "Dimmer 1" }]);
+    expect(missingFor(world, ["a", "d"], "Dimmer")).to.deep.equal([{ id: "d", name: "Spot 1", alike: "Dimmer 1" }]);
     expect(missingFor(world, ["a", "d"], "Gobo Wheel")).to.deep.equal([]);
-    expect(missingFor(world, ["a", "c"], "Gobo Wheel")).to.deep.equal([{ fixture: "Barre" }]);
+    expect(missingFor(world, ["a", "c"], "Gobo Wheel")).to.deep.equal([{ id: "c", name: "Barre" }]);
   });
 });
 

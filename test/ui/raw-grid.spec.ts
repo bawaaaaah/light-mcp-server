@@ -162,6 +162,73 @@ test.describe("the raw channels grid, after the interface review", () => {
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
   });
 
+  test("4. the DCA line reads each dimmer once, and is left out (with a note) when the read fails", async ({ page, request }) => {
+    await command(request, "group.put", { group: { id: "rg-dca", name: "RG Spots", members: { fixtures: ["rg-a", "rg-b"], looks: [], groups: [] }, master: { level: 0.5, mute: false } } });
+    const reads: number[] = [];
+    await page.route("**/commands/dmx.explain", (route) => {
+      reads.push((route.request().postDataJSON() as { channel: number }).channel);
+      return route.continue();
+    });
+    await loginWithPin(page);
+    await openTemplate(page, "Gradateur seul");
+    const editor = page.locator(".look-editor");
+    await editor.getByRole("checkbox", { name: "Gobo Un" }).check();
+    await expect(editor.locator(".raw-doses")).toHaveText("Dosé par le DCA « RG Spots » (50 %)");
+    for (let again = 0; again < 2; again++) {
+      await editor.getByRole("checkbox", { name: "Gobo Deux" }).check();
+      await expect(editor.locator(".raw-doses")).toBeVisible();
+      await editor.getByRole("checkbox", { name: "Gobo Deux" }).uncheck();
+    }
+    await expect.poll(() => reads.filter((channel) => channel === 307).length).toBe(1); // Gobo Un's dimmer, read once however often the look changes
+    expect(reads.filter((channel) => channel === 327).length).toBe(1);
+    // a failing read: no line, and a note in the console
+    await page.unroute("**/commands/dmx.explain");
+    await page.route("**/commands/dmx.explain", (route) => route.fulfill({ status: 500, json: { ok: false, error: "boom" } }));
+    const notes: string[] = [];
+    page.on("console", (message) => { if (message.type() === "warning") notes.push(message.text()); });
+    await editor.getByRole("checkbox", { name: "Spot 1" }).check();
+    await expect.poll(() => notes.some((note) => note.includes("dmx.explain failed"))).toBe(true);
+    await expect(editor.locator(".raw-doses")).toHaveCount(0);
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
+  test("5. the status region is always there and holds the lists, instead of being the list", async ({ page, request }) => {
+    await command(request, "group.put", { group: { id: "rg-dca", name: "RG Spots", members: { fixtures: ["rg-a"], looks: [], groups: [] }, master: { level: 0.5, mute: false } } });
+    await loginWithPin(page);
+    await openTemplate(page, "Gradateur seul");
+    const editor = page.locator(".look-editor");
+    await expect(editor.locator(".raw-channels div[role=status]")).toHaveCount(1); // there before anything is announced in it
+    await editor.getByRole("checkbox", { name: "Gobo Un" }).check();
+    await expect(editor.locator(".raw-channels div[role=status] ul.raw-doses")).toHaveCount(1);
+    await expect(editor.locator("ul.raw-doses[role]")).toHaveCount(0);
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
+  test("6. a fixture named like a replacement pattern is shown as it is named", async ({ page, request }) => {
+    await command(request, "venue.fixture.put", { fixture: { id: "rg-d", name: "Sp$&t", manufacturer: "Test", model: "Dimmer One Spot", mode: "Standard", universe: 2, address: 360 } });
+    try {
+      await loginWithPin(page);
+      await openTemplate(page, "Gradateur seul");
+      const editor = page.locator(".look-editor");
+      for (const name of ["Gobo Un", "Sp$&t"]) await editor.getByRole("checkbox", { name }).check();
+      await editor.getByLabel("canal", { exact: true }).selectOption("Dimmer");
+      await expect(editor.locator(".raw-missing")).toHaveText("Sp$&t : pas de « Dimmer » (il a « Dimmer 1 »)");
+      await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+    } finally {
+      await command(request, "venue.fixture.delete", { id: "rg-d" });
+    }
+  });
+
+  test("8. the « DMX » label is at least 12 px", async ({ page }) => {
+    await loginWithPin(page);
+    await openTemplate(page, "Gradateur seul");
+    const editor = page.locator(".look-editor");
+    await editor.getByRole("checkbox", { name: "Gobo Un" }).check();
+    const size = await editor.locator(".raw-byte-label").first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    expect(size).toBeGreaterThanOrEqual(12);
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  });
+
   test("5. a gobo look lists the optics first, « 3 sur 5 » for the fixtures, a number only for a duplicated name", async ({ page }) => {
     await loginWithPin(page);
     await openTemplate(page, "Gobo / optique seul");

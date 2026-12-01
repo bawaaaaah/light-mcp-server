@@ -193,14 +193,14 @@ export function channelsByName(all: readonly FixtureInfo[], picked: readonly str
 }
 
 /** The fixtures a choice leaves out, each with the dimmer it has under another name when the choice is a dimmer. */
-export function missingFor(all: readonly FixtureInfo[], picked: readonly string[], name: string): { fixture: string; alike?: string }[] {
+export function missingFor(all: readonly FixtureInfo[], picked: readonly string[], name: string): { id: string; name: string; alike?: string }[] {
   const has = new Set(targetsNamed(all, picked, name).map(({ target }) => target.fixture));
   const dimmerChoice = name === DIMMER_FUNCTION || targetsNamed(all, picked, name).some(({ channel }) => channel.attribute === "intensity");
   return picked.flatMap((id) => {
     const fixture = all.find((f) => f.id === id);
     if (!fixture || has.has(id)) return [];
     const alike = dimmerChoice ? dimmerOf(fixture)?.name : undefined;
-    return [{ fixture: fixture.name, ...(alike ? { alike } : {}) }];
+    return [{ id, name: fixture.name, ...(alike ? { alike } : {}) }];
   });
 }
 
