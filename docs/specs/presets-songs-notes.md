@@ -64,6 +64,7 @@ Chant {
 - Liste ordonnée de chants avec suivant et précédent (MIDI, OSC), sélection par Program Change ou par le canal réservé.
 - Le chant courant est publié sur `light:song`.
 - Éditeur de setlist (v1) : nom, ajout de chants, ordre.
+- **Supprimer, ou revenir à « aucune setlist en régie »** (2026-12-01) : `setlist.delete` (droit `show:write`, profil `design`) supprime la setlist, jamais ses chants ; sa dernière copie reste dans l'historique comme celle des autres collections (`history.deleted` et `history.restore` avec la collection `setlists`, qui la remet dans la liste, pas en régie). `setlist.select` avec un identifiant **vide** (`""`) désélectionne : la régie n'a plus de setlist (`song.state.setlist` disparaît, l'événement `light:song` est publié), le chant courant reste tel quel, et `setlist.next` / `setlist.prev` sont refusés jusqu'à ce qu'on en choisisse une. Supprimer la setlist en régie fait la même chose ; en supprimer une autre ne touche pas à la régie. Page **Chants** : le sélecteur propose « Aucune setlist » (seulement quand une setlist est en régie), « Supprimer la setlist » (droit `show:write`) demande confirmation dans la fenêtre intégrée `askConfirm` (jamais le `confirm` du navigateur), et « Récemment supprimés » rend une setlist supprimée.
 
 ### Exports
 - **Feuille de conduite** (Markdown/PDF) : par chant, les sections, le bouton et la note, le repère, la tonalité, le BPM, l'arc d'énergie et les sécurités.
