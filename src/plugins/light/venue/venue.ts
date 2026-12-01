@@ -51,7 +51,7 @@ import { beamDirection, isHung } from "./orientation.js";
 import { landing, type Zone } from "./stage.js";
 import { say } from "../../../core/lang.js";
 import { slotAt, wheelFrame, wheelOf, type LookPaint, type Wheel, type WheelFrame, type WheelHeld } from "./color-wheel.js";
-import { brighter, darkAloneWrites, heldUnderDimmer, machineFade, rawLevelApplies, rawOver, rawValue, rgbwWhole, wholeColorAt, type CoarseFine, type Color, type FrameColors, type LooksMerge, type RawWrite } from "./frame-merge.js";
+import { brighter, colourCover, darkAloneWrites, givesColour, heldUnderDimmer, machineFade, rawLevelApplies, rawOver, rawValue, rgbwWhole, wholeColorAt, type CoarseFine, type Color, type ColourGivers, type FrameColors, type LooksMerge, type RawWrite } from "./frame-merge.js";
 import { composeTracks, motionOffsets, tracksOf, verbatimOffsets, type ResolvedTracks, type TrackLayer } from "./tracks.js";
 
 /** A range of logical degrees [from, to], from ≤ to (T8 stops). */
@@ -887,16 +887,18 @@ export class Venue {
       const isFunction = (offset: number, value: number): boolean => aboveCeiling(r.colourCeil, offset, value);
       const painted = frame.colors.get(patch.id);
       let gated = raws;
-      if (raws && [...raws.values()].some((writes) => writes.some((x) => x.darkAlone))) {
-        // a look that stays dark without a colour (look.dimmerAlone « dark »): its raw dimmer counts only as far as another
-        // look colours the fixture — paints it, writes one of its colours or its colour wheel (darkAloneWrites)
+      let darkAlone = false;
+      for (const writes of raws?.values() ?? []) for (const x of writes) if (x.darkAlone) darkAlone = true;
+      if (raws && darkAlone) {
+        // a look that stays dark without a colour (look.dimmerAlone « dark »): its raw dimmer counts only once another
+        // look colours the fixture — paints its body, writes one of its colours or its colour wheel (givesColour)
+        const givers: ColourGivers = { body: colorOffsets, wheel: r.wheel?.offset, isFunction };
         const colouring = new Map(frame.painted.get(patch.id) ?? []);
         for (const [offset, writes] of raws)
-          if (offset === r.wheel?.offset || colorOffsets.has(offset))
-            for (const x of writes) if (offset === r.wheel?.offset || (x.value > 0 && !isFunction(offset, x.value))) colouring.set(x.look, Math.max(colouring.get(x.look) ?? 0, x.weight));
-        const colour = Math.min(1, [...colouring.values()].reduce((sum, w) => sum + Math.max(0, w), 0));
+          for (const x of writes) if (givesColour(givers, offset, x.value)) colouring.set(x.look, Math.max(colouring.get(x.look) ?? 0, x.weight));
+        const cover = colourCover(colouring);
         gated = new Map([...raws].flatMap(([offset, writes]) => {
-          const kept = r.dimmers.includes(offset) ? darkAloneWrites(writes, colour) : writes;
+          const kept = r.dimmers.includes(offset) ? darkAloneWrites(writes, cover) : writes;
           return kept.length ? [[offset, kept] as const] : [];
         }));
       }

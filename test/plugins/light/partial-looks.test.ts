@@ -353,9 +353,10 @@ describe("partial looks: a dimmer look alone, white or dark (look.dimmerAlone)",
         advance(100);
         path.push(dmx().dim);
       }
-      expect(path[0]).to.be.at.most(10);
+      expect(path[0]).to.equal(0);
       expect(path.at(-1)).to.equal(153);
-      for (let k = 1; k < path.length; k++) expect(Math.abs(path[k]! - path[k - 1]!), `step ${k}: ${path.join(" ")}`).to.be.at.most(20);
+      // the value is dosed by the colour's weight: it climbs to its level, never past it
+      for (let k = 1; k < path.length; k++) expect(path[k]!, `step ${k}: ${path.join(" ")}`).to.be.within(path[k - 1]!, 153);
     });
   }
 });

@@ -61,12 +61,40 @@ export interface RawWrite {
 }
 
 /**
- * The raw dimmer writes of the looks that stay dark without a colour (look.dimmerAlone « dark »), on a fixture that
- * `colour` (0 to 1: the weight of what gives it a colour) colours: left out at 0, dosed by that weight above, so a
- * colour look fading in brings the dimmer with it instead of a jump. The other writes as they are.
+ * What gives a fixture a colour for a look staying dark without one (look.dimmerAlone « dark »), the one rule of
+ * venue.toDmx and composeTracks: a raw write on its colour wheel, or above 0 on a colour level of one of its full heads
+ * (`body`: not an accent head, a halo; not a function past a capped channel's ceiling). Painting counts through
+ * `paintsBody`.
  */
-export function darkAloneWrites(writes: readonly RawWrite[], colour: number): RawWrite[] {
-  return writes.flatMap((x) => (!x.darkAlone ? [x] : colour <= 0 ? [] : [colour >= 1 ? x : { ...x, weight: x.weight * colour }]));
+export interface ColourGivers {
+  body: ReadonlySet<number>;
+  wheel?: number | undefined;
+  isFunction: (offset: number, value: number) => boolean;
+}
+export const givesColour = (g: ColourGivers, offset: number, value: number): boolean =>
+  offset === g.wheel || (g.body.has(offset) && value > 0 && !g.isFunction(offset, value));
+/** A look's painting colours the fixture when it reaches a full head (head -1 is the whole fixture), not an accent head alone. */
+export const paintsBody = (heads: ReadonlyMap<number, unknown> | undefined, accent: ReadonlySet<number>): boolean =>
+  [...(heads?.keys() ?? [])].some((h) => !accent.has(h));
+
+/**
+ * The colour a fixture is given, from the weight of each look colouring it (look → weight): `present` as soon as one
+ * does, even at weight 0 (a colour look launched with a fade); `weight` their sum, at most 1 (a crossfade between two
+ * colour looks keeps 1).
+ */
+export function colourCover(weights: ReadonlyMap<string, number>): { present: boolean; weight: number } {
+  let sum = 0;
+  for (const w of weights.values()) sum += Math.max(0, w);
+  return { present: weights.size > 0, weight: Math.min(1, sum) };
+}
+
+/**
+ * The raw dimmer writes of the looks that stay dark without a colour (look.dimmerAlone « dark »): left out while
+ * nothing colours the fixture; once something does, their value is dosed by the colour's weight, never their own
+ * weight (that would lift them over the held byte: a peak above their level in a fade). The other writes as they are.
+ */
+export function darkAloneWrites(writes: readonly RawWrite[], cover: { present: boolean; weight: number }): RawWrite[] {
+  return writes.flatMap((x) => (!x.darkAlone ? [x] : !cover.present ? [] : [cover.weight >= 1 ? x : { ...x, value: x.value * cover.weight }]));
 }
 
 /**
