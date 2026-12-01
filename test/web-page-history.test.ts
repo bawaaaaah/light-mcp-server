@@ -69,13 +69,15 @@ describe("page history", () => {
   });
 
   it("guards the first entry only, once, and never over a traversal of its own or a sign-in link", () => {
-    const first = { here: 0, onGuard: false, awaiting: false, signIn: false };
+    const first = { here: 0, atStake: true, onGuard: false, awaiting: false, signIn: false };
     expect(needsGuard(first)).to.equal(true);
     // the first entry after a reload made elsewhere is still 0: no other place counts as the first
     expect(needsGuard({ ...first, here: 3 })).to.equal(false);
     expect(needsGuard({ ...first, onGuard: true })).to.equal(false);
     expect(needsGuard({ ...first, awaiting: true })).to.equal(false);
     expect(needsGuard({ ...first, signIn: true })).to.equal(false);
+    // only a window that may lose something: the drawer alone pushes none (its guard would wipe the entries ahead)
+    expect(needsGuard({ ...first, atStake: false })).to.equal(false);
   });
 
   it("drops the guard only once no window is over it", () => {

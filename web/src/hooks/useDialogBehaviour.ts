@@ -3,7 +3,7 @@ import { DialogStack } from "../dialog-stack";
 import { wrappedFocus } from "../focus-trap";
 
 /** The overlays open now: an editor can open another over itself, and only the top one answers the keyboard. */
-const dialogs = new DialogStack<{ back: () => void }>();
+const dialogs = new DialogStack<{ back: () => void; guard: boolean }>();
 
 /**
  * The browser's back button, with a window open: the window is what goes, not the page under it. Calls the way out of
@@ -19,7 +19,10 @@ export function closeTopDialog(): boolean {
 /** A window is open (the stack is not empty). */
 export const windowOpen = (): boolean => dialogs.top() !== undefined;
 
-/** Told when the first window opens and when the last one closes (the page history's guard, `usePageHistory`). */
+/** A window that may lose something is open (a draft, a question): back on the first entry must not leave the app under it. */
+export const guardedWindowOpen = (): boolean => dialogs.some((d) => d.guard);
+
+/** Told when a window that may lose something opens, and when the last window closes (the page history's guard, `usePageHistory`). */
 let windowsWatcher: ((open: boolean) => void) | undefined;
 export function watchWindows(watcher: (open: boolean) => void): void {
   windowsWatcher = watcher;
@@ -41,7 +44,7 @@ const FOCUSABLE = "input, select, textarea, button, summary, [href], [tabindex]"
  */
 export function useDialogBehaviour(
   box: RefObject<HTMLElement | null>,
-  { active = true, onClose, initialFocus, returnFocus }: { active?: boolean; onClose?: () => void; initialFocus?: () => HTMLElement | null | undefined; /** where the focus goes back when its opener is gone; its first control when it is no control itself (a table row) */ returnFocus?: () => HTMLElement | null | undefined },
+  { active = true, onClose, initialFocus, returnFocus, guard = true }: { active?: boolean; onClose?: () => void; /** false: nothing to lose (the drawer), back on the first entry may leave the app and no history entry is pushed for it */ guard?: boolean; initialFocus?: () => HTMLElement | null | undefined; /** where the focus goes back when its opener is gone; its first control when it is no control itself (a table row) */ returnFocus?: () => HTMLElement | null | undefined },
 ): void {
   const close = useRef(onClose);
   close.current = onClose;
@@ -52,11 +55,9 @@ export function useDialogBehaviour(
   useEffect(() => {
     if (!active) return;
     const opener = document.activeElement as HTMLElement | null;
-    const me = { back: () => close.current?.() };
-    if (dialogs.push(me).first) {
-      pageOverflow = document.body.style.overflow;
-      windowsWatcher?.(true);
-    }
+    const me = { back: () => close.current?.(), guard };
+    if (dialogs.push(me).first) pageOverflow = document.body.style.overflow;
+    if (guard) windowsWatcher?.(true);
     document.body.style.overflow = "hidden";
     (first.current?.() ?? box.current?.querySelector<HTMLElement>("input, select, textarea, button"))?.focus({ preventScroll: true });
     // a quick choice owns the keyboard wherever the focus is (a press on the backdrop sends it to the page): at the document, before

@@ -39,4 +39,16 @@ describe("dialog stack", () => {
     expect(stack.remove("a")).to.deep.equal({ wasTop: true, last: true });
     expect(stack.remove("a").last).to.equal(true);
   });
+  it("says whether any window open answers a test (one that may lose something, beside the drawer)", () => {
+    const stack = new DialogStack<{ guard: boolean }>();
+    const drawer = { guard: false };
+    const editor = { guard: true };
+    expect(stack.some((d) => d.guard)).to.equal(false);
+    stack.push(drawer);
+    expect(stack.some((d) => d.guard)).to.equal(false);
+    stack.push(editor);
+    expect(stack.some((d) => d.guard)).to.equal(true);
+    stack.remove(editor);
+    expect(stack.some((d) => d.guard)).to.equal(false);
+  });
 });

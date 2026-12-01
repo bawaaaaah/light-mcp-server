@@ -38,12 +38,13 @@ export function startAt(state: unknown, fresh: string): { here: number; series: 
 }
 
 /**
- * Whether a window opening needs the guard: only on the first entry (back from there leaves the document, with no event
- * to close the window), when no guard is there yet, no traversal of the app's own is under way, and the address is not
+ * Whether the guard is needed: a window that may lose something (a draft, a question: `atStake`; never the drawer, whose
+ * guard would only wipe the entries ahead) is open on the first entry (back from there leaves the document, with no
+ * event to close the window), no guard is there yet, no traversal of the app's own is under way, and the address is not
  * a sign-in link (never rewritten).
  */
-export function needsGuard(at: { here: number; onGuard: boolean; awaiting: boolean; signIn: boolean }): boolean {
-  return at.here === 0 && !at.onGuard && !at.awaiting && !at.signIn;
+export function needsGuard(at: { here: number; atStake: boolean; onGuard: boolean; awaiting: boolean; signIn: boolean }): boolean {
+  return at.atStake && at.here === 0 && !at.onGuard && !at.awaiting && !at.signIn;
 }
 
 /** The guard goes once no window is open over it: back to the entry under it (the same address, the same page). */

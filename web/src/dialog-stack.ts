@@ -25,6 +25,11 @@ export class DialogStack<T> {
     return this.items[this.items.length - 1];
   }
 
+  /** Whether any window open now answers `test`. */
+  some(test: (item: T) => boolean): boolean {
+    return this.items.some(test);
+  }
+
   isTop(item: T): boolean {
     return this.items[this.items.length - 1] === item;
   }

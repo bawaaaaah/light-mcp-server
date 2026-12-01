@@ -3,7 +3,7 @@ import { SIGN_IN_LINK } from "../api";
 import type { Page } from "../app-context";
 import { isPage } from "../nav";
 import { awaitedEcho, guardAfterArrival, guardToDrop, moveOn, needsGuard, stampOf, startAt, type Stamp } from "../page-history";
-import { closeTopDialog, watchWindows, windowOpen } from "./useDialogBehaviour";
+import { closeTopDialog, guardedWindowOpen, watchWindows, windowOpen } from "./useDialogBehaviour";
 
 /** The tab's history as the app wrote it (the rules are in `page-history.ts`): one per document. */
 const place = {
@@ -46,10 +46,10 @@ function settleGuard(): void {
   else dropGuard();
 }
 
-/** A window open on the first entry: the guard is pushed over it, so that back has an entry of the app to come back from. */
+/** A window that may lose something open on the first entry: the guard is pushed over it, so that back has an entry of the app to come back from. */
 function ensureGuard(): void {
   const awaiting = awaitedEcho(place.expect, performance.now()) !== undefined;
-  if (!needsGuard({ here: place.here, onGuard: stampOf(history.state)?.guard === true, awaiting, signIn: SIGN_IN_LINK.test(location.hash) })) return;
+  if (!needsGuard({ here: place.here, atStake: guardedWindowOpen(), onGuard: stampOf(history.state)?.guard === true, awaiting, signIn: SIGN_IN_LINK.test(location.hash) })) return;
   place.here += 1;
   write("push", stampHere({ guard: true }));
 }

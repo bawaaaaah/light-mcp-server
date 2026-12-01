@@ -72,6 +72,8 @@ export function useDrawer(narrow: boolean): Drawer {
   useDialogBehaviour(panel, {
     active: open,
     onClose: close,
+    // nothing to lose: a guard pushed for it would wipe the entries ahead (forward after a back would be gone)
+    guard: false,
     returnFocus: () => opener.current,
     initialFocus: () => {
       const first = panel.current?.querySelector<HTMLElement>("[aria-current]") ?? panel.current?.querySelector<HTMLElement>("button, select");

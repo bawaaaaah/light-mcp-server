@@ -131,49 +131,77 @@ test("back to an entry with no stamp, the drawer open: the drawer closes and the
   await expect(current(page)).toHaveText(/Live/);
 });
 
-test("a window opened again while the guard is going gets a guard again: back closes it and stays in the app", async ({ page }) => {
-  await page.setViewportSize({ width: 820, height: 1000 });
+/** The app opened straight on the library from another site: its first entry, where a window gets the guard. */
+async function libraryFirst(page: Page) {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await login(page, "9999");
   await page.goto("about:blank");
-  await login(page);
-  await expect(current(page)).toHaveText(/Live/);
-  const drawer = page.getByRole("dialog", { name: "Navigation" });
-  await page.getByRole("button", { name: "Ouvrir le menu" }).click();
-  await expect(drawer).toBeVisible();
-  // the drawer opens again right after the guard's traversal has started, before it arrives
+  await page.goto("/#library");
+  await page.locator("header.top").waitFor();
+}
+const definitionEditor = (page: Page) => page.getByRole("dialog", { name: "Éditeur de définition", exact: true });
+
+test("a window opened again while the guard is going gets a guard again: back closes it and stays in the app", async ({ page }) => {
+  await libraryFirst(page);
+  await page.getByRole("button", { name: "Nouvelle définition" }).click();
+  await expect(definitionEditor(page)).toBeVisible();
+  // the editor opens again right after the guard's traversal has started, before it arrives
   await page.evaluate(() => {
     const go = history.go.bind(history);
     history.go = (delta?: number) => {
       history.go = go;
       go(delta);
-      document.querySelector<HTMLButtonElement>("button.menu-button")!.click();
+      [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === "Nouvelle définition")!.click();
     };
   });
+  // closed with nothing typed: no question, the last window goes and so does the guard
   await page.keyboard.press("Escape");
-  await expect(drawer).toBeVisible();
+  await expect(definitionEditor(page)).toBeVisible();
   await expect.poll(() => page.evaluate(() => (history.state as { guard?: boolean } | null)?.guard === true)).toBe(true);
   await page.goBack();
-  await expect(drawer).toBeHidden();
-  await expect(current(page)).toHaveText(/Live/);
-  await expect.poll(() => page.url()).toMatch(/#live$/);
+  await expect(definitionEditor(page)).toBeHidden();
+  await expect(current(page)).toHaveText(/Bibliothèque/);
+  await expect.poll(() => page.url()).toMatch(/#library$/);
 });
 
-test("a page chosen in the drawer on the first entry takes the guard's place: back is Live, forward is that page", async ({ page }) => {
-  await page.setViewportSize({ width: 820, height: 1000 });
-  await page.goto("about:blank");
-  await login(page);
-  await expect(current(page)).toHaveText(/Live/);
-  // the drawer opened on the first entry pushes the guard; the page chosen in it is written in the guard's place
-  await openPage(page, "Chants");
+test("a page chosen while a window on the first entry closes takes the guard's place: back is that entry, forward the page", async ({ page }) => {
+  await libraryFirst(page);
+  await page.getByRole("button", { name: "Nouvelle définition" }).click();
+  await expect(definitionEditor(page)).toBeVisible();
+  // another page while the editor is open (the navigation pressed in the DOM, the editor being over it): the editor goes with the library
+  await page.evaluate(() => [...document.querySelectorAll<HTMLButtonElement>("nav.pages button")].find((b) => /Chants/.test(b.textContent ?? ""))!.click());
   await expect(current(page)).toHaveText(/Chants/);
+  await expect(definitionEditor(page)).toBeHidden();
   await page.goBack();
-  await expect(current(page)).toHaveText(/Live/);
+  await expect(current(page)).toHaveText(/Bibliothèque/);
   await page.goForward();
   await expect(current(page)).toHaveText(/Chants/);
   expect(await hash(page)).toBe("#songs");
   await page.goBack();
-  await expect(current(page)).toHaveText(/Live/);
+  await expect(current(page)).toHaveText(/Bibliothèque/);
   await page.goBack();
   await expect.poll(() => page.url()).toBe("about:blank");
+});
+
+test("the drawer opened on the first entry pushes no guard: forward after a back is still there", async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 1000 });
+  await login(page);
+  await openPage(page, "Chants");
+  await expect(current(page)).toHaveText(/Chants/);
+  await page.goBack();
+  await expect(current(page)).toHaveText(/Live/);
+  const drawer = page.getByRole("dialog", { name: "Navigation" });
+  await page.getByRole("button", { name: "Ouvrir le menu" }).click();
+  await expect(drawer).toBeVisible();
+  // forward with the drawer open closes it, as back does, and the page stays
+  await page.goForward();
+  await expect(drawer).toBeHidden();
+  await expect(current(page)).toHaveText(/Live/);
+  await expect.poll(() => hash(page)).toBe("#live");
+  // the entry ahead was kept
+  await page.goForward();
+  await expect(current(page)).toHaveText(/Chants/);
+  expect(await hash(page)).toBe("#songs");
 });
 
 test("a long press on back to a first entry with no stamp, a draft open: the question comes, and the next back keeps the draft", async ({ page }) => {
