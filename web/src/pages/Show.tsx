@@ -812,7 +812,7 @@ export function ShowPage(): ReactElement {
       </section>
 
       {editingGroup && (
-        <Modal label={editingGroup.name || t.newGroup} confine>
+        <Modal label={editingGroup.name || t.newGroup}>
           <GroupEditor
             key={editingGroup.id || "new-group"}
             initial={editingGroup}
@@ -890,7 +890,7 @@ export function ShowPage(): ReactElement {
         </table>
       </section>
       {editingFader && (
-        <Modal label={editingFader.name || t.newFader} confine>
+        <Modal label={editingFader.name || t.newFader}>
           <FaderEditor
             key={editingFader.id || "new-fader"}
             initial={editingFader}

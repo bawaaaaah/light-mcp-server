@@ -1263,7 +1263,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
         </div>
       )}
       {movementChild && (
-        <Modal label={t.subLooks.newMovement} confine>
+        <Modal label={t.subLooks.newMovement}>
           <LookEditor initial={movementChild} existing={existing.concat(draft.id, (look.subLooks ?? []).map((link) => link.look))} folders={folders} movementShortcut template="move" onClose={(childId) => {
             setMovementChild(null);
             if (childId) {
