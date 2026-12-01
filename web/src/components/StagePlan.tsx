@@ -440,8 +440,19 @@ export function StagePlan({
   const [VW, VH] = [W + pad.left + pad.right, H + pad.top + pad.bottom];
   const wanted = { vw: Math.min(VW, W / 0.3), vh: Math.min(VH, H / 0.3) };
   // before the paint: a name never shows once at the size of the previous frame
+  // The names set the frame and the frame sets the names: that loop is not guaranteed to converge for every plan (two frames can ask for
+  // each other), and React stops a loop of renders with an error that takes the page down. So it gets a few turns to settle, counted
+  // from the last change of what it depends on, and a relative tolerance of 1 %; after that the frame stays as it is.
+  const settling = useRef(0);
   useLayoutEffect(() => {
-    if (Math.abs(wanted.vw - viewFrame.vw) > 0.5 || Math.abs(wanted.vh - viewFrame.vh) > 0.5) setViewFrame(wanted);
+    settling.current = 0;
+  }, [layout, drawnWidth, drawnHeight]);
+  useLayoutEffect(() => {
+    const far = (a: number, b: number) => Math.abs(a - b) > 0.01 * b;
+    if (settling.current < 6 && (far(wanted.vw, viewFrame.vw) || far(wanted.vh, viewFrame.vh))) {
+      settling.current += 1;
+      setViewFrame(wanted);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the two numbers of the frame, not the object made at each render
   }, [wanted.vw, wanted.vh, viewFrame.vw, viewFrame.vh]);
   // « Placer »: the fixtures without a position wait in a row in front of the stage, which a tall plan puts below the fold of its

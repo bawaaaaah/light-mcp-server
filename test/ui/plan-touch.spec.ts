@@ -49,6 +49,32 @@ test("the Live's pinned stage on a landscape tablet keeps its names readable and
   }
 });
 
+test("a plan with long names at both edges of a deep stage settles: the page does not fail to load", async ({ browser }) => {
+  const page = await phone(browser);
+  const long = "Projecteur au nom très long pour vérifier que le cadre du plan se stabilise et ne boucle pas";
+  const spots = [[-9, 1], [9, 15], [-9, 15], [9, 1], [0, 8], [-4, 3], [5, 12], [-7, 9], [7, 5], [0, 16], [-9, 8], [9, 8]];
+  const wide = spots.map(([x, y], i) => ({ id: `touch-wide-${i}`, name: `${long} ${i}`, manufacturer: "Test", model: "Spot 7", mode: "Standard", universe: 2, address: 100 + i * 20, position: { x: x!, y: y!, z: 3 } }));
+  const deep = { id: "touch-wide-stage", name: "Scène très profonde", type: "stage", polygon: [[-9, 0], [9, 0], [9, 16], [-9, 16]], floorHeight: 0 };
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await command(page.request, "stage.zone.put", { zone: deep });
+    for (const fixture of wide) await command(page.request, "venue.fixture.put", { fixture });
+    await page.reload();
+    await expect(page.locator("header.top")).toBeVisible();
+    await openPage(page, "Lieu", true);
+    await page.locator("#venue-stage").scrollIntoViewIfNeeded();
+    await expect(page.locator(".stage-plan g.fixture").first()).toBeVisible();
+    await page.waitForTimeout(1500);
+    await expect(page.getByText("Cette page n'a pas pu se charger")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    for (const { id } of wide) await command(page.request, "venue.fixture.delete", { id, force: true });
+    await command(page.request, "stage.zone.delete", { id: deep.id, force: true });
+    await page.context().close();
+  }
+});
+
 test("quick placement on a phone: dragging a fixture from its body moves that fixture, not its neighbour", async ({ browser }) => {
   const page = await phone(browser);
   // a deep stage shrinks the drawing, so the bodies are small and a 18 px circle around one reaches the next
