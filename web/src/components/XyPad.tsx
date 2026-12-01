@@ -185,6 +185,8 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
   const releaseFocusAt = useRef(0);
   const dragRect = useRef<DOMRect | null>(null);
   const activePointer = useRef<number | null>(null);
+  /** The kind of pointer of the active drag ("mouse", "touch", "pen"): only a mouse gesture is taken over by a mouse press. */
+  const activePointerType = useRef<string>("");
   /** Frees the page scroll held for the drag (see `holdPageScroll`). */
   const releaseScroll = useRef<(() => void) | null>(null);
   /** Per-head base of the current key burst on mixed heads, and when its last key was pressed. */
@@ -755,12 +757,14 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
         tabIndex={disabled ? -1 : 0}
         onKeyDown={onKeyDown}
         onPointerDown={(event) => {
-          // a second finger is ignored; a mouse press while a drag seems on (its release was lost) starts afresh
-          if (disabled || (activePointer.current !== null && event.pointerType !== "mouse")) return;
+          // another pointer is ignored (a second finger, a mouse click over a finger); a mouse press while a mouse drag seems on
+          // (its release was lost) starts afresh
+          if (disabled || (activePointer.current !== null && !(event.pointerType === "mouse" && activePointerType.current === "mouse"))) return;
           event.preventDefault();
           pad.current?.focus({ preventScroll: true });
           dragRect.current = event.currentTarget.getBoundingClientRect();
           activePointer.current = event.pointerId;
+          activePointerType.current = event.pointerType;
           keyBurst.current = null;
           event.currentTarget.setPointerCapture(event.pointerId);
           holdPageScroll();

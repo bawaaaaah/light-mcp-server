@@ -172,3 +172,32 @@ async function switchingTarget(page: Page): Promise<void> {
   await wheelScrolls(page, cx, cy, rest); // the button still down: the dropped drag holds the wheel no more
   await page.mouse.up();
 }
+
+test("a mouse click during a finger's drag leaves the finger's drag, and its hold on the wheel, alone", async ({ page }) => {
+  await login(page);
+  const pad = page.locator(".xy .pad").first();
+  await expect(pad).toBeVisible();
+  const rest = await scrollable(page);
+  try {
+    const box = (await pad.boundingBox())!;
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    const touch = (type: string, pointerId: number, pointerType: string, x: number) =>
+      pad.evaluate((el, a) => el.dispatchEvent(new PointerEvent(a.type, { pointerId: a.pointerId, pointerType: a.pointerType, isPrimary: true, bubbles: true, cancelable: true, clientX: a.x, clientY: a.y, button: 0, buttons: 1 })), { type, pointerId, pointerType, x, y: cy });
+    // a synthetic finger is no active pointer of the browser: taking its capture would throw, so the pad's call is a no-op here
+    await pad.evaluate((el) => void (el.setPointerCapture = () => undefined));
+    await touch("pointerdown", 7, "touch", cx);
+    await page.waitForTimeout(200);
+    await page.mouse.move(cx + 20, cy);
+    await page.mouse.down(); // a mouse press while the finger is down
+    await page.mouse.up();
+    await page.mouse.wheel(0, 250);
+    await page.waitForTimeout(300);
+    await stays(page, rest, "wheel after the mouse click, the finger still down");
+    await touch("pointermove", 7, "touch", cx + 30); // the finger's drag goes on
+    await touch("pointerup", 7, "touch", cx + 30);
+    await wheelScrolls(page, cx, cy, rest);
+  } finally {
+    await handBack(page);
+  }
+});
