@@ -9,8 +9,8 @@
  *   dimmer, at its weighted mean (the dimmer carries the fade, so a painted look alone is dosed once); any other
  *   channel (zoom, focus, a speed) glides from one value to the other and holds while a look leaves alone.
  * - An unchecked raw machine channel goes to the last launched look, at mid-fade when it comes in with a fade, and a
- *   look leaving holds it to the end when no active look writes it (`machineWinner`). A jumping light channel or a
- *   protected transition uses dominance by weight (`dominantLayer`).
+ *   look leaving keeps it to the end of its exit fade, even over an active look launched before it (`machineWinner`).
+ *   A jumping light channel or a protected transition uses dominance by weight (`dominantLayer`).
  * - The painted colour wheel of a lamp follows `wheelFrame` (T18). A raw wheel write takes precedence and jumps.
  * - Pan and tilt are never written here (T25, the motion layer, glides the logical position): their offsets are no
  *   layer's and no key of the result; `motion` only declares, per axis, whether it glides or cuts.
@@ -270,8 +270,8 @@ export function dominantLayer<T extends { sheet: string; weight: number; order: 
  * that is leaving (`queued`) or active at half its weight or more takes the channel: a look stopped with an exit fade
  * keeps its gobo to the end of that fade, even over a look still playing that was launched before it (amended on
  * 2026-12-01); a crossfade switches at mid-fade; an outgoing gobo holds while the incoming look does not write it.
- * Failing that (every look still entering, under half), the heaviest active look, the latest on equal weights (a look
- * entering alone takes it at once). The show's merge plays no part.
+ * Failing that (every look still entering, under half), the first launched of them (a look entering alone takes it
+ * at once). The show's merge plays no part.
  */
 export function machineWinner<T extends { look: string; weight: number; order: number; queued: boolean }>(writes: readonly T[]): T | undefined {
   if (writes.length <= 1) return writes[0];
@@ -286,9 +286,9 @@ export function machineWinner<T extends { look: string; weight: number; order: n
     const x = ranked[i]!;
     if (x.queued || x.weight >= 0.5) return x.last;
   }
-  // every look still entering, under half: the heavier holds it (the later on equal weights), so the channel switches
-  // once, when the later one reaches half — not to it at its launch and back to the earlier one at its half
-  return ranked.reduce((best, x) => (x.weight >= best.weight ? x : best)).last;
+  // every look still entering, under half: the first launched holds it until a later one weighs half (mid-fade), even
+  // when that later one enters faster — never to a look before its half; a look entering alone takes it at once
+  return ranked[0]!.last;
 }
 
 /**

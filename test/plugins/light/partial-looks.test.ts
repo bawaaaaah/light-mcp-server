@@ -214,6 +214,19 @@ describe("partial looks: raw machine channels, the last launched wins", () => {
     expect(changes).to.deep.equal([3, 5]);
   });
 
+  it("with tracks, a later look entering faster still waits for its own mid-fade", () => {
+    const { show, partial, dmx, advance } = setup(true);
+    partial("a", { [GOBO]: 3 }, { entryFade: 4 });
+    partial("b", { [GOBO]: 5 }, { entryFade: 1 });
+    show.go("a");
+    advance(500);
+    show.go("b");
+    advance(400); // b at 0.4 s of 1 s: it already outweighs a, yet is under half
+    expect(dmx().gobo).to.equal(3);
+    advance(200); // b past half
+    expect(dmx().gobo).to.equal(5);
+  });
+
   it("with tracks, a look stopped with an exit fade keeps its gobo to the end of that fade (amended on 2026-12-01)", () => {
     const { show, partial, dmx, advance } = setup(true);
     partial("a", { [GOBO]: 3 });

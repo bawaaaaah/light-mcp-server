@@ -256,9 +256,12 @@ describe("fadeable tracks: composition (composeTracks)", () => {
     expect(read({ ...layer("a", 0.95, { raw: [[5, 30]] }), queued: true }, layer("b", 1, { raw: [[5, 20]] }))).to.equal(20);
     // a look entering alone has nothing to switch from: at once
     expect(read(layer("b", 0.05, { raw: [[5, 20]] }))).to.equal(20);
-    // two looks entering, both under half: the heavier, the later on equal weights
+    // two looks entering, both under half: the first launched keeps it until the later one weighs half, even when the
+    // later one enters faster and already weighs more
     expect(read(layer("a", 0.3, { raw: [[5, 30]] }), layer("b", 0.1, { raw: [[5, 20]] }))).to.equal(30);
-    expect(read(layer("a", 0.3, { raw: [[5, 30]] }), layer("b", 0.3, { raw: [[5, 20]] }))).to.equal(20);
+    expect(read(layer("a", 0.3, { raw: [[5, 30]] }), layer("b", 0.3, { raw: [[5, 20]] }))).to.equal(30);
+    expect(read(layer("a", 0.15, { raw: [[5, 30]] }), layer("b", 0.4, { raw: [[5, 20]] }))).to.equal(30);
+    expect(read(layer("a", 0.15, { raw: [[5, 30]] }), layer("b", 0.5, { raw: [[5, 20]] }))).to.equal(20);
   });
 
   it("glides another ticked channel from one value to the other and holds it while a look leaves alone", () => {
