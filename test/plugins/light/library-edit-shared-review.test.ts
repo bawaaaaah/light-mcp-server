@@ -201,6 +201,73 @@ describe("shared definitions: review, history and venue settings", () => {
     });
   });
 
+  describe("corrections of renamed modes, aliases and unpatched models", () => {
+    const orange = [{ name: "Red", min: 0, max: 31, color: "#ff0000" }, { name: "Orange", min: 32, max: 95, color: "#ff8000" }, { name: "Blue", min: 96, max: 255, color: "#0000ff" }];
+    const slot = { wheel: { slots: { 64: { off: true } } } };
+    const json = (file: string) => JSON.parse(readFileSync(file, "utf8")) as { mode?: string; overrides?: { wheel?: { slots?: object } } };
+    function withOrange(opened: Opened) {
+      const wheel = channel(opened, "Wheel");
+      wheel.capabilities = orange.map((range, index) => ({ id: wheel.capabilities[index]?.id ?? `new-cap-${index}`, ...range }));
+    }
+    async function venueWith(name: string, files: Record<string, unknown>): Promise<string> {
+      const { venue } = await run<{ venue: string }>("show.create", { name, venue: "new", open: false });
+      for (const [file, content] of Object.entries(files)) {
+        mkdirSync(path.dirname(venueFile(venue, file)), { recursive: true });
+        writeFileSync(venueFile(venue, file), JSON.stringify(content));
+      }
+      return venue;
+    }
+    const confirmAll = { everyone: true, confirmCorrections: true, confirmShared: true, confirmLosses: true };
+
+    it("writes a removed wheel key with the mode migration of the same fixture, and keeps a homonym of another venue apart", async () => {
+      const modes = wash.replace("<Model>Review Wash</Model>", "<Model>Review Modes</Model>")
+        .replace(" </Mode>\n", " </Mode>\n <Mode Name=\"Short\">\n  <Channel Number=\"0\">Dimmer</Channel>\n  <Channel Number=\"1\">Wheel</Channel>\n </Mode>\n");
+      writeFileSync(path.join(root, "fixtures", "modes.qxf"), modes);
+      plugin.venue.refreshDefinitions(true);
+      plugin.venue.fixtures.put({ id: "twin", name: "Twin", manufacturer: "Synthetic", model: "Review Modes", mode: "3 Channel", universe: 1, address: 40, overrides: slot });
+      const elsewhere = await venueWith("Twin elsewhere", {
+        "fixtures/twin.json": { id: "twin", name: "Twin far", manufacturer: "Synthetic", model: "Review Modes", mode: "Short", universe: 1, address: 1, overrides: slot },
+      });
+      const source: QxfEditSource = { kind: "library", id: "shared/modes.qxf", action: "edit" };
+      const opened = await open(source);
+      opened.draft.modes.find(({ name }) => name === "3 Channel")!.name = "Three";
+      withOrange(opened);
+      const options = { ...confirmAll, modeMap: { "3 Channel": "Three" } };
+      const reviewed = await plan(opened, options, source);
+      expect(reviewed.blockers).to.deep.equal([]);
+      await run("library.edit", { source, draft: opened.draft, version: opened.version, token: reviewed.token, ...options });
+      expect(plugin.venue.fixtures.get("twin")).to.deep.include({ mode: "Three" });
+      expect(plugin.venue.fixtures.get("twin")?.overrides?.wheel?.slots).to.deep.equal({});
+      expect(json(venueFile(elsewhere, "fixtures/twin.json")).overrides?.wheel?.slots).to.deep.equal({});
+    });
+
+    it("leaves the record of an alias source alone where the alias leads to the edited model", async () => {
+      const aliased = { manufacturer: "Synthetic", model: "Old Wash" };
+      const oldKey = modelKey(aliased.manufacturer, aliased.model);
+      const elsewhere = await venueWith("Aliased elsewhere", {
+        [`aliases/${oldKey}.json`]: { id: oldKey, from: aliased, to: { manufacturer: "Synthetic", model: "Review Wash" }, modes: {} },
+        "fixtures/far.json": { id: "far", name: "Far", ...aliased, mode: "3 Channel", universe: 1, address: 1 },
+        [`models/${oldKey}.json`]: { id: oldKey, ...aliased, overrides: slot },
+      });
+      const opened = await open();
+      withOrange(opened);
+      const reviewed = await plan(opened, confirmAll);
+      expect(reviewed.otherVenues.map(({ venue }) => venue)).to.deep.equal([elsewhere]);
+      await run("library.edit", { source: shared, draft: opened.draft, version: opened.version, token: reviewed.token, ...confirmAll });
+      expect(json(venueFile(elsewhere, `models/${oldKey}.json`)).overrides?.wheel?.slots).to.deep.equal({ 64: { off: true } });
+    });
+
+    it("carries the model record of a venue where no fixture is patched with the file", async () => {
+      const elsewhere = await venueWith("Unpatched elsewhere", { [`models/${key}.json`]: { id: key, manufacturer: "Synthetic", model: "Review Wash", overrides: slot } });
+      const opened = await open();
+      withOrange(opened);
+      const reviewed = await plan(opened, confirmAll);
+      expect(reviewed.corrections.find(({ venue }) => venue === elsewhere)?.lost).to.deep.equal(["case de roue 64"]);
+      await run("library.edit", { source: shared, draft: opened.draft, version: opened.version, token: reviewed.token, ...confirmAll });
+      expect(json(venueFile(elsewhere, `models/${key}.json`)).overrides?.wheel?.slots).to.deep.equal({});
+    });
+  });
+
   describe("only labels skip the review", () => {
     it("sends a preset change through the preview, which names the fixtures, with confirmShared for a private file shared between shows", async () => {
       secondShow();

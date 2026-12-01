@@ -14,7 +14,7 @@ import { settingsOn, showsOnVenue, unreadableWhy } from "../data/show-folders.js
 import { PatchedFixtureSchema, type PatchedFixture } from "../venue/venue.js";
 import { AliasSchema, aliasOf } from "../venue/aliases.js";
 import { decodeDefinition, encodeDefinition, legacyNamesOf, readDefinitionText } from "../venue/definition-files.js";
-import { folderOf, freeFileName, libraryId, otherVenuesUsing, writeWhole } from "../venue/library.js";
+import { folderOf, freeFileName, libraryId, otherVenuesUsing, writeWhole, type VenueUsers } from "../venue/library.js";
 import type { FixtureCarried } from "../venue/mode-change.js";
 import { fixtureNameKey, isGenericDimmer } from "../venue/names.js";
 import { dmxSpan, UNIVERSE_SLOTS } from "../venue/patch-check.js";
@@ -210,8 +210,8 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
 
   /** The corrections tied to this definition, here and in the other venues using a shared file, carried over
    * when it is mechanical and named otherwise (decision of 2026-12-01). */
-  function correctionsPlan(old: FixtureDefinition, def: FixtureDefinition, impactTarget: string, moved: ReadonlySet<string>,
-    otherVenues: readonly (OtherVenueUse & { ids: string[] })[], blockers: string[], legacy: { manufacturer: string; model: string } | undefined) {
+  function correctionsPlan(old: FixtureDefinition, def: FixtureDefinition, impactTarget: string, migrated: ReadonlyMap<string, Replacement<PatchedFixture>>,
+    otherVenues: readonly (OtherVenueUse & VenueUsers)[], blockers: string[], legacy: { manufacturer: string; model: string } | undefined) {
     const reviews: CorrectionReview[] = [];
     const groups: CorrectionGroup[] = [];
     const key = modelKeyOrUndefined(old.manufacturer, old.model);
@@ -237,10 +237,13 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
         const { overrides, carried, lost } = carryCorrections(old, def, fixture.overrides);
         const named = (rows: string[]) => rows.map((row) => `${fixture.name} : ${row}`);
         review.lost.push(...named(lost));
-        // A fixture whose mode the report renames keeps its record in that write: its settings are named, not carried.
         const changed = stableStringify(overrides) !== stableStringify(fixture.overrides);
-        if (changed && moved.has(fixture.id)) review.lost.push(...named(carried));
-        else if (changed) {
+        // A fixture of the open venue whose mode the report changes gets its settings in that same write.
+        const migration = live ? migrated.get(fixture.id) : undefined;
+        if (changed && migration) {
+          migration.after = { ...migration.after, overrides };
+          review.carried.push(...named(carried));
+        } else if (changed) {
           patched.push({ before: fixture, after: { ...fixture, overrides } });
           review.carried.push(...named(carried));
         }
@@ -267,9 +270,10 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       };
       const fixtures = use.ids.flatMap((id) => read(`fixtures/${id}.json`, PatchedFixtureSchema) ?? []);
       const model = (k: string | undefined) => k ? read(`models/${k}.json`, ModelOverridesSchema) : undefined;
-      // As venue.modelRecord: the patched names' key, then the definition's, then its legacy spelling.
+      // As venue.modelRecord: the model the patched names resolve through that venue's aliases, then the
+      // definition's names, then its legacy spelling.
       const resolve = (names: { manufacturer: string; model: string }) => model(modelKeyOrUndefined(names.manufacturer, names.model)) ?? model(key) ?? model(legacyKey);
-      visit(use, root, false, records([...fixtures.map(resolve), resolve(old)]), fixtures);
+      visit(use, root, false, records([...fixtures.map((fixture) => resolve(use.targets[fixture.id] ?? fixture)), resolve(old)]), fixtures);
     }
     return { reviews, groups };
   }
@@ -340,7 +344,8 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     const sharedShows = usedBy.length ? showsOnVenue(s.dataRoot, s.venue(), openShow, failedShow)
       .map(({ id, settings }) => ({ id, name: settings.name || id })).sort(byId) : [];
     // The report migrates the open venue only. Elsewhere a used mode must keep its channels; a patch that cannot be read blocks.
-    const otherVenues = folder === "shared" ? otherVenuesUsing(s.dataRoot, s.venue(), target, { withIds: true, unreadable: (other, entry, reason) => {
+    const recordKeys = old ? [modelKeyOrUndefined(old.manufacturer, old.model), ...(() => { const names = current && legacyNamesOf(old, current.encoding); return names ? [modelKeyOrUndefined(names.manufacturer, names.model)] : []; })()].filter((k): k is string => k !== undefined) : [];
+    const otherVenues = folder === "shared" ? otherVenuesUsing(s.dataRoot, s.venue(), target, { withIds: true, ...(old && { records: { keys: recordKeys, names: old } }), unreadable: (other, entry, reason) => {
       blockers.push(say(`Impossible de vérifier le patch du lieu « ${other} » (${entry} : ${reason}).`, `Cannot check the patch of venue “${other}” (${entry}: ${reason}).`));
     } }).map((use) => ({ ...use, touched: touchedModes(old, def, use.modes) })) : [];
     for (const use of otherVenues) {
@@ -365,7 +370,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       }
     }
     const { writes, ...records } = definitionReferenceChanges(impact.remaps, impact.inverse, impact.writes, venue.canvases.list().sort(byId), shows);
-    const corrections = old && !changedName ? correctionsPlan(old, def, impactTarget, new Set(impact.writes.map(({ before }) => before.id)), otherVenues, blockers,
+    const corrections = old && !changedName ? correctionsPlan(old, def, impactTarget, new Map(writes.fixtures.map((row) => [row.before.id, row])), otherVenues, blockers,
       current && legacyNamesOf(old, current.encoding))
       : { reviews: [], groups: [] };
     const here = records.shows.find((show) => show.id === openShow);
@@ -414,7 +419,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     };
     return { target, copy, writes, corrections: corrections.groups, remaps: impact.remaps, inverse: impact.inverse, relabelled: impact.relabelled, review: {
       id: libraryId(folder, name), file: name, folder, requiresEveryone: folder === "shared", copy,
-      otherVenues: otherVenues.map(({ ids: _ids, ...use }) => use),
+      otherVenues: otherVenues.map(({ ids: _ids, targets: _targets, ...use }) => use),
       corrections: corrections.reviews, requiresCorrections: corrections.reviews.some(({ lost }) => lost.length > 0),
       manufacturer: def.manufacturer, model: def.model, usedBy, references, blockers, sharedShows, unchanged, migration,
     } };

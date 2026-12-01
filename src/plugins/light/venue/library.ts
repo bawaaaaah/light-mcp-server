@@ -241,15 +241,26 @@ export function restoreDirOf(dataRoot: string, entry: TrashEntry): { dir: string
 
 /** Another venue resolving a library file: its name (by its shows), its fixtures and the modes they use. */
 export interface VenueUse { venue: string; name: string; fixtures: string[]; modes: string[] }
+/** The fixture files of such a venue, and the model each resolves through that venue's aliases. */
+export interface VenueUsers { ids: string[]; targets: Record<string, { manufacturer: string; model: string }> }
+interface UsingOptions {
+  withIds?: boolean;
+  records?: { keys: readonly string[]; names: { manufacturer: string; model: string } };
+  unreadable?: (venue: string, file: string, reason: string) => void;
+}
 
 /**
  * The other venues (folders of data/venues) whose patch resolves a model to this library file, with their fixtures'
  * names and the modes they use (through their aliases).
  */
 export function otherVenuesUsing(dataRoot: string, current: string, full: string): VenueUse[];
-export function otherVenuesUsing(dataRoot: string, current: string, full: string, opts: { withIds: true; unreadable?: (venue: string, file: string, reason: string) => void }): (VenueUse & { ids: string[] })[];
-/** `withIds`: the ids of the fixture files too; `unreadable`: told of each patch or alias file that cannot be read. */
-export function otherVenuesUsing(dataRoot: string, current: string, full: string, opts: { withIds?: boolean; unreadable?: (venue: string, file: string, reason: string) => void } = {}): (VenueUse & { ids?: string[] })[] {
+export function otherVenuesUsing(dataRoot: string, current: string, full: string, opts: UsingOptions & { withIds: true }): (VenueUse & VenueUsers)[];
+/**
+ * `withIds`: the ids of the fixture files too, with the model each one resolves through that venue's aliases;
+ * `records`: also a venue with no such fixture whose model correction (one of `keys`) resolves this file;
+ * `unreadable`: told of each patch or alias file that cannot be read.
+ */
+export function otherVenuesUsing(dataRoot: string, current: string, full: string, opts: UsingOptions = {}): (VenueUse & Partial<VenueUsers>)[] {
   const { unreadable } = opts;
   const venues = path.join(dataRoot, "venues");
   if (!existsSync(venues)) return [];
@@ -268,9 +279,17 @@ export function otherVenuesUsing(dataRoot: string, current: string, full: string
       const hit = models.filter((_, i) => found[i] && path.resolve(found[i]!.full) === target);
       const users = patched.flatMap((f) => {
         const to = aliasTarget(lookup, f);
-        return hit.some((m) => sameName(m.manufacturer, to.manufacturer) && sameName(m.model, to.model)) ? [{ id: f.id, name: f.name, mode: to.mode ?? f.mode }] : [];
+        return hit.some((m) => sameName(m.manufacturer, to.manufacturer) && sameName(m.model, to.model)) ? [{ id: f.id, name: f.name, mode: to.mode ?? f.mode, to }] : [];
       });
-      return users.length ? [{ venue: v, name: venueName(dataRoot, v), fixtures: users.map((f) => f.name).sort(), ...(opts.withIds && { ids: users.map((f) => f.id).sort() }), modes: [...new Set(users.map((f) => f.mode))].sort() }] : [];
+      const ids = opts.withIds && { ids: users.map((f) => f.id).sort(), targets: Object.fromEntries(users.map((f) => [f.id, { manufacturer: f.to.manufacturer, model: f.to.model }])) };
+      if (!users.length) {
+        // A model correction kept for this file, though no fixture is patched with it now (decision of 2026-12-01).
+        const records = opts.records;
+        const kept = records && records.keys.some((key) => lstatSync(path.join(venues, v, "models", `${key}.json`), { throwIfNoEntry: false })?.isFile());
+        const resolves = kept && path.resolve(resolveModels(definitionDirsFor(dataRoot, v), [records.names])[0]?.full ?? "") === target;
+        return resolves ? [{ venue: v, name: venueName(dataRoot, v), fixtures: [], ...ids, modes: [] }] : [];
+      }
+      return [{ venue: v, name: venueName(dataRoot, v), fixtures: users.map((f) => f.name).sort(), ...ids, modes: [...new Set(users.map((f) => f.mode))].sort() }];
     });
 }
 

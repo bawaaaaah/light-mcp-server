@@ -105,8 +105,10 @@ export function prepareDefinitionMigration(input: Publication): PreparedPublicat
   }
   const definition = parseQxf(decodeDefinition(qxf.after).text);
   for (const { before, after } of writes.fixtures) {
-    const changed = migratedPatch(before, definition, after.mode);
-    if (stableStringify(changed) !== stableStringify(after) || definition.modes.filter(mode => mode.name === after.mode).length !== 1) {
+    // The venue corrections carried over for that fixture ride in the same write: only its overrides may differ.
+    const { overrides: _planned, ...changed } = migratedPatch(before, definition, after.mode);
+    const { overrides: _carried, ...written } = after;
+    if (stableStringify(changed) !== stableStringify(written) || definition.modes.filter(mode => mode.name === after.mode).length !== 1) {
       throw new Error("Invalid fixture mode migration: " + before.id);
     }
   }
