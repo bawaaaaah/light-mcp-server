@@ -64,6 +64,8 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
     const chain = scrollChain(ref.current);
     // no scroll anchoring while it lasts: the browser would scroll again by what the dragged element moves (it is often
     // the anchor), which moves it again, and so on: a scroll ten times as fast as asked
+    // the top speed read once per drag (a media query per frame is a style lookup each time)
+    const maxSpeed = reduced() ? AUTOSCROLL_TUNING.reducedMaxSpeed : AUTOSCROLL_TUNING.maxSpeed;
     const release = anchorLocks.hold(chain.flatMap(({ el }) => (el instanceof HTMLElement ? [el] : [])));
     const loop = createEdgeAutoscroller<number>({
       now: () => performance.now(),
@@ -72,7 +74,7 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
       areas: () => chain.map(measure),
       scroll: (i, dx, dy) => chain[i]?.el.scrollBy({ left: dx, top: dy, behavior: "instant" }),
       scrolled: onScrolled,
-      maxSpeed: () => (reduced() ? AUTOSCROLL_TUNING.reducedMaxSpeed : AUTOSCROLL_TUNING.maxSpeed),
+      maxSpeed: () => maxSpeed,
     }, AUTOSCROLL_TUNING, { armed });
     return {
       ...loop,

@@ -171,6 +171,28 @@ test.describe("edge autoscroll", () => {
     await page.mouse.up();
   });
 
+  test("with reduced motion, the scroll still works, slower (500 px/s at most)", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 1200, height: 640 });
+    await login(page);
+    await tallDashboard(page);
+    await editLayout(page);
+    const box = (await page.locator(".dgrid .cell", { hasText: "Attrape-moi" }).boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, 639, { steps: 12 }); // on the edge: the top speed
+    // measured in the page, frame by frame, once it runs
+    const speed = await page.evaluate(() => new Promise<number>((done) => {
+      const t0 = performance.now();
+      const y0 = scrollY;
+      const f = () => (performance.now() - t0 < 600 ? requestAnimationFrame(f) : done(((scrollY - y0) / (performance.now() - t0)) * 1000));
+      requestAnimationFrame(f);
+    }));
+    await page.mouse.up();
+    expect(speed, "px/s").toBeGreaterThan(300);
+    expect(speed, "px/s").toBeLessThan(600);
+  });
+
   test("without nearing an edge, a drag scrolls nothing", async ({ page }) => {
     await page.setViewportSize({ width: 1200, height: 640 });
     await login(page);
