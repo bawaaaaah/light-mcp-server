@@ -59,7 +59,8 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
   // (what changes how much the cell holds without changing its size: the level's digits, the ≈ mark, the colour button, which only the edit mode takes away: a session's rights do not change)
   const nameNow = w.label ?? g?.name;
   const limitsNow = g?.limits ? `${g.limits.min}|${g.limits.max}|${g.limits.mode}` : "";
-  const levelNow = g ? Math.round(shownLevel(g) * 100) : -1;
+  // (the digits of the level, not its value: 9 -> 10 and 99 -> 100 widen it, every other step of a drag changes nothing)
+  const levelNow = g ? String(Math.round(shownLevel(g) * 100)).length : -1;
   const smoothedNow = Boolean(g?.master?.smoothing);
   useLayoutEffect(() => {
     if (fader.current) fitDcaCell(fader.current);
@@ -155,6 +156,7 @@ function fitDcaCell(fader: HTMLElement): void {
   const track = fader.querySelector(".track");
   const level = fader.querySelector<HTMLElement>(".level-line");
   if (!cell || !label || !track || !level) return;
+  fader.dataset.fits = String(Number(fader.dataset.fits ?? 0) + 1); // how many times this cell was measured (the tests count them)
   const range = fader.querySelector(".limits-inline") !== null;
   const parts = [label, level, fader.querySelector(".limits"), fader.querySelector(".limits-inline")];
   const inside = (el: Element | null) => {
