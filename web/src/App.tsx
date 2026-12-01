@@ -289,8 +289,19 @@ export function App(): ReactElement | null {
     };
   }, [role]);
   useEffect(() => {
+    // the hash it already has adds no history entry: following the back button or a typed address does not stack one
     location.hash = page;
   }, [page]);
+  // The back button, a swipe or an address typed in this tab only change the hash: follow it, to a page this role may open.
+  const canOpen = useRef<(p: Page) => boolean>(() => false);
+  useEffect(() => {
+    const follow = () => {
+      const next = location.hash.slice(1) as Page;
+      if (PAGES.includes(next) && canOpen.current(next)) setPage(next);
+    };
+    window.addEventListener("hashchange", follow);
+    return () => window.removeEventListener("hashchange", follow);
+  }, []);
   // Another show opened (here or on another screen): every page reloads its data.
   useEffect(() => {
     const id = output?.show?.id;
@@ -313,6 +324,7 @@ export function App(): ReactElement | null {
   if (!checked) return unreachableServer ? <p className="unreachable" role="alert">{t.serverUnreachable}</p> : null;
   if (!role) return <Login t={t} onLogin={setRole} initialError={linkError} />;
   const allowed = (p: Page) => !PAGE_RIGHTS[p] || can(role, PAGE_RIGHTS[p]) || (p === "settings" && can(role, "auth:admin"));
+  canOpen.current = allowed;
   const pages = PAGES.filter(allowed);
   const home: Page = pages[0] ?? "account";
   // a page the role has no right to says so, with the way back (never a silent redirect)
