@@ -1819,6 +1819,7 @@ const fr = {
     padSaved: "Position {name} enregistrée",
     padReplaced: "Position {name} remplacée",
     padBusy: "Le pad envoie encore, réessayez.",
+    padSkipped: "plus tenues à la main au moment d'enregistrer, gardent leur valeur : {names}",
   },
   motionLock: {
     free: "Lyres libres",
@@ -4750,6 +4751,7 @@ const en: typeof fr = {
     padSaved: "Position {name} saved",
     padReplaced: "Position {name} replaced",
     padBusy: "The pad is still sending, try again.",
+    padSkipped: "no longer held by hand when saved, they keep their value: {names}",
   },
   motionLock: {
     free: "Heads free",

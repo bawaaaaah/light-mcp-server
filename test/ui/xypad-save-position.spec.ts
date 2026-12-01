@@ -341,6 +341,31 @@ test("replacing takes only the pad's heads held by hand: not one following a loo
   expect(errors).toEqual([]);
 });
 
+test("a head handed back while the question is open is left out of the replacement, and said (heldOnly)", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await login(page);
+  await withPad(page, async (cell) => {
+    await desk(page, "position.preset.put", { position: { id: "xysave-duo-pos", name: "Duo pos XY", values: { spot: { pan: 0.1, tilt: 0.1 }, "spot-b": { pan: 0.1, tilt: 0.1 } } } });
+    await tapPad(page, cell, 0.7, 0.3);
+    await expect.poll(async () => (await heads(page)).filter((h) => ["spot", "spot-b"].includes(h.id) && h.manual?.pan === 0.7).length).toBe(2);
+    await cell.getByRole("button", { name: "Enregistrer la position" }).click();
+    const dialog = saveWindow(page);
+    await dialog.getByRole("textbox", { name: "Nom" }).fill("Duo pos XY");
+    await dialog.getByRole("button", { name: "Enregistrer", exact: true }).click();
+    const ask = page.locator(".ask-confirm");
+    await expect(ask).toContainText("Remplacer ses valeurs pour les lyres tenues à la main : Lyre, Lyre B ?");
+    // someone hands « Lyre B » back meanwhile
+    await desk(page, "position.releaseTop", { fixtures: ["spot-b"] });
+    await expect.poll(async () => (await heads(page)).find((h) => h.id === "spot-b")?.manual ?? null).toBe(null);
+    await page.waitForTimeout(500); // a « oui » in the window's first moments is a double click's second press: ignored
+    await ask.getByRole("button", { name: "Remplacer" }).click();
+    await expect(page.getByTestId("lock-toast")).toHaveText("Position « Duo pos XY » remplacée · plus tenues à la main au moment d'enregistrer, gardent leur valeur : Lyre B");
+    const saved = (await listed(page)).find((p) => p.id === "xysave-duo-pos")!;
+    expect(saved.values.spot).toEqual({ pan: expect.closeTo(0.7, 2), tilt: expect.closeTo(0.7, 2) });
+    expect(saved.values["spot-b"]).toEqual({ pan: 0.1, tilt: 0.1 });
+  });
+});
+
 test("a pad still sending saves nothing and says so; once its write has landed, the position is where it was let go", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await login(page);

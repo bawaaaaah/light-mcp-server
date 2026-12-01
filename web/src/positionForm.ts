@@ -27,4 +27,6 @@ export interface SaveReply {
   position: PositionRow;
   captured?: string[];
   unreachable?: { fixture: string; error: string }[];
+  /** With `heldOnly`: the heads left out at the capture, no longer held by hand, recalled to it, or frozen hard. */
+  skipped?: { fixture: string; reason: "not-held" | "recalled" | "frozen" }[];
 }

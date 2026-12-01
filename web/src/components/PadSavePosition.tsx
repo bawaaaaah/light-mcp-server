@@ -154,8 +154,11 @@ function SaveWindow({ scope, whenIdle, onClose }: { scope: PadSaveScope; whenIdl
       }
       const heads = group ? { group } : { fixtures: scope.heads.map((h) => h.id) };
       // the name goes with the id: a position renamed while the question was open keeps the name it was asked about
-      const reply = await cmd<SaveReply>("position.preset.save", taken ? { id: taken.id, name: taken.name, fixtures: held.map((h) => h.id) } : { name: typed, ...heads });
-      showLockToast((taken ? w.padReplaced : w.padSaved).replace("{name}", () => quoted(t, reply.position.name)), "neutral");
+      // heldOnly: the server checks again at the capture (a head handed back while the question was open is left out)
+      const reply = await cmd<SaveReply>("position.preset.save", taken ? { id: taken.id, name: taken.name, fixtures: held.map((h) => h.id), heldOnly: true } : { name: typed, ...heads });
+      const left = (reply.skipped ?? []).map((x) => scope.heads.find((h) => h.id === x.fixture)?.name ?? x.fixture);
+      const done = (taken ? w.padReplaced : w.padSaved).replace("{name}", () => quoted(t, reply.position.name));
+      showLockToast(left.length ? `${done} · ${w.padSkipped.replace("{names}", () => left.join(", "))}` : done, left.length ? "alert" : "neutral");
       // the lists (the Show page, the panel's picker, the look editor, the Live's buttons) read it now
       positionsStore.refresh();
       onClose();

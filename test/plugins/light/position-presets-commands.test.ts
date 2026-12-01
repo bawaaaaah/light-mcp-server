@@ -541,6 +541,42 @@ describe("named positions: the commands (T32)", () => {
     expect((await failure(run("position.preset.save", { id: "d" }))).message).to.match(/tenue à la main|held by hand/);
   });
 
+  it("save heldOnly (a pad replacing): captures the heads still held by hand now; skips the released, the recalled, the frozen hard; refuses none and a gone id", async () => {
+    const stored = { spot: { pan: 0.1, tilt: 0.1 }, spot2: { pan: 0.1, tilt: 0.1 } };
+    await run("position.preset.put", { position: { id: "e", name: "E", values: stored } });
+    const replace = (fixtures = ["spot", "spot2"]) => run("position.preset.save", { id: "e", fixtures, heldOnly: true }) as Promise<{ position: Listed; captured: string[]; skipped?: { fixture: string; reason: string }[] }>;
+    // both at the pad, then spot2 handed back while the question was open: only spot is taken, spot2 said
+    await run("position.set", { fixtures: ["spot", "spot2"], pan: 0.6, tilt: 0.4 });
+    during(1500);
+    await run("position.release", { fixtures: ["spot2"] });
+    during(100);
+    let r = await replace();
+    expect(r.captured).to.deep.equal(["spot"]);
+    expect(r.skipped).to.deep.equal([{ fixture: "spot2", reason: "not-held" }]);
+    expect(r.position.values).to.deep.equal({ spot: { pan: 0.6, tilt: 0.4 }, spot2: { pan: 0.1, tilt: 0.1 } });
+    // spot2 at the pad again then frozen hard (still `manual`, its command masked): left out
+    await run("position.set", { fixtures: ["spot2"], pan: 0.7, tilt: 0.3 });
+    during(1500);
+    await run("motion.freeze", { fixtures: ["spot2"], level: "hard" });
+    during(100);
+    r = await replace();
+    expect(r.skipped).to.deep.equal([{ fixture: "spot2", reason: "frozen" }]);
+    expect(r.position.values.spot2).to.deep.equal({ pan: 0.1, tilt: 0.1 });
+    await run("motion.unfreeze", { fixtures: ["spot2"] });
+    // spot recalled to this very position: left out; nothing held left → refused, said, nothing changed
+    await run("position.release");
+    await run("position.preset.go", { id: "e", fixtures: ["spot"] });
+    during(100);
+    const none = await failure(replace());
+    expect(none.message).to.match(/encore tenue à la main|still held by hand/);
+    expect((none as { detail?: { reason?: string; skipped?: unknown } }).detail).to.deep.equal({ reason: "none-held", skipped: [{ fixture: "spot", reason: "recalled" }, { fixture: "spot2", reason: "not-held" }] });
+    // the position gone meanwhile: refused, never created again under its id
+    await run("position.preset.delete", { id: "e", force: true });
+    const gone = await failure(replace(["spot"]));
+    expect((gone as { detail?: { reason?: string } }).detail?.reason).to.equal("unknown-position");
+    expect((await run("position.preset.list")) as Listed[]).to.deep.equal([]);
+  });
+
   it("save keeps the aim for the heads aimed at it only, and clears a colour or notes given as null", async () => {
     const point = { x: 0, y: 3, z: 1.5 };
     await run("position.preset.save", { name: "Chœur", id: "choeur", point, pantilt: true, color: "#00ff00", notes: "avant" });

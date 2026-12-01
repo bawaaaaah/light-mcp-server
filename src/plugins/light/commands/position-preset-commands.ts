@@ -98,9 +98,19 @@ export function registerPositionPresetCommands(reg: CommandRegistry, show: ShowR
       color: z.string().nullable().optional().describe("null clears it"),
       tags: z.array(z.string()).optional(),
       notes: z.string().nullable().optional().describe("null clears them"),
+      heldOnly: z
+        .boolean()
+        .default(false)
+        .describe("with the id of an existing pan/tilt position and fixtures or group: capture only the heads still held by hand at that instant (decision P3), leaving out — and listing in skipped — those no longer held, those recalled to this very position and those frozen hard; refused when none is left, or when the position no longer exists (never created again)"),
     }),
-    run: ({ id, name, point, pantilt, fixtures, group, color, tags, notes }) => {
+    run: ({ id, name, point, pantilt, fixtures, group, color, tags, notes, heldOnly }) => {
       const cur = id === undefined ? undefined : presets.get(id);
+      if (heldOnly) {
+        // a pad replacing a position it read before asking (decision P3): what is true now decides, never what was seen
+        if (!cur) throw new CommandError("invalid", say(`position nommée inconnue : ${id ?? ""}`, `unknown named position: ${id ?? ""}`), { reason: "unknown-position" });
+        if (cur.point || point || pantilt) throw new CommandError("invalid", say("heldOnly ne sert qu'à réajuster une position pan/tilt depuis les lyres", "heldOnly only readjusts a pan/tilt position from the heads"));
+        if (!fixtures && !group) throw new CommandError("invalid", say("heldOnly demande fixtures ou group", "heldOnly needs fixtures or group"));
+      }
       if (!cur && !name?.trim()) throw new CommandError("invalid", say("donner un nom à la nouvelle position", "give the new position a name"));
       // absent: kept; null: cleared
       const keptColor = color === null ? undefined : (color ?? cur?.color);
@@ -143,6 +153,22 @@ export function registerPositionPresetCommands(reg: CommandRegistry, show: ShowR
           );
       }
       if (!heads.length) throw new CommandError("invalid", say("aucune lyre installée à enregistrer", "no installed moving head to save"));
+      /** The heads left out by `heldOnly`, and why. */
+      const skipped: { fixture: string; reason: "not-held" | "recalled" | "frozen" }[] = [];
+      if (heldOnly && cur) {
+        const frozen = new Set(pick.unlocked(heads).refused);
+        heads = heads.filter((h) => {
+          const reason = frozen.has(h) ? "frozen" : show.manualPosition(h) === undefined ? "not-held" : show.recalledPreset(h) === cur.id ? "recalled" : undefined;
+          if (reason) skipped.push({ fixture: h, reason });
+          return !reason;
+        });
+        if (!heads.length)
+          throw new CommandError(
+            "invalid",
+            say(`aucune lyre n'est encore tenue à la main pour « ${cur.name} » : ${list(skipped.map((x) => x.fixture))}`, `no head is still held by hand for “${cur.name}”: ${list(skipped.map((x) => x.fixture))}`),
+            { reason: "none-held", skipped },
+          );
+      }
       const captured: Record<string, { pan: number; tilt: number }> = {};
       const unreachable: Unreachable[] = [];
       for (const h of heads) {
@@ -166,7 +192,7 @@ export function registerPositionPresetCommands(reg: CommandRegistry, show: ShowR
       const before = cur && aim && (point === undefined || samePoint(cur.aim, aim)) ? aimedHeads(cur) : [];
       const aimed = point ? [...new Set([...before, ...Object.keys(captured)])] : before.filter((h) => !Object.hasOwn(captured, h));
       const saved = presets.put({ ...design, values, basis, ...(aim && aimed.length ? { aim, aimed } : {}) });
-      return { position: describe(saved), captured: Object.keys(captured), ...(unreachable.length ? { unreachable } : {}) };
+      return { position: describe(saved), captured: Object.keys(captured), ...(unreachable.length ? { unreachable } : {}), ...(skipped.length ? { skipped } : {}) };
     },
   });
 
