@@ -2425,9 +2425,12 @@ table.rules td {
 .new-user input[type="password"] {
   width: 7em;
 }
-/* « PIN (facultatif) » is 16 characters: at 16 px under a finger, 7em cut it off */
+/* « PIN (facultatif) » is 16 characters: at 16 px under a finger, 7em cut it off; the row wraps on a phone */
 .new-user input[type="password"] {
   width: 10em;
+}
+.new-user {
+  flex-wrap: wrap;
 }
 .login .key-login {
   font-size: 1rem;
