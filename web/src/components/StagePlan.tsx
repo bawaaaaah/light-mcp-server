@@ -362,26 +362,22 @@ export function StagePlan({
 
   // the drawing's width on screen (zoom included): names keep a readable size, the grid its density
   const [drawnWidth, setDrawnWidth] = useState(W);
-  // and its height as rendered: the page may cap it (the pinned stage of the Live is at most 42vh), the drawing then fits the smaller of the two
-  const [drawnHeight, setDrawnHeight] = useState(Infinity);
+  // the height the drawing may take: the one chosen for it, else the page's cap (the pinned stage of the Live is at most 42vh), else none.
+  // Neither depends on the frame below, so the scale is worked out from them without a loop (the rendered height would depend on it)
+  const [capHeight, setCapHeight] = useState(Infinity);
   useEffect(() => {
     const el = svg.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const watch = new ResizeObserver(() => {
-      const { width, height: rendered } = el.getBoundingClientRect();
+      const width = el.getBoundingClientRect().width;
       if (width > 0) setDrawnWidth(width);
-      if (rendered > 0) setDrawnHeight(rendered);
+      const capped = parseFloat(getComputedStyle(el).maxHeight);
+      setCapHeight(Number.isFinite(capped) ? capped : Infinity);
     });
     watch.observe(el);
     return () => watch.disconnect();
   }, []);
-  // the frame is wider than the stage when a name needs room past its edge (viewBox): it is that width that fits the screen, so the
-  // ratio of the frame is applied; the names grow the frame, which grows them in turn: it settles in a few renders (floor 0.3)
-  const [viewFrame, setViewFrame] = useState({ vw: W, vh: H });
-  const drawScale = Math.min(drawnWidth / viewFrame.vw, drawnHeight / viewFrame.vh);
-  // a name keeps NAME_PX on screen, however small the drawing is (a phone): the cap only stops an enormous one
-  const nameSize = Math.min(48, NAME_PX / drawScale);
-  const ghostNameSize = Math.min(48, NAME_PX / drawScale);
+  const maxHeight = Math.min(height ?? Infinity, capHeight);
 
   /** Each fixture's body as drawn: its heads, size, turn, and the room it takes around its centre. */
   const bodyOf = (f: PlanFixture) => {
@@ -407,54 +403,68 @@ export function StagePlan({
   const targetRing = Math.max(7, Math.min(16, 0.2 * scale));
   const drawnTargets = targets.map((tg, i) => ({ ...tg, at: targetSpots[i]!, label: `${tg.name} · ${metresText(tg.point.z, t.decimalMark)} m` }));
   const drawnGhosts = ghosts.map((ghost, index) => ({ ...ghost, at: ghostSpots[index]! }));
-  // names under their fixture, else above, never over another; where they stand still (not dragged); the targets' after
-  const names = placeLabels(
-    [
-      ...fixtures.filter((f) => !f.hideName).map((f) => {
-        const p = layout.pos.get(f.id)!;
-        const { halfHeight } = bodyOf(f);
-        return { id: f.id, x: sx(p.x), below: sy(p.y) + halfHeight + nameSize * 1.3, above: sy(p.y) - halfHeight - nameSize * 0.5, width: textWidth(f.name, nameSize) };
-      }),
-      ...drawnGhosts.map((g) => ({ id: `ghost:${g.id}`, x: sx(g.at.x), below: sy(g.at.y) + targetRing + ghostNameSize * 1.1, above: sy(g.at.y) - targetRing - ghostNameSize * 0.4, width: textWidth(g.name, ghostNameSize) })),
-      ...drawnTargets.map((tg) => ({ id: `target:${tg.id}`, x: sx(tg.at.x), below: sy(tg.at.y) + targetRing + nameSize * 1.1, above: sy(tg.at.y) - targetRing - nameSize * 0.4, width: textWidth(tg.label, nameSize) })),
-    ],
-    ghosts.length ? Math.max(nameSize, ghostNameSize) : nameSize,
-  );
-  // room for the names past the edges of the stage
-  const pad = { left: 0, right: 0, top: 0, bottom: 0 };
-  for (const [id, y] of names) {
-    // a fixture's name, or a target's label (its point widened the frame, its label gets room as a name does)
-    const f = fixtures.find((fx) => fx.id === id);
-    const tg = f ? undefined : drawnTargets.find((d) => `target:${d.id}` === id);
-    const ghost = f || tg ? undefined : drawnGhosts.find((g) => `ghost:${g.id}` === id);
-    const at = f ? layout.pos.get(f.id) : tg?.at ?? ghost?.at;
-    if (!at) continue;
-    const x = sx(at.x);
-    const size = ghost ? ghostNameSize : nameSize;
-    const half = textWidth(f?.name ?? tg?.label ?? ghost?.name ?? "", size) / 2 + 2;
-    pad.left = Math.max(pad.left, half - x);
-    pad.right = Math.max(pad.right, x + half - W);
-    pad.top = Math.max(pad.top, size - y);
-    pad.bottom = Math.max(pad.bottom, y + size * 0.4 - H);
-  }
-  const [VW, VH] = [W + pad.left + pad.right, H + pad.top + pad.bottom];
-  const wanted = { vw: Math.min(VW, W / 0.3), vh: Math.min(VH, H / 0.3) };
-  // before the paint: a name never shows once at the size of the previous frame
-  // The names set the frame and the frame sets the names: that loop is not guaranteed to converge for every plan (two frames can ask for
-  // each other), and React stops a loop of renders with an error that takes the page down. So it gets a few turns to settle, counted
-  // from the last change of what it depends on, and a relative tolerance of 1 %; after that the frame stays as it is.
-  const settling = useRef(0);
-  useLayoutEffect(() => {
-    settling.current = 0;
-  }, [layout, drawnWidth, drawnHeight]);
-  useLayoutEffect(() => {
-    const far = (a: number, b: number) => Math.abs(a - b) > 0.01 * b;
-    if (settling.current < 6 && (far(wanted.vw, viewFrame.vw) || far(wanted.vh, viewFrame.vh))) {
-      settling.current += 1;
-      setViewFrame(wanted);
+  // The frame (the viewBox) holds the stage and the room its names need past its edges; the names are written at NAME_PX on screen, so
+  // their size in drawing units depends on the frame's scale, which depends on the frame: a loop. It is solved here, as a pure
+  // function of its inputs, not by renders feeding each other: `frameFor(size)` is the frame for names of that size in drawing units,
+  // and the size kept is the smallest one whose names are at least NAME_PX on screen in the frame they make (a bisection: the size
+  // grows the frame, the frame shrinks the scale, so the names' on-screen size is found by narrowing a range, never by iterating).
+  const frameFor = (size: number) => {
+    // names under their fixture, else above, never over another; where they stand still (not dragged); the targets' after
+    const placed = placeLabels(
+      [
+        ...fixtures.filter((f) => !f.hideName).map((f) => {
+          const p = layout.pos.get(f.id)!;
+          const { halfHeight } = bodyOf(f);
+          return { id: f.id, x: sx(p.x), below: sy(p.y) + halfHeight + size * 1.3, above: sy(p.y) - halfHeight - size * 0.5, width: textWidth(f.name, size) };
+        }),
+        ...drawnGhosts.map((g) => ({ id: `ghost:${g.id}`, x: sx(g.at.x), below: sy(g.at.y) + targetRing + size * 1.1, above: sy(g.at.y) - targetRing - size * 0.4, width: textWidth(g.name, size) })),
+        ...drawnTargets.map((tg) => ({ id: `target:${tg.id}`, x: sx(tg.at.x), below: sy(tg.at.y) + targetRing + size * 1.1, above: sy(tg.at.y) - targetRing - size * 0.4, width: textWidth(tg.label, size) })),
+      ],
+      size,
+    );
+    // room for the names past the edges of the stage
+    const room = { left: 0, right: 0, top: 0, bottom: 0 };
+    for (const [id, y] of placed) {
+      // a fixture's name, or a target's label (its point widened the frame, its label gets room as a name does)
+      const f = fixtures.find((fx) => fx.id === id);
+      const tg = f ? undefined : drawnTargets.find((d) => `target:${d.id}` === id);
+      const ghost = f || tg ? undefined : drawnGhosts.find((g) => `ghost:${g.id}` === id);
+      const at = f ? layout.pos.get(f.id) : tg?.at ?? ghost?.at;
+      if (!at) continue;
+      const x = sx(at.x);
+      const half = textWidth(f?.name ?? tg?.label ?? ghost?.name ?? "", size) / 2 + 2;
+      room.left = Math.max(room.left, half - x);
+      room.right = Math.max(room.right, x + half - W);
+      room.top = Math.max(room.top, size - y);
+      room.bottom = Math.max(room.bottom, y + size * 0.4 - H);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the two numbers of the frame, not the object made at each render
-  }, [wanted.vw, wanted.vh, viewFrame.vw, viewFrame.vh]);
+    const [frameW, frameH] = [W + room.left + room.right, H + room.top + room.bottom];
+    return { names: placed, pad: room, VW: frameW, VH: frameH, drawScale: Math.min(drawnWidth / frameW, maxHeight / frameH) };
+  };
+  // the solution is kept while nothing it depends on changes: the plan redraws at each colour change, the frame needs not be solved again
+  const frameKey = [
+    drawnWidth, maxHeight, front, orienting, turning, selected, targetRing, scale, W, H,
+    fixtures.map((f) => `${f.id}|${f.name}|${f.hideName ? 1 : 0}|${f.orientation?.yaw ?? ""}|${f.orientation?.roll ?? ""}|${layout.pos.get(f.id)?.x}|${layout.pos.get(f.id)?.y}|${colors[f.id]?.length ?? 1}`).join(";"),
+    drawnTargets.map((tg) => `${tg.id}|${tg.label}|${tg.at.x}|${tg.at.y}`).join(";"),
+    drawnGhosts.map((g) => `${g.id}|${g.name}|${g.at.x}|${g.at.y}`).join(";"),
+  ].join("#");
+  const solved = useRef<{ key: string; nameSize: number } | null>(null);
+  if (solved.current?.key !== frameKey) {
+    // too small on screen when positive: the names need to be bigger in drawing units; they are at least that big when negative
+    const lack = (size: number) => NAME_PX / frameFor(size).drawScale - size;
+    let [low, high] = [0, 48]; // a name is never bigger than 48 units, however small the drawing (this only stops an enormous one)
+    if (lack(high) < 0) {
+      for (let turn = 0; turn < 12; turn += 1) {
+        const middle = (low + high) / 2;
+        if (lack(middle) < 0) high = middle;
+        else low = middle;
+      }
+    }
+    solved.current = { key: frameKey, nameSize: high };
+  }
+  const nameSize = solved.current.nameSize;
+  const ghostNameSize = nameSize;
+  const { names, pad, VW, VH, drawScale } = frameFor(nameSize);
   // « Placer »: the fixtures without a position wait in a row in front of the stage, which a tall plan puts below the fold of its
   // own scroll area: bring them into view as placing starts, so the first drag begins from something on screen
   const waiting = layout.unplaced > 0;
@@ -465,7 +475,7 @@ export function StagePlan({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per start of placing, not at each fixture change
   }, [placing, waiting]);
   /** Screen pixels per metre. */
-  const pxPerMetre = scale * Math.min(drawnWidth / VW, drawnHeight / VH);
+  const pxPerMetre = scale * drawScale;
   // zone names: readable at any zoom (12 px on screen at least), inside the zone at its top, else at its bottom, never
   // one over another (stacked zones); the rest on hover (their title)
   const zoneNameSize = Math.min(height === undefined ? 30 : 48, 12 / drawScale);
@@ -637,7 +647,7 @@ export function StagePlan({
 
   // ---- « Dessiner une zone » (T27)
   /** Drawing units per screen pixel: marks keep their size on screen at any zoom. */
-  const unit = VW / drawnWidth;
+  const unit = 1 / drawScale;
   /** A zone's handles (lot Z4), px on screen: a finger's size on a touch screen. */
   const handleRadius = typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches ? 14 : 7;
   /** A point of the plan on the magnetic grid (to the centimetre when free). */
