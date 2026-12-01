@@ -94,7 +94,7 @@ type Range = { name: string; preset?: string | undefined };
 /** The function a QLC+ preset names (the colour and the tags are never read; the label only to confirm a reset, as the import does). */
 function presetFunction(c: Range): boolean {
   const kind = capabilityKind({ name: "", ...(c.preset === undefined ? {} : { preset: c.preset }) });
-  if (kind === "strobe" || kind === "effect" || kind === "rotation" || kind === "speed" || kind === "maintenance") return true;
+  if (kind === "strobe" || kind === "effect" || kind === "rotation" || kind === "speed") return true;
   return /^Reset/.test(c.preset ?? "") && capabilityTags(c.name, c.preset).includes("reset");
 }
 

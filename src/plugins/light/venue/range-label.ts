@@ -55,9 +55,11 @@ const FUNCTION_WORD = new RegExp(
       "crossfad\\w*", "rainbow\\w*", "effect\\w*", "blink\\w*", "gradient\\w*", "puls\\w*", "cycl(?:e|es|ed|ing|ic|ical)", "chang\\w*", "twinkl\\w*", "flicker\\w*", "breath\\w*",
       "shak\\w*", "sweep\\w*", "persec\\w*",
       // whole words, with their inflections only
-      "auto", "automatic", "autorun", "automode", "spin(?:s|ning|ner|ners)?", "scan(?:s|ned|ning|ner|ners)?", "flash(?:es|ed|ing)?", "shows?", "prog", "prg", "builtin", "scenes?", "presets?",
+      "auto", "autorun", "automode", "spin(?:s|ning|ner|ners)?", "scan(?:s|ned|ning|ner|ners)?", "flash(?:es|ed|ing)?", "shows?", "prog", "prg", "builtin", "scenes?", "presets?",
       "fx", "transitions?", "blinders?", "beats?", "s2l", "microphones?", "mics?", "resets?", "resetting", "fad(?:e|es|ed|ing)", "waves?", "waved", "runs?", "running",
       "runner", "patterns?", "audio", "rates?", "speeds?", "hz", "fps",
+      // a function by its word (« No function » stays a full negation below), a frequency, a tempo, a self test
+      "frequenc(?:y|ies)", "bpm", "tempo", "automat(?:ic|ically|ion)", "flashers?", "demos?", "selftest",
     ].join("|") +
     ")$",
 );
@@ -76,6 +78,9 @@ const SAFE_WORDS = new Set([
   "no reset", "not reset", "without reset", "no fade", "no pattern", "no pulse", "no flash", "no rotation", "no spin", "no strobe at any level", "no strobe at any speed",
   "strobe off", "strobe open", "strobe closed", "strobe disabled", "strobe stop", "strobe inactive", "strobe led off", "strobe effect off",
   "sound off", "sound control off", "macro off", "effect off", "spin stop", "rotation stop", "reset off", "tilt reset off", "pan reset off", "reset p t fade off",
+  // the counterparts, so that the list is symmetric
+  "program off", "pattern off", "spin off", "function off", "no change", "no preset", "no presets",
+  "no scene", "no sequence", "no chase", "without effect", "without effects", "without strobe", "without function", "without macro", "without program", "without sound",
 ]);
 
 /** Does the label name a function by a word, a phrase, a frequency or a speed ramp? */
@@ -86,9 +91,13 @@ export function namesFunction(all: readonly Token[]): boolean {
     if (t.kind === "slash") return tokens[i - 1]?.kind === "number" && word(tokens[i + 1]) === "s"; // « 10 / s »
     if (t.kind !== "word") return false;
     if (isFunctionWord(t.text)) return true;
+    // « function » names one unless it is negated (« No function », « Without function ») ; « Function 2 », « Special function », « Functions » do
+    if (/^functions?$/.test(t.text)) return !/^(?:no|not|without|non)$/.test(word(tokens[i - 1]) ?? "");
     const next = tokens[i + 1];
-    // « built in », « built-in »; « per » then a whole unit of time (« per sec », never « per section »)
-    if (t.text === "built") return word(next?.kind === "dash" ? tokens[i + 2] : next) === "in";
+    // « built in », « built-in », « self test »; « per » then a whole unit of time (« per sec », never « per section »)
+    const second = word(next?.kind === "dash" ? tokens[i + 2] : next);
+    if (t.text === "built") return second === "in";
+    if (t.text === "self") return second === "test"; // « self test »
     if (t.text === "per") return /^(?:s|secs?|seconds?)$/.test(word(next) ?? "");
     if (word(next) === "time" && /^(?:step|fade|run|running|hold|chase)$/.test(t.text)) return true;
     if ((t.text === "slow" || t.text === "fast") && (next?.kind === "arrow" || next?.kind === "dash" || word(next) === "to")) {
