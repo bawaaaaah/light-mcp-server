@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { cmd } from "../api";
 import { control } from "../ws";
-import { followTopic, type TopicStateDeps } from "../topic-state";
+import { followTopic } from "../topic-state";
 import { changesAny, type Domain } from "../../../src/plugins/light/commands/domains.js";
 
-/** Latest value of a control topic, optionally seeded by a command. */
+/** Latest value of a control topic: the events only, nothing is read at the mount (for a state, see useTopicState). */
 export function useTopic<T>(topic: string, initial: T): T {
   const [value, setValue] = useState<T>(initial);
   useEffect(() => control.subscribe(topic, (d) => setValue(d as T)), [topic]);
@@ -17,18 +17,20 @@ export function useTopic<T>(topic: string, initial: T): T {
  * after each event (createPageStore would), because a song's position is published every half beat.
  */
 export function useTopicState<T>(topic: string, command: string, initial: T): T {
-  const [value, setValue] = useState<T>(initial);
-  useEffect(() => followTopic<T>({ cmd, control }, topic, command, setValue), [topic, command]);
-  return value;
+  const read = useCallback(() => cmd<T>(command), [command]);
+  return useTopicRead(topic, read, initial);
 }
 
 /**
- * Like useTopicState, for a topic whose state is read through something other than a command: `read` seeds it (the
- * `/state` route for light:state, which has no command). `read` must be a stable function.
+ * The base of useTopicState: the state is read by `read` (a command, or a route such as `/state` for light:state, which
+ * has no command), at the mount and whenever the live link comes up (topic-state.ts). `read` must be stable (memoized):
+ * a new one follows the topic again. `failed` hears a read that was refused.
  */
-export function useTopicRead<T>(topic: string, read: () => Promise<T>, initial: T): T {
+export function useTopicRead<T>(topic: string, read: () => Promise<T>, initial: T, failed?: (error: unknown) => void): T {
   const [value, setValue] = useState<T>(initial);
-  useEffect(() => followTopic<T>({ cmd: (() => read()) as TopicStateDeps["cmd"], control }, topic, "", setValue), [topic, read]);
+  const onFailed = useRef(failed);
+  onFailed.current = failed;
+  useEffect(() => followTopic<T>({ control }, topic, read, setValue, (e) => onFailed.current?.(e)), [topic, read]);
   return value;
 }
 

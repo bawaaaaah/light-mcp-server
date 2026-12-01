@@ -6,25 +6,25 @@ const settle = async () => {
 };
 
 function fake() {
-  const reads: { name: string; resolve: (v: unknown) => void; reject: (e: unknown) => void }[] = [];
+  const reads: { resolve: (v: unknown) => void; reject: (e: unknown) => void }[] = [];
   const handlers = new Set<(data: unknown) => void>();
   const status = new Set<(up: boolean) => void>();
+  const read = () => new Promise<unknown>((resolve, reject) => reads.push({ resolve, reject }));
   const deps: TopicStateDeps = {
-    cmd: <T>(name: string) => new Promise<T>((resolve, reject) => reads.push({ name, resolve: resolve as (v: unknown) => void, reject })),
     control: {
       subscribe: (_topic, handler) => (handlers.add(handler), () => handlers.delete(handler)),
       onStatus: (fn) => (status.add(fn), () => status.delete(fn)),
     },
   };
-  return { deps, reads, handlers, status, event: (d: unknown) => handlers.forEach((h) => h(d)), link: (up: boolean) => status.forEach((f) => f(up)) };
+  return { deps, read, reads, handlers, status, event: (d: unknown) => handlers.forEach((h) => h(d)), link: (up: boolean) => status.forEach((f) => f(up)) };
 }
 
 describe("followTopic", () => {
   it("reads the state at the start and takes what the topic says after", async () => {
     const f = fake();
     const seen: unknown[] = [];
-    followTopic(f.deps, "light:song", "song.state", (v) => seen.push(v));
-    expect(f.reads.map((r) => r.name)).to.deep.equal(["song.state"]);
+    followTopic(f.deps, "light:song", f.read, (v) => seen.push(v));
+    expect(f.reads).to.have.length(1);
     f.reads[0]!.resolve({ setlist: "a" });
     await settle();
     f.event({ setlist: "b" });
@@ -34,7 +34,7 @@ describe("followTopic", () => {
   it("never lets a read that started before an event write after it", async () => {
     const f = fake();
     const seen: unknown[] = [];
-    followTopic(f.deps, "t", "c", (v) => seen.push(v));
+    followTopic(f.deps, "t", f.read, (v) => seen.push(v));
     f.event("heard");
     f.reads[0]!.resolve("old read");
     await settle();
@@ -44,7 +44,7 @@ describe("followTopic", () => {
   it("never lets an older read write after a newer one", async () => {
     const f = fake();
     const seen: unknown[] = [];
-    followTopic(f.deps, "t", "c", (v) => seen.push(v));
+    followTopic(f.deps, "t", f.read, (v) => seen.push(v));
     f.link(true); // a second read starts while the first is out
     f.reads[1]!.resolve("new");
     await settle();
@@ -57,9 +57,9 @@ describe("followTopic", () => {
     const f = fake();
     const seen: unknown[] = [];
     const set = (v: unknown) => seen.push(v);
-    const stopA = followTopic(f.deps, "t", "c", set);
+    const stopA = followTopic(f.deps, "t", f.read, set);
     stopA(); // the cleanup of the first subscription, its read still out
-    followTopic(f.deps, "t", "c", set);
+    followTopic(f.deps, "t", f.read, set);
     f.reads[1]!.resolve("recent"); // B's read
     await settle();
     f.reads[0]!.resolve("old"); // A's read ends after the stop and after B
@@ -70,7 +70,7 @@ describe("followTopic", () => {
   it("reads again when the link comes up, ignores a failed read, and stops listening when stopped", async () => {
     const f = fake();
     const seen: unknown[] = [];
-    const stop = followTopic(f.deps, "t", "c", (v) => seen.push(v));
+    const stop = followTopic(f.deps, "t", f.read, (v) => seen.push(v));
     f.reads[0]!.reject(new Error("down"));
     await settle();
     f.link(false);
@@ -81,5 +81,24 @@ describe("followTopic", () => {
     expect(seen).to.deep.equal(["back"]);
     stop();
     expect(f.handlers.size + f.status.size).to.equal(0);
+  });
+
+  it("says a failed read, unless an event or a newer read came since", async () => {
+    const f = fake();
+    const errors: unknown[] = [];
+    followTopic(f.deps, "t", f.read, () => undefined, (e) => errors.push(e));
+    f.reads[0]!.reject("refused");
+    await settle();
+    expect(errors).to.deep.equal(["refused"]);
+    f.link(true); // read 1, then an event: the state is known, its failure is not said
+    f.event("heard");
+    f.reads[1]!.reject("late");
+    await settle();
+    expect(errors).to.deep.equal(["refused"]);
+    f.link(true); // read 2, then read 3 starts: read 2 is no longer the latest
+    f.link(true);
+    f.reads[2]!.reject("old");
+    await settle();
+    expect(errors).to.deep.equal(["refused"]);
   });
 });
