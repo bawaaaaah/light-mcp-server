@@ -1203,3 +1203,25 @@ test("console: a release in another universe leaves a waiting value of this one 
     await api(page, "dmx.release", { universe: 1 });
   }
 });
+
+for (const [locale, names, text] of [
+  ["fr-FR", { console: "Console DMX", all: "Les 512 canaux" }, "Pas de réponse du serveur après 5 s : l'état affiché fait foi"],
+  ["en-US", { console: "DMX console", all: "All 512 channels" }, "No answer from the server after 5 s: the state shown is the reference"],
+] as const)
+  test(`console (${locale}): a command without an answer after 5 s says so in the page's language`, async ({ browser }) => {
+    const context = await browser.newContext({ locale });
+    const page = await context.newPage();
+    await adminLogin(page);
+    await page.getByRole("button", { name: names.console }).click();
+    await page.getByRole("radio", { name: names.all }).click();
+    const held = await holdAnswer(page, "**/dmx.set", (b) => b?.values !== undefined);
+    try {
+      await page.locator(".console .ch").filter({ has: page.locator("button.num", { hasText: /^10$/ }) }).locator("input").fill("200"); // whatever the language of its labels
+      await expect(page.locator(".console .error")).toHaveText(text, { timeout: 9000 });
+    } finally {
+      held.open();
+      await page.unroute("**/dmx.set").catch(() => undefined);
+      await api(page, "dmx.release", { universe: 1 });
+      await context.close();
+    }
+  });

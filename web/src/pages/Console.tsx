@@ -328,11 +328,12 @@ export function ConsolePage(): ReactElement {
   const values = frame?.universe === universe ? frame.values : null;
   useEffect(() => {
     const listener = (session: string | null, u: number, e: Error) => {
-      if (session === getToken() && shown.current === u) setError(e.message);
+      // a wait cut short has no message of ours (the browser's is English): say what it means
+      if (session === getToken() && shown.current === u) setError(e.name === "TimeoutError" || e.name === "AbortError" ? t.commandTimedOut : e.message);
     };
     failureListeners.add(listener);
     return () => void failureListeners.delete(listener);
-  }, []);
+  }, [t]);
   useEffect(() => {
     void lightState()
       .then((s) => setCount(s.universes))
