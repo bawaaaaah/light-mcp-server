@@ -1,6 +1,6 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { useT } from "../i18n-context";
-import { AUTOSCROLL_TUNING, boundChain, createAnchorLocks, createDragFollower, createEdgeAutoscroller, replayTarget, type EdgeAutoscroller, type EdgeBox, type ScrollArea, type ScrollLink } from "../edge-autoscroll";
+import { AUTOSCROLL_TUNING, boundChain, createAnchorLocks, createDragFollower, createEdgeAutoscroller, replayTarget, shownView, type EdgeAutoscroller, type EdgeBox, type ScrollArea, type ScrollLink } from "../edge-autoscroll";
 
 const SCROLLS = /^(auto|scroll|overlay)$/;
 
@@ -34,8 +34,11 @@ function shownBand(): { top: number; bottom: number } {
   return { top, bottom: Math.max(top, vh - Math.max(0, px(s.scrollPaddingBottom))) };
 }
 
-/** One area as the loop sees it: its box on screen (the page's: the band it shows), its room along each axis it may scroll. */
-function measure(link: { el: Element; x: boolean; y: boolean }, band: { top: number; bottom: number }): ScrollArea {
+/**
+ * One area as the loop sees it: its box on screen (the page's: the band it shows), its room along each axis it may
+ * scroll. An inner area is cut to the page's band only when the page is in the chain (`pageScrolls`): not in a dialog.
+ */
+function measure(link: { el: Element; x: boolean; y: boolean }, band: { top: number; bottom: number }, pageScrolls: boolean): ScrollArea {
   const el = link.el;
   const page = el === (document.scrollingElement ?? document.documentElement);
   const vw = document.documentElement.clientWidth;
@@ -44,7 +47,7 @@ function measure(link: { el: Element; x: boolean; y: boolean }, band: { top: num
     const r = el.getBoundingClientRect();
     const left = r.left + el.clientLeft;
     const top = r.top + el.clientTop;
-    view = { left: Math.max(0, left), top: Math.max(band.top, top), right: Math.min(vw, left + el.clientWidth), bottom: Math.min(band.bottom, top + el.clientHeight) };
+    view = shownView({ left, top, right: left + el.clientWidth, bottom: top + el.clientHeight }, { width: vw, height: document.documentElement.clientHeight }, pageScrolls ? band : null);
   }
   return {
     view,
@@ -112,10 +115,12 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
   /** One drag's loop: its chain of areas, measured from where the drag is. */
   const session = (onScrolled: (x: number, y: number) => void): EdgeAutoscroller => {
     const chain = scrollChain(ref.current);
-    // no scroll anchoring while it lasts: the browser would scroll again by what the dragged element moves (it is often
-    // the anchor), which moves it again, and so on: a scroll ten times as fast as asked
+    const page = document.scrollingElement ?? document.documentElement;
+    const pageScrolls = chain.some((link) => link.el === page && link.y); // not behind a dialog: its bars count
     // the top speed read once per drag (a media query per frame is a style lookup each time)
     const maxSpeed = reduced() ? AUTOSCROLL_TUNING.reducedMaxSpeed : AUTOSCROLL_TUNING.maxSpeed;
+    // no scroll anchoring while it lasts: the browser would scroll again by what the dragged element moves (it is often
+    // the anchor), which moves it again, and so on: a scroll ten times as fast as asked
     const release = anchorLocks.hold(chain.flatMap(({ el }) => (el instanceof HTMLElement ? [el] : [])));
     const loop = createEdgeAutoscroller<number>({
       now: () => performance.now(),
@@ -124,7 +129,7 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
       // the band read at each frame: pressing a widget not chosen yet opens its panel in the pinned tools, which grow
       areas: () => {
         const band = shownBand();
-        return chain.map((link) => measure(link, band));
+        return chain.map((link) => measure(link, band, pageScrolls));
       },
       scroll: (i, dx, dy) => chain[i]?.el.scrollBy({ left: dx, top: dy, behavior: "instant" }),
       scrolled: onScrolled,

@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { AUTOSCROLL_TUNING, boundChain, chooseScroll, createAnchorLocks, createDragFollower, replayTarget, createEdgeAutoscroller, edgeSpeed, edgeZone, type ScrollArea } from "../web/src/edge-autoscroll.js";
+import { AUTOSCROLL_TUNING, boundChain, chooseScroll, createAnchorLocks, createDragFollower, replayTarget, shownView, createEdgeAutoscroller, edgeSpeed, edgeZone, type ScrollArea } from "../web/src/edge-autoscroll.js";
 
 const MAX = AUTOSCROLL_TUNING.maxSpeed;
 
@@ -328,5 +328,17 @@ describe("edge autoscroll: sideways", () => {
     }
     expect(left).to.be.closeTo(MAX, MAX * 0.03);
     expect(top).to.equal(0); // the area does not scroll up and down
+  });
+});
+
+describe("edge autoscroll: what an inner area shows", () => {
+  const box = { left: -20, top: 100, right: 900, bottom: 1500 };
+  const win = { width: 1200, height: 900 };
+  it("within the window, and within the band under the sticky bars when the page scrolls that way too", () => {
+    expect(shownView(box, win, { top: 450, bottom: 900 })).to.deep.equal({ left: 0, top: 450, right: 900, bottom: 900 });
+  });
+
+  it("in a dialog (the page not in its chain), within the window only: the bars of the page behind play no part", () => {
+    expect(shownView(box, win, null)).to.deep.equal({ left: 0, top: 100, right: 900, bottom: 900 });
   });
 });

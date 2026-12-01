@@ -292,3 +292,12 @@ export function createAnchorLocks<E>(style: { get: (el: E) => string; set: (el: 
     },
   };
 }
+
+/**
+ * What an inner area shows of itself: its box within the window and, when the page scrolls that way too (it is in the
+ * area's chain), within the band the page shows under its sticky bars (`band`). Behind a dialog, the page and its bars
+ * play no part: the area is cut to the window only.
+ */
+export function shownView(box: EdgeBox, window: { width: number; height: number }, band: { top: number; bottom: number } | null): EdgeBox {
+  return { left: Math.max(0, box.left), top: Math.max(band?.top ?? 0, box.top), right: Math.min(window.width, box.right), bottom: Math.min(band?.bottom ?? window.height, box.bottom) };
+}
