@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { AUTOSCROLL_TUNING, chooseScroll, createEdgeAutoscroller, edgeSpeed, edgeZone, type ScrollArea } from "../web/src/edge-autoscroll.js";
+import { AUTOSCROLL_TUNING, boundChain, chooseScroll, createEdgeAutoscroller, edgeSpeed, edgeZone, type ScrollArea } from "../web/src/edge-autoscroll.js";
 
 const MAX = AUTOSCROLL_TUNING.maxSpeed;
 
@@ -57,6 +57,29 @@ describe("edge autoscroll: which area scrolls", () => {
     const narrow: ScrollArea = { view: { left: 200, top: 0, right: 400, bottom: 800 }, x: null, y: { before: 0, after: 500 } };
     expect(chooseScroll([narrow], "y", 600, 790, MAX)).to.equal(null);
     expect(chooseScroll([narrow], "y", 300, 790, MAX)?.area).to.equal(0);
+  });
+});
+
+describe("edge autoscroll: the chain of areas", () => {
+  const link = (el: string, x: boolean, y: boolean, boundX = false, boundY = false) => ({ el, x, y, boundX, boundY });
+  it("nearest first, then the page", () => {
+    expect(boundChain([link("strip", false, true), link("grid", true, false)], "page")).to.deep.equal([
+      { el: "strip", x: false, y: true },
+      { el: "grid", x: true, y: false },
+      { el: "page", x: true, y: true },
+    ]);
+  });
+
+  it("stops at a boundary along that axis only: the page behind a dialog never scrolls that way", () => {
+    expect(boundChain([link("strip", false, true), link("backdrop", true, true, true, true), link("main", false, true)], "page")).to.deep.equal([
+      { el: "strip", x: false, y: true },
+      { el: "backdrop", x: true, y: true },
+    ]);
+    // a boundary sideways (a strip of steps): the page still scrolls up and down
+    expect(boundChain([link("steps", true, false, true, false)], "page")).to.deep.equal([
+      { el: "steps", x: true, y: false },
+      { el: "page", x: false, y: true },
+    ]);
   });
 });
 

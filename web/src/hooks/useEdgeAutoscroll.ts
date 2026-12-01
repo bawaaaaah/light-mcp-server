@@ -1,23 +1,20 @@
 import { useEffect, type RefObject } from "react";
-import { AUTOSCROLL_TUNING, createEdgeAutoscroller, type EdgeAutoscroller, type EdgeBox, type ScrollArea } from "../edge-autoscroll";
+import { AUTOSCROLL_TUNING, boundChain, createEdgeAutoscroller, type EdgeAutoscroller, type EdgeBox, type ScrollArea, type ScrollLink } from "../edge-autoscroll";
 
 const SCROLLS = /^(auto|scroll|overlay)$/;
 
-/** The areas that scroll around `el`, nearest first, then the page: their overflow read once per drag. */
+/** The areas that scroll around `el`, nearest first, then the page, axis by axis (boundChain): read once per drag. */
 function scrollChain(el: Element | null): { el: Element; x: boolean; y: boolean }[] {
   const page = document.scrollingElement ?? document.documentElement;
-  const chain: { el: Element; x: boolean; y: boolean }[] = [];
+  const links: ScrollLink<Element>[] = [];
   for (let at = el; at && at !== page && at !== document.body; at = at.parentElement) {
     const s = getComputedStyle(at);
     const x = SCROLLS.test(s.overflowX);
     const y = SCROLLS.test(s.overflowY);
-    if (!x && !y) continue;
-    chain.push({ el: at, x, y });
-    // a scroll boundary (a dialog's backdrop: overscroll-behavior contain): the page behind it never scrolls
-    if (s.overscrollBehaviorX !== "auto" || s.overscrollBehaviorY !== "auto") return chain;
+    // a scroll boundary (a dialog's backdrop: overscroll-behavior contain), read along each axis
+    if (x || y) links.push({ el: at, x, y, boundX: s.overscrollBehaviorX !== "auto", boundY: s.overscrollBehaviorY !== "auto" });
   }
-  chain.push({ el: page, x: true, y: true });
-  return chain;
+  return boundChain(links, page);
 }
 
 const roomOf = (pos: number, size: number, shown: number) => (size - shown > 1 ? { before: pos, after: Math.max(0, size - shown - pos) } : null);

@@ -71,6 +71,37 @@ export function edgeSpeed(pos: number, start: number, end: number, maxSpeed: num
 export type Axis = "x" | "y";
 
 /**
+ * One element around a drag that may scroll: along which axes (`overflow` auto or scroll), and along which it is a
+ * scroll boundary (`overscroll-behavior` other than auto, a dialog's backdrop).
+ */
+export interface ScrollLink<E> {
+  el: E;
+  x: boolean;
+  y: boolean;
+  boundX: boolean;
+  boundY: boolean;
+}
+
+/**
+ * The chain of areas a drag scrolls, nearest first, then the page: axis by axis, nothing past a boundary along that
+ * axis (the page behind a dialog never scrolls; a boundary along one axis leaves the other open).
+ */
+export function boundChain<E>(links: readonly ScrollLink<E>[], page: E): { el: E; x: boolean; y: boolean }[] {
+  const chain: { el: E; x: boolean; y: boolean }[] = [];
+  let openX = true;
+  let openY = true;
+  for (const l of links) {
+    const x = l.x && openX;
+    const y = l.y && openY;
+    if (x || y) chain.push({ el: l.el, x, y });
+    if (x && l.boundX) openX = false;
+    if (y && l.boundY) openY = false;
+  }
+  if (openX || openY) chain.push({ el: page, x: openX, y: openY });
+  return chain;
+}
+
+/**
  * Which area scrolls along `axis` for a pointer at (`x`, `y`), and how fast: the nearest one whose edge zone the
  * pointer is in and that still has room that way. An area against its stop hands over to the next one (an inner list
  * at its bottom, then the page). The pointer must be across the area on the other axis (a list does not scroll for a
