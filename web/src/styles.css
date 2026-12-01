@@ -7851,11 +7851,14 @@ button.position-button.on {
   .raw-fixture input[type="checkbox"], .partial-banner input[type="radio"], .raw-channels input[type="checkbox"] { width: 22px; height: 22px; }
   .new-look-split .new-look-more { min-width: 44px; }
 }
-/* iOS zooms the page when a field under 16 px takes the focus: a finger gets 16 px at least, never less than the field had */
+/*
+ * iOS zooms the page when a field under 16 px takes the focus. Under a finger (the primary pointer, as for the autofocus),
+ * every text field is 16 px: a field-specific rule (0.85em on a range select, `inherit` on a chip, `font: inherit` in the
+ * notes) has more weight than a bare selector, so this one is !important with no weight of its own (:where). It sets the size
+ * of the field to 16 px whether it was smaller or bigger; the sign-in screen is left out, its fields are 1 to 1.6 rem on purpose.
+ */
 @media (pointer: coarse) {
-  input,
-  select,
-  textarea {
-    font-size: max(1rem, 16px);
+  :where(input, select, textarea):not([type="checkbox"], [type="radio"], [type="range"], .login input, .login select) {
+    font-size: max(1rem, 16px) !important;
   }
 }

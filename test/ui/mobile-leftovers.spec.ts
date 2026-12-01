@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { command } from "./command.js";
 import { afterResize, loginWithPin as login, openPage } from "./nav.js";
 
 /**
@@ -142,16 +143,76 @@ async function smallFields(page: Page): Promise<string[]> {
 
 test.describe("touch tablet, 820 x 1180", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 820, height: 1180 } });
-  for (const name of ["Live", "Show", "Lieu", "MIDI", "Chants", "Réglages"]) {
+  // every page of the admin role, with an element of its own to wait for (the pages load on demand)
+  const ownHeading = "main h1, main h2, main h3";
+  const PAGES: [string, string][] = [
+    ["Live", ".dashboards"], ["Chants", ownHeading], ["Show", ownHeading], ["Lieu", ownHeading], ["Bibliothèque", ownHeading],
+    ["Console DMX", ownHeading], ["MIDI", ownHeading], ["OSC", ".osc"], ["Connexion IA", ownHeading], ["Import", ownHeading],
+    ["Fichiers", ownHeading], ["Notes", ".notes"], ["Réglages", ownHeading], ["Mon compte", ownHeading],
+  ];
+  for (const [name, marker] of PAGES) {
     test(`${name}: no field on screen is under 16 px, so iOS does not zoom on focus`, async ({ page }) => {
-      test.setTimeout(60_000);
       await login(page, "9999");
-      await openPage(page, name, name === "Live");
-      await page.waitForLoadState("networkidle");
-      await page.waitForTimeout(500);
+      await openPage(page, name, true);
+      await expect(page.locator(`main ${marker.replace(/^main /, "")}`).first()).toBeVisible();
       expect(await smallFields(page)).toEqual([]);
     });
   }
+
+  test("MIDI: the form of a mapping", async ({ page }) => {
+    await login(page, "9999");
+    await openPage(page, "MIDI", true);
+    await page.getByRole("button", { name: "Nouveau mapping" }).click();
+    await expect(page.getByLabel("Source").first()).toBeVisible();
+    expect(await smallFields(page)).toEqual([]);
+  });
+
+  test("the definition editor: its notes", async ({ page }) => {
+    await login(page, "9999");
+    await openPage(page, "Bibliothèque", true);
+    await page.getByRole("button", { name: "Nouvelle définition" }).click();
+    await expect(page.locator(".qxf-notes textarea")).toBeVisible();
+    expect(await smallFields(page)).toEqual([]);
+    expect(await page.locator(".qxf-notes textarea").evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
+  });
+
+  test("a rule of its own for a field (a range select, an origin chip) does not keep it under 16 px", async ({ page }) => {
+    await login(page, "9999");
+    // those two sit in lists that need a rich show to appear: the cascade is what is tested, on the real classes
+    const sizes = await page.evaluate(() => {
+      const put = (html: string): HTMLElement => {
+        const host = document.createElement("div");
+        host.innerHTML = html;
+        document.body.append(host);
+        return host.querySelector("select")!;
+      };
+      const range = put('<div class="raw-steps"><table><tbody><tr><td><select class="range"><option>x</option></select></td></tr></tbody></table></div>');
+      const chip = put('<div class="intention-origins"><ul><li class="chip"><select><option>x</option></select></li></ul></div>');
+      return [range, chip].map((el) => parseFloat(getComputedStyle(el).fontSize));
+    });
+    for (const size of sizes) expect(size).toBeGreaterThanOrEqual(16);
+  });
+
+  test("the look editor: the raw steps", async ({ page }) => {
+    const canvas = { id: "mobile-leftovers-canvas", name: "Spot de test", topology: "line", cells: 1, render: [{ from: 0, to: 0, targets: [{ fixture: "spot", head: -1 }] }] };
+    const look = {
+      id: "mobile-leftovers-look", name: "Pas bruts du retour", canvas: canvas.id, technique: { kind: "pas", steps: [["#ff0000"], ["#00ff00"]] },
+      timing: { order: "loop" }, channels: { targets: [{ fixture: "spot", offset: 4 }], steps: [[16], [32]] },
+    };
+    await command(page.request, "venue.canvas.put", { canvas });
+    await command(page.request, "look.put", { look });
+    try {
+      await login(page, "9999");
+      await openPage(page, "Show", true);
+      await page.getByRole("button", { name: `Modifier ${look.name}` }).click();
+      const editor = page.getByRole("dialog", { name: look.name });
+      await expect(editor.locator(".raw-steps").first()).toBeVisible();
+      expect(await smallFields(page)).toEqual([]);
+    } finally {
+      await command(page.request, "look.delete", { id: look.id });
+      await command(page.request, "venue.canvas.delete", { id: canvas.id });
+    }
+  });
 });
 
 test("the sign-in screen fits a 375 px phone: no sideways scroll, forms inside their box", async ({ page }) => {
