@@ -4,6 +4,7 @@
  * backups kept on the server. A show is a folder under <dataRoot>/shows and plays on the venue its
  * show.json names; everything is saved as it changes, so « Enregistrer sous » is a copy.
  */
+import { assertStandbyIfRequired } from "./standby-guard.js";
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -25,6 +26,8 @@ export interface FileServices {
   current(): { show: string; venue: string };
   /** Switches the running show (and its venue). */
   open(id: string, beforeStagedActivation?: () => void): Promise<void>;
+  /** Whether the output is on standby (nothing goes out): read for `requireStandby` just before a copy is activated. */
+  standby?: () => boolean;
   /** Writes pending live values, so a copy or an archive has them. */
   flush(): void;
   /** Re-reads the current show and venue from disk (after a reset or a restore). */
@@ -407,11 +410,13 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
     titleEn: "Detach a show from its venue",
     hints: "I",
     changes: ["show"],
-    description: "Gives a show its own copy of the venue it shares (patch, positions, canvases, zones, rules), so changing one no longer changes the other. Default: the open show, which is reopened on its copy. The other shows keep the original.",
+    description: "Gives a show its own copy of the venue it shares (patch, positions, canvases, zones, rules), so changing one no longer changes the other. Default: the open show, which is reopened on its copy. The other shows keep the original. With `requireStandby: true` the copy is saved first, then the standby is checked just before the show is moved onto it: live then, nothing is activated (detail { reason: output-live }), as activating resets the live state and recalls the startup snapshot.",
     right: "show:write",
     profiles: ["setup"],
-    schema: z.object({ show: z.string().optional() }),
-    run: ({ show }) => detach(show ?? s.current().show),
+    schema: z.object({ show: z.string().optional(), requireStandby: z.boolean().optional() }),
+    // with requireStandby the copy is saved first and the standby is checked just before it is activated (activating resets
+    // the live state and recalls the startup snapshot, which would move a head): live then, nothing is activated
+    run: ({ show, requireStandby }) => detach(show ?? s.current().show, undefined, requireStandby ? () => assertStandbyIfRequired(s.standby ?? (() => false), true) : undefined),
   });
 
   reg.register({

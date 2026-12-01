@@ -255,7 +255,7 @@ export function registerFixtureModeCommands(reg: CommandRegistry, engine: DmxEng
 
       assertStandbyIfRequired(standby, requireStandby);
       // every check passed: only now does the show get a venue of its own (the show is reopened on the copy, same ids)
-      if (copying) await reg.invoke("show.venue.detach", {}, ctx);
+      if (copying) await reg.invoke("show.venue.detach", requireStandby ? { requireStandby: true } : {}, ctx);
       const fixture = venue.fixtures.get(id);
       if (!fixture) throw new CommandError("failed", say(`fixture absente de la copie du lieu : ${id}`, `fixture missing from the venue's copy: ${id}`));
 

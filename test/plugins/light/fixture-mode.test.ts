@@ -306,6 +306,29 @@ describe("fixture modes: DMX mode and a channel's working mode (T6)", () => {
       expect(par().mode).to.equal("6 Channel");
     });
 
+    it("« copy » whose save fails as the output goes live: nothing is activated or reattached, the live state is left alone", async () => {
+      const router = (plugin as unknown as { router: { setStandby(on: boolean): void } }).router;
+      router.setStandby(true);
+      const venueBefore = ((await run("venue.list")) as { id: string; active: boolean }[]).find((v) => v.active)!.id;
+      let resets = 0;
+      const runtime = plugin.runtime;
+      const resetLive = runtime.resetLive.bind(runtime);
+      runtime.resetLive = () => {
+        resets++;
+        resetLive();
+      };
+      // the save of the staged copy fails, and the output went live while it was running
+      (plugin as unknown as { opts: { config: { set: () => Promise<void> } } }).opts.config.set = async () => {
+        router.setStandby(false);
+        throw new Error("disk full");
+      };
+      const e = await refusal(run("venue.fixture.mode", { id: "par", mode: "8 Channel", shared: "copy", requireStandby: true }));
+      expect(e.message).to.contain("disk full");
+      expect(resets).to.equal(0); // the show was never moved, nor moved back: no reset, no startup snapshot recalled
+      expect(((await run("venue.list")) as { id: string; active: boolean }[]).find((v) => v.active)!.id).to.equal(venueBefore);
+      expect(par().mode).to.equal("6 Channel");
+    });
+
     const activeVenue = async () => ((await run("venue.list")) as { id: string; active: boolean }[]).find((v) => v.active)!.id;
 
     it("« copy » with a loss and no force: refused before anything moves, the show still on the shared venue", async () => {

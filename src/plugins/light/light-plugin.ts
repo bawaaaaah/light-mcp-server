@@ -290,6 +290,7 @@ export class LightPlugin implements McpPlugin {
       dataRoot,
       current: () => ({ show: this.config.show, venue: this.config.venue }),
       open: (id, beforeStagedActivation) => this.openShow(id, beforeStagedActivation),
+      standby: () => this.router.isStandby(),
       flush: () => {
         this.runtime.flushHeld(); // where a locked head is held, before a copy, an archive or a rename re-reads the show
         this.show.flushLive();
