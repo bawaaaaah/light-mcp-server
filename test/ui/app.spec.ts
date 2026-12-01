@@ -13331,69 +13331,114 @@ test.describe("Show, Songs and Notes review", () => {
   });
 
   const stageSetlist = async (page: Page) => ((await api(page, "song.state")) as { setlist?: string }).setlist;
+  /** The test server is shared: no setlist on the stage and none of the test's own left in the list (they stay in « Récemment supprimés »). */
+  const cleanSetlists = async (page: Page, ids: string[]) => {
+    await api(page, "setlist.select", { id: "" });
+    for (const id of ids) await api(page, "setlist.delete", { id });
+  };
 
-  test("« Aucune setlist » puts the stage back to none and says so in the selector", async ({ page }) => {
+  test("« Retirer la setlist de la régie » puts the stage back to none, says so and keeps the focus on the selector", async ({ page }) => {
     await login(page);
-    await api(page, "setlist.put", { setlist: { id: "ui-none", name: "Setlist à quitter", songs: [] } });
-    await api(page, "setlist.select", { id: "ui-none" });
-    await openPage(page, "Chants", true);
-    const selector = page.getByLabel("Setlist", { exact: true });
-    await expect(selector).toHaveValue("ui-none");
-    await selector.selectOption({ label: "Aucune setlist" });
-    await expect.poll(() => stageSetlist(page)).toBe(undefined);
-    await expect(selector).toHaveValue("");
-    // nothing left to leave: the choice goes away, and the stage line with it
-    await expect(selector.locator("option", { hasText: "Aucune setlist" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Supprimer la setlist" })).toHaveCount(0);
-    await api(page, "setlist.delete", { id: "ui-none" });
+    try {
+      await api(page, "setlist.put", { setlist: { id: "ui-none", name: "Setlist à quitter", songs: [] } });
+      await api(page, "setlist.select", { id: "ui-none" });
+      await openPage(page, "Chants", true);
+      const selector = page.getByLabel("Setlist", { exact: true });
+      await expect(selector).toHaveValue("ui-none");
+      // not a choice of the selector (it would pass for « Tous les chants »): a button of its own
+      await expect(selector.locator("option")).toHaveText(["Tous les chants", "Setlist à quitter"]);
+      await page.getByRole("button", { name: "Retirer la setlist de la régie" }).click();
+      await expect.poll(() => stageSetlist(page)).toBe(undefined);
+      await expect(selector).toHaveValue("");
+      await expect(selector).toBeFocused();
+      await expect(page.getByRole("status").filter({ hasText: "Plus de setlist en régie." })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Retirer la setlist de la régie" })).toHaveCount(0);
+    } finally {
+      await cleanSetlists(page, ["ui-none"]);
+    }
   });
 
-  test("deleting the stage setlist asks first (built-in window), goes back to none, and comes back from « Récemment supprimés »", async ({ page }) => {
+  test("deleting a setlist that is not on the stage leaves the stage alone, with no setlist.select", async ({ page }) => {
+    await login(page);
+    const selected: string[] = [];
+    page.on("request", (r) => { if (r.url().includes("/commands/setlist.select")) selected.push(r.postData() ?? ""); });
     const nativeDialogs: string[] = [];
     page.on("dialog", (d) => { nativeDialogs.push(d.message()); void d.dismiss(); });
+    try {
+      await api(page, "setlist.put", { setlist: { id: "ui-keep", name: "Setlist en régie", songs: [] } });
+      await api(page, "setlist.put", { setlist: { id: "ui-del", name: "Setlist à supprimer", songs: [] } });
+      await api(page, "setlist.select", { id: "ui-keep" });
+      await openPage(page, "Chants", true);
+      selected.length = 0;
+      const selector = page.getByLabel("Setlist", { exact: true });
+      const ask = page.locator(".ask-confirm");
+      const del = page.getByRole("button", { name: "Supprimer la setlist « Setlist à supprimer »" });
+      await del.click();
+      await expect(ask).toContainText("Setlist à supprimer");
+      await expect(ask).toContainText("elle reste dans « Récemment supprimés »");
+      await expect(ask).not.toContainText("C'est la setlist en régie");
+      // « Annuler » : nothing is deleted
+      await ask.getByRole("button", { name: "Annuler" }).click();
+      await expect(ask).toHaveCount(0);
+      await expect(selector.locator("option[value=ui-del]")).toHaveCount(1);
+      await del.click();
+      await ask.getByRole("button", { name: "Supprimer", exact: true }).click();
+      await expect(selector.locator("option[value=ui-del]")).toHaveCount(0);
+      await expect(page.getByRole("status").filter({ hasText: "Setlist « Setlist à supprimer » supprimée." })).toBeVisible();
+      await expect(selector).toBeFocused();
+      expect(await stageSetlist(page)).toBe("ui-keep");
+      await expect(selector).toHaveValue("ui-keep");
+      expect(selected).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
+    } finally {
+      await cleanSetlists(page, ["ui-keep", "ui-del"]);
+    }
+  });
+
+  test("deleting the stage setlist warns, goes back to none, and comes back from « Récemment supprimés » (not on the stage)", async ({ page }) => {
     await login(page);
-    await api(page, "setlist.put", { setlist: { id: "ui-del", name: "Setlist à supprimer", songs: [] } });
-    await api(page, "setlist.select", { id: "ui-del" });
-    await openPage(page, "Chants", true);
-    const selector = page.getByLabel("Setlist", { exact: true });
-    const ask = page.locator(".ask-confirm");
-    await page.getByRole("button", { name: "Supprimer la setlist" }).click();
-    await expect(ask).toContainText("Setlist à supprimer");
-    // « Annuler » : nothing is deleted
-    await ask.getByRole("button", { name: "Annuler" }).click();
-    await expect(ask).toHaveCount(0);
-    await expect(selector.locator("option[value=ui-del]")).toHaveCount(1);
-    expect(await stageSetlist(page)).toBe("ui-del");
-    // « Supprimer » : gone, and the stage has none
-    await page.getByRole("button", { name: "Supprimer la setlist" }).click();
-    await ask.getByRole("button", { name: "Supprimer", exact: true }).click();
-    await expect(selector.locator("option[value=ui-del]")).toHaveCount(0);
-    await expect.poll(() => stageSetlist(page)).toBe(undefined);
-    await expect(selector).toHaveValue("");
-    // the bin gives it back, in the list but not on the stage
-    const bin = page.locator("details.recently-deleted");
-    await bin.locator("summary").click();
-    await bin.locator("li", { hasText: "Setlist à supprimer" }).getByRole("button", { name: "Restaurer" }).click();
-    await ask.getByRole("button", { name: "Confirmer" }).click();
-    await expect(selector.locator("option[value=ui-del]")).toHaveCount(1);
-    expect(await stageSetlist(page)).toBe(undefined);
-    expect(nativeDialogs).toEqual([]);
-    await api(page, "setlist.delete", { id: "ui-del" });
+    const nativeDialogs: string[] = [];
+    page.on("dialog", (d) => { nativeDialogs.push(d.message()); void d.dismiss(); });
+    try {
+      await api(page, "setlist.put", { setlist: { id: "ui-stage", name: "Setlist de régie", songs: [] } });
+      await api(page, "setlist.select", { id: "ui-stage" });
+      await openPage(page, "Chants", true);
+      const selector = page.getByLabel("Setlist", { exact: true });
+      const ask = page.locator(".ask-confirm");
+      await page.getByRole("button", { name: "Supprimer la setlist « Setlist de régie »" }).click();
+      await expect(ask).toContainText("C'est la setlist en régie : la régie repassera à « aucune setlist ».");
+      await ask.getByRole("button", { name: "Supprimer", exact: true }).click();
+      await expect(selector.locator("option[value=ui-stage]")).toHaveCount(0);
+      await expect.poll(() => stageSetlist(page)).toBe(undefined);
+      await expect(selector).toHaveValue("");
+      // the bin, at the bottom of the page in a section, gives it back: in the list, not on the stage
+      const bin = page.locator("section details.recently-deleted");
+      await bin.locator("summary").click();
+      await bin.locator("li", { hasText: "Setlist de régie" }).getByRole("button", { name: "Restaurer" }).click();
+      await ask.getByRole("button", { name: "Confirmer" }).click();
+      await expect(selector.locator("option[value=ui-stage]")).toHaveCount(1);
+      expect(await stageSetlist(page)).toBe(undefined);
+      expect(nativeDialogs).toEqual([]);
+    } finally {
+      await cleanSetlists(page, ["ui-stage"]);
+    }
   });
 
   test("selecting an empty setlist keeps it chosen in the selector", async ({ page }) => {
     await open(page, "Chants");
-    await api(page, "setlist.put", { setlist: { id: "ui-empty", name: "Setlist vide d'essai", songs: [] } });
-    const selector = page.getByLabel("Setlist", { exact: true });
-    await expect(selector.locator("option[value=ui-empty]")).toHaveCount(1);
-    await selector.selectOption("ui-empty");
-    await expect(selector).toHaveValue("ui-empty");
-    await expect(page.locator("section.song")).toHaveCount(0);
-    expect(await stageSetlist(page)).toBe("ui-empty");
-    // the test server is shared: leave it as found, no setlist on the stage and none left over
-    await selector.selectOption({ label: "Aucune setlist" });
-    await expect.poll(() => stageSetlist(page)).toBe(undefined);
-    await api(page, "setlist.delete", { id: "ui-empty" });
-    await expect(selector.locator("option[value=ui-empty]")).toHaveCount(0);
+    try {
+      await api(page, "setlist.put", { setlist: { id: "ui-empty", name: "Setlist vide d'essai", songs: [] } });
+      const selector = page.getByLabel("Setlist", { exact: true });
+      await expect(selector.locator("option[value=ui-empty]")).toHaveCount(1);
+      await selector.selectOption("ui-empty");
+      await expect(selector).toHaveValue("ui-empty");
+      await expect(page.locator("section.song")).toHaveCount(0);
+      expect(await stageSetlist(page)).toBe("ui-empty");
+    } finally {
+      await cleanSetlists(page, ["ui-empty"]);
+    }
+    // the cleanup left the shared server as it found it: nothing on the stage, nothing of ours in the list
+    expect(await stageSetlist(page)).toBe(undefined);
+    expect(((await api(page, "setlist.list")) as { id: string }[]).map((s) => s.id)).not.toContain("ui-empty");
   });
 });

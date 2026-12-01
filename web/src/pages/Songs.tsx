@@ -25,9 +25,6 @@ interface SongState {
   position?: number;
 }
 
-/** The selector's value for « no setlist on the stage » (« all songs », the empty value, only changes the page's view). */
-const NO_SETLIST = "__none__";
-
 export function SongsPage(): ReactElement {
   const t = useT();
   const me = useMe();
@@ -86,12 +83,29 @@ export function SongsPage(): ReactElement {
     return () => clearInterval(timer);
   }, []);
 
+  const selector = useRef<HTMLSelectElement>(null);
+  const [status, setStatus] = useState("");
+  /** Back to no setlist on the stage: the light does not change (the current song stays). */
+  const releaseSetlist = async (): Promise<void> => {
+    try {
+      await cmd("setlist.select", { id: "" });
+      setShowAllSongs(false);
+      setStatus(t.setlistReleased);
+      selector.current?.focus();
+    } catch (failure) {
+      setError((failure as Error).message);
+    }
+  };
+  /** Deletes any setlist, the stage's or not: only the stage's is a change to the stage (it goes back to none). */
   const deleteSetlist = async (sl: Setlist): Promise<void> => {
     try {
-      if (!(await askConfirm(t, `${t.delete} ${quoted(t, sl.name)}${beforeMark(t)}?\n\n${t.deleteSetlistConfirm}`, { danger: true, yes: t.delete }))) return;
+      const onStage = sl.id === state.setlist ? `\n${t.deleteSetlistOnStage}` : "";
+      if (!(await askConfirm(t, `${t.delete} ${quoted(t, sl.name)}${beforeMark(t)}?\n\n${t.deleteSetlistConfirm}${onStage}`, { danger: true, yes: t.delete }))) return;
       await cmd("setlist.delete", { id: sl.id });
       setShowAllSongs(false);
       refresh();
+      setStatus(t.setlistDeleted.replace("{name}", () => sl.name));
+      selector.current?.focus();
     } catch (failure) {
       setError((failure as Error).message);
     }
@@ -103,16 +117,11 @@ export function SongsPage(): ReactElement {
     <div className="songs">
       <section className="bar">
         <select
+          ref={selector}
           aria-label={t.setlist}
           value={showAllSongs ? "" : current?.id ?? ""}
           onChange={(e) => {
             const id = e.target.value;
-            if (id === NO_SETLIST) {
-              void cmd("setlist.select", { id: "" })
-                .then(() => setShowAllSongs(false))
-                .catch((failure: Error) => setError(failure.message));
-              return;
-            }
             if (!id) {
               setShowAllSongs(true);
               return;
@@ -132,8 +141,6 @@ export function SongsPage(): ReactElement {
               {s.name}
             </option>
           ))}
-          {/* back to « no setlist on the stage » (setlist.select with no id); only offered when there is one to leave */}
-          {current && <option value={NO_SETLIST}>{t.noSetlist}</option>}
         </select>
         <button onClick={() => void run("setlist.prev")}>◀ {t.song}</button>
         <button onClick={() => void run("setlist.next")}>
@@ -153,9 +160,10 @@ export function SongsPage(): ReactElement {
             ✎ {t.editSetlist}
           </button>
         )}
-        {current && canWrite && (
-          <button className="ghost danger" onClick={() => void deleteSetlist(current)}>
-            {t.deleteSetlist}
+        {/* back to « no setlist on the stage » (setlist.select with no id); only offered when there is one to leave */}
+        {current && (
+          <button className="ghost" onClick={() => void releaseSetlist()}>
+            {t.releaseSetlist}
           </button>
         )}
         {/* « all songs » shows the whole catalogue, but these controls still act on the stage's setlist */}
@@ -163,8 +171,9 @@ export function SongsPage(): ReactElement {
         <button className="ghost" onClick={() => void cmd<string>("export.cuesheet", state.setlist ? { setlist: state.setlist } : {}).then(setSheet)}>
           {t.cuesheet}
         </button>
+        <span className="hint" role="status">{status}</span>
         {error && (
-          <span className="error" onClick={() => setError("")}>
+          <span className="error" role="alert" onClick={() => setError("")}>
             {error}
           </span>
         )}
@@ -192,7 +201,6 @@ export function SongsPage(): ReactElement {
           }}
         />
       )}
-      {canWrite && <RecentlyDeleted collections={["setlists"]} onRestored={refresh} watch={setlists.map((s) => s.id).join()} />}
       {ordered.length === 0 && <p className="hint">{t.noSongs}</p>}
       {ordered.map((song) => (
         <section key={song.id} className={song.id === state.song ? "song current" : "song"}>
@@ -283,6 +291,34 @@ export function SongsPage(): ReactElement {
         <section>
           <h2>{t.cuesheet}</h2>
           <pre className="monitor">{sheet}</pre>
+        </section>
+      )}
+      {setlists.length > 0 && (
+        <section className="setlist-list">
+          <h2>{t.setlistsTitle}</h2>
+          <ul>
+            {setlists.map((s) => (
+              <li key={s.id} className="row">
+                <span className="grow">
+                  {s.name}
+                  {s.id === state.setlist && <small className="hint"> · {t.stageSetlist.replace("{name}", () => s.name)}</small>}
+                </span>
+                <button className="ghost" aria-label={`${t.editSetlist} ${quoted(t, s.name)}`} onClick={() => setEditingSetlist({ ...s })}>
+                  ✎
+                </button>
+                {canWrite && (
+                  <button className="ghost danger" aria-label={`${t.deleteSetlist} ${quoted(t, s.name)}`} onClick={() => void deleteSetlist(s)}>
+                    {t.delete}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {canWrite && (
+        <section>
+          <RecentlyDeleted collections={["setlists"]} onRestored={refresh} watch={setlists.map((s) => s.id).join()} />
         </section>
       )}
     </div>
