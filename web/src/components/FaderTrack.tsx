@@ -41,7 +41,7 @@ export function RangeLadder({ ranges, value, label }: { ranges: readonly NamedRa
  *  the one it is in; `travel` is the fader's own range of DMX values (the whole travel by default). */
 export function FaderTrack({ label, value, displayValue = value, sent, disabled, interactive, onChange, children, ranges, travel, rangesLabel, ladder = true, valueText, keyStep = 0.001, pageStep, describedBy }: {
   label: string;
-  /** The id of a text that describes the fader (its limits), read with it. */
+  /** The id of a text that describes the fader (its limits, or a ceiling the looks are held to), read with it. */
   describedBy?: string;
   value: number;
   /** Effective level shown on the track when another layer holds the output. */
@@ -62,8 +62,6 @@ export function FaderTrack({ label, value, displayValue = value, sent, disabled,
   keyStep?: number;
   /** How far Page up / Page down move it (0..1): a target's height by 1 m, as on its plan; absent, the browser's own step. */
   pageStep?: number;
-  /** The id of a note that describes this fader (a ceiling the looks are held to). */
-  describedBy?: string;
 }): ReactElement {
   const track = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
