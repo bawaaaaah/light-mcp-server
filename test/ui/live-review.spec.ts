@@ -1460,3 +1460,32 @@ test("m11: in full screen, the way out says what it does", async ({ page }) => {
   await page.getByRole("button", { name: "Quitter le plein écran" }).click();
   await expect(page.getByRole("button", { name: "Plein écran", exact: true })).toBeVisible();
 });
+
+test("the song widget shows the song chosen before the dashboard was opened, without a new event", async ({ page }) => {
+  await withDashboards(page, async () => {
+    await reviewDashboard(page, [{ kind: "song-nav", x: 0, y: 0, w: 4, h: 1 }]);
+    try {
+      // the song is chosen before the page exists: the hub does not replay light:song to a late client
+      await desk(page, "song.select", { id: "chant" });
+      await login(page);
+      await openReview(page);
+      await expect(page.locator(".dgrid .song-nav")).toContainText("Chant test");
+    } finally {
+      await desk(page, "song.stop");
+    }
+  });
+});
+
+test("the blackout widget shows a blackout engaged before the dashboard was opened, without a new event", async ({ page }) => {
+  await withDashboards(page, async () => {
+    await reviewDashboard(page, [{ kind: "blackout", x: 0, y: 0, w: 3, h: 1 }]);
+    try {
+      await desk(page, "blackout", { on: true });
+      await login(page);
+      await openReview(page);
+      await expect(page.locator(".dgrid button.blackout.on")).toBeVisible();
+    } finally {
+      await desk(page, "blackout", { on: false });
+    }
+  });
+});

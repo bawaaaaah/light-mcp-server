@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { cmd } from "../api";
 import { control } from "../ws";
-import { followTopic } from "../topic-state";
+import { followTopic, type TopicStateDeps } from "../topic-state";
 import { changesAny, type Domain } from "../../../src/plugins/light/commands/domains.js";
 
 /** Latest value of a control topic, optionally seeded by a command. */
@@ -19,6 +19,16 @@ export function useTopic<T>(topic: string, initial: T): T {
 export function useTopicState<T>(topic: string, command: string, initial: T): T {
   const [value, setValue] = useState<T>(initial);
   useEffect(() => followTopic<T>({ cmd, control }, topic, command, setValue), [topic, command]);
+  return value;
+}
+
+/**
+ * Like useTopicState, for a topic whose state is read through something other than a command: `read` seeds it (the
+ * `/state` route for light:state, which has no command). `read` must be a stable function.
+ */
+export function useTopicRead<T>(topic: string, read: () => Promise<T>, initial: T): T {
+  const [value, setValue] = useState<T>(initial);
+  useEffect(() => followTopic<T>({ cmd: (() => read()) as TopicStateDeps["cmd"], control }, topic, "", setValue), [topic, read]);
   return value;
 }
 

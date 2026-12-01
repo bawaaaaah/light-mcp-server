@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { ApiError, can, cmd, type Role } from "../api";
+import { ApiError, can, cmd, lightState, type Role } from "../api";
 import { useT } from "../i18n-context";
 import { useHoverPeek } from "../components/HoverPeek";
 import { PreviewBeforeLaunch } from "../components/PreviewBeforeLaunch";
 import { useFreezeFast, usePreviewFirst } from "../hooks/usePreviewSettings";
-import { useDomainEvents, useTopic } from "../hooks/useTopic";
+import { useDomainEvents, useTopic, useTopicRead, useTopicState } from "../hooks/useTopic";
 import { useStored } from "../hooks/useStored";
 import type { ZoneChip } from "../components/XyPad";
 import type { PadFixture, PadZone } from "../components/TargetPad";
@@ -224,14 +224,14 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     const timer = window.setTimeout(() => setRemoved(null), REMOVED_UNDO_MS);
     return () => window.clearTimeout(timer);
   }, [removed, messageHeld]);
-  const state = useTopic<LightState | null>("light:state", null);
+  const state = useTopicRead<LightState | null>("light:state", lightState, null);
   // the grand master as dragged, until the server says it (a fader must not jump back mid-gesture)
   const [gm, setGm] = useState<number | null>(null);
   useEffect(() => setGm(null), [state?.grandMaster]);
   const tempo = useTopic<Tempo | null>("light:tempo", null);
   // smoothed faders on their way: the level really sent, drawn as a ghost bar (groups-masters.md, « Lissage »)
   const glide = useTopic<Glide>("light:glide", { groups: {}, faders: {} });
-  const song = useTopic<SongState>("light:song", {});
+  const song = useTopicState<SongState>("light:song", "song.state", {});
   const songsRead = useSongs();
   const songs = songsRead.songs;
 
