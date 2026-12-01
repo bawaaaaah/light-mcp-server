@@ -228,9 +228,16 @@ describe("edge autoscroll: the pointer followed", () => {
     expect(f.feed({ kind: "lift", pointerId: 1 })).to.equal("end");
   });
 
-  it("ends on Escape", () => {
-    const f = createDragFollower();
-    f.feed(move(1));
-    expect(f.feed({ kind: "escape" })).to.equal("end");
+  it("ends on Escape, and when the release never comes: the window blurred or hidden, a mouse moving without its button", () => {
+    for (const kind of ["escape", "blur", "hidden"] as const) {
+      const f = createDragFollower();
+      f.feed(move(1));
+      expect(f.feed({ kind }), kind).to.equal("end");
+    }
+    const mouse = createDragFollower();
+    expect(mouse.feed({ kind: "move", pointerId: 1, pointerType: "mouse", buttons: 1 })).to.equal("follow");
+    expect(mouse.feed({ kind: "move", pointerId: 1, pointerType: "mouse", buttons: 0 })).to.equal("end");
+    // a finger or a pen reports no button while it touches the glass: never read as a release
+    expect(createDragFollower().feed({ kind: "move", pointerId: 1, pointerType: "pen", buttons: 0 })).to.equal("follow");
   });
 });

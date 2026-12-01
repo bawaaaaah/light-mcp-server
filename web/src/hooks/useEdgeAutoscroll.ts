@@ -124,11 +124,16 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
     const lift = (e: PointerEvent) => !done && follower.feed({ kind: "lift", pointerId: e.pointerId }) === "end" && end();
     const move = (e: PointerEvent) => {
       if (!e.isTrusted || done) return; // our own replay is not the user moving
-      if (follower.feed({ kind: "move", pointerId: e.pointerId, pointerType: e.pointerType, buttons: e.buttons }) !== "follow") return;
+      const said = follower.feed({ kind: "move", pointerId: e.pointerId, pointerType: e.pointerType, buttons: e.buttons });
+      if (said === "end") return end();
+      if (said !== "follow") return;
       lastMove = e;
       loop.point(e.clientX, e.clientY);
     };
     const key = (e: KeyboardEvent) => e.key === "Escape" && follower.feed({ kind: "escape" }) === "end" && end();
+    // the release may never come: the window loses the focus (another app, a system dialog) or is hidden
+    const blur = () => follower.feed({ kind: "blur" }) === "end" && end();
+    const hidden = () => document.visibilityState === "hidden" && follower.feed({ kind: "hidden" }) === "end" && end();
     // a finger that carries something never scrolls the page as well (touch-action does it where supported)
     const touch = (e: TouchEvent) => lastMove?.pointerType === "touch" && !done && e.cancelable && e.preventDefault();
     window.addEventListener("pointermove", move, true);
@@ -136,6 +141,8 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
     window.addEventListener("pointercancel", lift, true);
     window.addEventListener("keydown", key, true);
     window.addEventListener("touchmove", touch, { capture: true, passive: false });
+    window.addEventListener("blur", blur);
+    document.addEventListener("visibilitychange", hidden);
     return () => {
       loop.stop();
       window.removeEventListener("pointermove", move, true);
@@ -143,6 +150,8 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
       window.removeEventListener("pointercancel", lift, true);
       window.removeEventListener("keydown", key, true);
       window.removeEventListener("touchmove", touch, true);
+      window.removeEventListener("blur", blur);
+      document.removeEventListener("visibilitychange", hidden);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one session per drag; the ref is read when it starts
   }, [active]);

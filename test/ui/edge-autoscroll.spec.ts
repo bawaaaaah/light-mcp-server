@@ -129,6 +129,48 @@ test.describe("edge autoscroll", () => {
     expect({ y: w.y, bottom: w.y + w.h }).toEqual({ y: 0, bottom: FLOOR });
   });
 
+  test("a release that never comes ends the scroll: the window losing the focus, a mouse moving without its button", async ({ page, browserName }) => {
+    test.skip(browserName !== "chromium", "a mouse move without its button through the Chrome DevTools Protocol");
+    await page.setViewportSize({ width: 1200, height: 640 });
+    await login(page);
+    await tallDashboard(page);
+    await editLayout(page);
+    const grab = page.locator(".dgrid .cell", { hasText: "Attrape-moi" });
+    const stillAfter = async (why: string) => {
+      const at = await scrollY(page);
+      await expect.poll(async () => {
+        const a = await scrollY(page);
+        await page.waitForTimeout(200);
+        return (await scrollY(page)) - a;
+      }, { message: why }).toBe(0);
+      await page.waitForTimeout(500);
+      expect(await scrollY(page) - at, why).toBeLessThan(120); // stopped at once, not at the bottom
+      return scrollY(page);
+    };
+    const holdAtEdge = async () => {
+      const box = (await grab.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2, 636, { steps: 12 });
+      const from = await scrollY(page);
+      await expect.poll(() => scrollY(page), { message: "it scrolls" }).toBeGreaterThan(from + 100);
+      return box.x + box.width / 2;
+    };
+    await holdAtEdge();
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    const rest = await stillAfter("blur stops it");
+    await page.waitForTimeout(400);
+    expect(await scrollY(page), "and it stays stopped").toBe(rest);
+    await page.mouse.up();
+    await tallDashboard(page); // the widget back at the top
+    await editLayout(page);
+    const x = await holdAtEdge();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y: 637, button: "none", buttons: 0 });
+    await stillAfter("a move with no button stops it");
+    await page.mouse.up();
+  });
+
   test("without nearing an edge, a drag scrolls nothing", async ({ page }) => {
     await page.setViewportSize({ width: 1200, height: 640 });
     await login(page);

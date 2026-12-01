@@ -230,20 +230,22 @@ export function createEdgeAutoscroller<H>(host: AutoscrollHost<H>, tuning: Autos
 }
 
 /** What the window says during a drag, as the follower reads it. */
-export type DragSignal = { kind: "move"; pointerId: number; pointerType: string; buttons: number } | { kind: "lift"; pointerId: number } | { kind: "escape" };
+export type DragSignal = { kind: "move"; pointerId: number; pointerType: string; buttons: number } | { kind: "lift"; pointerId: number } | { kind: "escape" | "blur" | "hidden" };
 
 /**
  * Which pointer a drag follows: the first one seen, the others ignored (a second finger, a mouse beside a pen); its
- * lifting ends the drag, another one's does not. Escape ends it.
+ * lifting ends the drag, another one's does not. Escape ends it, and so does a release that never came: the window
+ * losing the focus or hidden, a mouse moving with no button held.
  */
 export function createDragFollower(): { feed: (signal: DragSignal) => "follow" | "ignore" | "end" } {
   let followed: number | null = null;
   return {
     feed(signal) {
-      if (signal.kind === "escape") return "end";
+      if (signal.kind !== "move" && signal.kind !== "lift") return "end"; // Escape, blur, hidden
       if (signal.kind === "lift") return followed === null || signal.pointerId === followed ? "end" : "ignore";
       followed ??= signal.pointerId;
-      return signal.pointerId === followed ? "follow" : "ignore";
+      if (signal.pointerId !== followed) return "ignore";
+      return signal.pointerType === "mouse" && signal.buttons === 0 ? "end" : "follow"; // released out of the window
     },
   };
 }

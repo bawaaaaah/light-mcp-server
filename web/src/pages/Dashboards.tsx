@@ -823,6 +823,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
           onPointerMove={moveDrag}
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
+          onLostPointerCapture={endDrag} // the capture taken away (the system, a pen out of range): the drag is over
           onDragOver={(e) => edit && e.dataTransfer.types.includes(DRAG_TYPE) && e.preventDefault()}
           onDrop={(e) => {
             const raw = e.dataTransfer.getData(DRAG_TYPE);
