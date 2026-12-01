@@ -2421,8 +2421,7 @@ table.rules td {
 .users-table tr.disabled {
   opacity: 0.5;
 }
-.users-table input[type="password"],
-.new-user input[type="password"] {
+.users-table input[type="password"] {
   width: 7em;
 }
 /* « PIN (facultatif) » is 16 characters: at 16 px under a finger, 7em cut it off; the row wraps on a phone */
@@ -7861,8 +7860,10 @@ button.position-button.on {
 /*
  * iOS zooms the page when a field under 16 px takes the focus. Under a finger (the primary pointer, as for the autofocus),
  * every text field is 16 px: a field-specific rule (0.85em on a range select, `inherit` on a chip, `font: inherit` in the
- * notes) has more weight than a bare selector, so this one is !important with no weight of its own (:where). It sets the size
- * of the field to 16 px whether it was smaller or bigger; the sign-in screen is left out, its fields are 1 to 1.6 rem on purpose.
+ * notes) has more weight than a bare selector, so this one is !important: nothing but another !important beats it, and its
+ * selector weight no longer matters (:where adds none; the :not() adds that of its heaviest argument, `.login input`, which
+ * is why the sign-in screen is not hit). It sets the size of the field to 16 px whether it was smaller or bigger; the
+ * sign-in screen is left out, its fields are 1 to 1.6 rem on purpose.
  */
 @media (pointer: coarse) {
   :where(input, select, textarea):not([type="checkbox"], [type="radio"], [type="range"], .login input, .login select) {
