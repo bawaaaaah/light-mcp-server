@@ -197,11 +197,13 @@ describe("edge autoscroll: the loop", () => {
 
   it("a drag that travelled its own threshold already (armed) scrolls from its first point, and again after a stop", () => {
     const r = rig({ frameMs: 16, armed: true });
+    r.loop.point(500, 700);
     r.loop.point(500, 799);
     r.run(200);
     expect(r.scrollTop).to.be.greaterThan(100);
     r.loop.stop();
     const at = r.scrollTop;
+    r.loop.point(500, 700);
     r.loop.point(500, 799);
     r.run(200);
     expect(r.scrollTop).to.be.greaterThan(at + 100);
@@ -224,10 +226,11 @@ describe("edge autoscroll: the loop", () => {
     r.run(100);
     r.loop.stop();
     const at = r.scrollTop;
-    r.loop.point(500, 799); // a new press, on the edge
+    r.loop.point(500, 795); // a new press, near the edge
+    r.loop.point(500, 799); // 4 px towards it: not a drag yet
     r.run(300);
     expect(r.scrollTop).to.equal(at);
-    r.loop.point(500, 790); // 9 px: a drag
+    r.loop.point(500, 804); // 9 px: a drag, and towards the edge
     r.run(100);
     expect(r.scrollTop).to.be.greaterThan(at);
   });
@@ -242,6 +245,28 @@ describe("edge autoscroll: the loop", () => {
     r.loop.point(500, 56); // as slow, upwards
     r.run((1000 / 120) * 6.5); // from zero: -1.09 after 6 frames (the 0.91 kept, it would take 11)
     expect(r.scrollTop).to.equal(99);
+  });
+
+  it("a drag begun in the bottom zone waits until it moves towards the edge: sideways, it does not scroll", () => {
+    const r = rig({ frameMs: 16, armed: true });
+    r.loop.point(500, 770); // in the zone already
+    r.run(200);
+    expect(r.scrollTop, "begun in the zone").to.equal(0);
+    r.loop.point(620, 772); // sideways
+    r.run(200);
+    expect(r.scrollTop, "sideways").to.equal(0);
+    r.loop.point(620, 779); // 9 px towards the edge
+    r.run(200);
+    expect(r.scrollTop).to.be.greaterThan(0);
+  });
+
+  it("... or until it leaves the zone and comes back", () => {
+    const r = rig({ frameMs: 16, armed: true });
+    r.loop.point(500, 770);
+    r.loop.point(500, 600); // out of the zone
+    r.loop.point(500, 768); // back, not nearer than where it began
+    r.run(200);
+    expect(r.scrollTop).to.be.greaterThan(0);
   });
 
   it("a press that has not travelled never scrolls, even on the edge", () => {

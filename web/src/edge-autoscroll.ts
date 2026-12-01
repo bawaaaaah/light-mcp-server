@@ -107,19 +107,33 @@ export function boundChain<E>(links: readonly ScrollLink<E>[], page: E): { el: E
  * at its bottom, then the page). The pointer must be across the area on the other axis (a list does not scroll for a
  * pointer beside it).
  */
-export function chooseScroll(areas: readonly ScrollArea[], axis: Axis, x: number, y: number, maxSpeed: number, tuning: AutoscrollTuning = AUTOSCROLL_TUNING): { area: number; speed: number } | null {
+export function chooseScroll(
+  areas: readonly ScrollArea[],
+  axis: Axis,
+  x: number,
+  y: number,
+  maxSpeed: number,
+  tuning: AutoscrollTuning = AUTOSCROLL_TUNING,
+  /** An edge not to scroll yet (the drag began in its zone): the next one out is tried. */
+  skip?: (area: number, axis: Axis, sign: number) => boolean,
+): { area: number; speed: number } | null {
   for (let i = 0; i < areas.length; i++) {
     const a = areas[i]!;
     const room = a[axis];
     if (!room) continue;
-    const across = axis === "y" ? x >= a.view.left && x <= a.view.right : y >= a.view.top && y <= a.view.bottom;
-    if (!across) continue;
-    const speed = axis === "y" ? edgeSpeed(y, a.view.top, a.view.bottom, maxSpeed, tuning) : edgeSpeed(x, a.view.left, a.view.right, maxSpeed, tuning);
-    if (speed === 0) continue;
+    const speed = areaSpeed(a, axis, x, y, maxSpeed, tuning);
+    if (speed === 0 || skip?.(i, axis, Math.sign(speed))) continue;
     if ((speed < 0 ? room.before : room.after) < 1) continue; // against its stop: the next one out
     return { area: i, speed };
   }
   return null;
+}
+
+/** The speed one area asks along `axis` for a pointer at (`x`, `y`): zero for a pointer beside it, room or not. */
+function areaSpeed(a: ScrollArea, axis: Axis, x: number, y: number, maxSpeed: number, tuning: AutoscrollTuning): number {
+  const across = axis === "y" ? x >= a.view.left && x <= a.view.right : y >= a.view.top && y <= a.view.bottom;
+  if (!across) return 0;
+  return axis === "y" ? edgeSpeed(y, a.view.top, a.view.bottom, maxSpeed, tuning) : edgeSpeed(x, a.view.left, a.view.right, maxSpeed, tuning);
 }
 
 /** The frames and the areas the loop runs on (requestAnimationFrame, performance.now and the DOM in a page). */
@@ -159,6 +173,34 @@ export function createEdgeAutoscroller<H>(host: AutoscrollHost<H>, tuning: Autos
   let armed = preArmed;
   let handle: H | null = null;
   let last = 0;
+  /**
+   * The edges the drag began in the zone of (area, axis, direction → the coordinate there): not scrolled until the
+   * pointer moves `armPx` towards them, or leaves their zone. A widget taken near the bottom and moved sideways stays.
+   */
+  const waiting = new Map<string, { area: number; axis: Axis; sign: number; from: number }>();
+  const edgeKey = (area: number, axis: Axis, sign: number) => `${area}|${axis}|${sign}`;
+  const watchOrigin = (x: number, y: number) => {
+    const areas = host.areas();
+    const max = host.maxSpeed();
+    areas.forEach((a, area) => {
+      for (const axis of ["x", "y"] as const) {
+        const speed = a[axis] ? areaSpeed(a, axis, x, y, max, tuning) : 0;
+        if (speed !== 0) waiting.set(edgeKey(area, axis, Math.sign(speed)), { area, axis, sign: Math.sign(speed), from: axis === "y" ? y : x });
+      }
+    });
+  };
+  const release = (x: number, y: number) => {
+    if (!waiting.size) return;
+    const areas = host.areas();
+    const max = host.maxSpeed();
+    for (const [key, w] of waiting) {
+      const a = areas[w.area];
+      const speed = a ? areaSpeed(a, w.axis, x, y, max, tuning) : 0;
+      const toward = w.sign * ((w.axis === "y" ? y : x) - w.from);
+      if (speed === 0 || Math.sign(speed) !== w.sign || toward >= tuning.armPx) waiting.delete(key); // left the zone, or moved towards it
+    }
+  };
+  const skip = (area: number, axis: Axis, sign: number) => waiting.has(edgeKey(area, axis, sign));
   /** The fraction of a pixel not scrolled yet, per axis, for one area and one direction. */
   const carry = { x: { key: "", px: 0 }, y: { key: "", px: 0 } };
 
@@ -188,8 +230,8 @@ export function createEdgeAutoscroller<H>(host: AutoscrollHost<H>, tuning: Autos
     last = now;
     const areas = host.areas();
     const max = host.maxSpeed();
-    const px = chooseScroll(areas, "x", pointer.x, pointer.y, max, tuning);
-    const py = chooseScroll(areas, "y", pointer.x, pointer.y, max, tuning);
+    const px = chooseScroll(areas, "x", pointer.x, pointer.y, max, tuning, skip);
+    const py = chooseScroll(areas, "y", pointer.x, pointer.y, max, tuning, skip);
     if (!px && !py) {
       step("x", null, 0);
       step("y", null, 0);
@@ -210,7 +252,10 @@ export function createEdgeAutoscroller<H>(host: AutoscrollHost<H>, tuning: Autos
   return {
     point(x, y) {
       pointer = { x, y };
-      origin ??= { x, y };
+      if (origin === null) {
+        origin = { x, y };
+        watchOrigin(x, y);
+      } else release(x, y);
       if (!armed && Math.hypot(x - origin.x, y - origin.y) >= tuning.armPx) armed = true;
       if (!armed || handle !== null) return;
       last = host.now();
@@ -221,6 +266,7 @@ export function createEdgeAutoscroller<H>(host: AutoscrollHost<H>, tuning: Autos
       handle = null;
       pointer = null;
       origin = null;
+      waiting.clear();
       armed = preArmed;
       step("x", null, 0);
       step("y", null, 0);
