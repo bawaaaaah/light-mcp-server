@@ -53,19 +53,30 @@ export class RtpMidiSession extends EventEmitter {
     super();
   }
 
-  async start(): Promise<void> {
+  async start(): Promise<number> {
     const host = this.options.host ?? "0.0.0.0";
-    this.control = createSocket("udp4");
-    this.data = createSocket("udp4");
-    this.control.on("message", (msg, rinfo) => this.onControl(msg, rinfo.address, rinfo.port, "control"));
-    this.data.on("message", (msg, rinfo) => this.onData(msg, rinfo.address, rinfo.port));
-    try {
-      await bind(this.control, this.options.port, host);
-      await bind(this.data, this.options.port + 1, host);
-    } catch (err) {
-      this.control.close();
-      this.data.close();
-      throw err;
+    // A kernel-assigned control port can have an occupied neighbour. Keep it
+    // bound while claiming the data port, and try a fresh pair on collision.
+    for (let attempt = 1; ; attempt++) {
+      this.control = createSocket("udp4");
+      this.data = createSocket("udp4");
+      this.control.on("message", (msg, rinfo) => this.onControl(msg, rinfo.address, rinfo.port, "control"));
+      this.data.on("message", (msg, rinfo) => this.onData(msg, rinfo.address, rinfo.port));
+      try {
+        await bind(this.control, this.options.port, host);
+        const port = this.control.address().port;
+        if (port === 65535 && this.options.port === 0 && attempt < 10) {
+          this.control.close();
+          this.data.close();
+          continue;
+        }
+        await bind(this.data, port + 1, host);
+        return port;
+      } catch (err) {
+        this.control.close();
+        this.data.close();
+        if (this.options.port !== 0 || attempt === 10 || (err as NodeJS.ErrnoException).code !== "EADDRINUSE") throw err;
+      }
     }
   }
 

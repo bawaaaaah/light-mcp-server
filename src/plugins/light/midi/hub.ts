@@ -216,14 +216,13 @@ export class MidiHub extends EventEmitter {
         this.emit("ports");
       });
       try {
-        await session.start();
+        this.rtpPort = await session.start();
       } catch (err) {
         this.rtpError = `port ${port} : ${(err as Error).message}`;
         if ((err as NodeJS.ErrnoException).code === "EADDRINUSE") continue;
         break;
       }
       this.rtp = session;
-      this.rtpPort = port;
       this.rtpError = undefined;
       break;
     }
