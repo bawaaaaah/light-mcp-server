@@ -41,8 +41,9 @@ for (const device of ["iPhone 15", "iPad (gen 7)"]) {
     const menu = (await burger(page).boundingBox())!;
     expect(menu.width).toBeGreaterThanOrEqual(44);
     expect(menu.height).toBeGreaterThanOrEqual(44);
-    const live = page.getByRole("button", { name: "Revenir au Live" });
+    const live = page.locator("button.live-button"); // on the Live only: it says where we are, named « Live »
     await expect(live).toHaveAttribute("aria-current", "page");
+    await expect(live).toHaveAccessibleName("Live"); // it says where we are, it does not promise to take us there
     expect(await page.evaluate("document.documentElement.scrollWidth")).toBeLessThanOrEqual(devices[device]!.viewport.width);
     await expect(drawer(page)).toBeHidden();
     // --chrome-top follows the header, and the Live's own bar sits under it
@@ -91,6 +92,8 @@ test("iPhone 15: « ◉ Live » is fixed at the bottom of every page but the Liv
   expect(badge.x).toBeGreaterThan((await burger(page).boundingBox())!.x + 44); // kept apart from ☰
   await openPage(page, "Réglages");
   await expect(fab).toBeVisible();
+  await expect(page.getByRole("button", { name: "Revenir au Live" })).toHaveCount(1); // the fixed button says what it does
+  await expect(page.locator("button.live-button")).toHaveCount(0);
   const { width, height } = devices["iPhone 15"]!.viewport;
   const at = (await fab.boundingBox())!;
   expect(at.height).toBeGreaterThanOrEqual(44);
@@ -101,7 +104,7 @@ test("iPhone 15: « ◉ Live » is fixed at the bottom of every page but the Liv
   expect(Math.round((await fab.boundingBox())!.y)).toBe(Math.round(at.y)); // fixed
   await fab.click();
   await expect(fab).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Revenir au Live" })).toHaveAttribute("aria-current", "page");
+  await expect(page.locator("button.live-button")).toHaveAttribute("aria-current", "page");
   await page.context().close();
 });
 
@@ -256,21 +259,88 @@ test("iPhone 15: a turn to landscape, still under the threshold, closes an open 
   await page.context().close();
 });
 
-test("iPhone 15: every button of the header's status is at least 44 px, whatever badge shows", async () => {
-  const page = await open("iPhone 15", "regisseur", "1234");
-  // the parked-channels and Live AI badges only show in some states: add buttons of the same class to measure the rule
-  await page.locator("header.top .status").evaluate((status) => {
-    for (const cls of ["badge conflict", "badge standby"]) {
-      const b = document.createElement("button");
-      b.className = cls;
-      b.textContent = "🔧 2";
-      status.append(b);
+const command = (name: string, data: unknown = {}) =>
+  fetch(`${base}/api/plugins/light/commands/${name}`, { method: "POST", headers: { authorization: "Bearer ui-test-token", "content-type": "application/json" }, body: JSON.stringify(data) }).then((r) => r.json());
+
+/** What of an element shows: its box cut by the header's status area and by the window. */
+const shown = (page: Page, selector: string) =>
+  page.locator(selector).evaluateAll((els) => {
+    const status = document.querySelector("header.top .status")!.getBoundingClientRect();
+    return els
+      .filter((el) => el.getBoundingClientRect().width > 0)
+      .map((el) => {
+        const r = el.getBoundingClientRect();
+        const w = Math.min(r.right, status.right, innerWidth) - Math.max(r.left, status.left, 0);
+        return { name: (el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 30), w: Math.round(r.width), h: Math.round(r.height), visibleW: Math.round(w) };
+      });
+  });
+
+for (const device of ["iPhone 15", "iPhone 15 landscape", "iPad (gen 7)"]) {
+  test(`${device}: the header's state badges and the lock always show whole, finger-sized, with their real words`, async () => {
+    // the real states: three parked channels, the output in standby
+    for (const channel of [1, 2, 3]) await command("dmx.set", { universe: 1, channel, value: 100 });
+    await command("output.standby", { on: true });
+    try {
+      const page = await open(device, "regisseur", "1234");
+      await expect(page.locator("header .status-compact")).toBeVisible();
+      for (const where of ["Live", "Connexion IA"]) {
+        if (where !== "Live") await openPage(page, where);
+        const parts = await shown(page, "header.top .status > button, header.top .status .motion-lock > button, header.top .status > .status-compact");
+        expect(parts.length).toBeGreaterThanOrEqual(3);
+        for (const part of parts) {
+          expect(part.visibleW, `« ${part.name} » is cut at ${where} (${part.visibleW} of ${part.w} px)`).toBe(part.w);
+          expect(part.h, `« ${part.name} » is under 44 px high`).toBeGreaterThanOrEqual(44);
+          expect(part.w, `« ${part.name} » is under 44 px wide`).toBeGreaterThanOrEqual(44);
+        }
+        expect(await page.evaluate("document.documentElement.scrollWidth")).toBeLessThanOrEqual(devices[device]!.viewport.width);
+        expect((await page.locator("header.top").boundingBox())!.height).toBeLessThanOrEqual(72); // still one line
+      }
+      // two states under one badge « ⚠ 2 »: it opens the list with the words and where each leads
+      const badge = page.locator("header .status-compact");
+      await expect(badge).toContainText("2");
+      await badge.click();
+      const list = page.getByRole("dialog", { name: "États en cours" });
+      await expect(list).toContainText("Veille");
+      await expect(list).toContainText("3 canal(aux) forcé(s)");
+      await list.getByRole("button", { name: "Ouvrir" }).click(); // the parked channels lead to the console
+      await expect(page.getByRole("heading", { name: /Console DMX/ }).first().or(page.locator(".page-title"))).toBeVisible();
+      await page.context().close();
+    } finally {
+      await command("output.standby", { on: false });
+      await command("dmx.release", {});
     }
   });
-  for (const button of await page.locator("header.top .status button.badge").all()) {
-    const b = (await button.boundingBox())!;
-    expect(b.height).toBeGreaterThanOrEqual(44);
-    expect(b.width).toBeGreaterThanOrEqual(44);
+}
+
+test("iPhone 15: one state alone is one compact badge that goes where the wide badge went", async () => {
+  for (const channel of [1, 2, 3]) await command("dmx.set", { universe: 1, channel, value: 100 });
+  try {
+    const page = await open("iPhone 15", "regisseur", "1234");
+    const badge = page.locator("header .status-compact");
+    await expect(badge).toHaveText("🔧3");
+    await expect(badge).toHaveAttribute("aria-label", "3 canal(aux) forcé(s)");
+    await badge.click();
+    await expect(page.locator("main")).toBeVisible();
+    await expect(page.locator(".app")).toHaveClass(/with-live-fab/); // left the Live: it opened the console
+    await page.context().close();
+  } finally {
+    await command("dmx.release", {});
+  }
+});
+
+test("iPad (gen 7) landscape: with a touch screen the side bar's tabs and the header's session controls are 44 px", async () => {
+  const page = await open("iPad (gen 7) landscape", "regisseur", "1234");
+  await expect(page.locator("nav.pages")).toBeVisible();
+  const targets = await page.evaluate(() =>
+    [...document.querySelectorAll("nav.pages .tab, header.top .right button, header.top .right select")].map((el) => {
+      const r = el.getBoundingClientRect();
+      return { name: (el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 24), w: Math.round(r.width), h: Math.round(r.height) };
+    }),
+  );
+  expect(targets.length).toBeGreaterThan(14);
+  for (const t of targets) {
+    expect(t.h, `« ${t.name} » is ${t.h} px high`).toBeGreaterThanOrEqual(44);
+    expect(t.w, `« ${t.name} » is ${t.w} px wide`).toBeGreaterThanOrEqual(44);
   }
   await page.context().close();
 });
@@ -321,6 +391,7 @@ test("iPhone 15: a session lost behind the open drawer unlocks the page, and the
   await expect(page.locator("header.top")).toBeVisible();
   await expect(drawer(page)).toBeHidden();
   await expect(page.locator(".app")).not.toHaveClass(/drawer-open/);
+  await expect(page.locator(".app")).not.toHaveClass(/drawer-anim/); // nothing slides on its own after signing in
   expect(await page.evaluate("document.body.style.overflow")).not.toBe("hidden");
   await context.close();
 });
