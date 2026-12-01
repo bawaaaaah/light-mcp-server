@@ -304,7 +304,9 @@ test.describe("the raw channels grid, after the interface review", () => {
     await editor.getByRole("button", { name: "Aucun", exact: true }).click();
     await editor.getByRole("button", { name: /^Supprimer Gobo Un · Gobo Wheel/ }).click();
     await editor.getByRole("checkbox", { name: "Gobo Deux" }).check();
-    await page.waitForTimeout(500); // an add would come in the frame after the tick: give it the time to show
+    await editor.getByRole("checkbox", { name: "Gobo Un" }).check();
+    await expect(editor.locator(".raw-pick-hint")).toContainText("2 projecteurs sur 2 ont ce canal"); // the ticks are taken into account...
+    await expect(editor.locator(".raw-pick-hint")).not.toContainText("Ajouté"); // ...and nothing was added by them
     await expect(editor.locator(".raw-steps")).toHaveCount(0);
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
   });
