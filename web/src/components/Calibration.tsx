@@ -11,9 +11,9 @@ import { askConfirm } from "./AskConfirm";
 import { XyPad } from "./XyPad";
 import { ManualCalibration, type Mark } from "./ManualCalibration";
 import { useMotionLock } from "../hooks/useMotionLock";
+import { useTopicRead } from "../hooks/useTopic";
 import { stricter } from "../motionLock";
 import { onManualCalibration } from "../calibrationLink";
-import { control } from "../ws";
 import { parseNumber } from "../manualCalibration";
 
 type Tab = "guided" | "manual";
@@ -28,37 +28,21 @@ function useStandby(): {
   failed: boolean;
   retry: () => void;
 } {
-  const [standby, setStandby] = useState<boolean | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
-  const live = useRef(true);
+  // a new `read` (« Réessayer ») follows the topic again; a read that came back clears the failure
   const read = useCallback(() => {
+    void attempt; // a new attempt is a new read
     setFailed(false);
-    void lightState().then(
-      (s) => {
-        if (live.current) {
-          setStandby(Boolean(s.standby));
-        }
-      },
-      () => {
-        if (live.current) {
-          setFailed(true);
-        }
-      },
-    );
-  }, []);
+    return lightState();
+  }, [attempt]);
+  const state = useTopicRead<{ standby?: boolean } | null>("light:state", read, null, () => setFailed(true));
   useEffect(() => {
-    live.current = true;
-    read();
-    const off = control.subscribe("light:state", (d) => {
-      setFailed(false);
-      setStandby(Boolean((d as { standby?: boolean }).standby));
-    });
-    return () => {
-      live.current = false;
-      off();
-    };
-  }, [read]);
-  return { standby, failed, retry: read };
+    if (state) setFailed(false);
+  }, [state]);
+  const standby = state ? Boolean(state.standby) : null;
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  return { standby, failed, retry };
 }
 
 interface Head {

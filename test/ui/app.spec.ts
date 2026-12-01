@@ -7221,6 +7221,40 @@ test("manual calibration: on standby nothing goes out, nothing is asked", async 
   expect(errors).toEqual([]);
 });
 
+test("manual calibration: a late answer of the output state does not undo the standby the topic announced meanwhile", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await login(page);
+  const spot = await calSetup(page);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let held = false;
+  try {
+    await asDesk(page, "output.standby", { on: false });
+    // the read is made now (live), but its answer is held back
+    await page.route("**/api/plugins/light/state", async (route) => {
+      const answer = await route.fetch();
+      held = true;
+      await gate;
+      await route.fulfill({ response: answer }).catch(() => undefined);
+    });
+    const box = await calOpenManual(page, { confirm: false, aim: false });
+    await expect.poll(() => held).toBe(true); // the live answer is read, and held
+    await asDesk(page, "output.standby", { on: true }); // the event comes first
+    await expect(box.getByTestId("cal-output")).toContainText("Sortie en veille");
+    release(); // the stale « live » answer arrives after it
+    await page.waitForTimeout(500);
+    // read once, without waiting: a later event could put the right text back and hide the stale write
+    expect(await box.getByTestId("cal-output").innerText()).toContain("Sortie en veille");
+  } finally {
+    release();
+    await page.unroute("**/api/plugins/light/state").catch(() => undefined);
+    await asDesk(page, "output.standby", { on: false }).catch(() => undefined);
+    await calRestore(page, spot);
+  }
+  expect(errors).toEqual([]);
+});
+
 test("manual calibration: the correction pad moves the head around the aim, then the gap is corrected on the mark", async ({ page }) => {
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1400, height: 900 });
