@@ -52,13 +52,14 @@ const sentOf = async (page: Page, id: string) => (await heads(page)).find((h) =>
  * Three moving heads (« Lyre », « Lyre B », « Lyre C »), a group of the first two, and an XY widget on that group at
  * the bottom of the first dashboard; `body` runs on the Live; all of it, and the positions made, put back after.
  */
-async function withPad(page: Page, body: (cell: Locator) => Promise<void>, target: string | null = GROUP): Promise<void> {
+async function withPad(page: Page, body: (cell: Locator) => Promise<void>, target: string | null = GROUP, fourth = false): Promise<void> {
   const { moveFade } = await desk<{ moveFade?: unknown }>(page, "show.settings");
   await desk(page, "show.settings.set", { moveFade: { seconds: 0.1 } });
   const spot = (await desk<Fixture[]>(page, "venue.fixture.list")).find((f) => f.id === "spot")!;
   const before = new Set((await listed(page)).map((p) => p.id));
   await desk(page, "venue.fixture.put", { fixture: { ...spot, id: "spot-b", name: "Lyre B", address: 20 } });
   await desk(page, "venue.fixture.put", { fixture: { ...spot, id: "spot-c", name: "Lyre C", address: 40 } });
+  if (fourth) await desk(page, "venue.fixture.put", { fixture: { ...spot, id: "spot-d", name: "Lyre D", address: 60 } });
   await desk(page, "group.put", { group: { id: GROUP, name: "Duo XY", members: { fixtures: ["spot", "spot-b"], groups: [], looks: [] } } });
   const dash = (await desk<Dashboard[]>(page, "dashboard.list"))[0]!;
   const bottom = dash.widgets.reduce((m, w) => Math.max(m, w.y + w.h), 0);
@@ -68,7 +69,7 @@ async function withPad(page: Page, body: (cell: Locator) => Promise<void>, targe
     await expect(page.locator("header.top")).toBeVisible();
     const cell = page.locator(`[data-widget="${WIDGET}"]`);
     await cell.scrollIntoViewIfNeeded();
-    await expect(cell.getByTestId("xy-sent-dot")).toHaveCount(target ? 2 : 3);
+    await expect(cell.getByTestId("xy-sent-dot")).toHaveCount(target ? 2 : fourth ? 4 : 3);
     await body(cell);
   } finally {
     await desk(page, "dashboard.put", { dashboard: dash });
@@ -77,7 +78,7 @@ async function withPad(page: Page, body: (cell: Locator) => Promise<void>, targe
     for (const p of await listed(page)) if (!before.has(p.id)) await desk(page, "position.preset.delete", { id: p.id, force: true });
     await desk(page, "position.home", {});
     await desk(page, "group.delete", { id: GROUP, force: true });
-    for (const id of ["spot-b", "spot-c"]) await desk(page, "venue.fixture.delete", { id, force: true });
+    for (const id of ["spot-b", "spot-c", ...(fourth ? ["spot-d"] : [])]) await desk(page, "venue.fixture.delete", { id, force: true });
     await desk(page, "venue.fixture.put", { fixture: spot });
     await desk(page, "show.settings.set", { moveFade: moveFade ?? null });
   }
@@ -260,6 +261,66 @@ test("the head's panel saves its head only; a read-only account sees the Live bu
       await context.close();
     }
   });
+});
+
+test("replacing takes only the pad's heads held by hand: not one following a look's shape, frozen hard, or recalled to it (P3)", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await login(page);
+  await withPad(
+    page,
+    async (cell) => {
+      const all = ["spot", "spot-b", "spot-c", "spot-d"];
+      const stored = Object.fromEntries(all.map((id) => [id, { pan: 0.1, tilt: 0.1 }]));
+      await desk(page, "position.preset.put", { position: { id: "xysave-face", name: "Face XY", values: stored } });
+      // a look whose circle moves « Lyre B »
+      await desk(page, "venue.canvas.put", { canvas: { id: "xysave-canvas", name: "Lyre B seule", topology: "line", cells: 1, render: [{ from: 0, to: 0, targets: [{ fixture: "spot-b", head: -1 }] }] } });
+      await desk(page, "look.put", { look: { id: "xysave-circle", name: "Cercle XY", canvas: "xysave-canvas", technique: { kind: "aucune" }, move: { shape: "cercle", center: { pan: 0.5, tilt: 0.5 }, size: { pan: 0.2, tilt: 0.2 } } } });
+      try {
+        // nothing held by hand yet: refused, said, nothing asked
+        await cell.getByRole("button", { name: "Enregistrer la position" }).click();
+        const dialog = saveWindow(page);
+        const name = dialog.getByRole("textbox", { name: "Nom" });
+        await name.fill("Face XY");
+        await dialog.getByRole("button", { name: "Enregistrer", exact: true }).click();
+        await expect(dialog.getByRole("alert")).toHaveText("Aucune lyre de ce pad n'est tenue à la main : seules les lyres placées au pad remplacent les valeurs de « Face XY ». Les placer au pad, ou choisir un autre nom.");
+        await expect(page.locator(".ask-confirm")).toHaveCount(0);
+        await dialog.getByRole("button", { name: "Fermer" }).click();
+        // every head at the pad, then: B handed back to its look's circle, C handed back and frozen hard, D recalled to « Face XY »
+        await tapPad(page, cell, 0.7, 0.3);
+        await expect.poll(async () => (await heads(page)).filter((h) => all.includes(h.id) && h.manual?.pan === 0.7).length).toBe(4);
+        await desk(page, "position.releaseTop", { fixtures: ["spot-b", "spot-c"] });
+        await desk(page, "look.go", { id: "xysave-circle" });
+        await desk(page, "motion.freeze", { fixtures: ["spot-c"], level: "hard" });
+        await desk(page, "position.preset.go", { id: "xysave-face", fixtures: ["spot-d"] });
+        await expect.poll(async () => (await desk<{ id: string; recalled?: string }[]>(page, "position.list")).find((h) => h.id === "spot-d")?.recalled).toBe("xysave-face");
+        await expect.poll(async () => (await heads(page)).filter((h) => ["spot-b", "spot-c"].includes(h.id) && h.manual === null).length).toBe(2);
+        await cell.getByRole("button", { name: "Enregistrer la position" }).click();
+        await name.fill("Face XY");
+        await dialog.getByRole("button", { name: "Enregistrer", exact: true }).click();
+        const ask = page.locator(".ask-confirm");
+        // the question names the heads really replaced, those kept, and that it is recalled now
+        await expect(ask).toContainText("Remplacer ses valeurs pour les lyres tenues à la main : Lyre ?");
+        await expect(ask).toContainText("Pas tenues à la main, elles gardent leur valeur : Lyre B, Lyre C, Lyre D.");
+        await expect(ask).toContainText("Elle est rappelée en ce moment : Lyre D.");
+        await page.screenshot({ path: "test-results/xysave-replace-held-1280.png" });
+        await page.waitForTimeout(500); // a « oui » in the window's first moments is a double click's second press: ignored
+        await ask.getByRole("button", { name: "Remplacer" }).click();
+        await expect(page.getByTestId("lock-toast")).toHaveText("Position « Face XY » remplacée");
+        const face = (await listed(page)).find((p) => p.id === "xysave-face")!;
+        expect(face.values.spot).toEqual({ pan: expect.closeTo(0.7, 2), tilt: expect.closeTo(0.7, 2) });
+        for (const id of ["spot-b", "spot-c", "spot-d"]) expect(face.values[id], id).toEqual({ pan: 0.1, tilt: 0.1 });
+      } finally {
+        await desk(page, "motion.unfreeze", { fixtures: ["spot-c"] });
+        await desk(page, "look.stopall");
+        await desk(page, "look.delete", { id: "xysave-circle", force: true });
+        await desk(page, "venue.canvas.delete", { id: "xysave-canvas", force: true });
+      }
+    },
+    null,
+    true,
+  );
+  expect(errors).toEqual([]);
 });
 
 test("a pad still sending saves nothing and says so; once its write has landed, the position is where it was let go", async ({ page }) => {

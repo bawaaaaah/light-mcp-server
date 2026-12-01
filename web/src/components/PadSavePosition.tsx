@@ -2,14 +2,17 @@
  * « Enregistrer la position » under an XY pad (docs/specs/venue-fixtures-stage.md, « Positions nommées », Interface):
  * where the pad's heads are now, saved as a named pan/tilt position by `position.preset.save` — the heads of the pad
  * only (its head, its group, or every head it drives). A short window asks the name, a free one offered (« Position 3 »);
- * a name already taken asks before replacing that position's values for these heads (`position.preset.save {id}`: its
- * other heads keep theirs), or offers another name; a point position is never replaced by pan/tilt. Saving asks
+ * a name already taken asks before replacing that position's values for the pad's heads held by hand (decision P3, as
+ * « Enregistrer les lyres ajustées »: placed at the pad or recalled to another position; a head following a look, frozen
+ * or recalled to this very position keeps its value, and so do the position's other heads), or offers another name;
+ * none held: refused, said. A point position is never replaced by pan/tilt. A new position is « what is seen ». Saving asks
  * `show:write`: without it the button is greyed with the reason (a Live cell) or not drawn at all (the caller decides).
  */
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { cmd } from "../api";
 import { useT } from "../i18n-context";
-import { positionsStore, usePositions } from "../hooks/usePositions";
+import type { MotionHead } from "../hooks/useMotionHeads";
+import { holding, positionsStore, usePositions } from "../hooks/usePositions";
 import { nextPositionName, positionNamed } from "../position-names";
 import type { SaveReply } from "../positionForm";
 import { quoted } from "../typography";
@@ -108,19 +111,42 @@ function SaveWindow({ scope, whenIdle, onClose }: { scope: PadSaveScope; whenIdl
       toName();
       return setProblem(w.padExistsPoint.replace("{name}", () => quoted(t, taken.name)));
     }
-    if (taken && !(await ask(w.padExists.replace("{name}", () => quoted(t, taken.name)), { yes: w.padReplace }))) {
-      // not replaced: another name, free, offered in its place
-      setName(nextPositionName(positions, w.padDefaultName));
-      setProblem(w.padOtherName.replace("{name}", () => quoted(t, taken.name)));
-      toName();
-      return;
-    }
     setBusy(true);
     try {
       // still sending after a second: nothing is saved, rather than a position the pad has already left
       if (!(await whenIdle())) return setProblem(w.padBusy);
+      // replacing (decision P3): only the pad's heads held by hand, and not those holding this very position by a
+      // recall; read from the server once the pad has settled, not from the pads' last poll
+      let held: { id: string; name: string }[] = [];
+      if (taken) {
+        const everyHead = await cmd<MotionHead[]>("position.list", {});
+        const now = (id: string) => everyHead.find((h) => h.id === id);
+        held = scope.heads.filter((h) => {
+          const head = now(h.id);
+          return head !== undefined && head.manual !== null && head.recalled !== taken.id;
+        });
+        if (!held.length) {
+          toName();
+          return setProblem(w.padNoneHeld.replace("{name}", () => quoted(t, taken.name)));
+        }
+        const kept = scope.heads.filter((h) => !held.includes(h));
+        const recalledBy = holding(taken.id, everyHead).map((id) => now(id)?.name ?? id);
+        const question = [
+          w.padExists.replace("{name}", () => quoted(t, taken.name)).replace("{names}", () => held.map((h) => h.name).join(", ")),
+          kept.length ? w.padKept.replace("{names}", () => kept.map((h) => h.name).join(", ")) : "",
+          recalledBy.length ? w.padRecalledNow.replace("{names}", () => recalledBy.join(", ")) : "",
+        ].filter(Boolean);
+        if (!(await ask(question.join("\n"), { yes: w.padReplace }))) {
+          // not replaced: another name, free, offered in its place
+          setName(nextPositionName(positions, w.padDefaultName));
+          setProblem(w.padOtherName.replace("{name}", () => quoted(t, taken.name)));
+          toName();
+          return;
+        }
+      }
       const heads = scope.group ? { group: scope.group } : { fixtures: scope.heads.map((h) => h.id) };
-      const reply = await cmd<SaveReply>("position.preset.save", taken ? { id: taken.id, ...heads } : { name: typed, ...heads });
+      // the name goes with the id: a position renamed while the question was open keeps the name it was asked about
+      const reply = await cmd<SaveReply>("position.preset.save", taken ? { id: taken.id, name: taken.name, fixtures: held.map((h) => h.id) } : { name: typed, ...heads });
       showLockToast((taken ? w.padReplaced : w.padSaved).replace("{name}", () => quoted(t, reply.position.name)), "neutral");
       // the lists (the Show page, the panel's picker, the look editor, the Live's buttons) read it now
       positionsStore.refresh();
