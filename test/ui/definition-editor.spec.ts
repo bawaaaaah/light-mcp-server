@@ -979,6 +979,12 @@ test("keeps an in-flight definition copy and old library rows bound to their ori
     for (const [name, step] of steps) await step().catch((error: unknown) => { failed.push(`${name}: ${String(error)}`); });
     cleanupFailures = failed;
   }
-  if (bodyError) throw bodyError instanceof Error ? bodyError : new Error("the scenario failed", { cause: bodyError }); // the scenario's own failure first
-  if (cleanupFailures.length) throw new Error(`cleanup steps that failed: ${cleanupFailures.join("; ")}`);
+  // the scenario's own failure first, with the cleanup steps that failed after it: neither hides the other
+  const cleanupNote = cleanupFailures.length ? `cleanup steps that failed: ${cleanupFailures.join("; ")}` : "";
+  if (bodyError) {
+    const error = bodyError instanceof Error ? bodyError : new Error("the scenario failed", { cause: bodyError });
+    if (cleanupNote) error.message += `\n${cleanupNote}`;
+    throw error;
+  }
+  if (cleanupNote) throw new Error(cleanupNote);
 });
