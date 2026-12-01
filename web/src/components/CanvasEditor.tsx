@@ -567,7 +567,9 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
   const [frame, setFrame] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const ghost = useRef<HTMLDivElement>(null);
   // squares carried near an edge: the strip scrolls, then the window, then the page (edge-autoscroll.ts)
-  useEdgeAutoscroll(strip, drag !== null, { armed: true }); // a drag only after 8 px of its own
+  /** Calls the squares' drag off (set by the drag's listeners below): Escape, or a release that never came. */
+  const cancelSquares = useRef<() => void>(() => undefined);
+  useEdgeAutoscroll(strip, drag !== null, { armed: true, onCancel: () => cancelSquares.current() }); // a drag only after 8 px of its own
   /** The click that ends a drag (or follows one cancelled) picks nothing. */
   const afterDrag = useRef(false);
   const onCellDown = (i: number) => (e: ReactPointerEvent) => {
@@ -617,6 +619,7 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
         handlers.current.say(handlers.current.tc.dragCancelled);
       }
     };
+    cancelSquares.current = cancel;
     const moveAt = (e: PointerEvent) => {
       const p = press.current;
       if (!p) return;

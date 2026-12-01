@@ -69,8 +69,10 @@ export interface EdgeAutoscrollOptions {
   /** The drag is only `active` once it travelled its own threshold: it scrolls from its first move (no second threshold). */
   armed?: boolean;
   /**
-   * Escape cancels the drag: what it carries goes back where it was and nothing is dropped. Called on Escape, the key
-   * then kept from the page (it would also clear a selection or leave a mode); without it, Escape only stops scrolling.
+   * Calls the drag off: what it carries goes back where it was and nothing is dropped. Called on Escape (the key then
+   * kept from the page: it would also clear a selection or leave a mode), and when the release never comes (the window
+   * blurred or hidden, a mouse moving with no button held): nothing stays carried under a pointer no longer held.
+   * Without it, these only stop the scroll.
    */
   onCancel?: () => void;
 }
@@ -145,19 +147,25 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
       done = true;
       loop.stop();
     };
+    /** The release that never came: the scroll stops and the drag is called off. */
+    const lost = () => {
+      end();
+      cancel.current?.();
+    };
     // the first pointer seen is the one followed: another finger moving or lifting changes nothing
     const follower = createDragFollower();
     const lift = (e: PointerEvent) => !done && follower.feed({ kind: "lift", pointerId: e.pointerId }) === "end" && end();
     const move = (e: PointerEvent) => {
       if (!e.isTrusted || done) return; // our own replay is not the user moving
       const said = follower.feed({ kind: "move", pointerId: e.pointerId, pointerType: e.pointerType, buttons: e.buttons });
-      if (said === "end") return end();
+      if (said === "end") return lost(); // a mouse moving with no button: released out of the window
       if (said !== "follow") return;
       lastMove = e;
       loop.point(e.clientX, e.clientY);
     };
+    // heard for as long as the drag is active, followed yet or not
     const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || done || follower.feed({ kind: "escape" }) !== "end") return;
+      if (e.key !== "Escape" || follower.feed({ kind: "escape" }) !== "end") return;
       end();
       if (!cancel.current) return;
       e.preventDefault();
@@ -165,8 +173,8 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
       cancel.current();
     };
     // the release may never come: the window loses the focus (another app, a system dialog) or is hidden
-    const blur = () => follower.feed({ kind: "blur" }) === "end" && end();
-    const hidden = () => document.visibilityState === "hidden" && follower.feed({ kind: "hidden" }) === "end" && end();
+    const blur = () => follower.feed({ kind: "blur" }) === "end" && lost();
+    const hidden = () => document.visibilityState === "hidden" && follower.feed({ kind: "hidden" }) === "end" && lost();
     // a finger that carries something never scrolls the page as well (touch-action does it where supported)
     const touch = (e: TouchEvent) => lastMove?.pointerType === "touch" && !done && e.cancelable && e.preventDefault();
     window.addEventListener("pointermove", move, true);

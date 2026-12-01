@@ -396,6 +396,37 @@ test.describe("edge autoscroll", () => {
   });
 });
 
+test("Show: looks carried when the window loses the focus are put down: no ghost, and a release on a folder files nothing", async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await login(page);
+  const canvas = (await api<{ id: string }[]>(page, "venue.canvas.list"))[0]!.id;
+  const look = (id: string, name: string, folder: string) => ({ id, name, canvas, technique: { kind: "plat", color: "#ff0000" }, timing: { every: { beats: 1 }, attack: 0, order: "loop", entryFade: 0 }, tags: [`dossier:${folder}`] });
+  const looks = [look("autoscroll-a", "Porté A", "Départ"), look("autoscroll-b", "Porté B", "Arrivée")];
+  for (const l of looks) await api(page, "look.put", { look: l });
+  try {
+    await openPage(page, "Show", true);
+    const source = page.locator("button.look", { hasText: "Porté A" });
+    const header = page.locator('tr.group-row[data-folder="Arrivée"]');
+    await header.scrollIntoViewIfNeeded();
+    const from = (await source.boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from.x + from.width / 2 + 40, from.y + from.height / 2 + 30, { steps: 6 });
+    await expect(page.locator(".drag-ghost"), "carried").toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await expect(page.locator(".drag-ghost"), "put down").toHaveCount(0);
+    const to = (await header.boundingBox())!;
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 6 });
+    await expect(header).not.toHaveClass(/drop/);
+    await page.mouse.up();
+    await page.waitForTimeout(500); // a move command would have gone out by now
+    const tags = (await api<{ tags: string[] }>(page, "look.get", { id: "autoscroll-a" })).tags;
+    expect(tags, "still in its folder").toContain("dossier:Départ");
+  } finally {
+    for (const l of looks) await api(page, "look.delete", { id: l.id, force: true });
+  }
+});
+
 const touchTest = test.extend({ hasTouch: true, viewport: { width: 1100, height: 700 } });
 
 touchTest("a widget held by a finger near the bottom edge scrolls the page once (no native pan) and drops at the very bottom", async ({ page, browserName }) => {
