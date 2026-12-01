@@ -6607,7 +6607,20 @@ test("storyboard of a song, shown and downloadable", async ({ page }) => {
   await expect(board).toContainText("« début »");
   await expect(page.locator(".board a", { hasText: "SVG" })).toHaveAttribute("download", "Chant test.svg");
   await page.screenshot({ path: "test-results/board.png", fullPage: true });
+  await page.getByRole("button", { name: "Fermer la planche", exact: true }).click();
+  await expect(board).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test("storyboard can be closed by its accessible name in English", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("lang", "en"));
+  await login(page);
+  await page.locator("nav.pages").getByRole("button", { name: "Songs", exact: true }).click();
+  await page.getByRole("button", { name: "Storyboard Chant test", exact: true }).click();
+  const close = page.getByRole("button", { name: "Close storyboard", exact: true });
+  await expect(close).toBeVisible();
+  await close.click();
+  await expect(page.locator(".board-view")).toHaveCount(0);
 });
 
 test("live 2D stage preview follows the output", async ({ page, desk, restore }) => {
