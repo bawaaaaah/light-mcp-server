@@ -91,11 +91,8 @@ export type { MidiJournalEntry } from "./wiring/midi-wiring.js";
 export const PLUGIN_ID = "light";
 /** Downloads prepared and not yet taken, at most (the oldest goes first): each holds a whole file in memory. */
 const MAX_PENDING_DOWNLOADS = 8;
-/** Downloads one caller (a session, a key) may have waiting: past it their own oldest goes, never another caller's. */
+/** Downloads one account (all its sessions, or the master token) may have waiting: past it, its own oldest goes. */
 const PENDING_DOWNLOADS_PER_CALLER = 2;
-
-/** A stable, opaque key for a credential (per-caller quotas): never the credential itself. */
-const callerKey = (credential: string): string => createHash("sha256").update(credential, "utf8").digest("base64url").slice(0, 16);
 
 /** MCP tool name for a command: "dmx.set" → "light_dmx_set". */
 export const toolName = (command: string): string => `light_${command.replace(/\./g, "_")}`;
@@ -580,6 +577,14 @@ export class LightPlugin implements McpPlugin {
     };
   }
 
+  /**
+   * The account a credential belongs to, for per-account quotas: all of a user's sessions are one account, the master
+   * token another. Without the account service, an opaque hash of the credential (never the credential itself).
+   */
+  private callerOf(credential: string): string {
+    return this.opts.auth?.accountOf?.(credential) ?? `key:${createHash("sha256").update(credential, "utf8").digest("base64url").slice(0, 16)}`;
+  }
+
   /** Invokes a command for a caller identified by its credential (HTTP, WS, OSC…). */
   invoke(name: string, args: unknown, origin: Origin, credential?: string, connection?: string, binary?: CommandContext["binary"]): Promise<unknown> {
     return this.invokeForCaller(name, args, origin, credential, connection, binary);
@@ -588,7 +593,7 @@ export class LightPlugin implements McpPlugin {
   private invokeForCaller(name: string, args: unknown, origin: Origin, credential?: string, connection?: string, binary?: CommandContext["binary"], lifetime?: AbortSignal): Promise<unknown> {
     const who = this.opts.auth?.nameOf(credential);
     const role = this.opts.auth?.roleOf(credential)?.id;
-    const ctx: CommandContext = { origin, binary, can: (right) => (this.opts.auth ? this.opts.auth.can(credential, right) : true), ...(who ? { who } : {}), ...(role ? { role } : {}), ...(connection ? { connection } : {}), ...(credential ? { caller: callerKey(credential) } : {}) };
+    const ctx: CommandContext = { origin, binary, can: (right) => (this.opts.auth ? this.opts.auth.can(credential, right) : true), ...(who ? { who } : {}), ...(role ? { role } : {}), ...(connection ? { connection } : {}), ...(credential ? { caller: this.callerOf(credential) } : {}) };
     const auth = this.opts.auth;
     if (auth && (origin === "ui" || origin === "cli") && name.startsWith("library.edit.audition.")) {
       this.auditionReaders.set(ctx, required => {
@@ -748,7 +753,7 @@ export class LightPlugin implements McpPlugin {
             const can = (right: string) => token === undefined || !this.opts.auth || this.opts.auth.can(token, right);
             const who = token === undefined ? "stdio" : this.opts.auth?.nameOf(token);
             const role = token === undefined ? undefined : this.opts.auth?.roleOf(token)?.id;
-            const result = await this.commands.invoke(def.name, args, { origin: "mcp", can, ...(who ? { who } : {}), ...(role ? { role } : {}), ...(token !== undefined ? { caller: callerKey(token) } : {}) });
+            const result = await this.commands.invoke(def.name, args, { origin: "mcp", can, ...(who ? { who } : {}), ...(role ? { role } : {}), ...(token !== undefined ? { caller: this.callerOf(token) } : {}) });
             return { content: [{ type: "text" as const, text: JSON.stringify(result ?? { ok: true }, null, 2) }] };
           } catch (err) {
             return { isError: true, content: [{ type: "text" as const, text: err instanceof Error ? err.message : String(err) }] };

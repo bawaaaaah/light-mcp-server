@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import type { Request, Response, Router } from "express";
 import { z } from "zod";
 import { say } from "../../../core/lang.js";
-import type { OneTimeTokens } from "../../../core/one-time-tokens.js";
+import { OneTimeTokensFull, type OneTimeTokens } from "../../../core/one-time-tokens.js";
 import { backupPath } from "./file-commands.js";
 import { ANSWERING_ORIGINS, CommandError, type CommandContext, type CommandRegistry } from "./registry.js";
 
@@ -33,7 +33,12 @@ export interface DownloadServices {
   dataRoot: string;
   /** The open show as a .lightshow archive, and the name to save it under. */
   archive(withVenue: boolean): { bytes: Uint8Array; name: string };
+  /** Runs `fn` after `ms` without keeping the process alive (a test seam: default `setTimeout(...).unref()`). */
+  schedule?: Schedule;
 }
+
+export type Schedule = (fn: () => void, ms: number) => void;
+const scheduleUnref: Schedule = (fn, ms) => void setTimeout(fn, ms).unref();
 
 /** After the first GET, how long the same client may read the link again (decision of 2026-12-02). */
 export const DOWNLOAD_REPLAY_MS = 60_000;
@@ -79,8 +84,11 @@ export function registerDownloadCommands(reg: CommandRegistry, services: Downloa
     // not read-only: the midi kind writes data/exports through export.mid. No screen shows what it makes
     hints: "",
     changes: [],
-    // the kind only: an installation's password never reaches the command events
+    // the kind only, should an event ever be published: an installation's password never reaches the command events
     eventArgs: ({ kind }) => ({ kind }),
+    // quiet like a read: the export it runs carries its own effect (export.mid's event and state publication), so a MIDI
+    // file is one publication and one notification, not two
+    dry: () => true,
     profiles: ["setup"],
     schema: z.object({
       kind: z.enum(DOWNLOAD_KINDS),
@@ -130,11 +138,20 @@ export function registerDownloadCommands(reg: CommandRegistry, services: Downloa
         ({ allowed } = done);
         file = { name: done.result.file, type: XML, bytes: qxfBytes(done.result) };
       }
-      // a caller's quota (their own oldest goes first), then the global cap
-      const token = services.tokens.issue({ ...file, allowed }, ctx.caller ?? ctx.who ?? ctx.origin);
-      // what a token holds is let go soon after it expires (unused, or past the replay window), not only at the next request
-      setTimeout(() => services.tokens.sweep(), services.validForMs + 1000).unref();
-      setTimeout(() => services.tokens.sweep(), DOWNLOAD_REPLAY_MS + 1000).unref();
+      // the account's quota (its own oldest goes first), then the global cap: read files go, an unread one is never taken
+      let token: string;
+      try {
+        token = services.tokens.issue({ ...file, allowed }, ctx.caller ?? ctx.who ?? ctx.origin);
+      } catch (error) {
+        if (!(error instanceof OneTimeTokensFull)) throw error;
+        throw new CommandError("failed", say(
+          "Trop de téléchargements en attente sur ce serveur : réessayez dans une minute.",
+          "Too many downloads waiting on this server: try again in a minute.",
+        ));
+      }
+      // a link never read is let go soon after it expires, without waiting for another request; the route plans the
+      // release of a read one at its first GET (its window starts then)
+      (services.schedule ?? scheduleUnref)(() => services.tokens.sweep(), services.validForMs + 1000);
       return { url: services.basePath + token, file: file.name, validForMs: services.validForMs, ...(detail ? { detail } : {}) };
     },
   });
@@ -156,14 +173,17 @@ const clientOf = (req: Request): string => `${req.ip ?? ""}\n${req.get("user-age
  * `replayMs`). Expired, unknown and other clients' tokens get 410, a caller who lost the right since (or signed out)
  * 403 and the token goes; neither answer nor any log repeats the token.
  */
-export function registerDownloadRoute(router: Router, tokens: OneTimeTokens<PreparedDownload>, replayMs = DOWNLOAD_REPLAY_MS): void {
+export function registerDownloadRoute(router: Router, tokens: OneTimeTokens<PreparedDownload>, replayMs = DOWNLOAD_REPLAY_MS, schedule: Schedule = scheduleUnref): void {
   // Express would answer HEAD with the GET handler, binding the token without a body
   router.head("/download/:token", (_req, res) => void res.status(405).set({ Allow: "GET", "Cache-Control": "no-store" }).end());
   router.get("/download/:token", (req, res) => {
     // the link is the credential: kept from caches and from the Referer of anything this answer leads to
     res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
     const token = String(req.params.token);
-    const file = tokens.redeem(token, clientOf(req), replayMs);
+    const read = tokens.redeem(token, clientOf(req), replayMs);
+    // its window starts at this first read: the file is let go when it closes, even if nobody asks again
+    if (read?.first) schedule(() => tokens.sweep(), replayMs + 1000);
+    const file = read?.value;
     if (!file) {
       refuse(res, 410, say("Lien de téléchargement expiré, déjà utilisé ou inconnu : relancez l’export.", "Download link expired, already used or unknown: export again."));
       return;

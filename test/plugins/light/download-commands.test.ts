@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -17,16 +17,21 @@ describe("export.download (T57)", () => {
   let dataRoot: string;
   /** What each show archive was asked: with the venue or not. */
   let archived: boolean[];
+  /** The store's clock, and what the command asked to run later (run by hand). */
+  let now: number;
+  let scheduled: { fn: () => void; ms: number }[];
   const ctx = (caller = "caller-a"): CommandContext => ({ origin: "ui", caller, can: (right) => right === "authenticated" || rights.has(right) });
   const token = (url: string) => url.split("/").at(-1)!;
 
   beforeEach(() => {
-    tokens = new OneTimeTokens<PreparedDownload>(30_000, () => 0, { max: 8, perOwner: 2 });
+    now = 0;
+    tokens = new OneTimeTokens<PreparedDownload>(30_000, () => now, { max: 8, perOwner: 2 });
     reg = new CommandRegistry();
     rights = new Set(["show:write", "dashboards:view", "auth:admin"]);
     seen = [];
+    // export.mid writes data/exports (not read-only, as the real one); the others read
     const stub = (name: string, right: string, answer: (args: Record<string, unknown>, c: CommandContext) => unknown) =>
-      reg.register({ name, title: name, titleEn: name, description: name, right, readOnly: true, schema: z.object({}).passthrough(), run: (args: Record<string, unknown>, c) => {
+      reg.register({ name, title: name, titleEn: name, description: name, right, ...(name === "export.mid" ? { changes: [] } : { readOnly: true }), schema: z.object({}).passthrough(), run: (args: Record<string, unknown>, c) => {
         seen.push({ name, args, binary: Boolean(c.binary) });
         return answer(args, c);
       } });
@@ -40,10 +45,66 @@ describe("export.download (T57)", () => {
     writeFileSync(join(dataRoot, "backups", "show-2026-01-01.lightshow"), Buffer.from("PK-backup"));
     writeFileSync(join(dataRoot, "outside.lightshow"), Buffer.from("PK-outside"));
     archived = [];
+    scheduled = [];
     registerDownloadCommands(reg, {
       tokens, validForMs: 30_000, basePath: "/api/plugins/light/public/download/", dataRoot,
       archive: (withVenue) => (archived.push(withVenue), { bytes: new Uint8Array([0x50, 0x4b]), name: "spectacle.lightshow" }),
+      schedule: (fn, ms) => void scheduled.push({ fn, ms }),
     });
+  });
+
+  it("refuses a backup reached through a symbolic link: the file itself, or its folder", async () => {
+    symlinkSync(join(dataRoot, "outside.lightshow"), join(dataRoot, "backups", "linked.lightshow"));
+    const elsewhere = join(dataRoot, "..", "elsewhere");
+    mkdirSync(elsewhere);
+    writeFileSync(join(elsewhere, "show-2026-01-02.lightshow"), Buffer.from("PK-elsewhere"));
+    const linkedRoot = join(dataRoot, "..", "linked-data");
+    mkdirSync(linkedRoot);
+    symlinkSync(elsewhere, join(linkedRoot, "backups"));
+    let error: unknown;
+    try { await reg.invoke("export.download", { kind: "backup", args: { file: "linked.lightshow" } }, ctx()); } catch (e) { error = e; }
+    expect(error, "a linked file").to.have.property("code", "failed");
+    // the same command over a data folder whose backups/ is a link
+    const other = new CommandRegistry();
+    registerDownloadCommands(other, { tokens, validForMs: 30_000, basePath: "/x/", dataRoot: linkedRoot, archive: () => ({ bytes: new Uint8Array(), name: "s.lightshow" }), schedule: () => undefined });
+    error = undefined;
+    try { await other.invoke("export.download", { kind: "backup", args: { file: "show-2026-01-02.lightshow" } }, ctx()); } catch (e) { error = e; }
+    expect(error, "a linked folder").to.have.property("code", "failed");
+    expect(tokens.size).to.equal(0);
+  });
+
+  it("lets a link never read go once its 30 s are over, without any further request", async () => {
+    await reg.invoke("export.download", { kind: "library", args: { id: "x" } }, ctx());
+    expect(scheduled.map((s) => s.ms)).to.deep.equal([31_000]);
+    now += 31_000;
+    scheduled[0]!.fn();
+    expect(tokens.size).to.equal(0);
+  });
+
+  it("refuses to prepare when every place holds someone's unread file, taking none of them", async () => {
+    const others = Array.from({ length: 8 }, (_, i) => tokens.issue({ name: `f${i}`, type: "x", bytes: new Uint8Array(), allowed: () => true }, `account-${i}`));
+    let error: unknown;
+    try { await reg.invoke("export.download", { kind: "library", args: { id: "x" } }, ctx()); } catch (e) { error = e; }
+    expect(error).to.have.property("code", "failed");
+    expect((error as Error).message).to.match(/Trop de téléchargements en attente/);
+    expect(others.every((t) => tokens.consume(t) !== undefined)).to.equal(true);
+  });
+
+  it("at the cap, makes room from files already read, never from an unread one", async () => {
+    const others = Array.from({ length: 8 }, (_, i) => tokens.issue({ name: `f${i}`, type: "x", bytes: new Uint8Array(), allowed: () => true }, `account-${i}`));
+    tokens.redeem(others[5]!, "a browser", 60_000);
+    await reg.invoke("export.download", { kind: "library", args: { id: "x" } }, ctx());
+    expect(others.map((t) => tokens.consume(t) !== undefined)).to.deep.equal([true, true, true, true, true, false, true, true]);
+  });
+
+  it("counts one publication and one notification for a MIDI file: the export's own", async () => {
+    let published = 0;
+    reg.onStateChange = () => { published++; };
+    const events: { name: string; args: unknown }[] = [];
+    reg.onCommand((e) => events.push({ name: e.name, args: e.args }));
+    await reg.invoke("export.download", { kind: "midi", args: { song: "s" } }, ctx());
+    expect(published).to.equal(1);
+    expect(events.map((e) => e.name)).to.deep.equal(["export.mid"]);
   });
 
   it("serves a kept backup under its name, and refuses an unknown or escaping name without keeping a token", async () => {
@@ -116,12 +177,13 @@ describe("export.download (T57)", () => {
     expect(file.allowed()).to.equal(false);
   });
 
-  it("says only the kind in its command event: an installation's password never reaches the events", async () => {
+  it("puts no password in any command event, and would say only the kind if it published one", async () => {
     const events: { name: string; args: unknown }[] = [];
     reg.onCommand((e) => events.push({ name: e.name, args: e.args }));
     await reg.invoke("export.download", { kind: "installation", args: { selected: ["a"], password: "secret-du-test" } }, ctx());
-    expect(events.find((e) => e.name === "export.download")).to.deep.equal({ name: "export.download", args: { kind: "installation" } });
     expect(JSON.stringify(events)).to.not.contain("secret-du-test");
+    const def = reg.get("export.download")!;
+    expect(def.eventArgs!({ kind: "installation", args: { password: "secret-du-test" } })).to.deep.equal({ kind: "installation" });
   });
 
   it("is not a read-only command: the midi kind writes data/exports", () => {

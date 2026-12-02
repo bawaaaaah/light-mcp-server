@@ -24,10 +24,21 @@ interface Entry<T> {
 }
 
 export interface OneTimeTokenLimits {
-  /** How many tokens may wait at once: the oldest goes first past it (each may hold a whole file). */
+  /**
+   * How many tokens may be kept at once (each may hold a whole file). At the cap, tokens already used (in their replay
+   * window) go first, oldest first; a token nobody used yet is never taken from its owner: `issue` throws instead.
+   */
   max?: number;
-  /** How many tokens one owner may have waiting: past it, that owner's oldest goes, never another owner's. */
+  /** How many tokens one owner may have kept: past it, that owner's own oldest goes. */
   perOwner?: number;
+}
+
+/** `issue` at the cap with no used token to let go: every place holds a file somebody has not read yet. */
+export class OneTimeTokensFull extends Error {
+  constructor() {
+    super("one-time token store full");
+    this.name = "OneTimeTokensFull";
+  }
 }
 
 export class OneTimeTokens<T> {
@@ -48,17 +59,20 @@ export class OneTimeTokens<T> {
     this.perOwner = limits.perOwner ?? Number.POSITIVE_INFINITY;
   }
 
-  /** A fresh token for `value`, valid `ttlMs`. Expired tokens are let go on the way, then the owner's quota, then the global cap. */
+  /**
+   * A fresh token for `value`, valid `ttlMs`. Expired tokens are let go on the way, then the owner's own oldest past its
+   * quota, then at the cap the used tokens, oldest first. Throws OneTimeTokensFull when the cap holds only unused ones.
+   */
   issue(value: T, owner?: string): string {
     this.sweep();
     if (owner !== undefined) {
       const own = [...this.entries].filter(([, e]) => e.owner === owner).map(([key]) => key);
       for (const key of own.slice(0, Math.max(0, own.length - this.perOwner + 1))) this.entries.delete(key);
     }
-    while (this.entries.size >= this.max) {
-      const oldest = this.entries.keys().next();
-      if (oldest.done) break;
-      this.entries.delete(oldest.value);
+    if (this.entries.size >= this.max) {
+      const used = [...this.entries].filter(([, e]) => e.client !== undefined).map(([key]) => key);
+      for (const key of used.slice(0, this.entries.size - this.max + 1)) this.entries.delete(key);
+      if (this.entries.size >= this.max) throw new OneTimeTokensFull();
     }
     const token = crypto.randomBytes(24).toString("base64url");
     this.entries.set(token, { value, expiresAt: this.now() + this.ttlMs, ...(owner !== undefined ? { owner } : {}) });
@@ -74,9 +88,10 @@ export class OneTimeTokens<T> {
 
   /**
    * The value of a token for `client` (a fingerprint of who asks). The first use, within `ttlMs`, binds the token to
-   * that client for `replayMs`; the same client is answered again until then, any other one gets undefined.
+   * that client for `replayMs`; the same client is answered again until then, any other one gets undefined. `first`
+   * says this call was the first use (the window starts now: the caller may plan its release).
    */
-  redeem(token: string, client: string, replayMs: number): T | undefined {
+  redeem(token: string, client: string, replayMs: number): { value: T; first: boolean } | undefined {
     const entry = this.entries.get(token);
     if (!entry) return undefined;
     const now = this.now();
@@ -87,9 +102,9 @@ export class OneTimeTokens<T> {
     if (entry.client === undefined) {
       entry.client = client;
       entry.expiresAt = now + replayMs;
-      return entry.value;
+      return { value: entry.value, first: true };
     }
-    return entry.client === client ? entry.value : undefined;
+    return entry.client === client ? { value: entry.value, first: false } : undefined;
   }
 
   /** Forgets a token at once (a download refused to the session that prepared it). */

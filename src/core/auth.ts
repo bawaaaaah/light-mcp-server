@@ -148,6 +148,8 @@ export interface AuthMiddleware {
   auditionSession(credential: string | undefined, connection: string | undefined, required: readonly string[]): AuditionSession | undefined;
   /** Who a credential is, as people read it: the user's name, or what kind of key it is. */
   nameOf(credential: string | undefined): string | undefined;
+  /** The account behind a credential (`user:<id>` or `master`): per-account quotas. */
+  accountOf?(credential: string | undefined): string | undefined;
 }
 
 /** A session left unused this long ends; one in use is extended (see `sessionOf`). */
@@ -559,6 +561,16 @@ export class AuthService implements AuthMiddleware {
       userId = resolved.userId;
     }
     return this.roleForUser(userId);
+  }
+
+  /**
+   * The account behind a credential, as a stable key: `user:<id>` for a named user (any of their sessions or OAuth
+   * grants), `master` for the master token and what it approved. Undefined for an unknown credential.
+   */
+  accountOf(credential: string | undefined): string | undefined {
+    if (!credential || !this.roleOf(credential)) return undefined;
+    const user = this.userOf(credential);
+    return user ? `user:${user.id}` : "master";
   }
 
   nameOf(credential: string | undefined): string | undefined {

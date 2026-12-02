@@ -25,7 +25,7 @@ export interface CommandContext {
   who?: string;
   /** The caller's role (id), for rules that apply to some roles only. */
   role?: string;
-  /** An opaque, stable key for the caller's credential (a hash, never the credential): per-caller quotas. */
+  /** The caller's account as a stable key (`user:<id>`, `master`; never a credential): per-account quotas. */
   caller?: string;
   /**
    * The live connection the call came over (REST over the WebSocket control channel), from the transport itself: a

@@ -4,6 +4,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } fro
 import { gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { format } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import WebSocket from "ws";
@@ -13,6 +14,7 @@ import { decodeDmx } from "../../src/plugins/light/output/artnet.js";
 import { decodeOsc, encodeOsc } from "../../src/plugins/light/osc/codec.js";
 import type { MidiHub } from "../../src/plugins/light/midi/hub.js";
 import { RtpMidiSession } from "../../src/plugins/light/midi/rtp/session.js";
+import { readInstall } from "../../src/plugins/light/data/install-archive.js";
 
 const LOOPBACK = "127.0.0.1";
 const PORT_ATTEMPTS = 10;
@@ -232,7 +234,15 @@ describe("server end to end", function () {
     expect(file.headers.get("content-disposition")).to.equal("attachment; filename=installation.lightinstall");
     // a bad argument for the kind is the caller's mistake: 400, not a failed export
     expect((await command(running.masterToken, "export.download", { kind: "show", args: { venue: "no" } })).status).to.equal(400);
-    expect(Buffer.from(await file.arrayBuffer()).subarray(0, 2).toString()).to.equal("PK");
+    const archive = new Uint8Array(await file.arrayBuffer());
+    expect(Buffer.from(archive).subarray(0, 2).toString()).to.equal("PK");
+    // the secret travels encrypted: unreadable without the password, the master token again with it
+    const secretPaths = (await readInstall(archive)).manifest.items.find((item) => item.key === "secrets/master.json")!.paths;
+    expect(secretPaths.length).to.be.greaterThan(0);
+    const locked = await readInstall(archive);
+    for (const name of secretPaths) expect(Buffer.from(locked.files.get(name)!).toString("latin1")).to.not.contain(running.masterToken);
+    const unlocked = await readInstall(archive, password);
+    expect(secretPaths.some((name) => Buffer.from(unlocked.files.get(name)!).toString("utf8").includes(running.masterToken))).to.equal(true);
     // the operator has no auth:admin: install.export's own right refuses the preparation
     expect((await command(await login("1234"), "export.download", { kind: "installation", args: { selected: [] } })).status).to.equal(403);
   });
@@ -253,7 +263,7 @@ describe("server end to end", function () {
     };
     const served = await prepare(await login("1234"));
     const refused = await prepare(leaving);
-    for (const m of methods) console[m] = (...args: unknown[]) => void tap(args.map(String).join(" "));
+    for (const m of methods) console[m] = (...args: unknown[]) => void tap(format(...args)); // as the console prints them: an error with all its fields
     process.stdout.write = tap as typeof process.stdout.write;
     process.stderr.write = tap as typeof process.stderr.write;
     try {
@@ -268,6 +278,48 @@ describe("server end to end", function () {
       process.stderr.write = savedErr;
     }
     for (const line of written) for (const token of [...tokens, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]) expect(line).to.not.contain(token);
+  });
+
+  it("answers a truncated body after a password with 400, and logs nothing of it (T57)", async () => {
+    const secret = "mot-de-passe-tronque-du-test";
+    const written: string[] = [];
+    const methods = ["log", "info", "warn", "error", "debug"] as const;
+    const savedConsole = methods.map((m) => [m, console[m].bind(console)] as const);
+    const savedOut = process.stdout.write.bind(process.stdout);
+    const savedErr = process.stderr.write.bind(process.stderr);
+    const tap = (chunk: unknown) => { written.push(String(chunk)); return true; };
+    for (const m of methods) console[m] = (...args: unknown[]) => void tap(format(...args)); // as the console prints them: an error with all its fields
+    process.stdout.write = tap as typeof process.stdout.write;
+    process.stderr.write = tap as typeof process.stderr.write;
+    let res: Response;
+    try {
+      res = await fetch(`${base}/api/plugins/light/commands/export.download`, {
+        method: "POST", headers: { authorization: `Bearer ${running.masterToken}`, "content-type": "application/json" },
+        body: `{"kind":"installation","args":{"selected":[],"password":"${secret}`,
+      });
+    } finally {
+      for (const [m, fn] of savedConsole) console[m] = fn;
+      process.stdout.write = savedOut;
+      process.stderr.write = savedErr;
+    }
+    expect(res.status).to.equal(400);
+    expect(await res.text()).to.not.contain(secret);
+    for (const line of written) expect(line).to.not.contain(secret);
+  });
+
+  it("keeps two pending downloads per account, whatever its sessions, never taking another account's (T57)", async () => {
+    const prepare = async (bearer: string) => {
+      const { result } = (await (await command(bearer, "export.download", { kind: "show", args: { venue: false } })).json()) as { result: { url: string } };
+      return base + result.url;
+    };
+    const admins = await prepare(running.masterToken);
+    // four sessions of the same account: they share its two places
+    const links: string[] = [];
+    for (let i = 0; i < 4; i++) links.push(await prepare(await login("1234")));
+    const statuses = [];
+    for (const link of links) statuses.push((await fetch(link)).status);
+    expect(statuses).to.deep.equal([410, 410, 200, 200]);
+    expect((await fetch(admins)).status).to.equal(200);
   });
 
   it("logs who did what and from where: the CLI says so, the rest is the interface", async () => {

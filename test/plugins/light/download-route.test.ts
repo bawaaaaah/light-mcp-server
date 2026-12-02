@@ -13,6 +13,8 @@ describe("served download route (T57)", () => {
   let tokens: OneTimeTokens<PreparedDownload>;
   let server: Server;
   let base: string;
+  /** What the route asked to run later: run by hand, on the test's clock. */
+  let scheduled: { fn: () => void; ms: number }[];
 
   before(async () => {
     const app = express();
@@ -22,8 +24,9 @@ describe("served download route (T57)", () => {
     const current = {
       redeem: (token: string, client: string, replayMs: number) => tokens.redeem(token, client, replayMs),
       revoke: (token: string) => tokens.revoke(token),
+      sweep: () => tokens.sweep(),
     } as OneTimeTokens<PreparedDownload>;
-    registerDownloadRoute(router, current);
+    registerDownloadRoute(router, current, DOWNLOAD_REPLAY_MS, (fn, ms) => void scheduled.push({ fn, ms }));
     app.use("/api/plugins/light/public", router);
     server = await new Promise<Server>((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
     const address = server.address();
@@ -35,6 +38,7 @@ describe("served download route (T57)", () => {
   beforeEach(() => {
     now = 1_000_000;
     tokens = new OneTimeTokens<PreparedDownload>(30_000, () => now);
+    scheduled = [];
   });
 
   const prepared = (over: Partial<PreparedDownload> = {}): PreparedDownload => ({
@@ -113,6 +117,17 @@ describe("served download route (T57)", () => {
     await expectRefusal(await get(token), 403, token);
     allowed = true;
     expect((await get(token)).status).to.equal(410);
+  });
+
+  it("lets a file read late go when its window closes, without any further request", async () => {
+    const token = tokens.issue(prepared());
+    now += 29_000; // read late in its 30 s: its window ends 60 s after this first GET, not after the issue
+    expect((await get(token)).status).to.equal(200);
+    expect((await get(token)).status).to.equal(200);
+    expect(scheduled.map((s) => s.ms)).to.deep.equal([DOWNLOAD_REPLAY_MS + 1000]);
+    now += DOWNLOAD_REPLAY_MS + 1000;
+    scheduled[0]!.fn();
+    expect(tokens.size).to.equal(0);
   });
 
   it("answers HEAD 405 without binding the token to anyone", async () => {
