@@ -35,7 +35,7 @@ export function FixtureMidiAxes({ fixture, onError }: { fixture: { id: string; n
         </button>
       ))}
       {edit && edit.generation === generation && (
-        <Modal className="narrow" label={edit.label} onClose={close}>
+        <Modal className="narrow" label={edit.label}>
           <MappingEditor openedGeneration={edit.generation} initial={edit.mapping} existing={edit.existing} onClose={close} />
         </Modal>
       )}

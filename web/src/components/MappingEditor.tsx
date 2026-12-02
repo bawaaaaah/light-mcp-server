@@ -5,7 +5,8 @@ import { isPositionControl } from "../../../src/plugins/light/midi/position-axis
  * « Apprendre » (the next message received), mode, and the action — start a look, a DCA level,
  * a flash, a song section, a rule program, the transport, panic or blackout. Saved with `midi.mapping.put`.
  */
-import { useEffect, useId, useState, type ReactElement } from "react";
+import { useEffect, useId, useRef, useState, type ReactElement } from "react";
+import { flushSync } from "react-dom";
 import { cmd } from "../api";
 import { useShowGeneration } from "../app-context";
 import { useT } from "../i18n-context";
@@ -17,6 +18,8 @@ import { fill } from "../intentions";
 import { beforeMark, quoted } from "../typography";
 import "../mapping-editor.css";
 import { useAsk } from "./AskConfirm";
+import { useDraftGuard } from "../hooks/useDraftGuard";
+import { sameDraft } from "../draft-guard";
 
 export { actionOf, build, newMapping, type Action, type LearntInput, type MappingDraft } from "../mappingActions";
 
@@ -74,6 +77,12 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
   const [buttonThreshold, setButtonThreshold] = useState<number | undefined>(undefined);
   const [range, setRange] = useState<WheelRange>(() => (initial.input.type === "pitchbend" && initial.levelArg ? wheelRangeOf(initial) : "upper"));
 
+  // what the draft was when the editor opened: « Fermer », back and Escape ask only once it differs (docs/specs/ui-dashboards.md,
+  // « Fermeture et brouillon »); a typed step not yet read counts, a mapping read back as it plays does not
+  const draftNow = { m, action, target, colourGroup, stepPercent, range };
+  const opened = useRef(draftNow);
+  const { requestClose, saving, track } = useDraftGuard({ changed: () => !sameDraft(draftNow, opened.current), message: t.draftGuard.mapping, close: onClose });
+
   useEffect(() => {
     void cmd<Named[]>("look.list", { brief: true }).then(setLooks);
     void cmd<Named[]>("group.list").then(setGroups);
@@ -97,10 +106,12 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
     if (stale) return;
     setLearning(true);
     setError("");
-    void cmd<{ input: LearntInput }>("midi.learn", { timeoutMs: 15000, ...(positionAxis ? { inputType: "cc" } : {}) }, axisScoped ? scope : undefined)
+    // a way out waits for what is heard (up to the learn's timeout), as for a save: Escape does not abandon a learn half-way
+    void track(cmd<{ input: LearntInput }>("midi.learn", { timeoutMs: 15000, ...(positionAxis ? { inputType: "cc" } : {}) }, axisScoped ? scope : undefined)
       // learnt from any controller; a DJ's command (OS2L) keeps its port: only it plays that mapping, no LED to light (nor
       // for a pitch bend's wheel)
-      .then((r) => {
+      // flushed at once: a way out that waited for this learn (Escape) must read the draft it made, not the one before
+      .then((r) => flushSync(() => {
         if (positionAxis) {
           setM({ ...m, input: { ...r.input, exactPort: true, encoding: m.input.encoding } });
           return;
@@ -110,23 +121,23 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
         setKept(k);
         const typed = withInputType(m, r.input.type, action, k);
         setM({ ...typed, input: { ...r.input, port: r.input.port === "OS2L" ? "OS2L" : undefined }, feedback: r.input.port === "OS2L" || r.input.type === "pitchbend" ? "none" : r.input.type === "cc" ? "cc" : typed.feedback });
-      })
+      }))
       .catch((e: Error) => setError(e.message))
-      .finally(() => setLearning(false));
+      .finally(() => setLearning(false)));
   };
-  const save = () => {
-    if (stale) return;
+  const save = (): Promise<void> | undefined => {
+    if (stale) return undefined;
     // a freeze without a group is every head: its target is optional
-    if ((targets.length || positionAxis) && !target && action !== "freeze") return setError(t.targetRequired);
+    if ((targets.length || positionAxis) && !target && action !== "freeze") return void setError(t.targetRequired);
     const label = m.label || targets.find((x) => x.id === target)?.name || t.mappingActions[action];
     const step = relative && stepPercent ? Number(stepPercent) / 100 : undefined;
-    if (step !== undefined && !(step > 0 && step <= 1)) return setError(t.positionMidi.stepError);
+    if (step !== undefined && !(step > 0 && step <= 1)) return void setError(t.positionMidi.stepError);
     const draft = relative ? { ...m, scale: { step } } : m;
     const built = build({ ...draft, label }, action, target, colourGroup);
     // a wheel to a level follows the whole wheel from 0: a threshold (an older mapping's 64) would jump at the centre
     const full = bend && isLevelAction(action) ? { ...withWheelRange(built, range), threshold: 0 } : built;
     const id = initial.id || uniqueId(slug(`${m.input.type}-${m.input.number}-${label}`, "mapping"), existing);
-    void cmd("midi.mapping.put", { mapping: { ...full, id } }, axisScoped ? scope : undefined)
+    return cmd("midi.mapping.put", { mapping: { ...full, id } }, axisScoped ? scope : undefined)
       .then(onClose)
       .catch((e: Error) => setError(e.message));
   };
@@ -394,7 +405,7 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
         </div>
         {positionAxis && <p className="hint" id={positionFeedbackHintId}>{t.positionMidi.feedbackHint}</p>}
       </fieldset>
-      <EditorActions onSave={save} saveDisabled={learning} alert={positionAxis} onClose={onClose} onDelete={initial.id ? () => void ask(`${t.delete} ${quoted(t, initial.label || initial.id)}${beforeMark(t)}?`, { danger: true, yes: t.delete }).then((yes) => (yes ? cmd("midi.mapping.delete", { id: initial.id }, axisScoped ? scope : undefined).then(onClose, (e: Error) => setError(e.message)) : undefined)) : undefined} error={error} onDismissError={() => setError("")} />
+      <EditorActions onSave={() => { const saved = save(); if (saved) void track(saved); }} saveDisabled={learning || saving} alert={positionAxis} onClose={requestClose} closeDisabled={saving} onDelete={initial.id ? () => void ask(`${t.delete} ${quoted(t, initial.label || initial.id)}${beforeMark(t)}?`, { danger: true, yes: t.delete }).then((yes) => (yes ? cmd("midi.mapping.delete", { id: initial.id }, axisScoped ? scope : undefined).then(onClose, (e: Error) => setError(e.message)) : undefined)) : undefined} error={error} onDismissError={() => setError("")} />
     </section>
   );
 }

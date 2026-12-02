@@ -15,6 +15,8 @@ import { cmd } from "../api";
 import { useT } from "../i18n-context";
 import type { Texts } from "../i18n";
 import { Modal } from "./Modal";
+import { useDraftGuard } from "../hooks/useDraftGuard";
+import { sameDraft } from "../draft-guard";
 import { confirmDelete } from "./confirmDelete";
 import {
   actionsOf,
@@ -188,7 +190,18 @@ interface Swatch {
   text: string;
 }
 
-function IntentionEditor({
+/** The window around the editor: the editor inside it (`IntentionEditorBody`) registers its way out with the Modal (`useModalBack`). */
+function IntentionEditor(props: { initial: IntentionDraft; list: IntentionRow[]; context: IntentionRow[]; t: Texts; onClose: () => void; scopeChoice: boolean }): ReactElement {
+  const { initial, t } = props;
+  // no `onClose` on the Modal: back and Escape go through the draft guard, a press beside the window closes nothing
+  return (
+    <Modal label={initial.id === undefined ? t.intentionNewTitle : initial.label || initial.id}>
+      <IntentionEditorBody {...props} />
+    </Modal>
+  );
+}
+
+function IntentionEditorBody({
   initial,
   list,
   context,
@@ -212,7 +225,6 @@ function IntentionEditor({
   const [d, setD] = useState<Omit<IntentionDraft, "colors">>(initial);
   const [swatches, setSwatches] = useState<Swatch[]>(() => initial.colors.map(swatch));
   const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   /** The colour to give the focus to after a move: its id, and which of its buttons. */
   const focusAfter = useRef<{ id: number; by: -1 | 1 } | null>(null);
@@ -220,7 +232,9 @@ function IntentionEditor({
   const problems = draftProblems(draft);
   const families = useMemo(() => familiesOf(list), [list]);
   const creating = d.id === undefined;
-  const changed = JSON.stringify(putArgs(draft)) !== JSON.stringify(putArgs(initial));
+  // a hexadecimal field typed in and not yet read (its text is not its colour) is a change too
+  const changed = () => !sameDraft(putArgs(draft), putArgs(initial)) || swatches.some((s) => s.text !== s.color);
+  const { requestClose, saving, track } = useDraftGuard({ changed, message: t.draftGuard.intention, close: onClose });
   const shadowed = d.scope === "personal" && context.some((r) => r.key === d.id && r.origin === "show" && !r.hidden);
   const replaced = replacedBy(draft, context);
   // allowed (T15b): another intention of this label is said, with where it comes from
@@ -260,15 +274,10 @@ function IntentionEditor({
     button?.focus();
   }, [swatches, id]);
 
-  const save = () => {
-    setSaving(true);
-    void cmd("intention.put", putArgs(draft, initial))
+  const save = () =>
+    cmd("intention.put", putArgs(draft, initial))
       .then(onClose)
-      .catch((e: Error) => {
-        setError(e.message);
-        setSaving(false);
-      });
-  };
+      .catch((e: Error) => setError(e.message));
   const move = (k: number, by: -1 | 1) => {
     focusAfter.current = { id: swatches[k]!.id, by };
     setSwatches((s) => moveColor(s, k, by));
@@ -276,138 +285,135 @@ function IntentionEditor({
   const setColor = (k: number, patch: Partial<Swatch>) => setSwatches((s) => s.map((x, j) => (j === k ? { ...x, ...patch } : x)));
 
   return (
-    // unchanged, Escape or a press beside it closes it (nothing to lose); once changed, only its buttons do
-    <Modal label={title} onClose={changed ? undefined : onClose}>
-      <div className="intention-editor">
-        <h3>{title}</h3>
-        <label>
-          {t.intentionLabel}
-          <input value={d.label} maxLength={120} onChange={(e) => set({ label: e.target.value })} aria-invalid={problems.includes("label") || problems.includes("long")} />
-        </label>
-        <small className="hint">{d.id === undefined ? t.intentionNewId : fill(t.intentionKey, { key: d.id })}</small>
-        {formerLabels.length > 0 && (
-          <div className="intention-aliases">
-            <small className="hint">{fill(t.intentionAliases, { names: "" }).trim()}</small>
-            {/* a former label no longer wanted (it would keep finding this one): removed */}
-            <ul aria-label={fill(t.intentionAliases, { names: formerLabels.join(", ") })}>
-              {formerLabels.map((a) => (
-                <li key={a} className="chip">
-                  <span>{a}</span>
-                  <button type="button" aria-label={fill(t.intentionAliasRemove, { name: a })} onClick={() => set({ aliases: formerLabels.filter((x) => x !== a) })}>
-                    ×
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        {fromPrivate && <small className="hint">{t.intentionPrivateKeyword}</small>}
-        {problems.includes("label") && d.label.trim() !== "" && <small className="warn">{t.intentionNoLabel}</small>}
-        {problems.includes("long") && <small className="warn">{t.intentionTooLong}</small>}
-        {duplicates.length > 0 && <small className="hint intention-duplicate">{fill(t.intentionDuplicate, { names: duplicates.map((r) => `${r.label} (${t.intentionOrigins[r.origin]})`).join(", ") })}</small>}
-        {replaced && <small className="hint">{fill(t.intentionReplaces, { origin: t.intentionOrigins[replaced.origin], name: replaced.label, where: d.scope === "show" ? t.intentionReplacesShow : t.intentionReplacesPersonal })}</small>}
-        <fieldset>
-          <legend>{t.intentionColors}</legend>
-          <ol className="intention-colors">
-            {swatches.map((c, k) => {
-              const n = k + 1;
-              return (
-                <li key={c.id} id={`${id}-c${c.id}`} className="row">
-                  <input type="color" aria-label={fill(t.intentionColor, { n })} value={normalizeHex(c.color) ?? "#000000"} onChange={(e) => setColor(k, { color: e.target.value, text: e.target.value })} />
-                  <input
-                    className="hex"
-                    aria-label={fill(t.intentionColorHex, { n })}
-                    value={c.text}
-                    aria-invalid={!normalizeHex(c.text)}
-                    onChange={(e) => setColor(k, { text: e.target.value, color: normalizeHex(e.target.value) ?? e.target.value })}
-                    onBlur={() => setColor(k, { text: normalizeHex(c.text) ?? c.text })}
-                  />
-                  <button type="button" data-move="-1" aria-label={fill(t.intentionColorUp, { n })} disabled={k === 0} onClick={() => move(k, -1)}>
-                    ↑
-                  </button>
-                  <button type="button" data-move="1" aria-label={fill(t.intentionColorDown, { n })} disabled={k === swatches.length - 1} onClick={() => move(k, 1)}>
-                    ↓
-                  </button>
-                  <button type="button" className="ghost" aria-label={fill(t.intentionColorRemove, { n })} disabled={swatches.length <= 1} onClick={() => setSwatches((s) => removeColor(s, k))}>
-                    ×
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
-          <button type="button" disabled={swatches.length >= MAX_COLORS} onClick={() => setSwatches((s) => [...s, swatch(addColor(s.map((x) => x.color)).at(-1)!)])}>
-            {t.intentionColorAdd}
-          </button>
-          {problems.includes("colors") && <small className="warn">{t.intentionBadColors}</small>}
+    <div className="intention-editor">
+      <h3>{title}</h3>
+      <label>
+        {t.intentionLabel}
+        <input value={d.label} maxLength={120} onChange={(e) => set({ label: e.target.value })} aria-invalid={problems.includes("label") || problems.includes("long")} />
+      </label>
+      <small className="hint">{d.id === undefined ? t.intentionNewId : fill(t.intentionKey, { key: d.id })}</small>
+      {formerLabels.length > 0 && (
+        <div className="intention-aliases">
+          <small className="hint">{fill(t.intentionAliases, { names: "" }).trim()}</small>
+          {/* a former label no longer wanted (it would keep finding this one): removed */}
+          <ul aria-label={fill(t.intentionAliases, { names: formerLabels.join(", ") })}>
+            {formerLabels.map((a) => (
+              <li key={a} className="chip">
+                <span>{a}</span>
+                <button type="button" aria-label={fill(t.intentionAliasRemove, { name: a })} onClick={() => set({ aliases: formerLabels.filter((x) => x !== a) })}>
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {fromPrivate && <small className="hint">{t.intentionPrivateKeyword}</small>}
+      {problems.includes("label") && d.label.trim() !== "" && <small className="warn">{t.intentionNoLabel}</small>}
+      {problems.includes("long") && <small className="warn">{t.intentionTooLong}</small>}
+      {duplicates.length > 0 && <small className="hint intention-duplicate">{fill(t.intentionDuplicate, { names: duplicates.map((r) => `${r.label} (${t.intentionOrigins[r.origin]})`).join(", ") })}</small>}
+      {replaced && <small className="hint">{fill(t.intentionReplaces, { origin: t.intentionOrigins[replaced.origin], name: replaced.label, where: d.scope === "show" ? t.intentionReplacesShow : t.intentionReplacesPersonal })}</small>}
+      <fieldset>
+        <legend>{t.intentionColors}</legend>
+        <ol className="intention-colors">
+          {swatches.map((c, k) => {
+            const n = k + 1;
+            return (
+              <li key={c.id} id={`${id}-c${c.id}`} className="row">
+                <input type="color" aria-label={fill(t.intentionColor, { n })} value={normalizeHex(c.color) ?? "#000000"} onChange={(e) => setColor(k, { color: e.target.value, text: e.target.value })} />
+                <input
+                  className="hex"
+                  aria-label={fill(t.intentionColorHex, { n })}
+                  value={c.text}
+                  aria-invalid={!normalizeHex(c.text)}
+                  onChange={(e) => setColor(k, { text: e.target.value, color: normalizeHex(e.target.value) ?? e.target.value })}
+                  onBlur={() => setColor(k, { text: normalizeHex(c.text) ?? c.text })}
+                />
+                <button type="button" data-move="-1" aria-label={fill(t.intentionColorUp, { n })} disabled={k === 0} onClick={() => move(k, -1)}>
+                  ↑
+                </button>
+                <button type="button" data-move="1" aria-label={fill(t.intentionColorDown, { n })} disabled={k === swatches.length - 1} onClick={() => move(k, 1)}>
+                  ↓
+                </button>
+                <button type="button" className="ghost" aria-label={fill(t.intentionColorRemove, { n })} disabled={swatches.length <= 1} onClick={() => setSwatches((s) => removeColor(s, k))}>
+                  ×
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+        <button type="button" disabled={swatches.length >= MAX_COLORS} onClick={() => setSwatches((s) => [...s, swatch(addColor(s.map((x) => x.color)).at(-1)!)])}>
+          {t.intentionColorAdd}
+        </button>
+        {problems.includes("colors") && <small className="warn">{t.intentionBadColors}</small>}
+      </fieldset>
+      <label>
+        {t.energy}
+        <select value={d.energy} onChange={(e) => set({ energy: e.target.value as IntentionDraft["energy"] })}>
+          {ENERGIES.map((e) => (
+            <option key={e} value={e}>
+              {t.energies[e]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        {t.intentionFamily}
+        <input list={`${id}-families`} value={d.family} maxLength={40} onChange={(e) => set({ family: e.target.value })} />
+        <datalist id={`${id}-families`}>
+          {families.map((f) => (
+            <option key={f} value={f} />
+          ))}
+        </datalist>
+      </label>
+      <label>
+        {t.notes}
+        <textarea rows={2} value={d.notes} maxLength={2000} onChange={(e) => set({ notes: e.target.value })} />
+      </label>
+      {creating && scopeChoice && (
+        <fieldset className="intention-scope">
+          <legend>{t.intentionScope}</legend>
+          <label>
+            <input type="radio" name={`${id}-scope`} checked={d.scope === "show"} onChange={() => set({ scope: "show" })} />
+            <span>{t.intentionScopeShow}</span>
+          </label>
+          <label>
+            <input type="radio" name={`${id}-scope`} checked={d.scope === "personal"} onChange={() => set({ scope: "personal" })} />
+            <span>{t.intentionScopePersonal}</span>
+          </label>
         </fieldset>
-        <label>
-          {t.energy}
-          <select value={d.energy} onChange={(e) => set({ energy: e.target.value as IntentionDraft["energy"] })}>
-            {ENERGIES.map((e) => (
-              <option key={e} value={e}>
-                {t.energies[e]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {t.intentionFamily}
-          <input list={`${id}-families`} value={d.family} maxLength={40} onChange={(e) => set({ family: e.target.value })} />
-          <datalist id={`${id}-families`}>
-            {families.map((f) => (
-              <option key={f} value={f} />
-            ))}
-          </datalist>
-        </label>
-        <label>
-          {t.notes}
-          <textarea rows={2} value={d.notes} maxLength={2000} onChange={(e) => set({ notes: e.target.value })} />
-        </label>
-        {creating && scopeChoice && (
-          <fieldset className="intention-scope">
-            <legend>{t.intentionScope}</legend>
-            <label>
-              <input type="radio" name={`${id}-scope`} checked={d.scope === "show"} onChange={() => set({ scope: "show" })} />
-              <span>{t.intentionScopeShow}</span>
-            </label>
-            <label>
-              <input type="radio" name={`${id}-scope`} checked={d.scope === "personal"} onChange={() => set({ scope: "personal" })} />
-              <span>{t.intentionScopePersonal}</span>
-            </label>
-          </fieldset>
+      )}
+      {shadowed && <small className="hint">{t.intentionShadowed}</small>}
+      {/* always there, so that a reader hears the proposal change */}
+      <div className="intention-preview" aria-live="polite">
+        {preview && (
+          <>
+            <strong>{t.intentionPreview}</strong>
+            <ul className="hint">
+              {preview.explanation.map((x) => (
+                <li key={x}>{x}</li>
+              ))}
+              {preview.contrast !== undefined && (
+                <li className={preview.lowContrast ? "warn" : ""}>
+                  {fill(t.intentionContrast, { n: preview.contrast })}
+                  {preview.lowContrast ? ` — ${t.intentionLowContrast}` : ""}
+                </li>
+              )}
+            </ul>
+          </>
         )}
-        {shadowed && <small className="hint">{t.intentionShadowed}</small>}
-        {/* always there, so that a reader hears the proposal change */}
-        <div className="intention-preview" aria-live="polite">
-          {preview && (
-            <>
-              <strong>{t.intentionPreview}</strong>
-              <ul className="hint">
-                {preview.explanation.map((x) => (
-                  <li key={x}>{x}</li>
-                ))}
-                {preview.contrast !== undefined && (
-                  <li className={preview.lowContrast ? "warn" : ""}>
-                    {fill(t.intentionContrast, { n: preview.contrast })}
-                    {preview.lowContrast ? ` — ${t.intentionLowContrast}` : ""}
-                  </li>
-                )}
-              </ul>
-            </>
-          )}
-        </div>
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
-        <div className="row actions">
-          <button className="primary" disabled={problems.length > 0 || saving} onClick={save}>
-            {t.save}
-          </button>
-          <button onClick={onClose}>{t.cancel}</button>
-        </div>
       </div>
-    </Modal>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="row actions">
+        <button className="primary" disabled={problems.length > 0 || saving} onClick={() => void track(save())}>
+          {t.save}
+        </button>
+        <button onClick={requestClose} disabled={saving}>{t.cancel}</button>
+      </div>
+    </div>
   );
 }
