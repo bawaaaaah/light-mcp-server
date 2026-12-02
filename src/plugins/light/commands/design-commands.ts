@@ -402,7 +402,7 @@ export function registerDesignCommands(reg: CommandRegistry, runtime: ShowRuntim
     hints: "I",
     changes: ["looks", "groups", "settings"],
     description:
-      "Wolfmix-like first lighting: base palettes from the colour knowledge (warm white, intimate, calm, joy, celebration, strength) and one look per main technique on a canvas, in an exclusive group; the warm white becomes the safe look if the show has none. Proposal unless apply is true; existing auto-* items are never overwritten. The colours follow the knowledge base as merged for the show: an intention touched up in the show changes them, a masked one falls back to the built-in colours.",
+      "Performance-controller-like first lighting: base palettes from the colour knowledge (warm white, intimate, calm, joy, celebration, strength) and one look per main technique on a canvas, in an exclusive group; the warm white becomes the safe look if the show has none. Proposal unless apply is true; existing auto-* items are never overwritten. The colours follow the knowledge base as merged for the show: an intention touched up in the show changes them, a masked one falls back to the built-in colours.",
     right: "show:write",
     profiles: ["setup", "design"],
     schema: z.object({ canvas: z.string().optional(), apply: z.boolean().default(false) }),
