@@ -69,11 +69,12 @@ export function usePointerCarry<T>(scroll: RefObject<Element | null> | null, han
   const carrying = useRef(false);
   /** Where the pointer was last seen: the ghost is placed there as it appears. */
   const last = useRef({ x: 0, y: 0 });
-  /** The pointer whose click follows a carry (dropped or called off): that click must not act on the source. */
-  const afterCarry = useRef<number | null>(null);
-  const afterTimer = useRef<number | undefined>(undefined);
-  /** The pointer of a carry called off while still held (Escape, a blur): its release comes later, and its click too. */
-  const lingering = useRef<number | null>(null);
+  /**
+   * Per pointer, the click that follows its carry (dropped or called off), not to act on the source: `held` while a
+   * carry called off (Escape, a blur) awaits its release, however late; then eaten for 500 ms (`timer`). Kept per pointer:
+   * another pointer's carry meanwhile never takes the first one's place.
+   */
+  const eaten = useRef(new Map<number, { held: boolean; timer?: number }>());
   /** Where the carry stood when it began (its press, and the move that made it one): the edge scroll starts from there. */
   const seed = useRef<{ origin: { x: number; y: number }; move: PointerEvent | null } | undefined>(undefined);
   const latest = useRef(handlers);
@@ -90,10 +91,15 @@ export function usePointerCarry<T>(scroll: RefObject<Element | null> | null, han
     if (p?.hold != null) window.clearTimeout(p.hold);
     if (p) p.hold = null;
   };
-  /** The click of the release that ended a carry is eaten for a while after that release. */
-  const eatClickSoon = () => {
-    window.clearTimeout(afterTimer.current);
-    afterTimer.current = window.setTimeout(() => (afterCarry.current = null), 500);
+  /** That pointer's click is no longer eaten. */
+  const spare = (id: number) => {
+    window.clearTimeout(eaten.current.get(id)?.timer);
+    eaten.current.delete(id);
+  };
+  /** The click of the release that ended a pointer's carry is eaten for a while after that release. */
+  const eatClickSoon = (id: number) => {
+    window.clearTimeout(eaten.current.get(id)?.timer);
+    eaten.current.set(id, { held: false, timer: window.setTimeout(() => eaten.current.delete(id), 500) });
   };
   /** The carry is over: a drop, or a call-off (`released`: the pointer is no longer held; otherwise its release is awaited). */
   const finish = (released: boolean) => {
@@ -105,17 +111,22 @@ export function usePointerCarry<T>(scroll: RefObject<Element | null> | null, han
     if (!was || !p) return;
     setCarried(null);
     latest.current.end?.();
-    afterCarry.current = p.pointerId;
-    window.clearTimeout(afterTimer.current);
-    if (released) eatClickSoon();
-    else lingering.current = p.pointerId; // the click comes with the release, however late: eaten then
+    if (released) eatClickSoon(p.pointerId);
+    else {
+      spare(p.pointerId);
+      eaten.current.set(p.pointerId, { held: true }); // the click comes with the release, however late: eaten then
+    }
   };
   const begin = (p: Press<T>, x: number, y: number, move: PointerEvent | null) => {
     clearHold(p);
     carrying.current = true;
     seed.current = { origin: { x: p.x, y: p.y }, move };
     // captured only now: a press that only clicks keeps its click on what it pressed (a button inside a row)
-    if (p.el.isConnected) p.el.setPointerCapture(p.pointerId);
+    try {
+      if (p.el.isConnected) p.el.setPointerCapture(p.pointerId);
+    } catch {
+      // the pointer is no longer active (released as the carry began): the window's listeners still follow it
+    }
     setCarried(() => p.item);
     place(x, y);
     latest.current.over?.(x, y, p.item);
@@ -129,13 +140,13 @@ export function usePointerCarry<T>(scroll: RefObject<Element | null> | null, han
   useEdgeAutoscroll(scroll ?? ghost, carried !== null, { armed: true, onCancel: () => finish(false), pointerId: pressed.current?.pointerId, seed: seed.current });
 
   useEffect(() => {
-    const mine = (e: PointerEvent) => pressed.current !== null && e.pointerId === pressed.current.pointerId;
-    // any new press, on a source or not (a row's ↑ just after a drop), clicks again: the swallow was for the carry's own release
-    // (not while a press is held or a call-off awaits its release: that pointer's click is still to be eaten)
-    const down = () => {
-      if (pressed.current || lingering.current !== null) return;
-      afterCarry.current = null;
-      window.clearTimeout(afterTimer.current);
+    const map = eaten.current; // one map for the hook's life
+    const mine =(e: PointerEvent) => pressed.current !== null && e.pointerId === pressed.current.pointerId;
+    // a new press clicks again: the swallow was for a carry's own release. That pointer's is spared whatever it was waiting
+    // for (pressed again, its release came, even in another app); the other pointers' released ones too (a row's ↑ just
+    // after a drop), never one still held after its call-off (its release, and its click, are yet to come)
+    const down = (e: PointerEvent) => {
+      for (const [id, entry] of eaten.current) if (id === e.pointerId || !entry.held) spare(id);
     };
     /** A press not carrying yet is dropped: its release may never come here (released in another app). */
     const forget = () => {
@@ -164,10 +175,7 @@ export function usePointerCarry<T>(scroll: RefObject<Element | null> | null, han
       latest.current.over?.(e.clientX, e.clientY, p.item);
     };
     const up = (e: PointerEvent) => {
-      if (lingering.current === e.pointerId) {
-        lingering.current = null;
-        if (afterCarry.current !== null) eatClickSoon(); // the release of a carry called off: its click is near
-      }
+      if (eaten.current.get(e.pointerId)?.held) eatClickSoon(e.pointerId); // the release of a carry called off: its click is near
       const p = pressed.current;
       if (!p || !mine(e)) return;
       if (carrying.current) latest.current.drop(e.clientX, e.clientY, p.item);
@@ -177,9 +185,7 @@ export function usePointerCarry<T>(scroll: RefObject<Element | null> | null, han
       // a finger's implicit capture (on the grip it touched) handed to the carried element as the carry begins: not lost
       if (e.type === "lostpointercapture" && pressed.current?.el.hasPointerCapture(e.pointerId)) return;
       if (mine(e)) return finish(e.type === "pointercancel"); // a capture taken away: the release may still come
-      if (e.type !== "pointercancel" || lingering.current !== e.pointerId) return;
-      lingering.current = null; // no release, no click: nothing to wait for
-      eatClickSoon();
+      if (e.type === "pointercancel" && eaten.current.get(e.pointerId)?.held) spare(e.pointerId); // no release, no click: nothing to wait for
     };
     window.addEventListener("pointerdown", down, true);
     window.addEventListener("blur", blur);
@@ -197,7 +203,8 @@ export function usePointerCarry<T>(scroll: RefObject<Element | null> | null, han
       window.removeEventListener("pointercancel", cancel);
       window.removeEventListener("lostpointercapture", cancel);
       clearHold(pressed.current);
-      window.clearTimeout(afterTimer.current);
+      for (const entry of map.values()) window.clearTimeout(entry.timer);
+      map.clear();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- set once: the listeners read refs only
   }, []);
@@ -213,11 +220,13 @@ export function usePointerCarry<T>(scroll: RefObject<Element | null> | null, han
     last.current = { x: e.clientX, y: e.clientY };
   };
   const swallowClick = (e: ReactMouseEvent) => {
-    // a keyboard activation (Enter, Space: detail 0) is never the carry's release; nor is another pointer's click
-    if (afterCarry.current === null || e.detail === 0) return;
-    const id = (e.nativeEvent as Partial<PointerEvent>).pointerId;
-    if (typeof id === "number" && id >= 0 && id !== afterCarry.current) return;
-    afterCarry.current = null;
+    // a keyboard activation (Enter, Space: detail 0) is never a carry's release; a click is its own pointer's (a browser
+    // whose click says no pointer: any pointer still waiting)
+    if (e.detail === 0) return;
+    const said = (e.nativeEvent as Partial<PointerEvent>).pointerId;
+    const id = typeof said === "number" && said >= 0 ? said : eaten.current.keys().next().value;
+    if (id === undefined || !eaten.current.has(id)) return;
+    spare(id);
     e.stopPropagation();
     e.preventDefault();
   };
