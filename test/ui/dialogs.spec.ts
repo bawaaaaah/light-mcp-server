@@ -1,6 +1,54 @@
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import { expect, expectNoNativeDialog, NO_NATIVE_DIALOG, test, watchNativeDialogs } from "./fixtures.js";
 import { onceDialog, onDialog } from "./dialogs.js";
+
+/** What one test of a case run apart ended with: its status and its errors, without the terminal's colours. */
+interface CaseResult {
+  status: string;
+  errors: string[];
+}
+
+interface ReportSuite {
+  suites?: ReportSuite[];
+  specs?: { tests: { results: { status: string; errors: { message?: string }[] }[] }[] }[];
+}
+
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+const WIRING_CONFIG = fileURLToPath(new URL("wiring/playwright.config.ts", import.meta.url));
+
+/**
+ * Runs one case of test/ui/wiring in a Playwright of its own (its config: no server, its results out of the repository) and
+ * gives back what each of its tests ended with, read from the JSON report. The variables of this worker are left out, so the
+ * child is a runner of its own and not taken for a worker of this one.
+ */
+async function runCase(file: string): Promise<CaseResult[]> {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) if (!/^(TEST_|PW_)/.test(key)) env[key] = value;
+  env.WIRING_OUTPUT = process.env.UI_RUN_DIR;
+  const child = spawn("npx", ["playwright", "test", "--config", WIRING_CONFIG, file], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  let err = "";
+  child.stdout.on("data", (chunk: Buffer) => { out += chunk.toString(); });
+  child.stderr.on("data", (chunk: Buffer) => { err += chunk.toString(); });
+  await new Promise<void>((resolve, reject) => { child.on("error", reject); child.on("close", () => resolve()); });
+  let report: { suites: ReportSuite[]; errors: { message?: string }[] };
+  try {
+    report = JSON.parse(out) as typeof report;
+  } catch {
+    throw new Error(`the case run gave no JSON report: ${err || out}`);
+  }
+  expect(report.errors.map((e) => e.message), "errors of the case run outside its tests").toEqual([]);
+  const plain = (text: string): string => text.replace(/\u001b\[[0-9;]*m/g, "");
+  const results: CaseResult[] = [];
+  const walk = (suite: ReportSuite): void => {
+    for (const spec of suite.specs ?? []) for (const t of spec.tests) for (const r of t.results) results.push({ status: r.status, errors: r.errors.map((e) => plain(e.message ?? "")) });
+    for (const inner of suite.suites ?? []) walk(inner);
+  };
+  for (const suite of report.suites) walk(suite);
+  return results;
+}
 
 /** A page with the markup of `askConfirm`'s window: one question, answered by removing the window. */
 async function ask(page: Page, text: string): Promise<void> {
@@ -49,17 +97,13 @@ test.describe("the dialog watchers", () => {
     expect(first.length).toBeLessThanOrEqual(1);
   });
 
-  test("a window that cannot be read fails the test instead of being skipped", async ({ page }) => {
-    test.fail(); // expected to fail: the watcher reports the unreadable window (a silent skip would make this test pass, and so fail)
-    await page.setContent("<body></body>");
-    onceDialog(page, (d) => d.accept());
-    await page.evaluate(() => {
-      const box = document.createElement("div");
-      box.className = "ask-confirm";
-      box.textContent = "no text element";
-      document.body.appendChild(box);
-    });
-    await page.waitForTimeout(1500);
+  test("a window that cannot be read fails the test instead of being skipped", async () => {
+    test.setTimeout(60_000);
+    // run apart (wiring/unreadable-window.case.ts), so that the error itself is read: the watcher's, and nothing else
+    const [result] = await runCase("unreadable-window.case.ts");
+    expect(result?.status).toBe("failed");
+    expect(result?.errors).toHaveLength(1);
+    expect(result?.errors[0]).toContain('Failed to find element matching selector ".ask-confirm-text"');
   });
 
   test("a watcher cancelled while it fetches the window does not claim it", async ({ page }) => {
@@ -159,11 +203,14 @@ test.describe("the native dialog fixture", () => {
     nativeDialogs.length = 0; // the fixture saw it too
   });
 
-  test("a native confirm on the test's page fails the test", async ({ page }) => {
-    await page.setContent("<body></body>");
-    await page.evaluate(() => void confirm("Vraiment ?"));
-    // declared last, once nothing else can fail: the only failure left is the fixture's check at teardown
-    test.fail();
+  test("a native confirm on the test's page fails the test, by the fixture's check and nothing else", async () => {
+    test.setTimeout(60_000);
+    // run apart (wiring/native-confirm.case.ts): a test.fail() here would also accept any other failure
+    const [result] = await runCase("native-confirm.case.ts");
+    expect(result?.status).toBe("failed");
+    expect(result?.errors).toHaveLength(1);
+    expect(result?.errors[0]).toContain(NO_NATIVE_DIALOG);
+    expect(result?.errors[0]).toContain('"confirm: Vraiment ?"');
   });
 
   test.describe("a dialog in a beforeAll", () => {
