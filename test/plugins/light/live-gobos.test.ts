@@ -126,6 +126,29 @@ describe("live gobo projection", () => {
     }
   });
 
+  it("gives a byte to a nested neutral range and to the first of equal bounds, as the active function does", () => {
+    const ranges = [
+      `<Capability Min="0" Max="99" Preset="GoboMacro" Res1="${a}">Star</Capability>`,
+      `<Capability Min="100" Max="255" Preset="GoboMacro" Res1="${a}">Star shake</Capability>`,
+      `<Capability Min="110" Max="120">Open</Capability>`, // nested and neutral: no gobo there
+      `<Capability Min="200" Max="210" Preset="GoboMacro" Res1="${a}">Star again</Capability>`,
+      `<Capability Min="200" Max="210" Preset="GoboMacro" Res1="${b}">Dots</Capability>`, // the same bounds: the first declared names it
+    ];
+    const xml = definition.replace(/(<Channel Name="Wheel A"><Group>Gobo<\/Group>)[^]*?<\/Channel>/, `$1${ranges.join("")}</Channel>`);
+    writeFileSync(join(root, "fixtures", "wheel.qxf"), xml);
+    plugin.venue.refreshDefinitions(true);
+    const bytes = new Uint8Array(512);
+    bytes[patch.address - 1 + 4] = 1; // the second wheel shows nothing
+    const gobo = (value: number) => {
+      bytes[patch.address - 1 + 3] = value;
+      return plugin.venue.beams([bytes, bytes]).spot!.gobo;
+    };
+    expect(gobo(109)).to.deep.equal(star);
+    for (const value of [110, 115, 120]) expect(gobo(value), String(value)).to.equal(undefined);
+    expect(gobo(121)).to.deep.equal(star);
+    for (const value of [200, 210]) expect(gobo(value), String(value)).to.deep.equal(star);
+  });
+
   it("uses an explicit channel preset before the group, the name, or an illustrated range", () => {
     const bytes = new Uint8Array(512);
     bytes[patch.address - 1 + 3] = 9; // both wheels select a shape
