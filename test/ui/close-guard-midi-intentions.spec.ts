@@ -217,22 +217,106 @@ test("intention: while the save is under way nothing can be changed or closed; a
   await expect(editor).toBeVisible();
 });
 
-test("mapping: Escape while a learn is listening neither closes the editor nor loses what is heard", async ({ page }) => {
+/** The mapping editor, listening for an input (« Apprendre » pressed, its request sent). */
+async function listening(page: Page): Promise<Locator> {
   await signedIn(page, "MIDI");
   const editor = await KINDS[0]!.open(page);
+  return listen(page, editor);
+}
+async function listen(page: Page, editor: Locator): Promise<Locator> {
   const requested = page.waitForRequest((r) => r.url().endsWith("/midi.learn"));
   await editor.getByRole("button", { name: "Apprendre" }).click();
   await requested;
+  await expect(editor.getByRole("button", { name: "Arrêter l'écoute" })).toBeVisible();
+  return editor;
+}
+const heardNumber = (editor: Locator) => editor.getByLabel("Note / CC");
+const play = (page: Page, number: number) => command(page.request, "midi.in", { port: "Web MIDI · Guard", bytes: [0xb4, number, 99] });
+
+test("mapping: Escape while listening stops the listening and nothing else; the next Escape closes the untouched editor", async ({ page }) => {
+  const editor = await listening(page);
   await page.keyboard.press("Escape");
   await expect(editor).toBeVisible();
+  await expect(editor.getByRole("button", { name: "Apprendre" })).toBeVisible();
   await expect(question(page, "ce mapping")).toHaveCount(0);
-  // the controller is heard after the Escape: the editor takes it, and its draft is now a change; the Escape waited for the
-  // learn, as a way out waits for a save, and asks now
+  // stopped: what a controller plays now is not taken, and no error is shown
+  await play(page, 33);
+  await page.waitForTimeout(500);
+  await expect(heardNumber(editor)).toHaveValue("36");
+  await expect(editor.locator(".error")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(editor).toBeHidden();
+});
+
+test("mapping: « Arrêter l’écoute » stops it, and a listening goes on to take what is played, a change", async ({ page }) => {
+  const editor = await listening(page);
+  await editor.getByRole("button", { name: "Arrêter l'écoute" }).click();
+  await expect(editor.getByRole("button", { name: "Apprendre" })).toBeEnabled();
+  await listen(page, editor);
   await expect(async () => {
-    await command(page.request, "midi.in", { port: "Web MIDI · Guard", bytes: [0xb4, 33, 99] });
-    await expect(editor.getByLabel("Note / CC")).toHaveValue("33", { timeout: 300 });
+    await play(page, 33);
+    await expect(heardNumber(editor)).toHaveValue("33", { timeout: 300 });
   }).toPass({ timeout: 6000 });
+  await page.keyboard.press("Escape");
   await expect(question(page, "ce mapping")).toBeVisible();
   await discard(page, "ce mapping");
   await expect(editor).toBeHidden();
+});
+
+test("mapping: the browser's back while listening stops it, then closes an untouched editor or asks about a changed one", async ({ page }) => {
+  let editor = await listening(page);
+  await page.goBack();
+  await expect(editor).toBeHidden();
+  await expect(question(page, "ce mapping")).toHaveCount(0);
+  editor = await KINDS[0]!.open(page);
+  await KINDS[0]!.field(editor).fill("brouillon");
+  await listen(page, editor);
+  await page.goBack();
+  await expect(question(page, "ce mapping")).toBeVisible();
+  await question(page, "ce mapping").getByRole("button", { name: "Continuer l’édition" }).click();
+  await expect(editor.getByRole("button", { name: "Apprendre" })).toBeEnabled();
+  await expect(KINDS[0]!.field(editor)).toHaveValue("brouillon");
+});
+
+test("mapping: « Fermer » while listening stops it and goes straight to the guard", async ({ page }) => {
+  let editor = await listening(page);
+  await KINDS[0]!.close(editor).click();
+  await expect(editor).toBeHidden();
+  editor = await KINDS[0]!.open(page);
+  await KINDS[0]!.field(editor).fill("brouillon");
+  await listen(page, editor);
+  await KINDS[0]!.close(editor).click();
+  await expect(question(page, "ce mapping")).toBeVisible();
+  await expect(editor.getByRole("button", { name: "Apprendre" })).toBeEnabled();
+});
+
+test("mapping: a listening that ends with no message says so and gives the editor back", async ({ page }) => {
+  await signedIn(page, "MIDI");
+  await page.route("**/midi.learn", (route) => route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "aucun message MIDI reçu" }) }));
+  const editor = await KINDS[0]!.open(page);
+  await editor.getByRole("button", { name: "Apprendre" }).click();
+  await expect(editor.getByText("aucun message MIDI reçu")).toBeVisible();
+  await expect(editor.getByRole("button", { name: "Apprendre" })).toBeEnabled();
+  await expect(KINDS[0]!.field(editor)).toBeEnabled();
+});
+
+test("mapping: while the save is under way nothing can be changed, listened or closed; a refused save gives the editor back", async ({ page }) => {
+  await signedIn(page, "MIDI");
+  await page.route("**/midi.mapping.put", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await route.abort();
+  });
+  const editor = await KINDS[0]!.open(page);
+  // a target for the default « look » action, so that the save is sent
+  const target = editor.getByLabel("Cible");
+  await target.selectOption({ index: 1 });
+  await editor.getByRole("button", { name: "Enregistrer" }).click();
+  await expect(KINDS[0]!.close(editor)).toBeDisabled();
+  await expect(editor.getByRole("button", { name: "Apprendre" })).toBeDisabled();
+  await expect(KINDS[0]!.field(editor)).toBeDisabled();
+  await expect(editor.getByLabel("Canal")).toBeDisabled();
+  await expect(target).toBeDisabled();
+  await expect(KINDS[0]!.close(editor)).toBeEnabled();
+  await expect(KINDS[0]!.field(editor)).toBeEnabled();
+  await expect(editor).toBeVisible();
 });

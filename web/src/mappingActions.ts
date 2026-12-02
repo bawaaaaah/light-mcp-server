@@ -3,6 +3,7 @@
  * mapping, and the on/off commands built from them. Pure: shared by the mapping editor and the widget menu, and
  * tested without a browser.
  */
+import { sameDraft } from "./draft-guard.js";
 import { plain } from "./plain.js";
 import { OS2L_PORT } from "../../src/plugins/light/midi/input-port.js";
 import { isRelativeCc, type CcEncoding } from "../../src/plugins/light/midi/relative-cc.js";
@@ -193,4 +194,36 @@ function buildAction(m: MappingDraft, action: Action, target: string, colourGrou
 }
 
 export const newMapping = (): MappingDraft => ({ id: "", label: "", input: { type: "note", channel: 1, number: 36 }, mode: "trigger", on: { command: "look.go", args: { id: "" } }, feedback: "note" });
+
+/** What the mapping editor holds besides the draft itself: its choices and the fields typed by hand. */
+export interface MappingEditorState {
+  m: MappingDraft;
+  action: Action;
+  target: string;
+  /** The group a colour mapping colours ("" = every fixture). */
+  colourGroup: string;
+  /** A relative encoder's step, as typed (a percentage). */
+  stepPercent: string;
+  range: WheelRange;
+}
+
+/**
+ * Whether the editor's state differs from the one it opened with, as a save would write it (docs/specs/ui-dashboards.md,
+ * « Fermeture et brouillon »): an absent threshold is 0 and an absent encoding is « absolute » (what the fields show), and
+ * a typed step counts only for a relative position axis (a save ignores it otherwise). Everything else compares as typed.
+ */
+export function mappingEditorChanged(now: MappingEditorState, opened: MappingEditorState): boolean {
+  const comparable = ({ m, action, target, colourGroup, stepPercent, range }: MappingEditorState) => {
+    const encoding = m.input.encoding ?? "absolute";
+    return {
+      m: { ...m, threshold: m.threshold ?? 0, input: { ...m.input, encoding } },
+      action,
+      target,
+      colourGroup,
+      stepPercent: isPositionAxis(action) && isRelativeCc(encoding) ? stepPercent : "",
+      range,
+    };
+  };
+  return !sameDraft(comparable(now), comparable(opened));
+}
 

@@ -8261,7 +8261,7 @@ test("MIDI mapping: learn a note, assign a look, the note starts it", async ({ p
   await page.getByRole("button", { name: "+ Nouveau mapping" }).click();
   const editor = page.locator(".mapping-editor");
   await editor.getByRole("button", { name: "Apprendre" }).click();
-  await expect(editor.getByRole("button", { name: /J'écoute/ })).toBeVisible();
+  await expect(editor.getByRole("button", { name: "Arrêter l'écoute" })).toBeVisible();
   await api(page, "midi.in", { port: "Web MIDI · test", bytes: [0x90, 50, 100] }); // the note played on a controller
   await expect(editor.getByLabel("Note / CC")).toHaveValue("50");
   await editor.getByLabel("Cible").selectOption("hole");
@@ -8365,12 +8365,12 @@ test("MIDI mapping: choosing pitch bend offers the wheel's rest as threshold, no
   await expect(editor.getByRole("combobox", { name: "Retour" })).toHaveValue("note");
   // a wheel learnt, then a pad: the pad gets them back too
   await editor.getByRole("button", { name: "Apprendre" }).click();
-  await expect(editor.getByRole("button", { name: /J'écoute/ })).toBeVisible();
+  await expect(editor.getByRole("button", { name: "Arrêter l'écoute" })).toBeVisible();
   await api(page, "midi.in", { port: "Web MIDI · test", bytes: [0xe0, 0x00, 0x7f] });
   await expect(type).toHaveValue("pitchbend");
   await expect(editor.getByLabel("Seuil")).toHaveValue("64");
   await editor.getByRole("button", { name: "Apprendre" }).click();
-  await expect(editor.getByRole("button", { name: /J'écoute/ })).toBeVisible();
+  await expect(editor.getByRole("button", { name: "Arrêter l'écoute" })).toBeVisible();
   await api(page, "midi.in", { port: "Web MIDI · test", bytes: [0x90, 40, 30] });
   await expect(editor.getByLabel("Note / CC")).toHaveValue("40");
   await expect(editor.getByLabel("Seuil")).toHaveValue("0");
@@ -9136,7 +9136,7 @@ test("MIDI mapping: a pitch bend learnt fills the editor as one, and the reverse
   await page.getByRole("button", { name: "+ Nouveau mapping" }).click();
   const editor = page.locator(".mapping-editor");
   await editor.getByRole("button", { name: "Apprendre" }).click();
-  await expect(editor.getByRole("button", { name: /J'écoute/ })).toBeVisible();
+  await expect(editor.getByRole("button", { name: "Arrêter l'écoute" })).toBeVisible();
   await api(page, "midi.in", { port: "Web MIDI · test", bytes: [0xe3, 0x00, 0x7f] }); // the wheel moved on channel 4
   await expect(editor.getByRole("combobox", { name: "Type", exact: true })).toHaveValue("pitchbend");
   await expect(editor.getByLabel("Canal")).toHaveValue("4");

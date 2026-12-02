@@ -6,12 +6,11 @@ import { isPositionControl } from "../../../src/plugins/light/midi/position-axis
  * a flash, a song section, a rule program, the transport, panic or blackout. Saved with `midi.mapping.put`.
  */
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
-import { flushSync } from "react-dom";
 import { cmd } from "../api";
 import { useShowGeneration } from "../app-context";
 import { useT } from "../i18n-context";
 import { slug, uniqueId } from "../util";
-import { ACTIONS, MIDI_TYPES, NO_PROGRAM, answersEveryValue, bendThreshold, build, ignoreRepeatsApplies, isLevelAction, isPositionAxis, wheelRangeOf, withWheelRange, type WheelRange, actionOf, colourGroupOf, keptOf, newMapping, positionAxisOf, withInputType, type Action, type KeptInput, type LearntInput, type MappingDraft, type MidiType } from "../mappingActions";
+import { ACTIONS, MIDI_TYPES, NO_PROGRAM, answersEveryValue, bendThreshold, build, ignoreRepeatsApplies, isLevelAction, isPositionAxis, wheelRangeOf, withWheelRange, type WheelRange, actionOf, colourGroupOf, keptOf, mappingEditorChanged, newMapping, positionAxisOf, withInputType, type Action, type KeptInput, type LearntInput, type MappingDraft, type MidiType } from "../mappingActions";
 import { useColourPresets } from "../hooks/useColourPresets";
 import { EditorActions } from "./EditorActions";
 import { fill } from "../intentions";
@@ -19,7 +18,6 @@ import { beforeMark, quoted } from "../typography";
 import "../mapping-editor.css";
 import { useAsk } from "./AskConfirm";
 import { useDraftGuard } from "../hooks/useDraftGuard";
-import { sameDraft } from "../draft-guard";
 
 export { actionOf, build, newMapping, type Action, type LearntInput, type MappingDraft } from "../mappingActions";
 
@@ -81,7 +79,26 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
   // « Fermeture et brouillon »); a typed step not yet read counts, a mapping read back as it plays does not
   const draftNow = { m, action, target, colourGroup, stepPercent, range };
   const opened = useRef(draftNow);
-  const { requestClose, saving, track } = useDraftGuard({ changed: () => !sameDraft(draftNow, opened.current), message: t.draftGuard.mapping, close: onClose });
+  /** The listening under way (midi.learn), to stop: by its button, Escape, « Fermer » and back. */
+  const listening = useRef<AbortController | null>(null);
+  const stopListening = () => listening.current?.abort();
+  // a draft gone stale (its show is not the one open) can no longer be saved: nothing to lose
+  const { requestClose, saving, track } = useDraftGuard({ changed: () => !stale && mappingEditorChanged(draftNow, opened.current), message: t.draftGuard.mapping, close: onClose, beforeClose: stopListening });
+  // a save under way, or the listening: nothing of the draft can change under them
+  const locked = learning || saving;
+  useEffect(() => stopListening, []);
+  // Escape while listening stops the listening and nothing else: the editor stays (a second Escape is the editor's)
+  useEffect(() => {
+    if (!learning) return;
+    const stop = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) stopListening();
+    };
+    document.addEventListener("keydown", stop, true);
+    return () => document.removeEventListener("keydown", stop, true);
+  }, [learning]);
 
   useEffect(() => {
     void cmd<Named[]>("look.list", { brief: true }).then(setLooks);
@@ -106,12 +123,12 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
     if (stale) return;
     setLearning(true);
     setError("");
-    // a way out waits for what is heard (up to the learn's timeout), as for a save: Escape does not abandon a learn half-way
-    void track(cmd<{ input: LearntInput }>("midi.learn", { timeoutMs: 15000, ...(positionAxis ? { inputType: "cc" } : {}) }, axisScoped ? scope : undefined)
+    const stopper = new AbortController();
+    listening.current = stopper;
+    void cmd<{ input: LearntInput }>("midi.learn", { timeoutMs: 15000, ...(positionAxis ? { inputType: "cc" } : {}) }, { ...(axisScoped ? scope : {}), signal: stopper.signal })
       // learnt from any controller; a DJ's command (OS2L) keeps its port: only it plays that mapping, no LED to light (nor
       // for a pitch bend's wheel)
-      // flushed at once: a way out that waited for this learn (Escape) must read the draft it made, not the one before
-      .then((r) => flushSync(() => {
+      .then((r) => {
         if (positionAxis) {
           setM({ ...m, input: { ...r.input, exactPort: true, encoding: m.input.encoding } });
           return;
@@ -121,9 +138,13 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
         setKept(k);
         const typed = withInputType(m, r.input.type, action, k);
         setM({ ...typed, input: { ...r.input, port: r.input.port === "OS2L" ? "OS2L" : undefined }, feedback: r.input.port === "OS2L" || r.input.type === "pitchbend" ? "none" : r.input.type === "cc" ? "cc" : typed.feedback });
-      }))
-      .catch((e: Error) => setError(e.message))
-      .finally(() => setLearning(false)));
+      })
+      // a listening stopped by the person (its button, Escape, a way out) is no error
+      .catch((e: Error) => (stopper.signal.aborted ? undefined : setError(e.message)))
+      .finally(() => {
+        if (listening.current === stopper) listening.current = null;
+        setLearning(false);
+      });
   };
   const save = (): Promise<void> | undefined => {
     if (stale) return undefined;
@@ -173,14 +194,14 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
       <section className="mapping-editor look-editor">
         <h2>{initial.id ? `${t.editLook} · ${initial.label}` : t.newMapping}</h2>
         <p role="status">{customPosition ? t.positionMidi.custom : t.positionMidi.stale}</p>
-        <button className="ghost" onClick={onClose}>{t.close}</button>
+        <button className="ghost" onClick={requestClose}>{t.close}</button>
       </section>
     );
   }
   return (
     <section className="mapping-editor look-editor">
       <h2>{initial.id ? `${t.editLook} · ${initial.label}` : t.newMapping}</h2>
-      <fieldset className="mapping-group" disabled={learning}>
+      <fieldset className="mapping-group" disabled={saving}>
         <legend>{t.midiInputSection}</legend>
         <div className="mapping-grid">
           {/* a controller (any watched input), or the DJ's numbered commands (OS2L), which only it plays */}
@@ -188,6 +209,7 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
             <span>{t.mappingSource}</span>
             <select
               aria-label={t.mappingSource}
+              disabled={learning}
               value={dj ? "os2l" : port ? "named" : ""}
               onChange={(e) => setM(e.target.value === "os2l" ? { ...m, input: { ...m.input, port: "OS2L", exactPort: undefined, type: "cc", channel: 1 }, feedback: "none" } : { ...m, input: { ...m.input, port: e.target.value === "named" ? port : undefined, exactPort: e.target.value === "named" ? m.input.exactPort : undefined } })}
             >
@@ -201,7 +223,7 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
               {!positionAxis && (
                 <label className="field">
                   <span>{t.midiType}</span>
-                  <select value={m.input.type} onChange={(e) => setType(e.target.value as MidiType)} aria-describedby={bend ? bendHintId : undefined}>
+                  <select disabled={learning} value={m.input.type} onChange={(e) => setType(e.target.value as MidiType)} aria-describedby={bend ? bendHintId : undefined}>
                     {MIDI_TYPES.map((x) => (
                       <option key={x} value={x}>
                         {t.midiTypes[x]}
@@ -212,7 +234,7 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
               )}
               <label className="field">
                 <span>{t.midiChannel}</span>
-                <input type="number" min={1} max={16} value={m.input.channel} onChange={(e) => setM({ ...m, input: { ...m.input, channel: Number(e.target.value) } })} />
+                <input type="number" disabled={learning} min={1} max={16} value={m.input.channel} onChange={(e) => setM({ ...m, input: { ...m.input, channel: Number(e.target.value) } })} />
               </label>
             </>
           )}
@@ -220,14 +242,14 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
           {!bend && (
             <label className="field">
               <span>{dj ? t.djCommandNumber : positionAxis ? t.positionMidi.number : t.midiNumber}</span>
-              <input type="number" min={0} max={127} value={m.input.number} onChange={(e) => setNumber(Number(e.target.value))} />
+              <input type="number" disabled={learning} min={0} max={127} value={m.input.number} onChange={(e) => setNumber(Number(e.target.value))} />
             </label>
           )}
-          <button className="learn" onClick={learn} disabled={learning}>
-            {learning && !positionAxis ? t.learning : t.learn}
+          <button className="learn" onClick={learning ? stopListening : learn} disabled={saving}>
+            {learning ? t.stopListening : t.learn}
           </button>
         </div>
-        {positionAxis && <p className="hint" role="status">{learning ? t.positionMidi.listening : relative ? t.positionMidi.relativeHint : t.positionMidi.hint}</p>}
+        {positionAxis ? <p className="hint" role="status">{learning ? t.positionMidi.listening : relative ? t.positionMidi.relativeHint : t.positionMidi.hint}</p> : learning && <p className="hint" role="status">{t.learning}</p>}
         {bend && (
           <p className="hint" id={bendHintId}>
             {t.pitchbendHint}
@@ -235,7 +257,7 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
         )}
       </fieldset>
       {positionAxis && (
-        <fieldset className="mapping-group position-response" disabled={learning}>
+        <fieldset className="mapping-group position-response" disabled={locked}>
           <legend>{t.positionMidi.response}</legend>
           <div className="mapping-grid">
             <label className="field wide">
@@ -258,7 +280,7 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
         </fieldset>
       )}
       {!positionAxis && (
-        <fieldset className="mapping-group" disabled={learning}>
+        <fieldset className="mapping-group" disabled={locked}>
           <legend>{t.midiPlaySection}</legend>
           <div className="mapping-grid">
             <label className="field wide">
@@ -310,7 +332,7 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
           )}
         </fieldset>
       )}
-      <fieldset className="mapping-group" disabled={learning}>
+      <fieldset className="mapping-group" disabled={locked}>
         <legend>{t.midiDoSection}</legend>
         <div className="mapping-grid">
           <label className="field wide">
@@ -373,7 +395,7 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
           </p>
         )}
       </fieldset>
-      <fieldset className="mapping-group" disabled={learning}>
+      <fieldset className="mapping-group" disabled={locked}>
         <legend>{positionAxis ? t.settings : t.midiMoreSection}</legend>
         <div className="mapping-grid">
           <label className="field wide">
@@ -405,7 +427,7 @@ export function MappingEditor({ initial, existing, onClose, openedGeneration }: 
         </div>
         {positionAxis && <p className="hint" id={positionFeedbackHintId}>{t.positionMidi.feedbackHint}</p>}
       </fieldset>
-      <EditorActions onSave={() => { const saved = save(); if (saved) void track(saved); }} saveDisabled={learning || saving} alert={positionAxis} onClose={requestClose} closeDisabled={saving} onDelete={initial.id ? () => void ask(`${t.delete} ${quoted(t, initial.label || initial.id)}${beforeMark(t)}?`, { danger: true, yes: t.delete }).then((yes) => (yes ? cmd("midi.mapping.delete", { id: initial.id }, axisScoped ? scope : undefined).then(onClose, (e: Error) => setError(e.message)) : undefined)) : undefined} error={error} onDismissError={() => setError("")} />
+      <EditorActions onSave={() => { const saved = save(); if (saved) void track(saved); }} saveDisabled={locked} alert={positionAxis} onClose={requestClose} closeDisabled={saving} deleteDisabled={locked} onDelete={initial.id ? () => void ask(`${t.delete} ${quoted(t, initial.label || initial.id)}${beforeMark(t)}?`, { danger: true, yes: t.delete }).then((yes) => (yes ? cmd("midi.mapping.delete", { id: initial.id }, axisScoped ? scope : undefined).then(onClose, (e: Error) => setError(e.message)) : undefined)) : undefined} error={error} onDismissError={() => setError("")} />
     </section>
   );
 }

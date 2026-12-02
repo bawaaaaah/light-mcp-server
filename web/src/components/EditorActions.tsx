@@ -12,6 +12,7 @@ export function EditorActions({
   saveLabel,
   saveDisabled,
   closeDisabled,
+  deleteDisabled,
   onClose,
   onDelete,
   error,
@@ -30,6 +31,8 @@ export function EditorActions({
   onClose?: () => void;
   /** The close button greyed (a save under way whose answer the editor must still show). */
   closeDisabled?: boolean;
+  /** The delete button greyed (a save or a listening under way). */
+  deleteDisabled?: boolean;
   /** Absent (an item not saved yet): no delete button. */
   onDelete?: () => void;
   error?: string;
@@ -62,7 +65,7 @@ export function EditorActions({
               </button>
             )}
             {onDelete && (
-              <button type={form ? "button" : undefined} className="ghost danger" onClick={onDelete}>
+              <button type={form ? "button" : undefined} className="ghost danger" disabled={deleteDisabled} onClick={onDelete}>
                 {t.delete}
               </button>
             )}

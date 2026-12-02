@@ -15,7 +15,7 @@ import { useT } from "../i18n-context";
  * is gone and nothing more is done; one still open is closed or asked about as usual. From the answer « Abandonner »
  * until `close` has finished (a movement look being deleted), another way out does nothing: no second question.
  */
-export function useDraftGuard({ changed, message, close }: { changed: () => boolean; message: string; close: () => void | Promise<void> }): {
+export function useDraftGuard({ changed, message, close, beforeClose }: { changed: () => boolean; message: string; close: () => void | Promise<void>; /** called first at every way out (the editor stops what it was waiting for: a listening) */ beforeClose?: () => void }): {
   requestClose: () => void;
   saving: boolean;
   track: (save: Promise<unknown>) => Promise<void>;
@@ -45,6 +45,7 @@ export function useDraftGuard({ changed, message, close }: { changed: () => bool
     });
   };
   const requestClose = async (): Promise<void> => {
+    beforeClose?.();
     if (closing.current) return;
     const save = pendingSave.current;
     if (save) {
