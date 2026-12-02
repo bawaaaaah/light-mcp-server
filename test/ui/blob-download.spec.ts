@@ -2,11 +2,11 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { openPage } from "./nav.js";
 
-// A download made in the page (saveBlob) hands the browser a blob URL. Chromium and WebKit read it as soon as the link
-// is clicked (even a URL revoked at once downloads), so the long lifetime is an unverified precaution: Safari on iOS
-// may read the blob again at the tap on its "Download?" sheet, which no test here can show. These tests pin that
-// lifetime and the release of the link and of the URL afterwards; they run in Chromium and in WebKit (the config's
-// two projects).
+// Exports are served by the server since T57 (export.download, then a single-use link answered with
+// Content-Disposition): the page makes no blob URL for them, and the bearer token never goes into a URL. The
+// storyboard still shows a blob URL made in the page, let go when it closes. These tests run in Chromium and in WebKit
+// (the config's two projects). Whether Safari on iOS reads the link again at the tap on its "Download?" sheet (which
+// a single-use token would refuse) no test here can show: it is a trial on the device.
 
 async function openSongs(page: Page): Promise<void> {
   await page.addInitScript(() => {
@@ -46,19 +46,20 @@ const readable = (page: Page): Promise<boolean> => page.evaluate(async () => {
   return fetch(urls[0]!).then((r) => r.ok, () => false);
 });
 
-test("a blob download keeps its URL and hidden link a minute, then lets both go", async ({ page }) => {
+test("an export is served by a single-use link: no blob URL, no bearer token in it, the file under its name", async ({ page }) => {
   test.slow(); // WebKit starts slowly on a loaded machine
   await openSongs(page);
   const [download] = await Promise.all([page.waitForEvent("download", { timeout: 20_000 }), page.getByRole("button", { name: "MIDI Chant test" }).click()]);
   expect(download.suggestedFilename()).toBe("Chant test.mid");
-  const link = page.locator("a[download][hidden]");
-  await expect(link).toHaveCount(1);
-  await page.clock.fastForward(59_000);
-  expect(await readable(page)).toBe(true);
-  await expect(link).toHaveCount(1);
-  await page.clock.fastForward(2_000);
-  await expect(link).toHaveCount(0);
-  expect(await readable(page)).toBe(false);
+  const link = download.url();
+  expect(link).toMatch(/\/api\/plugins\/light\/public\/download\/[A-Za-z0-9_-]{32}$/);
+  const bearer = await page.evaluate(() => sessionStorage.getItem("token"));
+  expect(bearer, "signed in: the session token is in this tab").toBeTruthy();
+  expect(link).not.toContain(bearer!);
+  expect(await page.evaluate(() => (window as unknown as { __blobUrls: string[] }).__blobUrls.length)).toBe(0);
+  await expect(page.locator("a[download][hidden]")).toHaveCount(0);
+  // used once by the download: the same link again is refused
+  expect((await page.request.get(link)).status()).toBe(410);
 });
 
 test("the storyboard's blob URL is let go when it is closed and when the page leaves", async ({ page }) => {

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { request as pwRequest, type APIRequestContext, type Locator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
+import { request as pwRequest, type APIRequestContext, type Download, type Locator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
 import { expect, test as base } from "./fixtures.js";
 import { afterResize, openPage } from "./nav.js";
 import { command as runCommand } from "./command.js";
@@ -141,22 +141,25 @@ async function stopWhatStarts(desk: Desk, restore: Restore): Promise<void> {
   });
 }
 
-/** Saves the blobs the page makes for a download (the bytes handed to URL.createObjectURL), to read them without waiting for the download to finish. Before the page loads. */
-async function captureBlobs(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    const made: Blob[] = [];
-    (window as unknown as { __blobs: Blob[] }).__blobs = made;
-    const create = URL.createObjectURL.bind(URL);
-    URL.createObjectURL = (obj: Blob | MediaSource) => {
-      if (obj instanceof Blob) made.push(obj);
-      return create(obj);
-    };
-  });
+/**
+ * The bytes of a download the server served (export.download, T57: a single-use link, so the test cannot fetch it
+ * again, and a route does not see a download's request). Read from the browser's own download, bounded: a download
+ * left unfinished on a loaded machine has no time limit of its own.
+ */
+async function downloadedBytes(download: Download, timeoutMs = 15_000): Promise<Buffer> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const read = (async () => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of await download.createReadStream()) chunks.push(chunk as Buffer);
+    return Buffer.concat(chunks);
+  })();
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`download of ${download.suggestedFilename()} unfinished after ${timeoutMs} ms`)), timeoutMs); });
+  try {
+    return await Promise.race([read, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
-/** The last blob the page handed to a download, as text or as its first bytes. */
-const lastBlobText = (page: Page): Promise<string> => page.evaluate(() => (window as unknown as { __blobs: Blob[] }).__blobs.at(-1)!.text());
-const lastBlobHead = (page: Page, n: number): Promise<number[]> =>
-  page.evaluate(async (count) => Array.from(new Uint8Array(await (window as unknown as { __blobs: Blob[] }).__blobs.at(-1)!.arrayBuffer()).subarray(0, count)), n);
 
 /** Waits out the launch guard, then launches from the preview sheet and waits for it to close. */
 async function launchFromSheet(page: Page, name: string): Promise<void> {
@@ -4554,7 +4557,6 @@ test("venue: export a definition as a .qxf, from the library and from a fixture'
   test.slow(); // a download cancelled by the test's own timeout under load is no download bug
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1400, height: 900 });
-  await captureBlobs(page); // the file's bytes are read from the Blob the page hands to the download
   await login(page);
   const own = "ui-test-wash-qxf"; // a free id: the test never touches a fixture that was there
   expect(((await desk.call("venue.fixture.list")) as { id: string }[]).some((f) => f.id === own), `a fixture «${own}» exists already: not ours to remove`).toBe(false);
@@ -4568,28 +4570,28 @@ test("venue: export a definition as a .qxf, from the library and from a fixture'
   await library.getByRole("searchbox").fill("Wash Zones");
   await library.getByRole("combobox", { name: "Définition" }).selectOption("Test|Wash Zones");
   // every wait is awaited together with the click: one that expires with nobody awaiting it would be an unhandled rejection, fatal for the run (and its teardown).
-  // The download event gives the name; the content is the Blob's, not the finished download's (which can stay unfinished on a loaded machine and has no time limit)
+  // The download event gives the name; the content is read from the finished download, bounded in time (one left unfinished on a loaded machine has no time limit of its own)
   const [file] = await Promise.all([page.waitForEvent("download", { timeout: 10_000 }), library.getByRole("button", { name: "Exporter le .qxf" }).click({ timeout: 5_000 })]);
   expect(file.suggestedFilename()).toBe("Test-Wash-Zones.qxf");
-  expect(await lastBlobText(page)).toBe(original);
+  expect((await downloadedBytes(file)).toString("utf8")).toBe(original);
   await expect(library.getByRole("status")).toContainText("Test-Wash-Zones.qxf téléchargé.");
   // the fixture's menu, with the corrections: the deduced heads written, said
   await page.locator("tr", { hasText: "Wash qxf" }).click({ button: "right" });
   const menu = page.getByRole("dialog", { name: "Réglages de l'appareil" });
   const box = menu.getByTestId("qxf-export");
   await box.getByRole("checkbox", { name: "avec les corrections de ce lieu" }).check();
-  await Promise.all([page.waitForEvent("download", { timeout: 10_000 }), box.getByRole("button", { name: "Exporter le .qxf" }).click({ timeout: 5_000 })]);
-  const xml = await lastBlobText(page);
+  const [corrected] = await Promise.all([page.waitForEvent("download", { timeout: 10_000 }), box.getByRole("button", { name: "Exporter le .qxf" }).click({ timeout: 5_000 })]);
+  const xml = (await downloadedBytes(corrected)).toString("utf8");
   expect(xml.match(/<Head>\s*<Channel>/g)).toHaveLength(4); // (the file's comment names <Head> too)
   await expect(box.getByRole("status")).toContainText("4 têtes déclarées");
   await page.screenshot({ path: "test-results/qxf-export-menu.png" });
   // an error is said where the button is, the report region kept (emptied)
-  await page.route("**/api/plugins/light/commands/fixture.definition.export", (route) => route.fulfill({ status: 500, json: { ok: false, error: "export en échec pour le test" } }));
+  await page.route("**/api/plugins/light/commands/export.download", (route) => route.fulfill({ status: 500, json: { ok: false, error: "export en échec pour le test" } }));
   await box.getByRole("button", { name: "Exporter le .qxf" }).click();
   await expect(box.getByRole("alert")).toContainText("export en échec pour le test");
   await expect(box.getByRole("status")).toBeEmpty();
-  await page.unroute("**/api/plugins/light/commands/fixture.definition.export");
-  expect(errors.filter((e) => !/fixture\.definition\.export/.test(e))).toEqual([]);
+  await page.unroute("**/api/plugins/light/commands/export.download");
+  expect(errors.filter((e) => !/export\.download/.test(e))).toEqual([]);
 });
 
 test("venue: the .qxf export report says what does not pass, bounded and fully visible in the fixture menu (desktop and phone)", async ({ page }) => {
@@ -9465,13 +9467,24 @@ test("rule program triggered by a MIDI note mapping", async ({ page }) => {
 test("song MIDI file downloaded from the songs page", async ({ page }) => {
   test.slow(); // a download cancelled by the test's own timeout under load is no download bug
   const errors = watchErrors(page);
-  await captureBlobs(page);
   await login(page);
   await openPage(page, "Chants");
-  // the file is the Blob's, not the finished download's; the event gives the name. Awaited together with the click: an expired wait nobody awaits would be an unhandled rejection
+  // the event gives the name, the finished download (bounded in time) the bytes. Awaited together with the click: an expired wait nobody awaits would be an unhandled rejection
   const [download] = await Promise.all([page.waitForEvent("download", { timeout: 10_000 }), page.getByRole("button", { name: "MIDI Chant test" }).click({ timeout: 5_000 })]);
   expect(download.suggestedFilename()).toBe("Chant test.mid");
-  expect(Buffer.from(await lastBlobHead(page, 4)).toString()).toBe("MThd");
+  expect((await downloadedBytes(download)).subarray(0, 4).toString()).toBe("MThd");
+  expect(errors).toEqual([]);
+});
+
+test("show archive downloaded from the files page, served by the server under the show's name (T57)", async ({ page }) => {
+  test.slow(); // a download cancelled by the test's own timeout under load is no download bug
+  const errors = watchErrors(page);
+  await login(page);
+  await openPage(page, "Fichiers");
+  const show = (await api(page, "show.list") as { id: string; active?: boolean }[]).find((row) => row.active)!.id;
+  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 10_000 }), page.getByRole("button", { name: "⤓ Sauvegarde .lightshow", exact: true }).click({ timeout: 5_000 })]);
+  expect(download.suggestedFilename()).toBe(`${show}.lightshow`);
+  expect((await downloadedBytes(download)).subarray(0, 2).toString()).toBe("PK");
   expect(errors).toEqual([]);
 });
 

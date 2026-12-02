@@ -339,53 +339,37 @@ export async function lightState(): Promise<{
   return authed("/api/plugins/light/state");
 }
 
-/** Saves an authenticated download under the name the server gives (or `fallback`). */
-async function saveDownload(route: string, fallback: string): Promise<void> {
-  const res = await fetch(route, { headers: { authorization: `Bearer ${token}` } });
-  await saveResponseDownload(res, fallback);
-}
-
-async function saveResponseDownload(res: Response, fallback: string): Promise<void> {
-  if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new ApiError(res.status, body.error ?? res.statusText);
-  }
-  const name = /filename="?([^";]+)"?/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? fallback;
-  saveBlob(await res.blob(), name);
+/** What `export.download` answers: a link that downloads the prepared file once, within validForMs. */
+interface PreparedDownload<D = undefined> {
+  url: string;
+  file: string;
+  validForMs: number;
+  detail: D;
 }
 
 /**
- * How long a download's blob URL (and its link) stays valid. Chromium and WebKit read it as soon as the link is clicked,
- * so this is only a precaution, not verified: Safari on iOS asks "Download?" in a sheet and may read the blob again at
- * the tap on it.
- * N clicks in a burst keep N blobs for this long, which is fine for files of this size.
+ * Downloads an export served by the server (T57): `export.download` prepares the file with the caller's bearer token
+ * (a refusal or a failed export is thrown here, as before), then a hidden link follows its single-use URL. The server
+ * answers with `Content-Disposition: attachment`, so the browser saves it itself (Safari on iOS shows its own sheet):
+ * no blob URL, and the bearer token never goes into a URL.
  */
-const BLOB_URL_LIFETIME_MS = 60_000;
-
-/**
- * Saves a file made in the page (a Blob) under `name`, as a download. The link is put in the page for the click
- * (some browsers ignore a click on a detached one), and the link and the URL are let go after BLOB_URL_LIFETIME_MS.
- */
-export function saveBlob(blob: Blob, name: string): void {
-  const url = URL.createObjectURL(blob);
+async function serveDownload<D = undefined>(kind: string, args: Record<string, unknown>): Promise<PreparedDownload<D>> {
+  const prepared = await cmd<PreparedDownload<D>>("export.download", { kind, args });
   const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
+  a.href = prepared.url;
+  // a download, not a navigation: even a refused link (410) leaves the page where it is
+  a.download = prepared.file;
   a.hidden = true;
+  // in the page for the click (some browsers ignore a click on a detached link), let go right after
   document.body.append(a);
   a.click();
-  window.setTimeout(() => {
-    a.remove();
-    URL.revokeObjectURL(url);
-  }, BLOB_URL_LIFETIME_MS);
+  a.remove();
+  return prepared;
 }
 
-/** What `fixture.definition.export` returns: the .qxf file and, with corrections, what was written and what could not be. */
+/** What `fixture.definition.export` says besides the file: with corrections, what was written and what could not be. */
 export interface DefinitionExport {
   file: string;
-  source: string;
-  xml: string;
-  base64?: string;
   corrected: boolean;
   applied: { part: string; message: string }[];
   notExported: { part: string; message: string }[];
@@ -393,38 +377,34 @@ export interface DefinitionExport {
 
 /**
  * Downloads a library definition as a QLC+ .qxf file (`fixture.definition.export`): by a patched fixture or by its
- * model, with this venue's corrections or not. The bytes are the file's (base64 when they are not UTF-8).
+ * model, with this venue's corrections or not.
  */
 export async function downloadDefinition(args: { fixture: string } | { manufacturer: string; model: string }, corrections: boolean): Promise<DefinitionExport> {
-  const r = await cmd<DefinitionExport>("fixture.definition.export", { ...args, corrections });
-  saveDefinitionBlob(r);
-  return r;
-}
-
-function saveDefinitionBlob(file: Pick<DefinitionExport, "file" | "xml" | "base64">): void {
-  const body = file.base64 ? Uint8Array.from(atob(file.base64), (c) => c.charCodeAt(0)) : file.xml;
-  saveBlob(new Blob([body], { type: "application/xml" }), file.file);
+  const r = await serveDownload<Omit<DefinitionExport, "file">>("definition", { ...args, corrections });
+  return { file: r.file, ...r.detail };
 }
 
 /** The exact edited file, even when a sibling definition of the same model wins in the patch. */
 export async function downloadLibraryDefinition(id: string): Promise<void> {
-  saveDefinitionBlob(await cmd<Pick<DefinitionExport, "file" | "xml" | "base64">>("library.get", { id }));
+  await serveDownload("library", { id });
 }
 
-export function downloadArchive(withVenue: boolean): Promise<void> {
-  return saveDownload(`/api/plugins/light/archive?venue=${withVenue ? 1 : 0}`, "show.lightshow");
+export async function downloadArchive(withVenue: boolean): Promise<void> {
+  await serveDownload("show", { venue: withVenue });
+}
+
+/** A song's standard MIDI file, saved under its title; `missing` says the sections it could not mark. */
+export async function downloadSongMidi(song: string): Promise<{ missing: string[] }> {
+  return (await serveDownload<{ missing: string[] }>("midi", { song })).detail;
 }
 
 export function installationInventory(): Promise<{ items: InstallItem[] }> {
   return cmd("install.inventory");
 }
 
+/** The password goes in the preparation's body, never in the link: the link only carries the archive already made. */
 export async function downloadInstallation(selected: ReadonlySet<string>, password?: string): Promise<void> {
-  const res = await fetch("/api/plugins/light/install/export", {
-    method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ selected: [...selected], password }),
-  });
-  await saveResponseDownload(res, "installation.lightinstall");
+  await serveDownload("installation", { selected: [...selected], ...(password ? { password } : {}) });
 }
 
 export async function installationImport(file: File, options: Partial<InstallOptions>, apply = false): Promise<InstallPreview & { backup?: string }> {
@@ -436,8 +416,8 @@ export async function installationImport(file: File, options: Partial<InstallOpt
 }
 
 /** A backup kept on the server (data/backups). */
-export function downloadBackup(file: string): Promise<void> {
-  return saveDownload(`/api/plugins/light/backups/${encodeURIComponent(file)}`, file);
+export async function downloadBackup(file: string): Promise<void> {
+  await serveDownload("backup", { file });
 }
 
 export interface FolderDiff {

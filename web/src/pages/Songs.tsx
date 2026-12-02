@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
-import { can, cmd, saveBlob } from "../api";
+import { can, cmd, downloadSongMidi } from "../api";
 import { useMe } from "../app-context";
 import { askConfirm } from "../components/AskConfirm";
 import { RecentlyDeleted } from "../components/Versions";
@@ -307,9 +307,8 @@ export function SongsPage(): ReactElement {
               title={t.midExport}
               onClick={(e) => {
                 e.stopPropagation();
-                void cmd<{ base64: string; missing: string[] }>("export.mid", { song: song.id, inline: true })
+                void downloadSongMidi(song.id)
                   .then((r) => {
-                    saveBlob(new Blob([Uint8Array.from(atob(r.base64), (c) => c.charCodeAt(0))], { type: "audio/midi" }), `${song.title}.mid`);
                     if (r.missing.length) setError(r.missing.join(" · "));
                   })
                   .catch((err: Error) => setError(err.message));
