@@ -185,7 +185,7 @@ describe("server end to end", function () {
     }]);
   });
 
-  it("serves a prepared export once by a plain link, bound to the session that asked (T57)", async () => {
+  it("serves a prepared export by a plain link to the client that reads it, bound to the session that asked (T57)", async () => {
     type Prepared = { url: string; file: string; validForMs: number };
     const prepare = async (bearer: string, args: unknown) => {
       const answer = await command(bearer, "export.download", args);
@@ -197,14 +197,15 @@ describe("server end to end", function () {
     expect(body.result.url).to.match(/^\/api\/plugins\/light\/public\/download\/[A-Za-z0-9_-]{32}$/);
     expect(body.result).to.include({ validForMs: 30_000 });
     expect(body.result.file).to.match(/\.lightshow$/);
-    // no Authorization header: the link alone downloads it, once
+    // no Authorization header: the link alone downloads it, to this client again within the window, never to another one
     const res = await fetch(base + body.result.url);
     expect(res.status).to.equal(200);
     expect(res.headers.get("content-type")).to.equal("application/zip");
     expect(res.headers.get("cache-control")).to.equal("no-store");
     expect(res.headers.get("content-disposition")).to.contain(`filename=${body.result.file}`);
     expect(Buffer.from(await res.arrayBuffer()).subarray(0, 2).toString()).to.equal("PK");
-    expect((await fetch(base + body.result.url)).status).to.equal(410);
+    expect((await fetch(base + body.result.url)).status).to.equal(200);
+    expect((await fetch(base + body.result.url, { headers: { "user-agent": "another browser" } })).status).to.equal(410);
     // the public mount opens only that route: the plugin's API still wants a bearer token
     expect((await fetch(`${base}/api/plugins/light/public/state`)).status).to.not.equal(200);
     expect((await fetch(`${base}/api/plugins/light/state`)).status).to.equal(401);
@@ -229,9 +230,44 @@ describe("server end to end", function () {
     const file = await fetch(base + result.url);
     expect(file.status).to.equal(200);
     expect(file.headers.get("content-disposition")).to.equal("attachment; filename=installation.lightinstall");
+    // a bad argument for the kind is the caller's mistake: 400, not a failed export
+    expect((await command(running.masterToken, "export.download", { kind: "show", args: { venue: "no" } })).status).to.equal(400);
     expect(Buffer.from(await file.arrayBuffer()).subarray(0, 2).toString()).to.equal("PK");
     // the operator has no auth:admin: install.export's own right refuses the preparation
     expect((await command(await login("1234"), "export.download", { kind: "installation", args: { selected: [] } })).status).to.equal(403);
+  });
+
+  it("writes no download token to the console or the server's output, served or refused (T57)", async () => {
+    const written: string[] = [];
+    const methods = ["log", "info", "warn", "error", "debug"] as const;
+    const savedConsole = methods.map((m) => [m, console[m].bind(console)] as const);
+    const savedOut = process.stdout.write.bind(process.stdout);
+    const savedErr = process.stderr.write.bind(process.stderr);
+    const tap = (chunk: unknown) => { written.push(String(chunk)); return true; };
+    const tokens: string[] = [];
+    const leaving = await login("1234");
+    const prepare = async (bearer: string) => {
+      const { result } = (await (await command(bearer, "export.download", { kind: "show", args: { venue: false } })).json()) as { result: { url: string } };
+      tokens.push(result.url.split("/").at(-1)!);
+      return base + result.url;
+    };
+    const served = await prepare(await login("1234"));
+    const refused = await prepare(leaving);
+    for (const m of methods) console[m] = (...args: unknown[]) => void tap(args.map(String).join(" "));
+    process.stdout.write = tap as typeof process.stdout.write;
+    process.stderr.write = tap as typeof process.stderr.write;
+    try {
+      expect((await fetch(served)).status).to.equal(200);
+      expect((await fetch(served, { headers: { "user-agent": "another browser" } })).status).to.equal(410);
+      await fetch(`${base}/api/auth/logout`, { method: "POST", headers: { authorization: `Bearer ${leaving}` } });
+      expect((await fetch(refused)).status).to.equal(403);
+      expect((await fetch(`${base}/api/plugins/light/public/download/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA`)).status).to.equal(410);
+    } finally {
+      for (const [m, fn] of savedConsole) console[m] = fn;
+      process.stdout.write = savedOut;
+      process.stderr.write = savedErr;
+    }
+    for (const line of written) for (const token of [...tokens, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]) expect(line).to.not.contain(token);
   });
 
   it("logs who did what and from where: the CLI says so, the rest is the interface", async () => {

@@ -357,6 +357,7 @@ describe("what a command changes, measured (T45)", () => {
     ["tempo.set", { bpm: 98 }],
     ["tempo.tap", {}],
     ["export.mid", { song: "chant", inline: true }],
+    ["export.download", { kind: "midi", args: { song: "chant" } }],
     ["midi.mapping.put", () => ({ mapping: { id: "n1", input: { type: "note", channel: 1, number: 40 }, on: { command: "look.go", args: { id: ids.look0 } } } })],
     ["midi.mapping.delete", { id: "n1" }],
     ["midi.profile.save", { name: "x", profile: { inputs: [], rtp: { enabled: false } } }],

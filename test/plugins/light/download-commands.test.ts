@@ -17,11 +17,11 @@ describe("export.download (T57)", () => {
   let dataRoot: string;
   /** What each show archive was asked: with the venue or not. */
   let archived: boolean[];
-  const ctx = (): CommandContext => ({ origin: "ui", can: (right) => right === "authenticated" || rights.has(right) });
+  const ctx = (caller = "caller-a"): CommandContext => ({ origin: "ui", caller, can: (right) => right === "authenticated" || rights.has(right) });
   const token = (url: string) => url.split("/").at(-1)!;
 
   beforeEach(() => {
-    tokens = new OneTimeTokens<PreparedDownload>(30_000, () => 0);
+    tokens = new OneTimeTokens<PreparedDownload>(30_000, () => 0, { max: 8, perOwner: 2 });
     reg = new CommandRegistry();
     rights = new Set(["show:write", "dashboards:view", "auth:admin"]);
     seen = [];
@@ -114,5 +114,46 @@ describe("export.download (T57)", () => {
     expect([...file.bytes]).to.deep.equal([0x50, 0x4b]);
     rights.delete("auth:admin");
     expect(file.allowed()).to.equal(false);
+  });
+
+  it("says only the kind in its command event: an installation's password never reaches the events", async () => {
+    const events: { name: string; args: unknown }[] = [];
+    reg.onCommand((e) => events.push({ name: e.name, args: e.args }));
+    await reg.invoke("export.download", { kind: "installation", args: { selected: ["a"], password: "secret-du-test" } }, ctx());
+    expect(events.find((e) => e.name === "export.download")).to.deep.equal({ name: "export.download", args: { kind: "installation" } });
+    expect(JSON.stringify(events)).to.not.contain("secret-du-test");
+  });
+
+  it("is not a read-only command: the midi kind writes data/exports", () => {
+    const def = reg.get("export.download")!;
+    expect(def.readOnly).to.not.equal(true);
+    expect(def.changes).to.deep.equal([]);
+  });
+
+  it("refuses arguments that do not fit the kind as invalid (not a failure)", async () => {
+    for (const bad of [{ kind: "show", args: { venue: "no" } }, { kind: "show", args: { other: 1 } }, { kind: "backup", args: {} }]) {
+      let error: unknown;
+      try { await reg.invoke("export.download", bad, ctx()); } catch (e) { error = e; }
+      expect(error, JSON.stringify(bad)).to.have.property("code", "invalid");
+      expect((error as Error).message, JSON.stringify(bad)).to.match(/^args/);
+    }
+    expect(tokens.size).to.equal(0);
+  });
+
+  it("keeps each caller's pending files apart: one caller preparing many never evicts another's", async () => {
+    const theirs = (await reg.invoke("export.download", { kind: "library", args: { id: "x" } }, ctx("caller-b"))) as { url: string };
+    const mine: string[] = [];
+    for (let i = 0; i < 5; i++) mine.push(((await reg.invoke("export.download", { kind: "library", args: { id: "x" } }, ctx("caller-a"))) as { url: string }).url);
+    expect(tokens.consume(token(theirs.url))).to.not.equal(undefined);
+    expect(mine.map((url) => tokens.consume(token(url)) !== undefined)).to.deep.equal([false, false, false, true, true]);
+  });
+
+  it("says plainly when an export command is missing, instead of crashing", async () => {
+    const bare = new CommandRegistry();
+    registerDownloadCommands(bare, { tokens, validForMs: 30_000, basePath: "/x/", dataRoot, archive: () => ({ bytes: new Uint8Array(), name: "s.lightshow" }) });
+    let error: unknown;
+    try { await bare.invoke("export.download", { kind: "library", args: { id: "x" } }, ctx()); } catch (e) { error = e; }
+    expect(error).to.have.property("code", "failed");
+    expect((error as Error).message).to.match(/library\.get/);
   });
 });

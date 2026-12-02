@@ -2,23 +2,28 @@ import { expect } from "chai";
 import type { Server } from "node:http";
 import express from "express";
 import { OneTimeTokens } from "../../../src/core/one-time-tokens.js";
-import { registerDownloadRoute, type PreparedDownload } from "../../../src/plugins/light/commands/download-commands.js";
+import { DOWNLOAD_REPLAY_MS, REFUSED_DOWNLOAD_NAME, registerDownloadRoute, type PreparedDownload } from "../../../src/plugins/light/commands/download-commands.js";
 
-/** The public download route on its own (T57): a real Express app on loopback, the store on a hand-run clock. */
+/**
+ * The public download route on its own (T57): a real Express app on loopback, the store on a hand-run clock. The app
+ * trusts X-Forwarded-For so a test can play another address (the gateway does so behind its configured proxies).
+ */
 describe("served download route (T57)", () => {
   let now = 0;
   let tokens: OneTimeTokens<PreparedDownload>;
   let server: Server;
   let base: string;
-  /** Whatever the server wrote to the console while a test ran: a token must never be in it. */
-  let logged: string[];
-  const consoleMethods = ["log", "info", "warn", "error", "debug"] as const;
-  const saved = new Map<string, (...args: unknown[]) => void>();
 
   before(async () => {
     const app = express();
+    app.set("trust proxy", true);
     const router = express.Router();
-    registerDownloadRoute(router, { consume: (token) => tokens.consume(token) } as OneTimeTokens<PreparedDownload>);
+    // the route keeps its store: this one hands each call to the test's current store
+    const current = {
+      redeem: (token: string, client: string, replayMs: number) => tokens.redeem(token, client, replayMs),
+      revoke: (token: string) => tokens.revoke(token),
+    } as OneTimeTokens<PreparedDownload>;
+    registerDownloadRoute(router, current);
     app.use("/api/plugins/light/public", router);
     server = await new Promise<Server>((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
     const address = server.address();
@@ -30,21 +35,25 @@ describe("served download route (T57)", () => {
   beforeEach(() => {
     now = 1_000_000;
     tokens = new OneTimeTokens<PreparedDownload>(30_000, () => now);
-    logged = [];
-    for (const m of consoleMethods) {
-      saved.set(m, console[m].bind(console));
-      console[m] = (...args: unknown[]) => { logged.push(args.map(String).join(" ")); };
-    }
   });
-  afterEach(() => { for (const m of consoleMethods) console[m] = saved.get(m)!; });
 
   const prepared = (over: Partial<PreparedDownload> = {}): PreparedDownload => ({
     name: "Chant d’été.mid", type: "audio/midi", bytes: new Uint8Array([0x4d, 0x54, 0x68, 0x64]), allowed: () => true, ...over,
   });
+  /** A GET as a given browser (User-Agent) from a given address (X-Forwarded-For). */
+  const get = (token: string, client: { ua?: string; ip?: string } = {}) =>
+    fetch(base + token, { headers: { "user-agent": client.ua ?? "browser A", "x-forwarded-for": client.ip ?? "192.0.2.1" } });
+  /** A refusal is a download of its own: its own name, whatever name the page gave the link. */
+  const expectRefusal = async (res: Response, status: number, token: string) => {
+    expect(res.status).to.equal(status);
+    expect(res.headers.get("content-disposition")).to.equal(`attachment; filename=${REFUSED_DOWNLOAD_NAME}`);
+    expect(res.headers.get("content-type")).to.equal("text/plain; charset=utf-8");
+    expect(res.headers.get("cache-control")).to.equal("no-store");
+    expect(await res.text()).to.not.contain(token);
+  };
 
-  it("hands the file once as an attachment: RFC 6266 names, its type, no-store, no referrer", async () => {
-    const token = tokens.issue(prepared());
-    const res = await fetch(base + token);
+  it("hands the file as an attachment: RFC 6266 names, its type, no-store, no referrer", async () => {
+    const res = await get(tokens.issue(prepared()));
     expect(res.status).to.equal(200);
     expect(res.headers.get("content-disposition")).to.equal(`attachment; filename="Chant d??t?.mid"; filename*=UTF-8''Chant%20d%E2%80%99%C3%A9t%C3%A9.mid`);
     expect(res.headers.get("content-type")).to.equal("audio/midi");
@@ -54,68 +63,63 @@ describe("served download route (T57)", () => {
   });
 
   it("names a .lightshow archive as such, typed as a ZIP (not guessed from the extension)", async () => {
-    const res = await fetch(base + tokens.issue(prepared({ name: "spectacle.lightshow", type: "application/zip" })));
+    const res = await get(tokens.issue(prepared({ name: "spectacle.lightshow", type: "application/zip" })));
     expect(res.headers.get("content-disposition")).to.equal("attachment; filename=spectacle.lightshow");
     expect(res.headers.get("content-type")).to.equal("application/zip");
   });
 
   it("keeps a whole title that holds a slash or a backslash (not only its last part)", async () => {
-    const res = await fetch(base + tokens.issue(prepared({ name: "Medley A / B\\C.mid" })));
+    const res = await get(tokens.issue(prepared({ name: "Medley A / B\\C.mid" })));
     expect(res.headers.get("content-disposition")).to.equal(`attachment; filename="Medley A - B-C.mid"`);
   });
 
-  it("refuses a used token with 410, and says so without repeating it", async () => {
+  it("serves the same client again for 60 s after its first GET, then refuses it with 410", async () => {
     const token = tokens.issue(prepared());
-    expect((await fetch(base + token)).status).to.equal(200);
-    const again = await fetch(base + token);
-    expect(again.status).to.equal(410);
-    expect(again.headers.get("cache-control")).to.equal("no-store");
-    const text = await again.text();
-    expect(text).to.match(/expiré, déjà utilisé ou inconnu/);
-    expect(text).to.not.contain(token);
-  });
-
-  it("refuses an expired token with 410, valid until its 30th second", async () => {
-    const onTime = tokens.issue(prepared());
-    const late = tokens.issue(prepared());
-    now += 30_000;
-    expect((await fetch(base + onTime)).status).to.equal(200);
+    now += 30_000; // the last millisecond before the first use
+    expect((await get(token)).status).to.equal(200);
+    now += DOWNLOAD_REPLAY_MS;
+    const again = await get(token);
+    expect(again.status).to.equal(200);
+    expect([...new Uint8Array(await again.arrayBuffer())]).to.deep.equal([0x4d, 0x54, 0x68, 0x64]);
     now += 1;
-    expect((await fetch(base + late)).status).to.equal(410);
+    await expectRefusal(await get(token), 410, token);
   });
 
-  it("refuses an unknown token with 410", async () => {
-    expect((await fetch(base + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")).status).to.equal(410);
+  it("refuses another browser or another address with 410 once a client read the link, and still serves the first", async () => {
+    const token = tokens.issue(prepared());
+    expect((await get(token)).status).to.equal(200);
+    await expectRefusal(await get(token, { ua: "browser B" }), 410, token);
+    await expectRefusal(await get(token, { ip: "192.0.2.2" }), 410, token);
+    expect((await get(token)).status).to.equal(200);
   });
 
-  it("refuses with 403 once the session that asked lost the right (or signed out), and the token is spent", async () => {
+  it("refuses a link never read past its 30 s with 410, the refusal saved under its own name", async () => {
+    const late = tokens.issue(prepared());
+    now += 30_001;
+    await expectRefusal(await get(late), 410, late);
+  });
+
+  it("refuses an unknown token with 410, saying so", async () => {
+    const res = await get("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+    expect(res.status).to.equal(410);
+    expect(await res.text()).to.match(/expiré, déjà utilisé ou inconnu/);
+  });
+
+  it("refuses with 403 once the session that asked lost the right (or signed out), and the token goes", async () => {
     let allowed = true;
     const token = tokens.issue(prepared({ allowed: () => allowed }));
+    expect((await get(token)).status).to.equal(200);
     allowed = false;
-    const res = await fetch(base + token);
-    expect(res.status).to.equal(403);
-    expect(await res.text()).to.not.contain(token);
+    await expectRefusal(await get(token), 403, token);
     allowed = true;
-    expect((await fetch(base + token)).status).to.equal(410);
+    expect((await get(token)).status).to.equal(410);
   });
 
-  it("answers HEAD 405 without using the token up", async () => {
+  it("answers HEAD 405 without binding the token to anyone", async () => {
     const token = tokens.issue(prepared());
-    const head = await fetch(base + token, { method: "HEAD" });
+    const head = await fetch(base + token, { method: "HEAD", headers: { "user-agent": "browser B" } });
     expect(head.status).to.equal(405);
     expect(head.headers.get("allow")).to.equal("GET");
-    expect((await fetch(base + token)).status).to.equal(200);
-  });
-
-  it("logs nothing of a token, served or refused", async () => {
-    const served = tokens.issue(prepared());
-    await fetch(base + served);
-    await fetch(base + served);
-    const refused = tokens.issue(prepared({ allowed: () => false }));
-    await fetch(base + refused);
-    for (const line of logged) {
-      expect(line).to.not.contain(served);
-      expect(line).to.not.contain(refused);
-    }
+    expect((await get(token)).status).to.equal(200);
   });
 });

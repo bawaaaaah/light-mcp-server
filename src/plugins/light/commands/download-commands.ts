@@ -1,20 +1,21 @@
 /**
- * Served downloads (T57, docs/specs/data-cli-sdk.md, « Téléchargements servis par le serveur »). `export.download` prepares an
- * export for its caller, through the export's own command and right, and keeps the file behind a random single-use
- * token valid 30 s. `GET /api/plugins/light/public/download/<token>` hands it to the browser once, with
+ * Served downloads (T57, docs/specs/data-cli-sdk.md, « Téléchargements servis par le serveur »). `export.download`
+ * prepares an export for its caller, through the export's own command and right, and keeps the file behind a random
+ * token valid 30 s until its first use. `GET /api/plugins/light/public/download/<token>` hands it to the browser with
  * `Content-Disposition: attachment`: a plain link can then download it (Safari on iOS shows its own download sheet),
- * without a blob URL and without ever putting a bearer token in a URL. The password of an installation export stays in
- * the command's body; the token only carries the file already made.
+ * without a blob URL and without ever putting a bearer token in a URL. The first GET binds the link to its client
+ * (address and User-Agent), which may read it again for 60 s (a browser that asks twice); any other client is refused.
+ * The password of an installation export stays in the command's body; the token only carries the file already made.
  */
 import { readFileSync } from "node:fs";
-import type { Router } from "express";
+import type { Request, Response, Router } from "express";
 import { z } from "zod";
 import { say } from "../../../core/lang.js";
 import type { OneTimeTokens } from "../../../core/one-time-tokens.js";
 import { backupPath } from "./file-commands.js";
 import { ANSWERING_ORIGINS, CommandError, type CommandContext, type CommandRegistry } from "./registry.js";
 
-/** A file made at the request, waiting for its one download. */
+/** A file made at the request, waiting for its download. */
 export interface PreparedDownload {
   name: string;
   type: string;
@@ -25,7 +26,7 @@ export interface PreparedDownload {
 
 export interface DownloadServices {
   tokens: OneTimeTokens<PreparedDownload>;
-  /** How long a token answers, said back to the caller. */
+  /** How long a token answers before its first use, said back to the caller. */
   validForMs: number;
   /** Where the public route is mounted, e.g. `/api/plugins/light/public/download/`. */
   basePath: string;
@@ -34,7 +35,23 @@ export interface DownloadServices {
   archive(withVenue: boolean): { bytes: Uint8Array; name: string };
 }
 
+/** After the first GET, how long the same client may read the link again (decision of 2026-12-02). */
+export const DOWNLOAD_REPLAY_MS = 60_000;
+/** The name a refused link's explanation is saved under, whatever name the page gave the link. */
+export const REFUSED_DOWNLOAD_NAME = "telechargement-refuse.txt";
+
 export const DOWNLOAD_KINDS = ["show", "backup", "installation", "definition", "library", "midi"] as const;
+type DownloadKind = (typeof DOWNLOAD_KINDS)[number];
+
+/** The arguments each kind takes. The export commands check their own (installation, definition, library, midi). */
+const KIND_ARGS = {
+  show: z.object({ venue: z.boolean().default(true) }).strict(),
+  backup: z.object({ file: z.string().min(1) }).strict(),
+  installation: z.record(z.string(), z.unknown()),
+  definition: z.record(z.string(), z.unknown()),
+  library: z.record(z.string(), z.unknown()),
+  midi: z.record(z.string(), z.unknown()),
+} satisfies Record<DownloadKind, z.ZodType>;
 
 const ZIP = "application/zip";
 const XML = "application/xml";
@@ -46,7 +63,9 @@ const qxfBytes = (r: QxfAnswer): Uint8Array => (r.base64 ? Buffer.from(r.base64,
 export function registerDownloadCommands(reg: CommandRegistry, services: DownloadServices): void {
   /** Runs an export command as the caller (its own right and origin checks), and keeps the right to check at the download. */
   const through = async <R>(name: string, args: unknown, ctx: CommandContext): Promise<{ result: R; allowed: () => boolean }> => {
-    const right = reg.get(name)!.right;
+    const def = reg.get(name);
+    if (!def) throw new CommandError("failed", say(`commande d’export absente : ${name}`, `export command missing: ${name}`));
+    const { right } = def;
     return { result: (await reg.invoke(name, args, ctx)) as R, allowed: () => ctx.can(right) };
   };
   reg.register({
@@ -54,15 +73,24 @@ export function registerDownloadCommands(reg: CommandRegistry, services: Downloa
     title: "Préparer un téléchargement",
     titleEn: "Prepare a download",
     description:
-      "Prepares an export (kind: show — args.venue false leaves the venue out —, backup — args.file —, installation — args.selected, args.password —, definition — the args of fixture.definition.export —, library — args.id —, midi — args.song) with the right of the export it runs, and returns url: a link that downloads the file once, within validForMs (30 s), with no Authorization header. detail holds what the export said besides the file (missing MIDI notes, corrections written or not).",
+      "Prepares an export (kind: show — args.venue false leaves the venue out —, backup — args.file —, installation — args.selected, args.password —, definition — the args of fixture.definition.export —, library — args.id —, midi — args.song) with the right of the export it runs, and returns url: a link that downloads the file with no Authorization header, valid validForMs (30 s) until its first use, then for 60 s to the same client only. detail holds what the export said besides the file (missing MIDI notes, corrections written or not).",
     right: "authenticated",
     origins: ANSWERING_ORIGINS,
-    // nothing is changed here (export.mid's own call says it writes data/exports); readOnly also keeps the password out of the command events
-    readOnly: true,
+    // not read-only: the midi kind writes data/exports through export.mid. No screen shows what it makes
+    hints: "",
+    changes: [],
+    // the kind only: an installation's password never reaches the command events
+    eventArgs: ({ kind }) => ({ kind }),
     profiles: ["setup"],
     schema: z.object({
       kind: z.enum(DOWNLOAD_KINDS),
       args: z.record(z.string(), z.unknown()).default({}),
+    }).superRefine(({ kind, args }, check) => {
+      const parsed = KIND_ARGS[kind].safeParse(args);
+      if (parsed.success) return;
+      const first = parsed.error.issues[0];
+      const where = first?.path.length ? `args.${first.path.join(".")}` : "args";
+      check.addIssue({ code: "custom", path: ["args"], message: say(`${where} invalide pour ${kind} : ${first?.message ?? ""}`, `${where} invalid for ${kind}: ${first?.message ?? ""}`) });
     }),
     run: async ({ kind, args }, ctx) => {
       let file: Omit<PreparedDownload, "allowed">;
@@ -72,11 +100,10 @@ export function registerDownloadCommands(reg: CommandRegistry, services: Downloa
         if (!ctx.can("show:write")) throw new CommandError("forbidden", say("droit requis : show:write", "right required: show:write"));
         allowed = () => ctx.can("show:write");
         if (kind === "show") {
-          const { venue } = z.object({ venue: z.boolean().default(true) }).parse(args);
-          const made = services.archive(venue);
+          const made = services.archive(KIND_ARGS.show.parse(args).venue);
           file = { name: made.name, type: ZIP, bytes: made.bytes };
         } else {
-          const { file: name } = z.object({ file: z.string() }).parse(args);
+          const { file: name } = KIND_ARGS.backup.parse(args);
           const full = backupPath(services.dataRoot, name);
           if (!full) throw new CommandError("failed", say("sauvegarde inconnue", "unknown backup"));
           file = { name, type: ZIP, bytes: readFileSync(full) };
@@ -103,31 +130,47 @@ export function registerDownloadCommands(reg: CommandRegistry, services: Downloa
         ({ allowed } = done);
         file = { name: done.result.file, type: XML, bytes: qxfBytes(done.result) };
       }
-      const token = services.tokens.issue({ ...file, allowed });
-      // what an unused token holds is let go soon after it expires, not only at the next request
+      // a caller's quota (their own oldest goes first), then the global cap
+      const token = services.tokens.issue({ ...file, allowed }, ctx.caller ?? ctx.who ?? ctx.origin);
+      // what a token holds is let go soon after it expires (unused, or past the replay window), not only at the next request
       setTimeout(() => services.tokens.sweep(), services.validForMs + 1000).unref();
+      setTimeout(() => services.tokens.sweep(), DOWNLOAD_REPLAY_MS + 1000).unref();
       return { url: services.basePath + token, file: file.name, validForMs: services.validForMs, ...(detail ? { detail } : {}) };
     },
   });
 }
 
 /**
- * `GET <mount>/download/:token`: the prepared file once, as an attachment. Used, expired and unknown tokens get 410, a
- * caller who lost the right since (or signed out) 403; neither answer nor any log repeats the token.
+ * A refusal answered as a download of its own: the page follows the link with `<a download="<export name>">`, so a
+ * plain error body would be saved under the export's name (WebKit does). Content-Disposition's name wins over it.
  */
-export function registerDownloadRoute(router: Router, tokens: OneTimeTokens<PreparedDownload>): void {
-  // Express would answer HEAD with the GET handler, using the token up without a body
+function refuse(res: Response, status: 403 | 410, message: string): void {
+  res.status(status).attachment(REFUSED_DOWNLOAD_NAME).type("text/plain; charset=utf-8").send(message + "\n");
+}
+
+/** Who reads a link: the first GET binds it to this fingerprint (address and browser), never stored past the window. */
+const clientOf = (req: Request): string => `${req.ip ?? ""}\n${req.get("user-agent") ?? ""}`;
+
+/**
+ * `GET <mount>/download/:token`: the prepared file as an attachment, to the client that first reads it (again for
+ * `replayMs`). Expired, unknown and other clients' tokens get 410, a caller who lost the right since (or signed out)
+ * 403 and the token goes; neither answer nor any log repeats the token.
+ */
+export function registerDownloadRoute(router: Router, tokens: OneTimeTokens<PreparedDownload>, replayMs = DOWNLOAD_REPLAY_MS): void {
+  // Express would answer HEAD with the GET handler, binding the token without a body
   router.head("/download/:token", (_req, res) => void res.status(405).set({ Allow: "GET", "Cache-Control": "no-store" }).end());
   router.get("/download/:token", (req, res) => {
     // the link is the credential: kept from caches and from the Referer of anything this answer leads to
     res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
-    const file = tokens.consume(String(req.params.token));
+    const token = String(req.params.token);
+    const file = tokens.redeem(token, clientOf(req), replayMs);
     if (!file) {
-      res.status(410).type("text/plain").send(say("Lien de téléchargement expiré, déjà utilisé ou inconnu : relancez l’export.", "Download link expired, already used or unknown: export again."));
+      refuse(res, 410, say("Lien de téléchargement expiré, déjà utilisé ou inconnu : relancez l’export.", "Download link expired, already used or unknown: export again."));
       return;
     }
     if (!file.allowed()) {
-      res.status(403).type("text/plain").send(say("Ce téléchargement n’est plus autorisé pour la session qui l’a demandé.", "This download is no longer allowed for the session that asked for it."));
+      tokens.revoke(token);
+      refuse(res, 403, say("Ce téléchargement n’est plus autorisé pour la session qui l’a demandé.", "This download is no longer allowed for the session that asked for it."));
       return;
     }
     // RFC 6266: filename (ASCII fallback) and filename* (UTF-8); the type is set after, attachment() guesses one from the
