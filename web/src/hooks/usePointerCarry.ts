@@ -81,10 +81,18 @@ export function usePointerCarry<T>(scroll: RefObject<Element | null>, handlers: 
     if (p?.hold != null) window.clearTimeout(p.hold);
     if (p) p.hold = null;
   };
-  /** The carry is over: a drop or a call-off. */
-  const finish = () => {
+  /** The pointer of a carry called off while still held (Escape, a blur): its release comes later, and its click too. */
+  const lingering = useRef<number | null>(null);
+  /** The click of the release that ended a carry is eaten for a while after that release. */
+  const eatClickSoon = () => {
+    window.clearTimeout(afterTimer.current);
+    afterTimer.current = window.setTimeout(() => (afterCarry.current = false), 500);
+  };
+  /** The carry is over: a drop, or a call-off (`released`: the pointer is no longer held; otherwise its release is awaited). */
+  const finish = (released: boolean) => {
+    const p = pressed.current;
     const was = carrying.current;
-    clearHold(pressed.current);
+    clearHold(p);
     pressed.current = null;
     carrying.current = false;
     if (!was) return;
@@ -92,7 +100,8 @@ export function usePointerCarry<T>(scroll: RefObject<Element | null>, handlers: 
     latest.current.end?.();
     afterCarry.current = true;
     window.clearTimeout(afterTimer.current);
-    afterTimer.current = window.setTimeout(() => (afterCarry.current = false), 500);
+    if (released || !p) eatClickSoon();
+    else lingering.current = p.pointerId; // the click comes with the release, however late: eaten then
   };
   const begin = (p: Press<T>, x: number, y: number) => {
     clearHold(p);
@@ -107,7 +116,7 @@ export function usePointerCarry<T>(scroll: RefObject<Element | null>, handlers: 
   }, [carried]);
 
   // near an edge, what holds `scroll` scrolls; Escape or a lost release calls the carry off (the drag counted its own 8 px)
-  useEdgeAutoscroll(scroll, carried !== null, { armed: true, onCancel: finish, pointerId: pressed.current?.pointerId });
+  useEdgeAutoscroll(scroll, carried !== null, { armed: true, onCancel: () => finish(false), pointerId: pressed.current?.pointerId });
 
   useEffect(() => {
     const mine = (e: PointerEvent) => pressed.current !== null && e.pointerId === pressed.current.pointerId;
@@ -117,7 +126,7 @@ export function usePointerCarry<T>(scroll: RefObject<Element | null>, handlers: 
       const travel = Math.hypot(e.clientX - p.x, e.clientY - p.y);
       if (!carrying.current) {
         if (p.hold !== null) {
-          if (travel > HOLD_SLOP_PX) finish(); // the finger scrolls: no carry
+          if (travel > HOLD_SLOP_PX) finish(false); // the finger scrolls: no carry
           return;
         }
         if (travel < CARRY_THRESHOLD_PX) return;
@@ -129,12 +138,21 @@ export function usePointerCarry<T>(scroll: RefObject<Element | null>, handlers: 
       latest.current.over?.(e.clientX, e.clientY, p.item);
     };
     const up = (e: PointerEvent) => {
+      if (lingering.current === e.pointerId) {
+        lingering.current = null;
+        if (afterCarry.current) eatClickSoon(); // the release of a carry called off: its click is near
+      }
       const p = pressed.current;
       if (!p || !mine(e)) return;
       if (carrying.current) latest.current.drop(e.clientX, e.clientY, p.item);
-      finish();
+      finish(true);
     };
-    const cancel = (e: PointerEvent) => mine(e) && finish();
+    const cancel = (e: PointerEvent) => {
+      if (mine(e)) return finish(e.type === "pointercancel"); // a capture taken away: the release may still come
+      if (e.type !== "pointercancel" || lingering.current !== e.pointerId) return;
+      lingering.current = null; // no release, no click: nothing to wait for
+      eatClickSoon();
+    };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel); // the system took the gesture (a pan, a pen out of range)
@@ -153,6 +171,7 @@ export function usePointerCarry<T>(scroll: RefObject<Element | null>, handlers: 
   const press = (e: ReactPointerEvent, item: T, options: CarryOptions = {}) => {
     if (pressed.current || e.button !== 0) return;
     afterCarry.current = false;
+    lingering.current = null;
     const p: Press<T> = { item, x: e.clientX, y: e.clientY, pointerId: e.pointerId, pointerType: e.pointerType, hold: null };
     const el = e.currentTarget as Element;
     el.setPointerCapture?.(e.pointerId);

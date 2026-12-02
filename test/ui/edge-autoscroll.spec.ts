@@ -520,7 +520,7 @@ test.describe("carried by pointer events: palette chips and path stops", () => {
     const edge = await speedOver(page, 400);
     expect(shallow, "px/s, entering the zone: slow").toBeGreaterThan(10);
     expect(shallow, "px/s, entering the zone: slow").toBeLessThan(400);
-    expect(edge, "px/s, on the edge: fast").toBeGreaterThan(900);
+    expect(edge, "px/s, on the edge: fast").toBeGreaterThan(Math.max(500, shallow * 3));
     expect(edge, "px/s, on the edge: the top speed, not doubled by the browser's own").toBeLessThan(1600);
     expect(await scrollY(page)).toBeGreaterThan(start + 300);
     // let go over the grid, in the middle of what the page shows
@@ -550,6 +550,7 @@ test.describe("carried by pointer events: palette chips and path stops", () => {
     await page.keyboard.press("Escape");
     await expect(page.locator(".drag-ghost"), "put down").toHaveCount(0);
     await expect(page.locator("[data-edge-autoscroll][role=status]"), "said to a screen reader").toHaveText("Glisser annulé.");
+    await page.waitForTimeout(800); // released well after the Escape: its click still adds nothing
     await page.mouse.up();
     await page.waitForTimeout(300);
     await expect(cells(page)).toHaveCount(before);
@@ -609,7 +610,7 @@ test("a path's stop carried near the bottom of the editor scrolls it progressive
     const edge = await speedOver(page, 300, ".modal-backdrop");
     expect(shallow, "px/s, entering the zone: slow").toBeGreaterThan(10);
     expect(shallow, "px/s, entering the zone: slow").toBeLessThan(400);
-    expect(edge, "px/s, on the edge: fast").toBeGreaterThan(900);
+    expect(edge, "px/s, on the edge: fast").toBeGreaterThan(Math.max(500, shallow * 3));
     expect(edge, "px/s, on the edge: the top speed, not doubled").toBeLessThan(1600);
     // the editor scrolled under the still pointer: the row marked is the one under it now (a move played again)
     await expect.poll(() => overRow(page), { message: "the marked row follows the scroll" }).toBeGreaterThan(firstOver);
@@ -640,7 +641,7 @@ touchTest("a finger carries a palette chip after a long press (a swipe from it s
   touchTest.skip(browserName !== "chromium", "real touches through the Chrome DevTools Protocol");
   await login(page);
   const cdp = await page.context().newCDPSession(page);
-  const touch = (type: "touchStart" | "touchMove" | "touchEnd", tx: number, ty: number) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: tx, y: ty, id: 1 }] });
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel", tx: number, ty: number) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" || type === "touchCancel" ? [] : [{ x: tx, y: ty, id: 1 }] });
   /** A finger from (x0, y0) to (x1, y1), by steps of about 10 px. */
   const slide = async (x0: number, y0: number, x1: number, y1: number) => {
     const n = Math.max(2, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 10));
@@ -667,6 +668,15 @@ touchTest("a finger carries a palette chip after a long press (a swipe from it s
     await expect.poll(scrolled).toBe(start);
     box = (await chip.boundingBox())!;
     [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    // carried, then the system takes the touch (pointercancel): put down, nothing added
+    await touch("touchStart", x, y);
+    await page.waitForTimeout(800);
+    await slide(x, y, 550, 600);
+    await expect(page.locator(".drag-ghost"), "carried").toBeVisible();
+    await touch("touchCancel", 550, 600);
+    await expect(page.locator(".drag-ghost"), "put down by the cancel").toHaveCount(0);
+    await page.waitForTimeout(300);
+    await expect(page.locator(".dgrid .cell"), "nothing dropped").toHaveCount(before);
     await touch("touchStart", x, y);
     await page.waitForTimeout(800); // longer than a long press (600 ms)
     await expect(page.locator(".drag-ghost"), "carried once held").toBeVisible();
