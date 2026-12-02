@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { SHEET_GUARD_MS } from "../../web/src/preview-first.js";
 import { command } from "./command.js";
 import { loginWithPin as login, openPage } from "./nav.js";
+import { pressYes } from "./dialogs.js";
 
 /**
  * The way out of an editor that holds a draft (docs/specs/ui-dashboards.md, « Éditeurs »): « Fermer », the browser's
@@ -120,7 +121,9 @@ test("an untouched look closes without a question by « Fermer », back and Esca
       }
       const fresh = page.locator(".modal").filter({ has: page.locator(".look-editor") });
       await expect(fresh.getByRole("button", { name: "Visualiser" })).toBeVisible();
-      await page.waitForTimeout(300); // the canvases and the heads read, the canvas adapted
+      // the canvases read: the canvas list holds the test canvas, and the look sits on one of them
+      const canvasSelect = fresh.locator("select").filter({ has: page.locator(`option[value="${CANVAS.id}"]`) }).first();
+      await expect(canvasSelect).toHaveValue(/.+/);
       await fresh.getByRole("button", { name: "Fermer", exact: true }).click();
       await expect(fresh).toBeHidden();
       await expect(question(page)).toHaveCount(0);
@@ -155,15 +158,27 @@ test("a new movement look moved by the editor to the canvas of the moving heads 
 
 test("a DCA that doses a fader opens untouched: « Fermer » asks nothing, unticking the fader is a change", async ({ page }) => {
   await signedInOnShow(page);
-  await command(page.request, "group.put", { group: { id: "guard-dca", name: "Garde DCA", members: { fixtures: ["bar-0"], looks: [], groups: [] }, master: { level: 1, mute: false } } });
+  await command(page.request, "group.put", { group: { id: "guard-dca", name: "Garde DCA", members: { fixtures: ["bar-0", "bar-1"], looks: [], groups: [] }, master: { level: 1, mute: false } } });
   await command(page.request, "fader.put", { fader: { id: "guard-fader", name: "Garde fader", channels: [{ fixture: "bar-0", offset: 0 }], level: 0, dca: "guard-dca" } });
+  await command(page.request, "fader.put", { fader: { id: "guard-fader-2", name: "Garde fader deux", channels: [{ fixture: "bar-0", offset: 1 }], level: 0, dca: "guard-dca" } });
   try {
     await page.reload();
     await page.locator("header.top").waitFor();
     await page.getByRole("button", { name: "Modifier Garde DCA" }).click();
     const group = page.getByRole("dialog", { name: "Garde DCA" });
-    const dosed = group.locator("fieldset.checklist", { hasText: "Faders de canaux dosés" }).getByLabel("Garde fader");
+    const dosed = group.locator("fieldset.checklist", { hasText: "Faders de canaux dosés" }).getByLabel("Garde fader", { exact: true });
     await expect(dosed).toBeChecked(); // the faders it doses, read
+    await group.getByRole("button", { name: "Fermer", exact: true }).click();
+    await expect(group).toBeHidden();
+    await expect(question(page, "ce groupe")).toHaveCount(0);
+    // the first of two dosed faders unticked then ticked again: it comes back last in the list, the same set, no change
+    await page.getByRole("button", { name: "Modifier Garde DCA" }).click();
+    await dosed.uncheck();
+    await dosed.check();
+    // the same for a member fixture
+    const member = group.locator("fieldset.checklist", { hasText: "Projecteurs" }).locator("label", { hasText: /Bar 0/ }).getByRole("checkbox");
+    await member.uncheck();
+    await member.check();
     await group.getByRole("button", { name: "Fermer", exact: true }).click();
     await expect(group).toBeHidden();
     await expect(question(page, "ce groupe")).toHaveCount(0);
@@ -174,6 +189,7 @@ test("a DCA that doses a fader opens untouched: « Fermer » asks nothing, untic
     await expect(group).toBeHidden();
   } finally {
     await command(page.request, "fader.delete", { id: "guard-fader", force: true });
+    await command(page.request, "fader.delete", { id: "guard-fader-2", force: true });
     await command(page.request, "group.delete", { id: "guard-dca", force: true });
   }
 });
@@ -301,4 +317,232 @@ test("the canvas editor closes on back without a question: every gesture is alre
   } finally {
     await command(page.request, "venue.canvas.delete", { id: CANVAS.id, force: true });
   }
+});
+
+test("Escape closes wherever the focus is in the window: on the window itself, on the page after a press on the backdrop", async ({ page }) => {
+  await signedInOnShow(page);
+  await withLook(page, async () => {
+    const editor = await openEditor(page);
+    await notes(editor).fill("brouillon sans focus");
+    // a click on the title: the window itself takes the focus (it is no tab stop, but focusable)
+    await editor.locator(".look-editor h2").click();
+    await expect(editor).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(question(page)).toBeVisible();
+    await question(page).getByRole("button", { name: "Continuer l’édition" }).click();
+    // a press on the backdrop closes nothing and leaves the focus on the page
+    await page.mouse.click(3, 3);
+    await expect(editor).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(question(page)).toBeVisible();
+    await discard(page);
+    await expect(editor).toBeHidden();
+  });
+});
+
+test("a held Escape (a repeat) or one ending an input method's composition closes nothing", async ({ page }) => {
+  await signedInOnShow(page);
+  await withLook(page, async () => {
+    const editor = await openEditor(page);
+    await notes(editor).focus();
+    for (const init of [{ repeat: true }, { isComposing: true }]) {
+      await notes(editor).evaluate((el, more) => el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...more })), init);
+      await page.waitForTimeout(200);
+      await expect(editor).toBeVisible();
+    }
+    await page.keyboard.press("Escape"); // a plain one does
+    await expect(editor).toBeHidden();
+  });
+});
+
+test("tags or weights typed and not yet committed are a change; a blur that changes nothing is none", async ({ page }) => {
+  await signedInOnShow(page);
+  await withLook(page, async () => {
+    await command(page.request, "look.put", { look: { id: LOOK, name: NAME, canvas: CANVAS.id, technique: { kind: "plat", color: "#ff0000" }, tags: ["dossier:Garde", "chaud"], timing: { order: "weighted", weights: [1, 2] } } });
+    const editor = await openEditor(page);
+    const tags = editor.getByRole("textbox", { name: "tags" });
+    const weights = editor.getByPlaceholder("1, 1, 4…");
+    // focused and left as they are: nothing written (the folder tag does not move), nothing asked
+    await tags.focus();
+    await weights.focus();
+    await notes(editor).focus();
+    await page.keyboard.press("Escape");
+    await expect(editor).toBeHidden();
+    await expect(question(page)).toHaveCount(0);
+    // typed, still in the field: Escape asks, and « Continuer l’édition » gives the focus back to the field
+    const again = await openEditor(page);
+    await again.getByRole("textbox", { name: "tags" }).fill("chaud, froid");
+    await page.keyboard.press("Escape");
+    await expect(question(page)).toBeVisible();
+    await question(page).getByRole("button", { name: "Continuer l’édition" }).click();
+    await expect(again.getByRole("textbox", { name: "tags" })).toBeFocused();
+    await expect(again.getByRole("textbox", { name: "tags" })).toHaveValue("chaud, froid");
+    await again.getByRole("textbox", { name: "tags" }).fill("chaud");
+    await again.getByPlaceholder("1, 1, 4…").fill("1, 3");
+    await page.keyboard.press("Escape");
+    await expect(question(page)).toBeVisible();
+    await discard(page);
+    await expect(again).toBeHidden();
+    const saved = await command<{ tags: string[]; timing: { weights?: number[] } }>(page.request, "look.get", { id: LOOK });
+    expect(saved.timing.weights).toEqual([1, 2]);
+  });
+});
+
+test("back with the question open answers it « non »: the draft stays, the editor too", async ({ page }) => {
+  await signedInOnShow(page);
+  await withLook(page, async () => {
+    const editor = await openEditor(page);
+    await notes(editor).fill("brouillon et question");
+    await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+    await expect(question(page)).toBeVisible();
+    await page.goBack();
+    await expect(question(page)).toBeHidden();
+    await expect(editor).toBeVisible();
+    await expect(notes(editor)).toHaveValue("brouillon et question");
+    await expect.poll(() => page.url()).toMatch(/#show$/);
+    await expect(editor.getByRole("button", { name: "Fermer", exact: true })).toBeFocused(); // back where the question was asked from
+  });
+});
+
+/** The parent look with a movement look made from it (« Nouveau look de mouvement »), saved and linked in the draft. */
+async function withMovementChild(page: Page, childName: string, childId: string): Promise<Locator> {
+  const parent = await openEditor(page);
+  await parent.getByRole("button", { name: "Nouveau look de mouvement" }).click();
+  const child = page.getByRole("dialog", { name: "Nouveau look de mouvement" });
+  await child.getByRole("textbox", { name: /^Nom/ }).first().fill(childName);
+  await child.getByRole("button", { name: "Enregistrer", exact: true }).click();
+  await expect(child).toHaveCount(0);
+  await expect(parent.locator(".sub-look-entries")).toContainText(childName);
+  expect((await command<{ id: string }[]>(page.request, "look.list")).map((l) => l.id)).toContain(childId);
+  return parent;
+}
+
+test("Escape and back in the movement look's editor close it alone: the parent editor stays", async ({ page }) => {
+  await signedInOnShow(page);
+  await withLook(page, async () => {
+    const parent = await openEditor(page);
+    for (const way of ["Escape", "back"] as const) {
+      await parent.getByRole("button", { name: "Nouveau look de mouvement" }).click();
+      const child = page.getByRole("dialog", { name: "Nouveau look de mouvement" });
+      await expect(child.locator(".look-editor")).toBeVisible();
+      if (way === "Escape") await page.keyboard.press("Escape");
+      else await page.goBack();
+      await expect(child).toHaveCount(0);
+      await expect(parent).toBeVisible();
+      await expect(question(page)).toHaveCount(0);
+    }
+  });
+});
+
+test("a movement look saved with warnings, then Escape: the parent still links it, no orphan", async ({ page }) => {
+  await signedInOnShow(page);
+  await withLook(page, async () => {
+    const parent = await openEditor(page);
+    await parent.getByRole("button", { name: "Nouveau look de mouvement" }).click();
+    const child = page.getByRole("dialog", { name: "Nouveau look de mouvement" });
+    await child.getByRole("textbox", { name: /^Nom/ }).first().fill("Garde enfant averti");
+    // a move alone lights nothing: « Enregistrer et lancer » says so and keeps the child editor open
+    await child.getByRole("button", { name: "Enregistrer et lancer" }).click();
+    await expect(child.getByTestId("look-saved-warnings")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(child).toHaveCount(0);
+    await expect(parent.locator(".sub-look-entries")).toContainText("Garde enfant averti");
+    await command(page.request, "look.stopall");
+    // given up, the parent draft deletes the child it made
+    await parent.getByRole("button", { name: "Fermer", exact: true }).click();
+    await discard(page);
+    await expect(parent).toBeHidden();
+    await expect.poll(async () => (await command<{ id: string }[]>(page.request, "look.list")).some((l) => l.id === "garde-enfant-averti")).toBe(false);
+  });
+});
+
+test("a save in progress greys « Fermer »; Escape meanwhile waits for it and the movement look is linked once", async ({ page }) => {
+  await signedInOnShow(page);
+  await withLook(page, async () => {
+    const parent = await openEditor(page);
+    await parent.getByRole("button", { name: "Nouveau look de mouvement" }).click();
+    const child = page.getByRole("dialog", { name: "Nouveau look de mouvement" });
+    await child.getByRole("textbox", { name: /^Nom/ }).first().fill("Garde enfant lent");
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/commands/look.put", async (route) => { await held; await route.continue(); }, { times: 1 });
+    await child.getByRole("button", { name: "Enregistrer", exact: true }).click();
+    await expect(child.locator(".editor-actions").getByRole("button", { name: "Fermer", exact: true })).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(300);
+    await expect(question(page)).toHaveCount(0); // nothing asked while it saves
+    release();
+    await expect(child).toHaveCount(0);
+    await expect(question(page)).toHaveCount(0);
+    await expect(parent.locator(".sub-look-entries")).toContainText("Garde enfant lent");
+    const linked = await parent.locator(".sub-look-entries").innerText();
+    expect(linked.split("Garde enfant lent").length - 1).toBe(1); // linked once
+    await parent.getByRole("button", { name: "Fermer", exact: true }).click();
+    await discard(page);
+    await expect(parent).toBeHidden();
+  });
+});
+
+test("after a refused cleanup, « Fermer » leaves unasked only while the draft is the one given up", async ({ page }) => {
+  await signedInOnShow(page);
+  await withLook(page, async () => {
+    const parent = await withMovementChild(page, "Garde enfant tenace", "garde-enfant-tenace");
+    await page.route("**/commands/look.delete", (route) => route.fulfill({ status: 409, json: { error: "Suppression refusée" } }));
+    try {
+      await parent.getByRole("button", { name: "Fermer", exact: true }).click();
+      await discard(page);
+      await expect(parent.getByRole("alert")).toContainText("reste dans le Show");
+      // changed again: asked again
+      await notes(parent).fill("changé après le refus");
+      await parent.getByRole("button", { name: "Fermer", exact: true }).click();
+      await expect(question(page)).toBeVisible();
+      await discard(page);
+      await expect(parent).toBeHidden();
+    } finally {
+      await page.unroute("**/commands/look.delete");
+      await command(page.request, "look.delete", { id: "garde-enfant-tenace", force: true }).catch(() => undefined);
+    }
+  });
+});
+
+test("a version restored with its cleanup refused: Escape leaves unasked, even after a field was changed", async ({ page }) => {
+  await signedInOnShow(page);
+  await withLook(page, async () => {
+    await command(page.request, "look.put", { look: { id: LOOK, name: NAME, canvas: CANVAS.id, technique: { kind: "plat", color: "#00ff00" } } }); // a version to restore
+    const parent = await withMovementChild(page, "Garde enfant restauré", "garde-enfant-restaure");
+    await page.route("**/commands/look.delete", (route) => route.fulfill({ status: 409, json: { error: "Suppression refusée" } }));
+    try {
+      const versions = parent.locator(".versions");
+      await versions.getByText("Versions précédentes", { exact: true }).click();
+      await versions.getByRole("button", { name: "Restaurer", exact: true }).first().click();
+      await pressYes(page.locator(".ask-confirm").getByRole("button").last());
+      await expect(parent.getByRole("alert")).toContainText("reste dans le Show");
+      await notes(parent).fill("changé après la restauration");
+      await page.keyboard.press("Escape");
+      await expect(parent).toBeHidden();
+      await expect(question(page)).toHaveCount(0);
+    } finally {
+      await page.unroute("**/commands/look.delete");
+      await command(page.request, "look.delete", { id: "garde-enfant-restaure", force: true }).catch(() => undefined);
+    }
+  });
+});
+
+test("from « Abandonner » until the movement look is deleted, another way out asks nothing", async ({ page }) => {
+  await signedInOnShow(page);
+  await withLook(page, async () => {
+    const parent = await withMovementChild(page, "Garde enfant supprimé", "garde-enfant-supprime");
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/commands/look.delete", async (route) => { await held; await route.continue(); }, { times: 1 });
+    await parent.getByRole("button", { name: "Fermer", exact: true }).click();
+    await discard(page);
+    await page.keyboard.press("Escape"); // while the movement look is being deleted
+    await page.waitForTimeout(300);
+    await expect(question(page)).toHaveCount(0);
+    release();
+    await expect(parent).toBeHidden();
+    await expect.poll(async () => (await command<{ id: string }[]>(page.request, "look.list")).some((l) => l.id === "garde-enfant-supprime")).toBe(false);
+  });
 });

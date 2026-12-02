@@ -14,7 +14,8 @@ import { guardPassed } from "../preview-first";
  * too. Only the top window answers the keyboard (see hooks/useDialogBehaviour.ts).
  *
  * The browser's back button calls `onBack`, else what the editor inside registered with `useModalBack` (it holds the
- * draft and knows whether there is something to lose), else `onClose`. Neither is bound to Escape nor to the backdrop.
+ * draft and knows whether there is something to lose), else `onClose`. Without `onClose`, Escape calls what the editor
+ * registered too, wherever the focus is. The backdrop calls `onClose` only.
  */
 export function Modal({ label, className, onClose, onBack, returnFocus, children }: { label: string; /** e.g. « narrow » for a short form */ className?: string; /** a way out that loses nothing */ onClose?: () => void; /** the browser's back button only (an editor that has nothing to lose, or asks first) */ onBack?: () => void; /** where the focus goes back when what opened the dialog is gone (a menu that closed itself): e.g. the row it was opened from */ returnFocus?: () => HTMLElement | null; children: ReactNode }): ReactPortal {
   const box = useRef<HTMLDivElement>(null);
@@ -26,7 +27,12 @@ export function Modal({ label, className, onClose, onBack, returnFocus, children
   back.current = onBack;
   /** The way back an editor inside registered (useModalBack). */
   const registered = useRef<(() => void) | undefined>(undefined);
-  useDialogBehaviour(box, { onClose, onBack: () => (back.current ?? registered.current ?? close.current)?.(), returnFocus });
+  useDialogBehaviour(box, {
+    onClose,
+    onBack: () => (back.current ?? registered.current ?? close.current)?.(),
+    onEscape: () => (registered.current ? (registered.current(), true) : false),
+    returnFocus,
+  });
   return createPortal(
     <div
       className="modal-backdrop"
@@ -53,8 +59,8 @@ export function Modal({ label, className, onClose, onBack, returnFocus, children
 const ModalBack = createContext<RefObject<(() => void) | undefined> | undefined>(undefined);
 
 /**
- * Makes `back` the answer of the Modal around this component to the browser's back button (its latest version is
- * called). Outside a Modal, nothing: the component closes by its own buttons only.
+ * Makes `back` the answer of the Modal around this component to the browser's back button and to Escape (its latest
+ * version is called). Outside a Modal, nothing: the component closes by its own buttons only.
  */
 export function useModalBack(back: () => void): void {
   const slot = useContext(ModalBack);

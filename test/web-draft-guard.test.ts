@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { sameDraft } from "../web/src/draft-guard.js";
+import { emptyValue, sameDraft, unordered } from "../web/src/draft-guard.js";
 
 describe("draft guard (web, pure)", () => {
   it("reads keys in any order and an undefined key as a missing one", () => {
@@ -18,5 +18,23 @@ describe("draft guard (web, pure)", () => {
     expect(sameDraft(["a"], { 0: "a" })).to.equal(false);
     expect(sameDraft(null, {})).to.equal(false);
     expect(sameDraft(0, false)).to.equal(false);
+  });
+
+  it("takes an empty text, list or object for a missing field", () => {
+    expect(sameDraft({ name: "a", notes: "" }, { name: "a" })).to.equal(true);
+    expect(sameDraft({ name: "a", subLooks: [] }, { name: "a" })).to.equal(true);
+    expect(sameDraft({ name: "a", limits: {} }, { name: "a", limits: undefined })).to.equal(true);
+    expect(sameDraft({ members: { fixtures: [], looks: [] } }, {})).to.equal(true);
+    expect(sameDraft({ notes: "x" }, {})).to.equal(false);
+    expect(emptyValue(0)).to.equal(false);
+    expect(emptyValue(false)).to.equal(false);
+    expect(emptyValue(null)).to.equal(false);
+  });
+
+  it("sorts a list whose order means nothing, by a key when given", () => {
+    expect(sameDraft(unordered(["b", "a"]), unordered(["a", "b"]))).to.equal(true);
+    expect(unordered(undefined)).to.deep.equal([]);
+    const byChannel = (c: { fixture: string; offset: number }) => `${c.fixture}:${c.offset}`;
+    expect(unordered([{ fixture: "b", offset: 0 }, { fixture: "a", offset: 2 }], byChannel)).to.deep.equal([{ fixture: "a", offset: 2 }, { fixture: "b", offset: 0 }]);
   });
 });

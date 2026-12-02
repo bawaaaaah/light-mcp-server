@@ -4,7 +4,7 @@
  */
 import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from "react";
 import { useDraftGuard } from "../hooks/useDraftGuard";
-import { sameDraft } from "../draft-guard";
+import { sameDraft, unordered } from "../draft-guard";
 import { cmd } from "../api";
 import { useT } from "../i18n-context";
 import { slug, uniqueId } from "../util";
@@ -102,9 +102,14 @@ export function GroupEditor({ initial, existing, onClose }: { initial: GroupDraf
     void cmd<Named[]>("group.list").then((list) => setGroups(list.filter((x) => x.id !== initial.id)));
   }, [initial.id]);
 
-  const sorted = (ids: string[]) => [...ids].sort();
-  const { requestClose, onKeyDown } = useDraftGuard({
-    changed: () => !sameDraft(g, initial) || !sameDraft(sorted(dosed), sorted(dosedAtOpen.current)),
+  // the order of the ticks means nothing: the lists are compared sorted
+  const comparable = (d: GroupDraft) => ({
+    ...d,
+    members: { fixtures: unordered(d.members.fixtures), looks: unordered(d.members.looks), groups: unordered(d.members.groups) },
+    presets: { included: unordered(d.presets.included), excluded: unordered(d.presets.excluded) },
+  });
+  const { requestClose, saving, track } = useDraftGuard({
+    changed: () => !sameDraft(comparable(g), comparable(initial)) || !sameDraft(unordered(dosed), unordered(dosedAtOpen.current)),
     message: t.draftGuard.group,
     close: onClose,
   });
@@ -114,14 +119,14 @@ export function GroupEditor({ initial, existing, onClose }: { initial: GroupDraf
     // the faders ticked now dosed by this DCA, the ones unticked no longer (without a DCA, by none)
     const wanted = (f: { id: string }) => Boolean(g.master) && dosed.includes(f.id);
     const changed = faders.filter((f) => wanted(f) !== (f.dca === id));
-    void cmd("group.put", { group: { ...g, id } })
+    return cmd("group.put", { group: { ...g, id } })
       .then(() => Promise.all(changed.map((f) => cmd("fader.put", { fader: { ...f, dca: wanted(f) ? id : undefined } }))))
       .then(onClose)
       .catch((e: Error) => setError(e.message));
   };
 
   return (
-    <section className="group-editor look-editor" onKeyDown={onKeyDown}>
+    <section className="group-editor look-editor">
       <h2>{isNew ? t.newGroup : `${t.editLook} · ${initial.name}`}</h2>
       <div className="fields">
         <label className="field">
@@ -168,8 +173,10 @@ export function GroupEditor({ initial, existing, onClose }: { initial: GroupDraf
       {!isNew && <GroupLock group={initial.id} edited={JSON.stringify(g.members) !== JSON.stringify(initial.members)} onError={setError} />}
       <textarea placeholder={t.notes} value={g.notes ?? ""} onChange={(e) => setG({ ...g, notes: e.target.value || undefined })} />
       <EditorActions
-        onSave={save}
+        onSave={() => void track(Promise.resolve(save()))}
+        saveDisabled={saving}
         onClose={requestClose}
+        closeDisabled={saving}
         onDelete={isNew ? undefined : () => void confirmDelete("group", initial.id, initial.name, t, undefined, {}, undefined, signal()).then((done) => done && onClose(), (e: Error) => setError(e.message))}
         error={error}
         onDismissError={() => setError("")}

@@ -396,6 +396,12 @@ function PositionCoverage({ position, moved, unreachable = [], heads }: { positi
   );
 }
 
+/** The weights typed in their field (« 1, 1, 4 »): undefined unless every one is a number of at least 0. */
+const readWeights = (text: string): number[] | undefined => {
+  const w = text.split(/[,; ]+/).filter(Boolean).map(Number);
+  return w.length && w.every((x) => x >= 0) ? w : undefined;
+};
+
 export function LookEditor({ initial, existing, folders, onClose, movementShortcut = false, template }: { initial: LookDraft; existing: string[]; folders?: string[]; onClose: (saved?: string) => void; movementShortcut?: boolean; template?: LookTemplate }): ReactElement {
   const t = useT();
   const signal = useUnmountSignal();
@@ -425,28 +431,41 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   };
   /** A deletion refused is said; closing again tries once more, then leaves anyway, the movement look staying in the Show. */
   const closeRefused = useRef(false);
+  /** The draft given up when that deletion was refused: closing it again, unchanged, asks nothing more. */
+  const refusedDraft = useRef<LookDraft | undefined>(undefined);
   /** A version of the look was restored: this draft is out of date, saving it would write over the restoration. */
   const [restored, setRestored] = useState(false);
-  const closeDraft = (): void => {
-    void dropChildren().then(() => onClose(), (e: Error) => {
-      if (closeRefused.current) return onClose();
+  // a look saved meanwhile (a save with warnings keeps the editor open) is said to the caller: the parent of a movement
+  // look links it, it is no orphan
+  const closeDraft = (): Promise<void> =>
+    dropChildren().then(() => onClose(savedId ?? undefined), (e: Error) => {
+      if (closeRefused.current) return onClose(savedId ?? undefined);
       closeRefused.current = true;
+      refusedDraft.current = look;
       setError(`${e.message} · ${t.partial.childKept}`);
     });
-  };
   /**
    * The look as it was opened, or as last saved (a save with warnings keeps the editor open): « Fermer », back and
    * Escape ask before a draft that differs from it is given up. The canvas the editor picks by itself for a new look
    * goes into it too: that is no change of the operator's. The visualizer and the sections opened are not the look.
    * Nothing is asked once a version was restored (the draft is out of date) nor after « Abandonner » was answered and
-   * the movement look's deletion refused (closing again leaves).
+   * the movement look's deletion refused, while the draft is the one given up (closing again leaves). Tags or weights
+   * typed and not yet committed (their field still has the focus) are a change.
    */
   const baseline = useRef<LookDraft>(initial);
   const adaptCanvas = (picked: string): void => {
     baseline.current = { ...baseline.current, canvas: picked };
     setLook((l) => ({ ...l, canvas: picked }));
   };
-  const { requestClose, onKeyDown: escapeKey } = useDraftGuard({ changed: () => !restored && !closeRefused.current && !sameDraft(look, baseline.current), message: t.draftGuard.look, close: closeDraft });
+  const weightsField = useRef<HTMLInputElement>(null);
+  const typedPending = (): boolean =>
+    (tagsText !== null && tagsText !== tagsShown(knowledge, withoutFolderTag(look.tags)).join(", ")) ||
+    (weightsField.current !== null && !sameDraft(readWeights(weightsField.current.value), look.timing.weights));
+  const { requestClose, saving, track } = useDraftGuard({
+    changed: () => !restored && !(refusedDraft.current && sameDraft(look, refusedDraft.current)) && (typedPending() || !sameDraft(look, baseline.current)),
+    message: t.draftGuard.look,
+    close: closeDraft,
+  });
   const isNew = !look.id;
   const [kinds, setKinds] = useState<{ kind: string; schema: JsonSchema }[]>([]);
   const [canvases, setCanvases] = useState<CanvasNamed[]>([]);
@@ -829,7 +848,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   };
 
   return (
-    <section className="look-editor" style={grid} onKeyDown={escapeKey}>
+    <section className="look-editor" style={grid}>
       <h2>{isNew ? t.newLook : `${t.editLook} · ${initial.name}`}</h2>
       {template && (
         <div className="partial-banner">
@@ -1022,11 +1041,13 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
             <span>{t.weights}</span>
             <input
               key={weightsRevision}
+              ref={weightsField}
               placeholder="1, 1, 4…"
               defaultValue={(look.timing.weights ?? []).join(", ")}
               onBlur={(e) => {
-                const w = e.target.value.split(/[,; ]+/).filter(Boolean).map(Number);
-                setTiming({ weights: w.length && w.every((x) => x >= 0) ? w : undefined });
+                // written only when it changes: a blur alone is no edit
+                const w = readWeights(e.target.value);
+                if (!sameDraft(w, look.timing.weights)) setTiming({ weights: w });
               }}
             />
           </label>
@@ -1289,7 +1310,9 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
             value={tagsText ?? tagsShown(knowledge, withoutFolderTag(look.tags)).join(", ")}
             onChange={(e) => setTagsText(e.target.value)}
             onBlur={(e) => {
-              set({ tags: withFolder(tagsTyped(knowledge, splitList(e.target.value), look.tags), folderOf(look.tags)) });
+              // written only when it changes: the folder tag would otherwise move to the end, a change for nothing
+              const typed = withFolder(tagsTyped(knowledge, splitList(e.target.value), look.tags), folderOf(look.tags));
+              if (!sameDraft(withoutFolderTag(typed), withoutFolderTag(look.tags))) set({ tags: typed });
               setTagsText(null);
             }}
           />
@@ -1305,17 +1328,18 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
       <textarea placeholder={t.notes} value={look.notes ?? ""} onChange={(e) => set({ notes: e.target.value || undefined })} />
 
       <EditorActions
-        onSave={() => void save()}
-        saveDisabled={restored}
+        onSave={() => void track(save())}
+        saveDisabled={restored || saving}
         onClose={requestClose}
+        closeDisabled={saving}
         onDelete={isNew ? undefined : () => void confirmDelete("look", initial.id, initial.name, t, undefined, {}, undefined, signal()).then((done) => (done ? closeDraft() : undefined), (e: Error) => setError(e.message))}
         error={error || previewError}
         onDismissError={() => (setError(""), setPreviewError(""))}
         alert
         errorRef={errorEl}
-        versions={isNew ? undefined : { collection: "looks", id: initial.id, onRestored: () => (setRestored(true), closeDraft()) }}
+        versions={isNew ? undefined : { collection: "looks", id: initial.id, onRestored: () => (setRestored(true), void closeDraft()) }}
       >
-        <button disabled={restored} onClick={() => void save(true)}>{t.saveAndPlay}</button>
+        <button disabled={restored || saving} onClick={() => void track(save(true))}>{t.saveAndPlay}</button>
         {!isNew && <button disabled={restored} onClick={() => setLook({ ...look, id: "", name: `${look.name} (${t.copySuffix})` })}>{t.duplicate}</button>}
       </EditorActions>
       {savedWarnings && (

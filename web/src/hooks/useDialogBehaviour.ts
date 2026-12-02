@@ -43,16 +43,20 @@ const FOCUSABLE = "input, select, textarea, button, summary, [href], [tabindex]"
  * given back, as for a quick choice.
  *
  * `onBack` answers the browser's back button only (`closeTopDialog`), in place of `onClose`: an editor that may lose a
- * draft asks there, and binds neither Escape nor the backdrop through it (its own Escape knows what is open inside it).
+ * draft asks there. `onEscape` is the Escape of a window without `onClose` (an editor that asks before it loses a draft),
+ * for the window on top only and wherever the focus is (in the window, on the window itself, on the page after a press on
+ * the backdrop). It comes last, after what is open inside has had the key (`escapeIsTheWindows`). Neither binds the backdrop.
  */
 export function useDialogBehaviour(
   box: RefObject<HTMLElement | null>,
-  { active = true, onClose, onBack, initialFocus, returnFocus, guard = true }: { active?: boolean; onClose?: () => void; /** the browser's back button only, in place of `onClose` */ onBack?: () => void; /** false: nothing to lose (the drawer), back on the first entry may leave the app and no history entry is pushed for it */ guard?: boolean; initialFocus?: () => HTMLElement | null | undefined; /** where the focus goes back when its opener is gone; its first control when it is no control itself (a table row) */ returnFocus?: () => HTMLElement | null | undefined },
+  { active = true, onClose, onBack, onEscape, initialFocus, returnFocus, guard = true }: { active?: boolean; onClose?: () => void; /** the browser's back button only, in place of `onClose` */ onBack?: () => void; /** Escape in a window without `onClose`; true when it took the key */ onEscape?: () => boolean; /** false: nothing to lose (the drawer), back on the first entry may leave the app and no history entry is pushed for it */ guard?: boolean; initialFocus?: () => HTMLElement | null | undefined; /** where the focus goes back when its opener is gone; its first control when it is no control itself (a table row) */ returnFocus?: () => HTMLElement | null | undefined },
 ): void {
   const close = useRef(onClose);
   close.current = onClose;
   const back = useRef(onBack);
   back.current = onBack;
+  const escape = useRef(onEscape);
+  escape.current = onEscape;
   const first = useRef(initialFocus);
   first.current = initialFocus;
   const fallback = useRef(returnFocus);
@@ -102,9 +106,25 @@ export function useDialogBehaviour(
         to.focus();
       }
     };
+    // the editor's Escape, in the bubbling phase at the document: after the controls inside (a field giving its value back,
+    // a picker emptying its search) have stopped it or marked it handled
+    const escapeKey = (e: KeyboardEvent) => {
+      if (close.current || !escape.current || !dialogs.isTop(me) || !escapeIsTheWindows(e, box.current)) return;
+      // a search field that is not empty is emptied, the window stays (WebKit does not empty it on its own)
+      if (e.target instanceof HTMLInputElement && e.target.type === "search" && e.target.value !== "") {
+        e.preventDefault();
+        emptyField(e.target);
+        return;
+      }
+      if (!escape.current()) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
     document.addEventListener("keydown", keys, true);
+    document.addEventListener("keydown", escapeKey);
     return () => {
       document.removeEventListener("keydown", keys, true);
+      document.removeEventListener("keydown", escapeKey);
       const gone = dialogs.remove(me);
       if (gone.last) {
         document.body.style.overflow = pageOverflow;
@@ -122,4 +142,24 @@ export function useDialogBehaviour(
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the refs are read once per opening; `active` is what restarts it
   }, [active]);
+}
+
+/** A popup opened from a window (a floating picker, a menu, a colour list): its own Escape closes it, not the window. */
+const POPUP = '[role="dialog"], [role="menu"], [role="listbox"]';
+
+/**
+ * Whether an Escape is the window's own (`box`): not one already handled, held down (a repeat) or ending an input method's
+ * composition; not one inside a popup other than the window.
+ */
+export function escapeIsTheWindows(e: KeyboardEvent, box: HTMLElement | null): boolean {
+  if (e.key !== "Escape" || e.defaultPrevented || e.repeat || e.isComposing) return false;
+  const target = e.target instanceof Element ? e.target : null;
+  const popup = target?.closest(POPUP);
+  return !popup || popup === box;
+}
+
+/** Empties a field as typing would (React's `onChange` hears it): the value set through the element's own setter, then `input`. */
+function emptyField(field: HTMLInputElement): void {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, "");
+  field.dispatchEvent(new Event("input", { bubbles: true }));
 }

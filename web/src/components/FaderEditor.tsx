@@ -5,7 +5,7 @@
  */
 import { useEffect, useState, type ReactElement } from "react";
 import { useDraftGuard } from "../hooks/useDraftGuard";
-import { sameDraft } from "../draft-guard";
+import { sameDraft, unordered } from "../draft-guard";
 import { cmd } from "../api";
 import { useT } from "../i18n-context";
 import { slug, uniqueId } from "../util";
@@ -90,10 +90,12 @@ export function FaderEditor({ initial, existing, onClose }: { initial: FaderDraf
     },
   });
 
-  const { requestClose, onKeyDown } = useDraftGuard({
+  // the order of the channels ticked means nothing: compared sorted
+  const byChannel = (c: { fixture: string; offset: number }) => `${c.fixture}\u0000${String(c.offset).padStart(4, "0")}`;
+  const { requestClose, saving, track } = useDraftGuard({
     changed: () => !sameDraft(
-      { name, notes, channels, dca, range: settled(), smoothing },
-      { name: initial.name, notes: initial.notes, channels: initial.channels, dca: initial.dca ?? "", range: initial.range ?? { min: 0, max: 255 }, smoothing: initial.smoothing },
+      { name, notes, channels: unordered(channels, byChannel), dca, range: settled(), smoothing },
+      { name: initial.name, notes: initial.notes, channels: unordered(initial.channels, byChannel), dca: initial.dca ?? "", range: initial.range ?? { min: 0, max: 255 }, smoothing: initial.smoothing },
     ),
     message: t.draftGuard.fader,
     close: onClose,
@@ -107,13 +109,13 @@ export function FaderEditor({ initial, existing, onClose }: { initial: FaderDraf
     if (!channels.length) return setError(t.faderNoChannel);
     if (r.min > r.max) return setError(t.rangeOrder);
     const ranged = r.min > 0 || r.max < 255;
-    void cmd("fader.put", { fader: { id, name, channels, level: initial.level, ...(ranged ? { range: r } : {}), dca: dca || undefined, smoothing, notes } })
+    return cmd("fader.put", { fader: { id, name, channels, level: initial.level, ...(ranged ? { range: r } : {}), dca: dca || undefined, smoothing, notes } })
       .then(onClose)
       .catch((e: Error) => setError(e.message));
   };
 
   return (
-    <section className="fader-editor look-editor" onKeyDown={onKeyDown}>
+    <section className="fader-editor look-editor">
       <h2>{isNew ? t.newFader : `${t.editLook} · ${initial.name}`}</h2>
       <div className="fields">
         <label className="field">
@@ -157,8 +159,10 @@ export function FaderEditor({ initial, existing, onClose }: { initial: FaderDraf
       </p>
       <textarea placeholder={t.notes} value={notes ?? ""} onChange={(e) => setNotes(e.target.value || undefined)} />
       <EditorActions
-        onSave={save}
+        onSave={() => void track(Promise.resolve(save()))}
+        saveDisabled={saving}
         onClose={requestClose}
+        closeDisabled={saving}
         onDelete={isNew ? undefined : () => void confirmDelete("fader", initial.id, initial.name, t, undefined, {}, undefined, signal()).then((done) => done && onClose(), (e: Error) => setError(e.message))}
         error={error}
         onDismissError={() => setError("")}
