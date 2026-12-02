@@ -344,6 +344,31 @@ describe("shared definitions: review, history and venue settings", () => {
     });
   });
 
+  describe("per-fixture colour choices of looks", () => {
+    it("keeps « Éteint » and « Laisser aux autres » on their fixture ids through a mode rename and a function rename", async () => {
+      plugin.venue.fixtures.put({ id: "other", name: "Other", manufacturer: "Synthetic", model: "Review Wash", mode: "3 Channel", universe: 1, address: 60 });
+      const fixtureColour = { wash: "off" as const, other: "others" as const };
+      plugin.runtime.looks.put({ id: "partial", name: "Partial", canvas: "both", technique: { kind: "aucune" },
+        channels: { targets: [{ fixture: "wash", offset: 0 }], steps: [[200]] }, fixtureColour });
+      const opened = await open();
+      const mode = opened.draft.modes[0]!;
+      mode.name = "Three";
+      mode.channels.reverse();
+      channel(opened, "Gobo").capabilities[1]!.name = "Stars";
+      const options = { everyone: true, confirmShared: true, confirmLosses: true, confirmCorrections: true, modeMap: { "3 Channel": "Three" } };
+      const reviewed = await plan(opened, options);
+      expect(reviewed.blockers).to.deep.equal([]);
+      await run("library.edit", { source: shared, draft: opened.draft, version: opened.version, token: reviewed.token, ...options });
+      const look = plugin.runtime.looks.get("partial")!;
+      expect(plugin.venue.fixtures.get("wash")?.mode).to.equal("Three");
+      // the dimmer moved from the first slot to the last: the look was rewritten, its colour choices kept
+      expect(look.channels?.targets).to.deep.equal([{ fixture: "wash", offset: 2 }]);
+      expect(look.fixtureColour).to.deep.equal(fixtureColour);
+      const stored = JSON.parse(readFileSync(path.join(root, "shows", "default", "looks", "partial.json"), "utf8")) as { fixtureColour?: object };
+      expect(stored.fixtureColour).to.deep.equal(fixtureColour);
+    });
+  });
+
   describe("only labels skip the review", () => {
     it("sends a preset change through the preview, which names the fixtures, with confirmShared for a private file shared between shows", async () => {
       secondShow();
