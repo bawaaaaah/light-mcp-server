@@ -159,25 +159,27 @@ export function fixtureState(f: FixtureFrame | undefined): "untouched" | "dark" 
 }
 
 /**
- * The most flashes per second a fixture makes in these frames (dark to lit, as `fixtureState` reads them): what the
- * « freeze fast flashes » setting is measured on — every fixture of the frames, sub-looks and raw channels included.
+ * The most flashes a fixture makes within any one second of these frames (dark to lit, as `fixtureState` reads them; a
+ * sliding second, not an average): what the « freeze fast flashes » setting is measured on — every fixture of the
+ * frames, sub-looks and raw channels included. Give it the frames held with the new ones: a burst across two answers.
  */
 export function framesFlashRate(frames: readonly LookFrame[]): number {
   if (frames.length < 2) return 0;
-  const span = frames.at(-1)!.t - frames[0]!.t;
-  if (span <= 0) return 0;
   let worst = 0;
   for (const id of Object.keys(frames[0]!.fixtures)) {
-    let flashes = 0;
+    const flashes: number[] = [];
     let lit = fixtureState(frames[0]!.fixtures[id]) === "lit";
     for (const f of frames.slice(1)) {
       const now = fixtureState(f.fixtures[id]) === "lit";
-      if (now && !lit) flashes++;
+      if (now && !lit) flashes.push(f.t);
       lit = now;
     }
-    worst = Math.max(worst, flashes);
+    for (let a = 0, b = 0; b < flashes.length; b++) {
+      while (flashes[b]! - flashes[a]! >= 1 - 1e-9) a++;
+      worst = Math.max(worst, b - a + 1);
+    }
   }
-  return worst / span;
+  return worst;
 }
 
 /** Whether frames this fast flash beyond the photosensitive limit (WCAG 2.3.1, as the other previews). */
@@ -200,3 +202,11 @@ export const stepForChase = (frames: readonly LookFrame[]): number => (shortestS
 
 /** A chase faster than the finer frames show (a step shorter than two of them): some steps are not shown. */
 export const chaseTooFast = (frames: readonly LookFrame[]): boolean => shortestStep(frames) < 2 * VISU_FINE_STEP;
+
+/** After an answer, how long (ms) before the next ask: the server's gap after a frame, a short wait when it was busy, longer after a refusal. */
+export const ASK_GAP_MS = 25;
+export const BUSY_RETRY_MS = 50;
+export const REFUSED_RETRY_MS = 1000;
+/** The server's « busy: try again » (look.frames called too soon after another). */
+export const isBusy = (message: string): boolean => /réessayer|try again/i.test(message);
+export const waitAfter = (outcome: { ok: true } | { error: string }): number => ("ok" in outcome ? ASK_GAP_MS : isBusy(outcome.error) ? BUSY_RETRY_MS : REFUSED_RETRY_MS);

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cmd } from "../api";
-import { chaseTooFast, flashesTooFast, frameAt, mergeFrames, planAsk, PlayClock, stepForChase, VISU_FINE_SPAN, VISU_FINE_STEP, VISU_SPAN, windowAt, type FramesWindow } from "../visualizer";
+import { chaseTooFast, flashesTooFast, frameAt, mergeFrames, planAsk, PlayClock, stepForChase, VISU_FINE_SPAN, VISU_FINE_STEP, VISU_SPAN, waitAfter, windowAt, type FramesWindow } from "../visualizer";
 import { useFreezeFast } from "./usePreviewSettings";
 import type { LookFrame } from "../../../src/plugins/light/show/look-frames";
 
@@ -8,8 +8,6 @@ import type { LookFrame } from "../../../src/plugins/light/show/look-frames";
 const SHOWN_PER_SECOND = 30;
 /** The default time source: one function, so that the callbacks built on it keep their identity from render to render. */
 const performanceNow = (): number => performance.now();
-/** How long a refused window waits before it is asked again (ms). */
-const RETRY_MS = 1000;
 
 /** « Seul »: the look alone and at full; « Avec ce qui joue »: over what plays now (look.frames `mode`). */
 export type VisualizerMode = "alone" | "live";
@@ -44,9 +42,11 @@ interface Reply {
  * server (`look.frames`) 250 ms after the last edit, then window after window while it plays, and the frame of the
  * moment. The draft keeps the clock: an edit is seen at once where the look is, not from its start; the tempo of the
  * first answer is kept until « Depuis le début ». A window cut short by the server's budget goes on from its last frame.
- * Nothing is asked while a refusal waits its delay (then the window of the moment, afresh), nor without a draft (`null`:
- * the frames are dropped). Nothing is animated while paused, frozen (a look that flashes too fast, measured on the frames
- * received), or the tab hidden; unmounted, everything stops. `now`: the time source (milliseconds), injectable.
+ * Asks keep the server's gap (25 ms after an answer); a refusal waits 50 ms when the server was busy, 1 s otherwise, then
+ * the window of the moment is asked afresh on a timer bound to that edit, paused or not. Another mode drops the frames
+ * of the one before at once; no draft (`null`) drops them and asks nothing. Nothing is animated while paused, frozen (a
+ * look that flashed more than 3 times within a second of the frames received, kept until the next edit), or the tab
+ * hidden; unmounted, everything stops. `now`: the time source (milliseconds), injectable.
  */
 export function useLookFrames(draft: unknown, mode: VisualizerMode, now: () => number = performanceNow): LookFrames {
   const clock = useRef<PlayClock>(null);
@@ -55,7 +55,7 @@ export function useLookFrames(draft: unknown, mode: VisualizerMode, now: () => n
   /** The edit the frames held belong to: an answer for an older one is dropped. */
   const revision = useRef(0);
   const asking = useRef<string | null>(null);
-  /** Until when (ms, `now`) nothing is asked: a refusal's delay. */
+  /** Until when (ms, `now`) nothing is asked: the gap after an answer, a refusal's delay (waitAfter). */
   const blockedUntil = useRef(0);
   /** The tempo of the first answer, kept until the start again. */
   const bpm = useRef<number | undefined>(undefined);
@@ -75,6 +75,23 @@ export function useLookFrames(draft: unknown, mode: VisualizerMode, now: () => n
   const modeRef = useRef(mode);
   modeRef.current = mode;
 
+  /** Whether the look flashed too fast in this edit: kept until the next edit (never unfrozen by a calmer window). */
+  const fastRef = useRef(false);
+  /** The mode the frames held belong to. */
+  const shownMode = useRef(mode);
+  /** An edit asked while a request was out: sent when it comes back. */
+  const queued = useRef<FramesWindow | undefined>(undefined);
+  /** One timer for a delayed ask (a gap, a retry), bound to the edit that set it. */
+  const timer = useRef<number | undefined>(undefined);
+  const later = useCallback((fn: () => void, ms: number) => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      timer.current = undefined;
+      fn();
+    }, ms);
+  }, []);
+  const cancelLater = useCallback(() => window.clearTimeout(timer.current), []);
+
   const show = useCallback((force = false) => {
     const t = clock.current!.time();
     const slot = Math.floor(t * SHOWN_PER_SECOND);
@@ -84,54 +101,88 @@ export function useLookFrames(draft: unknown, mode: VisualizerMode, now: () => n
   }, []);
 
   /** Asks a window for the current edit; `replace`: a new edit (or the start again), whose frames replace the others. */
-  const ask = useCallback((w: FramesWindow, replace: boolean) => {
+  const ask = useCallback((w: FramesWindow, replace: boolean): void => {
     if (draftRef.current === null) return;
+    // the server's gap after an answer, a busy server's short wait, a refusal's longer one: the ask waits, on its timer
+    const wait = blockedUntil.current - now();
+    if (wait > 0) {
+      later(() => ask(w, replace), wait);
+      return;
+    }
+    // one request at a time (the server refuses one too close to another): an edit while one is out goes after it
+    if (asking.current !== null) {
+      if (replace) queued.current = w;
+      return;
+    }
     const rev = replace ? ++revision.current : revision.current;
     const key = `${rev}:${w.from}`;
-    if (!replace && asking.current === key) return;
     asking.current = key;
     if (replace) setLoading(true);
     const window = { ...w, at: clock.current!.time(), ...(bpm.current === undefined ? {} : { bpm: bpm.current }) };
     void cmd<Reply>("look.frames", { look: draftRef.current, mode: modeRef.current, window })
       .then((reply) => {
+        blockedUntil.current = now() + waitAfter({ ok: true });
         if (rev !== revision.current) return;
         bpm.current ??= reply.bpm;
-        frames.current = replace ? reply.frames : mergeFrames(frames.current, reply.frames, clock.current!.time());
+        const held = replace ? reply.frames : mergeFrames(frames.current, reply.frames, clock.current!.time());
+        // checked before it is shown, with the second held before it: a burst across two answers freezes it
+        if (!fastRef.current && flashesTooFast(replace ? reply.frames : [...frames.current, ...reply.frames])) {
+          fastRef.current = true;
+          setFast(true); // kept on its start: the frames of the burst are never shown
+          return;
+        }
+        frames.current = held;
         const fine = stepForChase(frames.current);
         step.current = fine === VISU_FINE_STEP ? { step: fine, span: VISU_FINE_SPAN } : { step: fine, span: VISU_SPAN };
         setTooFast(fine === VISU_FINE_STEP && chaseTooFast(frames.current));
-        if (replace) setFast(flashesTooFast(reply.frames));
         setLoading(false);
         setError("");
         setWarnings(reply.errors);
         show(true);
       })
       .catch((e: Error) => {
+        const delay = waitAfter({ error: e.message });
+        blockedUntil.current = now() + delay;
         if (rev !== revision.current) return;
-        // asked again a while later (a server back, a palette restored, the preview busy), never on every animation frame
-        blockedUntil.current = now() + RETRY_MS;
         setLoading(false);
         setError(e.message);
+        // asked again on a timer of its own, for this edit only: paused or not, never on every animation frame
+        later(() => {
+          if (rev === revision.current) ask(windowAt(clock.current!.time(), step.current.step, step.current.span), true);
+        }, delay);
       })
       .finally(() => {
         if (asking.current === key) asking.current = null;
+        const next = queued.current;
+        queued.current = undefined;
+        if (next) ask(next, true);
       });
-  }, [show, now]);
+  }, [show, now, later]);
 
-  // an edit (or another mode): asked 250 ms after the last one, where the clock is; no draft, no frames and nothing asked
+  // an edit, or another mode (whose frames are not this one's: dropped at once): the window of the moment asked 250 ms
+  // after the last change; no draft, no frames and nothing asked
   useEffect(() => {
-    if (draft === null) {
-      ++revision.current;
+    const otherMode = shownMode.current !== mode;
+    shownMode.current = mode;
+    ++revision.current;
+    fastRef.current = false;
+    setFast(false);
+    setError("");
+    if (otherMode || draft === null) {
       frames.current = [];
       setFrame(undefined);
-      setLoading(false);
-      setError("");
       setWarnings([]);
+    }
+    if (draft === null) {
+      cancelLater();
+      setLoading(false);
       return;
     }
-    const timer = window.setTimeout(() => ask(windowAt(clock.current!.time(), step.current.step, step.current.span), true), 250);
-    return () => window.clearTimeout(timer);
-  }, [draft, mode, ask]);
+    setLoading(true);
+    const debounce = window.setTimeout(() => ask(windowAt(clock.current!.time(), step.current.step, step.current.span), true), 250);
+    return () => window.clearTimeout(debounce);
+  }, [draft, mode, ask, cancelLater]);
+  useEffect(() => cancelLater, [cancelLater]);
 
   // a look kept on its start (flashes): paused there
   useEffect(() => {

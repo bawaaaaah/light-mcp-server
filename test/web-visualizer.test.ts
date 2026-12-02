@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { chaseTooFast, fixtureState, flashesTooFast, frameAt, framesFlashRate, mergeFrames, mixHex, planAsk, PlayClock, stepForChase, windowAt } from "../web/src/visualizer.js";
+import { chaseTooFast, fixtureState, flashesTooFast, frameAt, framesFlashRate, mergeFrames, mixHex, planAsk, PlayClock, stepForChase, waitAfter, windowAt } from "../web/src/visualizer.js";
 import type { LookFrame } from "../src/plugins/light/show/look-frames.js";
 
 /** The look editor's visualizer, the part with no React (web/src/visualizer.ts): its clock, its windows, the frame shown between two. */
@@ -78,6 +78,22 @@ describe("web visualizer (Visualiser)", () => {
     expect(stepForChase(chase(0.1, 0.5))).to.equal(0.1);
     expect(chaseTooFast(chase(0.05, 0.15, 2))).to.equal(false);
     expect(chaseTooFast(chase(0.05, 0.05, 2))).to.equal(true);
+  });
+
+  it("freezes on the worst second, not the average: four flashes in the first second, then three steady seconds", () => {
+    const burst = chase(0.05, 0.1, 0.9).concat(Array.from({ length: 31 }, (_, k) => frame(Math.round((1 + k * 0.1) * 1000) / 1000, 0.5, "#000000", { step: 99 })));
+    expect(framesFlashRate(burst)).to.equal(4); // over 4 s, one a second on average
+    expect(flashesTooFast(burst)).to.equal(true);
+    // the same burst across two answers: the frames held and the new ones together catch it
+    expect(flashesTooFast(burst.slice(0, 12))).to.equal(false);
+    expect(flashesTooFast([...burst.slice(0, 12), ...burst.slice(12)])).to.equal(true);
+  });
+
+  it("waits the server's gap after an answer, a little when it was busy, longer after a refusal", () => {
+    expect(waitAfter({ ok: true })).to.equal(25);
+    expect(waitAfter({ error: "Aperçu occupé : réessayer" })).to.equal(50);
+    expect(waitAfter({ error: "Preview busy: try again" })).to.equal(50);
+    expect(waitAfter({ error: "canevas inconnu : x" })).to.equal(1000);
   });
 
   it("says a fixture left to other looks, dark or lit", () => {

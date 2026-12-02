@@ -146,6 +146,20 @@ test("Visualiser: the beams and the pan/tilt shown follow the move edited, and n
     expect(refusals).toBeLessThanOrEqual(2);
     await page.unroute("**/commands/look.frames");
     await expect(editor.getByTestId("visu-error")).toHaveCount(0);
+    // the server busy (a call too close to another): asked again in about 50 ms, not a second
+    const times: { refused?: number; next?: number } = {};
+    await page.route("**/commands/look.frames", async (route) => {
+      if (times.refused === undefined) {
+        times.refused = Date.now();
+        return route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "Aperçu occupé : réessayer" }) });
+      }
+      times.next ??= Date.now();
+      return route.continue();
+    });
+    await editor.getByTestId("visu-restart").click();
+    await expect.poll(() => times.next !== undefined, { timeout: 4000 }).toBe(true);
+    expect(times.next! - times.refused!).toBeLessThan(500);
+    await page.unroute("**/commands/look.frames");
     // what the server says about the look is shown, the frames kept
     await page.route("**/commands/look.frames", async (route) => {
       const response = await route.fetch();
@@ -197,6 +211,8 @@ for (const touch of [true, false]) test(`Visualiser on a phone (${touch ? "touch
 
 test("Visualiser « Avec ce qui joue »: the draft over what plays (grand master, a head set by hand), « Seul » without it", async ({ page }) => {
   const errors = watchErrors(page);
+  const refusals: string[] = [];
+  page.on("response", (r) => void (r.status() === 422 && r.text().then((t) => refusals.push(`${r.url()} ${t}`), () => undefined)));
   await page.setViewportSize({ width: 1280, height: 1400 });
   await login(page);
   await withLook(page, async () => {
@@ -215,9 +231,23 @@ test("Visualiser « Avec ce qui joue »: the draft over what plays (grand master
       await expect(editor.getByTestId("visu-mode-alone")).toHaveAttribute("aria-checked", "true");
       await expect.poll(() => pan(editor), { timeout: 8000 }).toBeCloseTo(0.5, 2);
       await expect(head(editor)).toHaveAttribute("data-level", "1");
-      // over what plays: the grand master at 0 (dark), the head where the hand put it (the hand is above a look)
+      // paused, then over what plays: the frames of « Seul » go at once, and a first refusal is asked again on its own timer
+      await editor.getByTestId("visu-play").click();
+      await expect(editor.getByTestId("visu-play")).toHaveAttribute("aria-pressed", "false");
+      let held = 0;
+      await page.route("**/commands/look.frames", async (route) => {
+        held++;
+        if (held === 1) return route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "refusé pour l'essai" }) });
+        await new Promise((done) => setTimeout(done, 600)); // slow enough to see the frames of before gone
+        return route.continue();
+      });
       await editor.getByTestId("visu-mode-live").click();
+      await expect(head(editor)).toHaveCount(0);
+      await expect(editor.getByTestId("visu-error")).toBeVisible();
+      // over what plays: the grand master at 0 (dark), the head where the hand put it (the hand is above a look), still paused
       await expect.poll(() => pan(editor), { timeout: 8000 }).toBeCloseTo(0.2, 2);
+      await expect(editor.getByTestId("visu-play")).toHaveAttribute("aria-pressed", "false");
+      await page.unroute("**/commands/look.frames");
       await expect(head(editor)).toHaveAttribute("data-level", "0");
       await expect(head(editor)).toHaveAttribute("data-state", "dark");
       await shot(page, editor, "test-results/visu-1280-live.png");
@@ -242,5 +272,6 @@ test("Visualiser « Avec ce qui joue »: the draft over what plays (grand master
     }
     await expect.poll(() => universe2(page), { timeout: 8000 }).toBe(before);
   });
+  expect(refusals).toEqual([]);
   expect(errors.filter((e) => !/status of 400/.test(e))).toEqual([]); // the refusal made up above
 });
