@@ -103,8 +103,19 @@ function isProxyAddress(entry: unknown): entry is string {
   if (!family || rest.length) return false;
   if (prefix === undefined) return true;
   const bits = Number(prefix);
-  return /^\d{1,3}$/.test(prefix) && bits <= (family === 4 ? 32 : 128);
+  // at least one bit: a /0 network is « everyone », and proxy-addr refuses it at the gateway's start
+  return /^\d{1,3}$/.test(prefix) && bits >= 1 && bits <= (family === 4 ? 32 : 128);
 }
+
+/**
+ * `server.trustProxy` as the config file and an installation archive may hold it: a count of proxies (1 to 10), one
+ * proxy address, or a list of addresses and CIDR networks (1 to 16). Shared by ConfigStore and the installation import.
+ */
+export const TrustProxySchema = z.union([
+  z.number().int().min(1).max(10),
+  z.string().refine(isProxyAddress),
+  z.array(z.string().refine(isProxyAddress)).min(1).max(16),
+]);
 
 function defaultConfig(): PersistedConfigFile {
   return { version: 1, server: {}, plugins: {} };
@@ -219,10 +230,9 @@ export class ConfigStore {
    * (an invalid entry, `true`) is ignored as a whole.
    */
   getServerTrustProxy(): number | string[] | undefined {
-    const n = this.data.server.trustProxy;
-    if (typeof n === "number") return Number.isInteger(n) && n >= 1 && n <= 10 ? n : undefined;
-    const list = typeof n === "string" ? [n] : n;
-    return Array.isArray(list) && list.length > 0 && list.length <= 16 && list.every(isProxyAddress) ? [...(list as string[])] : undefined;
+    const parsed = TrustProxySchema.safeParse(this.data.server.trustProxy);
+    if (!parsed.success) return undefined;
+    return typeof parsed.data === "number" ? parsed.data : typeof parsed.data === "string" ? [parsed.data] : [...parsed.data];
   }
 
   // Survives restarts so a remote OAuth client (e.g. claude.ai's connector) that already completed

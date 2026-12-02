@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AuthService, resolveAuthToken } from "../../../src/core/auth.js";
@@ -57,6 +57,19 @@ describe("installation machine settings", () => {
     await plan.rollback();
     assert.equal(target.auth.userById("operator")?.hasPin, false);
     assert.equal(target.config.getServerAuthToken(), target.token);
+  });
+
+  it("carries a trustProxy list of proxy addresses through export and import of the server settings", async () => {
+    for (const trustProxy of [["127.0.0.1", "10.0.0.0/8"], "192.0.2.10", 2]) {
+      const name = `proxy-${JSON.stringify(trustProxy).replace(/\W/g, "")}`;
+      await writeFile(join(root, name + ".json"), JSON.stringify({ version: 1, server: { trustProxy }, plugins: {} }));
+      const source = await machine(name);
+      const target = await machine(name + "-target");
+      const server = source.installation.snapshot().files.get("settings/server.json");
+      assert.ok(server, JSON.stringify(trustProxy));
+      await target.installation.prepare(new Map([["settings/server.json", server]]), []).apply();
+      assert.deepEqual(target.config.getServerTrustProxy(), typeof trustProxy === "string" ? [trustProxy] : trustProxy);
+    }
   });
 
   it("never rolls back an external edit after a reverted stage is retried and refused", async () => {

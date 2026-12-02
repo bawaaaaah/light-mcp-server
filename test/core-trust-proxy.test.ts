@@ -31,7 +31,7 @@ describe("server.trustProxy: a count, or the proxies' addresses", () => {
   it("keeps addresses and CIDR networks, IPv4 and IPv6, and drops a list with one bad entry", async () => {
     expect(await read("127.0.0.1")).to.deep.equal(["127.0.0.1"]);
     expect(await read(["127.0.0.1", "10.0.0.0/8", "::1", "fd00::/8"])).to.deep.equal(["127.0.0.1", "10.0.0.0/8", "::1", "fd00::/8"]);
-    for (const bad of [["10.0.0.0/33"], ["127.0.0.1", "proxy.local"], ["::1/129"], ["10.0.0.0/8/1"], [], ["loopback"]]) expect(await read(bad), JSON.stringify(bad)).to.equal(undefined);
+    for (const bad of [["10.0.0.0/33"], ["0.0.0.0/0"], ["::/0"], "::/0", ["127.0.0.1", "proxy.local"], ["::1/129"], ["10.0.0.0/8/1"], [], ["loopback"]]) expect(await read(bad), JSON.stringify(bad)).to.equal(undefined);
   });
 
   it("makes the gateway trust only those addresses", () => {

@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { DEFAULT_ROLES, newMasterToken, RoleSchema, UserSchema, type AuthService, type AuthState, type InstallationSession } from "../../../core/auth.js";
-import type { ConfigStore, PersistedConfigFile } from "../../../core/config-store.js";
+import { TrustProxySchema, type ConfigStore, type PersistedConfigFile } from "../../../core/config-store.js";
 import { say } from "../../../core/lang.js";
 import { ToolVisibilitySchema } from "../../../core/tool-visibility.js";
 import { storedPasskeySchema, type PasskeyService, type StoredPasskey } from "../../../core/passkeys.js";
@@ -25,7 +25,7 @@ const serverSchema = z.strictObject({
   publicUrl: z.url().optional(),
   port: z.number().int().min(0).max(65535).optional(),
   host: z.string().min(1).optional(),
-  trustProxy: z.number().int().min(1).max(10).optional(),
+  trustProxy: TrustProxySchema.optional(),
   security: z.unknown().optional(),
   transports: z.unknown().optional(),
   tools: ToolVisibilitySchema.optional(),
