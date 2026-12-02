@@ -422,12 +422,18 @@ test("Escape and back in the movement look's editor close it alone: the parent e
   await signedInOnShow(page);
   await withLook(page, async () => {
     const parent = await openEditor(page);
-    for (const way of ["Escape", "back"] as const) {
+    for (const way of ["Escape", "Escape from the page", "back"] as const) {
       await parent.getByRole("button", { name: "Nouveau look de mouvement" }).click();
       const child = page.getByRole("dialog", { name: "Nouveau look de mouvement" });
       await expect(child.locator(".look-editor")).toBeVisible();
-      if (way === "Escape") await page.keyboard.press("Escape");
-      else await page.goBack();
+      // from the page (a press on the backdrop): only the window on top takes the key, not the one under it
+      if (way === "Escape from the page") {
+        await expect(child.locator(":focus")).toHaveCount(1); // the child took the focus as it opened
+        await page.mouse.click(3, 3);
+        await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(true);
+      }
+      if (way === "back") await page.goBack();
+      else await page.keyboard.press("Escape");
       await expect(child).toHaveCount(0);
       await expect(parent).toBeVisible();
       await expect(question(page)).toHaveCount(0);
