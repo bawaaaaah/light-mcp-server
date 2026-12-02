@@ -601,6 +601,18 @@ test("a path's stop carried near the bottom of the editor scrolls it progressive
       await page.mouse.move(at.x + at.width / 2, y, { steps: 12 });
       return at.x + at.width / 2;
     };
+    // let go back on its own row: nothing moves, nothing is said
+    const said = page.locator(".path-editor [role=status]");
+    await rows.first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+    const own = (await rows.first().locator(".path-stop-n").boundingBox())!;
+    await page.mouse.move(own.x + own.width / 2, own.y + own.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(own.x + own.width / 2 + 40, own.y + own.height / 2, { steps: 6 });
+    await expect(page.locator(".drag-ghost")).toBeVisible();
+    await page.mouse.up();
+    await expect(page.locator(".drag-ghost")).toHaveCount(0);
+    await expect(said, "no « Arrêt 1 déplacé en 1 »").not.toContainText("déplacé");
+    expect(await stopNames(page)).toEqual(names);
     const x = await carryFirst(700 - 48); // a quarter into the bottom zone
     await expect(page.locator(".drag-ghost")).toHaveText(`1. ${names[0]}`);
     await expect(rows.first(), "the row it left, dimmed").toHaveClass(/carried/);
@@ -626,11 +638,15 @@ test("a path's stop carried near the bottom of the editor scrolls it progressive
     await expect(page.locator(".look-editor"), "the editor stays open: the Escape went to the carry only").toBeVisible();
     await expect(page.getByRole("dialog", { name: /^Abandonner les modifications/ }), "no draft question").toHaveCount(0);
     // carried again and let go down the list: the first stop goes there
-    await carryFirst(700 - 2);
+    // half way into the zone (about 350 px/s): rows go by, then the pointer goes up out of the zone and lets go
+    const x2 = await carryFirst(700 - 32);
     await expect.poll(() => overRow(page), { message: "rows go by under the pointer" }).toBeGreaterThan(8);
+    await page.mouse.move(x2, 350, { steps: 4 });
+    const target = await overRow(page);
+    expect(target, "a row under the pointer").toBeGreaterThan(3);
     await page.mouse.up();
     const after = await stopNames(page);
-    expect(after.indexOf(names[0]!), "the first stop moved down the list").toBeGreaterThan(8);
+    expect(after.indexOf(names[0]!), "the first stop moved to the row it was let go on").toBe(target);
     expect([...after].sort(), "the same stops").toEqual([...names].sort());
     await page.getByRole("button", { name: "Fermer", exact: true }).click();
     await discardDraft(page);
@@ -670,9 +686,9 @@ touchTest("a finger carries a palette chip after a long press (a swipe from it s
     [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
     // carried, then the system takes the touch (pointercancel): put down, nothing added
     await touch("touchStart", x, y);
-    await page.waitForTimeout(800);
+    await page.waitForTimeout(800); // longer than a long press (600 ms)
+    await expect(page.locator(".drag-ghost"), "carried once held").toBeVisible();
     await slide(x, y, 550, 600);
-    await expect(page.locator(".drag-ghost"), "carried").toBeVisible();
     await touch("touchCancel", 550, 600);
     await expect(page.locator(".drag-ghost"), "put down by the cancel").toHaveCount(0);
     await page.waitForTimeout(300);
@@ -708,12 +724,17 @@ touchTest("a finger carries a palette chip after a long press (a swipe from it s
       const grip = (await rows.nth(2).locator(".path-stop-grip").boundingBox())!;
       const first = (await rows.nth(0).boundingBox())!;
       expect(Math.min(grip.width, grip.height), "a grip big enough for a finger").toBeGreaterThanOrEqual(44);
+      const up = (await page.getByRole("button", { name: "Monter l'arrêt 5" }).boundingBox())!;
       const [gx, gy, fx, fy] = [grip.x + grip.width / 2, grip.y + grip.height / 2, first.x + first.width / 2, first.y + first.height / 2];
       await touch("touchStart", gx, gy);
       await slide(gx, gy, fx, fy);
       await expect(rows.nth(0), "the row under the finger, marked").toHaveClass(/over/);
       await touch("touchEnd", fx, fy);
-      await expect.poll(() => stopNames(page)).toEqual([names[2], names[0], names[1], ...names.slice(3)]);
+      // a tap on another row's ↑ right after the drop is a tap: only the drop's own click is eaten
+      await page.waitForTimeout(20);
+      await touch("touchStart", up.x + up.width / 2, up.y + up.height / 2);
+      await touch("touchEnd", up.x + up.width / 2, up.y + up.height / 2);
+      await expect.poll(() => stopNames(page)).toEqual([names[2], names[0], names[1], names[4], names[3], ...names.slice(5)]);
       await page.getByRole("button", { name: "Fermer", exact: true }).click();
       await discardDraft(page);
     });

@@ -317,7 +317,7 @@ export function PathEditor({
     over: (x, y) => setOver(rowAt(x, y)),
     drop: (x, y, { from }) => {
       const to = rowAt(x, y);
-      if (to !== null) move(from, to, false);
+      if (to !== null && to !== from) move(from, to, false); // back on its own row: nothing moved, nothing said
     },
     end: () => setOver(null),
   });
