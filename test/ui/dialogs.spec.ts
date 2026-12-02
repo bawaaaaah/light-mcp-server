@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, test } from "./fixtures.js";
+import { expect, expectNoNativeDialog, NO_NATIVE_DIALOG, test, watchNativeDialogs } from "./fixtures.js";
 import { onceDialog, onDialog } from "./dialogs.js";
 
 /** A page with the markup of `askConfirm`'s window: one question, answered by removing the window. */
@@ -107,14 +107,14 @@ test.describe("the native dialog fixture", () => {
     nativeDialogs.length = 0;
   });
 
-  test("a native confirm on the test's page fails the test", async ({ page }) => {
-    test.fail(); // expected to fail: the fixture's teardown reports the dialog (without the check this test would pass, and so fail)
+  test("records a native prompt, answered with nothing", async ({ page, nativeDialogs }) => {
     await page.setContent("<body></body>");
-    expect(await page.evaluate(() => confirm("Vraiment ?"))).toBe(false);
+    expect(await page.evaluate(() => prompt("Nom ?"))).toBeNull();
+    expect(nativeDialogs).toEqual(["prompt: Nom ?"]);
+    nativeDialogs.length = 0;
   });
 
-  test("a native alert in a context the test opens itself fails the test", async ({ browser }) => {
-    test.fail(); // expected to fail, as above: the contexts a test makes are watched too
+  test("records a native alert in a context the test opens itself", async ({ browser, nativeDialogs }) => {
     const context = await browser.newContext();
     try {
       const page = await context.newPage();
@@ -123,5 +123,65 @@ test.describe("the native dialog fixture", () => {
     } finally {
       await context.close();
     }
+    expect(nativeDialogs).toEqual(["alert: Bonjour"]);
+    nativeDialogs.length = 0;
+  });
+
+  test("the check fails with its message and the dialogs seen, and only then", () => {
+    expect(() => expectNoNativeDialog([])).not.toThrow();
+    let error: unknown;
+    try {
+      expectNoNativeDialog(["confirm: Vraiment ?"]);
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain(NO_NATIVE_DIALOG);
+    expect((error as Error).message).toContain("confirm: Vraiment ?");
+  });
+
+  test("a watch lets go of a context once it is closed", async ({ browser, nativeDialogs }) => {
+    const watch = watchNativeDialogs(browser);
+    try {
+      const before = watch.contexts();
+      const context = await browser.newContext();
+      expect(watch.contexts()).toBe(before + 1);
+      const page = await context.newPage();
+      await page.setContent("<body></body>");
+      await page.evaluate(() => alert("Une fois"));
+      await context.close();
+      expect(watch.contexts()).toBe(before);
+      expect(watch.natives).toEqual(["alert: Une fois"]);
+    } finally {
+      watch.stop();
+    }
+    expect(watch.contexts()).toBe(0);
+    nativeDialogs.length = 0; // the fixture saw it too
+  });
+
+  test("a native confirm on the test's page fails the test", async ({ page }) => {
+    await page.setContent("<body></body>");
+    await page.evaluate(() => void confirm("Vraiment ?"));
+    // declared last, once nothing else can fail: the only failure left is the fixture's check at teardown
+    test.fail();
+  });
+
+  test.describe("a dialog in a beforeAll", () => {
+    test.beforeAll(async ({ browser }) => {
+      // opened and closed within the hook, before any test of this group
+      const context = await browser.newContext();
+      try {
+        const page = await context.newPage();
+        await page.setContent("<body></body>");
+        await page.evaluate(() => void confirm("Avant les tests"));
+      } finally {
+        await context.close();
+      }
+    });
+
+    test("is in the record of the first test", ({ nativeDialogs }) => {
+      expect(nativeDialogs).toEqual(["confirm: Avant les tests"]);
+      nativeDialogs.length = 0;
+    });
   });
 });
