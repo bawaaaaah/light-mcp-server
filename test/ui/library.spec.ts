@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
 import { trackLibrary, type LibraryScenario } from "./command.js";
 import { openPage } from "./nav.js";
 

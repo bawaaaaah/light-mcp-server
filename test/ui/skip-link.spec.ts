@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
 import { loginWithPin } from "./nav.js";
 
 /** The skip link: the first Tab of the page reaches « Aller au contenu », Enter puts the focus on the page itself (main). */

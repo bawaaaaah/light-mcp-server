@@ -1,4 +1,5 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
 import { command } from "./command.js";
 import { openPage } from "./nav.js";
 import { aimAt } from "../../src/plugins/light/venue/aim.js";

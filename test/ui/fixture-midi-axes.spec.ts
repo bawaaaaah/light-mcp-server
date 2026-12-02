@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
 import { openPage } from "./nav.js";
 import type { MappingDraft } from "../../web/src/mappingActions.js";
 

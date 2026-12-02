@@ -1,4 +1,5 @@
-import { expect, test, type Dialog, type Locator, type Page } from "@playwright/test";
+import type { Dialog, Locator, Page } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
 import { openPage } from "./nav.js";
 import type { GoboReference } from "../../src/plugins/light/venue/gobo-reference.js";
 import { MAX_GOBO_IMAGE_BYTES } from "../../src/plugins/light/venue/gobo-limits.js";

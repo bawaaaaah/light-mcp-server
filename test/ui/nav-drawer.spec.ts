@@ -1,4 +1,5 @@
-import { devices, expect, test, webkit, type Browser, type Page } from "@playwright/test";
+import { devices, webkit, type Browser, type Page } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
 import { openPage } from "./nav.js";
 
 /**

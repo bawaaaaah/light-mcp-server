@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
 import { firstFreeAddress } from "../../web/src/patch-space.js";
 import { pressYes } from "./dialogs.js";
 import { openPage } from "./nav.js";

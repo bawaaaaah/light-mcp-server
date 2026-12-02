@@ -8,7 +8,8 @@
  * - a scroll event that moves nothing under the mouse (another scroller, or a scroll position put back), which used to
  *   close the preview as a real scroll does.
  */
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
 
 async function login(page: Page): Promise<void> {
   await page.goto("/");

@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
 import { assertRunDir, writeNewFile } from "../setup/temp-root.js";
 
 /** A 16-bit mono WAV of clicks at `bpm`: the room the fake microphone hears, in a loop. */

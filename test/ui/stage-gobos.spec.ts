@@ -1,5 +1,6 @@
 import { decode, encode } from "@msgpack/msgpack";
-import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
+import type { Page, WebSocketRoute } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
 import { openPage } from "./nav.js";
 import type { LiveBeam } from "../../src/plugins/light/venue/venue.js";
 

@@ -1,4 +1,5 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
 import { SHEET_GUARD_MS } from "../../web/src/preview-first.js";
 import { openPage } from "./nav.js";
 

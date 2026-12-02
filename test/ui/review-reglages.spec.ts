@@ -1,4 +1,5 @@
-import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
+import type { Locator, Page, WebSocketRoute } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
 import { onceDialog } from "./dialogs.js";
 import { openPage } from "./nav.js";
 

@@ -1,4 +1,5 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
 import { loginWithPin, openPage } from "./nav.js";
 import type { FadeRangesView } from "../../src/plugins/light/venue/fade-ranges.js";
 import { parseQxf } from "../../src/plugins/light/venue/qxf-import.js";

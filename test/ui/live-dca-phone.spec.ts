@@ -1,4 +1,5 @@
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import type { Browser, Page } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
 
 /**
  * A DCA on a phone and on a tablet (docs/specs/ui-dashboards.md, decision of 2026-12-01): a phone stays a phone held

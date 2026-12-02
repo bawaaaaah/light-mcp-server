@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
 import { openPage } from "./nav.js";
 
 test("switching channel mode pickers focuses the new search and returns to its button", async ({ page }) => {

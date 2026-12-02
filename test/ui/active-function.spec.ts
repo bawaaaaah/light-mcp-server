@@ -1,4 +1,5 @@
-import { expect, test, type APIRequestContext, type Locator, type Page, type Route } from "@playwright/test";
+import type { APIRequestContext, Locator, Page, Route } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
 import { command, trackLibrary, type LibraryScenario } from "./command.js";
 import { loginWithPin, openPage } from "./nav.js";
 

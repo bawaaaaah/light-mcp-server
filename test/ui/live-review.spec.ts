@@ -1,5 +1,6 @@
 import { onceDialog } from "./dialogs.js";
-import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import type { Browser, BrowserContext, Page } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
 import { command } from "./command.js";
 
 /**

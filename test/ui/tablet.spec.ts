@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
 import { openPage } from "./nav.js";
 
 /** Every page on a tablet, portrait and landscape: nothing wider than the screen (no sideways scroll). */
