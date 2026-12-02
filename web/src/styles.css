@@ -4595,6 +4595,10 @@ button.toggle.on {
   font-size: 0.85rem;
   cursor: grab;
   border-left: 4px solid var(--wc, var(--line));
+  /* a finger held on a chip carries it (usePointerCarry): no text selection nor callout under it */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 .snapshot {
   font-weight: 600;
@@ -7054,6 +7058,24 @@ fieldset.group-lock legend {
 .path-stop-grip {
   cursor: grab;
   color: var(--muted);
+  touch-action: none; /* a finger on the grip carries the stop; elsewhere on the row it scrolls the editor */
+}
+/* a stop carried (pointer events): no text selected on the way, the row it left dimmed */
+.path-stop:has(.path-stop-grip) {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.path-stop.carried {
+  opacity: 0.55;
+}
+@media (pointer: coarse) {
+  .path-stop-grip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 .path-stop-n {
   min-width: 1.6em;

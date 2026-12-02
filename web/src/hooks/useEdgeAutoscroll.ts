@@ -66,8 +66,9 @@ const reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-r
  * pointer drag lasts (mouse, pen or finger). The pointer is followed on the window; a release, a `pointercancel` or
  * Escape ends it. After each scroll step the last pointer move is played again where it went (a captured element, or
  * the element under the pointer): the drag's own move handler places what it carries under the still pointer, nothing
- * else to wire. Opt-in: only the drags that call it scroll (a pad never does). Not for HTML5 drags (draggable): the
- * browser already scrolls near the edges during those, and both together went twice as fast.
+ * else to wire. Opt-in: only the drags that call it scroll (a pad never does). Never for an HTML5 drag (draggable):
+ * the browser scrolls near the edges during those by itself, and both together went twice as fast; a source dropped
+ * elsewhere carries by pointer events instead (usePointerCarry).
  */
 export interface EdgeAutoscrollOptions {
   /** The drag is only `active` once it travelled its own threshold: it scrolls from its first move (no second threshold). */

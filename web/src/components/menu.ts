@@ -148,7 +148,8 @@ export function trapMenuTab(box: HTMLElement | null, e: ReactKeyboardEvent): voi
   }
 }
 
-const LONG_PRESS_MS = 600;
+/** How long a finger is held still for a long press (a menu, or a carry that waits for it). */
+export const LONG_PRESS_MS = 600;
 
 /** The handlers `useContextMenu` gives one row of the list. */
 export interface ContextMenuHandlers {

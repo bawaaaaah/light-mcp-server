@@ -3,13 +3,14 @@
  * docs/specs/engine-effects-timing.md, « Parcours »):
  * - **Zone**: one button per aiming zone (a search list beyond eight); a press aims the look's heads at it (`at.zone`).
  * - **Parcours**: the same buttons add a stop, so do a click on the small plan (a zone, or a point elsewhere), « + Point »
- *   (X/Y/Z), « + Position nommée » and « + Cible »; the stops are reordered by dragging **and** by ↑ / ↓ (touch, keyboard),
+ *   (X/Y/Z), « + Position nommée » and « + Cible »; the stops are reordered by dragging (pointer events: a finger by the
+ *   grip; near an edge the editor scrolls progressively, Escape calls it off) **and** by ↑ / ↓ (touch, keyboard),
  *   with a weight in weighted order and a height for a zone stop; order, part spent travelling, heads together,
  *   staggered (with the move's reverse and shuffle) or each its own. The plan draws the path statically (no animation:
  *   the look's preview is colours only; the real move is seen on the Live's stage); the stops a head cannot reach and
  *   the warnings (speed rule, no-aim zone) come from look.preview, computed by the server as the render does.
  */
-import { useId, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactElement } from "react";
+import { useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import { useT } from "../i18n-context";
 import { SearchPicker } from "./SearchPicker";
 import { stageFrame, stageLayout, type StageXY } from "../stage-frame";
@@ -21,6 +22,13 @@ import type { PositionRow } from "../hooks/usePositions";
 import { PathAxesPad } from "./PathAxesPad";
 import type { Position } from "../hooks/useMotionHeads";
 import type { TargetRow } from "../hooks/useTargets";
+import { usePointerCarry } from "../hooks/usePointerCarry";
+
+/** A stop carried onto another one: where it was, and what the ghost says. */
+interface CarriedStop {
+  from: number;
+  name: string;
+}
 
 type Pt = [number, number];
 export interface PathZone {
@@ -209,7 +217,6 @@ export function PathEditor({
   const [point, setPoint] = useState({ x: "0", y: "2", z: "0" });
   const [pointError, setPointError] = useState(false);
   const [said, setSaid] = useState("");
-  const dragged = useRef<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
   const list = useRef<HTMLOListElement | null>(null);
   const heading = useRef<HTMLHeadingElement | null>(null);
@@ -300,17 +307,28 @@ export function PathEditor({
   };
   const patchStop = (i: number, patch: Partial<PathStopDraft>) => set({ stops: path.stops.map((s, k) => (k === i ? strip({ ...s, ...patch }) : s)) });
 
-  const onDragStart = (i: number) => (e: DragEvent<HTMLLIElement>) => {
-    dragged.current = i;
-    e.dataTransfer.effectAllowed = "move";
-    e.dataTransfer.setData("text/plain", String(i));
+  // a stop carried onto another one (usePointerCarry): near an edge the editor scrolls, progressively; the row under the
+  // pointer is marked, the release there moves the stop
+  const rowAt = (x: number, y: number): number | null => {
+    const row = document.elementFromPoint(x, y)?.closest<HTMLElement>("li[data-stop]");
+    return row && list.current?.contains(row) ? Number(row.dataset.stop) : null;
   };
-  const onDrop = (i: number) => (e: DragEvent<HTMLLIElement>) => {
-    e.preventDefault();
-    const from = dragged.current;
-    dragged.current = null;
-    setOver(null);
-    if (from !== null) move(from, i, false);
+  const stopCarry = usePointerCarry<CarriedStop>(list, {
+    over: (x, y) => setOver(rowAt(x, y)),
+    drop: (x, y, { from }) => {
+      const to = rowAt(x, y);
+      if (to !== null) move(from, to, false);
+    },
+    end: () => setOver(null),
+  });
+  /**
+   * A press on a stop's row: a mouse or a pen takes it anywhere but its fields and buttons; a finger by its grip only (the
+   * rest of the row scrolls the editor under a swipe).
+   */
+  const pressStop = (item: CarriedStop) => (e: ReactPointerEvent) => {
+    const at = e.target as Element;
+    if (e.pointerType === "touch" ? !at.closest(".path-stop-grip") : at.closest("input, button, select, textarea, label, a")) return;
+    stopCarry.press(e, item);
   };
   const addPoint = () => {
     const [x, y, z] = [typedNumber(point.x), typedNumber(point.y), typedNumber(point.z)];
@@ -413,17 +431,14 @@ export function PathEditor({
             const n = i + 1;
             const cut = reach(i);
             if (synchronized && i !== outcomeIndex) return null;
+            const item = { from: i, name: `${n}. ${stopName(s, i)}` };
             return (
               <li
                 key={i}
-                className={`path-stop${s.axes ? " path-stop-axes" : ""}${over === i ? " over" : ""}`}
+                className={`path-stop${s.axes ? " path-stop-axes" : ""}${over === i ? " over" : ""}${stopCarry.carried?.from === i ? " carried" : ""}`}
                 data-testid="path-stop"
-                draggable={!synchronized}
-                onDragStart={onDragStart(i)}
-                onDragOver={(e) => (e.preventDefault(), setOver(i))}
-                onDragLeave={() => setOver((o) => (o === i ? null : o))}
-                onDragEnd={() => (setOver(null), (dragged.current = null))}
-                onDrop={onDrop(i)}
+                data-stop={i}
+                {...(!synchronized && { ...stopCarry.source(item), onPointerDown: pressStop(item) })}
               >
                 {!synchronized && <span className="path-stop-grip" title={p.drag} aria-hidden="true">⠿</span>}
                 <span className="path-stop-n" aria-hidden="true">
@@ -490,6 +505,11 @@ export function PathEditor({
             );
           })}
         </ol>
+      )}
+      {stopCarry.carried && (
+        <div ref={stopCarry.ghost} className="drag-ghost" aria-hidden>
+          {stopCarry.carried.name}
+        </div>
       )}
       </>}
       {axes && axesIndex !== null && (

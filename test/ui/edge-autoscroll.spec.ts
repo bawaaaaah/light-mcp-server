@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { openPage } from "./nav.js";
+import { discardDraft } from "./dialogs.js";
 
 /**
  * Edge autoscroll while dragging (docs/specs/ui-dashboards.md, « Défilement près des bords »): a widget held near the
@@ -63,14 +64,16 @@ const settled = (page: Page) =>
     };
     requestAnimationFrame(f);
   }));
-/** How fast the page scrolls now (px/s), measured frame by frame in the page over `ms`. */
-const speedOver = (page: Page, ms: number) =>
-  page.evaluate((span) => new Promise<number>((done) => {
+/** How fast the page (or the element `selector` names) scrolls now (px/s), measured frame by frame in the page over `ms`. */
+const speedOver = (page: Page, ms: number, selector?: string) =>
+  page.evaluate(([span, sel]) => new Promise<number>((done) => {
+    const el = sel ? document.querySelector(sel) : null;
+    const top = () => (el ? el.scrollTop : window.scrollY);
     const t0 = performance.now();
-    const y0 = window.scrollY;
-    const f = () => (performance.now() - t0 < span ? requestAnimationFrame(f) : done(((window.scrollY - y0) / (performance.now() - t0)) * 1000));
+    const y0 = top();
+    const f = () => (performance.now() - t0 < span ? requestAnimationFrame(f) : done(((top() - y0) / (performance.now() - t0)) * 1000));
     requestAnimationFrame(f);
-  }), ms);
+  }), [ms, selector] as const);
 const saved = async (page: Page, id: string) => (await api<{ id: string; widgets: W[] }[]>(page, "dashboard.list")).find((d) => d.id === DASH)?.widgets.find((w) => w.id === id);
 const savedY = async (page: Page, id: string) => (await saved(page, id))?.y;
 
@@ -476,6 +479,234 @@ touchTest("a widget held by a finger near the bottom edge scrolls the page once 
     await touch("touchEnd", x, 696);
     await saveLayout(page);
     expect(await savedY(page, "grab")).toBe(FLOOR);
+  } finally {
+    await api(page, "dashboard.delete", { id: DASH }).catch(() => undefined);
+  }
+});
+
+/**
+ * The palette chip carried onto the grid and a path's stop carried onto another one: pointer events, not HTML5 drags,
+ * so they get the same progressive edge scroll as the other drags (useEdgeAutoscroll through usePointerCarry), and
+ * never the browser's own one on top (it went twice as fast). Escape calls them off; the click that ends a carry adds
+ * nothing.
+ */
+test.describe("carried by pointer events: palette chips and path stops", () => {
+  const chipOf = (page: Page) => page.locator(".palette .chips:not(.bound) .chip").first();
+  const cells = (page: Page) => page.locator(".dgrid .cell");
+
+  test.afterEach(async ({ page }) => {
+    await api(page, "dashboard.delete", { id: DASH }).catch(() => undefined);
+  });
+
+  test("a palette chip carried near the bottom edge scrolls the page progressively (never twice as fast), and drops where it is let go", async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 640 });
+    await login(page);
+    await tallDashboard(page);
+    await editLayout(page);
+    const chip = chipOf(page);
+    expect(await chip.getAttribute("draggable"), "no HTML5 drag: the browser's own edge scroll stays out").toBeNull();
+    const before = await cells(page).count();
+    const box = (await chip.boundingBox())!;
+    const start = await scrollY(page);
+    // the band the page shows under its sticky bars (the pinned edit tools): its bottom zone is 64 px, or a fifth of it
+    const covered = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop));
+    const zone = Math.min(64, (640 - covered) * 0.2);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(600, 640 - zone * 0.75, { steps: 12 }); // a quarter into the bottom zone
+    await expect(page.locator(".drag-ghost"), "the chip's ghost follows the pointer").toHaveText((await chip.textContent())!);
+    const shallow = await speedOver(page, 500);
+    await page.mouse.move(600, 640 - 2, { steps: 2 }); // on the edge
+    const edge = await speedOver(page, 400);
+    expect(shallow, "px/s, entering the zone: slow").toBeGreaterThan(10);
+    expect(shallow, "px/s, entering the zone: slow").toBeLessThan(400);
+    expect(edge, "px/s, on the edge: fast").toBeGreaterThan(900);
+    expect(edge, "px/s, on the edge: the top speed, not doubled by the browser's own").toBeLessThan(1600);
+    expect(await scrollY(page)).toBeGreaterThan(start + 300);
+    // let go over the grid, in the middle of what the page shows
+    await page.mouse.move(600, (covered + 640) / 2, { steps: 4 });
+    await page.mouse.up();
+    await expect(page.locator(".drag-ghost")).toHaveCount(0);
+    await expect(cells(page), "one widget: the click that ends the carry adds no second one").toHaveCount(before + 1);
+    await saveLayout(page);
+    const added = (await api<{ id: string; widgets: W[] }[]>(page, "dashboard.list")).find((d) => d.id === DASH)!.widgets.filter((w) => w.id !== "grab" && w.id !== "floor");
+    expect(added).toHaveLength(1);
+    expect(added[0]!.y, "dropped down where the page scrolled to").toBeGreaterThan(4);
+  });
+
+  test("Escape calls a carried chip off: nothing dropped, nothing added by the release", async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 640 });
+    await login(page);
+    await tallDashboard(page);
+    await editLayout(page);
+    const chip = chipOf(page);
+    const before = await cells(page).count();
+    const box = (await chip.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    const covered = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop));
+    await page.mouse.move(600, (covered + 640) / 2, { steps: 8 }); // over the grid, under the pinned tools
+    await expect(page.locator(".drag-ghost")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".drag-ghost"), "put down").toHaveCount(0);
+    await expect(page.locator("[data-edge-autoscroll][role=status]"), "said to a screen reader").toHaveText("Glisser annulé.");
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    await expect(cells(page)).toHaveCount(before);
+    await expect(page.locator(".dgrid.editing"), "still arranging: the Escape went to the carry only").toBeVisible();
+  });
+});
+
+/** A look whose move follows a path of `n` points (« Point (i ; 0 ; 0) »), on the moving head; everything put back after. */
+async function withPathLook(page: Page, n: number, body: () => Promise<void>): Promise<void> {
+  const spot = (await api<{ id: string; position?: unknown; mount?: string }[]>(page, "venue.fixture.list")).find((f) => f.id === "spot")!;
+  await api(page, "venue.fixture.put", { fixture: { ...spot, position: { x: 0, y: 1, z: 5 }, mount: "hung" } });
+  await api(page, "venue.canvas.put", { canvas: { id: "carry-canvas", name: "Glisser lyre", topology: "line", cells: 1, render: [{ from: 0, to: 0, targets: [{ fixture: "spot", head: -1 }] }] } });
+  const stops = Array.from({ length: n }, (_, i) => ({ point: { x: i, y: 0, z: 0 } }));
+  await api(page, "look.put", { look: { id: "carry-look", name: "Glisser parcours", canvas: "carry-canvas", technique: { kind: "plat", color: "#ffffff" }, move: { shape: "fixe", at: { path: { stops, order: "loop", travel: 0.5, heads: "ensemble" } } } } });
+  try {
+    await body();
+  } finally {
+    await api(page, "look.delete", { id: "carry-look", force: true });
+    await api(page, "venue.canvas.delete", { id: "carry-canvas", force: true });
+    await api(page, "venue.fixture.put", { fixture: spot });
+  }
+}
+
+async function openPathEditor(page: Page): Promise<void> {
+  await openPage(page, "Show", true);
+  await page.getByRole("button", { name: "Modifier Glisser parcours" }).click();
+  await expect(page.locator(".look-editor").getByTestId("path-stop").first()).toBeVisible();
+}
+const stopNames = (page: Page) => page.getByTestId("path-stop").locator(".path-stop-name > span:first-child").allTextContents();
+const overRow = (page: Page) => page.locator(".path-stop.over").evaluateAll((els) => (els[0] ? Number((els[0] as HTMLElement).dataset.stop) : -1));
+const backdropTop = (page: Page) => page.locator(".modal-backdrop").evaluate((el) => el.scrollTop);
+
+test("a path's stop carried near the bottom of the editor scrolls it progressively, the row under the still pointer follows, Escape calls it off, a release moves it", async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 700 });
+  await login(page);
+  await withPathLook(page, 24, async () => {
+    await openPathEditor(page);
+    const rows = page.getByTestId("path-stop");
+    await expect(rows).toHaveCount(24);
+    expect(await rows.first().getAttribute("draggable"), "no HTML5 drag").toBeNull();
+    const names = await stopNames(page);
+    /** Presses the first stop, brought to the middle of the window, and carries it to `y`. */
+    const carryFirst = async (y: number) => {
+      await rows.first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+      const at = (await rows.first().locator(".path-stop-n").boundingBox())!;
+      await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(at.x + at.width / 2, y, { steps: 12 });
+      return at.x + at.width / 2;
+    };
+    const x = await carryFirst(700 - 48); // a quarter into the bottom zone
+    await expect(page.locator(".drag-ghost")).toHaveText(`1. ${names[0]}`);
+    await expect(rows.first(), "the row it left, dimmed").toHaveClass(/carried/);
+    const shallow = await speedOver(page, 500, ".modal-backdrop");
+    await page.mouse.move(x, 700 - 2, { steps: 2 });
+    const firstOver = await overRow(page);
+    const edge = await speedOver(page, 300, ".modal-backdrop");
+    expect(shallow, "px/s, entering the zone: slow").toBeGreaterThan(10);
+    expect(shallow, "px/s, entering the zone: slow").toBeLessThan(400);
+    expect(edge, "px/s, on the edge: fast").toBeGreaterThan(900);
+    expect(edge, "px/s, on the edge: the top speed, not doubled").toBeLessThan(1600);
+    // the editor scrolled under the still pointer: the row marked is the one under it now (a move played again)
+    await expect.poll(() => overRow(page), { message: "the marked row follows the scroll" }).toBeGreaterThan(firstOver);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".drag-ghost"), "put down").toHaveCount(0);
+    await expect(page.locator(".path-stop.over"), "no row marked").toHaveCount(0);
+    const stopped = await backdropTop(page);
+    await page.waitForTimeout(300);
+    expect((await backdropTop(page)) - stopped, "the scroll stopped").toBeLessThan(40);
+    await page.mouse.up();
+    await page.waitForTimeout(200);
+    expect(await stopNames(page), "nothing moved").toEqual(names);
+    await expect(page.locator(".look-editor"), "the editor stays open: the Escape went to the carry only").toBeVisible();
+    await expect(page.getByRole("dialog", { name: /^Abandonner les modifications/ }), "no draft question").toHaveCount(0);
+    // carried again and let go down the list: the first stop goes there
+    await carryFirst(700 - 2);
+    await expect.poll(() => overRow(page), { message: "rows go by under the pointer" }).toBeGreaterThan(8);
+    await page.mouse.up();
+    const after = await stopNames(page);
+    expect(after.indexOf(names[0]!), "the first stop moved down the list").toBeGreaterThan(8);
+    expect([...after].sort(), "the same stops").toEqual([...names].sort());
+    await page.getByRole("button", { name: "Fermer", exact: true }).click();
+    await discardDraft(page);
+  });
+});
+
+touchTest("a finger carries a palette chip after a long press (a swipe from it scrolls the page), and a path's stop by its grip (a swipe on the row scrolls the editor)", async ({ page, browserName }) => {
+  touchTest.skip(browserName !== "chromium", "real touches through the Chrome DevTools Protocol");
+  await login(page);
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", tx: number, ty: number) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: tx, y: ty, id: 1 }] });
+  /** A finger from (x0, y0) to (x1, y1), by steps of about 10 px. */
+  const slide = async (x0: number, y0: number, x1: number, y1: number) => {
+    const n = Math.max(2, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 10));
+    for (let k = 1; k <= n; k++) await touch("touchMove", x0 + ((x1 - x0) * k) / n, y0 + ((y1 - y0) * k) / n);
+  };
+  try {
+    await tallDashboard(page);
+    await editLayout(page);
+    const chip = page.locator(".palette .chips:not(.bound) .chip").first();
+    const before = await page.locator(".dgrid .cell").count();
+    let box = (await chip.boundingBox())!;
+    let [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    // a swipe up from a chip scrolls (the pinned edit tools, or the page): nothing carried, nothing added
+    const scrolled = () => page.evaluate(() => window.scrollY + (document.querySelector(".dash-top.pinned")?.scrollTop ?? 0));
+    const start = await scrolled();
+    await touch("touchStart", x, y);
+    await slide(x, y, x, y - 200);
+    await touch("touchEnd", x, y - 200);
+    await expect.poll(scrolled, { message: "scrolled under the swipe" }).toBeGreaterThan(start + 50);
+    await expect(page.locator(".drag-ghost")).toHaveCount(0);
+    await expect(page.locator(".dgrid .cell")).toHaveCount(before);
+    // held still, then carried onto the grid
+    await page.evaluate(() => document.querySelector(".dash-top.pinned")?.scrollTo({ top: 0, behavior: "instant" }));
+    await expect.poll(scrolled).toBe(start);
+    box = (await chip.boundingBox())!;
+    [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await touch("touchStart", x, y);
+    await page.waitForTimeout(800); // longer than a long press (600 ms)
+    await expect(page.locator(".drag-ghost"), "carried once held").toBeVisible();
+    const held = await scrolled();
+    await slide(x, y, 550, 600);
+    await settled(page);
+    expect(await scrolled(), "the finger carrying a chip pans nothing").toBe(held);
+    await touch("touchEnd", 550, 600);
+    await expect(page.locator(".dgrid .cell"), "one widget added").toHaveCount(before + 1);
+    await saveLayout(page);
+    await api(page, "dashboard.delete", { id: DASH });
+
+    await withPathLook(page, 12, async () => {
+      await openPathEditor(page);
+      const rows = page.getByTestId("path-stop");
+      const names = await stopNames(page);
+      // a swipe on a row (not its grip) scrolls the editor, moves nothing
+      await rows.nth(4).evaluate((el) => el.scrollIntoView({ block: "center" }));
+      const name = (await rows.nth(4).locator(".path-stop-name").boundingBox())!;
+      const top = await backdropTop(page);
+      const [nx, ny] = [name.x + 10, name.y + name.height / 2];
+      await touch("touchStart", nx, ny);
+      await slide(nx, ny, nx, ny - 150);
+      await touch("touchEnd", nx, ny - 150);
+      await expect.poll(() => backdropTop(page), { message: "the editor scrolled under the swipe" }).toBeGreaterThan(top + 30);
+      expect(await stopNames(page)).toEqual(names);
+      // the third stop's grip carried onto the first row
+      await rows.nth(1).evaluate((el) => el.scrollIntoView({ block: "center" }));
+      const grip = (await rows.nth(2).locator(".path-stop-grip").boundingBox())!;
+      const first = (await rows.nth(0).boundingBox())!;
+      expect(Math.min(grip.width, grip.height), "a grip big enough for a finger").toBeGreaterThanOrEqual(44);
+      const [gx, gy, fx, fy] = [grip.x + grip.width / 2, grip.y + grip.height / 2, first.x + first.width / 2, first.y + first.height / 2];
+      await touch("touchStart", gx, gy);
+      await slide(gx, gy, fx, fy);
+      await expect(rows.nth(0), "the row under the finger, marked").toHaveClass(/over/);
+      await touch("touchEnd", fx, fy);
+      await expect.poll(() => stopNames(page)).toEqual([names[2], names[0], names[1], ...names.slice(3)]);
+      await page.getByRole("button", { name: "Fermer", exact: true }).click();
+      await discardDraft(page);
+    });
   } finally {
     await api(page, "dashboard.delete", { id: DASH }).catch(() => undefined);
   }

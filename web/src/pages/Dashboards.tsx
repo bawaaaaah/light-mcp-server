@@ -35,7 +35,9 @@ import { alertLines, cleared, dismissed, dropReads, failed, failuresTogether, la
 import type { ChannelFader, Glide, Group, LightState, Look, Tempo, SongState, WidgetEnv } from "../widgets/env";
 import { WidgetView } from "../widgets/registry";
 import { ManyEditor, WidgetEditor } from "../widgets/WidgetEditor";
-import { DRAG_TYPE, Palette } from "../widgets/Palette";
+import { Palette, type PaletteItem } from "../widgets/Palette";
+import { usePointerCarry } from "../hooks/usePointerCarry";
+import { LONG_PRESS_MS } from "../components/menu";
 import { launchNotes, SubLookWarnings, type LookLaunch } from "../components/SubLookStatus";
 import { askConfirm } from "../components/AskConfirm";
 import { PHONE_QUERY } from "../media";
@@ -161,7 +163,6 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
    * holds or drags anyway (momentary buttons, faders, the XY pad); the click that ends it is eaten.
    */
   const press$ = useRef<{ timer: number; x: number; y: number; fired: boolean } | null>(null);
-  const LONG_PRESS_MS = 600;
 
   // ---- layout editing: drag to move, corners to resize, on a grid of quarter cells
   /** Magnetic grid: moves and sizes go by whole cells; off, by quarters. Remembered by this browser. */
@@ -200,7 +201,6 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
    * The rows shown under the widgets would otherwise follow the held one down, and the page would scroll 8 rows past it.
    */
   const [heldRows, setHeldRows] = useState(0);
-  // (a palette chip is an HTML5 drag: the browser scrolls near the edges by itself)
   /** The pointer that pressed the held widget: the one the scroll follows. */
   const heldPointer = useRef<number | undefined>(undefined);
   useEdgeAutoscroll(gridRef, holding, { onCancel: () => cancelDrag(), pointerId: heldPointer.current });
@@ -473,13 +473,21 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     update((d) => ({ ...d, widgets: added(d, kind, id, at, target) }));
     setSelected(id);
   };
-  /** The grid cell under a drop, snapped. */
-  const dropAt = (e: React.DragEvent) => {
-    const grid = gridRef.current!;
+  /** The grid cell under a drop at (`x`, `y`) in client pixels, snapped. */
+  const dropAt = (grid: HTMLElement, x: number, y: number) => {
     const r = grid.getBoundingClientRect();
     const rh = Number.parseFloat(getComputedStyle(grid).gridAutoRows) * SUB;
-    return dropCell(e.clientX - r.left, e.clientY - r.top, r.width / (dash?.columns ?? 12), rh, step);
+    return dropCell(x - r.left, y - r.top, r.width / (dash?.columns ?? 12), rh, step);
   };
+  // a palette chip carried onto the grid: near an edge the page scrolls, progressively (usePointerCarry); dropped only
+  // on the grid itself, not on what sticks over it once scrolled (the header, the pinned tools)
+  const chip = usePointerCarry<PaletteItem>(gridRef, {
+    drop: (x, y, item) => {
+      const grid = gridRef.current;
+      if (!grid || !edit || !grid.contains(document.elementFromPoint(x, y))) return;
+      addWidget(item.kind, dropAt(grid, x, y), item.target);
+    },
+  });
   // ---- dashboards themselves: the current one is saved first, then the action applies
   const reloadDashboards = async (select?: string) => {
     const list = mine(await cmd<Dashboard[]>("dashboard.list"));
@@ -808,7 +816,12 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
           </div>
         </section>
       )}
-      {edit && dash && <Palette looks={looks} snapshots={snapshots} positions={positions} search={paletteSearch} onSearch={setPaletteSearch} onAdd={(kind, target) => addWidget(kind, undefined, target)} />}
+      {edit && dash && <Palette looks={looks} snapshots={snapshots} positions={positions} search={paletteSearch} onSearch={setPaletteSearch} onAdd={(kind, target) => addWidget(kind, undefined, target)} carry={(item) => chip.source(item, { hold: true })} />}
+      {chip.carried && (
+        <div ref={chip.ghost} className="drag-ghost" aria-hidden>
+          {chip.carried.name}
+        </div>
+      )}
 
       {edit && many.length > 1 && (
         <ManyEditor
@@ -858,14 +871,6 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
           onLostPointerCapture={endDrag} // the capture taken away (the system, a pen out of range): the drag is over
-          onDragOver={(e) => edit && e.dataTransfer.types.includes(DRAG_TYPE) && e.preventDefault()}
-          onDrop={(e) => {
-            const raw = e.dataTransfer.getData(DRAG_TYPE);
-            if (!edit || !raw) return;
-            e.preventDefault();
-            const { kind, target } = JSON.parse(raw) as { kind: WidgetKind; target?: string };
-            addWidget(kind, dropAt(e), target);
-          }}
         >
           {(narrow && !edit ? [...dash.widgets].sort((a, b) => a.y - b.y || a.x - b.x) : dash.widgets).map((w) => (
             <div
