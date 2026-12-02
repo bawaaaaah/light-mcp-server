@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactElement 
 import { createPortal } from "react-dom";
 import { ApiError, cmd } from "../api";
 import { useT } from "../i18n-context";
+import { controlsNoHead, padTarget } from "../pad-target";
 import { useMotionHeads, type MotionHead, type MotionTarget, type Position } from "../hooks/useMotionHeads";
 import { isFrench, quoted } from "../typography";
 import { pressesLeft } from "../motionPresses";
@@ -156,7 +157,9 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
     span !== undefined && b !== null && (["pan", "tilt"] as const).every((axis) => Math.abs(a[axis] - b[axis]) <= (1.5 * span.step[axis]) / span.travel[axis]);
   /** A value moved by an arrow, on the pad's grid: within the travel, or on a correction pad within its span and on the output's own steps. */
   const moved = (axis: Axis, v: number): number => (span ? onPad(span, axis, v) : clamp(v));
-  const target: MotionTarget = fixture ? { fixtures: [fixture] } : group ? { group } : {};
+  const target: MotionTarget = padTarget(fixture, group);
+  // a head asked but not known yet (the guided calibration before its list is read): an empty target would mean every head
+  const noHead = controlsNoHead(target);
   const { heads: scopedHeads, loaded, refresh, markGesture } = useMotionHeads(target);
   // « Figer les lyres » (T26): every targeted head frozen hard → the pad is off, with the reason and « Défiger »; frozen
   // soft → the pad still moves them; some frozen hard on a group → the others move (decision U1), those stay
@@ -463,7 +466,7 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
   };
 
   const runMotion = async (name: "position.releaseTop" | "position.home" | "position.rest.set" | "position.rest.clear", args: Record<string, unknown> = {}): Promise<void> => {
-    if (inert) return; // arranging: a key on a button acts no more than a press
+    if (inert || noHead) return; // arranging: a key on a button acts no more than a press
     const actionTarget = cloneTarget(targetRef.current);
     startDirect();
     try {
@@ -991,7 +994,7 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
         <button
           ref={releaseButton}
           title={t.releaseTopHelp}
-          disabled={disabled || !canRelease}
+          disabled={disabled || noHead || !canRelease}
           onFocus={() => {
             releaseFocusAt.current = Date.now();
           }}
@@ -1002,7 +1005,7 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
         >
           {t.releaseTop}
         </button>
-        <button title={t.homeHeadsHelp} disabled={disabled} onClick={() => void runMotion("position.home")}>
+        <button title={t.homeHeadsHelp} disabled={disabled || noHead} onClick={() => void runMotion("position.home")}>
           {t.homeHeads}
         </button>
         </>
