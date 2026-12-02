@@ -155,8 +155,8 @@ test.describe("on a touch phone", () => {
     await page.getByRole("button", { name: "Importer une installation" }).click();
     const dialog = page.getByRole("dialog", { name: "Importer une installation" });
     const box = (await dialog.getByRole("button", { name: "⤒ Choisir un fichier .lightinstall", exact: true }).boundingBox())!;
-    expect(box.height).toBeGreaterThanOrEqual(43.5);
-    expect(box.width).toBeGreaterThanOrEqual(43.5);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(box.width).toBeGreaterThanOrEqual(44);
   });
 });
 

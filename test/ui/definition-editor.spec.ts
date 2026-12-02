@@ -1016,8 +1016,8 @@ test.describe("on a touch phone", () => {
     await editor.getByRole("button", { name: "Vérifier avant d’enregistrer" }).click();
     for (const name of ["Modifier pour tous", "Copie pour ce lieu"]) {
       const box = (await editor.getByRole("button", { name, exact: true }).boundingBox())!;
-      expect(box.height, `${name}: height`).toBeGreaterThanOrEqual(43.5);
-      expect(box.width, `${name}: width`).toBeGreaterThanOrEqual(43.5);
+      expect(box.height, `${name}: height`).toBeGreaterThanOrEqual(44);
+      expect(box.width, `${name}: width`).toBeGreaterThanOrEqual(44);
     }
   });
 });
