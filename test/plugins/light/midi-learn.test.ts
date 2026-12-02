@@ -41,6 +41,26 @@ describe("midi.learn: the next message as a mapping input", () => {
     expect(await learnt).to.deep.equal({ input: { type: "cc", channel: 2, number: 17, port: "Web MIDI · test" } });
   });
 
+  it("keeps one listening per client: a new one replaces the one before, and none stays registered", async () => {
+    const p = plugin();
+    const base = p.hub.listenerCount("message");
+    const as = (connection: string) => ({ ...systemContext(), connection });
+    const listen = (connection: string) => p.commands.invoke("midi.learn", { timeoutMs: 60000 }, as(connection));
+    // a client gives up and listens again, ten times: each replaces the previous one, which is refused
+    const refused: unknown[] = [];
+    for (let k = 0; k < 10; k++) listen("tab-1").catch((e: Error) => refused.push(e.message));
+    expect(p.hub.listenerCount("message")).to.equal(base + 1);
+    await new Promise((r) => setImmediate(r));
+    expect(refused).to.have.length(9);
+    // another client's listening is its own
+    const other = listen("tab-2");
+    expect(p.hub.listenerCount("message")).to.equal(base + 2);
+    await p.commands.invoke("midi.in", { port: "Web MIDI · test", bytes: [0x90, 50, 100] }, systemContext());
+    expect(await other).to.deep.equal({ input: { type: "note", channel: 1, number: 50, port: "Web MIDI · test" } });
+    // both heard, and gone from the hub
+    expect(p.hub.listenerCount("message")).to.equal(base);
+  });
+
   it("requires the movement right to save a MIDI action that sets a position", async () => {
     const p = plugin();
     const mapping = { id: "pan", input: { type: "cc", channel: 1, number: 7 }, on: { command: "position.set", args: { fixtures: ["spot"] } }, levelArg: "pan" };

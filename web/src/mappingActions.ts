@@ -210,7 +210,8 @@ export interface MappingEditorState {
 /**
  * Whether the editor's state differs from the one it opened with, as a save would write it (docs/specs/ui-dashboards.md,
  * « Fermeture et brouillon »): an absent threshold is 0 and an absent encoding is « absolute » (what the fields show), and
- * a typed step counts only for a relative position axis (a save ignores it otherwise). Everything else compares as typed.
+ * a typed step counts only for a relative position axis, the colour group only for a colour action and the wheel range only
+ * for a pitch bend driving a level (a save ignores them otherwise). Everything else compares as typed.
  */
 export function mappingEditorChanged(now: MappingEditorState, opened: MappingEditorState): boolean {
   const comparable = ({ m, action, target, colourGroup, stepPercent, range }: MappingEditorState) => {
@@ -219,9 +220,10 @@ export function mappingEditorChanged(now: MappingEditorState, opened: MappingEdi
       m: { ...m, threshold: m.threshold ?? 0, input: { ...m.input, encoding } },
       action,
       target,
-      colourGroup,
+      // what a save writes only for these: the group of a colour mapping, the range of a wheel driving a level
+      colourGroup: action === "colour" ? colourGroup : "",
       stepPercent: isPositionAxis(action) && isRelativeCc(encoding) ? stepPercent : "",
-      range,
+      range: m.input.type === "pitchbend" && m.input.port !== OS2L_PORT && !isPositionAxis(action) && isLevelAction(action) ? range : "",
     };
   };
   return !sameDraft(comparable(now), comparable(opened));

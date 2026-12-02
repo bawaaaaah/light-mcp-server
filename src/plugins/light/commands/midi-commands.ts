@@ -86,6 +86,8 @@ const MidiBytes = z.array(z.number().int().min(0).max(255)).min(1).max(3);
 
 export function registerMidiCommands(reg: CommandRegistry, s: MidiServices): void {
   const reloadMappings = () => s.mapper.setMappings(s.mappings.list());
+  /** The listening each client has under way (midi.learn), to cancel when it starts another. */
+  const learners = new Map<string, (why: string) => void>();
 
   reg.register({
     name: "midi.status",
@@ -362,12 +364,22 @@ export function registerMidiCommands(reg: CommandRegistry, s: MidiServices): voi
     readOnly: true,
     profiles: ["setup"],
     schema: z.object({ timeoutMs: z.number().int().min(500).max(60000).default(10000), inputType: z.literal("cc").optional() }),
-    run: ({ timeoutMs, inputType }) =>
+    run: ({ timeoutMs, inputType }, ctx) =>
       new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
+        // one listening per client (its live connection, else its name): a new one replaces the one before, which a client that
+        // gave up (Escape, « Fermer ») would otherwise leave registered until its timeout
+        const client = ctx.connection ?? ctx.who ?? ctx.origin;
+        learners.get(client)?.(say("remplacé par un nouvel apprentissage", "replaced by a new listening"));
+        const end = (): void => {
+          clearTimeout(timer);
           s.hub.off("message", handler);
-          reject(new Error(say("aucun message MIDI reçu", "no MIDI message received")));
-        }, timeoutMs);
+          if (learners.get(client) === cancel) learners.delete(client);
+        };
+        const cancel = (why: string): void => {
+          end();
+          reject(new Error(why));
+        };
+        const timer = setTimeout(() => cancel(say("aucun message MIDI reçu", "no MIDI message received")), timeoutMs);
         const handler = (m: HubMessage) => {
           const msg = m.msg;
           if (inputType === "cc" && (msg.type !== "cc" || m.port === OS2L_PORT)) return;
@@ -378,10 +390,10 @@ export function registerMidiCommands(reg: CommandRegistry, s: MidiServices): voi
           // the wheel: the mapper ignores the number, 0 keeps one input key per channel
           else if (msg.type === "pitchbend") input = { type: "pitchbend", channel: msg.channel, number: 0, port: m.port };
           if (!input) return;
-          clearTimeout(timer);
-          s.hub.off("message", handler);
+          end();
           resolve({ input });
         };
+        learners.set(client, cancel);
         s.hub.on("message", handler);
       }),
   });
