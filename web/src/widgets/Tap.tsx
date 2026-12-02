@@ -33,8 +33,10 @@ export function TapWidget({ env }: WidgetProps): ReactElement {
     if (mic.on) microphone.stop();
     void run("tempo.set", { bpm: Math.round(bpm * 10) / 10, source: "manual" });
   };
+  // Ableton plays but its clock is not followed: « ↺ » is offered, and a narrow Tap gives it the microphone's room
+  const toMidi = Boolean(tempo && tempo.source !== "midi" && tempo.clock);
   return (
-    <div className="fill tap-cell">
+    <div className={`fill tap-cell${toMidi ? " with-midi" : ""}`}>
       <button className="fill tap" {...locked("commands:tempo")} onClick={() => void run("tempo.tap")}>
         {t.tap} <span className={`beat ${tempo && Math.floor(tempo.beats) % 2 === 0 ? "even" : ""}`} />
         {tempo?.clockMissing && (
@@ -63,7 +65,7 @@ export function TapWidget({ env }: WidgetProps): ReactElement {
         }}
       />
       {/* Ableton plays but its clock is not followed (a tempo typed or tapped, the DJ): one press gives it the lead back */}
-      {tempo && tempo.source !== "midi" && tempo.clock && (
+      {toMidi && (
         <button
           className="to-midi"
           {...locked("commands:tempo")}

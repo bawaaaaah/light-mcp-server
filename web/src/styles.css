@@ -5224,9 +5224,15 @@ fieldset.checklist .checklist-search {
     padding: 0 0.35em;
   }
 }
-/* too narrow for all four: Tap, the BPM and « ↺ » first; widened, the microphone comes back */
+/* too narrow for all four: Tap, the BPM and « ↺ » first; widened, the microphone comes back. « ↺ », 44 px wide to a
+   finger, takes the microphone's room sooner (a Tap of 2 phone columns) */
 @container (max-width: 11em) {
   .tap-cell > .mic {
+    display: none;
+  }
+}
+@container (max-width: 14em) {
+  .tap-cell.with-midi > .mic {
     display: none;
   }
 }
@@ -8031,8 +8037,11 @@ button.position-button.on {
   line-height: 1.3;
   box-shadow: 0 4px 16px #0008;
 }
+/* to the finger, the Tap's small buttons are 44 px wide too: the touch floor gives every button its height only, and a
+   narrow Tap's « ↺ » (its word hidden) shrank to 25 px */
 @media (pointer: coarse), (max-width: 600px) {
-  .tap-cell > .mic {
+  .tap-cell > .mic,
+  .tap-cell > .to-midi {
     min-width: 44px;
   }
 }

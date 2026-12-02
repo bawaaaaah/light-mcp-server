@@ -212,6 +212,56 @@ test("a short upright phone screen (390 x 480) keeps the upright layout: 4 colum
   }
 });
 
+test("at 375 px on a finger, the Live's small buttons are 44 px: « ↶ Revenir », the Tap's microphone and « ↺ »", async ({ browser }) => {
+  const page = await touch(browser, 375, 812);
+  const saved = (await desk(page, "dashboard.list")) as Dashboard[];
+  try {
+    await desk(page, "dashboard.put", { dashboard: { id: "revue", name: "Revue", columns: 12, widgets: [
+      { id: "p", kind: "panic", x: 0, y: 0, w: 4, h: 1 },
+      { id: "t", kind: "tap", x: 0, y: 1, w: 4, h: 1 },
+      { id: "t2", kind: "tap", x: 0, y: 2, w: 2, h: 1 },
+    ] } });
+    await page.reload();
+    await page.locator(".dashboards .bar .tab", { hasText: "Revue" }).click();
+    await desk(page, "panic"); // « ↶ Revenir » shows for a minute after a Panic
+    await expect(page.locator(".panic-undo")).toBeVisible();
+    // « ↺ » shows only while Ableton's clock runs unfollowed: the same button, with the class Tap.tsx puts on its cell
+    await page.evaluate(() => {
+      for (const cell of document.querySelectorAll(".tap-cell")) {
+        cell.classList.add("with-midi");
+        const b = document.createElement("button");
+        b.className = "to-midi";
+        b.type = "button";
+        b.innerHTML = '↺ <span class="word">MIDI</span>';
+        cell.appendChild(b);
+      }
+    });
+    await page.waitForTimeout(200);
+    const sizes = await page.evaluate(() =>
+      [".panic-undo", ".tap-cell > .mic", ".tap-cell > .to-midi"].flatMap((sel) =>
+        [...document.querySelectorAll<HTMLElement>(sel)]
+          .filter((el) => getComputedStyle(el).display !== "none")
+          .map((el) => {
+            const r = el.getBoundingClientRect();
+            const cell = el.closest(".cell")!.getBoundingClientRect();
+            return { what: `${sel} in ${el.closest("[data-widget]")?.getAttribute("data-widget")}`, w: r.width, h: r.height, inside: r.left >= cell.left - 0.5 && r.right <= cell.right + 0.5 };
+          }),
+      ),
+    );
+    expect(sizes.length, "Revenir, a microphone, two « ↺ »").toBeGreaterThanOrEqual(4);
+    for (const s of sizes) {
+      expect(s.w, `${s.what}: width`).toBeGreaterThanOrEqual(44);
+      expect(s.h, `${s.what}: height`).toBeGreaterThanOrEqual(44);
+      expect(s.inside, `${s.what}: inside its cell`).toBe(true);
+    }
+  } finally {
+    await desk(page, "panic.undo");
+    for (const d of (await desk(page, "dashboard.list")) as Dashboard[]) if (!saved.some((s) => s.id === d.id)) await desk(page, "dashboard.delete", { id: d.id });
+    for (const d of saved) await desk(page, "dashboard.put", { dashboard: d });
+    await page.context().close();
+  }
+});
+
 test("the bubble of « ↕ » closes when the phone is turned", async ({ browser }) => {
   const page = await touch(browser, 844, 390);
   try {
