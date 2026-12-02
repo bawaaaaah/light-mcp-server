@@ -13,7 +13,7 @@ export interface NamedBounds extends Bounded {
 
 /**
  * The one rule between overlapping ranges, for every place that names the range a value is in (the active function, the ladder of a fader, `functionAt` of
- * heads.ts; the gobo slots of gobo-projection.ts keep their own, older rule: the first declared paints, a tested behaviour of the live preview): the range that starts highest wins (a nested « Gobo shake » 100-120 inside a
+ * heads.ts, the gobo slots of the live preview in gobo-projection.ts): the range that starts highest wins (a nested « Gobo shake » 100-120 inside a
  * « Rotation » 0-255 is the one named, and a range chosen by its `min` shows itself), then the narrowest, then the first declared
  * (equal bounds tie: the name decides nothing). A comparator for `sort` (stable): negative when `a` takes precedence.
  */

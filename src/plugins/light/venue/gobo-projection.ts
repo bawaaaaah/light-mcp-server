@@ -1,4 +1,5 @@
 /** Tables shared by all fixtures using a channel. Frame encoding reads only final DMX bytes. */
+import { activeRange } from "./active-function.js";
 import { isOpenName } from "./color-wheel.js";
 import type { GoboImageKey } from "./gobo-image.js";
 import type { RangeArtwork } from "./gobo-reference.js";
@@ -35,26 +36,26 @@ export function goboSlots(channel: FixtureChannel, group: string, preset: string
   if (explicit && preset !== "GoboWheel") return;
   if (!explicit && channel.attribute !== "other" && channel.attribute !== "effect") return;
   const declaredWheel = explicit || group === "Gobo" || /gobo/i.test(channel.name);
-  let slots: (GoboImageKey | undefined)[] | undefined;
-  // Earlier capabilities take precedence on overlapping legacy ranges, even when neutral or unillustrated.
-  for (let i = channel.capabilities.length - 1; i >= 0; i--) {
-    const cap = channel.capabilities[i]!;
-    const min = Math.max(0, Math.ceil(cap.min));
-    const max = Math.min(255, Math.floor(cap.max));
-    if (!(min <= max)) continue;
-    let asset = artwork.get(cap)?.asset;
-    if (asset) {
-      const kind = capabilityKind(cap);
-      // GenericPicture can also illustrate an unrelated effect. A legacy untyped wheel can
-      // name a shape ("Star") without repeating its channel's gobo classification.
-      const onWheel = declaredWheel || (kind === "gobo" && cap.preset !== "GenericPicture");
-      const active = kind === "gobo" || kind === "other";
-      if (!onWheel || !active || isEmptyOrControl(cap.name) || (cap.preset && !isPicturePreset(cap.preset))) asset = undefined;
-    }
-    if (asset) slots ??= new Array<GoboImageKey | undefined>(256);
-    slots?.fill(asset, min, max + 1);
+  const assets = new Map<FixtureCapability, GoboImageKey>();
+  for (const cap of channel.capabilities) {
+    const asset = artwork.get(cap)?.asset;
+    if (!asset) continue;
+    const kind = capabilityKind(cap);
+    // GenericPicture can also illustrate an unrelated effect. A legacy untyped wheel can
+    // name a shape ("Star") without repeating its channel's gobo classification.
+    const onWheel = declaredWheel || (kind === "gobo" && cap.preset !== "GenericPicture");
+    const active = kind === "gobo" || kind === "other";
+    if (onWheel && active && !isEmptyOrControl(cap.name) && (!cap.preset || isPicturePreset(cap.preset))) assets.set(cap, asset);
   }
-  return slots?.some(Boolean) ? slots : undefined;
+  if (!assets.size) return undefined;
+  // Overlapping ranges follow the rule of the active function (activeRange): the range that starts highest, then
+  // the narrowest, then the first declared. A neutral or unillustrated winner leaves the byte empty.
+  const slots = new Array<GoboImageKey | undefined>(256);
+  for (let value = 0; value < 256; value++) {
+    const winner = activeRange(channel.capabilities, value);
+    slots[value] = winner && assets.get(winner);
+  }
+  return slots.some(Boolean) ? slots : undefined;
 }
 
 export function projectedGobo(wheels: readonly GoboWheel[], buffer: Uint8Array, base: number): GoboImageKey | undefined {

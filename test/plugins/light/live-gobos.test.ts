@@ -85,7 +85,7 @@ describe("live gobo projection", () => {
     expect(bytes.slice(base + 3, base + 5)).to.deep.equal(new Uint8Array([33, 1]));
   });
 
-  it("honours native and app-only artwork, neutral and overlapping ranges, and exact byte bounds", () => {
+  it("honours native and app-only artwork, neutral ranges, exact byte bounds and the active function's overlap rule", () => {
     const bytes = new Uint8Array(512);
     const base = patch.address - 1;
     const beam = (first: number, second: number) => {
@@ -93,7 +93,9 @@ describe("live gobo projection", () => {
       bytes[base + 4] = second;
       return plugin.venue.beams([new Uint8Array(512), bytes]).spot!;
     };
-    for (const v of [0, 8, 33, 34, 35, 36, 37, 38, 39, 42, 43, 255]) expect(beam(v, 1), String(v)).not.to.have.property("gobo");
+    for (const v of [0, 7, 33, 34, 35, 36, 37, 38, 39, 42, 43, 255]) expect(beam(v, 1), String(v)).not.to.have.property("gobo");
+    // Open 0-8 and Star 8-32 share 8: the range that starts highest names it, as the active function does
+    expect(beam(8, 1).gobo).to.deep.equal(star);
     expect(beam(0, 0).gobo).to.deep.equal(dots);
     expect(beam(40, 1).gobo).to.deep.equal(dots);
     expect(beam(32, 255).gobo).to.deep.equal(star);
