@@ -15,12 +15,22 @@ function heldBy(layer: DialogLayer | undefined, holder: DialogLayer): boolean {
   return false;
 }
 
+/**
+ * Where the focus goes back when a window closes: what had it when the window opened (`opener`), else the caller's
+ * `fallback` (what opened it is gone: a menu that closed itself); or, for a window opened in the same render as the window
+ * that holds it, `into` that window, on its first control usable at that moment.
+ */
+interface Restore {
+  opener: HTMLElement | null;
+  fallback: () => HTMLElement | null | undefined;
+  into?: HTMLElement;
+}
 /** An open overlay: its way back, whether it may lose something, who holds it, and where the focus goes back when it closes. */
 interface Open {
   back: () => void;
   guard: boolean;
   layer?: DialogLayer;
-  opener: HTMLElement | null;
+  restore: Restore;
   /** its outermost element, the one painted over the page (a child of the body for a portal) */
   painted: () => Element | null | undefined;
 }
@@ -60,6 +70,28 @@ let pageOverflow = "";
 
 const FOCUSABLE = "input, select, textarea, button, summary, [href], [tabindex]";
 
+/** The controls of `box` a Tab can reach now: in the tab order, enabled and drawn. */
+const tabStops = (box: HTMLElement | null | undefined): HTMLElement[] =>
+  [...(box?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((el) => el.tabIndex >= 0 && !el.matches(":disabled") && el.getClientRects().length > 0);
+
+/** Gives the focus back as `restore` says. */
+function giveFocusBack(restore: Restore): void {
+  if (restore.into) {
+    if (!restore.into.isConnected) return;
+    // its first control usable now (one disabled or hidden since it opened takes no focus), else the window itself
+    (tabStops(restore.into)[0] ?? restore.into).focus({ preventScroll: true });
+    return;
+  }
+  const opener = restore.opener;
+  if (opener && opener !== document.body && opener.isConnected) opener.focus({ preventScroll: true });
+  else {
+    // the opener left the page before the dialog did: the caller's fallback, or the first control inside it
+    const target = restore.fallback();
+    const control = target?.matches(FOCUSABLE) ? target : target?.querySelector<HTMLElement>(FOCUSABLE);
+    control?.focus({ preventScroll: true });
+  }
+}
+
 /**
  * What an overlay owns while it is open, shared by the editors' Modal and the page drawer: the page behind
  * does not scroll; the focus goes in (`initialFocus`, else the first field); with `onClose`, Escape closes it
@@ -94,7 +126,8 @@ export function useDialogBehaviour(
     const painted = () => box.current?.closest("body > *");
     // the window as it opened: on an unmount React has let go of the ref before this effect's clean-up runs
     const element = box.current;
-    const me: Open = { back: () => (back.current ?? close.current)?.(), guard, layer, opener: document.activeElement as HTMLElement | null, painted };
+    const ownFallback = () => fallback.current?.();
+    const me: Open = { back: () => (back.current ?? close.current)?.(), guard, layer, restore: { opener: document.activeElement as HTMLElement | null, fallback: ownFallback }, painted };
     const placed = dialogs.push(me, layer && ((other) => heldBy(other.layer, layer)));
     if (placed.first) pageOverflow = document.body.style.overflow;
     if (guard) windowsWatcher?.(true);
@@ -103,9 +136,9 @@ export function useDialogBehaviour(
     const above = placed.above;
     if (above) {
       // a window it holds opened in the same render and came first: that one stays on top, with the focus. What opened them
-      // is this window's to give back, and the window on top gives the focus back here, where it would have started
-      me.opener = above.opener;
-      above.opener = start ?? box.current;
+      // is this window's to give back (with its own fallback), and the window on top gives the focus back into this one
+      me.restore = { opener: above.restore.opener, fallback: ownFallback };
+      if (element) above.restore = { ...above.restore, into: element };
       // and it is painted over this one: portals are put in the body child first
       const mine = painted();
       const theirs = above.painted();
@@ -128,7 +161,7 @@ export function useDialogBehaviour(
       }
       if (e.key !== "Tab") return;
       // the focus goes round inside the dialog, and comes back into it when it was outside
-      const items = [...(box.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((el) => el.tabIndex >= 0 && !el.matches(":disabled") && el.getClientRects().length > 0);
+      const items = tabStops(box.current);
       if (!items.length) return;
       const focused = document.activeElement as HTMLElement | null;
       // inside the window but on something that is not a tab stop (a section focused on purpose, the window itself):
@@ -173,22 +206,15 @@ export function useDialogBehaviour(
         document.body.style.overflow = pageOverflow;
         windowsWatcher?.(false);
       }
-      // under another window, the focus stays where it is; but the window right over it gives the focus back to what opened this
-      // one when it was to give it back inside this one (a window that held it, opened in the same render, closing first: its
-      // parent closing, or React's StrictMode taking the effects down and up again)
+      // under another window, the focus stays where it is; but the window right over it, when it was to give the focus back
+      // into this one, now gives it back as this one would have, fallback included (a window that held it, opened in the same
+      // render, closing first: its parent closing, or React's StrictMode taking the effects down and up again)
       if (!gone.wasTop) {
         const over = gone.above;
-        if (over?.opener && element?.contains(over.opener)) over.opener = me.opener;
+        if (over && element && over.restore.into === element) over.restore = me.restore;
         return;
       }
-      const opener = me.opener;
-      if (opener && opener !== document.body && opener.isConnected) opener.focus({ preventScroll: true });
-      else {
-        // the opener left the page before the dialog did: the caller's fallback, or the first control inside it
-        const target = fallback.current?.();
-        const control = target?.matches(FOCUSABLE) ? target : target?.querySelector<HTMLElement>(FOCUSABLE);
-        control?.focus({ preventScroll: true });
-      }
+      giveFocusBack(me.restore);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the refs are read once per opening; `active` is what restarts it
   }, [active]);

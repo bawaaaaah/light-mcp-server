@@ -64,12 +64,13 @@ export function Modal({ label, className, onClose, onBack, returnFocus, children
 }
 
 /**
- * A quick choice keeps its keys from the page's own handlers, but only the keys of its own content: a window opened from
- * it is in another portal, so its keys reach this handler through React's tree, and stopping them here would stop the
- * native event too, before the inner editor's Escape (at the document, see hooks/useDialogBehaviour.ts) hears it.
+ * A quick choice keeps its keys from the page's own handlers (the digits switch dashboards there), the keys of a window
+ * opened from it too: they reach this handler through React's tree from another portal. All but that window's Escape:
+ * stopping it here would stop the native event too, before the inner editor's Escape (at the document, see
+ * hooks/useDialogBehaviour.ts) hears it.
  */
 function keepInside(e: KeyboardEvent<HTMLDivElement>): void {
-  if (e.target instanceof Node && e.currentTarget.contains(e.target)) e.stopPropagation();
+  if (e.key !== "Escape" || (e.target instanceof Node && e.currentTarget.contains(e.target))) e.stopPropagation();
 }
 
 /** The Modal around this component (undefined outside a Modal): the one a Modal opened here is held by. */
