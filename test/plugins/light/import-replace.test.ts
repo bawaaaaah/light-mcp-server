@@ -155,6 +155,25 @@ describe("« Remplacer » at import goes through the definition editor (decision
     expect(await run("fixture.definition.add", { name: "fresh.qxf", xml: fresh })).to.deep.include({ file: "fresh.qxf" }); // under another name
   });
 
+  describe("what makes a definition in use", () => {
+    const commented = wash.replace("<Type>", "<!-- v2 --><Type>"); // the same definition, other bytes: every setting stays as it is
+
+    it("venue settings alone, left as they are, with no fixture patched", async () => {
+      plugin.venue.models.put(settings());
+      const plan = await replace(commented, { everyone: true, dryRun: true });
+      expect(plan).to.deep.include({ inUse: true, usedBy: [], corrections: [], venueSettings: ["default"] });
+      expect((await failure(replace(commented, { everyone: true }))).detail).to.deep.include({ previewRequired: true });
+      expect(readFileSync(sharedFile(), "utf8")).to.equal(wash);
+    });
+
+    it("« Copie pour ce lieu » alone, asked for a file nothing else uses", async () => {
+      const plan = await replace(commented, { copy: true, dryRun: true });
+      expect(plan).to.deep.include({ inUse: true, folder: "venue", usedBy: [], venueSettings: [] });
+      expect((await failure(replace(commented, { copy: true }))).detail).to.deep.include({ previewRequired: true });
+      expect(existsSync(ownDir())).to.equal(false);
+    });
+  });
+
   describe("a change between the preview and its confirmation", () => {
     const patchHere = () => plugin.venue.fixtures.put({ id: "wash", name: "Wash", manufacturer: "Synthetic", model: "Import Wash", mode: "2 Channel", universe: 1, address: 1 });
 

@@ -124,6 +124,8 @@ export interface DefinitionReviewPlan {
   copy: boolean;
   otherVenues: OtherVenueUse[];
   corrections: CorrectionReview[];
+  /** The venues holding settings tied to the file (model or fixture corrections), even those the edit leaves as they are. */
+  venueSettings: string[];
   requiresCorrections: boolean;
   manufacturer: string;
   model: string;
@@ -280,6 +282,8 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     otherVenues: readonly (OtherVenueUse & VenueUsers)[], blockers: string[], legacy: { manufacturer: string; model: string } | undefined) {
     const reviews: CorrectionReview[] = [];
     const groups: CorrectionGroup[] = [];
+    /** Venues holding settings tied to the file, whether the edit carries them, loses them or leaves them as they are. */
+    const tied: string[] = [];
     const key = modelKeyOrUndefined(old.manufacturer, old.model);
     const legacyKey = legacy && modelKeyOrUndefined(legacy.manufacturer, legacy.model);
     const records = (found: (ModelOverrides | undefined)[]) => [...new Map(found.flatMap((m) => m ? [[m.id, m] as const] : [])).values()];
@@ -315,6 +319,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
         }
       }
       if (review.carried.length || review.lost.length) reviews.push(review);
+      if (found.length || fixtures.some((fixture) => fixture.overrides)) tied.push(where.venue);
       if (models.length) groups.push({ dir: root + "/models", kind: "models", live, changes: models });
       if (patched.length) groups.push({ dir: root + "/fixtures", kind: "fixtures", live, changes: patched });
     };
@@ -341,7 +346,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       const resolve = (names: { manufacturer: string; model: string }) => model(modelKeyOrUndefined(names.manufacturer, names.model)) ?? model(key) ?? model(legacyKey);
       visit(use, root, false, records([...fixtures.map((fixture) => resolve(use.targets[fixture.id] ?? fixture)), resolve(use.definition ?? old)]), fixtures);
     }
-    return { reviews, groups };
+    return { reviews, groups, tied };
   }
 
   function savePlan(file: SourceFile | undefined, current: DefinitionText | undefined, bytes: Buffer, options: ReviewOptions) {
@@ -438,7 +443,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     const { writes, ...records } = definitionReferenceChanges(impact.remaps, impact.inverse, impact.writes, venue.canvases.list().sort(byId), shows);
     const corrections = old && !changedName ? correctionsPlan(old, def, impactTarget, new Map(writes.fixtures.map((row) => [row.before.id, row])), otherVenues, blockers,
       current && legacyNamesOf(old, current.encoding))
-      : { reviews: [], groups: [] };
+      : { reviews: [], groups: [], tied: [] };
     const here = records.shows.find((show) => show.id === openShow);
     const local = [...(here?.carried ?? []), ...records.canvases];
     const references = impact.fixtures.map(({ id }) => ({ fixture: id, carried: local.filter((row) => row.fixture === id) }));
@@ -486,7 +491,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     return { target, copy, writes, corrections: corrections.groups, remaps: impact.remaps, inverse: impact.inverse, relabelled: impact.relabelled, review: {
       id: libraryId(folder, name), file: name, folder, requiresEveryone: folder === "shared", copy,
       otherVenues: otherVenues.map(({ ids: _ids, targets: _targets, definition: _definition, ...use }) => use),
-      corrections: corrections.reviews, requiresCorrections: corrections.reviews.some(({ lost }) => lost.length > 0),
+      corrections: corrections.reviews, venueSettings: corrections.tied, requiresCorrections: corrections.reviews.some(({ lost }) => lost.length > 0),
       manufacturer: def.manufacturer, model: def.model, usedBy, references, blockers, sharedShows, unchanged, migration,
     } };
   }
@@ -706,7 +711,8 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     };
     const review = (chosen: Check) => finish(file, read, bytes, revision, chosen, ctx, key, assertSource, images);
     let plan = review({ ...check, dryRun: true });
-    const inUse = check.copy || plan.usedBy.length > 0 || plan.otherVenues.length > 0 || plan.corrections.length > 0;
+    // in use: fixtures here or elsewhere, venue settings tied to the file (kept as they are too), or a copy asked for
+    const inUse = check.copy || plan.usedBy.length > 0 || plan.otherVenues.length > 0 || plan.corrections.length > 0 || plan.venueSettings.length > 0;
     if (inUse && !check.dryRun && !check.token) {
       // a one-shot call (CLI, MCP) on a definition in use: the plan to review comes back, never a bare refusal
       throw new CommandError("failed", [say("Cette définition est utilisée : vérifiez l’aperçu (dryRun), puis confirmez avec son jeton.",
