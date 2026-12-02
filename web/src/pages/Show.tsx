@@ -829,7 +829,7 @@ export function ShowPage(): ReactElement {
             {carryLabel}
           </div>
         )}
-        {folderMenu && folders.includes(folderMenu.folder) && <FolderMenu key={folderMenu.folder} folder={folderMenu.folder} at={folderMenu} onChanged={refresh} onClose={() => setFolderMenu(null)} />}
+        {folderMenu && folders.includes(folderMenu.folder) && <FolderMenu key={folderMenu.folder} folder={folderMenu.folder} at={folderMenu} onChanged={refresh} onClose={() => setFolderMenu(null)} returnFocus={() => document.querySelector<HTMLElement>(`tr.group-row[data-folder="${CSS.escape(folderMenu.folder)}"] button`)} />}
       </section>
 
       {editingGroup && (

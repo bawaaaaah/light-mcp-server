@@ -210,26 +210,57 @@ for (const { name, touch } of POINTERS) {
   });
 }
 
-test("the folder menu keeps Tab and Shift+Tab inside it", async ({ browser }) => {
-  const page = await windowFor(browser, false);
+/** A look in the folder « Dossier AF », put on the server for a test and deleted after it. */
+async function withFolder(page: Page, id: string, run: () => Promise<void>): Promise<void> {
   const canvas = (await command<{ id: string }[]>(page.request, "venue.canvas.list"))[0]!.id;
-  const id = "af-folder-tab";
   await command(page.request, "look.put", { look: { id, name: "Look AF", canvas, technique: { kind: "plat", color: "#ff0000" }, timing: { every: { beats: 1 }, attack: 0, order: "loop", entryFade: 0 }, tags: ["dossier:Dossier AF"] } });
   try {
+    await run();
+  } finally {
+    await command(page.request, "look.delete", { id, force: true });
+  }
+}
+
+test("the folder menu holds the focus as it opens: Tab and Shift+Tab go round its actions, then its name field", async ({ browser }) => {
+  const page = await windowFor(browser, false);
+  await withFolder(page, "af-folder-tab", async () => {
     await openPage(page, "Show", true);
     await page.locator("tr.group-row button", { hasText: "Dossier AF" }).click({ button: "right" });
     const menu = page.getByRole("dialog", { name: "Dossier", exact: true });
+    const inside = () => menu.evaluate((box) => box.contains(document.activeElement));
+    // before any action is chosen: the menu has the focus, Tab goes to its first action, Shift+Tab from there to its last
+    await expect(menu).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(menu.getByRole("button", { name: "Renommer", exact: true })).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    expect(await inside()).toBe(true);
+    await expect(menu.getByRole("button", { name: "Renommer", exact: true })).not.toBeFocused();
+    // an action chosen: backwards from its first stop, forwards from its last, the focus stays in
     await menu.getByRole("button", { name: "Renommer", exact: true }).click();
     const field = menu.getByRole("textbox", { name: "Renommer" });
     await expect(field).toBeFocused();
-    const inside = () => menu.evaluate((box) => box.contains(document.activeElement));
-    // backwards from its first stop, forwards from its last: the focus goes round, never out to the page
     await page.keyboard.press("Shift+Tab");
     expect(await inside()).toBe(true);
     await page.keyboard.press("Tab");
     await expect(field).toBeFocused();
-  } finally {
-    await command(page.request, "look.delete", { id, force: true });
-    await page.context().close();
-  }
+  });
+  await page.context().close();
+});
+
+test("a folder menu opened by a long press gives the focus back to its folder, not to what had it before", async ({ browser }) => {
+  const page = await windowFor(browser, true);
+  await withFolder(page, "af-folder-back", async () => {
+    await openPage(page, "Show", true);
+    // another control had the focus; the finger held on the folder does not move it there (Safari)
+    const other = page.getByRole("button", { name: "📁 Nouveau dossier…" });
+    await other.focus();
+    const folder = page.locator("tr.group-row button", { hasText: "Dossier AF" });
+    await openMenu(page, folder, true);
+    const menu = page.getByRole("dialog", { name: "Dossier", exact: true });
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(folder).toBeFocused();
+  });
+  await page.context().close();
 });

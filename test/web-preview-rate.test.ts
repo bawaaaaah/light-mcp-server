@@ -80,6 +80,7 @@ describe("preview before launch: a touch screen as the primary pointer", () => {
         })),
     });
     expect(isTouchPrimary(device("coarse", "none")), "a phone or a tablet").to.equal(true);
+    expect(isTouchPrimary(device("coarse", "hover")), "a coarse primary pointer that hovers").to.equal(true);
     expect(isTouchPrimary(device("fine", "none")), "a stylus").to.equal(true);
     expect(isTouchPrimary(device("fine", "hover")), "a mouse").to.equal(false);
     expect(isTouchPrimary(device("none", "none")), "a keyboard only").to.equal(false);

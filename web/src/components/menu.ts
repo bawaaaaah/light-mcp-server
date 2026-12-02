@@ -106,15 +106,20 @@ export function useBoxFocus(box: RefObject<HTMLElement | null>, when: boolean): 
 /**
  * A floating menu that holds the keyboard while open: Tab and Shift+Tab go round inside it instead of leaving it for
  * the page behind, and the focus goes back to where it was (the row, the plan's fixture or zone) when it closes.
- * Returns the menu's onKeyDown.
+ * `returnFocus`: where the focus goes back instead, read as the menu closes, while it is in the page (a long press on
+ * Safari opens the menu before the finger lifts, without focusing what it was opened from). Returns the menu's onKeyDown.
  */
-export function useMenuFocus(box: RefObject<HTMLElement | null>): (e: ReactKeyboardEvent) => void {
+export function useMenuFocus(box: RefObject<HTMLElement | null>, returnFocus?: () => HTMLElement | null | undefined): (e: ReactKeyboardEvent) => void {
   const opener = useRef<HTMLElement | SVGElement | null>(document.activeElement instanceof HTMLElement || document.activeElement instanceof SVGElement ? document.activeElement : null);
+  const given = useRef(returnFocus);
+  given.current = returnFocus;
   useEffect(() => {
-    const back = opener.current;
+    const before = opener.current;
     return () => {
       // StrictMode runs this cleanup between two mounts in dev: the menu is back by the time the microtask runs, then focus stays
       queueMicrotask(() => {
+        const named = given.current?.();
+        const back = named?.isConnected ? named : before;
         // eslint-disable-next-line react-hooks/exhaustive-deps -- read on purpose after the cleanup: is the menu still (or again) in the page?
         if (!box.current?.isConnected && back?.isConnected) back.focus({ preventScroll: true });
       });

@@ -12,16 +12,18 @@ import { isTouchPrimary } from "../touch";
  * create a sub-folder into it, or disband it (its looks — the whole subtree — go back « sans
  * dossier », the looks themselves stay). Written through the folder commands.
  */
-export function FolderMenu({ folder, at, onChanged, onClose }: { folder: string; at: { x: number; y: number }; onChanged: () => void; onClose: () => void }): ReactElement {
+export function FolderMenu({ folder, at, onChanged, onClose, returnFocus }: { folder: string; at: { x: number; y: number }; onChanged: () => void; onClose: () => void; /** the folder's header, where the focus goes back on close */ returnFocus?: () => HTMLElement | null | undefined }): ReactElement {
   const t = useT();
   const { box, style } = useFloatingMenu(at, onClose);
-  // Tab stays inside; the focus goes back to the folder's row on close
-  const trap = useMenuFocus(box);
+  // Tab stays inside; the focus goes back to the folder's header on close (not to what had it before a long press)
+  const trap = useMenuFocus(box, returnFocus);
   const [mode, setMode] = useState<"idle" | "rename" | "sub">("idle");
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   // the name takes the focus with a keyboard; with a finger the menu does (the button pressed is gone, the name's focus would raise the on-screen keyboard)
   const nameFirst = !isTouchPrimary();
+  // opened, the menu holds the focus, so that Tab goes round its actions at once
+  useBoxFocus(box, mode === "idle");
   useBoxFocus(box, mode !== "idle" && !nameFirst);
   const act = (p: Promise<unknown>) => void p.then(() => (onClose(), onChanged()), (e: Error) => setError(e.message));
   const submit = () => {
