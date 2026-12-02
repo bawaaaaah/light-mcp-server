@@ -1,5 +1,5 @@
 import "../lieu.css";
-import { useCallback, useEffect, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { ApiError, cmd, switchingShow } from "../api";
 import { useT } from "../i18n-context";
 import { quoted } from "../typography";
@@ -7,7 +7,9 @@ import { fileBase64 } from "../file-base64";
 import { FilePicker } from "../components/FilePicker";
 import { Modal } from "../components/Modal";
 import { PageMessage, note, type PageNote } from "../components/PageMessage";
-import { ReviewContents, SharedSaveChoice, type DefinitionPlan, type ImportChange } from "../components/DefinitionEditor";
+import { ReviewContents, SharedSaveChoice, type ImportChange } from "../components/DefinitionEditor";
+import { requestWithConfirmations } from "../definition-review";
+import type { AddedDefinition } from "../../../src/plugins/light/commands/library-commands";
 import { sameMigrationOptions, type MigrationOptions } from "../components/DefinitionMigrationPreview";
 
 interface Proposal {
@@ -47,26 +49,8 @@ interface DefinitionResult {
   /** A file of that name holds another model in service: only « Ajouter sous le nom… » is offered. */
   rename?: File;
 }
-/** What `fixture.definition.add` answers (T40: `unchanged` when the library already had that model the same). */
-interface AddedDefinition {
-  file: string;
-  folder?: "venue" | "shared";
-  manufacturer: string;
-  model: string;
-  unchanged?: true;
-  /** The old version « Remplacer » kept in the definition's history (library.edit.restore). */
-  previous?: string;
-  /** This venue's own file was written (its copy, new or not): the shared file stays as it was for the other venues. */
-  sharedUnchanged?: true;
-  /** « Copie pour ce lieu » created this venue's copy. */
-  created?: string;
-  usedBy?: { name: string }[];
-  otherVenues?: { name: string; fixtures: string[] }[];
-}
 /** A « Remplacer » plan (`fixture.definition.add` with dryRun): the definition editor's, and whether anything uses the file. */
-type ReplacePlan = DefinitionPlan & { outcome: "replace"; inUse: boolean; requiresEveryone?: boolean };
-/** A dry run that has nothing to replace any more: the file went, or the library holds these bytes already. */
-type NothingToReplace = { outcome: "added" | "unchanged"; file: string };
+type ReplacePlan = Extract<AddedDefinition, { outcome: "replace" }>;
 /** The result of an import into a new show, kept across the reload that opening it causes. */
 const LAST_IMPORT = "lastImport";
 
@@ -134,7 +118,7 @@ export function ImportPage(): ReactElement {
     await propose(text);
   };
   /** What an added definition says: its model, and that nothing was written when the library already had it the same (T40). */
-  const addedDetail = (r: AddedDefinition) => `${r.manufacturer} ${r.model}${r.unchanged ? ` — ${t.libraryPage.alreadyThere.replace("{file}", () => r.file)}` : ""}`;
+  const addedDetail = (r: AddedDefinition) => `${r.manufacturer} ${r.model}${r.outcome === "unchanged" ? ` — ${t.libraryPage.alreadyThere.replace("{file}", () => r.file)}` : ""}`;
   /** The definition « Remplacer » is asked for: its plan opens in a window. */
   const [replacing, setReplacing] = useState<{ file: File; as?: string } | null>(null);
   /** The file name typed for « Ajouter sous le nom… », per refused file. */
@@ -167,12 +151,13 @@ export function ImportPage(): ReactElement {
   };
   /** After « Remplacer »: the row says what was written, where the old version went, and who else got it. */
   const replaced = (f: File, r: AddedDefinition) => {
+    const written = r.outcome === "replace" ? r : undefined;
     const parts = [
       `${addedDetail(r)} (${r.file})`,
-      r.previous ? t.libraryPage.replacedKept : "",
-      r.created ? t.libraryPage.copyCreated : "",
-      r.sharedUnchanged ? t.libraryPage.sharedUnchanged : "",
-      r.otherVenues?.length ? t.libraryPage.replacedFor.replace("{list}", () => r.otherVenues!.map((v) => `${v.name} (${v.fixtures.join(", ")})`).join(", ")) : "",
+      written?.previous ? t.libraryPage.replacedKept : "",
+      written?.created ? t.libraryPage.copyCreated : "",
+      written?.sharedUnchanged ? t.libraryPage.sharedUnchanged : "",
+      written?.otherVenues.length && !written.created ? t.libraryPage.replacedFor.replace("{list}", () => written.otherVenues.map((v) => `${v.name} (${v.fixtures.join(", ")})`).join(", ")) : "",
     ].filter(Boolean);
     setAdded((rows) => rows.map((a) => (a.retry === f ? { file: f.name, ok: true, detail: parts.join(" ; ") } : a)));
     setReplacing(null);
@@ -471,31 +456,41 @@ function ReplaceDialog({ file, name = file.name, onClose, onDone }: { file: File
   const [options, setOptions] = useState<MigrationOptions>({});
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
+  const previewTitle = useRef<HTMLHeadingElement>(null);
   const work = (task: () => Promise<void>) => {
     setBusy(true);
     setError("");
     void task().catch((e: Error) => setError(e.message)).finally(() => setBusy(false));
   };
   const showPlan = async (args: Args, applied: MigrationOptions = {}) => {
-    const plan = await cmd<ReplacePlan | NothingToReplace>("fixture.definition.add", { ...args, ...applied, replace: true, dryRun: true });
-    if (plan.outcome !== "replace") {
+    const plain = { name: args.name, base64: args.base64 };
+    const ask = async (chosen: MigrationOptions) => {
+      const plan = await cmd<AddedDefinition>("fixture.definition.add", { ...args, ...chosen, replace: true, dryRun: true });
+      if (plan.outcome === "replace") return plan;
       setChoosing(undefined);
       setReview(undefined);
       throw new Error(plan.outcome === "unchanged" ? l.alreadyThere.replace("{file}", () => plan.file) : l.importGone.replace("{file}", () => plan.file));
-    }
+    };
+    // the editor's rule: confirmations given on another plan are dropped, the mode mapping kept
+    const reviewed = await requestWithConfirmations(ask, applied, review?.plan);
+    if (!reviewed) return;
     // a shared definition in use: the scope is chosen first, as in the editor
-    if (plan.inUse && plan.requiresEveryone && !args.everyone && !args.copy) {
-      setChoosing(args);
+    if (reviewed.plan.inUse && reviewed.plan.requiresEveryone && !args.everyone && !args.copy) {
+      setChoosing(plain);
       setReview(undefined);
       return;
     }
     setChoosing(undefined);
-    setReview({ args, applied, plan });
-    setOptions(applied);
+    setReview({ args, applied: reviewed.options, plan: reviewed.plan });
+    setOptions(reviewed.options);
+    requestAnimationFrame(() => previewTitle.current?.focus());
   };
   const request = (args: Args, applied: MigrationOptions = {}) => work(() => showPlan(args, applied));
   useEffect(() => {
-    void fileBase64(file).then((base64) => request({ name, base64 }), (e: Error) => setError(e.message));
+    void fileBase64(file).then((base64) => request({ name, base64 }), (e: Error) => {
+      setError(e.message);
+      setBusy(false);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per file
   }, [file, name]);
   const pending = review && !sameMigrationOptions(options, review.applied);
@@ -506,27 +501,35 @@ function ReplaceDialog({ file, name = file.name, onClose, onDone }: { file: File
         onDone(await cmd<AddedDefinition>("fixture.definition.add", { ...review.args, ...review.applied, replace: true, token: review.plan.token }));
       } catch (e) {
         if (!(e instanceof ApiError && e.detail?.stale)) throw e;
-        // the file, the patch or a venue changed since the preview: shown again, with a new token
-        await showPlan(review.args);
-        throw new Error(t.definitionEditor.stalePlan);
+        // the file, the patch or a venue changed since the preview: shown again with a new token, the mode mapping kept
+        await showPlan(review.args, { modeMap: review.applied.modeMap });
+        throw new Error(l.importStalePlan);
       }
     });
   };
   /** A blocked « pour tous » offers the copy for this venue next to its blocks, as in the editor. */
   const copyInstead = review && review.plan.inUse && review.plan.folder === "shared" && !review.args.copy
     ? () => request({ name: review.args.name, base64: review.args.base64, copy: true }) : undefined;
+  /** Back to the choice of scope, as the editor goes back from its preview. */
+  const backToChoice = review && (review.args.everyone || review.args.copy) ? () => {
+    setReview(undefined);
+    setError("");
+    setChoosing({ name: review.args.name, base64: review.args.base64 });
+  } : undefined;
   const title = l.importReplaceTitle.replace("{file}", name);
   return (
     <Modal label={title} className="narrow library-dialog" onClose={onClose}>
       <h3>{title}</h3>
       {busy && !review && !choosing && <p role="status">{t.loading}</p>}
-      {choosing && <SharedSaveChoice busy={busy} onEveryone={() => request({ ...choosing, everyone: true })} onCopy={() => request({ ...choosing, copy: true })} />}
+      {choosing && <SharedSaveChoice busy={busy} title={l.importChoiceTitle} help={l.importChoiceHelp}
+        onEveryone={() => request({ ...choosing, everyone: true })} onCopy={() => request({ ...choosing, copy: true })} />}
       {review && (
-        <>
+        <section aria-labelledby="import-replace-preview">
+          <h4 id="import-replace-preview" ref={previewTitle} tabIndex={-1}>{review.args.copy ? l.importCopyPreviewTitle : l.importPreviewTitle}</h4>
           {!review.plan.inUse && <p className="hint">{l.importOldToHistory}</p>}
           <ReviewContents review={{ change: { kind: "import", args: review.args, migrationOptions: review.applied }, plan: review.plan }} versions={[]} images={new Map()}
             migrationOptions={options} busy={busy} onMigrationOptions={setOptions} onCopy={copyInstead} />
-        </>
+        </section>
       )}
       {error && (
         <p className="error" role="alert">
@@ -535,6 +538,7 @@ function ReplaceDialog({ file, name = file.name, onClose, onDone }: { file: File
       )}
       <div className="row">
         <button onClick={onClose}>{t.cancel}</button>
+        {backToChoice && <button type="button" className="ghost" disabled={busy} onClick={backToChoice}>{l.importBackToChoice}</button>}
         {review && pending ? (
           <button className="primary" disabled={busy} onClick={() => request(review.args, options)}>
             {t.definitionMigration.review}

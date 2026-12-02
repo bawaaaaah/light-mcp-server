@@ -283,9 +283,16 @@ test("import: « Remplacer » a shared definition in use goes through the editor
     await page.locator(".added-definitions").getByRole("button", { name: "Remplacer" }).click();
     const dialog = page.getByRole("dialog", { name: "Remplacer par test-import-probe.qxf" });
     // the editor's choice for a shared definition in use, then its preview: the fixture it touches, nothing written yet
-    await expect(dialog.getByRole("heading", { name: "Enregistrer une définition partagée" })).toBeVisible();
+    const choice = dialog.getByRole("heading", { name: "Remplacer une définition partagée" });
+    await expect(choice).toBeFocused();
     await expect(dialog.getByRole("button", { name: "Remplacer", exact: true })).toBeDisabled();
     await dialog.getByRole("button", { name: "Modifier pour tous" }).click();
+    // the keyboard goes to the preview's title, and the scope can be chosen again
+    await expect(dialog.getByRole("heading", { name: "Aperçu du remplacement" })).toBeFocused();
+    await dialog.getByRole("button", { name: "Revenir au choix" }).click();
+    await expect(choice).toBeFocused();
+    await dialog.getByRole("button", { name: "Modifier pour tous" }).click();
+    await expect(dialog.getByRole("heading", { name: "Aperçu du remplacement" })).toBeFocused();
     await expect(dialog).toContainText("Import probe");
     await expect(dialog.getByRole("button", { name: "Copie pour ce lieu" })).toHaveCount(0); // no block: nothing else to offer
     expect((await scenario!.call<{ xml: string }>("library.get", { id: "shared/test-import-probe.qxf" })).xml).toContain("Dots");

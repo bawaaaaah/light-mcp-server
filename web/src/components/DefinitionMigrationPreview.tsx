@@ -2,16 +2,10 @@ import { useId, type ReactElement } from "react";
 import type { DefinitionMigrationReport } from "../../../src/plugins/light/commands/library-edit-commands";
 import type { FixtureCarried } from "../../../src/plugins/light/venue/mode-change";
 import { useT } from "../i18n-context";
+import type { ReviewOptions } from "../definition-review";
 import "./DefinitionMigrationPreview.css";
 
-export interface MigrationOptions {
-  modeMap?: Record<string, string>;
-  force?: boolean;
-  confirmLosses?: boolean;
-  confirmShared?: boolean;
-  /** The venue settings listed as no longer applying. */
-  confirmCorrections?: boolean;
-}
+export type MigrationOptions = ReviewOptions;
 
 export function sameMigrationOptions(a: MigrationOptions, b?: MigrationOptions): boolean {
   const first = new Map(Object.entries(a.modeMap ?? {}));

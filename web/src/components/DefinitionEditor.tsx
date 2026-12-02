@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import { askConfirm, useUnmountSignal } from "./AskConfirm";
-import type { CorrectionReview, DefinitionMigrationReport, OtherVenueUse, QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands";
-import type { MigrationRestoreReview } from "../../../src/plugins/light/commands/library-edit-publication";
-import type { Carried } from "../../../src/plugins/light/venue/mode-change";
+import type { DefinitionReviewPlan, QxfEditSource } from "../../../src/plugins/light/commands/library-edit-commands";
+import { requestWithConfirmations } from "../definition-review";
 import type { QxfDraft } from "../../../src/plugins/light/venue/qxf-draft";
 import type { GoboImageKey } from "../../../src/plugins/light/venue/gobo-image";
 import type { GoboReference } from "../../../src/plugins/light/venue/gobo-reference";
@@ -30,29 +29,8 @@ interface EditableDefinition {
   elsewhere?: number;
 }
 
-/** The plan library.edit, library.edit.restore and « Remplacer » at import (fixture.definition.add) review. */
-export interface DefinitionPlan {
-  id: string;
-  file: string;
-  manufacturer: string;
-  model: string;
-  folder?: "venue" | "shared";
-  otherVenues?: OtherVenueUse[];
-  corrections?: CorrectionReview[];
-  requiresCorrections?: boolean;
-  token: string;
-  sourceVersion: string;
-  reviewVersion: string;
-  usedBy: { id: string; name: string }[];
-  blockers: string[];
-  sharedShows: { id: string; name: string }[];
-  references: { fixture: string; carried: Carried[] }[];
-  unchanged: boolean;
-  images?: GoboReference[];
-  previous?: string;
-  receipt?: MigrationRestoreReview;
-  migration?: DefinitionMigrationReport;
-}
+/** The plan library.edit, library.edit.restore and « Remplacer » at import (fixture.definition.add) review: the server's. */
+export type DefinitionPlan = DefinitionReviewPlan;
 
 /** « Remplacer » at import: a whole .qxf put in the place of a library file, through the editor's plan (decision of 2026-12-02). */
 export type ImportChange = { kind: "import"; args: { name: string; base64: string; everyone?: boolean; copy?: boolean } };
@@ -207,17 +185,10 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, read
       }
       return next;
     };
-    let options = change.migrationOptions ?? {};
-    let plan = await requestPlan(options);
-    if (!plan) return;
-    // Confirmations belong to the report the operator saw. An intervening patch or show edit
-    // may alter the scope even during the dry run that carries a confirmation.
-    const changedScope = (options.force || options.confirmLosses || options.confirmShared || options.confirmCorrections) && review && review.plan.reviewVersion !== plan.reviewVersion;
-    if (changedScope) {
-      options = { modeMap: options.modeMap };
-      plan = await requestPlan(options);
-      if (!plan) return;
-    }
+    // Confirmations belong to the report the operator saw (the rule « Remplacer » at import shares).
+    const reviewed = await requestWithConfirmations(requestPlan, change.migrationOptions ?? {}, review?.plan);
+    if (!reviewed) return;
+    const { plan, options } = reviewed;
     setReview({ change: { ...change, migrationOptions: options }, plan });
     setMigrationOptions(options);
     setStale(undefined);
@@ -444,7 +415,9 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, read
 
 /** The two ways of saving a shared definition, offered at its first save rather than on opening. Neither is
  * the default; while one is reviewed both stay focusable and say they wait. */
-export function SharedSaveChoice({ busy, elsewhere, onEveryone, onCopy }: { busy: boolean; elsewhere?: number; onEveryone: () => void; onCopy: () => void }): ReactElement {
+export function SharedSaveChoice({ busy, elsewhere, title: heading, help, onEveryone, onCopy }: {
+  busy: boolean; elsewhere?: number; /** the words of another flow (« Remplacer » at import) */ title?: string; help?: string; onEveryone: () => void; onCopy: () => void;
+}): ReactElement {
   const t = useT().definitionEditor;
   const unlessBusy = (action: () => void) => () => { if (!busy) action(); };
   const id = useId();
@@ -452,8 +425,8 @@ export function SharedSaveChoice({ busy, elsewhere, onEveryone, onCopy }: { busy
   useEffect(() => title.current?.focus(), []);
   return (
     <section className="qxf-review qxf-shared-choice" aria-labelledby={`${id}-title`}>
-      <h3 ref={title} tabIndex={-1} id={`${id}-title`}>{t.sharedChoiceTitle}</h3>
-      <p>{t.sharedChoiceHelp}</p>
+      <h3 ref={title} tabIndex={-1} id={`${id}-title`}>{heading ?? t.sharedChoiceTitle}</h3>
+      <p>{help ?? t.sharedChoiceHelp}</p>
       {elsewhere !== undefined && <p>{elsewhere ? t.otherVenuesCount.replace("{n}", String(elsewhere)) : t.noOtherVenue}</p>}
       <ul className="qxf-shared-options">
         <li>
