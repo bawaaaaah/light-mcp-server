@@ -31,6 +31,8 @@ interface Open {
   guard: boolean;
   layer?: DialogLayer;
   restore: Restore;
+  /** a quick choice (it has a way out, `onClose`): it keeps the page's own keys from the page, the keys of the windows over it too */
+  quick: () => boolean;
   /** its outermost element, the one painted over the page (a child of the body for a portal) */
   painted: () => Element | null | undefined;
 }
@@ -70,26 +72,48 @@ let pageOverflow = "";
 
 const FOCUSABLE = "input, select, textarea, button, summary, [href], [tabindex]";
 
-/** The controls of `box` a Tab can reach now: in the tab order, enabled and drawn. */
-const tabStops = (box: HTMLElement | null | undefined): HTMLElement[] =>
-  [...(box?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((el) => el.tabIndex >= 0 && !el.matches(":disabled") && el.getClientRects().length > 0);
+/** Whether `el` can take the focus now: enabled, drawn, seen and not inert. */
+const usable = (el: HTMLElement): boolean => {
+  if (el.matches(":disabled") || el.getClientRects().length === 0 || el.closest("[inert]")) return false;
+  const visibility = getComputedStyle(el).visibility;
+  return visibility !== "hidden" && visibility !== "collapse";
+};
 
-/** Gives the focus back as `restore` says. */
+/** The controls of `box` a Tab can reach now: in the tab order and usable. */
+const tabStops = (box: HTMLElement | null | undefined): HTMLElement[] =>
+  [...(box?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((el) => el.tabIndex >= 0 && usable(el));
+
+/** Focuses the first of `candidates` that really takes the focus (one may refuse it in a way no check foresees). */
+function focusFirst(candidates: Iterable<HTMLElement | null | undefined>): boolean {
+  for (const el of candidates) {
+    if (!el || el === document.body || !el.isConnected) continue;
+    el.focus({ preventScroll: true });
+    if (document.activeElement === el) return true;
+  }
+  return false;
+}
+
+/** What to try in `place`: itself when it is a control and `itself` says so, its usable controls, then itself (a window). */
+function* within(place: HTMLElement | null | undefined, itself = false): Generator<HTMLElement | null | undefined> {
+  if (!place?.isConnected) return;
+  if (itself && place.matches(FOCUSABLE) && usable(place)) yield place;
+  yield* tabStops(place);
+  yield place;
+}
+
+/**
+ * Gives the focus back as `restore` says, trying each place in turn until the focus lands: into the window that holds this
+ * one (opened in the same render), else what opened it, else the caller's fallback, else the window that held what opened it
+ * (a button of a window, disabled since).
+ */
 function giveFocusBack(restore: Restore): void {
-  if (restore.into) {
-    if (!restore.into.isConnected) return;
-    // its first control usable now (one disabled or hidden since it opened takes no focus), else the window itself
-    (tabStops(restore.into)[0] ?? restore.into).focus({ preventScroll: true });
-    return;
-  }
   const opener = restore.opener;
-  if (opener && opener !== document.body && opener.isConnected) opener.focus({ preventScroll: true });
-  else {
-    // the opener left the page before the dialog did: the caller's fallback, or the first control inside it
-    const target = restore.fallback();
-    const control = target?.matches(FOCUSABLE) ? target : target?.querySelector<HTMLElement>(FOCUSABLE);
-    control?.focus({ preventScroll: true });
-  }
+  focusFirst((function* () {
+    yield* within(restore.into);
+    if (opener && opener.isConnected) yield opener;
+    yield* within(restore.fallback(), true);
+    yield* within(opener?.isConnected ? opener.closest<HTMLElement>('[aria-modal="true"]') : null);
+  })());
 }
 
 /**
@@ -127,7 +151,7 @@ export function useDialogBehaviour(
     // the window as it opened: on an unmount React has let go of the ref before this effect's clean-up runs
     const element = box.current;
     const ownFallback = () => fallback.current?.();
-    const me: Open = { back: () => (back.current ?? close.current)?.(), guard, layer, restore: { opener: document.activeElement as HTMLElement | null, fallback: ownFallback }, painted };
+    const me: Open = { back: () => (back.current ?? close.current)?.(), guard, layer, restore: { opener: document.activeElement as HTMLElement | null, fallback: ownFallback }, painted, quick: () => close.current !== undefined };
     const placed = dialogs.push(me, layer && ((other) => heldBy(other.layer, layer)));
     if (placed.first) pageOverflow = document.body.style.overflow;
     if (guard) windowsWatcher?.(true);
@@ -148,8 +172,17 @@ export function useDialogBehaviour(
     // the page behind sees a key (the digits switch dashboards there)
     const keys = (e: KeyboardEvent) => {
       if (answered.has(e) || !dialogs.isTop(me)) return; // another window is over this one, or was when the key came: it takes the keys
-      // without a way out, only the Tab trap applies: Escape and the page's own keys are not ours to take
-      if (!close.current && e.key !== "Tab") return;
+      // without a way out, only the Tab trap applies: Escape and the page's own keys are not ours to take; but over a quick
+      // choice, a key from outside the window (the focus left on the page by a press on the backdrop) is kept from the page as
+      // the quick choice keeps it (Escape still goes on to the window's own handler)
+      if (!close.current && e.key !== "Tab") {
+        const outside = !(e.target instanceof Node && box.current?.contains(e.target));
+        if (e.key !== "Escape" && outside && dialogs.some((d) => d !== me && d.quick())) {
+          e.stopPropagation();
+          answered.add(e);
+        }
+        return;
+      }
       // Keys from inside must reach controls such as trees and radio groups before their propagation stops.
       if (e.key !== "Escape" && e.key !== "Tab" && e.target instanceof Node && box.current?.contains(e.target)) return;
       // an editor's own Tab handlers (a picker that wraps inside it) still get the key: only a way-out dialog owns it
@@ -207,11 +240,12 @@ export function useDialogBehaviour(
         windowsWatcher?.(false);
       }
       // under another window, the focus stays where it is; but the window right over it, when it was to give the focus back
-      // into this one, now gives it back as this one would have, fallback included (a window that held it, opened in the same
-      // render, closing first: its parent closing, or React's StrictMode taking the effects down and up again)
+      // into this one (opened in the same render, or from one of its buttons), now gives it back as this one would have,
+      // fallback included: a window that held it closing first (its parent closing, or React's StrictMode taking the effects
+      // down and up again)
       if (!gone.wasTop) {
         const over = gone.above;
-        if (over && element && over.restore.into === element) over.restore = me.restore;
+        if (over && element && (over.restore.into === element || (over.restore.opener && element.contains(over.restore.opener)))) over.restore = me.restore;
         return;
       }
       giveFocusBack(me.restore);
