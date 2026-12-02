@@ -866,6 +866,26 @@ test("console: after the link came back, a channel forced meanwhile is marked", 
   }
 });
 
+test("console: opened after a channel was forced, it marks the channel without a new event", async ({ page, context }) => {
+  await adminLogin(page); // on the Live page: the console is not mounted, nothing listens to light:parked
+  // a first console already heard the state (the server's own "unchanged" check must not keep it from the next subscriber)
+  const earlier = await context.newPage();
+  try {
+    await adminLogin(earlier);
+    await openPage(earlier, "Console DMX");
+    await api(page, "dmx.set", { universe: 1, channel: 13, value: 80 });
+    await earlier.getByRole("radio", { name: "Les 512 canaux" }).click();
+    await expect(consoleChannel(earlier, 13)).toHaveClass(/parked/, { timeout: 8000 });
+    await openPage(page, "Console DMX");
+    await page.getByRole("radio", { name: "Les 512 canaux" }).click();
+    await expect(consoleChannel(page, 13)).toHaveClass(/parked/, { timeout: 8000 });
+    await expect(consoleChannel(page, 13).locator(".val")).toHaveText("80");
+  } finally {
+    await api(page, "dmx.release", { universe: 1 });
+    await earlier.close();
+  }
+});
+
 test("console: a release held back and a press on the same channel run in the order they were made", async ({ page }) => {
   await openConsoleAllChannels(page);
   let opened: () => void = () => undefined;
