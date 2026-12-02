@@ -127,6 +127,9 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
     // no scroll anchoring while it lasts: the browser would scroll again by what the dragged element moves (it is often
     // the anchor), which moves it again, and so on: a scroll ten times as fast as asked
     const release = anchorLocks.hold(chain.flatMap(({ el }) => (el instanceof HTMLElement ? [el] : [])));
+    // WebKit (Safari, the iPad) keeps the anchor it chose before `overflow-anchor: none` until the area scrolls: a scroll
+    // where it already is makes it choose again, and find none. Without it a held widget ran away down the page.
+    for (const { el } of chain) el.scrollTo({ left: el.scrollLeft, top: el.scrollTop, behavior: "instant" });
     const loop = createEdgeAutoscroller<number>({
       now: () => performance.now(),
       frame: (fn) => requestAnimationFrame(fn),
