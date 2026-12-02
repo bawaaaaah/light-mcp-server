@@ -376,14 +376,14 @@ describe("fixture library (T20b)", () => {
       for (const id of ["shared/../fixtures/bar4.qxf", "shared/..", "venue/a\\b.qxf", "shared/a\u0000.qxf", "other/bar4.qxf"]) expect((await failure(run("library.get", { id }))).message).to.match(/inconnue/);
     });
 
-    it("I2: « Remplacer » keeps the old version in the trash, never overwrites another model in use, says a venue copy leaves the shared file", async () => {
+    it("I2: « Remplacer » keeps the old version in the file's history, never overwrites another model in use, says a venue copy leaves the shared file", async () => {
       const v2 = SPOT.replace('<Mode Name="Basic">', '<Mode Name="Basic 2">');
-      expect(await run("fixture.definition.add", { name: "x.qxf", xml: v2, replace: true })).to.deep.include({ file: "spot.qxf", replaced: true });
-      const trash = (await run("library.trash")) as { file: string; reason?: string; id: string }[];
-      expect(trash).to.have.length(1);
-      expect(trash[0]).to.deep.include({ file: "spot.qxf", reason: "replaced" });
-      await run("library.restore", { id: trash[0]!.id }); // the old version back beside the new one
-      expect(readdirSync(shared()).filter((f) => f.startsWith("spot")).sort()).to.deep.equal(["spot-2.qxf", "spot.qxf"]);
+      const done = (await run("fixture.definition.add", { name: "x.qxf", xml: v2, replace: true })) as { previous?: string };
+      expect(done).to.deep.include({ file: "spot.qxf", replaced: true, inUse: false });
+      // decision of 2026-12-02: a version of the file's history (library.edit.restore), no longer the trash
+      expect(await run("library.trash")).to.deep.equal([]);
+      const opened = (await run("library.edit.open", { source: { kind: "library", id: "shared/spot.qxf", action: "edit" } })) as { versions: { stamp: string }[] };
+      expect(opened.versions.map((v) => v.stamp)).to.deep.equal([done.previous]);
       // a file of that name holding another model fixtures use: refused, even with replace
       await put("bar", "Test", "Bar 4", "15 Channel");
       const fresh = SPOT.replace("<Model>Spot 7</Model>", "<Model>Fresh</Model>");
@@ -458,10 +458,12 @@ describe("fixture library (T20b)", () => {
     };
     const V2 = SPOT.replace('<Mode Name="Basic">', '<Mode Name="Basic 2">');
 
-    it("1: restoring the old version « Remplacer » kept says it would win, and sends a shared file in use to its history, even with force", async () => {
+    it("1: restoring an old version left in the trash says it would win, and sends a shared file in use to its history, even with force", async () => {
       await put("spot", "Test", "Spot 7", "Standard");
-      await run("fixture.definition.add", { name: "spot.qxf", xml: V2, replace: true });
-      const trash = ((await run("library.trash")) as { id: string }[])[0]!.id;
+      // an old version kept in the trash (« Remplacer » did so before 2026-12-02), the shared file in use replaced since
+      const trash = moveToTrash(dataRoot, join(shared(), "spot.qxf"), { folder: "shared", manufacturer: "Test", model: "Spot 7", reason: "replaced" }, clock, true);
+      writeFileSync(join(shared(), "spot.qxf"), V2);
+      plugin.runtime.venue.refreshDefinitions(true);
       // back as spot-2.qxf, read before spot.qxf: it would take over for the patched spot
       const plan = (await run("library.restore", { id: trash, dryRun: true })) as Record<string, unknown>;
       expect(plan).to.deep.include({ file: "spot-2.qxf", winner: true, displaces: "spot.qxf", identical: false, copies: ["shared/spot.qxf"], usedBy: [{ id: "spot", name: "SPOT" }], refused: true });
@@ -491,11 +493,15 @@ describe("fixture library (T20b)", () => {
     it("3: « Remplacer » on a shared file another venue uses checks its modes, and never gives it another model", async () => {
       hallUses("Spot 7", "Standard");
       const noStandard = SPOT.replace('<Mode Name="Standard">', '<Mode Name="Std">');
-      const refused = await failure(run("fixture.definition.add", { name: "spot.qxf", xml: noStandard, replace: true }));
-      expect(refused.detail).to.deep.include({ lostModes: ["hall : Standard"], force: true });
+      // the editor's plan: a mode another venue uses cannot change for everyone; the copy for this venue can
+      const blocked = (await run("fixture.definition.add", { name: "spot.qxf", xml: noStandard, replace: true, everyone: true, dryRun: true })) as { inUse: boolean; blockers: string[] };
+      expect(blocked.inUse).to.equal(true);
+      expect(blocked.blockers.join("\n")).to.include("hall utilise « Standard »");
+      expect((await failure(run("fixture.definition.add", { name: "spot.qxf", xml: noStandard, replace: true, everyone: true }))).message).to.include("hall utilise « Standard »");
       expect(readFileSync(join(shared(), "spot.qxf"), "utf8")).to.equal(SPOT);
-      expect(await run("fixture.definition.add", { name: "spot.qxf", xml: V2, replace: true })).to.deep.include({ otherVenues: [{ venue: "hall", name: "hall", fixtures: ["Hall one"], modes: ["Standard"] }] });
-      await run("fixture.definition.add", { name: "spot.qxf", xml: noStandard, replace: true, force: true });
+      const plan = (await run("fixture.definition.add", { name: "spot.qxf", xml: V2, replace: true, everyone: true, dryRun: true })) as { token: string };
+      expect(await run("fixture.definition.add", { name: "spot.qxf", xml: V2, replace: true, everyone: true, token: plan.token })).to.deep.include({ otherVenues: [{ venue: "hall", name: "hall", fixtures: ["Hall one"], modes: ["Standard"], touched: [] }] });
+      expect(readFileSync(join(shared(), "spot.qxf"), "utf8")).to.equal(V2);
       // a file of that name holding the model another venue uses, replaced by another model: refused
       const other = await failure(run("fixture.definition.add", { name: "spot.qxf", xml: SPOT.replace("<Model>Spot 7</Model>", "<Model>Fresh</Model>"), replace: true }));
       expect(other.detail).to.deep.include({ otherModel: { manufacturer: "Test", model: "Spot 7" } });
@@ -549,20 +555,27 @@ describe("fixture library (T20b)", () => {
       expect(await run("fixture.definition.add", { name: "eclat.qxf", base64: LATIN.toString("base64") })).to.deep.include({ unchanged: true });
     });
 
-    it("I1/M1: « Remplacer » asks before dropping or relaying a mode this venue's fixtures use, and says the other venues", async () => {
+    it("I1/M1: « Remplacer » maps a mode this venue's fixtures use through the editor's report, and says the other venues", async () => {
       await put("s", "Test", "Spot 7", "Standard");
       const noStandard = SPOT.replace('<Mode Name="Standard">', '<Mode Name="Std">');
-      const refused = await failure(run("fixture.definition.add", { name: "spot.qxf", xml: noStandard, replace: true }));
-      expect(refused.detail).to.deep.include({ lostModes: ["Standard"], usedBy: [{ id: "s", name: "S" }], force: true });
+      type Plan = { inUse: boolean; token: string; blockers: string[]; usedBy: { id: string }[]; migration: { mappingRequired: string[] } };
+      const add = (xml: string, options: Record<string, unknown> = {}) => run("fixture.definition.add", { name: "spot.qxf", xml, replace: true, everyone: true, ...options }) as Promise<Plan>;
+      // decision of 2026-12-02: the mode a fixture uses must be mapped before anything is written
+      const unmapped = await add(noStandard, { dryRun: true });
+      expect(unmapped).to.deep.include({ inUse: true, usedBy: [{ id: "s", name: "S" }] });
+      expect(unmapped.migration.mappingRequired).to.deep.equal(["Standard"]);
+      expect(unmapped.blockers).to.not.deep.equal([]);
+      expect((await failure(add(noStandard, { token: unmapped.token }))).message).to.not.equal("");
       expect(readFileSync(join(shared(), "spot.qxf"), "utf8")).to.equal(SPOT);
-      // the same mode name, other channels: asked too
-      const relaid = SPOT.replace(/<Mode Name="Standard">([\s\S]*?)<\/Mode>/, (m) => m.replace("<Channel Number=\"0\">Pan</Channel>", "<Channel Number=\"0\">Dimmer</Channel>"));
-      expect((await failure(run("fixture.definition.add", { name: "spot.qxf", xml: relaid, replace: true }))).detail).to.deep.include({ changedModes: ["Standard"] });
-      expect(await run("fixture.definition.add", { name: "spot.qxf", xml: noStandard, replace: true, dryRun: true })).to.deep.include({ refused: true, lostModes: ["Standard"] });
-      await run("fixture.definition.add", { name: "spot.qxf", xml: noStandard, replace: true, force: true });
+      const mapped = await add(noStandard, { modeMap: { Standard: "Std" }, dryRun: true });
+      expect(mapped.blockers).to.deep.equal([]);
+      await add(noStandard, { modeMap: { Standard: "Std" }, token: mapped.token });
+      expect(plugin.runtime.venue.fixtures.get("s")).to.deep.include({ mode: "Std" });
       // other venues are named in the result
       hallUses("Spot 7", "Std");
-      expect(await run("fixture.definition.add", { name: "spot.qxf", xml: SPOT.replace('<Mode Name="Standard">', '<Mode Name="Std">').replace("<Type>", "<!-- v3 --><Type>"), replace: true, force: true })).to.deep.include({ otherVenues: [{ venue: "hall", name: "hall", fixtures: ["Hall one"], modes: ["Std"] }] });
+      const v3 = noStandard.replace("<Type>", "<!-- v3 --><Type>");
+      const plan = await add(v3, { dryRun: true });
+      expect(await add(v3, { token: plan.token })).to.deep.include({ otherVenues: [{ venue: "hall", name: "hall", fixtures: ["Hall one"], modes: ["Std"], touched: [] }] });
     });
 
     it("M2: HTML's named entities stay as written; numeric references and the five XML ones are decoded", () => {
@@ -601,8 +614,10 @@ describe("fixture library (T20b)", () => {
       expect(await run("library.restore", { id, dryRun: true })).to.deep.include({ displaces: "spot.qxf", identical: true, refused: false });
       // the shared one: an older version back as spot-2.qxf, before spot.qxf; the refusal names both folders
       await put("spot", "Test", "Spot 7", "Standard");
-      await run("fixture.definition.add", { name: "spot.qxf", xml: SPOT.replace("<Type>", "<!-- v2 --><Type>").replace('Name="Shutter"', 'Name="Shut"').replace(/>Shutter</g, ">Shut<"), replace: true, force: true });
-      const old = ((await run("library.trash")) as { id: string; reason?: string }[]).find((e) => e.reason === "replaced")!.id;
+      // an older version left in the trash (« Remplacer » did so before 2026-12-02), the shared file replaced since
+      const old = moveToTrash(dataRoot, join(shared(), "spot.qxf"), { folder: "shared", manufacturer: "Test", model: "Spot 7", reason: "replaced" }, clock, true);
+      writeFileSync(join(shared(), "spot.qxf"), SPOT.replace("<Type>", "<!-- v2 --><Type>").replace('Name="Shutter"', 'Name="Shut"').replace(/>Shutter</g, ">Shut<"));
+      plugin.runtime.venue.refreshDefinitions(true);
       expect((await failure(run("library.restore", { id: old }))).message).to.include("historique");
       // beside: under a name read after it, nothing changes; in its place: the current one to the trash
       expect(await run("library.restore", { id: old, as: "beside", dryRun: true })).to.deep.include({ file: "spot_old.qxf", winner: false, refused: false });
@@ -676,7 +691,9 @@ describe("fixture library (T20b)", () => {
       expect(row.usedBy).to.deep.equal([{ id: "old", name: "OLD" }]);
       expect((await failure(run("library.delete", { id: "shared/eclat.qxf" }))).detail).to.deep.include({ force: true });
       const noDefault = LATIN_TEXT.replace('<Mode Name="Défaut">', '<Mode Name="Autre">');
-      expect((await failure(run("fixture.definition.add", { name: "eclat.qxf", xml: noDefault, replace: true }))).detail).to.deep.include({ lostModes: ["Défaut"] });
+      const plan = (await run("fixture.definition.add", { name: "eclat.qxf", xml: noDefault, replace: true, everyone: true, dryRun: true })) as { inUse: boolean; usedBy: { id: string }[]; migration: { mappingRequired: string[] } };
+      expect(plan).to.deep.include({ inUse: true, usedBy: [{ id: "old", name: "OLD" }] });
+      expect(plan.migration.mappingRequired).to.deep.equal(["Défaut"]);
       const zip = packArchive({ venue: { id: "default", dir: join(dataRoot, "venues", "default") }, definitionDirs: definitionDirsFor(dataRoot, "default") });
       expect(Object.keys(unzipSync(zip)).filter((k) => k.startsWith("fixtures/"))).to.deep.equal(["fixtures/eclat.qxf"]);
     });

@@ -147,7 +147,8 @@ export const TrashMetaSchema = z.object({
   model: z.string(),
   deletedAt: z.string(),
   who: z.string().optional(),
-  /** Why it is here when not deleted: « replaced » (the old version of a file « Remplacer » overwrote). */
+  /** Why it is here when not deleted: « replaced » (a file another took the place of: library.restore as replace, and, before
+   * 2026-12-02, the old version « Remplacer » overwrote at import; it now keeps a version in the definition's history). */
   reason: z.enum(["deleted", "replaced"]).optional(),
 });
 export type TrashMeta = z.infer<typeof TrashMetaSchema>;
@@ -158,7 +159,7 @@ export const trashDirOf = (dataRoot: string): string => path.join(dataRoot, "bac
 
 /**
  * Moves a library file to the trash (its own folder there, with where it came from), or with `keep` copies it there (a
- * file about to be overwritten: « Remplacer » keeps the old version). Returns the trash entry's id.
+ * file kept where it is). Returns the trash entry's id.
  */
 export function moveToTrash(dataRoot: string, full: string, meta: Omit<TrashMeta, "file" | "deletedAt">, now: number, keep = false): string {
   const stamp = new Date(now).toISOString().replace(/[:.]/g, "-");

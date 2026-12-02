@@ -11,6 +11,7 @@ import type { Collection, FolderStore } from "../data/store.js";
 import { mappingInputKey, type Mapping, type MidiMapper } from "../midi/mapping.js";
 import { parseQxw } from "../presets/qxw-import.js";
 import { addDefinition } from "./library-commands.js";
+import { definitionConfirmation, type ReplaceDefinition } from "./library-edit-commands.js";
 import { declaredEncoding, encodeDefinition } from "../venue/definition-files.js";
 import { exportDefinition } from "../venue/definition-export.js";
 import { mergeImport } from "../presets/merge-import.js";
@@ -32,8 +33,10 @@ export interface ImportServices {
   importsDir: string;
   /** Where .qxf fixture definitions are kept (data/fixtures). */
   fixturesDir: string;
-  /** The clock of the trash entries « Remplacer » writes (tests inject it). */
-  now?: () => number;
+  /** « Remplacer » through the definition editor's plan (the library's `replaceFile`). */
+  replaceDefinition: ReplaceDefinition;
+  /** The key that signs the editor's review tokens (the server's installation credential). */
+  definitionReviewKey?: () => string | Promise<string>;
 }
 
 /** A definition given as text: in the encoding its prolog declares (ISO-8859-1, Windows-1252), else UTF-8. */
@@ -48,9 +51,9 @@ export function registerImportCommands(reg: CommandRegistry, s: ImportServices):
     title: "Ajouter une définition de projecteur",
     titleEn: "Add a fixture definition",
     hints: "DI",
-    changes: ["definitions", "patch"],
+    changes: ["definitions", "patch", "looks", "faders", "canvases", "motion"],
     description:
-      "Adds a QLC+ fixture definition (.qxf) to data/fixtures, the library every import and patch reads; checked before it is written. Give its text (xml) or, to keep it byte for byte (an ISO-8859-1 file), its bytes (base64): it is read as the library reads it and written as given. A file of the same name, or another file of the same model (manufacturer + model), with another content is refused (detail: exists, file, folder, sameModel) unless replace: true, which then writes over the file the library uses for that model, where it lies (this venue's own folder or data/fixtures; sharedUnchanged: the shared file stays as it was for the other venues), the old version copied to the definitions' trash first (previous, for library.restore). A file holding another model that fixtures use — here or in another venue — is never overwritten. The fixtures that resolve the file replaced, here (usedBy) and in other venues (otherVenues), must find the modes they use, laid out alike: refused unless force otherwise (lostModes, changedModes). dryRun: the plan, nothing written. The same model already there, identical: nothing is written (unchanged).",
+      "Adds a QLC+ fixture definition (.qxf) to data/fixtures, the library every import and patch reads; checked before it is written. Give its text (xml) or, to keep it byte for byte (an ISO-8859-1 file), its bytes (base64): it is read as the library reads it and written as given. A file of the same name, or another file of the same model (manufacturer + model), with another content is refused (detail: exists, file, folder, sameModel) unless replace: true, which then targets the file the library uses for that model, where it lies (this venue's own folder or data/fixtures; sharedUnchanged: the shared file stays as it was for the other venues). A file holding another model that fixtures use — here or in another venue — is never overwritten. « Remplacer » is library.edit's save with these bytes (decision of 2026-12-02): the answer is its plan plus inUse. A definition in use (inUse: fixtures here, other venues, or venue settings tied to it) is previewed first with dryRun (fixtures and venues touched, DMX report, venue settings carried over or lost), a shared one needs everyone: true (« Modifier pour tous ») or copy: true (« Copie pour ce lieu »), and the confirmation sends back the same confirmations and the token. A definition nobody uses is replaced at once. Either way the replaced bytes become a version of the file's history (previous, for library.edit.restore; a shared file's is common to every venue). The same model already there, identical: nothing is written (unchanged).",
     right: "show:write",
     profiles: ["setup"],
     schema: z
@@ -59,20 +62,24 @@ export function registerImportCommands(reg: CommandRegistry, s: ImportServices):
         xml: z.string().min(1).optional(),
         base64: z.string().min(1).optional().describe("the file's bytes, for a file that is not UTF-8"),
         replace: z.boolean().default(false),
-        force: z.boolean().default(false).describe("replace even if fixtures use modes the new version drops or lays out otherwise"),
-        dryRun: z.boolean().default(false),
+        ...definitionConfirmation,
       })
       .refine((a) => (a.xml === undefined) !== (a.base64 === undefined), { error: () => say("donner xml ou base64", "give xml or base64") }),
     dry: (a) => a.dryRun,
+    eventArgs: ({ token: _token, ...args }) => args, // the review token is a confirmation, not something to journal
     // a file of that name, or another file of the same model, with another content: refused unless replace (T34, T40)
-    // the version « Remplacer » overwrites goes to the definitions' trash first (data/backups, beside data/fixtures)
-    run: ({ name, xml, base64, replace, force, dryRun }, ctx) =>
-      addDefinition(s.runtime.venue, s.fixturesDir, name, base64 !== undefined ? Buffer.from(base64, "base64") : textBytes(xml!), {
+    // « Remplacer » is the definition editor's save (decision of 2026-12-02): one plan, one token, one history
+    run: async ({ name, xml, base64, replace, ...check }, ctx) => {
+      const bytes = base64 !== undefined ? Buffer.from(base64, "base64") : textBytes(xml!);
+      const key = replace || check.dryRun ? await s.definitionReviewKey?.() : undefined;
+      const venue = s.runtime.venue;
+      return addDefinition(venue, s.fixturesDir, name, bytes, {
         replace,
-        force,
-        dryRun,
-        trash: { dataRoot: path.dirname(s.fixturesDir), venue: path.basename(s.runtime.venue.store.root), now: s.now?.() ?? Date.now(), ...(ctx.who ? { who: ctx.who } : {}) },
-      }),
+        dryRun: check.dryRun,
+        elsewhere: { dataRoot: path.dirname(s.fixturesDir), venue: path.basename(venue.store.root) },
+        replaceExisting: (target) => s.replaceDefinition(target, bytes, check, ctx, key),
+      });
+    },
   });
   reg.register({
     name: "fixture.definition.export",

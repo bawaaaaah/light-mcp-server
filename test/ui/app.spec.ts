@@ -389,7 +389,7 @@ test("guided import: a .qxf added from the browser, then a QLC+ workspace into a
     expect(await trashIds(d)).toEqual(trashBefore);
   });
   restore("import trash purged", async (d) => {
-    const ids = [(await responses.replaced)?.previous, deletedTrashId].filter((id) => id !== undefined);
+    const ids = [deletedTrashId].filter((id) => id !== undefined); // « Remplacer » keeps its old version in the definition's history, not the trash
     if (ids.length) await d.call("library.trash.empty", { ids });
   });
   restore("added definition removed", async (d) => {
@@ -426,9 +426,9 @@ test("guided import: a .qxf added from the browser, then a QLC+ workspace into a
   await page.locator('input[type=file][accept=".qxf"]').setInputFiles({ name: "test-spot.qxf", mimeType: "text/xml", buffer: changed });
   await expect(page.locator(".added-definitions")).toContainText("✖ test-spot.qxf");
   await page.locator(".added-definitions").getByRole("button", { name: "Remplacer" }).click();
-  // « Remplacer » shows its plan first (the old version goes to the Library's trash), then replaces on a yes
+  // « Remplacer » shows the editor's plan first (nothing uses it: replaced directly, the old version kept in its history), then replaces on a yes
   const replace = page.getByRole("dialog", { name: "Remplacer par test-spot.qxf" });
-  await expect(replace).toContainText("corbeille");
+  await expect(replace).toContainText("historique");
   responses.replaced = capture<AddedDefinition>("fixture.definition.add");
   await replace.getByRole("button", { name: "Remplacer", exact: true }).click();
   await expect(page.locator(".added-definitions")).toContainText("✔ test-spot.qxf");

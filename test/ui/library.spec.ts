@@ -266,6 +266,39 @@ test("library: a dialog opened from the trash gives the keyboard back to its but
   await api(page, "library.delete", { id: copy.id });
 });
 
+test("import: « Remplacer » a shared definition in use goes through the editor's choice, preview and token", async ({ page }) => {
+  const errors = watchErrors(page);
+  const xml = (gobo: string) => `<FixtureDefinition><Manufacturer>Test</Manufacturer><Model>Import Probe</Model><Type>Moving Head</Type>
+    <Channel Name="Dimmer" Preset="IntensityDimmer"/><Channel Name="Gobo"><Group Byte="0">Gobo</Group><Capability Min="0" Max="127">Open</Capability><Capability Min="128" Max="255">${gobo}</Capability></Channel>
+    <Mode Name="Standard"><Channel Number="0">Dimmer</Channel><Channel Number="1">Gobo</Channel></Mode></FixtureDefinition>`;
+  const fixture = "import-replace-probe";
+  try {
+    await scenario!.call("fixture.definition.add", { name: "test-import-probe.qxf", xml: xml("Dots") });
+    await scenario!.call("venue.fixture.put", { fixture: { id: fixture, name: "Import probe", manufacturer: "Test", model: "Import Probe", mode: "Standard", universe: 2, address: 311 } });
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await signIn(page);
+    await openPage(page, "Import");
+    await page.locator('input[type=file][accept=".qxf"]').setInputFiles({ name: "test-import-probe.qxf", mimeType: "text/xml", buffer: Buffer.from(xml("Stars")) });
+    await expect(page.locator(".added-definitions")).toContainText("✖ test-import-probe.qxf");
+    await page.locator(".added-definitions").getByRole("button", { name: "Remplacer" }).click();
+    const dialog = page.getByRole("dialog", { name: "Remplacer par test-import-probe.qxf" });
+    // the editor's choice for a shared definition in use, then its preview: the fixture it touches, nothing written yet
+    await expect(dialog.getByRole("heading", { name: "Enregistrer une définition partagée" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Remplacer", exact: true })).toBeDisabled();
+    await dialog.getByRole("button", { name: "Modifier pour tous" }).click();
+    await expect(dialog).toContainText("Import probe");
+    await expect(dialog.getByRole("button", { name: "Copie pour ce lieu" })).toHaveCount(0); // no block: nothing else to offer
+    expect((await scenario!.call<{ xml: string }>("library.get", { id: "shared/test-import-probe.qxf" })).xml).toContain("Dots");
+    await page.screenshot({ path: "test-results/import-replace-in-use.png" });
+    await dialog.getByRole("button", { name: "Remplacer", exact: true }).click();
+    await expect(page.locator(".added-definitions")).toContainText("✔ test-import-probe.qxf");
+    expect((await scenario!.call<{ xml: string }>("library.get", { id: "shared/test-import-probe.qxf" })).xml).toContain("Stars");
+    expect(errors.filter((e) => !e.includes("status of 422"))).toEqual([]); // the refused add is one 422 on purpose
+  } finally {
+    await scenario!.call("venue.fixture.delete", { id: fixture }).catch(() => undefined);
+  }
+});
+
 test("library: an old version of a shared definition in use goes back through its history, or beside", async ({ page }) => {
   const xml = (gobo: string) => `<FixtureDefinition><Manufacturer>Test</Manufacturer><Model>History Probe</Model><Type>Moving Head</Type>
     <Channel Name="Dimmer" Preset="IntensityDimmer"/><Channel Name="Gobo"><Group Byte="0">Gobo</Group><Capability Min="0" Max="127">Open</Capability><Capability Min="128" Max="255">${gobo}</Capability></Channel>
@@ -273,9 +306,11 @@ test("library: an old version of a shared definition in use goes back through it
   const fixture = "library-history-probe";
   let previous: string | undefined;
   try {
+    // an old version left in the trash (« Remplacer » did so before 2026-12-02), the shared file in use added since
     await scenario!.call("fixture.definition.add", { name: "test-history-probe.qxf", xml: xml("Dots") });
+    previous = (await scenario!.call<{ trash?: string }>("library.delete", { id: "shared/test-history-probe.qxf" })).trash;
+    await scenario!.call("fixture.definition.add", { name: "test-history-probe.qxf", xml: xml("Stars") });
     await scenario!.call("venue.fixture.put", { fixture: { id: fixture, name: "History probe", manufacturer: "Test", model: "History Probe", mode: "Standard", universe: 2, address: 301 } });
-    previous = (await scenario!.call<{ previous?: string }>("fixture.definition.add", { name: "test-history-probe.qxf", xml: xml("Stars"), replace: true, force: true })).previous;
     expect(previous).toBeTruthy();
     await page.setViewportSize({ width: 1400, height: 900 });
     await signIn(page);

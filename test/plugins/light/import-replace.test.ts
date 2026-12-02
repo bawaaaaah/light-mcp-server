@@ -1,0 +1,133 @@
+import { expect } from "chai";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { EventBus } from "../../../src/core/event-bus.js";
+import { readMigrationHistory } from "../../../src/plugins/light/data/definition-migration-journal.js";
+import { systemContext, type CommandError } from "../../../src/plugins/light/commands/registry.js";
+import type { CorrectionReview, OtherVenueUse } from "../../../src/plugins/light/commands/library-edit-commands.js";
+import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
+import { modeSignature } from "../../../src/plugins/light/venue/mode-dependencies.js";
+import { modelKey, type ModelOverrides } from "../../../src/plugins/light/venue/overrides.js";
+import { parseQxf } from "../../../src/plugins/light/venue/qxf-import.js";
+
+// Synthetic definitions only: no real manufacturer or model.
+const wash = `<?xml version="1.0" encoding="UTF-8"?>
+<FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition">
+ <Manufacturer>Synthetic</Manufacturer>
+ <Model>Import Wash</Model>
+ <Type>Moving Head</Type>
+ <Channel Name="Dimmer" Preset="IntensityDimmer"/>
+ <Channel Name="Gobo">
+  <Group Byte="0">Gobo</Group>
+  <Capability Min="0" Max="127">Open</Capability>
+  <Capability Min="128" Max="255">Dots</Capability>
+ </Channel>
+ <Mode Name="2 Channel">
+  <Channel Number="0">Dimmer</Channel>
+  <Channel Number="1">Gobo</Channel>
+ </Mode>
+</FixtureDefinition>
+`;
+/** The same model with a function renamed: a label change, carried over without a DMX report. */
+const renamed = wash.replace(">Dots<", ">Stars<");
+const key = modelKey("Synthetic", "Import Wash");
+const signature = modeSignature({ def: parseQxf(wash), mode: parseQxf(wash).modes[0]! });
+const settings = (): ModelOverrides => ({
+  id: key, manufacturer: "Synthetic", model: "Import Wash",
+  overrides: { dependencies: { "mode:2 Channel": { signature, rules: [{ selector: 1, min: 0, max: 127, blocked: [0] }] } } },
+});
+
+type Replaced = {
+  file: string; folder: string; replaced?: true; inUse: boolean; token: string; blockers: string[]; previous?: string; created?: string;
+  requiresEveryone: boolean; usedBy: { id: string; name: string }[]; otherVenues: OtherVenueUse[]; corrections: CorrectionReview[];
+};
+
+describe("« Remplacer » at import goes through the definition editor (decision of 2026-12-02)", () => {
+  let root: string;
+  let plugin: LightPlugin;
+  const sharedFile = () => path.join(root, "fixtures", "wash.qxf");
+  const ownDir = () => path.join(root, "venues", "default", "fixture-definitions");
+  const run = <T>(name: string, args: unknown) => plugin.commands.invoke(name, args, systemContext()) as Promise<T>;
+  const failure = (work: Promise<unknown>) => work.then(() => expect.fail("command must fail"), (e: CommandError) => e);
+  const replace = (xml: string, options: Record<string, unknown> = {}) => run<Replaced>("fixture.definition.add", { name: "wash.qxf", xml, replace: true, ...options });
+  const venueFile = (venue: string, file: string) => path.join(root, "venues", venue, file);
+  const versions = async () => (await run<{ versions: { stamp: string }[] }>("library.edit.open", { source: { kind: "library", id: "shared/wash.qxf", action: "edit" } })).versions.map((v) => v.stamp);
+
+  beforeEach(() => {
+    root = mkdtempSync(path.join(tmpdir(), "light-import-replace-"));
+    mkdirSync(path.join(root, "fixtures"), { recursive: true });
+    writeFileSync(sharedFile(), wash);
+    let config: unknown = { discovery: false, output: { routes: [] }, osc: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } };
+    plugin = new LightPlugin({ eventBus: new EventBus(), dataRoot: root, midiNative: null,
+      config: { get: () => config, set: async (c) => { config = c; } }, now: () => Date.UTC(2026, 0, 1) });
+  });
+  afterEach(() => rmSync(root, { force: true, recursive: true }));
+
+  async function otherVenue(): Promise<string> {
+    const { venue } = await run<{ venue: string }>("show.create", { name: "Elsewhere", venue: "new", open: false });
+    mkdirSync(venueFile(venue, "fixtures"), { recursive: true });
+    writeFileSync(venueFile(venue, "fixtures/far.json"), JSON.stringify({ id: "far", name: "Far", manufacturer: "Synthetic", model: "Import Wash", mode: "2 Channel", universe: 1, address: 1 }));
+    mkdirSync(venueFile(venue, "models"), { recursive: true });
+    writeFileSync(venueFile(venue, `models/${key}.json`), JSON.stringify(settings()));
+    return venue;
+  }
+
+  it("replaces a definition nobody uses at once and keeps the replaced bytes as a version of its history", async () => {
+    const done = await replace(renamed);
+    expect(done).to.deep.include({ file: "wash.qxf", folder: "shared", replaced: true, inUse: false, blockers: [] });
+    expect(readFileSync(sharedFile(), "utf8")).to.equal(renamed);
+    expect(await run("library.trash", {})).to.deep.equal([]); // the common history, not the trash (decision of 2026-12-01)
+    expect(await versions()).to.deep.equal([done.previous]);
+    const back = await run<{ token: string }>("library.edit.restore", { id: "shared/wash.qxf", previous: done.previous, everyone: true, dryRun: true });
+    await run("library.edit.restore", { id: "shared/wash.qxf", previous: done.previous, everyone: true, token: back.token });
+    expect(readFileSync(sharedFile(), "utf8")).to.equal(wash);
+  });
+
+  it("previews a definition in use, names its venues and settings, and writes it for everyone only with the token", async () => {
+    plugin.venue.fixtures.put({ id: "wash", name: "Wash", manufacturer: "Synthetic", model: "Import Wash", mode: "2 Channel", universe: 1, address: 1 });
+    plugin.venue.models.put(settings());
+    const elsewhere = await otherVenue();
+    // without a choice: the preview asks for one and writes nothing
+    const unchosen = await replace(renamed, { dryRun: true });
+    expect(unchosen).to.deep.include({ inUse: true, requiresEveryone: true });
+    expect(unchosen.blockers.join("\n")).to.include("Modifier pour tous");
+    expect(await failure(replace(renamed))).to.have.property("message").that.includes("Modifier pour tous");
+    const plan = await replace(renamed, { everyone: true, dryRun: true });
+    expect(plan.blockers).to.deep.equal([]);
+    expect(plan.usedBy.map((f) => f.id)).to.deep.equal(["wash"]);
+    expect(plan.otherVenues.map((v) => ({ venue: v.venue, fixtures: v.fixtures }))).to.deep.equal([{ venue: elsewhere, fixtures: ["Far"] }]);
+    expect(plan.corrections.map(({ venue, carried }) => ({ venue, carried: carried.length }))).to.deep.equal([{ venue: "default", carried: 1 }, { venue: elsewhere, carried: 1 }]);
+    expect(readFileSync(sharedFile(), "utf8")).to.equal(wash);
+    // the confirmation is bound to the reviewed plan
+    const unbound = await failure(replace(renamed, { everyone: true }));
+    expect(unbound.detail).to.deep.include({ previewRequired: true, inUse: true, token: plan.token }); // a one-shot call gets the plan back
+    expect((await failure(replace(renamed.replace(">Stars<", ">Rings<"), { everyone: true, token: plan.token }))).detail).to.deep.include({ stale: true });
+    expect(readFileSync(sharedFile(), "utf8")).to.equal(wash);
+    const done = await replace(renamed, { everyone: true, token: plan.token });
+    expect(readFileSync(sharedFile(), "utf8")).to.equal(renamed);
+    // the venue settings follow the new labels here and in the other venue, in the same journal of the common history
+    const after = parseQxf(renamed);
+    const resigned = modeSignature({ def: after, mode: after.modes[0]! });
+    expect(plugin.venue.models.get(key)?.overrides.dependencies?.["mode:2 Channel"]?.signature).to.equal(resigned);
+    const far = JSON.parse(readFileSync(venueFile(elsewhere, `models/${key}.json`), "utf8")) as ModelOverrides;
+    expect(far.overrides.dependencies?.["mode:2 Channel"]?.signature).to.equal(resigned);
+    expect([...readMigrationHistory(root, done.previous!, "fixtures/wash.qxf")!.files.keys()].sort()).to.deep.equal(
+      ["fixtures/wash.qxf", `venues/${elsewhere}/models/${key}.json`, `venues/default/models/${key}.json`].sort());
+    expect(await run("library.trash", {})).to.deep.equal([]);
+  });
+
+  it("« Copie pour ce lieu » creates this venue's copy at confirmation and leaves the shared file to the others", async () => {
+    plugin.venue.fixtures.put({ id: "wash", name: "Wash", manufacturer: "Synthetic", model: "Import Wash", mode: "2 Channel", universe: 1, address: 1 });
+    await otherVenue();
+    const plan = await replace(renamed, { copy: true, dryRun: true });
+    expect(plan).to.deep.include({ inUse: true, folder: "venue", blockers: [] });
+    expect(existsSync(ownDir())).to.equal(false);
+    const done = await replace(renamed, { copy: true, token: plan.token });
+    expect(done).to.deep.include({ folder: "venue", file: "wash.qxf" });
+    expect(done.created).to.be.a("string");
+    expect(readdirSync(ownDir())).to.deep.equal(["wash.qxf"]);
+    expect(readFileSync(path.join(ownDir(), "wash.qxf"), "utf8")).to.equal(renamed);
+    expect(readFileSync(sharedFile(), "utf8")).to.equal(wash);
+  });
+});

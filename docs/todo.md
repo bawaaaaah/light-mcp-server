@@ -340,7 +340,7 @@ Revue de la structure après T43 à T51 (commit 7f341c1) : jscpd 0,05 % de ligne
 
 
 ### T40 — « Remplacer » ne marche pas à l'import d'une définition (signalé le 2026-11-16)
-- **État (vérifié le 2026-11-24)** : **fait** le 2026-11-16, confirmé par l'utilisateur (décision L1) ; détail à la fin de cette fiche.
+- **État (vérifié le 2026-11-24)** : **fait** le 2026-11-16, confirmé par l'utilisateur (décision L1) ; détail à la fin de cette fiche. **Revu le 2026-12-02** : « Remplacer » d'une définition utilisée passe par l'aperçu, le choix pour tous / copie pour ce lieu, le report et l'historique commun de l'éditeur ; une définition que rien n'utilise est remplacée directement, avec une version dans son historique ([spec](specs/venue-fixtures-stage.md#fixtures)).
 - **Symptôme** (utilisateur, 2026-11-16) : remplacer une définition de projecteur à l'import ne fonctionne pas.
 - **Déjà traité ?** T34 (fait le 2026-11-10) a ajouté le bouton « Remplacer » à la page Import après un refus de doublon (`fixture.definition.add` avec `replace: true`, testé). Il faut donc **vérifier** : régression depuis, autre chemin d'import non couvert (bibliothèque de la page Lieu, import d'un workspace `.qxw`, import par glisser-déposer, archive `.lightshow`), ou remplacement fait mais sans effet visible (définition en cache, appareils patchés qui ne relisent pas la nouvelle version).
 - **À faire** : reproduire avec l'utilisateur (quel écran, quel fichier), corriger, ajouter le test du chemin en cause.

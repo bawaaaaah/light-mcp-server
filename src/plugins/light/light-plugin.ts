@@ -279,9 +279,11 @@ export class LightPlugin implements McpPlugin {
     registerDesignCommands(this.commands, this.runtime, songs.songs, () => mappings.list(), this.intentions, (id) => this.colours.show.has(id) || this.colours.personal.has(id));
     this.colours = openColours({ ...knowledge, personal, mappings, songs: songs.songs });
     registerColourPresetCommands(this.commands, this.runtime, this.colours);
-    registerImportCommands(this.commands, { runtime: this.runtime, show: this.show, mappings, mapper: this.mapper, tempo: this.tempo, importsDir: path.join(dataRoot, "imports"), fixturesDir: path.join(dataRoot, "fixtures"), ...(opts.now ? { now: opts.now } : {}) });
+    // « Remplacer » at import is the definition editor's save, registered with the library just below
+    registerImportCommands(this.commands, { runtime: this.runtime, show: this.show, mappings, mapper: this.mapper, tempo: this.tempo, importsDir: path.join(dataRoot, "imports"), fixturesDir: path.join(dataRoot, "fixtures"),
+      replaceDefinition: (...args) => library.replaceDefinition(...args), definitionReviewKey: opts.definitionReviewKey });
     // the fixture library (T20b): list, duplicates, duplicate, delete to a trash, merge (pick or alias)
-    registerLibraryCommands(this.commands, { runtime: this.runtime, engine: this.engine, dataRoot, venue: () => this.config.venue, definitionReviewKey: opts.definitionReviewKey, ...(opts.now ? { now: opts.now } : {}) },
+    const library = registerLibraryCommands(this.commands, { runtime: this.runtime, engine: this.engine, dataRoot, venue: () => this.config.venue, definitionReviewKey: opts.definitionReviewKey, ...(opts.now ? { now: opts.now } : {}) },
       trial && this.guardedOutput ? { trial, engine: this.engine, routeFor: universe => this.guardedOutput?.routeFor(universe),
         sessionFor: (ctx, required) => this.auditionReaders.get(ctx)?.(required) } : undefined);
 

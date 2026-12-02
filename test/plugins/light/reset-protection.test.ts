@@ -135,7 +135,11 @@ describe("Reset channel protection (built-in locked rule)", () => {
     await run("venue.fixture.put", { fixture: { ...fixture, address: 41 } });
 
     const beforeEdit = await signature("h1");
-    await run("fixture.definition.add", { name: "head.qxf", xml: HEAD.replace('Max="199"', 'Max="209"').replace('Min="200"', 'Min="210"'), replace: true });
+    // « Remplacer » a definition in use: the editor's plan, for everyone, confirmed with its token (decision of 2026-12-02)
+    const moved = { name: "head.qxf", xml: HEAD.replace('Max="199"', 'Max="209"').replace('Min="200"', 'Min="210"'), replace: true, everyone: true };
+    const plan = (await run("fixture.definition.add", { ...moved, dryRun: true })) as { token: string; blockers: string[] };
+    expect(plan.blockers).to.deep.equal([]);
+    await run("fixture.definition.add", { ...moved, token: plan.token });
     await expectMismatch("h1", beforeEdit);
     expect(control(41)).to.equal(0);
 

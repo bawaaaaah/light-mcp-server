@@ -53,7 +53,7 @@ type DefinitionText = ReturnType<typeof readDefinitionText>;
 type SourceFile = { def: FixtureDefinition; path: string; file: string; folder: "venue" | "shared" };
 const digest = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 const stale = () => new CommandError("failed", say("La source ou le plan a changé. Rouvrez la définition et vérifiez le plan.", "The source or plan changed. Reopen the definition and review the plan."), { stale: true });
-const confirmation = {
+export const definitionConfirmation = {
   dryRun: z.boolean().default(false), token: z.string().optional(),
   modeMap: z.record(z.string(), z.string().min(1)).default({}).describe("Exact old resolved mode name to new mode name for a renamed or removed mode."),
   force: z.boolean().default(false).describe("Confirm the listed new DMX overlaps."),
@@ -112,7 +112,17 @@ class GuardedHistory implements HistoryStore {
 /** The venue settings carried over (`carried`) or no longer applying (`lost`) after an edit, per venue. */
 export interface CorrectionReview { venue: string; name: string; carried: string[]; lost: string[] }
 
-export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServices, libraryFile: (id: string, refresh?: boolean) => SourceFile, artwork: GoboImageStore, physicalAudition?: PhysicalAuditionServices): void {
+/** The reviewed confirmations of a definition write: the editor's, shared by « Remplacer » at import. */
+export type DefinitionCheck = ReviewOptions & { dryRun: boolean; token?: string };
+/** The editor's plan for « Remplacer » at import, and `inUse`: a definition fixtures, other venues or venue settings
+ * depend on (preview, choice, carry-over and token) rather than one replaced directly, with a version in its history. */
+export type ReplacedDefinition = Record<string, unknown> & { inUse: boolean; token: string; blockers: string[]; previous?: string; created?: string };
+export type ReplaceDefinition = (target: string, bytes: Buffer, check: DefinitionCheck, ctx: CommandContext, key: string | undefined) => ReplacedDefinition;
+export interface LibraryEditCommands {
+  replaceFile: ReplaceDefinition;
+}
+
+export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServices, libraryFile: (id: string, refresh?: boolean) => SourceFile, artwork: GoboImageStore, physicalAudition?: PhysicalAuditionServices): LibraryEditCommands {
   const venue = s.runtime.venue;
   // Keep one analysed source (bounded by MAX_DEFINITION_BYTES); neither drafts nor patch/rule results are cached.
   let auditionSource: (QxfAuditionSource & { version: string; definition: FixtureDefinition }) | undefined;
@@ -170,6 +180,18 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
         `Image de gobo absente : ${reference}.`, `Missing gobo artwork: ${reference}.`,
       ));
     }
+  }
+
+  /** The artwork a whole new file brings (a restore, an import): its bindings need artwork access when they change,
+   * and the managed images it adds are named in the plan, bound by the token. */
+  function incomingArtwork(currentText: string, bytes: Buffer, ctx: CommandContext) {
+    const current = qxfArtworkBindings(currentText);
+    const incoming = qxfArtworkBindings(decodeDefinition(bytes).text);
+    if (artworkBindingsChanged(current, incoming)) requireArtworkAccess(ctx);
+    const prior = new Set(current.values());
+    const added = [...new Set(incoming.values())].filter((ref) => !prior.has(ref) && managedGoboKey(ref)).sort();
+    const imageStates = () => added.map((ref) => imageStatus(ref, ctx));
+    return { images: imageStates(), imageStates };
   }
 
   function openedVersion(source: QxfEditSource, read: DefinitionText | undefined): string {
@@ -440,7 +462,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     } };
   }
 
-  type Check = ReviewOptions & { dryRun: boolean; token?: string };
+  type Check = DefinitionCheck;
   function finish(file: SourceFile | undefined, read: DefinitionText | undefined, bytes: Buffer, revision: string, check: Check, ctx: CommandContext, key: string | undefined, assertSource: () => void, images?: GoboReference[], receipt?: MigrationHistory): Plan {
     checkSize(bytes.length);
     venue.refreshDefinitions();
@@ -586,7 +608,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     name: "library.edit", title: "Enregistrer une définition", titleEn: "Save a fixture definition",
     description: "Preview the edited draft against its original bytes and patch. A shared file opened with action edit is written in place with everyone: true (« Modifier pour tous »): the preview names the other venues and their shows and fixtures, the modes the edit touches there, and blocks a used mode whose channels move elsewhere. With copy: true (« Copie pour ce lieu ») the draft goes to this venue's same-name copy, created only at confirmation. Venue settings tied to the definition are carried over when only labels change or a wheel range moves unambiguously; the others are listed and need confirmCorrections. Set a capability image to an uploaded reference, omit it to keep the original, or use null to remove it. Submit the reviewed draft, source, modeMap, confirmations and token to migrate mode and channel references, including reviewed stored losses, in all affected shows. A changed file keeps its previous version for library.edit.restore; a shared file's history is common to every venue.",
     right: "show:write", hints: "D", changes: ["definitions", "patch", "looks", "faders", "canvases", "motion"], profiles: ["setup"],
-    schema: z.object({ source: qxfSourceSchema, version: z.string(), draft: qxfDraftSchema, ...confirmation }),
+    schema: z.object({ source: qxfSourceSchema, version: z.string(), draft: qxfDraftSchema, ...definitionConfirmation }),
     dry: (a) => a.dryRun, eventArgs: ({ draft }) => ({ manufacturer: draft.manufacturer, model: draft.model }),
     run: async (a, ctx) => {
       const key = await s.definitionReviewKey?.();
@@ -612,7 +634,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     name: "library.edit.restore", title: "Revenir à une version de la définition", titleEn: "Restore a fixture definition version",
     description: "Restore exact bytes from the file’s own version history (a shared file’s is common to every venue and needs everyone: true). A receipt written from another venue restores the definition bytes only, through the same plan and blocks. Pass the version from library.edit.open to keep the preview and restore bound to the version you saw. Preview with dryRun and submit the returned token. The patch checks and the backup of the version being replaced are the same as for library.edit.",
     right: "show:write", hints: "D", changes: ["definitions", "patch", "looks", "faders", "canvases", "motion"], profiles: ["setup"],
-    schema: z.object({ id: z.string().min(1), previous: z.string().min(1), version: z.string().optional(), ...confirmation }), dry: (a) => a.dryRun,
+    schema: z.object({ id: z.string().min(1), previous: z.string().min(1), version: z.string().optional(), ...definitionConfirmation }), dry: (a) => a.dryRun,
     eventArgs: ({ id, previous }) => ({ id, previous }),
     run: async (a, ctx) => {
       const key = await s.definitionReviewKey?.();
@@ -628,13 +650,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
         const store = historyOf(file);
         const bytes = isMigrationStamp(a.previous) ? history?.files.get(definition)?.before : store.readHistoryBytes(a.previous, historyFile(file));
         if (!bytes) throw new CommandError("invalid", say("Version inconnue pour cette définition.", "Unknown version of this definition."));
-        const current = qxfArtworkBindings(read.text);
-        const restored = qxfArtworkBindings(decodeDefinition(bytes).text);
-        if (artworkBindingsChanged(current, restored)) requireArtworkAccess(ctx);
-        const prior = new Set(current.values());
-        const added = [...new Set(restored.values())].filter((ref) => !prior.has(ref) && managedGoboKey(ref)).sort();
-        const imageStates = () => added.map((ref) => imageStatus(ref, ctx));
-        const images = imageStates();
+        const { images, imageStates } = incomingArtwork(read.text, bytes, ctx);
         const revision = stableStringify([a.id, a.previous, digest(read.bytes), history?.revision]);
         return finish(file, read, bytes, revision, a, ctx, key, () => {
           if ((history ? !history.isCurrent() : !store.readHistoryBytes(a.previous, historyFile(file))?.equals(bytes)) ||
@@ -643,4 +659,36 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       });
     },
   });
+
+  /** « Remplacer » at import (decision of 2026-12-02): the library file the import targets, written through the same
+   * plan, confirmations, carry-over, common history and token as an editor save. A definition nothing depends on is
+   * replaced directly, its previous bytes kept as a version of its history. The caller holds the definition locks. */
+  function replaceFile(target: string, bytes: Buffer, check: Check, ctx: CommandContext, key: string | undefined) {
+    const folder = folderOf(dirsOf(venue), target);
+    if (!folder) throw new Error(say("Fichier de la bibliothèque attendu.", "Expected a library file."));
+    const id = libraryId(folder, path.basename(target));
+    const file = libraryFile(id);
+    checkSize(statSync(file.path).size);
+    const read = readDefinitionText(file.path);
+    const { images, imageStates } = incomingArtwork(read.text, bytes, ctx);
+    const revision = stableStringify(["import", id, digest(read.bytes), digest(bytes)]);
+    const assertSource = () => {
+      if (path.resolve(libraryFile(id, false).path) !== path.resolve(file.path) || stableStringify(imageStates()) !== stableStringify(images)) throw stale();
+    };
+    const review = (options: Check) => finish(file, read, bytes, revision, options, ctx, key, assertSource, images);
+    let plan = review({ ...check, dryRun: true });
+    const inUse = check.copy || plan.usedBy.length > 0 || plan.otherVenues.length > 0 || plan.corrections.length > 0;
+    if (inUse && !check.dryRun && !check.token) {
+      // a one-shot call (CLI, MCP) on a definition in use: the plan to review comes back, never a bare refusal
+      throw new CommandError("failed", [say("Cette définition est utilisée : vérifiez l’aperçu (dryRun), puis confirmez avec son jeton.",
+        "This definition is in use: review the preview (dryRun), then confirm with its token."), ...plan.blockers].join("\n"), { ...plan, inUse, previewRequired: true });
+    }
+    if (inUse) return { ...(check.dryRun ? plan : review(check)), inUse };
+    // Nothing reads it: no choice to make, no token to send back. The plan is still the editor's, bound in one call.
+    const direct = { ...check, everyone: plan.requiresEveryone };
+    plan = review({ ...direct, dryRun: true });
+    return { ...(check.dryRun ? plan : review({ ...direct, token: plan.token })), inUse };
+  }
+
+  return { replaceFile };
 }

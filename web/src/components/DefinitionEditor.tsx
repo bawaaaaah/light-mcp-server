@@ -30,7 +30,8 @@ interface EditableDefinition {
   elsewhere?: number;
 }
 
-interface DefinitionPlan {
+/** The plan library.edit, library.edit.restore and « Remplacer » at import (fixture.definition.add) review. */
+export interface DefinitionPlan {
   id: string;
   file: string;
   manufacturer: string;
@@ -53,11 +54,13 @@ interface DefinitionPlan {
   migration?: DefinitionMigrationReport;
 }
 
+/** « Remplacer » at import: a whole .qxf put in the place of a library file, through the editor's plan (decision of 2026-12-02). */
+export type ImportChange = { kind: "import"; args: { name: string; base64: string; everyone?: boolean; copy?: boolean } };
 type Change = ({ kind: "save"; args: { source: QxfEditSource; version: string; draft: QxfDraft; everyone?: boolean; copy?: boolean } } |
-  { kind: "restore"; args: { id: string; previous: string; version: string; everyone?: boolean } }) & { migrationOptions?: MigrationOptions };
+  { kind: "restore"; args: { id: string; previous: string; version: string; everyone?: boolean } } | ImportChange) & { migrationOptions?: MigrationOptions };
 
-type Review = { change: Change; plan: DefinitionPlan };
-const commandOf = (change: Change) => change.kind === "save" ? "library.edit" : "library.edit.restore";
+export type Review = { change: Change; plan: DefinitionPlan };
+const commandOf = (change: Change) => change.kind === "save" ? "library.edit" : change.kind === "restore" ? "library.edit.restore" : "fixture.definition.add";
 const sections = ["identity", "channels", "modes", "physical", "audition", "corrections", "history"] as const;
 type Section = (typeof sections)[number];
 
@@ -441,7 +444,7 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, read
 
 /** The two ways of saving a shared definition, offered at its first save rather than on opening. Neither is
  * the default; while one is reviewed both stay focusable and say they wait. */
-function SharedSaveChoice({ busy, elsewhere, onEveryone, onCopy }: { busy: boolean; elsewhere?: number; onEveryone: () => void; onCopy: () => void }): ReactElement {
+export function SharedSaveChoice({ busy, elsewhere, onEveryone, onCopy }: { busy: boolean; elsewhere?: number; onEveryone: () => void; onCopy: () => void }): ReactElement {
   const t = useT().definitionEditor;
   const unlessBusy = (action: () => void) => () => { if (!busy) action(); };
   const id = useId();
@@ -466,7 +469,7 @@ function SharedSaveChoice({ busy, elsewhere, onEveryone, onCopy }: { busy: boole
   );
 }
 
-function ReviewContents({ review, opened, versions, images, migrationOptions, busy, onMigrationOptions, onCopy }: {
+export function ReviewContents({ review, opened, versions, images, migrationOptions, busy, onMigrationOptions, onCopy }: {
   review: Review;
   opened?: EditableDefinition;
   versions: ReturnType<typeof labelDefinitionVersions>;
@@ -485,7 +488,7 @@ function ReviewContents({ review, opened, versions, images, migrationOptions, bu
   const refs = plan.references.filter(({ carried }) => carried.length > 0);
   const migration = hasMigrationReport(plan.migration) ? plan.migration : undefined;
   const artworkChanges = change.kind === "save" ? draftArtworkChanges(opened?.draft.channels ?? [], change.args.draft.channels) : [];
-  const missingOnRestore = change.kind === "restore" ? plan.images?.filter(({ status }) => status === "missing") : undefined;
+  const missingOnRestore = change.kind !== "save" ? plan.images?.filter(({ status }) => status === "missing") : undefined;
   return (
     <>
       <dl className="qxf-save-file">
