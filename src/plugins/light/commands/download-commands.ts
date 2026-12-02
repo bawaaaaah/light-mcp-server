@@ -61,17 +61,60 @@ const KIND_ARGS = {
 const ZIP = "application/zip";
 const XML = "application/xml";
 
+/** The export command each kind runs (its right is checked before a place is taken); the show and backups have none. */
+const EXPORT_COMMANDS: Record<DownloadKind, string | undefined> = {
+  show: undefined, backup: undefined, installation: "install.export", definition: "fixture.definition.export", library: "library.get", midi: "export.mid",
+};
+
+/** A file made for a download, who may still have it, and what the export said besides. */
+interface Made { file: Omit<PreparedDownload, "allowed">; allowed: () => boolean; detail?: Record<string, unknown> }
+
 /** A .qxf answer (`fixture.definition.export`, `library.get`): its bytes are base64 when they are not UTF-8. */
 interface QxfAnswer { file: string; xml: string; base64?: string }
 const qxfBytes = (r: QxfAnswer): Uint8Array => (r.base64 ? Buffer.from(r.base64, "base64") : Buffer.from(r.xml, "utf8"));
 
 export function registerDownloadCommands(reg: CommandRegistry, services: DownloadServices): void {
-  /** Runs an export command as the caller (its own right and origin checks), and keeps the right to check at the download. */
-  const through = async <R>(name: string, args: unknown, ctx: CommandContext): Promise<{ result: R; allowed: () => boolean }> => {
+  /** An export command this one runs, or an explicit failure if it is not registered. */
+  const exportCommand = (name: string) => {
     const def = reg.get(name);
     if (!def) throw new CommandError("failed", say(`commande d’export absente : ${name}`, `export command missing: ${name}`));
-    const { right } = def;
+    return def;
+  };
+  /** Runs an export command as the caller (its own right and origin checks), and keeps the right to check at the download. */
+  const through = async <R>(name: string, args: unknown, ctx: CommandContext): Promise<{ result: R; allowed: () => boolean }> => {
+    const { right } = exportCommand(name);
     return { result: (await reg.invoke(name, args, ctx)) as R, allowed: () => ctx.can(right) };
+  };
+  /** Makes the file of one kind, through its export. */
+  const make = async (kind: DownloadKind, args: Record<string, unknown>, ctx: CommandContext): Promise<Made> => {
+    if (kind === "show" || kind === "backup") {
+      const allowed = () => ctx.can("show:write");
+      if (kind === "show") {
+        const made = services.archive(KIND_ARGS.show.parse(args).venue);
+        return { file: { name: made.name, type: ZIP, bytes: made.bytes }, allowed };
+      }
+      const { file: name } = KIND_ARGS.backup.parse(args);
+      const full = backupPath(services.dataRoot, name);
+      if (!full) throw new CommandError("failed", say("sauvegarde inconnue", "unknown backup"));
+      return { file: { name, type: ZIP, bytes: readFileSync(full) }, allowed };
+    }
+    if (kind === "installation") {
+      // the binary transport: install.export hands back the bytes, not base64
+      const done = await through<Uint8Array>("install.export", args, { ...ctx, binary: {} });
+      return { file: { name: "installation.lightinstall", type: ZIP, bytes: done.result }, allowed: done.allowed };
+    }
+    if (kind === "midi") {
+      const done = await through<{ base64: string; name: string; missing: string[] }>("export.mid", { ...args, inline: true }, ctx);
+      return { file: { name: done.result.name, type: "audio/midi", bytes: Buffer.from(done.result.base64, "base64") }, allowed: done.allowed, detail: { missing: done.result.missing } };
+    }
+    if (kind === "definition") {
+      const done = await through<QxfAnswer & { corrected: boolean; applied: unknown[]; notExported: unknown[] }>("fixture.definition.export", args, ctx);
+      const { corrected, applied, notExported } = done.result;
+      return { file: { name: done.result.file, type: XML, bytes: qxfBytes(done.result) }, allowed: done.allowed, detail: { corrected, applied, notExported } };
+    }
+    // the exact library file, even when a sibling definition of the same model wins in the patch
+    const read = await through<QxfAnswer>("library.get", args, ctx);
+    return { file: { name: read.result.file, type: XML, bytes: qxfBytes(read.result) }, allowed: read.allowed };
   };
   reg.register({
     name: "export.download",
@@ -101,47 +144,16 @@ export function registerDownloadCommands(reg: CommandRegistry, services: Downloa
       check.addIssue({ code: "custom", path: ["args"], message: say(`${where} invalide pour ${kind} : ${first?.message ?? ""}`, `${where} invalid for ${kind}: ${first?.message ?? ""}`) });
     }),
     run: async ({ kind, args }, ctx) => {
-      let file: Omit<PreparedDownload, "allowed">;
-      let allowed: () => boolean;
-      let detail: Record<string, unknown> | undefined;
-      if (kind === "show" || kind === "backup") {
-        if (!ctx.can("show:write")) throw new CommandError("forbidden", say("droit requis : show:write", "right required: show:write"));
-        allowed = () => ctx.can("show:write");
-        if (kind === "show") {
-          const made = services.archive(KIND_ARGS.show.parse(args).venue);
-          file = { name: made.name, type: ZIP, bytes: made.bytes };
-        } else {
-          const { file: name } = KIND_ARGS.backup.parse(args);
-          const full = backupPath(services.dataRoot, name);
-          if (!full) throw new CommandError("failed", say("sauvegarde inconnue", "unknown backup"));
-          file = { name, type: ZIP, bytes: readFileSync(full) };
-        }
-      } else if (kind === "installation") {
-        // the binary transport: install.export hands back the bytes, not base64
-        const done = await through<Uint8Array>("install.export", args, { ...ctx, binary: {} });
-        ({ allowed } = done);
-        file = { name: "installation.lightinstall", type: ZIP, bytes: done.result };
-      } else if (kind === "midi") {
-        const done = await through<{ base64: string; name: string; missing: string[] }>("export.mid", { ...args, inline: true }, ctx);
-        ({ allowed } = done);
-        file = { name: done.result.name, type: "audio/midi", bytes: Buffer.from(done.result.base64, "base64") };
-        detail = { missing: done.result.missing };
-      } else if (kind === "definition") {
-        const done = await through<QxfAnswer & { corrected: boolean; applied: unknown[]; notExported: unknown[] }>("fixture.definition.export", args, ctx);
-        ({ allowed } = done);
-        const { corrected, applied, notExported } = done.result;
-        file = { name: done.result.file, type: XML, bytes: qxfBytes(done.result) };
-        detail = { corrected, applied, notExported };
-      } else {
-        // the exact library file, even when a sibling definition of the same model wins in the patch
-        const done = await through<QxfAnswer>("library.get", args, ctx);
-        ({ allowed } = done);
-        file = { name: done.result.file, type: XML, bytes: qxfBytes(done.result) };
-      }
-      // the account's quota (its own oldest goes first), then the global cap: read files go, an unread one is never taken
-      let token: string;
+      // the export's right first: a caller who may not have the file takes no place, and nothing is made
+      const command = EXPORT_COMMANDS[kind];
+      const right = command ? exportCommand(command).right : "show:write";
+      if (!ctx.can(right)) throw new CommandError("forbidden", say(`droit requis : ${right}`, `right required: ${right}`));
+      // then a place, before the export runs: a full store refuses before export.mid writes data/exports or says
+      // anything, and two preparations at once never count on the same place. The account's quota (its own oldest goes
+      // first), then the global cap: read files go, an unread one is never taken
+      let place: ReturnType<OneTimeTokens<PreparedDownload>["reserve"]>;
       try {
-        token = services.tokens.issue({ ...file, allowed }, ctx.caller ?? ctx.who ?? ctx.origin);
+        place = services.tokens.reserve(ctx.caller ?? ctx.who ?? ctx.origin);
       } catch (error) {
         if (!(error instanceof OneTimeTokensFull)) throw error;
         throw new CommandError("failed", say(
@@ -149,10 +161,18 @@ export function registerDownloadCommands(reg: CommandRegistry, services: Downloa
           "Too many downloads waiting on this server: try again in a minute.",
         ));
       }
+      let made: Made;
+      try {
+        made = await make(kind, args, ctx);
+      } catch (error) {
+        place.release();
+        throw error;
+      }
+      const token = place.fill({ ...made.file, allowed: made.allowed });
       // a link never read is let go soon after it expires, without waiting for another request; the route plans the
       // release of a read one at its first GET (its window starts then)
       (services.schedule ?? scheduleUnref)(() => services.tokens.sweep(), services.validForMs + 1000);
-      return { url: services.basePath + token, file: file.name, validForMs: services.validForMs, ...(detail ? { detail } : {}) };
+      return { url: services.basePath + token, file: made.file.name, validForMs: services.validForMs, ...(made.detail ? { detail: made.detail } : {}) };
     },
   });
 }

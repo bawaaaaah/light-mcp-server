@@ -90,6 +90,63 @@ describe("export.download (T57)", () => {
     expect(others.every((t) => tokens.consume(t) !== undefined)).to.equal(true);
   });
 
+  it("refuses a full store before the export runs: no MIDI file written, no event, no publication", async () => {
+    for (let i = 0; i < 8; i++) tokens.issue({ name: `f${i}`, type: "x", bytes: new Uint8Array(), allowed: () => true }, `account-${i}`);
+    let published = 0;
+    reg.onStateChange = () => { published++; };
+    const events: string[] = [];
+    reg.onCommand((e) => events.push(e.name));
+    let error: unknown;
+    try { await reg.invoke("export.download", { kind: "midi", args: { song: "s" } }, ctx()); } catch (e) { error = e; }
+    expect(error).to.have.property("code", "failed");
+    expect(seen.map((s) => s.name)).to.deep.equal([]);
+    expect(events).to.deep.equal([]);
+    expect(published).to.equal(0);
+  });
+
+  it("checks the export's right before taking a place: a refused caller leaves the store as it was", async () => {
+    rights.delete("dashboards:view");
+    for (let i = 0; i < 7; i++) tokens.issue({ name: `f${i}`, type: "x", bytes: new Uint8Array(), allowed: () => true }, `account-${i}`);
+    let error: unknown;
+    try { await reg.invoke("export.download", { kind: "library", args: { id: "x" } }, ctx()); } catch (e) { error = e; }
+    expect(error).to.have.property("code", "forbidden");
+    expect(seen).to.deep.equal([]);
+    // the last place is still free for someone who may
+    rights.add("dashboards:view");
+    await reg.invoke("export.download", { kind: "library", args: { id: "x" } }, ctx());
+  });
+
+  it("gives its place back when the export fails", async () => {
+    for (let i = 0; i < 7; i++) tokens.issue({ name: `f${i}`, type: "x", bytes: new Uint8Array(), allowed: () => true }, `account-${i}`);
+    let error: unknown;
+    try { await reg.invoke("export.download", { kind: "backup", args: { file: "missing.lightshow" } }, ctx()); } catch (e) { error = e; }
+    expect(error).to.have.property("code", "failed");
+    await reg.invoke("export.download", { kind: "library", args: { id: "x" } }, ctx());
+    expect(tokens.size).to.equal(8);
+  });
+
+  it("never lets two preparations at once count on the same last place", async () => {
+    const slow = new CommandRegistry();
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    let ran = 0;
+    slow.register({ name: "library.get", title: "l", titleEn: "l", description: "l", right: "dashboards:view", readOnly: true, schema: z.object({}).passthrough(), run: async () => {
+      ran++;
+      await gate;
+      return { file: "Maker-Model.qxf", xml: "<FixtureDefinition/>" };
+    } });
+    registerDownloadCommands(slow, { tokens, validForMs: 30_000, basePath: "/x/", dataRoot, archive: () => ({ bytes: new Uint8Array(), name: "s.lightshow" }), schedule: () => undefined });
+    for (let i = 0; i < 7; i++) tokens.issue({ name: `f${i}`, type: "x", bytes: new Uint8Array(), allowed: () => true }, `account-${i}`);
+    const first = slow.invoke("export.download", { kind: "library", args: { id: "x" } }, ctx("caller-a"));
+    let error: unknown;
+    try { await slow.invoke("export.download", { kind: "library", args: { id: "x" } }, ctx("caller-b")); } catch (e) { error = e; }
+    expect(error).to.have.property("code", "failed");
+    expect(ran).to.equal(1);
+    finish();
+    await first;
+    expect(tokens.size).to.equal(8);
+  });
+
   it("at the cap, makes room from files already read, never from an unread one", async () => {
     const others = Array.from({ length: 8 }, (_, i) => tokens.issue({ name: `f${i}`, type: "x", bytes: new Uint8Array(), allowed: () => true }, `account-${i}`));
     tokens.redeem(others[5]!, "a browser", 60_000);

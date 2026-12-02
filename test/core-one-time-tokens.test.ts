@@ -65,6 +65,21 @@ describe("one-time tokens (WebSocket tickets, served downloads)", () => {
     expect([...others, x3].map((t) => tokens.consume(t))).to.deep.equal(["x2", "y1", "z1", "x3"]);
   });
 
+  it("counts a reservation in the cap and the quota, never takes it, and frees it on release", () => {
+    const tokens = new OneTimeTokens<string>(30_000, () => now, { max: 2, perOwner: 1 });
+    const mine = tokens.reserve("a");
+    // my quota is my reservation: a second one of mine cannot evict it
+    expect(() => tokens.reserve("a")).to.throw(OneTimeTokensFull);
+    const theirs = tokens.reserve("b");
+    expect(() => tokens.reserve("c")).to.throw(OneTimeTokensFull);
+    theirs.release();
+    const token = mine.fill("file");
+    expect(tokens.redeem(token, "me", 60_000)?.value).to.equal("file");
+    expect(() => mine.fill("again")).to.throw();
+    // released: a place again
+    expect(() => tokens.reserve("c")).to.not.throw();
+  });
+
   it("says which redeem was the first use", () => {
     const tokens = new OneTimeTokens<string>(30_000, () => now);
     const token = tokens.issue("file");

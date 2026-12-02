@@ -43,6 +43,8 @@ export class OneTimeTokensFull extends Error {
 
 export class OneTimeTokens<T> {
   private readonly entries = new Map<string, Entry<T>>();
+  /** Places taken by `reserve` and not yet filled or released, with their owner. */
+  private readonly reservations = new Map<symbol, string | undefined>();
   private readonly max: number;
   private readonly perOwner: number;
 
@@ -59,24 +61,43 @@ export class OneTimeTokens<T> {
     this.perOwner = limits.perOwner ?? Number.POSITIVE_INFINITY;
   }
 
-  /**
-   * A fresh token for `value`, valid `ttlMs`. Expired tokens are let go on the way, then the owner's own oldest past its
-   * quota, then at the cap the used tokens, oldest first. Throws OneTimeTokensFull when the cap holds only unused ones.
-   */
+  /** A fresh token for `value`, valid `ttlMs`: `reserve(owner).fill(value)`. Throws as `reserve` does. */
   issue(value: T, owner?: string): string {
+    return this.reserve(owner).fill(value);
+  }
+
+  /**
+   * Takes a place before the value exists (a file still to be made), so that nothing is made for a store that would
+   * refuse it, and two makers running at once never count on the same place. Expired tokens are let go on the way, then
+   * the owner's own oldest token past its quota, then at the cap the used tokens, oldest first. A reservation counts in
+   * the quota and the cap but is never taken from its maker. Throws OneTimeTokensFull when no place can be freed.
+   * `fill` turns the place into a token valid `ttlMs` from then; `release` gives it back (the making failed).
+   */
+  reserve(owner?: string): { fill(value: T): string; release(): void } {
     this.sweep();
     if (owner !== undefined) {
       const own = [...this.entries].filter(([, e]) => e.owner === owner).map(([key]) => key);
-      for (const key of own.slice(0, Math.max(0, own.length - this.perOwner + 1))) this.entries.delete(key);
+      const reservedByOwner = [...this.reservations.values()].filter((o) => o === owner).length;
+      const excess = own.length + reservedByOwner - this.perOwner + 1;
+      if (excess > own.length) throw new OneTimeTokensFull();
+      for (const key of own.slice(0, Math.max(0, excess))) this.entries.delete(key);
     }
-    if (this.entries.size >= this.max) {
+    if (this.entries.size + this.reservations.size >= this.max) {
       const used = [...this.entries].filter(([, e]) => e.client !== undefined).map(([key]) => key);
-      for (const key of used.slice(0, this.entries.size - this.max + 1)) this.entries.delete(key);
-      if (this.entries.size >= this.max) throw new OneTimeTokensFull();
+      for (const key of used.slice(0, this.entries.size + this.reservations.size - this.max + 1)) this.entries.delete(key);
+      if (this.entries.size + this.reservations.size >= this.max) throw new OneTimeTokensFull();
     }
-    const token = crypto.randomBytes(24).toString("base64url");
-    this.entries.set(token, { value, expiresAt: this.now() + this.ttlMs, ...(owner !== undefined ? { owner } : {}) });
-    return token;
+    const place = Symbol("reservation");
+    this.reservations.set(place, owner);
+    return {
+      fill: (value: T) => {
+        if (!this.reservations.delete(place)) throw new Error("one-time token reservation already used");
+        const token = crypto.randomBytes(24).toString("base64url");
+        this.entries.set(token, { value, expiresAt: this.now() + this.ttlMs, ...(owner !== undefined ? { owner } : {}) });
+        return token;
+      },
+      release: () => void this.reservations.delete(place),
+    };
   }
 
   /** The value of a token still valid, used up by this call; undefined for an unknown, used or expired one. */
@@ -120,6 +141,7 @@ export class OneTimeTokens<T> {
 
   clear(): void {
     this.entries.clear();
+    this.reservations.clear();
   }
 
   get size(): number {
