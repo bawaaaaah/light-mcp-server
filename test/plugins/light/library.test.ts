@@ -564,8 +564,8 @@ describe("fixture library (T20b)", () => {
       const unmapped = await add(noStandard, { dryRun: true });
       expect(unmapped).to.deep.include({ inUse: true, usedBy: [{ id: "s", name: "S" }] });
       expect(unmapped.migration.mappingRequired).to.deep.equal(["Standard"]);
-      expect(unmapped.blockers).to.not.deep.equal([]);
-      expect((await failure(add(noStandard, { token: unmapped.token }))).message).to.not.equal("");
+      expect(unmapped.blockers).to.include("S — choisissez le mode qui remplace « Standard ».");
+      expect((await failure(add(noStandard, { token: unmapped.token }))).message).to.include("choisissez le mode qui remplace « Standard »");
       expect(readFileSync(join(shared(), "spot.qxf"), "utf8")).to.equal(SPOT);
       const mapped = await add(noStandard, { modeMap: { Standard: "Std" }, dryRun: true });
       expect(mapped.blockers).to.deep.equal([]);

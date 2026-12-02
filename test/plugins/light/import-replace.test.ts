@@ -176,6 +176,40 @@ describe("« Remplacer » at import goes through the definition editor (decision
     });
   });
 
+  describe("what a confirmation needs", () => {
+    const patchHere = () => plugin.venue.fixtures.put({ id: "wash", name: "Wash", manufacturer: "Synthetic", model: "Import Wash", mode: "2 Channel", universe: 1, address: 1 });
+
+    it("never lets force stand for the preview of a definition in use", async () => {
+      patchHere();
+      const forced = await failure(replace(renamed, { force: true }));
+      expect(forced.detail).to.deep.include({ previewRequired: true, inUse: true });
+      expect((await failure(replace(renamed, { everyone: true, force: true }))).detail).to.deep.include({ previewRequired: true });
+      expect(readFileSync(sharedFile(), "utf8")).to.equal(wash);
+    });
+
+    it("keeps the token out of the command journal", async () => {
+      const events: { name: string; args: unknown }[] = [];
+      const stop = plugin.commands.onCommand((event) => events.push(event));
+      const plan = await replace(renamed, { dryRun: true });
+      await replace(renamed, { token: plan.token });
+      stop();
+      const added = events.filter((event) => event.name === "fixture.definition.add");
+      expect(added).to.have.length.greaterThan(0);
+      for (const event of added) expect(event.args).to.include({ name: "wash.qxf", replace: true }).and.not.to.have.property("token");
+    });
+
+    it("is stale when an image the file brings goes between the preview and the confirmation", async () => {
+      const cli = <T>(name: string, args: unknown) => plugin.commands.invoke(name, args, systemContext("cli")) as Promise<T>; // private artwork: an answering origin
+      const asset = await cli<{ reference: string; id: string }>("library.gobo.put", { base64: Buffer.from('<svg viewBox="0 0 32 32"><circle r="9"/></svg>').toString("base64") });
+      const illustrated = wash.replace(">Dots<", `>Dots<?light-gobo-image ref="${asset.reference}"?><`);
+      const plan = await cli<Replaced & { images: { reference: string; status: string }[] }>("fixture.definition.add", { name: "wash.qxf", xml: illustrated, replace: true, dryRun: true });
+      expect(plan.images).to.deep.include({ reference: asset.reference, status: "available", asset: { id: asset.id, format: "svg" } });
+      rmSync(path.join(root, "gobos", `${asset.id}.svg`));
+      expect((await failure(cli("fixture.definition.add", { name: "wash.qxf", xml: illustrated, replace: true, token: plan.token }))).detail).to.deep.include({ stale: true });
+      expect(readFileSync(sharedFile(), "utf8")).to.equal(wash);
+    });
+  });
+
   describe("a change between the preview and its confirmation", () => {
     const patchHere = () => plugin.venue.fixtures.put({ id: "wash", name: "Wash", manufacturer: "Synthetic", model: "Import Wash", mode: "2 Channel", universe: 1, address: 1 });
 
