@@ -103,8 +103,10 @@ test("Visualiser: the beams and the pan/tilt shown follow the move edited, and n
     expect(a).not.toBe(b);
     expect(await beam(editor).getAttribute("points")).not.toBe(stillBeam);
     // pause holds it; play goes on
+    await expect(editor.getByTestId("visu-play")).toHaveAccessibleName("Lecture"); // one label, its state in aria-pressed
     await editor.getByTestId("visu-play").click();
     await expect(editor.getByTestId("visu-play")).toHaveAttribute("aria-pressed", "false");
+    await expect(editor.getByTestId("visu-play")).toHaveAccessibleName("Lecture");
     const held = await pan(editor);
     await page.waitForTimeout(400);
     expect(await pan(editor)).toBe(held);
@@ -144,6 +146,16 @@ test("Visualiser: the beams and the pan/tilt shown follow the move edited, and n
     expect(refusals).toBeLessThanOrEqual(2);
     await page.unroute("**/commands/look.frames");
     await expect(editor.getByTestId("visu-error")).toHaveCount(0);
+    // what the server says about the look is shown, the frames kept
+    await page.route("**/commands/look.frames", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { result: { errors: string[] } };
+      body.result.errors = ["remarque pour l'essai"];
+      await route.fulfill({ response, json: body });
+    });
+    await expect(editor.getByTestId("visu-warnings")).toContainText("remarque pour l'essai", { timeout: 6000 });
+    await expect(head(editor)).toBeVisible();
+    await page.unroute("**/commands/look.frames");
     // closed: no more frames asked
     await toggle.click();
     await expect(editor.getByTestId("look-visualizer")).toHaveCount(0);
@@ -167,14 +179,68 @@ for (const touch of [true, false]) test(`Visualiser on a phone (${touch ? "touch
     await editor.getByRole("button", { name: "Visualiser" }).click();
     await expect(editor.getByTestId("look-visualizer")).toBeVisible();
     await expect.poll(() => pan(editor), { timeout: 8000 }).toBeCloseTo(0.5, 2);
-    for (const b of [editor.getByRole("button", { name: "Visualiser" }), editor.getByTestId("visu-play"), editor.getByTestId("visu-restart")]) {
+    for (const b of [editor.getByRole("button", { name: "Visualiser" }), editor.getByTestId("visu-play"), editor.getByTestId("visu-restart"), editor.getByTestId("visu-mode-alone"), editor.getByTestId("visu-mode-live")]) {
       const box = (await b.boundingBox())!;
       expect(box.height).toBeGreaterThanOrEqual(44);
       expect(box.width).toBeGreaterThanOrEqual(44);
     }
     await shot(page, editor, `test-results/visu-375${touch ? "" : "-mouse"}.png`);
+    await editor.getByTestId("visu-mode-live").click();
+    await expect(editor.getByTestId("look-visualizer")).toHaveAttribute("data-mode", "live");
+    await expect.poll(() => pan(editor), { timeout: 8000 }).toBeCloseTo(0.5, 2);
+    await shot(page, editor, `test-results/visu-375${touch ? "" : "-mouse"}-live.png`);
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
   });
   expect(errors).toEqual([]);
   await page.close();
+});
+
+test("Visualiser « Avec ce qui joue »: the draft over what plays (grand master, a head set by hand), « Seul » without it", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1280, height: 1400 });
+  await login(page);
+  await withLook(page, async () => {
+    const before = await universe2(page);
+    await desk(page, "grandmaster.set", { level: 0 });
+    await desk(page, "position.set", { fixtures: ["spot"], pan: 0.2, tilt: 0.2 });
+    try {
+      const editor = await openEditor(page);
+      // the first window refused: said, then the window of the moment asked again after the delay
+      await page.route("**/commands/look.frames", (route) => route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "refusé pour l'essai" }) }));
+      await editor.getByRole("button", { name: "Visualiser" }).click();
+      await expect(editor.getByTestId("visu-error")).toBeVisible();
+      await page.unroute("**/commands/look.frames");
+      await expect(editor.getByTestId("visu-error")).toHaveCount(0, { timeout: 6000 });
+      // « Seul » by default: at full, at the look's centre
+      await expect(editor.getByTestId("visu-mode-alone")).toHaveAttribute("aria-checked", "true");
+      await expect.poll(() => pan(editor), { timeout: 8000 }).toBeCloseTo(0.5, 2);
+      await expect(head(editor)).toHaveAttribute("data-level", "1");
+      // over what plays: the grand master at 0 (dark), the head where the hand put it (the hand is above a look)
+      await editor.getByTestId("visu-mode-live").click();
+      await expect.poll(() => pan(editor), { timeout: 8000 }).toBeCloseTo(0.2, 2);
+      await expect(head(editor)).toHaveAttribute("data-level", "0");
+      await expect(head(editor)).toHaveAttribute("data-state", "dark");
+      await shot(page, editor, "test-results/visu-1280-live.png");
+      // still nothing sent but what the hand set: the output is what plays, not the draft
+      const playing = await universe2(page);
+      await page.waitForTimeout(600);
+      expect(await universe2(page)).toBe(playing);
+      // a path with no stop yet: nothing to show, nothing asked
+      let asked = 0;
+      page.on("request", (r) => void (r.url().includes("/commands/look.frames") && asked++));
+      await editor.getByTestId("move-aim-path").click();
+      await expect(editor.getByTestId("visu-nothing")).toBeVisible();
+      await expect(head(editor)).toHaveCount(0); // the frames of the draft before are dropped
+      await page.waitForTimeout(500);
+      const settled = asked;
+      await page.waitForTimeout(1500);
+      expect(asked).toBe(settled);
+      await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+    } finally {
+      await desk(page, "grandmaster.set", { level: 1 });
+      await desk(page, "position.release", { fixtures: ["spot"] });
+    }
+    await expect.poll(() => universe2(page), { timeout: 8000 }).toBe(before);
+  });
+  expect(errors.filter((e) => !/status of 400/.test(e))).toEqual([]); // the refusal made up above
 });

@@ -30,7 +30,7 @@ import { SearchPicker } from "./SearchPicker";
 import { targetsStore, useTargets } from "../hooks/useTargets";
 import { positionsStore, usePositions, type PositionRow } from "../hooks/usePositions";
 import type { MoveFade } from "../../../src/plugins/light/engine/move";
-import { allWeightsZero, HEIGHT_MAX, lastName, NEW_PATH, PATH_STOP_LIMIT, PathEditor, PathWarnings, rememberZones, ZoneButtons, type PathDraft, type PathOrder, type PathZone } from "./PathEditor";
+import { allWeightsZero, playablePath, HEIGHT_MAX, lastName, NEW_PATH, PATH_STOP_LIMIT, PathEditor, PathWarnings, rememberZones, ZoneButtons, type PathDraft, type PathOrder, type PathZone } from "./PathEditor";
 import { SegmentedRadio } from "./SegmentedRadio";
 import { SubLookEditor } from "./SubLookEditor";
 import { FixtureColourChoices } from "./FixtureColourChoices";
@@ -681,7 +681,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
     if (!look.canvas) return;
     const timer = window.setTimeout(() => {
       // a path without its first stop yet is no look the server can read: no preview until one is added
-      if (draft.move?.at?.path && (draft.move.at.path.stops.length === 0 || allWeightsZero(draft.move.at.path))) return;
+      if (!playablePath(draft.move?.at?.path)) return;
       void cmd<Preview>("look.preview", { look: draft })
         .then((p) => (setPreview(p), setPreviewError("")))
         .catch((e: Error) => setPreviewError(e.message));
@@ -865,7 +865,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
           )}
           {look.subLooks?.length ? <p className="hint">{t.subLooks.preview.replace("{n}", String(look.subLooks.length))}</p> : null}
           {frozen && <p className="peek-frozen" role="status">{t.previewFrozen}</p>}
-          {onStage && <LookVisualizer draft={draft.move?.at?.path && (draft.move.at.path.stops.length === 0 || allWeightsZero(draft.move.at.path)) ? null : draft} frozen={frozen} steps={preview.steps.length} fixtures={fixtures} render={canvas?.render ?? []} heads={preview.heads} onError={setError} />}
+          {onStage && <LookVisualizer draft={playablePath(draft.move?.at?.path) ? draft : null} steps={preview.steps.length} fixtures={fixtures} render={canvas?.render ?? []} heads={preview.heads} onError={setError} />}
         </div>
       )}
       <div className="fields">

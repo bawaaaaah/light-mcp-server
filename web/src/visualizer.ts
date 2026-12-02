@@ -5,11 +5,15 @@
  */
 import type { FixtureFrame, LookFrame } from "../../src/plugins/light/show/look-frames.js";
 import type { LiveBeam } from "../../src/plugins/light/venue/venue.js";
+import { MAX_FLASHES_PER_SECOND } from "../../src/plugins/light/show/flashes.js";
 
 /** Seconds between two frames asked, seconds a window lasts, and how early (seconds) the next one is asked. */
 export const VISU_STEP = 0.1;
 export const VISU_SPAN = 4;
 export const VISU_LEAD = 1.5;
+/** The finer step for a fast chase (a step shorter than two frames), and its window: 41 frames still. */
+export const VISU_FINE_STEP = 0.05;
+export const VISU_FINE_SPAN = 2;
 
 /** A play / pause clock in seconds, on an injectable time source in milliseconds (performance.now by default). */
 export class PlayClock {
@@ -63,14 +67,16 @@ export function windowAt(t: number, step = VISU_STEP, span = VISU_SPAN): FramesW
 }
 
 /**
- * The window to ask next while playing at `t`: the one after the last frame held, once `t` comes within `lead` of it.
- * `refused`: the start of a window the server refused for this edit, not asked again (the next edit asks afresh).
+ * What to ask while playing at `t`, if anything: nothing while `blocked` (a refusal waits its delay); the window holding
+ * `t`, replacing the frames, when none is held at or after `t` (a first window refused, frames all dropped as too old,
+ * a long pause); else the window after the last frame held, once `t` comes within `lead` of it.
  */
-export function nextWindow(frames: readonly LookFrame[], t: number, refused?: number, lead = VISU_LEAD, step = VISU_STEP, span = VISU_SPAN): FramesWindow | undefined {
+export function planAsk(frames: readonly LookFrame[], t: number, blocked: boolean, step = VISU_STEP, span = VISU_SPAN, lead = VISU_LEAD): { window: FramesWindow; replace: boolean } | undefined {
+  if (blocked) return undefined;
   const last = frames.at(-1);
-  if (!last || t < last.t - lead) return undefined;
-  const from = ms(last.t + step);
-  return from === refused ? undefined : { from, span, step };
+  if (!last || last.t < t) return { window: windowAt(t, step, span), replace: true };
+  if (t < last.t - lead) return undefined;
+  return { window: { from: ms(last.t + step), span, step }, replace: false };
 }
 
 /** Frames held after a window arrives: in time order, one per instant, none older than `keep` seconds before `t`. */
@@ -108,7 +114,8 @@ function mixBeam(a: LiveBeam, b: LiveBeam | undefined, k: number): LiveBeam {
 
 /**
  * The frame shown at `t`: between the two frames around it, numbers (pan, tilt, level, beams) and colours mixed by
- * where `t` falls; the gobo, the strobe, the step and what is left to other looks from the earlier one. Before the
+ * where `t` falls — but colours and level across a step change, a cut; the gobo, the strobe, the step and what is left
+ * to other looks from the earlier one. Before the
  * first frame, the first; past the last, the last.
  */
 export function frameAt(frames: readonly LookFrame[], t: number): LookFrame | undefined {
@@ -124,8 +131,14 @@ export function frameAt(frames: readonly LookFrame[], t: number): LookFrame | un
   }
   const [a, b] = [frames[lo]!, frames[hi]!];
   const k = (t - a.t) / (b.t - a.t);
+  // another step between the two: a cut, shown as one (the colours of the earlier frame until the next), the heads still glide
+  const cut = a.step !== b.step;
   const fixtures: Record<string, FixtureFrame> = {};
-  for (const [id, f] of Object.entries(a.fixtures)) fixtures[id] = mixFixture(f, b.fixtures[id], k);
+  for (const [id, f] of Object.entries(a.fixtures)) {
+    const next = b.fixtures[id];
+    const mixed = mixFixture(f, next, k);
+    fixtures[id] = cut ? { ...mixed, colors: f.colors, ...(f.level === undefined ? {} : { level: f.level }) } : mixed;
+  }
   const beams: Record<string, LiveBeam> = {};
   for (const [id, d] of Object.entries(a.beams)) beams[id] = mixBeam(d, b.beams[id], k);
   return { ...a, t, fixtures, beams };
@@ -144,3 +157,46 @@ export function fixtureState(f: FixtureFrame | undefined): "untouched" | "dark" 
   if (f.colors.some((c) => c !== "#000000") && (f.level === undefined || f.level > 0)) return "lit";
   return f.untouched ? "untouched" : "dark";
 }
+
+/**
+ * The most flashes per second a fixture makes in these frames (dark to lit, as `fixtureState` reads them): what the
+ * « freeze fast flashes » setting is measured on — every fixture of the frames, sub-looks and raw channels included.
+ */
+export function framesFlashRate(frames: readonly LookFrame[]): number {
+  if (frames.length < 2) return 0;
+  const span = frames.at(-1)!.t - frames[0]!.t;
+  if (span <= 0) return 0;
+  let worst = 0;
+  for (const id of Object.keys(frames[0]!.fixtures)) {
+    let flashes = 0;
+    let lit = fixtureState(frames[0]!.fixtures[id]) === "lit";
+    for (const f of frames.slice(1)) {
+      const now = fixtureState(f.fixtures[id]) === "lit";
+      if (now && !lit) flashes++;
+      lit = now;
+    }
+    worst = Math.max(worst, flashes);
+  }
+  return worst / span;
+}
+
+/** Whether frames this fast flash beyond the photosensitive limit (WCAG 2.3.1, as the other previews). */
+export const flashesTooFast = (frames: readonly LookFrame[]): boolean => framesFlashRate(frames) > MAX_FLASHES_PER_SECOND;
+
+/** The shortest time (s) the colour step held in these frames; Infinity without a change. */
+export function shortestStep(frames: readonly LookFrame[]): number {
+  let shortest = Infinity;
+  let since: number | undefined;
+  for (let i = 1; i < frames.length; i++) {
+    if (frames[i]!.step === frames[i - 1]!.step) continue;
+    if (since !== undefined) shortest = Math.min(shortest, frames[i]!.t - since);
+    since = frames[i]!.t;
+  }
+  return shortest;
+}
+
+/** The frame step for a chase: the finer one when a step lasts less than two ordinary frames. */
+export const stepForChase = (frames: readonly LookFrame[]): number => (shortestStep(frames) < 2 * VISU_STEP ? VISU_FINE_STEP : VISU_STEP);
+
+/** A chase faster than the finer frames show (a step shorter than two of them): some steps are not shown. */
+export const chaseTooFast = (frames: readonly LookFrame[]): boolean => shortestStep(frames) < 2 * VISU_FINE_STEP;

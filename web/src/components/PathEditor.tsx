@@ -91,6 +91,9 @@ export const rememberZones = (zones: readonly PathZone[]): void => remember("zon
 /** Weighted with every weight at 0: the heads would stay on one stop, the server refuses it (look.preview, look.put). */
 export const allWeightsZero = (path: Pick<PathDraft, "order" | "stops" | "syncColorSteps">): boolean => !path.syncColorSteps && path.order === "weighted" && path.stops.length > 0 && path.stops.every((s) => (s.weight ?? 1) <= 0);
 
+/** Whether the server can play a look with this path (look.preview, look.frames): none, or a first stop and a weight to draw from. */
+export const playablePath = (path: Pick<PathDraft, "order" | "stops" | "syncColorSteps"> | undefined): boolean => !path || (path.stops.length > 0 && !allWeightsZero(path));
+
 /** The zone buttons (aiming zones only, in their colour): a press picks one (mode Zone) or adds a stop (mode Parcours). */
 export function ZoneButtons({ zones, current, onPick, adding, replacing = false, disabled }: { zones: readonly PathZone[]; current?: string | undefined; onPick: (zone: PathZone) => void; adding: boolean; replacing?: boolean; disabled?: boolean }): ReactElement {
   const t = useT();
