@@ -4,7 +4,7 @@
  * restore; merge two files of one model (`pick`) or two names of one fixture (`alias`, venue/aliases.ts). Thin over
  * venue/library.ts (files, trash) and venue/aliases.ts (pure); the interface, MCP, HTTP, OSC and CLI are adapters.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { CommandError, type CommandRegistry } from "./registry.js";
@@ -95,6 +95,19 @@ function usageByFile(venue: Venue, winners = winnersOf(venue.libraryFiles())): M
 
 const named = (fs: readonly PatchedFixture[]) => fs.map((f) => ({ id: f.id, name: f.name }));
 
+/** The entry the folder really holds for `full`. On a disk that ignores case or Unicode form (macOS), « WASH.qxf » opens
+ * « wash.qxf »: every comparison by path (the library's files, the fixtures using one) must use the real name. */
+function entryOnDisk(full: string): string {
+  if (!existsSync(full)) return full;
+  const dir = path.dirname(full);
+  const base = path.basename(full);
+  const entries = readdirSync(dir);
+  if (entries.includes(base)) return full;
+  const fold = (name: string) => name.normalize("NFC").toLowerCase();
+  const found = entries.find((entry) => fold(entry) === fold(base));
+  return found ? path.join(dir, found) : full;
+}
+
 export interface AddedDefinition {
   file: string;
   folder: LibraryFolder;
@@ -153,6 +166,7 @@ export function addDefinition(
         );
       target = used.path;
     }
+    target = entryOnDisk(target); // before any lookup by path: another spelling of a file in service is that file
     const exists = existsSync(target);
     if (exists && readFileSync(target).equals(bytes)) return { ...summary(target), unchanged: true as const }; // the same bytes: nothing to write
     if (!exists) {

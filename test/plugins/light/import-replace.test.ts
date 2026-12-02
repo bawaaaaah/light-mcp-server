@@ -117,6 +117,20 @@ describe("« Remplacer » at import goes through the definition editor (decision
     expect(await run("library.trash", {})).to.deep.equal([]);
   });
 
+  it("treats another spelling of a file in service as that file on a disk that ignores case", async function () {
+    if (!existsSync(path.join(root, "fixtures", "WASH.qxf"))) this.skip(); // a case-sensitive disk: two files, nothing overwritten
+    plugin.venue.fixtures.put({ id: "wash", name: "Wash", manufacturer: "Synthetic", model: "Import Wash", mode: "2 Channel", universe: 1, address: 1 });
+    const other = wash.replace("<Model>Import Wash</Model>", "<Model>Other Wash</Model>");
+    // another model under that name: refused, as for the exact spelling
+    const refused = await failure(run("fixture.definition.add", { name: "WASH.qxf", xml: other, replace: true }));
+    expect(refused.detail).to.deep.include({ otherModel: { manufacturer: "Synthetic", model: "Import Wash" } });
+    expect(readFileSync(sharedFile(), "utf8")).to.equal(wash);
+    // the same model: the editor's plan for the file in service, under its real name
+    const plan = await run<Replaced>("fixture.definition.add", { name: "WASH.qxf", xml: renamed, replace: true, everyone: true, dryRun: true });
+    expect(plan).to.deep.include({ file: "wash.qxf", inUse: true });
+    expect(readdirSync(path.join(root, "fixtures"))).to.deep.equal(["wash.qxf"]);
+  });
+
   it("« Copie pour ce lieu » creates this venue's copy at confirmation and leaves the shared file to the others", async () => {
     plugin.venue.fixtures.put({ id: "wash", name: "Wash", manufacturer: "Synthetic", model: "Import Wash", mode: "2 Channel", universe: 1, address: 1 });
     await otherVenue();
