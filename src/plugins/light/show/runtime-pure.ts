@@ -17,6 +17,8 @@ export function faderByte(travel: number): number {
 export interface TempoSource {
   /** `bpm`: the tempo a glide given in beats is timed at (the motion layer); 120 when the source gives none. */
   state(): { beats: number; bpm?: number };
+  /** The same reading without moving anything (a MIDI clock's follow point): what a preview reads. */
+  peek?(): { beats: number; bpm?: number };
 }
 
 /** A value rendered with its object keys sorted: two looks saved with a `map` in another key order are the same look. */

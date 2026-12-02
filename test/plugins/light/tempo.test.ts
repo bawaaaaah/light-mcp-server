@@ -113,4 +113,26 @@ describe("tempo clock", () => {
     ticks(2);
     expect(tempo.state()).to.deep.include({ source: "manual", clock: true, bpm: 90 }); // seen, not followed
   });
+
+  it("peek reads the MIDI clock as state does, moving nothing (a preview reads it, look.frames)", () => {
+    // two clocks fed alike, at a manual 90 BPM under a 120 BPM MIDI clock: one is only peeked at while it plays
+    const [a, b] = [setup(), setup()];
+    for (const c of [a, b]) {
+      c.tempo.setBpm(90);
+      c.tempo.setSource("midi");
+      c.tempo.handleMidi({ type: "start" });
+    }
+    a.ticks(4);
+    b.ticks(4);
+    const peeked = a.tempo.peek();
+    expect(peeked.bpm).to.be.closeTo(120, 0.5);
+    expect(peeked.beats).to.be.closeTo(b.tempo.peek().beats, 1e-9);
+    // the clock goes missing: the peeked one free-runs as the other, at the manual tempo it never followed
+    a.wait(2000);
+    b.wait(2000);
+    const [sa, sb] = [a.tempo.state(), b.tempo.state()];
+    expect(sa.bpm).to.equal(sb.bpm);
+    expect(sa.bpm).to.equal(90);
+    expect(sa.beats).to.be.closeTo(sb.beats, 1e-9);
+  });
 });

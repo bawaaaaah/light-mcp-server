@@ -116,20 +116,32 @@ export class TempoClock {
   }
 
   state(): TempoState {
+    return this.read(true);
+  }
+
+  /** The same reading as `state`, moving nothing: the MIDI follow point stays where the engine left it (a preview reads it, look.frames). */
+  peek(): TempoState {
+    return this.read(false);
+  }
+
+  /** `commit`: the engine's frame, which moves the MIDI follow point (the anchor, the ticks played) to now. */
+  private read(commit: boolean): TempoState {
     const t = this.now();
     if (this.source === "midi") {
       const s = this.follower.state(t);
-      if (s.bpm) this.lastMidiBpm = s.bpm;
+      if (s.bpm && commit) this.lastMidiBpm = s.bpm;
       const bpm = s.bpm ?? this.lastMidiBpm ?? this.manualBpm;
       const freeRun = this.anchor.beats + ((t - this.anchor.atMs) / 60000) * bpm;
       let followed: number;
       if (s.running) {
         // Follow the ticks played (SPP jumps do not move them); a start continues from the free-run.
         followed = this.lastPlayed === undefined ? freeRun : this.anchor.beats + (s.played - this.lastPlayed);
-        this.lastPlayed = s.played;
-        this.anchor = { atMs: t, beats: followed };
+        if (commit) {
+          this.lastPlayed = s.played;
+          this.anchor = { atMs: t, beats: followed };
+        }
       } else {
-        this.lastPlayed = undefined; // stopped or missing: free-run from the last followed point
+        if (commit) this.lastPlayed = undefined; // stopped or missing: free-run from the last followed point
         followed = freeRun;
       }
       return { bpm, source: "midi", receiving: s.receiving, running: s.running, beats: followed, position: s.running ? s.beats : null, clockMissing: !s.receiving, clock: s.receiving };
