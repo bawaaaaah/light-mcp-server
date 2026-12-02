@@ -4,7 +4,7 @@ import { SHEET_GUARD_MS } from "../../web/src/preview-first.js";
 /**
  * What a test answers a question with: the built-in window of `askConfirm` (components/AskConfirm.tsx), through the same
  * handler shape as a Playwright Dialog. The browser's own `confirm`, `alert` and `prompt` are gone from the interface: one that
- * appears is dismissed and fails the test (an unhandled rejection), see `refuseNative`.
+ * appears is dismissed and fails the test, in every spec (the automatic fixture of `test/ui/fixtures.ts`).
  */
 export type Asked = Pick<Dialog, "type" | "message" | "accept" | "dismiss">;
 
@@ -95,22 +95,12 @@ export async function discardDraft(page: Page): Promise<void> {
   await pressYes(page.getByRole("dialog", { name: /^Abandonner les modifications de ce/ }).getByRole("button", { name: "Abandonner", exact: true }));
 }
 
-/** A browser dialog is a regression: it is dismissed (the page must not hang) and fails the test. */
-function refuseNative(page: Page): void {
-  page.on("dialog", (d) => {
-    const message = `a native ${d.type()} dialog appeared: ${d.message()}`;
-    void d.dismiss().finally(() => { void Promise.reject(new Error(message)); });
-  });
-}
-
 /** Answers the next question in the built-in window; the result stops the wait when no question was asked. */
 export function onceDialog(page: Page, handler: (d: Asked) => unknown): Cancel {
-  refuseNative(page);
   return builtIn(page, handler, true);
 }
 
 /** Answers every question until the page closes or the result is called. */
 export function onDialog(page: Page, handler: (d: Asked) => unknown): Cancel {
-  refuseNative(page);
   return builtIn(page, handler, false);
 }
