@@ -25,12 +25,14 @@ export function useTopicState<T>(topic: string, command: string, initial: T): T 
  * The base of useTopicState: the state is read by `read` (a command, or a route such as `/state` for light:state, which
  * has no command), at the mount and whenever the live link comes up (topic-state.ts). `read` must be stable (memoized):
  * a new one follows the topic again. `hooks.failed` hears a read that was refused, `hooks.lost` the loss of the link.
+ * `enabled` (true by default) is for a read that needs something first (a signed-in role): nothing is read or heard
+ * until it is true, and the topic is followed again, and read, the moment it becomes true.
  */
-export function useTopicRead<T>(topic: string, read: () => Promise<T>, initial: T, hooks?: TopicHooks): T {
+export function useTopicRead<T>(topic: string, read: () => Promise<T>, initial: T, hooks?: TopicHooks, enabled = true): T {
   const [value, setValue] = useState<T>(initial);
   const latest = useRef(hooks);
   latest.current = hooks;
-  useEffect(() => followTopic<T>({ control }, topic, read, setValue, { failed: (e) => latest.current?.failed?.(e), lost: () => latest.current?.lost?.() }), [topic, read]);
+  useEffect(() => (enabled ? followTopic<T>({ control }, topic, read, setValue, { failed: (e) => latest.current?.failed?.(e), lost: () => latest.current?.lost?.() }) : undefined), [topic, read, enabled]);
   return value;
 }
 

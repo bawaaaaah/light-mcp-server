@@ -2,7 +2,7 @@ import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode,
 import { ApiError, can, keysUsableHere, lightState, login, loginUsers, loginWithKey, loginWithToken, logout, onSignedOut, rememberOnDevice, remembered, restoreSession, setApiLang, switchInProgress, unreachable, type Role } from "./api";
 import { initialLang, roleLabel, TEXTS, type Lang, type Texts } from "./i18n";
 import { control, stream } from "./ws";
-import { useTopic } from "./hooks/useTopic";
+import { useTopicRead } from "./hooks/useTopic";
 import { DashboardsPage } from "./pages/Dashboards";
 import { newerBuild } from "./freshness";
 import { ReservedPage } from "./components/ReservedPage";
@@ -236,11 +236,9 @@ export function App(): ReactElement | null {
       }),
     [lang],
   );
-  const live = useTopic<LightState | null>("light:state", null);
+  // The topic only speaks on a change and the hub does not replay it: the state is read once signed in and again each time the link comes back.
+  const output = useTopicRead<LightState | null>("light:state", lightState, null, undefined, role !== null);
   const sourceName = (ip: string) => (output?.foreignLocal?.includes(ip) ? `${ip} (${t.thisMachine})` : ip);
-  // The topic only speaks on a change: read the current state once signed in.
-  const [seed, setSeed] = useState<LightState | null>(null);
-  const output = live ?? seed;
   const openShow = useRef<string | undefined>(undefined);
   const [page, setPage] = useState<Page>(() => { const hash = location.hash.slice(1); return isPage(hash) ? hash : "live"; });
   const t = TEXTS[lang];
@@ -282,9 +280,6 @@ export function App(): ReactElement | null {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the session is restored once, when the app opens; `lang` is only read to word a failure, and a language change must not restart the restore
   }, []);
-  useEffect(() => {
-    if (role) void lightState().then(setSeed, () => undefined);
-  }, [role]);
   useEffect(() => {
     if (!role) return;
     const off = control.onStatus(setUp);

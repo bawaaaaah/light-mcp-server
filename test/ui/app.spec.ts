@@ -5411,6 +5411,45 @@ test("a lost link to the server is said plainly, and goes away once it is back",
   await expect(page.locator(".dot.ok")).toBeVisible();
 });
 
+test("the header's state is read again when the link comes back, and nothing is read before the role is known", async ({ page, request }) => {
+  const reads: { url: string; signedIn: boolean }[] = [];
+  page.on("request", (r) => {
+    if (/\/api\/plugins\/light\/state$/.test(r.url())) reads.push({ url: r.url(), signedIn: /^Bearer (?!null|undefined)\S+/.test(r.headers().authorization ?? "") });
+  });
+  let down = false;
+  const sockets: WebSocketRoute[] = [];
+  await page.routeWebSocket(/\/api\/ws/, (ws) => {
+    if (down) return void ws.close();
+    ws.connectToServer();
+    sockets.push(ws);
+  });
+  await page.goto("/");
+  await expect(page.locator("form.pin-login")).toBeVisible(); // the role is not known: no sign-in, no read
+  await page.waitForTimeout(500);
+  expect(reads).toEqual([]);
+  await page.locator("form.pin-login select").selectOption("regisseur");
+  await page.getByPlaceholder(/PIN/).fill("1234");
+  await page.locator("form.pin-login button").click();
+  await expect(page.locator("header.top")).toBeVisible();
+  await expect.poll(() => reads.length).toBeGreaterThan(0);
+  expect(reads.every((r) => r.signedIn)).toBe(true);
+  await expect(page.locator(".dot.ok")).toBeVisible();
+  await expect(page.locator("header.top")).not.toContainText("forcé");
+  try {
+    down = true;
+    for (const ws of sockets) await ws.close();
+    await expect(page.getByRole("alert")).toContainText("Liaison avec le serveur coupée", { timeout: 10_000 });
+    // forced while the link is down: no event reaches the page, so only a new read can tell it
+    await runCommand(request, "dmx.set", { universe: 1, channel: 20, value: 90 });
+    await page.waitForTimeout(300);
+    await expect(page.locator("header.top")).not.toContainText("forcé");
+    down = false;
+    await expect(page.locator("header.top")).toContainText("1 canal(aux) forcé(s)", { timeout: 10_000 });
+  } finally {
+    await runCommand(request, "dmx.release", { universe: 1 });
+  }
+});
+
 test("getting started: a new empty show becomes playable from the Live page", async ({ page, request }) => {
   const errors = watchErrors(page);
   // setup and cleanup with the master token: opening a show reloads the app under page.evaluate
