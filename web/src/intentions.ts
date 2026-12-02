@@ -4,6 +4,7 @@
  * origin and what uses them), the draft of the editor and its checks, and what each row offers.
  * Pure: the component calls the commands.
  */
+import { sameDraft } from "./draft-guard.js";
 import { searchBy } from "./search-text.js";
 
 export type IntentionOrigin = "generic" | "private" | "personal" | "show";
@@ -366,4 +367,13 @@ export function originsOf(kb: KnowledgeIntentions, words: readonly string[]): { 
     const r = resolveWord(kb, word);
     return r ? { word, label: r.label, origin: r.origin, hidden: r.hidden } : { word, label: word, origin: "unknown", hidden: false };
   });
+}
+
+/**
+ * Whether the draft differs from the one the editor opened with, as a save would write it (docs/specs/ui-dashboards.md,
+ * « Fermeture et brouillon »). A colour is its read value (`#FFB000`, `#ffb000` and a trailing space are one colour). The
+ * former labels are compared on their own: emptying the list is a change, though a saved empty list reads as none.
+ */
+export function intentionChanged(draft: IntentionDraft, initial: IntentionDraft): boolean {
+  return !sameDraft(putArgs(draft), putArgs(initial)) || JSON.stringify(draft.aliases) !== JSON.stringify(initial.aliases);
 }

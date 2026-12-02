@@ -20,6 +20,8 @@ async function discard(page: Page, what: string): Promise<void> {
 interface Kind {
   name: string;
   page: string;
+  /** the page's name in the address */
+  hash: string;
   what: string;
   open: (page: Page) => Promise<Locator>;
   /** a field the test types in, and the button that closes the editor */
@@ -31,6 +33,7 @@ const KINDS: Kind[] = [
   {
     name: "mapping",
     page: "MIDI",
+    hash: "midi",
     what: "ce mapping",
     open: async (page) => {
       await page.getByRole("button", { name: "+ Nouveau mapping" }).click();
@@ -46,6 +49,22 @@ const KINDS: Kind[] = [
   {
     name: "intention",
     page: "Show",
+    hash: "show",
+    what: "cette intention",
+    open: async (page) => {
+      await page.getByRole("button", { name: "➕ Nouvelle intention" }).click();
+      const editor = page.getByRole("dialog", { name: "Nouvelle intention" });
+      await expect(editor.locator(".intention-editor")).toBeVisible();
+      return editor;
+    },
+    field: (editor) => editor.getByLabel("Libellé", { exact: true }),
+    close: (editor) => editor.getByRole("button", { name: "Annuler", exact: true }),
+  },
+  {
+    // the same editor, in the personal library section of the Files page
+    name: "library intention",
+    page: "Fichiers",
+    hash: "files",
     what: "cette intention",
     open: async (page) => {
       await page.getByRole("button", { name: "➕ Nouvelle intention" }).click();
@@ -89,7 +108,7 @@ for (const kind of KINDS) {
       await kind.field(editor).fill("brouillon du retour");
       await page.goBack();
       await expect(question(page, kind.what)).toBeVisible();
-      await expect.poll(() => page.url()).toMatch(new RegExp(`#${kind.page.toLowerCase()}$`));
+      await expect.poll(() => page.url()).toMatch(new RegExp(`#${kind.hash}$`));
       await question(page, kind.what).getByRole("button", { name: "Continuer l’édition" }).click();
       await expect(question(page, kind.what)).toBeHidden();
       await expect(kind.field(editor)).toHaveValue("brouillon du retour");
@@ -137,17 +156,65 @@ for (const kind of KINDS) {
   });
 }
 
-test("intention: a colour typed in its hexadecimal field and not yet read counts as a change", async ({ page }) => {
+test("intention: a colour typed in its hexadecimal field is a change as soon as it reads; its case or a stray space is not", async ({ page }) => {
   await signedIn(page, "Show");
   const editor = await KINDS[1]!.open(page);
   const hex = editor.getByLabel("Couleur 1, en hexadécimal");
-  // the same colour in capitals: it is the draft's colour once read, but the field still holds what was typed
-  await hex.fill(`${await hex.inputValue()} `);
+  const first = await hex.inputValue();
+  // the same colour in capitals, then with a space: the draft's colour is the same, nothing to lose
+  await hex.fill(first.toUpperCase());
+  await hex.fill(`${first.toUpperCase()} `);
   // Escape, not the button: a click would blur the field first, and the blur reads it
+  await page.keyboard.press("Escape");
+  await expect(editor).toBeHidden();
+  await expect(question(page, "cette intention")).toHaveCount(0);
+  const again = await KINDS[1]!.open(page);
+  // another colour, typed and not yet left: it reads at once, the draft differs
+  await again.getByLabel("Couleur 1, en hexadécimal").fill("#123456");
   await page.keyboard.press("Escape");
   await expect(question(page, "cette intention")).toBeVisible();
   await discard(page, "cette intention");
-  await expect(editor).toBeHidden();
+  await expect(again).toBeHidden();
+});
+
+test("intention: removing the last former label is a change", async ({ page }) => {
+  const key = "guard-aliases";
+  await command(page.request, "intention.put", { scope: "show", intention: { id: key, label: "Garde des anciens libellés", colors: ["#336699"], energy: "pose", family: "garde", aliases: ["ancien nom"] } });
+  try {
+    await signedIn(page, "Show");
+    await page.getByRole("button", { name: "Modifier · Garde des anciens libellés" }).click();
+    const editor = page.getByRole("dialog", { name: "Garde des anciens libellés" });
+    await expect(editor.getByRole("button", { name: "Retirer l'ancien libellé « ancien nom »" })).toBeVisible();
+    // nothing touched: closes without a question
+    await page.keyboard.press("Escape");
+    await expect(editor).toBeHidden();
+    await page.getByRole("button", { name: "Modifier · Garde des anciens libellés" }).click();
+    await editor.getByRole("button", { name: "Retirer l'ancien libellé « ancien nom »" }).click();
+    await editor.getByRole("button", { name: "Annuler", exact: true }).click();
+    await expect(question(page, "cette intention")).toBeVisible();
+    await discard(page, "cette intention");
+    await expect(editor).toBeHidden();
+  } finally {
+    await command(page.request, "intention.delete", { id: key, force: true });
+  }
+});
+
+test("intention: while the save is under way nothing can be changed or closed; a refused save gives the editor back", async ({ page }) => {
+  await signedIn(page, "Show");
+  // the save hangs a moment, then fails: nothing is written
+  await page.route("**/intention.put", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await route.abort();
+  });
+  const editor = await KINDS[1]!.open(page);
+  await KINDS[1]!.field(editor).fill("Garde d’enregistrement");
+  await editor.getByRole("button", { name: "Enregistrer" }).click();
+  await expect(editor.getByRole("button", { name: "Annuler", exact: true })).toBeDisabled();
+  await expect(KINDS[1]!.field(editor)).toBeDisabled();
+  await expect(editor.getByRole("button", { name: "Enregistrer" })).toBeDisabled();
+  await expect(editor.getByRole("button", { name: "Annuler", exact: true })).toBeEnabled();
+  await expect(KINDS[1]!.field(editor)).toBeEnabled();
+  await expect(editor).toBeVisible();
 });
 
 test("mapping: Escape while a learn is listening neither closes the editor nor loses what is heard", async ({ page }) => {

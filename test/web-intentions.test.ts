@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import { originsOf } from "../web/src/intentions.js";
-import { actionsOf, addColor, draftOf, draftProblems, duplicatesOf, familiesOf, fill, intentionKey, intentionsOf, moveColor, newDraft, normalizeHex, plural, putArgs, refFor, removeColor, replacedBy, resolveWord, searchIntentions, tagsShown, tagsTyped, type KnowledgeIntentions } from "../web/src/intentions.js";
+import { actionsOf, addColor, draftOf, draftProblems, duplicatesOf, familiesOf, fill, intentionChanged, intentionKey, intentionsOf, moveColor, newDraft, normalizeHex, plural, putArgs, refFor, removeColor, replacedBy, resolveWord, searchIntentions, tagsShown, tagsTyped, type KnowledgeIntentions } from "../web/src/intentions.js";
 import { loadKnowledgeLayers, normalizeMood, proposeLook } from "../src/plugins/light/knowledge/knowledge.js";
 import { mergeKnowledge } from "../src/plugins/light/knowledge/intentions.js";
 import { inLang } from "../src/core/lang.js";
@@ -202,5 +202,27 @@ describe("intentions (T15): the Show page's list and editor", () => {
       const said = await inLang("en", async () => proposeLook(base, { mood: [mood] }).explanation[0]!);
       expect(said, energy).to.contain(`${TEXTS.en.energies[energy].replace(/-energy$/, "")} energy`);
     }
+  });
+});
+
+describe("intentionChanged: what the close guard of the intention editor compares", () => {
+  const opened = { ...newDraft(), id: "joie", label: "Joie", colors: ["#ffb000"], family: "chaud" };
+  it("is false for the draft itself, a colour in capitals or with a stray space", () => {
+    expect(intentionChanged(opened, opened)).to.equal(false);
+    expect(intentionChanged({ ...opened, colors: ["#FFB000"] }, opened)).to.equal(false);
+    expect(intentionChanged({ ...opened, colors: [" #ffb000 "] }, opened)).to.equal(false);
+    expect(intentionChanged({ ...opened, colors: ["#fb0"] }, { ...opened, colors: ["#ffbb00"] })).to.equal(false);
+  });
+  it("is true for another colour, a field or the scope", () => {
+    expect(intentionChanged({ ...opened, colors: ["#ffb001"] }, opened)).to.equal(true);
+    expect(intentionChanged({ ...opened, colors: ["#ffb00"] }, opened)).to.equal(true);
+    expect(intentionChanged({ ...opened, label: "Joie vive" }, opened)).to.equal(true);
+    expect(intentionChanged({ ...opened, notes: "n" }, opened)).to.equal(true);
+    expect(intentionChanged({ ...opened, scope: "personal" }, opened)).to.equal(true);
+  });
+  it("is true when the last former label is removed (an empty list reads as none when saved)", () => {
+    expect(intentionChanged({ ...opened, aliases: [] }, opened)).to.equal(true);
+    expect(intentionChanged({ ...opened, aliases: [] }, { ...opened, aliases: ["ancien"] })).to.equal(true);
+    expect(intentionChanged({ ...opened, aliases: ["ancien"] }, { ...opened, aliases: ["ancien"] })).to.equal(false);
   });
 });

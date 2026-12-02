@@ -6077,6 +6077,11 @@ fieldset.checklist .checklist-search {
 .intention-editor {
   display: grid;
   gap: 0.6em;
+  /* a fieldset (disabled while a save is under way): none of its own frame */
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
 }
 .intention-editor label {
   display: grid;

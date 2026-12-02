@@ -16,7 +16,6 @@ import { useT } from "../i18n-context";
 import type { Texts } from "../i18n";
 import { Modal } from "./Modal";
 import { useDraftGuard } from "../hooks/useDraftGuard";
-import { sameDraft } from "../draft-guard";
 import { confirmDelete } from "./confirmDelete";
 import {
   actionsOf,
@@ -37,6 +36,7 @@ import {
   removeColor,
   replacedBy,
   duplicatesOf,
+  intentionChanged,
   searchIntentions,
   type IntentionDraft,
   type IntentionOrigin,
@@ -232,8 +232,8 @@ function IntentionEditorBody({
   const problems = draftProblems(draft);
   const families = useMemo(() => familiesOf(list), [list]);
   const creating = d.id === undefined;
-  // a hexadecimal field typed in and not yet read (its text is not its colour) is a change too
-  const changed = () => !sameDraft(putArgs(draft), putArgs(initial)) || swatches.some((s) => s.text !== s.color);
+  // a colour typed in a hexadecimal field is the draft's colour as soon as it reads (before the field's blur): a change
+  const changed = () => intentionChanged(draft, initial);
   const { requestClose, saving, track } = useDraftGuard({ changed, message: t.draftGuard.intention, close: onClose });
   const shadowed = d.scope === "personal" && context.some((r) => r.key === d.id && r.origin === "show" && !r.hidden);
   const replaced = replacedBy(draft, context);
@@ -285,7 +285,8 @@ function IntentionEditorBody({
   const setColor = (k: number, patch: Partial<Swatch>) => setSwatches((s) => s.map((x, j) => (j === k ? { ...x, ...patch } : x)));
 
   return (
-    <div className="intention-editor">
+    // a save under way: nothing of the draft can change under it (a fieldset disables everything inside)
+    <fieldset className="intention-editor" disabled={saving}>
       <h3>{title}</h3>
       <label>
         {t.intentionLabel}
@@ -414,6 +415,6 @@ function IntentionEditorBody({
         </button>
         <button onClick={requestClose} disabled={saving}>{t.cancel}</button>
       </div>
-    </div>
+    </fieldset>
   );
 }
