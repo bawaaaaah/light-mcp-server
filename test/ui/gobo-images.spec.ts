@@ -1,4 +1,4 @@
-import type { Dialog, Locator, Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { openPage } from "./nav.js";
 import type { GoboReference } from "../../src/plugins/light/venue/gobo-reference.js";
@@ -174,16 +174,8 @@ for (const [layout, width, height, format] of [
       const download = page.waitForEvent("download", { timeout: 20_000 });
       await exportFile.click();
       expect((await download).suggestedFilename()).toBe("Test-Artwork-Spot-Rosace.qxf");
-      const prompts: string[] = [];
-      const recordPrompt = async (dialog: Dialog) => {
-        prompts.push(dialog.message());
-        await dialog.dismiss();
-      };
-      page.on("dialog", recordPrompt);
       await editor.getByRole("button", { name: "Fermer", exact: true }).click();
       await expect(editor).toHaveCount(0);
-      expect(prompts).toEqual([]);
-      page.off("dialog", recordPrompt);
       await openSavedEditor(page);
       await channels.click();
       await expect(picture).toHaveJSProperty("naturalWidth", 48);

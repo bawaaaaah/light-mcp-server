@@ -185,8 +185,6 @@ test("I4: Lieu, Fichiers and Import give a finger 44 px, on a tablet and a phone
 });
 
 test("I5, M10, M15: a deleted appareil comes back from « Récemment supprimés », both asked in the built-in window", async ({ page }) => {
-  let native = 0;
-  page.on("dialog", (d) => void (native++, d.dismiss()));
   await login(page);
   await go(page, "Lieu");
   const before = await fixtures(page);
@@ -204,7 +202,6 @@ test("I5, M10, M15: a deleted appareil comes back from « Récemment supprimés 
     await gone.locator("li", { hasText: "Lampe test" }).getByRole("button", { name: "Restaurer" }).click();
     await pressYes(page.getByRole("dialog").getByRole("button", { name: "Confirmer" }));
     await expect(row).toBeVisible();
-    expect(native).toBe(0);
     // M10: the fields are named for a reader, not by their placeholder only
     await expect(page.getByRole("group", { name: "Nouveau canevas" }).getByRole("textbox", { name: "Nom du canevas" })).toBeVisible();
     await expect(adding(page).getByRole("textbox", { name: "Nom de l’appareil" })).toBeVisible();

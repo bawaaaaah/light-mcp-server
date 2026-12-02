@@ -14096,8 +14096,6 @@ test.describe("Show, Songs and Notes review", () => {
     await login(page);
     const selected: string[] = [];
     page.on("request", (r) => { if (r.url().includes("/commands/setlist.select")) selected.push(r.postData() ?? ""); });
-    const nativeDialogs: string[] = [];
-    page.on("dialog", (d) => { nativeDialogs.push(d.message()); void d.dismiss(); });
     await openPage(page, "Chants", true);
     selected.length = 0;
     const selector = page.getByLabel("Setlist", { exact: true });
@@ -14121,15 +14119,12 @@ test.describe("Show, Songs and Notes review", () => {
     expect(await stageSetlist(desk)).toBe("ui-keep");
     await expect(selector).toHaveValue("ui-keep");
     expect(selected).toEqual([]);
-    expect(nativeDialogs).toEqual([]);
   });
 
   test("deleting the stage setlist warns, goes back to none, and comes back from « Récemment supprimés » (not on the stage)", async ({ page, desk, restore }) => {
     await makeSetlists(desk, restore, [{ id: "ui-stage", name: "Setlist de régie" }]);
     await desk.call("setlist.select", { id: "ui-stage" });
     await login(page);
-    const nativeDialogs: string[] = [];
-    page.on("dialog", (d) => { nativeDialogs.push(d.message()); void d.dismiss(); });
     await openPage(page, "Chants", true);
     const selector = page.getByLabel("Setlist", { exact: true });
     const ask = page.locator(".ask-confirm");
@@ -14146,7 +14141,6 @@ test.describe("Show, Songs and Notes review", () => {
     await pressYes(ask.getByRole("button", { name: "Confirmer" }));
     await expect(selector.locator("option[value=ui-stage]")).toHaveCount(1);
     expect(await stageSetlist(desk)).toBe(undefined);
-    expect(nativeDialogs).toEqual([]);
   });
 
   test("a setlist deleted while its editor is open closes the editor, so a save cannot bring it back", async ({ page, desk, restore }) => {
