@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
 import { onceDialog, onDialog } from "./dialogs.js";
 
 /** A page with the markup of `askConfirm`'s window: one question, answered by removing the window. */
@@ -95,5 +96,32 @@ test.describe("the dialog watchers", () => {
     await page.waitForTimeout(400);
     await expect(page.locator(".ask-confirm")).toHaveCount(1);
     expect(seen).toEqual([]);
+  });
+});
+
+test.describe("the native dialog fixture", () => {
+  test("records a native confirm, dismisses it, and lets a test that expects it empty the record", async ({ page, nativeDialogs }) => {
+    await page.setContent("<body></body>");
+    expect(await page.evaluate(() => confirm("Vraiment ?"))).toBe(false);
+    expect(nativeDialogs).toEqual(["confirm: Vraiment ?"]);
+    nativeDialogs.length = 0;
+  });
+
+  test("a native confirm on the test's page fails the test", async ({ page }) => {
+    test.fail(); // expected to fail: the fixture's teardown reports the dialog (without the check this test would pass, and so fail)
+    await page.setContent("<body></body>");
+    expect(await page.evaluate(() => confirm("Vraiment ?"))).toBe(false);
+  });
+
+  test("a native alert in a context the test opens itself fails the test", async ({ browser }) => {
+    test.fail(); // expected to fail, as above: the contexts a test makes are watched too
+    const context = await browser.newContext();
+    try {
+      const page = await context.newPage();
+      await page.setContent("<body></body>");
+      await page.evaluate(() => alert("Bonjour"));
+    } finally {
+      await context.close();
+    }
   });
 });
