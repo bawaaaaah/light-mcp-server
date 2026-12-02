@@ -162,7 +162,7 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
   };
   const backup = (label?: string): string => writeBackup(s, label);
   const backupFile = (file: string) => {
-    const full = BACKUP_RE.test(file) ? realFile(s.dataRoot, ["backups", file]) : undefined;
+    const full = backupPath(s.dataRoot, file);
     if (!full) throw new Error(say(`sauvegarde inconnue : ${file}`, `unknown backup: ${file}`));
     return full;
   };
@@ -634,8 +634,7 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
   return (prepare, beforeActivation) => detach(s.current().show, prepare, beforeActivation);
 }
 
-/** For the download route: the path of a backup file, or undefined. */
+/** The path of a kept backup (a plain file, reached through real directories only: no symbolic link), or undefined. */
 export function backupPath(dataRoot: string, file: string): string | undefined {
-  const full = path.join(dataRoot, "backups", file);
-  return BACKUP_RE.test(file) && existsSync(full) ? full : undefined;
+  return BACKUP_RE.test(file) ? realFile(dataRoot, ["backups", file]) : undefined;
 }
