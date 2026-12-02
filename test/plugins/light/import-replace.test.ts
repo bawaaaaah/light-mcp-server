@@ -242,6 +242,15 @@ describe("« Remplacer » at import goes through the definition editor (decision
       expect(existsSync(ownDir())).to.equal(false);
     });
 
+    it("is stale, never unchanged, when the shared file received the previewed bytes before « Copie pour ce lieu » is confirmed", async () => {
+      patchHere();
+      const plan = await replace(renamed, { copy: true, dryRun: true });
+      writeFileSync(sharedFile(), renamed); // someone wrote these very bytes into the shared file meanwhile
+      expect((await failure(replace(renamed, { copy: true, token: plan.token }))).detail).to.deep.include({ stale: true });
+      expect(existsSync(ownDir())).to.equal(false);
+      expect(await replace(renamed)).to.deep.include({ outcome: "unchanged" }); // without a token, the same bytes write nothing
+    });
+
     it("checks a token against the plan of now when the last fixture is unpatched since", async () => {
       patchHere();
       const plan = await replace(renamed, { everyone: true, dryRun: true });

@@ -179,7 +179,9 @@ export function addDefinition(
     }
     target = entryOnDisk(target); // before any lookup by path: another spelling of a file in service is that file
     const exists = existsSync(target);
-    if (exists && readFileSync(target).equals(bytes)) return { ...summary(target), outcome: "unchanged", unchanged: true }; // the same bytes: nothing to write
+    // the same bytes: nothing to write, unless a reviewed plan is confirmed, which is always checked against the plan of now
+    // (a « Copie pour ce lieu » never passes for done because the shared file received these bytes meanwhile)
+    if (exists && !opts.bound && readFileSync(target).equals(bytes)) return { ...summary(target), outcome: "unchanged", unchanged: true };
     if (!exists) {
       // a confirmation of « Remplacer » whose file went since its preview: never created again (a shared file above all)
       if (opts.bound && !dryRun) throw stale();
