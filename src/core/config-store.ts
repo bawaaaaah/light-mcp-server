@@ -1,6 +1,7 @@
 // Adapted from wing-mcp-server (MIT, https://github.com/bawaaaaah/wing-mcp-server), src/core/config-store.ts.
 import crypto from "node:crypto";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { z } from "zod";
 
@@ -92,6 +93,17 @@ export class ConfigFileUnreadableError extends Error {
     );
     this.name = "ConfigFileUnreadableError";
   }
+}
+
+/** An IPv4 or IPv6 address, or a network in CIDR notation (`10.0.0.0/8`): one entry of `server.trustProxy`. */
+function isProxyAddress(entry: unknown): entry is string {
+  if (typeof entry !== "string") return false;
+  const [address, prefix, ...rest] = entry.split("/");
+  const family = net.isIP(address ?? "");
+  if (!family || rest.length) return false;
+  if (prefix === undefined) return true;
+  const bits = Number(prefix);
+  return /^\d{1,3}$/.test(prefix) && bits <= (family === 4 ? 32 : 128);
 }
 
 function defaultConfig(): PersistedConfigFile {
@@ -202,10 +214,15 @@ export class ConfigStore {
    * a proxy every request comes from its address, so the PIN limit would be one bucket for all;
    * with it, the client's address is read from X-Forwarded-For, that many hops back. A number only:
    * trusting the whole chain would let a client forge its address and skip the limit.
+   * Or the proxies' own addresses (`["127.0.0.1", "10.0.0.0/8"]`): only a request coming from one of them may name its
+   * client; a peer that reaches the port directly keeps its own address (a count trusts any first hop). Anything else
+   * (an invalid entry, `true`) is ignored as a whole.
    */
-  getServerTrustProxy(): number | undefined {
+  getServerTrustProxy(): number | string[] | undefined {
     const n = this.data.server.trustProxy;
-    return typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 10 ? n : undefined;
+    if (typeof n === "number") return Number.isInteger(n) && n >= 1 && n <= 10 ? n : undefined;
+    const list = typeof n === "string" ? [n] : n;
+    return Array.isArray(list) && list.length > 0 && list.length <= 16 && list.every(isProxyAddress) ? [...(list as string[])] : undefined;
   }
 
   // Survives restarts so a remote OAuth client (e.g. claude.ai's connector) that already completed

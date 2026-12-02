@@ -74,7 +74,7 @@ Pour un client hors du réseau local (claude.ai, un téléphone, un régisseur �
 ```
 
 - `publicUrl` : l'adresse publique. Les liens de partage la reprennent, son origine peut ouvrir le WebSocket, OAuth (claude.ai) et les clés de sécurité s'y activent.
-- `trustProxy` : le nombre de proxys devant le serveur (`1` pour un Caddy ou un nginx). Sans lui, toutes les requêtes arrivent avec l'adresse du proxy : la limite des essais de PIN serait commune à tous, et un seul attaquant bloquerait tout le monde. Un nombre, jamais « tout » : sinon un client pourrait inventer son adresse.
+- `trustProxy` : le nombre de proxys devant le serveur (`1` pour un Caddy ou un nginx). Sans lui, toutes les requêtes arrivent avec l'adresse du proxy : la limite des essais de PIN serait commune à tous, et un seul attaquant bloquerait tout le monde. Un nombre, jamais « tout » : sinon un client pourrait inventer son adresse. Avec un nombre, le serveur croit le premier intermédiaire quel qu'il soit : si le port reste joignable sans passer par le proxy (`host` à `0.0.0.0`), un appareil du réseau peut annoncer une fausse adresse. Dans ce cas, donner plutôt la liste des adresses du proxy (`"trustProxy": ["127.0.0.1"]`, réseaux en notation CIDR admis, comme `"10.0.0.0/8"`) : seule une requête venue de l'une d'elles peut nommer son client. La limite des PIN et la liaison d'un lien de téléchargement à son lecteur reposent sur cette adresse.
 - `host` : `127.0.0.1` quand le proxy tourne sur la même machine (seul le proxy joint alors le serveur) ; `0.0.0.0` pour garder aussi le réseau local (tablettes).
 - Redémarrer le serveur après la modification.
 
@@ -101,7 +101,19 @@ location / {
   proxy_read_timeout 1h;
   client_max_body_size 64m;
 }
+
+# Liens de téléchargement de l’interface : le chemin porte un jeton court, qui ne doit pas finir dans le journal
+location /api/plugins/light/public/download/ {
+  access_log off;
+  proxy_pass http://127.0.0.1:8790;
+  proxy_http_version 1.1;
+  proxy_set_header Host $host;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto $scheme;
+}
 ```
+
+Ces liens ne passent jamais par un journal du serveur lui-même. Un autre maillon (proxy, CDN, pare-feu applicatif) qui journalise les adresses complètes les y écrirait : y désactiver aussi le journal de ce chemin.
 
 Une fois exposé sur Internet :
 - le **jeton** donne la main sur toute la lumière : le garder secret. Pour le changer, retirer `server.authToken` du fichier puis redémarrer ;

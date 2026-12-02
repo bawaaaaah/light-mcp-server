@@ -44,7 +44,7 @@ export interface GatewayOptions {
   /** OAuth in front of /mcp (claude.ai connectors), when server.publicUrl is set. */
   oauth?: OAuthIntegration;
   /** Reverse proxies in front (server.trustProxy): the client's address comes from X-Forwarded-For. */
-  trustProxy?: number;
+  trustProxy?: number | string[];
   /** Built web UI (web/dist); served when present. */
   webRoot?: string;
   log?: (msg: string) => void;

@@ -38,7 +38,7 @@ Dans `data/machine/config.json`, section `server` (à la main, serveur arrêté 
 
 - `port` : 8790 par défaut. L'option `--port` et la variable `PORT` passent avant le fichier.
 - `host` : `0.0.0.0` (défaut) écoute sur toutes les interfaces, donc les tablettes du réseau local ; `127.0.0.1` réserve le serveur à la machine, par exemple derrière un reverse proxy installé dessus. `--host` passe avant.
-- `publicUrl` : l'adresse publique derrière un reverse proxy (voir le [README](../README.md#accès-depuis-lextérieur-reverse-proxy)) ; avec elle, `trustProxy` (nombre de proxys devant le serveur, `1` en général).
+- `publicUrl` : l'adresse publique derrière un reverse proxy (voir le [README](../README.md#accès-depuis-lextérieur-reverse-proxy)) ; avec elle, `trustProxy` (nombre de proxys devant le serveur, `1` en général, ou la liste de leurs adresses, comme `["127.0.0.1"]`). L’adresse du client sert à la limite des PIN et à lier un lien de téléchargement à son lecteur. Un nombre fait confiance au premier intermédiaire, quel qu’il soit : derrière un proxy, ne laisser le port joignable que par lui (`host` à `127.0.0.1`), ou donner la liste des adresses du proxy. Le proxy ne doit pas journaliser les liens `/api/plugins/light/public/download/…` : voir l’exemple nginx du README.
 
 ### Tablettes et téléphones
 - Ouvrir l'adresse du serveur dans le navigateur, puis **« Ajouter à l'écran d'accueil »** (Safari : bouton de partage ; Chrome : menu) : l'interface s'ouvre ensuite comme une application, sur le Live, sans les barres du navigateur (Safari sur iPad ne sait pas mettre une page en plein écran autrement).
