@@ -4,6 +4,7 @@ import { useT } from "../i18n-context";
 import { CodeBlock, CopyButton } from "../components/Copy";
 import { quoted } from "../typography";
 import { askConfirm } from "../components/AskConfirm";
+import { nginxServer } from "../../../src/core/proxy-examples";
 
 interface OAuthClient {
   clientId: string;
@@ -64,25 +65,8 @@ export function ConnectPage({ role }: { role: Role }): ReactElement {
   const stdio = `claude mcp add light -- node ${t.pathToServer}/dist/cli/main.js serve --stdio --no-http`;
   const config = JSON.stringify({ server: { publicUrl: "https://lumiere.example.com", trustProxy: 1, host: "127.0.0.1", port: 8790 } }, null, 2);
   const caddy = "lumiere.example.com {\n  reverse_proxy 127.0.0.1:8790\n}";
-  const nginx = [
-    "server {",
-    "  listen 443 ssl;",
-    "  server_name lumiere.example.com;",
-    "  # ssl_certificate … ; ssl_certificate_key … ;",
-    "  location / {",
-    "    proxy_pass http://127.0.0.1:8790;",
-    "    proxy_http_version 1.1;",
-    "    proxy_set_header Host $host;",
-    "    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;",
-    "    proxy_set_header X-Forwarded-Proto $scheme;",
-    "    proxy_set_header Upgrade $http_upgrade;",
-    '    proxy_set_header Connection "upgrade";',
-    "    proxy_buffering off;",
-    "    proxy_read_timeout 1h;",
-    "    client_max_body_size 64m;",
-    "  }",
-    "}",
-  ].join("\n");
+  // the README's example, from one source: the download links' location keeps their token out of nginx's logs
+  const nginx = nginxServer("lumiere.example.com");
 
   return (
     <div className="connect">

@@ -102,18 +102,22 @@ location / {
   client_max_body_size 64m;
 }
 
-# Liens de téléchargement de l’interface : le chemin porte un jeton court, qui ne doit pas finir dans le journal
+# Liens de téléchargement de l’interface : le chemin porte un jeton court, qui ne doit finir dans aucun journal
 location /api/plugins/light/public/download/ {
   access_log off;
+  # une erreur (serveur arrêté…) écrirait l’adresse complète : seulement les erreurs graves ici (chemin à adapter)
+  error_log /var/log/nginx/error.log crit;
   proxy_pass http://127.0.0.1:8790;
   proxy_http_version 1.1;
   proxy_set_header Host $host;
   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
   proxy_set_header X-Forwarded-Proto $scheme;
+  # pas de fichier temporaire : son avertissement écrirait l’adresse complète dans le journal d’erreurs
+  proxy_buffering off;
 }
 ```
 
-Ces liens ne passent jamais par un journal du serveur lui-même. Un autre maillon (proxy, CDN, pare-feu applicatif) qui journalise les adresses complètes les y écrirait : y désactiver aussi le journal de ce chemin.
+Ces liens ne passent jamais par un journal du serveur lui-même. Un autre maillon (proxy, CDN, pare-feu applicatif) qui journalise les adresses complètes les y écrirait : y désactiver aussi le journal de ce chemin. Dans nginx, le journal d’erreurs écrit aussi l’adresse complète quand le serveur ne répond pas : le bloc ci-dessus ne garde pour ce chemin que les erreurs graves (`crit`). Adapter le chemin du fichier à celui du journal d’erreurs habituel. Ce bloc est le même que celui de la page **Connexion** de l’interface (`src/core/proxy-examples.ts`).
 
 Une fois exposé sur Internet :
 - le **jeton** donne la main sur toute la lumière : le garder secret. Pour le changer, retirer `server.authToken` du fichier puis redémarrer ;

@@ -258,6 +258,10 @@ test("AI connection page: the token holder gets ready-to-paste snippets, a volun
   await expect(page.locator(".code-block").first()).not.toContainText("ui-test-token");
   await page.getByRole("button", { name: "Afficher" }).click();
   await expect(page.locator(".connect-fields")).toContainText("ui-test-token");
+  // the nginx example is the README's (one source): its download location keeps the links' tokens out of the logs
+  const nginx = page.locator(".code-block", { hasText: "server_name lumiere.example.com;" });
+  await expect(nginx).toContainText("location /api/plugins/light/public/download/ {");
+  await expect(nginx).toContainText("access_log off;");
   await page.screenshot({ path: "test-results/connect.png", fullPage: true });
   await page.getByRole("button", { name: "Quitter" }).click();
   await expect(page.locator("form.token-login")).toBeVisible();
