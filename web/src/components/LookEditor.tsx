@@ -151,6 +151,7 @@ export function MoveFadeInput({
   savedHint = false,
   errorSlot,
   pendingRef,
+  typingRef,
 }: {
   value: MoveFade | undefined;
   onChange: (value: MoveFade | undefined) => void;
@@ -168,6 +169,8 @@ export function MoveFadeInput({
    * never lost because the field was not left first; null while the text is not a valid duration (its error is shown).
    */
   pendingRef?: React.MutableRefObject<(() => { value: MoveFade | undefined } | null) | null>;
+  /** Filled with whether something is typed or picked and not committed yet (a number, a unit): an editor asks before it is lost. */
+  typingRef?: React.MutableRefObject<(() => boolean) | null>;
 }): ReactElement {
   const t = useT();
   /** The text being typed; committed only whole, on blur or Enter, never keystroke by keystroke (« 45 » is not « 4 »). */
@@ -258,6 +261,13 @@ export function MoveFadeInput({
     if (sameFade(parsed.value, value)) return;
     onChange(parsed.value);
   };
+  if (typingRef)
+    typingRef.current = () => {
+      if (draftUnit !== null) return true;
+      if (draft === null) return false;
+      const parsed = parse(draft);
+      return "error" in parsed || !sameFade(parsed.value, value);
+    };
   if (pendingRef)
     pendingRef.current = () => {
       if (draft === null) return { value };
@@ -437,9 +447,11 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   const [restored, setRestored] = useState(false);
   // a look saved meanwhile (a save with warnings keeps the editor open) is said to the caller: the parent of a movement
   // look links it, it is no orphan
+  /** The id saved last, read when closing (a way out that waited for the save runs after it, before a new render). */
+  const savedIdNow = useRef<string | undefined>(undefined);
   const closeDraft = (): Promise<void> =>
-    dropChildren().then(() => onClose(savedId ?? undefined), (e: Error) => {
-      if (closeRefused.current) return onClose(savedId ?? undefined);
+    dropChildren().then(() => onClose(savedIdNow.current), (e: Error) => {
+      if (closeRefused.current) return onClose(savedIdNow.current);
       closeRefused.current = true;
       refusedDraft.current = look;
       setError(`${e.message} · ${t.partial.childKept}`);
@@ -450,7 +462,8 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
    * goes into it too: that is no change of the operator's. The visualizer and the sections opened are not the look.
    * Nothing is asked once a version was restored (the draft is out of date) nor after « Abandonner » was answered and
    * the movement look's deletion refused, while the draft is the one given up (closing again leaves). Tags or weights
-   * typed and not yet committed (their field still has the focus) are a change.
+   * typed and not yet committed (their field still has the focus), a glide being typed and a sub-look number that does
+   * not read are a change; typed tags are read as their blur would read them (« rouge, » is « rouge »).
    */
   const baseline = useRef<LookDraft>(initial);
   const adaptCanvas = (picked: string): void => {
@@ -458,9 +471,12 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
     setLook((l) => ({ ...l, canvas: picked }));
   };
   const weightsField = useRef<HTMLInputElement>(null);
+  const fadeTyping = useRef<(() => boolean) | null>(null);
   const typedPending = (): boolean =>
-    (tagsText !== null && tagsText !== tagsShown(knowledge, withoutFolderTag(look.tags)).join(", ")) ||
-    (weightsField.current !== null && !sameDraft(readWeights(weightsField.current.value), look.timing.weights));
+    (tagsText !== null && !sameDraft(withoutFolderTag(tagsTyped(knowledge, splitList(tagsText), look.tags)), withoutFolderTag(look.tags))) ||
+    (weightsField.current !== null && !sameDraft(readWeights(weightsField.current.value), look.timing.weights)) ||
+    fadeTyping.current?.() === true ||
+    Boolean(subLookSection.current?.querySelector("input:invalid"));
   const { requestClose, saving, track } = useDraftGuard({
     changed: () => !restored && !(refusedDraft.current && sameDraft(look, refusedDraft.current)) && (typedPending() || !sameDraft(look, baseline.current)),
     message: t.draftGuard.look,
@@ -833,6 +849,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
     try {
       const saved = await cmd<{ warnings?: string[] }>("look.put", { look: draft });
       baseline.current = look;
+      savedIdNow.current = draft.id;
       setSavedId(draft.id);
       await dropChildren((draft.subLooks ?? []).map((link) => link.look));
       const played = andPlay ? launchMessages(await cmd<LookLaunch>("look.go", { id: draft.id }), t.subLooks) : [];
@@ -1087,7 +1104,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
             <div className="fields">
               <label className="field" title={t.moveFadeHelp}>
                 <span>{t.moveFade}</span>
-                <MoveFadeInput automatic automaticValue={showMoveFade} label={t.moveFade} value={look.move.fade} onChange={(fade) => setMove({ fade })} onInvalid={(field) => (invalidFade.current = field)} />
+                <MoveFadeInput automatic automaticValue={showMoveFade} label={t.moveFade} value={look.move.fade} onChange={(fade) => setMove({ fade })} onInvalid={(field) => (invalidFade.current = field)} typingRef={fadeTyping} />
               </label>
               <label className="field">
                 <span>{t.shape}</span>
@@ -1353,7 +1370,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
               <li key={k}>{w}</li>
             ))}
           </ul>
-          <button type="button" ref={savedClose} data-testid="look-saved-close" onClick={() => onClose(draft.id)}>
+          <button type="button" ref={savedClose} data-testid="look-saved-close" onClick={requestClose}>
             {t.paths.close}
           </button>
         </div>

@@ -552,3 +552,103 @@ test("from « Abandonner » until the movement look is deleted, another way out 
     await expect.poll(async () => (await command<{ id: string }[]>(page.request, "look.list")).some((l) => l.id === "garde-enfant-supprime")).toBe(false);
   });
 });
+
+test("the warnings notice's « Fermer » goes the same way: a draft changed after the save is asked about", async ({ page }) => {
+  await signedInOnShow(page);
+  await withLook(page, async () => {
+    // a move alone lights nothing on its own: « Enregistrer et lancer » says so and keeps the editor open
+    await command(page.request, "look.put", { look: { id: LOOK, name: NAME, canvas: CANVAS.id, technique: { kind: "aucune" }, move: { shape: "fixe", center: { pan: 0.5, tilt: 0.3 }, size: { pan: 0.25, tilt: 0.2 }, every: { seconds: 2 } } } });
+    try {
+      const editor = await openEditor(page);
+      await editor.getByRole("button", { name: "Enregistrer et lancer" }).click();
+      await expect(editor.getByTestId("look-saved-warnings")).toBeVisible();
+      await notes(editor).fill("changé après l’avertissement");
+      await editor.getByTestId("look-saved-close").click();
+      await expect(question(page)).toBeVisible();
+      await question(page).getByRole("button", { name: "Continuer l’édition" }).click();
+      await expect(notes(editor)).toHaveValue("changé après l’avertissement");
+      // put back as saved: the notice's « Fermer » closes at once
+      await notes(editor).fill("");
+      await editor.getByTestId("look-saved-close").click();
+      await expect(editor).toBeHidden();
+      await expect(question(page)).toHaveCount(0);
+    } finally {
+      await command(page.request, "look.stopall");
+    }
+  });
+});
+
+test("back while a movement look saves with warnings: once saved, it closes and the parent links it, no orphan", async ({ page }) => {
+  await signedInOnShow(page);
+  await withLook(page, async () => {
+    const parent = await openEditor(page);
+    await parent.getByRole("button", { name: "Nouveau look de mouvement" }).click();
+    const child = page.getByRole("dialog", { name: "Nouveau look de mouvement" });
+    await child.getByRole("textbox", { name: /^Nom/ }).first().fill("Garde enfant en route");
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/commands/look.put", async (route) => { await held; await route.continue(); }, { times: 1 });
+    // « Enregistrer et lancer » on a move alone: saved with a warning, the editor would stay open
+    await child.getByRole("button", { name: "Enregistrer et lancer" }).click();
+    await expect(child.locator(".editor-actions").getByRole("button", { name: "Fermer", exact: true })).toBeDisabled();
+    await page.goBack();
+    release();
+    await expect(child).toHaveCount(0);
+    await expect(question(page)).toHaveCount(0);
+    await expect(parent.locator(".sub-look-entries")).toContainText("Garde enfant en route");
+    await command(page.request, "look.stopall");
+    await parent.getByRole("button", { name: "Fermer", exact: true }).click();
+    await discard(page);
+    await expect(parent).toBeHidden();
+    await expect.poll(async () => (await command<{ id: string }[]>(page.request, "look.list")).some((l) => l.id === "garde-enfant-en-route")).toBe(false);
+  });
+});
+
+test("a glide being typed (a unit picked, not committed) is a change: back asks", async ({ page }) => {
+  await signedInOnShow(page);
+  await withLook(page, async () => {
+    await command(page.request, "look.put", { look: { id: LOOK, name: NAME, canvas: CANVAS.id, technique: { kind: "plat", color: "#ff0000" }, move: { shape: "fixe", center: { pan: 0.5, tilt: 0.3 }, size: { pan: 0.25, tilt: 0.2 }, every: { seconds: 2 } } } });
+    const editor = await openEditor(page);
+    const glide = editor.getByRole("combobox", { name: "Temps de déplacement", exact: true });
+    await glide.selectOption("seconds"); // a draft: committed on blur or Enter only
+    await page.goBack();
+    await expect(question(page)).toBeVisible();
+    await discard(page);
+    await expect(editor).toBeHidden();
+    expect((await command<{ move?: { fade?: unknown } }>(page.request, "look.get", { id: LOOK })).move?.fade).toBeUndefined();
+  });
+});
+
+test("tags typed as their blur reads them: « chaud, » is « chaud », no question", async ({ page }) => {
+  await signedInOnShow(page);
+  await withLook(page, async () => {
+    await command(page.request, "look.put", { look: { id: LOOK, name: NAME, canvas: CANVAS.id, technique: { kind: "plat", color: "#ff0000" }, tags: ["chaud"] } });
+    const editor = await openEditor(page);
+    await editor.getByRole("textbox", { name: "tags" }).fill("chaud, ");
+    await page.keyboard.press("Escape");
+    await expect(editor).toBeHidden();
+    await expect(question(page)).toHaveCount(0);
+  });
+});
+
+test("a group without a DCA: faders ticked under a DCA unticked again are no change, as a save would write none", async ({ page }) => {
+  await signedInOnShow(page);
+  await command(page.request, "group.put", { group: { id: "guard-plain", name: "Garde simple", members: { fixtures: ["bar-0"], looks: [], groups: [] } } });
+  await command(page.request, "fader.put", { fader: { id: "guard-fader-3", name: "Garde fader trois", channels: [{ fixture: "bar-0", offset: 2 }], level: 0 } });
+  try {
+    await page.reload();
+    await page.locator("header.top").waitFor();
+    await page.getByRole("button", { name: "Modifier Garde simple" }).click();
+    const group = page.getByRole("dialog", { name: "Garde simple" });
+    const dca = group.getByRole("checkbox", { name: "DCA", exact: true });
+    await dca.check();
+    await group.locator("fieldset.checklist", { hasText: "Faders de canaux dosés" }).getByLabel("Garde fader trois", { exact: true }).check();
+    await dca.uncheck();
+    await group.getByRole("button", { name: "Fermer", exact: true }).click();
+    await expect(group).toBeHidden();
+    await expect(question(page, "ce groupe")).toHaveCount(0);
+  } finally {
+    await command(page.request, "fader.delete", { id: "guard-fader-3", force: true });
+    await command(page.request, "group.delete", { id: "guard-plain", force: true });
+  }
+});

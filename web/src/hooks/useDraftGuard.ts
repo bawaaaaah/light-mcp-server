@@ -26,6 +26,9 @@ export function useDraftGuard({ changed, message, close }: { changed: () => bool
   const [saving, setSaving] = useState(false);
   const pendingSave = useRef<Promise<unknown> | undefined>(undefined);
   const closing = useRef(false);
+  /** The editor's latest `changed` and `close`: a way out that waited for a save reads the draft and the id saved since. */
+  const latest = useRef({ changed, close });
+  latest.current = { changed, close };
   const track = async (save: Promise<unknown>): Promise<void> => {
     const mine = save.catch(() => undefined);
     pendingSave.current = mine;
@@ -37,7 +40,7 @@ export function useDraftGuard({ changed, message, close }: { changed: () => bool
   };
   const leave = (): void => {
     closing.current = true;
-    void Promise.resolve(close()).finally(() => {
+    void Promise.resolve(latest.current.close()).finally(() => {
       closing.current = false;
     });
   };
@@ -49,7 +52,7 @@ export function useDraftGuard({ changed, message, close }: { changed: () => bool
       // the save closed the editor (or another way out did meanwhile): nothing left to close
       if (unmounted().aborted || closing.current) return;
     }
-    if (!changed()) return leave();
+    if (!latest.current.changed()) return leave();
     // the question is the window on top: back and Escape answer it (« non »), they do not reach this editor while it is open
     const yes = await ask(message, { danger: true, yes: t.draftGuard.discard, no: t.draftGuard.keep });
     if (yes && !closing.current) leave();

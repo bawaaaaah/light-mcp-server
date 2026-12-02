@@ -109,7 +109,8 @@ export function GroupEditor({ initial, existing, onClose }: { initial: GroupDraf
     presets: { included: unordered(d.presets.included), excluded: unordered(d.presets.excluded) },
   });
   const { requestClose, saving, track } = useDraftGuard({
-    changed: () => !sameDraft(comparable(g), comparable(initial)) || !sameDraft(unordered(dosed), unordered(dosedAtOpen.current)),
+    // the faders dosed as a save would write them: none without a DCA
+    changed: () => !sameDraft(comparable(g), comparable(initial)) || !sameDraft(unordered(g.master ? dosed : []), unordered(initial.master ? dosedAtOpen.current : [])),
     message: t.draftGuard.group,
     close: onClose,
   });
