@@ -6,8 +6,8 @@ import { guardPassed } from "../preview-first";
 /**
  * An editor over the page (docs/specs/ui-dashboards.md, « Éditeurs ») : opened from the bottom of a
  * long list, it shows where the eye is, not at the top of the page. Full screen on a phone; a long
- * editor scrolls in it, the page behind stays put. Closed by the editor's own buttons only: a tap
- * beside it on a tablet must not lose an edit.
+ * editor scrolls in it, the page behind stays put. Never closed by a tap beside it (on a tablet it
+ * must not lose an edit): by the editor's own buttons, and by back and Escape where the editor says so.
  *
  * Every modal keeps Tab inside it and gives the focus back to what opened it (or to `returnFocus` when that is gone).
  * `onClose` turns it into a quick choice (the preview before a launch): Escape and a press on the backdrop call it

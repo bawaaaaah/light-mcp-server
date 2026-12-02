@@ -268,6 +268,24 @@ test("the group and fader editors ask the same before a changed draft is lost", 
   await expect(fader).toBeHidden();
 });
 
+test("the look editor opened from a Live widget (« ✎ Avancé ») asks the same on back", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await login(page);
+  await openPage(page, "Live");
+  const before = await command<{ notes?: string }>(page.request, "look.get", { id: "hole" });
+  await page.locator(".dgrid .cell button", { hasText: "hole" }).first().click({ button: "right" });
+  await page.getByRole("dialog", { name: "Réglages du widget" }).getByRole("button", { name: "✎ Avancé" }).click();
+  const editor = page.getByRole("dialog", { name: "hole" });
+  await expect(editor.locator(".look-editor")).toBeVisible();
+  await notes(editor).fill("brouillon depuis le Live");
+  await page.goBack();
+  await expect(question(page)).toBeVisible();
+  await discard(page);
+  await expect(editor).toBeHidden();
+  await expect(page.locator(".dgrid")).toBeVisible(); // still on the Live
+  expect((await command<{ notes?: string }>(page.request, "look.get", { id: "hole" })).notes).toBe(before.notes);
+});
+
 test("the canvas editor closes on back without a question: every gesture is already written", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await login(page);

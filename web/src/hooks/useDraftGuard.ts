@@ -3,7 +3,7 @@ import { useAsk } from "../components/AskConfirm";
 import { useModalBack } from "../components/Modal";
 import { useT } from "../i18n-context";
 
-/** A popup opened inside the editor (a floating picker, a menu): its own Escape closes it, not the editor. */
+/** A popup opened from the editor (a floating picker, a menu, a colour list): its own Escape closes it, not the editor. */
 const POPUP = '[role="dialog"], [role="menu"], [role="listbox"]';
 
 /**
@@ -31,8 +31,9 @@ export function useDraftGuard({ changed, message, close }: { changed: () => bool
   useModalBack(requestClose);
   const onKeyDown = (e: ReactKeyboardEvent<HTMLElement>): void => {
     if (e.key !== "Escape" || e.defaultPrevented) return;
+    // inside a popup that is not the editor's own window (one inline, or one in a portal whose events still reach here)
     const popup = e.target instanceof Element ? e.target.closest(POPUP) : null;
-    if (popup && popup !== e.currentTarget && e.currentTarget.contains(popup)) return;
+    if (popup && popup !== e.currentTarget.closest('[role="dialog"]')) return;
     // handled here: a dialog of an outer editor (a portal's events reach its React parents) does not ask as well
     e.preventDefault();
     e.stopPropagation();
