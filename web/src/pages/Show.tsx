@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSPr
 import { cmd } from "../api";
 import { useT } from "../i18n-context";
 import { useDomainEvents } from "../hooks/useTopic";
-import { useEdgeAutoscroll } from "../hooks/useEdgeAutoscroll";
+import { usePointerCarry } from "../hooks/usePointerCarry";
 import { labelOf } from "../util";
 import { folderLabel, folderOf, foldersOf, inTree, withParents, withoutFolderTag } from "../../../src/plugins/light/show/folders.js";
 import { plural, tagNames, tagsShown } from "../intentions";
@@ -133,22 +133,10 @@ export function ShowPage(): ReactElement {
   /** A looks list mirroring the latest render, for the pointer listeners that live for the page. */
   const looksRef = useRef(looks);
   looksRef.current = looks;
-  const pressed = useRef<(Carry & { x: number; y: number; pointerId: number }) | null>(null);
-  const dragging = useRef(false);
-  /** What the pointer carries once it moved enough: picked looks, or a folder to nest elsewhere. */
-  const [carried, setCarried] = useState<Carry | null>(null);
   /** The header hovered during a drag: undefined = none, "" = « sans dossier », or the folder name. */
   const [dropTarget, setDropTarget] = useState<string | null | undefined>(undefined);
   /** The member look row hovered during a drag: dropping there files into that look's folder. */
   const [dropRow, setDropRow] = useState<string | null>(null);
-  /** The click that follows a real drag must not launch the look under it. */
-  const afterDrag = useRef(false);
-  /** The ghost label that follows the pointer while the picked looks are dragged. */
-  const ghostEl = useRef<HTMLDivElement | null>(null);
-  // looks carried near the top or the bottom of the window: the page scrolls to the folder out of sight
-  /** Escape while looks are carried: the drag is called off, nothing moves (set by the drag's listeners below). */
-  const cancelCarry = useRef<() => void>(() => undefined);
-  useEdgeAutoscroll(ghostEl, carried !== null, { armed: true, onCancel: () => cancelCarry.current(), pointerId: pressed.current?.pointerId }); // carried only after 8 px of its own
   /** A folder named here takes the looks picked in the list (a folder only exists through its looks). */
   const [folderBar, setFolderBar] = useState(false);
   const [folderDraft, setFolderDraft] = useState("");
@@ -239,51 +227,23 @@ export function ShowPage(): ReactElement {
     return () => window.removeEventListener("keydown", esc);
   }, [selection.length]);
   // the drag of picked looks onto a folder header (mouse or pen: a touch finger keeps scrolling, and
-  // its menus move looks): one move command per drop, the looks read whole server-side
-  useEffect(() => {
-    const move = (e: PointerEvent) => {
-      const p = pressed.current;
-      if (!p) return;
-      if (!dragging.current) {
-        if (Math.hypot(e.clientX - p.x, e.clientY - p.y) < 8) return;
-        dragging.current = true;
-        setCarried(p.kind === "looks" ? { kind: "looks", ids: p.ids } : { kind: "folder", path: p.path });
-      }
-      // the ghost label is moved straight in the DOM: a state per pixel move would re-render the page
-      const at2 = ghostEl.current;
-      if (at2) {
-        at2.style.left = `${e.clientX + 14}px`;
-        at2.style.top = `${e.clientY + 14}px`;
-      }
-      // a header highlights itself, a member look row lights too: it is a drop target of its own now
-      const over = elementAt(e.clientX, e.clientY);
+  // its menus move looks): one move command per drop, the looks read whole server-side; near the top or the bottom of
+  // the window the page scrolls to the folder out of sight (usePointerCarry, the ghost's own chain)
+  /** What the pointer stands on while dragging: a group header (its folder) or a member row (its look, whose folder answers). */
+  const elementAt = (x: number, y: number): { header?: string; rowId?: string } => {
+    const el = document.elementFromPoint(x, y)?.closest("tr") as HTMLTableRowElement | null;
+    const rowId = el?.getAttribute("data-look") ?? undefined;
+    return { rowId, header: rowId ? undefined : el?.classList.contains("group-row") ? el.dataset.folder ?? "" : undefined };
+  };
+  const lookCarry = usePointerCarry<Carry>(null, {
+    // a header highlights itself, a member look row lights too: it is a drop target of its own now
+    over: (x, y) => {
+      const over = elementAt(x, y);
       setDropTarget(over.rowId ? null : over.header);
       setDropRow(over.rowId ?? null);
-    };
-    /** What the pointer stands on while dragging: a group header (its folder) or a member row (its look, whose folder answers). */
-    const elementAt = (x: number, y: number): { header?: string; rowId?: string } => {
-      const el = document.elementFromPoint(x, y)?.closest("tr") as HTMLTableRowElement | null;
-      const rowId = el?.getAttribute("data-look") ?? undefined;
-      return { rowId, header: rowId ? undefined : el?.classList.contains("group-row") ? el.dataset.folder ?? "" : undefined };
-    };
-    let release: number | undefined;
-    const settle = (start: boolean) => {
-      dragging.current = false;
-      setCarried(null);
-      setDropTarget(undefined);
-      setDropRow(null);
-      if (start) {
-        afterDrag.current = true;
-        window.clearTimeout(release);
-        release = window.setTimeout(() => (afterDrag.current = false), 500);
-      }
-    };
-    const drop = (e: PointerEvent) => {
-      const p = pressed.current;
-      pressed.current = null;
-      if (!p || !dragging.current) return;
-      settle(true);
-      const { header, rowId } = elementAt(e.clientX, e.clientY);
+    },
+    drop: (x, y, p) => {
+      const { header, rowId } = elementAt(x, y);
       // dropped on a member row: the look's own folder answers (a folder nests into it as well)
       const target = rowId ? folderOf(looksRef.current.find((l) => l.id === rowId)?.tags ?? []) : header;
       if (target === undefined) return;
@@ -296,23 +256,13 @@ export function ShowPage(): ReactElement {
       // dropping back in the folder the looks already sit in would only churn versions
       if (p.ids.every((id) => folderOf(looksRef.current.find((l) => l.id === id)?.tags ?? []) === target)) return;
       void run("show.folder.move", { ids: p.ids, ...(target ? { folder: target } : {}) });
-    };
-    const cancel = () => {
-      if (!pressed.current) return;
-      pressed.current = null;
-      settle(true);
-    };
-    cancelCarry.current = cancel;
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", drop);
-    window.addEventListener("pointercancel", cancel);
-    return () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", drop);
-      window.removeEventListener("pointercancel", cancel);
-      window.clearTimeout(release);
-    };
-  }, []);
+    },
+    end: () => {
+      setDropTarget(undefined);
+      setDropRow(null);
+    },
+  });
+  const carried = lookCarry.carried;
   /** « Spot 3 · Dimmer/CW » per fixture, in the order of the fader's channels; ids for an unknown fixture. */
   const faderTargets = (f: ChannelFader) => {
     const byFixture = new Map<string, number[]>();
@@ -412,6 +362,10 @@ export function ShowPage(): ReactElement {
       style={depth ? ({ "--depth": depth } as CSSProperties) : undefined}
       title={t.lookRowHint}
       {...rowMenu(l.id)}
+      onClickCapture={(e) => {
+        rowMenu(l.id).onClickCapture(e); // the click that ends a long press only opened the menu
+        lookCarry.swallowClick(e); // the click that ends a drag launches nothing
+      }}
       onDragStart={(e) => e.preventDefault()} // the browser's own text drag would take the pointer over
       onContextMenu={(e) => {
         // Ctrl+click on a mac keyboard is a right-click for the browser: here it selects, like ⌘
@@ -425,7 +379,7 @@ export function ShowPage(): ReactElement {
       onPointerDown={(e) => {
         rowMenu(l.id).onPointerDown(e); // the long press of a touch keeps its menu
         if (e.pointerType === "touch" || e.button !== 0) return;
-        pressed.current = { kind: "looks", ids: selection.includes(l.id) ? selection.filter((id) => shownIds.has(id)) : [l.id], x: e.clientX, y: e.clientY, pointerId: e.pointerId };
+        lookCarry.press(e, { kind: "looks", ids: selection.includes(l.id) ? selection.filter((id) => shownIds.has(id)) : [l.id] });
       }}
     >
       <td style={depth ? ({ "--depth": depth } as CSSProperties) : undefined}>
@@ -438,7 +392,7 @@ export function ShowPage(): ReactElement {
             title={t.selectLooks}
             {...(l.partialKind ? { "aria-describedby": kindHelpId(l.id) } : {})}
             onClick={(e) => {
-              if (pickClick(l, e) || afterDrag.current) return;
+              if (pickClick(l, e)) return; // the click that ends a drag never comes here (the row's onClickCapture)
               // what the server says of the launch (a partial look that nothing lights, a conflict) is information, not an error
               if (l.active) setNote(""); // stopped: what its launch said is stale
               void run(l.active ? "look.stop" : "look.go", { id: l.id }).then((done) => !l.active && done && setNote(launchNotes(done as LookLaunch, t.subLooks).join(" · ")));
@@ -519,10 +473,14 @@ export function ShowPage(): ReactElement {
           data-folder={n.path}
           onDragStart={(e) => e.preventDefault()}
           {...(n.path !== "" ? folderRowMenu(n.path) : {})}
+          onClickCapture={(e) => {
+            if (n.path !== "") folderRowMenu(n.path).onClickCapture(e);
+            lookCarry.swallowClick(e); // the click that ends a drag folds nothing
+          }}
           onPointerDown={(e) => {
             if (n.path !== "") folderRowMenu(n.path).onPointerDown(e); // a touch long-press opens the header's menu
             if (n.path === "" || e.pointerType === "touch" || e.button !== 0) return;
-            pressed.current = { kind: "folder", path: n.path, x: e.clientX, y: e.clientY, pointerId: e.pointerId };
+            lookCarry.press(e, { kind: "folder", path: n.path });
           }}
         >
           {/* as wide as the whole header (6 columns); a nested header is indented under its parent */}
@@ -825,7 +783,7 @@ export function ShowPage(): ReactElement {
             return l ? <LookMenu key={l.id} look={l} parents={looks.filter((parent) => parent.subLooks?.includes(l.id)).map((parent) => parent.name)} folder={folderOf(l.tags)} folders={folders} at={lookMenu} onEdit={(draft) => { editOrigin.current = { draft, id: l.id }; setEditing(draft); }} onChanged={refresh} onClose={() => setLookMenu(null)} /> : null;
           })()}
         {carried && (
-          <div ref={ghostEl} className="drag-ghost" aria-hidden>
+          <div ref={lookCarry.ghost} className="drag-ghost" aria-hidden>
             {carryLabel}
           </div>
         )}
