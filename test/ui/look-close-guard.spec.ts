@@ -128,6 +128,56 @@ test("an untouched look closes without a question by « Fermer », back and Esca
   });
 });
 
+test("a new movement look moved by the editor to the canvas of the moving heads is no change: « Fermer » asks nothing", async ({ page }) => {
+  await signedInOnShow(page);
+  // the first canvas listed has no moving head, another has one: the editor moves the new look there by itself
+  const spot = { id: "guard-spot", name: "Garde lyre", cells: 1, render: [{ from: 0, to: 0, targets: [{ fixture: "spot", head: -1 }] }] };
+  await command(page.request, "venue.canvas.put", { canvas: spot, force: true });
+  try {
+    type Listed = { id: string; render?: { targets: { fixture: string }[] }[] };
+    const onSpot = (c: Listed) => Boolean(c.render?.some((r) => r.targets.some((x) => x.fixture === "spot")));
+    const listed = await command<Listed[]>(page.request, "venue.canvas.list");
+    expect(onSpot(listed[0]!)).toBe(false);
+    const target = listed.find(onSpot)!.id;
+    await page.reload();
+    await page.locator("header.top").waitFor();
+    await page.getByRole("button", { name: "Autres modèles de look" }).click();
+    await page.locator("[role=menuitem][data-template=move]").click();
+    const fresh = page.locator(".modal").filter({ has: page.locator(".look-editor") });
+    await expect(fresh.locator("select").filter({ has: page.locator(`option[value="${spot.id}"]`) }).first()).toHaveValue(target);
+    await fresh.getByRole("button", { name: "Fermer", exact: true }).click();
+    await expect(fresh).toBeHidden();
+    await expect(question(page)).toHaveCount(0);
+  } finally {
+    await command(page.request, "venue.canvas.delete", { id: spot.id, force: true });
+  }
+});
+
+test("a DCA that doses a fader opens untouched: « Fermer » asks nothing, unticking the fader is a change", async ({ page }) => {
+  await signedInOnShow(page);
+  await command(page.request, "group.put", { group: { id: "guard-dca", name: "Garde DCA", members: { fixtures: ["bar-0"], looks: [], groups: [] }, master: { level: 1, mute: false } } });
+  await command(page.request, "fader.put", { fader: { id: "guard-fader", name: "Garde fader", channels: [{ fixture: "bar-0", offset: 0 }], level: 0, dca: "guard-dca" } });
+  try {
+    await page.reload();
+    await page.locator("header.top").waitFor();
+    await page.getByRole("button", { name: "Modifier Garde DCA" }).click();
+    const group = page.getByRole("dialog", { name: "Garde DCA" });
+    const dosed = group.locator("fieldset.checklist", { hasText: "Faders de canaux dosés" }).getByLabel("Garde fader");
+    await expect(dosed).toBeChecked(); // the faders it doses, read
+    await group.getByRole("button", { name: "Fermer", exact: true }).click();
+    await expect(group).toBeHidden();
+    await expect(question(page, "ce groupe")).toHaveCount(0);
+    await page.getByRole("button", { name: "Modifier Garde DCA" }).click();
+    await dosed.uncheck();
+    await group.getByRole("button", { name: "Fermer", exact: true }).click();
+    await discard(page, "ce groupe");
+    await expect(group).toBeHidden();
+  } finally {
+    await command(page.request, "fader.delete", { id: "guard-fader", force: true });
+    await command(page.request, "group.delete", { id: "guard-dca", force: true });
+  }
+});
+
 test("Escape on a changed look asks; Escape on the question keeps the draft, a second Escape then « Abandonner » closes it", async ({ page }) => {
   await signedInOnShow(page);
   await withLook(page, async () => {
