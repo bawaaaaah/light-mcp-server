@@ -52,7 +52,7 @@ export type QxfEditSource = z.infer<typeof qxfSourceSchema>;
 type DefinitionText = ReturnType<typeof readDefinitionText>;
 type SourceFile = { def: FixtureDefinition; path: string; file: string; folder: "venue" | "shared" };
 const digest = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
-const stale = () => new CommandError("failed", say("La source ou le plan a changé. Rouvrez la définition et vérifiez le plan.", "The source or plan changed. Reopen the definition and review the plan."), { stale: true });
+export const stale = (): CommandError => new CommandError("failed", say("La source ou le plan a changé. Rouvrez la définition et vérifiez le plan.", "The source or plan changed. Reopen the definition and review the plan."), { stale: true });
 export const definitionConfirmation = {
   dryRun: z.boolean().default(false), token: z.string().optional(),
   modeMap: z.record(z.string(), z.string().min(1)).default({}).describe("Exact old resolved mode name to new mode name for a renamed or removed mode."),
@@ -704,7 +704,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
     const assertSource = () => {
       if (path.resolve(libraryFile(id, false).path) !== path.resolve(file.path) || stableStringify(imageStates()) !== stableStringify(images)) throw stale();
     };
-    const review = (options: Check) => finish(file, read, bytes, revision, options, ctx, key, assertSource, images);
+    const review = (chosen: Check) => finish(file, read, bytes, revision, chosen, ctx, key, assertSource, images);
     let plan = review({ ...check, dryRun: true });
     const inUse = check.copy || plan.usedBy.length > 0 || plan.otherVenues.length > 0 || plan.corrections.length > 0;
     if (inUse && !check.dryRun && !check.token) {
@@ -712,11 +712,14 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       throw new CommandError("failed", [say("Cette définition est utilisée : vérifiez l’aperçu (dryRun), puis confirmez avec son jeton.",
         "This definition is in use: review the preview (dryRun), then confirm with its token."), ...plan.blockers].join("\n"), { ...plan, inUse, previewRequired: true });
     }
-    if (inUse) return { ...(check.dryRun ? plan : review(check)), inUse };
-    // Nothing reads it: no choice to make, no token to send back. The plan is still the editor's, bound in one call.
-    const direct = { ...check, everyone: plan.requiresEveryone };
-    plan = review({ ...direct, dryRun: true });
-    return { ...(check.dryRun ? plan : review({ ...direct, token: plan.token })), inUse };
+    // Nothing reads it: no choice to make. The plan is still the editor's, for everyone when the file is shared.
+    const options = inUse ? check : { ...check, everyone: plan.requiresEveryone };
+    if (!inUse) plan = review({ ...options, dryRun: true });
+    if (check.dryRun) return { ...plan, inUse };
+    // A token always answers the plan of now: a fixture unpatched since, other bytes or another file make it stale.
+    if (check.token !== undefined) return { ...review(options), inUse };
+    // Only a direct replacement sent without a preview is bound here, in the same call.
+    return { ...review({ ...options, token: plan.token }), inUse };
   }
 
   return { replaceFile };

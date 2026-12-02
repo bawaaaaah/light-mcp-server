@@ -76,6 +76,7 @@ export function registerImportCommands(reg: CommandRegistry, s: ImportServices):
       return addDefinition(venue, s.fixturesDir, name, bytes, {
         replace,
         dryRun: check.dryRun,
+        bound: check.token !== undefined,
         elsewhere: { dataRoot: path.dirname(s.fixturesDir), venue: path.basename(venue.store.root) },
         replaceExisting: (target) => s.replaceDefinition(target, bytes, check, ctx, key),
       });

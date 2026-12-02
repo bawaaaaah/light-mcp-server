@@ -155,6 +155,37 @@ describe("« Remplacer » at import goes through the definition editor (decision
     expect(await run("fixture.definition.add", { name: "fresh.qxf", xml: fresh })).to.deep.include({ file: "fresh.qxf" }); // under another name
   });
 
+  describe("a change between the preview and its confirmation", () => {
+    const patchHere = () => plugin.venue.fixtures.put({ id: "wash", name: "Wash", manufacturer: "Synthetic", model: "Import Wash", mode: "2 Channel", universe: 1, address: 1 });
+
+    it("never creates anything when the shared file went before « Copie pour ce lieu » is confirmed", async () => {
+      patchHere();
+      const plan = await replace(renamed, { copy: true, dryRun: true });
+      rmSync(sharedFile());
+      expect((await failure(replace(renamed, { copy: true, token: plan.token }))).detail).to.deep.include({ stale: true });
+      expect(existsSync(sharedFile())).to.equal(false);
+      expect(existsSync(ownDir())).to.equal(false);
+    });
+
+    it("checks a token against the plan of now when the last fixture is unpatched since", async () => {
+      patchHere();
+      const plan = await replace(renamed, { everyone: true, dryRun: true });
+      expect(plan.inUse).to.equal(true);
+      plugin.venue.fixtures.delete("wash");
+      expect((await failure(replace(renamed, { everyone: true, token: plan.token }))).detail).to.deep.include({ stale: true });
+      expect(readFileSync(sharedFile(), "utf8")).to.equal(wash);
+    });
+
+    it("refuses other bytes than the previewed ones, even for a definition nobody uses", async () => {
+      const plan = await replace(renamed, { dryRun: true });
+      expect(plan.inUse).to.equal(false);
+      expect((await failure(replace(renamed.replace(">Stars<", ">Rings<"), { token: plan.token }))).detail).to.deep.include({ stale: true });
+      expect(readFileSync(sharedFile(), "utf8")).to.equal(wash);
+      await replace(renamed, { token: plan.token }); // the previewed bytes go through with their token
+      expect(readFileSync(sharedFile(), "utf8")).to.equal(renamed);
+    });
+  });
+
   it("« Copie pour ce lieu » creates this venue's copy at confirmation and leaves the shared file to the others", async () => {
     plugin.venue.fixtures.put({ id: "wash", name: "Wash", manufacturer: "Synthetic", model: "Import Wash", mode: "2 Channel", universe: 1, address: 1 });
     await otherVenue();

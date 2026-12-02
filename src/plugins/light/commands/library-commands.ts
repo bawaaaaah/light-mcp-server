@@ -24,7 +24,7 @@ import { withDefinitionLocks } from "../venue/definition-lock.js";
 import { GoboImageStore } from "../venue/gobo-image-store.js";
 import { registerGoboCommands } from "./gobo-commands.js";
 import type { PhysicalAuditionServices } from "./library-audition-commands.js";
-import { registerLibraryEditCommands, type ReplaceDefinition, type ReplacedDefinition } from "./library-edit-commands.js";
+import { registerLibraryEditCommands, stale, type ReplaceDefinition, type ReplacedDefinition } from "./library-edit-commands.js";
 import type { DmxEngine } from "../engine/dmx-engine.js";
 
 export interface LibraryServices {
@@ -145,7 +145,7 @@ export function addDefinition(
   sharedDir: string,
   name: string,
   bytes: Buffer,
-  opts: { replace?: boolean; dryRun?: boolean; replaceExisting?: ReplaceExisting; elsewhere?: { dataRoot: string; venue: string } } = {},
+  opts: { replace?: boolean; dryRun?: boolean; replaceExisting?: ReplaceExisting; elsewhere?: { dataRoot: string; venue: string }; /** a reviewed plan's token came with the call */ bound?: boolean } = {},
 ): AddedDefinition {
   return withDefinitionLocks(venue.libraryDirs, Boolean(opts.dryRun), (): AddedDefinition => {
     const { replace = false, dryRun = false, elsewhere } = opts;
@@ -173,6 +173,8 @@ export function addDefinition(
     const exists = existsSync(target);
     if (exists && readFileSync(target).equals(bytes)) return { ...summary(target), outcome: "unchanged", unchanged: true }; // the same bytes: nothing to write
     if (!exists) {
+      // a confirmation of « Remplacer » whose file went since its preview: never created again (a shared file above all)
+      if (opts.bound && !dryRun) throw stale();
       if (dryRun) return { ...summary(target), outcome: "added", dryRun: true };
       writeWhole(target, bytes); // byte for byte: a Latin-1 file stays Latin-1
       venue.refreshDefinitions();
