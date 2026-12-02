@@ -24,7 +24,7 @@ import { withDefinitionLocks } from "../venue/definition-lock.js";
 import { GoboImageStore } from "../venue/gobo-image-store.js";
 import { registerGoboCommands } from "./gobo-commands.js";
 import type { PhysicalAuditionServices } from "./library-audition-commands.js";
-import { registerLibraryEditCommands, type ReplaceDefinition } from "./library-edit-commands.js";
+import { registerLibraryEditCommands, type ReplaceDefinition, type ReplacedDefinition } from "./library-edit-commands.js";
 import type { DmxEngine } from "../engine/dmx-engine.js";
 
 export interface LibraryServices {
@@ -108,22 +108,25 @@ function entryOnDisk(full: string): string {
   return found ? path.join(dir, found) : full;
 }
 
-export interface AddedDefinition {
+/** The file an import writes or would write, and the model it holds. */
+interface DefinitionSummary {
   file: string;
   folder: LibraryFolder;
   manufacturer: string;
   model: string;
   modes: string[];
-  unchanged?: true;
-  replaced?: true;
-  /** The version « Remplacer » kept in the file's history (library.edit.restore). */
-  previous?: string;
-  sharedUnchanged?: true;
 }
+
+/** What `fixture.definition.add` answers, told apart by `outcome`: a new file (`added`), the same model already there
+ * (`unchanged`: nothing written), or « Remplacer » through the editor (`replace`: its whole plan, written or previewed). */
+export type AddedDefinition =
+  | (DefinitionSummary & { outcome: "added"; dryRun?: true })
+  | (DefinitionSummary & { outcome: "unchanged"; unchanged: true })
+  | (DefinitionSummary & ReplacedDefinition & { outcome: "replace"; replaced: true; sharedUnchanged?: true; dryRun?: true });
 
 /** « Remplacer »: the editor's plan for the file the import takes the place of (library-edit-commands `replaceFile`),
  * called under the same definition locks with the same dryRun. */
-export type ReplaceExisting = (target: string) => Record<string, unknown>;
+export type ReplaceExisting = (target: string) => ReplacedDefinition;
 
 /**
  * `fixture.definition.add` (the Import page, MCP, CLI): a .qxf into the shared folder, checked first, written byte for
@@ -143,8 +146,8 @@ export function addDefinition(
   name: string,
   bytes: Buffer,
   opts: { replace?: boolean; dryRun?: boolean; replaceExisting?: ReplaceExisting; elsewhere?: { dataRoot: string; venue: string } } = {},
-): (AddedDefinition & Record<string, unknown>) & { dryRun?: true } {
-  return withDefinitionLocks(venue.libraryDirs, Boolean(opts.dryRun), () => {
+): AddedDefinition {
+  return withDefinitionLocks(venue.libraryDirs, Boolean(opts.dryRun), (): AddedDefinition => {
     const { replace = false, dryRun = false, elsewhere } = opts;
     const read = decodeDefinition(bytes);
     const def = parseQxf(read.text); // throws on anything that is not a definition
@@ -156,7 +159,7 @@ export function addDefinition(
     const used = venue.libraryFileFor(def.manufacturer, def.model);
     const summary = (full: string) => ({ file: path.basename(full), folder: folderOf(dirs, full) ?? ("shared" as const), manufacturer: def.manufacturer, model: def.model, modes: def.modes.map((m) => m.name) });
     if (used && path.resolve(used.path) !== path.resolve(target)) {
-      if (!replace && normalisedDefinition(used.def) === normalisedDefinition(def)) return { ...summary(used.path), unchanged: true as const };
+      if (!replace && normalisedDefinition(used.def) === normalisedDefinition(def)) return { ...summary(used.path), outcome: "unchanged", unchanged: true };
       const usedFolder = folderOf(dirs, used.path) ?? "shared";
       if (!replace && !dryRun)
         throw new CommandError(
@@ -168,12 +171,12 @@ export function addDefinition(
     }
     target = entryOnDisk(target); // before any lookup by path: another spelling of a file in service is that file
     const exists = existsSync(target);
-    if (exists && readFileSync(target).equals(bytes)) return { ...summary(target), unchanged: true as const }; // the same bytes: nothing to write
+    if (exists && readFileSync(target).equals(bytes)) return { ...summary(target), outcome: "unchanged", unchanged: true }; // the same bytes: nothing to write
     if (!exists) {
-      if (dryRun) return { ...summary(target), dryRun: true as const };
+      if (dryRun) return { ...summary(target), outcome: "added", dryRun: true };
       writeWhole(target, bytes); // byte for byte: a Latin-1 file stays Latin-1
       venue.refreshDefinitions();
-      return summary(target);
+      return { ...summary(target), outcome: "added" };
     }
     const folder = folderOf(dirs, target) ?? "shared";
     const there = venue.libraryFiles().find((f) => path.resolve(f.path) === path.resolve(target))?.def;
@@ -202,7 +205,7 @@ export function addDefinition(
     if (!replace && !dryRun) throw new CommandError("failed", say(`${file} existe déjà, autrement : « Remplacer » met cette version à sa place`, `${file} already exists, otherwise: « Replace » puts this version in its place`), { exists: true, file }); // detail: the UI offers « Remplacer »
     if (!opts.replaceExisting) throw new Error(say("« Remplacer » passe par l’éditeur de définitions.", "« Replace » goes through the definition editor."));
     const plan = opts.replaceExisting(target);
-    return { ...summary(target), ...plan, replaced: true as const, ...(folder === "venue" ? { sharedUnchanged: true as const } : {}), ...(dryRun ? { dryRun: true as const } : {}) };
+    return { ...summary(target), ...plan, outcome: "replace", replaced: true, ...(folder === "venue" ? { sharedUnchanged: true as const } : {}), ...(dryRun ? { dryRun: true as const } : {}) };
   });
 }
 

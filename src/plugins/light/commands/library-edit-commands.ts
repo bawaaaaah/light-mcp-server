@@ -114,9 +114,38 @@ export interface CorrectionReview { venue: string; name: string; carried: string
 
 /** The reviewed confirmations of a definition write: the editor's, shared by « Remplacer » at import. */
 export type DefinitionCheck = ReviewOptions & { dryRun: boolean; token?: string };
+/** The plan library.edit, library.edit.restore and « Remplacer » at import answer: what is written where, who it touches
+ * (fixtures, shows, other venues, venue settings), what blocks it, and the token that binds the confirmation to it. */
+export interface DefinitionReviewPlan {
+  id: string;
+  file: string;
+  folder: "venue" | "shared";
+  requiresEveryone: boolean;
+  copy: boolean;
+  otherVenues: OtherVenueUse[];
+  corrections: CorrectionReview[];
+  requiresCorrections: boolean;
+  manufacturer: string;
+  model: string;
+  usedBy: { id: string; name: string }[];
+  references: { fixture: string; carried: FixtureCarried[] }[];
+  blockers: string[];
+  sharedShows: { id: string; name: string }[];
+  unchanged: boolean;
+  migration: DefinitionMigrationReport;
+  images?: GoboReference[];
+  receipt?: MigrationRestoreReview;
+  sourceVersion: string;
+  reviewVersion: string;
+  token: string;
+  /** The version the write kept in the file's history (library.edit.restore). */
+  previous?: string;
+  /** The receipt of « Copie pour ce lieu », which created this venue's copy. */
+  created?: string;
+}
 /** The editor's plan for « Remplacer » at import, and `inUse`: a definition fixtures, other venues or venue settings
  * depend on (preview, choice, carry-over and token) rather than one replaced directly, with a version in its history. */
-export type ReplacedDefinition = Record<string, unknown> & { inUse: boolean; token: string; blockers: string[]; previous?: string; created?: string };
+export type ReplacedDefinition = DefinitionReviewPlan & { inUse: boolean };
 export type ReplaceDefinition = (target: string, bytes: Buffer, check: DefinitionCheck, ctx: CommandContext, key: string | undefined) => ReplacedDefinition;
 export interface LibraryEditCommands {
   replaceFile: ReplaceDefinition;
@@ -146,7 +175,7 @@ export function registerLibraryEditCommands(reg: CommandRegistry, s: LibraryServ
       return false;
     }
   };
-  type Plan = ReturnType<typeof savePlan>["review"] & { images?: GoboReference[]; receipt?: MigrationRestoreReview; sourceVersion: string; reviewVersion: string; token: string; previous?: string; created?: string };
+  type Plan = DefinitionReviewPlan;
 
   function requireArtworkAccess(ctx: CommandContext): void {
     if (!ANSWERING_ORIGINS.includes(ctx.origin)) throw new CommandError("forbidden", say(

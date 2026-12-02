@@ -131,6 +131,18 @@ describe("« Remplacer » at import goes through the definition editor (decision
     expect(readdirSync(path.join(root, "fixtures"))).to.deep.equal(["wash.qxf"]);
   });
 
+  it("tells a new file, an unchanged one and a replacement apart by their outcome, each with its whole answer", async () => {
+    const fresh = wash.replace("<Model>Import Wash</Model>", "<Model>Fresh Wash</Model>");
+    expect(await run("fixture.definition.add", { name: "fresh.qxf", xml: fresh, replace: true, dryRun: true })).to.deep.equal({
+      outcome: "added", dryRun: true, file: "fresh.qxf", folder: "shared", manufacturer: "Synthetic", model: "Fresh Wash", modes: ["2 Channel"],
+    });
+    expect(await replace(wash, { dryRun: true })).to.deep.equal({
+      outcome: "unchanged", unchanged: true, file: "wash.qxf", folder: "shared", manufacturer: "Synthetic", model: "Import Wash", modes: ["2 Channel"],
+    });
+    const plan = await replace(renamed, { dryRun: true });
+    expect(plan).to.deep.include({ outcome: "replace", replaced: true, dryRun: true, inUse: false, blockers: [], usedBy: [], references: [], sharedShows: [], otherVenues: [] });
+  });
+
   it("never overwrites a file the library cannot read, whose content could not be restored", async () => {
     const broken = path.join(root, "fixtures", "broken.qxf");
     writeFileSync(broken, "<oops");

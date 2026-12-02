@@ -62,7 +62,9 @@ interface AddedDefinition {
   otherVenues?: { name: string; fixtures: string[] }[];
 }
 /** A « Remplacer » plan (`fixture.definition.add` with dryRun): the definition editor's, and whether anything uses the file. */
-type ReplacePlan = DefinitionPlan & { inUse: boolean; requiresEveryone?: boolean };
+type ReplacePlan = DefinitionPlan & { outcome: "replace"; inUse: boolean; requiresEveryone?: boolean };
+/** A dry run that has nothing to replace any more: the file went, or the library holds these bytes already. */
+type NothingToReplace = { outcome: "added" | "unchanged"; file: string };
 /** The result of an import into a new show, kept across the reload that opening it causes. */
 const LAST_IMPORT = "lastImport";
 
@@ -472,7 +474,12 @@ function ReplaceDialog({ file, name = file.name, onClose, onDone }: { file: File
     void task().catch((e: Error) => setError(e.message)).finally(() => setBusy(false));
   };
   const showPlan = async (args: Args, applied: MigrationOptions = {}) => {
-    const plan = await cmd<ReplacePlan>("fixture.definition.add", { ...args, ...applied, replace: true, dryRun: true });
+    const plan = await cmd<ReplacePlan | NothingToReplace>("fixture.definition.add", { ...args, ...applied, replace: true, dryRun: true });
+    if (plan.outcome !== "replace") {
+      setChoosing(undefined);
+      setReview(undefined);
+      throw new Error(plan.outcome === "unchanged" ? l.alreadyThere.replace("{file}", () => plan.file) : l.importGone.replace("{file}", () => plan.file));
+    }
     // a shared definition in use: the scope is chosen first, as in the editor
     if (plan.inUse && plan.requiresEveryone && !args.everyone && !args.copy) {
       setChoosing(args);
