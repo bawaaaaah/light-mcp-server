@@ -84,6 +84,11 @@ export interface EdgeAutoscrollOptions {
   pointerId?: number;
   /** A drag called off is said (« Glisser annulé ») to a screen reader; false for a drag that says it itself (the canvas). */
   announce?: boolean;
+  /**
+   * Where the drag already is when it becomes active: its press (`origin`) and the move that made it a drag. A pointer
+   * that crossed the threshold straight into an edge zone and stays there still scrolls (no later move would start it).
+   */
+  seed?: { origin: { x: number; y: number }; move: PointerEvent | null };
 }
 
 /** One polite live region for every drag called off, made at the first one. */
@@ -111,6 +116,8 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
   cancel.current = options.onCancel;
   const pressId = useRef(options.pointerId);
   pressId.current = options.pointerId;
+  const seed = useRef(options.seed);
+  seed.current = options.seed;
   /** Calls the drag off through its owner, and says so. */
   const callOff = () => {
     if (!cancel.current) return;
@@ -218,6 +225,15 @@ export function useEdgeAutoscroll(ref: RefObject<Element | null>, active: boolea
     const hidden = () => document.visibilityState === "hidden" && follower.feed({ kind: "hidden" }) === "end" && lost();
     // a finger that carries something never scrolls the page as well (touch-action does it where supported)
     const touch = (e: TouchEvent) => lastMove?.pointerType === "touch" && !done && e.cancelable && e.preventDefault();
+    // the drag became active on a move already gone: the loop starts from where it is
+    const from = seed.current;
+    if (from) {
+      loop.point(from.origin.x, from.origin.y);
+      if (from.move) {
+        lastMove = from.move;
+        loop.point(from.move.clientX, from.move.clientY);
+      }
+    }
     window.addEventListener("pointermove", move, true);
     window.addEventListener("pointerup", lift, true);
     window.addEventListener("pointercancel", lift, true);

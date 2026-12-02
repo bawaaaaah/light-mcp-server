@@ -69,11 +69,13 @@ export function usePointerCarry<T>(scroll: RefObject<Element | null> | null, han
   const carrying = useRef(false);
   /** Where the pointer was last seen: the ghost is placed there as it appears. */
   const last = useRef({ x: 0, y: 0 });
-  /** The click that follows a carry (dropped or called off) must not act on the source. */
-  const afterCarry = useRef(false);
+  /** The pointer whose click follows a carry (dropped or called off): that click must not act on the source. */
+  const afterCarry = useRef<number | null>(null);
   const afterTimer = useRef<number | undefined>(undefined);
   /** The pointer of a carry called off while still held (Escape, a blur): its release comes later, and its click too. */
   const lingering = useRef<number | null>(null);
+  /** Where the carry stood when it began (its press, and the move that made it one): the edge scroll starts from there. */
+  const seed = useRef<{ origin: { x: number; y: number }; move: PointerEvent | null } | undefined>(undefined);
   const latest = useRef(handlers);
   latest.current = handlers;
 
@@ -91,7 +93,7 @@ export function usePointerCarry<T>(scroll: RefObject<Element | null> | null, han
   /** The click of the release that ended a carry is eaten for a while after that release. */
   const eatClickSoon = () => {
     window.clearTimeout(afterTimer.current);
-    afterTimer.current = window.setTimeout(() => (afterCarry.current = false), 500);
+    afterTimer.current = window.setTimeout(() => (afterCarry.current = null), 500);
   };
   /** The carry is over: a drop, or a call-off (`released`: the pointer is no longer held; otherwise its release is awaited). */
   const finish = (released: boolean) => {
@@ -100,17 +102,18 @@ export function usePointerCarry<T>(scroll: RefObject<Element | null> | null, han
     clearHold(p);
     pressed.current = null;
     carrying.current = false;
-    if (!was) return;
+    if (!was || !p) return;
     setCarried(null);
     latest.current.end?.();
-    afterCarry.current = true;
+    afterCarry.current = p.pointerId;
     window.clearTimeout(afterTimer.current);
-    if (released || !p) eatClickSoon();
+    if (released) eatClickSoon();
     else lingering.current = p.pointerId; // the click comes with the release, however late: eaten then
   };
-  const begin = (p: Press<T>, x: number, y: number) => {
+  const begin = (p: Press<T>, x: number, y: number, move: PointerEvent | null) => {
     clearHold(p);
     carrying.current = true;
+    seed.current = { origin: { x: p.x, y: p.y }, move };
     // captured only now: a press that only clicks keeps its click on what it pressed (a button inside a row)
     if (p.el.isConnected) p.el.setPointerCapture(p.pointerId);
     setCarried(() => p.item);
@@ -123,28 +126,37 @@ export function usePointerCarry<T>(scroll: RefObject<Element | null> | null, han
   }, [carried]);
 
   // near an edge, what holds `scroll` scrolls; Escape or a lost release calls the carry off (the drag counted its own 8 px)
-  useEdgeAutoscroll(scroll ?? ghost, carried !== null, { armed: true, onCancel: () => finish(false), pointerId: pressed.current?.pointerId });
+  useEdgeAutoscroll(scroll ?? ghost, carried !== null, { armed: true, onCancel: () => finish(false), pointerId: pressed.current?.pointerId, seed: seed.current });
 
   useEffect(() => {
     const mine = (e: PointerEvent) => pressed.current !== null && e.pointerId === pressed.current.pointerId;
     // any new press, on a source or not (a row's ↑ just after a drop), clicks again: the swallow was for the carry's own release
+    // (not while a press is held or a call-off awaits its release: that pointer's click is still to be eaten)
     const down = () => {
-      if (pressed.current) return;
-      afterCarry.current = false;
-      lingering.current = null;
+      if (pressed.current || lingering.current !== null) return;
+      afterCarry.current = null;
       window.clearTimeout(afterTimer.current);
     };
+    /** A press not carrying yet is dropped: its release may never come here (released in another app). */
+    const forget = () => {
+      if (carrying.current) return; // a carry: useEdgeAutoscroll calls it off
+      clearHold(pressed.current);
+      pressed.current = null;
+    };
+    const blur = () => forget();
+    const hidden = () => document.visibilityState === "hidden" && forget();
     const move = (e: PointerEvent) => {
       const p = pressed.current;
       if (!p || !mine(e)) return;
       const travel = Math.hypot(e.clientX - p.x, e.clientY - p.y);
       if (!carrying.current) {
+        if (e.pointerType === "mouse" && e.buttons === 0) return forget(); // released out of the window: no carry
         if (p.hold !== null) {
           if (travel > HOLD_SLOP_PX) finish(false); // the finger scrolls: no carry
           return;
         }
         if (travel < CARRY_THRESHOLD_PX) return;
-        begin(p, e.clientX, e.clientY);
+        begin(p, e.clientX, e.clientY, e);
         return;
       }
       // a real move, or the last one played again after a scroll step (untrusted): the target is aimed anew either way
@@ -154,7 +166,7 @@ export function usePointerCarry<T>(scroll: RefObject<Element | null> | null, han
     const up = (e: PointerEvent) => {
       if (lingering.current === e.pointerId) {
         lingering.current = null;
-        if (afterCarry.current) eatClickSoon(); // the release of a carry called off: its click is near
+        if (afterCarry.current !== null) eatClickSoon(); // the release of a carry called off: its click is near
       }
       const p = pressed.current;
       if (!p || !mine(e)) return;
@@ -170,12 +182,16 @@ export function usePointerCarry<T>(scroll: RefObject<Element | null> | null, han
       eatClickSoon();
     };
     window.addEventListener("pointerdown", down, true);
+    window.addEventListener("blur", blur);
+    document.addEventListener("visibilitychange", hidden);
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel); // the system took the gesture (a pan, a pen out of range)
     window.addEventListener("lostpointercapture", cancel); // after a release nothing is pressed any more: only a capture taken away counts
     return () => {
       window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("blur", blur);
+      document.removeEventListener("visibilitychange", hidden);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
@@ -191,14 +207,17 @@ export function usePointerCarry<T>(scroll: RefObject<Element | null> | null, han
     const p: Press<T> = { item, el: e.currentTarget, x: e.clientX, y: e.clientY, pointerId: e.pointerId, pointerType: e.pointerType, hold: null };
     if (options.hold && e.pointerType === "touch")
       p.hold = window.setTimeout(() => {
-        if (pressed.current === p && !carrying.current) begin(p, p.x, p.y);
+        if (pressed.current === p && !carrying.current) begin(p, p.x, p.y, null);
       }, LONG_PRESS_MS);
     pressed.current = p;
     last.current = { x: e.clientX, y: e.clientY };
   };
   const swallowClick = (e: ReactMouseEvent) => {
-    if (!afterCarry.current) return;
-    afterCarry.current = false;
+    // a keyboard activation (Enter, Space: detail 0) is never the carry's release; nor is another pointer's click
+    if (afterCarry.current === null || e.detail === 0) return;
+    const id = (e.nativeEvent as Partial<PointerEvent>).pointerId;
+    if (typeof id === "number" && id >= 0 && id !== afterCarry.current) return;
+    afterCarry.current = null;
     e.stopPropagation();
     e.preventDefault();
   };
