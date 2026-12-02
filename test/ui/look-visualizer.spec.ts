@@ -216,6 +216,12 @@ test("Visualiser « Avec ce qui joue »: the draft over what plays (grand master
   await page.setViewportSize({ width: 1280, height: 1400 });
   await login(page);
   await withLook(page, async () => {
+    // its own start, whatever the specs before left: the head unfrozen and given back to rest (an earlier spec may hold it
+    // by hand: released at the end, it would not come back to where it was), the grand master as it is, put back after
+    const { grandMaster } = await desk<{ grandMaster: number }>(page, "show.settings");
+    await desk(page, "motion.unfreeze", { fixtures: ["spot"] });
+    await desk(page, "position.home", { fixtures: ["spot"] });
+    await expect.poll(async () => { const first = await universe2(page); await page.waitForTimeout(300); return first === (await universe2(page)); }, { timeout: 8000 }).toBe(true);
     const before = await universe2(page);
     await desk(page, "grandmaster.set", { level: 0 });
     await desk(page, "position.set", { fixtures: ["spot"], pan: 0.2, tilt: 0.2 });
@@ -267,7 +273,7 @@ test("Visualiser « Avec ce qui joue »: the draft over what plays (grand master
       expect(asked).toBe(settled);
       await editor.getByRole("button", { name: "Fermer", exact: true }).click();
     } finally {
-      await desk(page, "grandmaster.set", { level: 1 });
+      await desk(page, "grandmaster.set", { level: grandMaster });
       await desk(page, "position.release", { fixtures: ["spot"] });
     }
     await expect.poll(() => universe2(page), { timeout: 8000 }).toBe(before);
