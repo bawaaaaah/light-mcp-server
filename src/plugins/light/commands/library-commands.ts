@@ -152,7 +152,8 @@ export function addDefinition(
   sharedDir: string,
   name: string,
   bytes: Buffer,
-  opts: { replace?: boolean; dryRun?: boolean; replaceExisting?: ReplaceExisting; elsewhere?: { dataRoot: string; venue: string }; /** a reviewed plan's token came with the call */ bound?: boolean } = {},
+  opts: { replace?: boolean; dryRun?: boolean; replaceExisting?: ReplaceExisting; elsewhere?: { dataRoot: string; venue: string }; /** a reviewed plan's token came with the call */ bound?: boolean;
+    /** how a new file is published (tests interpose a concurrent creation) */ write?: typeof writeWhole; } = {},
 ): AddedDefinition {
   return withDefinitionLocks(venue.libraryDirs, Boolean(opts.dryRun), (): AddedDefinition => {
     const { replace = false, dryRun = false, elsewhere } = opts;
@@ -183,7 +184,14 @@ export function addDefinition(
       // a confirmation of « Remplacer » whose file went since its preview: never created again (a shared file above all)
       if (opts.bound && !dryRun) throw stale();
       if (dryRun) return { ...summary(target), outcome: "added", dryRun: true };
-      writeWhole(target, bytes); // byte for byte: a Latin-1 file stays Latin-1
+      try {
+        // byte for byte (a Latin-1 file stays Latin-1), and only as a new file: one created meanwhile (QLC+, another
+        // process) is never written over without its preview
+        (opts.write ?? writeWhole)(target, bytes, true);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        throw new CommandError("failed", say(`${file} existe déjà, autrement : « Remplacer » met cette version à sa place`, `${file} already exists, otherwise: « Replace » puts this version in its place`), { exists: true, file });
+      }
       venue.refreshDefinitions();
       return { ...summary(target), outcome: "added" };
     }

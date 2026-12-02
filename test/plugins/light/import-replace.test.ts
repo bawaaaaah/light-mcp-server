@@ -6,7 +6,9 @@ import { EventBus } from "../../../src/core/event-bus.js";
 import { readMigrationHistory } from "../../../src/plugins/light/data/definition-migration-journal.js";
 import { systemContext, type CommandError } from "../../../src/plugins/light/commands/registry.js";
 import type { CorrectionReview, OtherVenueUse } from "../../../src/plugins/light/commands/library-edit-commands.js";
+import { addDefinition } from "../../../src/plugins/light/commands/library-commands.js";
 import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
+import { writeWhole } from "../../../src/plugins/light/venue/library.js";
 import { modeSignature } from "../../../src/plugins/light/venue/mode-dependencies.js";
 import { modelKey, type ModelOverrides } from "../../../src/plugins/light/venue/overrides.js";
 import { parseQxf } from "../../../src/plugins/light/venue/qxf-import.js";
@@ -208,6 +210,24 @@ describe("« Remplacer » at import goes through the definition editor (decision
       expect((await failure(cli("fixture.definition.add", { name: "wash.qxf", xml: illustrated, replace: true, token: plan.token }))).detail).to.deep.include({ stale: true });
       expect(readFileSync(sharedFile(), "utf8")).to.equal(wash);
     });
+  });
+
+  it("never writes over a file created at the target between its check and its write", () => {
+    const fresh = wash.replace("<Model>Import Wash</Model>", "<Model>Fresh Wash</Model>");
+    const target = path.join(root, "fixtures", "fresh.qxf");
+    const meanwhile = Buffer.from("written by another program");
+    const racing: typeof writeWhole = (file, bytes, exclusive) => {
+      writeFileSync(file, meanwhile); // QLC+ or another process creates it now
+      writeWhole(file, bytes, exclusive);
+    };
+    let refused: CommandError | undefined;
+    try {
+      addDefinition(plugin.venue, path.join(root, "fixtures"), "fresh.qxf", Buffer.from(fresh), { write: racing });
+    } catch (error) {
+      refused = error as CommandError;
+    }
+    expect(refused?.detail).to.deep.include({ exists: true, file: "fresh.qxf" });
+    expect(readFileSync(target)).to.deep.equal(meanwhile);
   });
 
   describe("a change between the preview and its confirmation", () => {
