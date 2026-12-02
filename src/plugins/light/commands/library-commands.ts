@@ -122,7 +122,14 @@ interface DefinitionSummary {
 export type AddedDefinition =
   | (DefinitionSummary & { outcome: "added"; dryRun?: true })
   | (DefinitionSummary & { outcome: "unchanged"; unchanged: true })
-  | (DefinitionSummary & ReplacedDefinition & { outcome: "replace"; replaced: true; sharedUnchanged?: true; dryRun?: true });
+  | (DefinitionSummary & ReplacedDefinition & {
+    outcome: "replace";
+    /** The file was written over (not on « Copie pour ce lieu », which creates this venue's copy: `created`). */
+    replaced?: true;
+    /** The file written is this venue's own (its copy, new or not): the shared file stays as it was for the others. */
+    sharedUnchanged?: true;
+    dryRun?: true;
+  });
 
 /** « Remplacer »: the editor's plan for the file the import takes the place of (library-edit-commands `replaceFile`),
  * called under the same definition locks with the same dryRun. */
@@ -207,7 +214,8 @@ export function addDefinition(
     if (!replace && !dryRun) throw new CommandError("failed", say(`${file} existe déjà, autrement : « Remplacer » met cette version à sa place`, `${file} already exists, otherwise: « Replace » puts this version in its place`), { exists: true, file }); // detail: the UI offers « Remplacer »
     if (!opts.replaceExisting) throw new Error(say("« Remplacer » passe par l’éditeur de définitions.", "« Replace » goes through the definition editor."));
     const plan = opts.replaceExisting(target);
-    return { ...summary(target), ...plan, outcome: "replace", replaced: true, ...(folder === "venue" ? { sharedUnchanged: true as const } : {}), ...(dryRun ? { dryRun: true as const } : {}) };
+    return { ...summary(target), ...plan, outcome: "replace", ...(plan.created ? {} : { replaced: true as const }),
+      ...(plan.folder === "venue" ? { sharedUnchanged: true as const } : {}), ...(dryRun ? { dryRun: true as const } : {}) };
   });
 }
 

@@ -56,8 +56,10 @@ interface AddedDefinition {
   unchanged?: true;
   /** The old version « Remplacer » kept in the definition's history (library.edit.restore). */
   previous?: string;
-  /** This venue's own copy was replaced: the shared file stays as it was for the other venues. */
+  /** This venue's own file was written (its copy, new or not): the shared file stays as it was for the other venues. */
   sharedUnchanged?: true;
+  /** « Copie pour ce lieu » created this venue's copy. */
+  created?: string;
   usedBy?: { name: string }[];
   otherVenues?: { name: string; fixtures: string[] }[];
 }
@@ -168,6 +170,7 @@ export function ImportPage(): ReactElement {
     const parts = [
       `${addedDetail(r)} (${r.file})`,
       r.previous ? t.libraryPage.replacedKept : "",
+      r.created ? t.libraryPage.copyCreated : "",
       r.sharedUnchanged ? t.libraryPage.sharedUnchanged : "",
       r.otherVenues?.length ? t.libraryPage.replacedFor.replace("{list}", () => r.otherVenues!.map((v) => `${v.name} (${v.fixtures.join(", ")})`).join(", ")) : "",
     ].filter(Boolean);

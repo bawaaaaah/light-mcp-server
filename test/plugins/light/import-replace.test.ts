@@ -105,6 +105,8 @@ describe("« Remplacer » at import goes through the definition editor (decision
     expect((await failure(replace(renamed.replace(">Stars<", ">Rings<"), { everyone: true, token: plan.token }))).detail).to.deep.include({ stale: true });
     expect(readFileSync(sharedFile(), "utf8")).to.equal(wash);
     const done = await replace(renamed, { everyone: true, token: plan.token });
+    expect(done).to.deep.include({ replaced: true });
+    expect(done).not.to.have.property("sharedUnchanged");
     expect(readFileSync(sharedFile(), "utf8")).to.equal(renamed);
     // the venue settings follow the new labels here and in the other venue, in the same journal of the common history
     const after = parseQxf(renamed);
@@ -212,7 +214,8 @@ describe("« Remplacer » at import goes through the definition editor (decision
     expect(plan).to.deep.include({ inUse: true, folder: "venue", blockers: [] });
     expect(existsSync(ownDir())).to.equal(false);
     const done = await replace(renamed, { copy: true, token: plan.token });
-    expect(done).to.deep.include({ folder: "venue", file: "wash.qxf" });
+    expect(done).to.deep.include({ folder: "venue", file: "wash.qxf", sharedUnchanged: true });
+    expect(done).not.to.have.property("replaced"); // a copy created, nothing written over
     expect(done.created).to.be.a("string");
     expect(readdirSync(ownDir())).to.deep.equal(["wash.qxf"]);
     expect(readFileSync(path.join(ownDir(), "wash.qxf"), "utf8")).to.equal(renamed);
