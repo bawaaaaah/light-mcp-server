@@ -157,19 +157,15 @@ export type TrashEntry = TrashMeta & { id: string };
 const META = "meta.json";
 export const trashDirOf = (dataRoot: string): string => path.join(dataRoot, "backups", "deleted-definitions");
 
-/**
- * Moves a library file to the trash (its own folder there, with where it came from), or with `keep` copies it there (a
- * file kept where it is). Returns the trash entry's id.
- */
-export function moveToTrash(dataRoot: string, full: string, meta: Omit<TrashMeta, "file" | "deletedAt">, now: number, keep = false): string {
+/** Moves a library file to the trash (its own folder there, with where it came from). Returns the trash entry's id. */
+export function moveToTrash(dataRoot: string, full: string, meta: Omit<TrashMeta, "file" | "deletedAt">, now: number): string {
   const stamp = new Date(now).toISOString().replace(/[:.]/g, "-");
   const id = `${stamp}-${randomBytes(3).toString("hex")}`;
   const dir = path.join(trashDirOf(dataRoot), id);
   mkdirSync(dir, { recursive: true });
   const file = path.basename(full);
   writeFileSync(path.join(dir, META), JSON.stringify({ ...meta, file, deletedAt: new Date(now).toISOString() } satisfies TrashMeta, null, 2));
-  if (keep) copyFileSync(full, path.join(dir, file));
-  else moveFile(full, path.join(dir, file));
+  moveFile(full, path.join(dir, file));
   return id;
 }
 

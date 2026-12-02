@@ -563,7 +563,9 @@ describe("shared definitions: review, history and venue settings", () => {
     });
 
     it("never swaps a shared file in use from the trash, even with force", async () => {
-      const kept = moveToTrash(root, sharedFile(), { folder: "shared", manufacturer: "Synthetic", model: "Review Wash", reason: "replaced" }, Date.UTC(2026, 0, 1), true);
+      const original = readFileSync(sharedFile());
+      const kept = moveToTrash(root, sharedFile(), { folder: "shared", manufacturer: "Synthetic", model: "Review Wash", reason: "replaced" }, Date.UTC(2026, 0, 1));
+      writeFileSync(sharedFile(), original); // an old copy in the trash, the file still in service
       const opened = await open();
       channel(opened, "Gobo").capabilities[1]!.name = "Stars";
       await save(opened, { everyone: true });

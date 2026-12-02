@@ -461,7 +461,7 @@ describe("fixture library (T20b)", () => {
     it("1: restoring an old version left in the trash says it would win, and sends a shared file in use to its history, even with force", async () => {
       await put("spot", "Test", "Spot 7", "Standard");
       // an old version kept in the trash (« Remplacer » did so before 2026-12-02), the shared file in use replaced since
-      const trash = moveToTrash(dataRoot, join(shared(), "spot.qxf"), { folder: "shared", manufacturer: "Test", model: "Spot 7", reason: "replaced" }, clock, true);
+      const trash = moveToTrash(dataRoot, join(shared(), "spot.qxf"), { folder: "shared", manufacturer: "Test", model: "Spot 7", reason: "replaced" }, clock);
       writeFileSync(join(shared(), "spot.qxf"), V2);
       plugin.runtime.venue.refreshDefinitions(true);
       // back as spot-2.qxf, read before spot.qxf: it would take over for the patched spot
@@ -615,7 +615,7 @@ describe("fixture library (T20b)", () => {
       // the shared one: an older version back as spot-2.qxf, before spot.qxf; the refusal names both folders
       await put("spot", "Test", "Spot 7", "Standard");
       // an older version left in the trash (« Remplacer » did so before 2026-12-02), the shared file replaced since
-      const old = moveToTrash(dataRoot, join(shared(), "spot.qxf"), { folder: "shared", manufacturer: "Test", model: "Spot 7", reason: "replaced" }, clock, true);
+      const old = moveToTrash(dataRoot, join(shared(), "spot.qxf"), { folder: "shared", manufacturer: "Test", model: "Spot 7", reason: "replaced" }, clock);
       writeFileSync(join(shared(), "spot.qxf"), SPOT.replace("<Type>", "<!-- v2 --><Type>").replace('Name="Shutter"', 'Name="Shut"').replace(/>Shutter</g, ">Shut<"));
       plugin.runtime.venue.refreshDefinitions(true);
       expect((await failure(run("library.restore", { id: old }))).message).to.include("historique");

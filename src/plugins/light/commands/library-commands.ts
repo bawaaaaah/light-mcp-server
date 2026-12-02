@@ -177,11 +177,14 @@ export function addDefinition(
     }
     const folder = folderOf(dirs, target) ?? "shared";
     const there = venue.libraryFiles().find((f) => path.resolve(f.path) === path.resolve(target))?.def;
-    // a file the library cannot read serves nobody and has no plan: written over as before
-    if (!there && replace && !dryRun) {
-      writeWhole(target, bytes);
-      venue.refreshDefinitions();
-      return { ...summary(target), replaced: true as const };
+    // a file the library cannot read has no plan and no version that could be restored (library.restore and
+    // library.edit.restore never put an unreadable file back): never overwritten, added under another name instead
+    if (!there) {
+      throw new CommandError(
+        "failed",
+        say(`${path.basename(target)} est illisible : son contenu ne pourrait pas être restauré. L'ajouter sous un autre nom de fichier`, `${path.basename(target)} cannot be read: its content could not be restored. Add it under another file name`),
+        { exists: true, file: path.basename(target), unreadable: true },
+      );
     }
     // another model in service there: never overwritten (it is added under another file name instead)
     if (there && !sameModel(there, def)) {
@@ -197,7 +200,6 @@ export function addDefinition(
       }
     }
     if (!replace && !dryRun) throw new CommandError("failed", say(`${file} existe déjà, autrement : « Remplacer » met cette version à sa place`, `${file} already exists, otherwise: « Replace » puts this version in its place`), { exists: true, file }); // detail: the UI offers « Remplacer »
-    if (!there) return { ...summary(target), replaced: true as const, dryRun: true as const };
     if (!opts.replaceExisting) throw new Error(say("« Remplacer » passe par l’éditeur de définitions.", "« Replace » goes through the definition editor."));
     const plan = opts.replaceExisting(target);
     return { ...summary(target), ...plan, replaced: true as const, ...(folder === "venue" ? { sharedUnchanged: true as const } : {}), ...(dryRun ? { dryRun: true as const } : {}) };

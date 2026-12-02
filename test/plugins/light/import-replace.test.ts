@@ -131,6 +131,18 @@ describe("« Remplacer » at import goes through the definition editor (decision
     expect(readdirSync(path.join(root, "fixtures"))).to.deep.equal(["wash.qxf"]);
   });
 
+  it("never overwrites a file the library cannot read, whose content could not be restored", async () => {
+    const broken = path.join(root, "fixtures", "broken.qxf");
+    writeFileSync(broken, "<oops");
+    const fresh = wash.replace("<Model>Import Wash</Model>", "<Model>Fresh Wash</Model>");
+    for (const dryRun of [true, false]) {
+      const refused = await failure(run("fixture.definition.add", { name: "broken.qxf", xml: fresh, replace: true, dryRun }));
+      expect(refused.detail).to.deep.include({ exists: true, file: "broken.qxf", unreadable: true });
+    }
+    expect(readFileSync(broken, "utf8")).to.equal("<oops");
+    expect(await run("fixture.definition.add", { name: "fresh.qxf", xml: fresh })).to.deep.include({ file: "fresh.qxf" }); // under another name
+  });
+
   it("« Copie pour ce lieu » creates this venue's copy at confirmation and leaves the shared file to the others", async () => {
     plugin.venue.fixtures.put({ id: "wash", name: "Wash", manufacturer: "Synthetic", model: "Import Wash", mode: "2 Channel", universe: 1, address: 1 });
     await otherVenue();

@@ -142,8 +142,8 @@ export function ImportPage(): ReactElement {
       return { file: f.name, ok: true, detail: name === f.name ? addedDetail(r) : `${addedDetail(r)} (${r.file})` };
     } catch (e) {
       const detail = e instanceof ApiError ? e.detail : undefined;
-      // another model in service under that file name: never replaced, added under another name instead
-      if (detail?.otherModel) return { file: f.name, ok: false, detail: (e as Error).message, rename: f };
+      // another model in service under that file name, or a file the library cannot read: never replaced, added under another name instead
+      if (detail?.otherModel || detail?.unreadable) return { file: f.name, ok: false, detail: (e as Error).message, rename: f };
       return { file: f.name, ok: false, detail: (e as Error).message, ...(detail?.exists ? { retry: f, ...(name !== f.name ? { as: name } : {}) } : {}) };
     }
   };
