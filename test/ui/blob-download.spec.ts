@@ -2,11 +2,12 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { openPage } from "./nav.js";
 
-// Exports are served by the server since T57 (export.download, then a single-use link answered with
-// Content-Disposition): the page makes no blob URL for them, and the bearer token never goes into a URL. The
-// storyboard still shows a blob URL made in the page, let go when it closes. These tests run in Chromium and in WebKit
-// (the config's two projects). Whether Safari on iOS reads the link again at the tap on its "Download?" sheet (which
-// a single-use token would refuse) no test here can show: it is a trial on the device.
+// Exports are served by the server since T57 (export.download, then a short-lived link answered with
+// Content-Disposition): the page makes no blob URL for them, and the bearer token never goes into a URL. The link
+// serves the browser that reads it first again for 60 s (Safari on iOS may read it twice, at its "Download?" sheet: a
+// trial on the device confirms it), never another one. A refused link comes as a download of its own,
+// telechargement-refuse.txt. The storyboard still shows a blob URL made in the page, let go when it closes. These
+// tests run in Chromium and in WebKit (the config's two projects).
 
 async function openSongs(page: Page): Promise<void> {
   await page.addInitScript(() => {
@@ -46,7 +47,7 @@ const readable = (page: Page): Promise<boolean> => page.evaluate(async () => {
   return fetch(urls[0]!).then((r) => r.ok, () => false);
 });
 
-test("an export is served by a single-use link: no blob URL, no bearer token in it, the file under its name", async ({ page }) => {
+test("an export is served by a short-lived link: no blob URL, no bearer token in it, the file under its name", async ({ page }) => {
   test.slow(); // WebKit starts slowly on a loaded machine
   await openSongs(page);
   const [download] = await Promise.all([page.waitForEvent("download", { timeout: 20_000 }), page.getByRole("button", { name: "MIDI Chant test" }).click()]);
@@ -58,8 +59,32 @@ test("an export is served by a single-use link: no blob URL, no bearer token in 
   expect(link).not.toContain(bearer!);
   expect(await page.evaluate(() => (window as unknown as { __blobUrls: string[] }).__blobUrls.length)).toBe(0);
   await expect(page.locator("a[download][hidden]")).toHaveCount(0);
-  // used once by the download: the same link again is refused
-  expect((await page.request.get(link)).status()).toBe(410);
+  // read by this browser: another browser is refused
+  expect((await page.request.get(link, { headers: { "user-agent": "another browser" } })).status()).toBe(410);
+});
+
+test("a refused link is saved as its own explanation, never under the export's name", async ({ page, browserName }) => {
+  test.slow(); // WebKit starts slowly on a loaded machine
+  await openSongs(page);
+  // the page follows a link the server does not know: what the browser saves is the refusal, named as such
+  await page.route("**/api/plugins/light/commands/export.download", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { result: { url: string } };
+    body.result.url = body.result.url.replace(/[^/]+$/, "A".repeat(32));
+    await route.fulfill({ response, json: body });
+  });
+  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 20_000 }), page.getByRole("button", { name: "MIDI Chant test" }).click()]);
+  expect(download.suggestedFilename()).toBe("telechargement-refuse.txt");
+  // Chromium marks a refused download as failed and saves nothing; WebKit saves the explanation under its own name
+  const failure = await download.failure();
+  if (browserName === "chromium") {
+    expect(failure).not.toBeNull();
+    return;
+  }
+  expect(failure).toBeNull();
+  const chunks: Buffer[] = [];
+  for await (const chunk of await download.createReadStream()) chunks.push(chunk as Buffer);
+  expect(Buffer.concat(chunks).toString()).toMatch(/expiré, déjà utilisé ou inconnu/);
 });
 
 test("the storyboard's blob URL is let go when it is closed and when the page leaves", async ({ page }) => {

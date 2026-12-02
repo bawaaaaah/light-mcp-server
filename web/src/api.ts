@@ -349,7 +349,7 @@ interface PreparedDownload<D = undefined> {
 
 /**
  * Downloads an export served by the server (T57): `export.download` prepares the file with the caller's bearer token
- * (a refusal or a failed export is thrown here, as before), then a hidden link follows its single-use URL. The server
+ * (a refusal or a failed export is thrown here, as before), then a hidden link follows its short-lived URL (bound to this browser at the first read). The server
  * answers with `Content-Disposition: attachment`, so the browser saves it itself (Safari on iOS shows its own sheet):
  * no blob URL, and the bearer token never goes into a URL.
  */
@@ -357,7 +357,9 @@ async function serveDownload<D = undefined>(kind: string, args: Record<string, u
   const prepared = await cmd<PreparedDownload<D>>("export.download", { kind, args });
   const a = document.createElement("a");
   a.href = prepared.url;
-  // a download, not a navigation: even a refused link (410) leaves the page where it is
+  // a download, not a navigation: the page stays where it is whatever the answer. The page cannot read that answer:
+  // a refused link (410, 403) is a download of its own, telechargement-refuse.txt (the server's name wins over this
+  // one): WebKit saves that explanation, Chromium marks the download failed. Never an error text under the export's name
   a.download = prepared.file;
   a.hidden = true;
   // in the page for the click (some browsers ignore a click on a detached link), let go right after
