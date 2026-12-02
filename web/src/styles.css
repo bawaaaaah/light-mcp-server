@@ -7068,7 +7068,8 @@ fieldset.group-lock legend {
 .path-stop.carried {
   opacity: 0.55;
 }
-@media (pointer: coarse) {
+/* the only hold a finger has on a stop: 44 px wherever a finger may be (a laptop with a touch screen too), as the zone chips */
+@media (pointer: coarse), (any-pointer: coarse) {
   .path-stop-grip {
     display: inline-flex;
     align-items: center;
