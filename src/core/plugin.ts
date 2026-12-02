@@ -60,6 +60,12 @@ export interface McpPlugin {
   setConfig(config: unknown): Promise<void>;
   registerHttpRoutes?(router: Router): void;
   /**
+   * Routes reached without a bearer token, mounted on `/api/plugins/<id>/public` before the authenticated ones. A
+   * route here must carry its own proof (a one-time download token): a plain link cannot send an `Authorization`
+   * header, and the master token never goes into a URL.
+   */
+  registerPublicHttpRoutes?(router: Router): void;
+  /**
    * Static description of this plugin's tool surface, for the dashboard's tool-visibility page
    * and for `GET /api/tools`. Must not touch a device or a live connection — it describes what
    * the code registers, not the state of any console — so the gateway can build it once at boot

@@ -280,6 +280,12 @@ export class Gateway {
 
   private mountPlugins(): void {
     for (const plugin of this.opts.plugins) {
+      // before the authenticated router, which would answer 401 to a link (no Authorization header)
+      if (plugin.registerPublicHttpRoutes) {
+        const open = express.Router();
+        plugin.registerPublicHttpRoutes(open);
+        this.app.use(`/api/plugins/${plugin.id}/public`, open);
+      }
       if (!plugin.registerHttpRoutes) continue;
       const router = express.Router();
       router.use(express.json({ limit: "16mb" }));

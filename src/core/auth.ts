@@ -18,6 +18,7 @@ import { BUILT_IN_ROLE_IDS, isBuiltInRoleId } from "./built-in-roles.js";
 import type { ConfigStore } from "./config-store.js";
 import { HttpError } from "./http-errors.js";
 import { say } from "./lang.js";
+import { OneTimeTokens } from "./one-time-tokens.js";
 import { PIN_RE } from "./input-limits.js";
 
 export type AuthKind = "static" | "session" | "oauth";
@@ -149,7 +150,8 @@ export interface AuthMiddleware {
   nameOf(credential: string | undefined): string | undefined;
 }
 
-const STREAM_TICKET_TTL_MS = 30_000;
+/** A WebSocket ticket's life; the light plugin's served downloads take the same 30 s (and the same store). */
+export const ONE_TIME_TOKEN_TTL_MS = 30_000;
 /** A session left unused this long ends; one in use is extended (see `sessionOf`). */
 const SESSION_TTL_MS = 12 * 3600_000;
 const SessionSchema = z.object({ hash: z.string(), userId: z.string(), expiresAt: z.number() });
@@ -171,7 +173,7 @@ export class AuthService implements AuthMiddleware {
   private masterGeneration = crypto.randomUUID();
   private authorizationRevision = 0;
   private resolveToken: ((token: string) => { userId?: string } | undefined) | undefined;
-  private readonly tickets = new Map<string, { credential: string; expiresAt: number }>();
+  private readonly tickets = new OneTimeTokens<string>(ONE_TIME_TOKEN_TTL_MS, () => this.now());
   private installing = false;
   private readonly pinFailures = new Map<string, { count: number; resetAt: number }>();
 
@@ -629,16 +631,10 @@ export class AuthService implements AuthMiddleware {
   }
 
   issueStreamTicket(credential: string): string {
-    const now = this.now();
-    for (const [t, e] of this.tickets) if (e.expiresAt < now) this.tickets.delete(t);
-    const ticket = crypto.randomBytes(24).toString("base64url");
-    this.tickets.set(ticket, { credential, expiresAt: now + STREAM_TICKET_TTL_MS });
-    return ticket;
+    return this.tickets.issue(credential);
   }
 
   consumeStreamTicket(ticket: string): string | undefined {
-    const entry = this.tickets.get(ticket);
-    this.tickets.delete(ticket);
-    return entry && entry.expiresAt >= this.now() ? entry.credential : undefined;
+    return this.tickets.consume(ticket);
   }
 }

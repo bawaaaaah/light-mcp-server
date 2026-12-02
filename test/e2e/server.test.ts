@@ -185,6 +185,55 @@ describe("server end to end", function () {
     }]);
   });
 
+  it("serves a prepared export once by a plain link, bound to the session that asked (T57)", async () => {
+    type Prepared = { url: string; file: string; validForMs: number };
+    const prepare = async (bearer: string, args: unknown) => {
+      const answer = await command(bearer, "export.download", args);
+      return { status: answer.status, body: (await answer.json()) as { result: Prepared; error?: string } };
+    };
+    const token = await login("1234");
+    const { status, body } = await prepare(token, { kind: "show", args: { venue: false } });
+    expect(status).to.equal(200);
+    expect(body.result.url).to.match(/^\/api\/plugins\/light\/public\/download\/[A-Za-z0-9_-]{32}$/);
+    expect(body.result).to.include({ validForMs: 30_000 });
+    expect(body.result.file).to.match(/\.lightshow$/);
+    // no Authorization header: the link alone downloads it, once
+    const res = await fetch(base + body.result.url);
+    expect(res.status).to.equal(200);
+    expect(res.headers.get("content-type")).to.equal("application/zip");
+    expect(res.headers.get("cache-control")).to.equal("no-store");
+    expect(res.headers.get("content-disposition")).to.contain(`filename=${body.result.file}`);
+    expect(Buffer.from(await res.arrayBuffer()).subarray(0, 2).toString()).to.equal("PK");
+    expect((await fetch(base + body.result.url)).status).to.equal(410);
+    // the public mount opens only that route: the plugin's API still wants a bearer token
+    expect((await fetch(`${base}/api/plugins/light/public/state`)).status).to.not.equal(200);
+    expect((await fetch(`${base}/api/plugins/light/state`)).status).to.equal(401);
+    // each kind keeps its export's right: a volunteer may not take the show
+    const volunteer = await prepare(await login("5678"), { kind: "show" });
+    expect(volunteer.status).to.equal(403);
+    // signed out before the click: the session that asked is gone, so is the download
+    const leaving = await login("1234");
+    const pending = await prepare(leaving, { kind: "show" });
+    expect((await fetch(`${base}/api/auth/logout`, { method: "POST", headers: { authorization: `Bearer ${leaving}` } })).status).to.be.lessThan(300);
+    expect((await fetch(base + pending.body.result.url)).status).to.equal(403);
+  });
+
+  it("prepares an installation export with its password in the body only, never in the link (T57)", async () => {
+    const password = "mot-de-passe-du-test";
+    const res = await command(running.masterToken, "export.download", { kind: "installation", args: { selected: ["settings/universes.json", "secrets/master.json"], password } });
+    expect(res.status).to.equal(200);
+    const text = await res.text();
+    expect(text).to.not.contain(password);
+    const { result } = JSON.parse(text) as { result: { url: string; file: string } };
+    expect(result.file).to.equal("installation.lightinstall");
+    const file = await fetch(base + result.url);
+    expect(file.status).to.equal(200);
+    expect(file.headers.get("content-disposition")).to.equal("attachment; filename=installation.lightinstall");
+    expect(Buffer.from(await file.arrayBuffer()).subarray(0, 2).toString()).to.equal("PK");
+    // the operator has no auth:admin: install.export's own right refuses the preparation
+    expect((await command(await login("1234"), "export.download", { kind: "installation", args: { selected: [] } })).status).to.equal(403);
+  });
+
   it("logs who did what and from where: the CLI says so, the rest is the interface", async () => {
     const token = await login("1234");
     const call = (headers: Record<string, string>) => fetch(`${base}/api/plugins/light/commands/show.settings.set`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...headers }, body: "{}" });

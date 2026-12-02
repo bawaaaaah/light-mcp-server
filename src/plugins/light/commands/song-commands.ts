@@ -236,7 +236,8 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
       mkdirSync(outDir, { recursive: true });
       const file = path.join(outDir, `${slugify(sg.title)}.mid`);
       writeFileSync(file, bytes);
-      return { file: path.relative(s.dataRoot, file), events: events.length, missing, ...(inline ? { base64: Buffer.from(bytes).toString("base64") } : {}) };
+      // name: what a download saves it under, the song's own title (file is the slug kept in data/exports)
+      return { file: path.relative(s.dataRoot, file), name: `${sg.title}.mid`, events: events.length, missing, ...(inline ? { base64: Buffer.from(bytes).toString("base64") } : {}) };
     },
   });
   reg.register({

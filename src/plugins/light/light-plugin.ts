@@ -32,6 +32,9 @@ import { registerMoveCommands } from "./commands/move-commands.js";
 import { registerTargetCommands } from "./commands/target-commands.js";
 import { registerInstallCommands } from "./commands/install-commands.js";
 import { registerInstallRoutes } from "./commands/install-routes.js";
+import { registerDownloadCommands, registerDownloadRoute, type PreparedDownload } from "./commands/download-commands.js";
+import { ONE_TIME_TOKEN_TTL_MS } from "../../core/auth.js";
+import { OneTimeTokens } from "../../core/one-time-tokens.js";
 import { settingsOn } from "./data/show-folders.js";
 import { registerFixturePatchMove } from "./commands/fixture-patch-move.js";
 import { backupPath, registerFileCommands, sharedWith, showsOnVenueOrThrow, type FileServices } from "./commands/file-commands.js";
@@ -87,6 +90,8 @@ export { LightConfigSchema, type LightConfig } from "./light-config.js";
 export type { MidiJournalEntry } from "./wiring/midi-wiring.js";
 
 export const PLUGIN_ID = "light";
+/** Downloads prepared and not yet taken, at most (the oldest goes first): each holds a whole file in memory. */
+const MAX_PENDING_DOWNLOADS = 8;
 
 /** MCP tool name for a command: "dmx.set" → "light_dmx_set". */
 export const toolName = (command: string): string => `light_${command.replace(/\./g, "_")}`;
@@ -121,6 +126,8 @@ export class LightPlugin implements McpPlugin {
   readonly id = PLUGIN_ID;
   readonly name = "Lumière";
   readonly commands = new CommandRegistry();
+  /** Exports prepared by `export.download`, each behind a single-use 30 s token; a few at once, each holds a file. */
+  private readonly downloads: OneTimeTokens<PreparedDownload>;
   readonly engine: DmxEngine;
   readonly router: OutputRouter;
   readonly show: FolderStore;
@@ -163,6 +170,7 @@ export class LightPlugin implements McpPlugin {
   constructor(private readonly opts: LightPluginOptions) {
     const dataRoot = opts.dataRoot ?? defaultDataRoot();
     assertDefinitionMigrationSettled(dataRoot);
+    this.downloads = new OneTimeTokens<PreparedDownload>(ONE_TIME_TOKEN_TTL_MS, opts.now ?? Date.now, MAX_PENDING_DOWNLOADS);
     const parsed = LightConfigSchema.parse(opts.config?.get() ?? {});
     this.configCell = new ConfigCell(opts.standby === undefined ? parsed : { ...parsed, output: { ...parsed.output, standby: opts.standby } }, () => this.opts.config);
     const config = this.configCell;
@@ -311,6 +319,10 @@ export class LightPlugin implements McpPlugin {
     const copyOpenVenue = registerFileCommands(this.commands, this.files);
     registerFixturePatchMove(this.commands, this.engine, this.runtime, {
       current: () => this.files.current(), sharedWith: otherShowsSharing, copyOpenVenue,
+    });
+    registerDownloadCommands(this.commands, {
+      tokens: this.downloads, validForMs: ONE_TIME_TOKEN_TTL_MS, basePath: `/api/plugins/${PLUGIN_ID}/public/download/`, dataRoot,
+      archive: (withVenue) => ({ bytes: this.exportArchive(withVenue), name: `${this.config.show}.lightshow` }),
     });
     registerInstallCommands(this.commands, {
       dataRoot, current: () => this.files.current(), flush: () => this.files.flush(), machine: () => this.getInstallMachine(),
@@ -838,6 +850,11 @@ export class LightPlugin implements McpPlugin {
   async applyInstallationConfig(config: LightConfig): Promise<InstallationLightEffect> {
     this.show.assertAvailable();
     return this.commitOutputConfig(this.configCell.installationOutput(config), () => this.configCell.stageInstallation(config), "installation-resume");
+  }
+
+  /** The served downloads (export.download): the token in the path is the only proof, no bearer header. */
+  registerPublicHttpRoutes(router: Router): void {
+    registerDownloadRoute(router, this.downloads);
   }
 
   registerHttpRoutes(router: Router): void {
