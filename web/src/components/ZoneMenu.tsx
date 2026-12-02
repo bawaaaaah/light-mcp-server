@@ -1,7 +1,7 @@
-import { useEffect, useId, useState, type ReactElement } from "react";
+import { useId, useState, type ReactElement } from "react";
 import { useT } from "../i18n-context";
 import { labelOf } from "../util";
-import { useFloatingMenu, useMenuFocus } from "./menu";
+import { useBoxFocus, useFloatingMenu, useMenuFocus } from "./menu";
 import { aimSpot, ellipsePolygon, rectPolygon, validZone, zoneRect, type Pt, type ZoneOutline } from "../zone-shape";
 import type { PlanZone } from "./StagePlan";
 import { SwatchPicker } from "./SwatchPicker";
@@ -41,10 +41,7 @@ export function ZoneMenu({
   // a new zone is named first; an existing one's menu takes the focus on the form itself, its name not selected for typing.
   // With a finger the form takes it too: the name's focus would open the on-screen keyboard over the menu.
   const nameFirst = creating && !isTouchPrimary();
-  useEffect(() => {
-    if (!nameFirst) box.current?.focus({ preventScroll: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the menu opens; `box` is a stable ref
-  }, []);
+  useBoxFocus(box, !nameFirst);
   const outline = zone.outline;
   // an ellipse by its axes; a rectangle by its sides (drawn as one, or read from its corners); a polygon as it is
   const ellipse = outline?.kind === "ellipse" ? outline : undefined;

@@ -92,6 +92,18 @@ export function tabStops(box: HTMLElement): HTMLElement[] {
 }
 
 /**
+ * Puts the focus on `box` itself each time `when` turns true (and on mount when it starts true): a panel whose name field
+ * stays without autofocus on a touch screen (`isTouchPrimary`, where it would raise the on-screen keyboard) takes the
+ * focus there instead, so that it is not left on the page or on a control that just went away or was disabled. The box
+ * needs `tabIndex={-1}`.
+ */
+export function useBoxFocus(box: RefObject<HTMLElement | null>, when: boolean): void {
+  useEffect(() => {
+    if (when) box.current?.focus({ preventScroll: true });
+  }, [box, when]);
+}
+
+/**
  * A floating menu that holds the keyboard while open: Tab and Shift+Tab go round inside it instead of leaving it for
  * the page behind, and the focus goes back to where it was (the row, the plan's fixture or zone) when it closes.
  * Returns the menu's onKeyDown.

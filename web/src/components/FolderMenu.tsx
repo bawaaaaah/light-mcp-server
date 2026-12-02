@@ -1,7 +1,7 @@
 import { useState, type ReactElement } from "react";
 import { cmd } from "../api";
 import { useT } from "../i18n-context";
-import { useFloatingMenu } from "./menu";
+import { useBoxFocus, useFloatingMenu } from "./menu";
 import { folderLabel } from "../../../src/plugins/light/show/folders.js";
 import { askConfirm } from "./AskConfirm";
 import { isTouchPrimary } from "../touch";
@@ -18,6 +18,9 @@ export function FolderMenu({ folder, at, onChanged, onClose }: { folder: string;
   const [mode, setMode] = useState<"idle" | "rename" | "sub">("idle");
   const [name, setName] = useState("");
   const [error, setError] = useState("");
+  // the name takes the focus with a keyboard; with a finger the menu does (the button pressed is gone, the name's focus would raise the on-screen keyboard)
+  const nameFirst = !isTouchPrimary();
+  useBoxFocus(box, mode !== "idle" && !nameFirst);
   const act = (p: Promise<unknown>) => void p.then(() => (onClose(), onChanged()), (e: Error) => setError(e.message));
   const submit = () => {
     const v = name.trim();
@@ -25,7 +28,7 @@ export function FolderMenu({ folder, at, onChanged, onClose }: { folder: string;
     void act(cmd(mode === "sub" ? "show.folder.create" : "show.folder.rename", mode === "sub" ? { folder: v } : { from: folder, to: v }));
   };
   return (
-    <div ref={box} className="widget-menu" role="dialog" aria-label={t.folder} style={style} onContextMenu={(e) => e.preventDefault()}>
+    <div ref={box} className="widget-menu" role="dialog" tabIndex={-1} aria-label={t.folder} style={style} onContextMenu={(e) => e.preventDefault()}>
       <h3>{folderLabel(folder)}</h3>
       {mode === "idle" ? (
         <div className="row">
@@ -42,7 +45,7 @@ export function FolderMenu({ folder, at, onChanged, onClose }: { folder: string;
       ) : (
         <div className="row new-folder">
           <input
-            autoFocus={!isTouchPrimary()}
+            autoFocus={nameFirst}
             value={name}
             aria-label={mode === "sub" ? t.newSub : t.renameFolder}
             onChange={(e) => setName(e.target.value)}

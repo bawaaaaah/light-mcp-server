@@ -4,7 +4,7 @@ import { useShowGeneration } from "../app-context";
 import type { PatchMoveResult, PatchMoveScope } from "../../../src/plugins/light/commands/fixture-patch-move";
 import { useT } from "../i18n-context";
 import { isHex, SWATCHES } from "../color";
-import { useFloatingMenu, useMenuFocus } from "./menu";
+import { useBoxFocus, useFloatingMenu, useMenuFocus } from "./menu";
 import { DmxModeSection } from "./DmxModeSection";
 import { hasQxfFile, QxfExport } from "./QxfExport";
 import { FixtureHeads } from "./FixtureHeads";
@@ -92,10 +92,7 @@ export function FixtureMenu({
   const trap = useMenuFocus(box);
   // the name takes the focus with a keyboard; with a finger the menu itself does (the name's would open the on-screen keyboard over it)
   const nameFirst = !isTouchPrimary();
-  useEffect(() => {
-    if (!nameFirst) box.current?.focus({ preventScroll: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the menu opens; `box` is a stable ref
-  }, []);
+  useBoxFocus(box, !nameFirst);
   const [name, setName] = useState(fixture.name);
   const [color, setColor] = useState(fixture.color);
   const o = fixture.orientation ?? {}; // a fixture that was never oriented has no orientation object

@@ -1,3 +1,6 @@
+/** The media query of `isTouchPrimary`: no hover, or a coarse primary pointer (the UI tests check their windows with it). */
+export const TOUCH_PRIMARY_QUERY = "(hover: none), (pointer: coarse)";
+
 /**
  * Whether the primary pointer of this device is a touch screen: the user points with a finger (a
  * phone, a tablet). A laptop with a mouse and a touch screen answers false: the mouse stays the
@@ -11,7 +14,7 @@
 export function isTouchPrimary(match?: (query: string) => { matches: boolean }): boolean {
   // globalThis, not window: the server's typecheck compiles the tests that import this file
   const ask = match ?? (globalThis as { matchMedia?: (query: string) => { matches: boolean } }).matchMedia?.bind(globalThis);
-  return ask ? ask("(hover: none), (pointer: coarse)").matches : false;
+  return ask ? ask(TOUCH_PRIMARY_QUERY).matches : false;
 }
 
 

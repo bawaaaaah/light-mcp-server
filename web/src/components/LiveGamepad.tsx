@@ -8,6 +8,7 @@ import { startLiveGamepad, type GamepadHead } from "../live-gamepad";
 import { control } from "../ws";
 import { invalidatesGamepad, type Domain } from "../../../src/plugins/light/commands/domains.js";
 import { useAsk } from "./AskConfirm";
+import { useBoxFocus } from "./menu";
 import { isTouchPrimary } from "../touch";
 
 interface NamedTarget { id: string; name: string }
@@ -16,6 +17,7 @@ export function LiveGamepad({ generation, show, role }: { generation: string; sh
   const t = useT().gamepad;
   const ask = useAsk();
   const panelId = useId();
+  const panel = useRef<HTMLElement>(null);
   const [open, setOpen] = useState(false);
   const [visible, setVisible] = useState(() => !document.hidden);
   const [online, setOnline] = useState(control.online);
@@ -29,6 +31,9 @@ export function LiveGamepad({ generation, show, role }: { generation: string; sh
   const [sceneId, selectScene] = useState("");
   const scene = scenes.find(({ id }) => id === sceneId);
   const [draft, setDraft] = useState<GamepadScene>();
+  // a scene's name takes the focus with a keyboard; with a finger the panel does (the button pressed is now disabled, the name's focus would raise the on-screen keyboard)
+  const nameFirst = !isTouchPrimary();
+  useBoxFocus(panel, Boolean(draft) && !nameFirst);
   const [status, setStatus] = useState<"center" | "active" | "missing" | "stopped">("stopped");
   const [error, setError] = useState("");
   const stopGamepad = useRef<(() => void) | undefined>(undefined);
@@ -194,7 +199,7 @@ export function LiveGamepad({ generation, show, role }: { generation: string; sh
         setOpen(!open);
       }}>{t.title}</button>
       {open && (
-        <section className={draft ? "live-gamepad editing-scene" : "live-gamepad"} id={panelId} aria-label={t.title}>
+        <section ref={panel} tabIndex={-1} className={draft ? "live-gamepad editing-scene" : "live-gamepad"} id={panelId} aria-label={t.title}>
           <div className="live-gamepad-targets live-gamepad-scenes">
             <label>
               {t.scene}
@@ -218,7 +223,7 @@ export function LiveGamepad({ generation, show, role }: { generation: string; sh
             <div className="live-gamepad-fields">
               {draft && <label className="live-gamepad-name">
                 {t.sceneName}
-                <input autoFocus={!isTouchPrimary()} required maxLength={80} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
+                <input autoFocus={nameFirst} required maxLength={80} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
               </label>}
               <div className="live-gamepad-targets">
                 {GAMEPAD_SIDES.map((side) => (
