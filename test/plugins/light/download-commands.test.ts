@@ -1,0 +1,82 @@
+import { expect } from "chai";
+import { z } from "zod";
+import { OneTimeTokens } from "../../../src/core/one-time-tokens.js";
+import { registerDownloadCommands, type PreparedDownload } from "../../../src/plugins/light/commands/download-commands.js";
+import { CommandRegistry, type CommandContext } from "../../../src/plugins/light/commands/registry.js";
+
+/** export.download over stand-in export commands (T57): each kind runs its own command, with its right, as the caller. */
+describe("export.download (T57)", () => {
+  let tokens: OneTimeTokens<PreparedDownload>;
+  let reg: CommandRegistry;
+  /** The rights the caller holds right now: a test takes one away to play a lost right or a closed session. */
+  let rights: Set<string>;
+  let seen: { name: string; args: unknown; binary: boolean }[];
+  const ctx = (): CommandContext => ({ origin: "ui", can: (right) => right === "authenticated" || rights.has(right) });
+  const token = (url: string) => url.split("/").at(-1)!;
+
+  beforeEach(() => {
+    tokens = new OneTimeTokens<PreparedDownload>(30_000, () => 0);
+    reg = new CommandRegistry();
+    rights = new Set(["show:write", "dashboards:view", "auth:admin"]);
+    seen = [];
+    const stub = (name: string, right: string, answer: (args: Record<string, unknown>, c: CommandContext) => unknown) =>
+      reg.register({ name, title: name, titleEn: name, description: name, right, readOnly: true, schema: z.object({}).passthrough(), run: (args: Record<string, unknown>, c) => {
+        seen.push({ name, args, binary: Boolean(c.binary) });
+        return answer(args, c);
+      } });
+    stub("library.get", "dashboards:view", () => ({ file: "Maker-Model.qxf", xml: "<FixtureDefinition/>" }));
+    stub("fixture.definition.export", "dashboards:view", () => ({ file: "Maker-Model.qxf", xml: "", base64: Buffer.from([0xe9]).toString("base64"), corrected: true, applied: [{ part: "heads", message: "2" }], notExported: [] }));
+    stub("export.mid", "show:write", () => ({ file: "exports/chant.mid", name: "Chant d’essai.mid", base64: Buffer.from("MThd").toString("base64"), missing: ["Refrain"] }));
+    stub("install.export", "auth:admin", (_args, c) => (c.binary ? new Uint8Array([0x50, 0x4b]) : { archive: "UEs=" }));
+    registerDownloadCommands(reg, {
+      tokens, validForMs: 30_000, basePath: "/api/plugins/light/public/download/", dataRoot: "/nonexistent",
+      archive: () => ({ bytes: new Uint8Array([0x50, 0x4b]), name: "spectacle.lightshow" }),
+    });
+  });
+
+  it("keeps the export's right to check at the download: a right lost after the preparation refuses the file", async () => {
+    const r = (await reg.invoke("export.download", { kind: "library", args: { id: "x" } }, ctx())) as { url: string; file: string };
+    expect(r.file).to.equal("Maker-Model.qxf");
+    const file = tokens.consume(token(r.url))!;
+    expect(file.allowed()).to.equal(true);
+    rights.delete("dashboards:view");
+    expect(file.allowed()).to.equal(false);
+  });
+
+  it("refuses the preparation when the export's own right is missing, and keeps nothing", async () => {
+    rights.delete("show:write");
+    let error: unknown;
+    try { await reg.invoke("export.download", { kind: "midi", args: { song: "s" } }, ctx()); } catch (e) { error = e; }
+    expect(error).to.have.property("code", "forbidden");
+    expect(tokens.size).to.equal(0);
+  });
+
+  it("names the MIDI file after the song's title and says the sections it could not mark", async () => {
+    const r = (await reg.invoke("export.download", { kind: "midi", args: { song: "s" } }, ctx())) as { url: string; file: string; detail: unknown };
+    expect(seen.at(-1)).to.deep.include({ name: "export.mid", args: { song: "s", inline: true } });
+    expect(r.file).to.equal("Chant d’essai.mid");
+    expect(r.detail).to.deep.equal({ missing: ["Refrain"] });
+    const file = tokens.consume(token(r.url))!;
+    expect(file).to.include({ name: "Chant d’essai.mid", type: "audio/midi" });
+    expect(Buffer.from(file.bytes).toString()).to.equal("MThd");
+  });
+
+  it("keeps a .qxf's own bytes (base64 when not UTF-8) and what its corrections wrote", async () => {
+    const r = (await reg.invoke("export.download", { kind: "definition", args: { fixture: "f", corrections: true } }, ctx())) as { url: string; detail: unknown };
+    expect(r.detail).to.deep.equal({ corrected: true, applied: [{ part: "heads", message: "2" }], notExported: [] });
+    const file = tokens.consume(token(r.url))!;
+    expect(file.type).to.equal("application/xml");
+    expect([...file.bytes]).to.deep.equal([0xe9]);
+  });
+
+  it("asks the installation in binary, keeps its password out of the answer, and checks auth:admin at the download", async () => {
+    const r = (await reg.invoke("export.download", { kind: "installation", args: { selected: ["a"], password: "secret-du-test" } }, ctx())) as Record<string, unknown> & { url: string };
+    expect(seen.at(-1)).to.deep.equal({ name: "install.export", args: { selected: ["a"], password: "secret-du-test" }, binary: true });
+    expect(JSON.stringify(r)).to.not.contain("secret-du-test");
+    const file = tokens.consume(token(r.url))!;
+    expect(file).to.include({ name: "installation.lightinstall", type: "application/zip" });
+    expect([...file.bytes]).to.deep.equal([0x50, 0x4b]);
+    rights.delete("auth:admin");
+    expect(file.allowed()).to.equal(false);
+  });
+});
