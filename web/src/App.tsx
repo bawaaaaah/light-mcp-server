@@ -15,6 +15,7 @@ import { NavGroups, SessionFoot } from "./components/AppNav";
 import { PageTitle } from "./components/PageTitle";
 import { StatusBadges, type StatusEntry } from "./components/StatusBadges";
 import { Me, Nav, ShowGeneration, ShowSession, type Page } from "./app-context";
+import { isTouchPrimary } from "./touch";
 // The Live loads first (a tablet on stage needs nothing else); every other page comes on demand.
 const ConsolePage = lazy(() => import("./pages/Console").then((m) => ({ default: m.ConsolePage })));
 const MidiPage = lazy(() => import("./pages/Midi").then((m) => ({ default: m.MidiPage })));
@@ -87,13 +88,6 @@ type LightState = Awaited<ReturnType<typeof lightState>>;
 /** A refused PIN reads as such; anything else (too many tries) keeps the server's words. */
 const pinError = (e: unknown, t: Texts) => (e instanceof ApiError && e.status !== 401 ? e.message : t.badPin);
 
-/**
- * A finger, not a mouse: the on-screen keyboard would open on an autofocused field and cover the form. The primary pointer
- * (`pointer`, not `any-pointer`): a laptop with a touch screen is used with its keyboard and keeps the autofocus, while
- * the 44 px targets elsewhere follow `any-pointer` (a touch screen is there to be pressed whatever the main pointer).
- */
-const touchScreen = () => window.matchMedia?.("(pointer: coarse)").matches ?? false;
-
 /** The master token first (default), a hardware key where it works, then a PIN for a user picked below. */
 function Login({ onLogin, t, initialError = "" }: { onLogin: (r: Role) => void; t: Texts; initialError?: string }) {
   const [token, setToken] = useState("");
@@ -137,7 +131,7 @@ function Login({ onLogin, t, initialError = "" }: { onLogin: (r: Role) => void; 
     <div className="login">
       <h1>{t.appName}</h1>
       <form className="token-login" onSubmit={(e) => void submitToken(e)}>
-        <input autoFocus={!touchScreen()} type="password" autoComplete="off" placeholder={t.token} value={token} onChange={(e) => setToken(e.target.value)} />
+        <input autoFocus={!isTouchPrimary()} type="password" autoComplete="off" placeholder={t.token} value={token} onChange={(e) => setToken(e.target.value)} />
         <button type="submit" disabled={!token.trim()}>
           {t.login}
         </button>

@@ -24,6 +24,7 @@ import { showLockToast } from "./MotionLockButton";
 import { SwatchPicker } from "./SwatchPicker";
 import { Versions } from "./Versions";
 import { XyPad } from "./XyPad";
+import { isTouchPrimary } from "../touch";
 
 interface RefreshReply {
   position: PositionRow;
@@ -302,7 +303,7 @@ function PositionEditForm({ position: p, onClose }: { position: PositionRow; onC
     >
       <label className="field">
         <span>{t.name}</span>
-        <input value={name} aria-required="true" autoFocus onChange={(e) => (setName(e.target.value), setProblem(""))} />
+        <input value={name} aria-required="true" autoFocus={!isTouchPrimary()} onChange={(e) => (setName(e.target.value), setProblem(""))} />
       </label>
       {point && (
         <fieldset>

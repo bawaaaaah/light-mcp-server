@@ -4,6 +4,7 @@ import { useT } from "../i18n-context";
 import { useFloatingMenu } from "./menu";
 import { folderLabel } from "../../../src/plugins/light/show/folders.js";
 import { askConfirm } from "./AskConfirm";
+import { isTouchPrimary } from "../touch";
 
 /**
  * Right-click (or a long press) on a folder header of the Show list: rename it (its `dossier:` tag
@@ -41,7 +42,7 @@ export function FolderMenu({ folder, at, onChanged, onClose }: { folder: string;
       ) : (
         <div className="row new-folder">
           <input
-            autoFocus
+            autoFocus={!isTouchPrimary()}
             value={name}
             aria-label={mode === "sub" ? t.newSub : t.renameFolder}
             onChange={(e) => setName(e.target.value)}

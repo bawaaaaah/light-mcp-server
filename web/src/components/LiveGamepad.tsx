@@ -8,6 +8,7 @@ import { startLiveGamepad, type GamepadHead } from "../live-gamepad";
 import { control } from "../ws";
 import { invalidatesGamepad, type Domain } from "../../../src/plugins/light/commands/domains.js";
 import { useAsk } from "./AskConfirm";
+import { isTouchPrimary } from "../touch";
 
 interface NamedTarget { id: string; name: string }
 
@@ -217,7 +218,7 @@ export function LiveGamepad({ generation, show, role }: { generation: string; sh
             <div className="live-gamepad-fields">
               {draft && <label className="live-gamepad-name">
                 {t.sceneName}
-                <input autoFocus required maxLength={80} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
+                <input autoFocus={!isTouchPrimary()} required maxLength={80} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
               </label>}
               <div className="live-gamepad-targets">
                 {GAMEPAD_SIDES.map((side) => (

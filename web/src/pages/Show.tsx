@@ -26,6 +26,7 @@ import { ColourPresetsPanel } from "../components/ColourPresetsPanel";
 import { themeLabel, themesOf, type KnowledgeMoods } from "../themes";
 import { kindHelpId, launchNotes, SubLookMarks, SubLookWarnings, type LookLaunch, type LookLinkStatus } from "../components/SubLookStatus";
 import { askConfirm } from "../components/AskConfirm";
+import { isTouchPrimary } from "../touch";
 
 interface Look extends LookLinkStatus {
   id: string;
@@ -777,7 +778,7 @@ export function ShowPage(): ReactElement {
         </h2>
         {folderBar && (
           <div className="editor folder-create">
-            <input value={folderDraft} list="show-folder-suggestions" placeholder={t.newFolder} aria-label={t.newFolder} autoFocus onChange={(e) => setFolderDraft(e.target.value)} onKeyDown={(e) => e.key === "Enter" && createFolder()} />
+            <input value={folderDraft} list="show-folder-suggestions" placeholder={t.newFolder} aria-label={t.newFolder} autoFocus={!isTouchPrimary()} onChange={(e) => setFolderDraft(e.target.value)} onKeyDown={(e) => e.key === "Enter" && createFolder()} />
             <datalist id="show-folder-suggestions">
               {folders.map((f) => (
                 <option key={f} value={f} />

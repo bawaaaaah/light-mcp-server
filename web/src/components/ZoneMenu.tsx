@@ -5,6 +5,7 @@ import { useFloatingMenu, useMenuFocus } from "./menu";
 import { aimSpot, ellipsePolygon, rectPolygon, validZone, zoneRect, type Pt, type ZoneOutline } from "../zone-shape";
 import type { PlanZone } from "./StagePlan";
 import { SwatchPicker } from "./SwatchPicker";
+import { isTouchPrimary } from "../touch";
 
 /**
  * Right-click (or a long press) on a zone of the stage plan: its name, type, sizes (a rectangle as the Lieu page draws
@@ -37,9 +38,11 @@ export function ZoneMenu({
   const w = t.zoneAim;
   const { box, style } = useFloatingMenu<HTMLFormElement>(at, onCancel ?? onClose, undefined, !creating);
   const trap = useMenuFocus(box);
-  // a new zone is named first; an existing one's menu takes the focus on the form itself, its name not selected for typing
+  // a new zone is named first; an existing one's menu takes the focus on the form itself, its name not selected for typing.
+  // With a finger the form takes it too: the name's focus would open the on-screen keyboard over the menu.
+  const nameFirst = creating && !isTouchPrimary();
   useEffect(() => {
-    if (!creating) box.current?.focus({ preventScroll: true });
+    if (!nameFirst) box.current?.focus({ preventScroll: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the menu opens; `box` is a stable ref
   }, []);
   const outline = zone.outline;
@@ -125,7 +128,7 @@ export function ZoneMenu({
       <h3>{title}</h3>
       <label className="field">
         <span>{t.zoneName}</span>
-        <input value={draft.name} autoFocus={creating} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+        <input value={draft.name} autoFocus={nameFirst} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
       </label>
       <label className="field">
         <span>{t.zoneType}</span>

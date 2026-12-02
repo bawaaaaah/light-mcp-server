@@ -15,6 +15,7 @@ import { TracksEntry } from "./TracksEditor";
 import { LockChoice } from "./MotionLockButton";
 import { useMotionLock } from "../hooks/useMotionLock";
 import { stricter, type LockLevel } from "../motionLock";
+import { isTouchPrimary } from "../touch";
 
 export interface MarkedFixture {
   id: string;
@@ -89,6 +90,12 @@ export function FixtureMenu({
   const { box, style } = useFloatingMenu(at, onClose, undefined, true, { fitVisualViewport: true });
   // Tab stays inside; the focus goes back to the row or the plan's fixture on close
   const trap = useMenuFocus(box);
+  // the name takes the focus with a keyboard; with a finger the menu itself does (the name's would open the on-screen keyboard over it)
+  const nameFirst = !isTouchPrimary();
+  useEffect(() => {
+    if (!nameFirst) box.current?.focus({ preventScroll: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the menu opens; `box` is a stable ref
+  }, []);
   const [name, setName] = useState(fixture.name);
   const [color, setColor] = useState(fixture.color);
   const o = fixture.orientation ?? {}; // a fixture that was never oriented has no orientation object
@@ -199,7 +206,7 @@ export function FixtureMenu({
       </h3>
       <label className="field">
         <span>{t.name}</span>
-        <input value={name} autoFocus onChange={(e) => setName(e.target.value)} onBlur={rename} onKeyDown={(e) => e.key === "Enter" && (rename(), onClose())} />
+        <input value={name} autoFocus={nameFirst} onChange={(e) => setName(e.target.value)} onBlur={rename} onKeyDown={(e) => e.key === "Enter" && (rename(), onClose())} />
       </label>
       <div className="field">
         <span id={`fixture-color-${fixture.id}`}>{t.fixtureColor}</span>

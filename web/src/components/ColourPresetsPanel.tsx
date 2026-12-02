@@ -14,6 +14,7 @@ import { quoted } from "../typography";
 import { confirmDelete } from "./confirmDelete";
 import { screenHex } from "./ColourFavorites";
 import { Versions } from "./Versions";
+import { isTouchPrimary } from "../touch";
 
 const fill = (text: string, name: string) => text.replace("{name}", () => name);
 
@@ -155,7 +156,7 @@ function ColourForm({ preset, onClose }: { preset?: ColourPresetRow; onClose: ()
       <div className="colour-form-fields">
         <label className="field">
           <span>{w.name}</span>
-          <input value={name} aria-required="true" autoFocus={Boolean(preset)} maxLength={60} onChange={(e) => (setName(e.target.value), setProblem(""))} />
+          <input value={name} aria-required="true" autoFocus={Boolean(preset) && !isTouchPrimary()} maxLength={60} onChange={(e) => (setName(e.target.value), setProblem(""))} />
         </label>
         <label className="field">
           <span>{w.color}</span>
