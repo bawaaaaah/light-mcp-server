@@ -92,6 +92,8 @@ export function useDialogBehaviour(
   useEffect(() => {
     if (!active) return;
     const painted = () => box.current?.closest("body > *");
+    // the window as it opened: on an unmount React has let go of the ref before this effect's clean-up runs
+    const element = box.current;
     const me: Open = { back: () => (back.current ?? close.current)?.(), guard, layer, opener: document.activeElement as HTMLElement | null, painted };
     const placed = dialogs.push(me, layer && ((other) => heldBy(other.layer, layer)));
     if (placed.first) pageOverflow = document.body.style.overflow;
@@ -171,8 +173,14 @@ export function useDialogBehaviour(
         document.body.style.overflow = pageOverflow;
         windowsWatcher?.(false);
       }
-      // under another window that closed first, the focus stays where that one left it
-      if (!gone.wasTop) return;
+      // under another window, the focus stays where it is; but the window right over it gives the focus back to what opened this
+      // one when it was to give it back inside this one (a window that held it, opened in the same render, closing first: its
+      // parent closing, or React's StrictMode taking the effects down and up again)
+      if (!gone.wasTop) {
+        const over = gone.above;
+        if (over?.opener && element?.contains(over.opener)) over.opener = me.opener;
+        return;
+      }
       const opener = me.opener;
       if (opener && opener !== document.body && opener.isConnected) opener.focus({ preventScroll: true });
       else {

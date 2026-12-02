@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type RefObject, type ReactNode, type ReactPortal } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type KeyboardEvent, type RefObject, type ReactNode, type ReactPortal } from "react";
 import { createPortal } from "react-dom";
 import { useDialogBehaviour, type DialogLayer } from "../hooks/useDialogBehaviour";
 import { guardPassed } from "../preview-first";
@@ -53,7 +53,7 @@ export function Modal({ label, className, onClose, onBack, returnFocus, children
         if (close.current && started && e.target === e.currentTarget && guardPassed(performance.now(), openedAt.current)) close.current();
       }}
     >
-      <div ref={box} className={className ? `modal ${className}` : "modal"} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} onKeyDown={onClose ? (e) => e.stopPropagation() : undefined}>
+      <div ref={box} className={className ? `modal ${className}` : "modal"} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} onKeyDown={onClose ? (e) => keepInside(e) : undefined}>
         <Layer.Provider value={layer}>
           <ModalBack.Provider value={registered}>{children}</ModalBack.Provider>
         </Layer.Provider>
@@ -61,6 +61,15 @@ export function Modal({ label, className, onClose, onBack, returnFocus, children
     </div>,
     document.body,
   );
+}
+
+/**
+ * A quick choice keeps its keys from the page's own handlers, but only the keys of its own content: a window opened from
+ * it is in another portal, so its keys reach this handler through React's tree, and stopping them here would stop the
+ * native event too, before the inner editor's Escape (at the document, see hooks/useDialogBehaviour.ts) hears it.
+ */
+function keepInside(e: KeyboardEvent<HTMLDivElement>): void {
+  if (e.target instanceof Node && e.currentTarget.contains(e.target)) e.stopPropagation();
 }
 
 /** The Modal around this component (undefined outside a Modal): the one a Modal opened here is held by. */

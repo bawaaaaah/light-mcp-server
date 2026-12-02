@@ -100,7 +100,8 @@
     "mocha": "^12.0.3",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.72.2"
+    "typescript-eslint": "^8.72.2",
+    "vite": "^8.3.4"
   },
   "dependencies": {
     "@julusian/midi": "^3.8.1",

@@ -23,12 +23,16 @@ export class DialogStack<T> {
     return { first, above };
   }
 
-  /** `wasTop`: it was the top one (only then does the focus go back to what opened it); `last`: none is left open. */
-  remove(item: T): { wasTop: boolean; last: boolean } {
+  /**
+   * `wasTop`: it was the top one (only then does the focus go back to what opened it); `last`: none is left open; `above`:
+   * the one that was right over it, when it was not the top one (it may have to give the focus back where this one would).
+   */
+  remove(item: T): { wasTop: boolean; last: boolean; above?: T } {
     const at = this.items.indexOf(item);
     const wasTop = at >= 0 && at === this.items.length - 1;
+    const above = at >= 0 && !wasTop ? this.items[at + 1] : undefined;
     if (at >= 0) this.items.splice(at, 1);
-    return { wasTop, last: this.items.length === 0 };
+    return above === undefined ? { wasTop, last: this.items.length === 0 } : { wasTop, last: this.items.length === 0, above };
   }
 
   /** The window over all the others, or undefined when none is open. */

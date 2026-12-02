@@ -20,7 +20,7 @@ describe("dialog stack", () => {
     const stack = new DialogStack<string>();
     stack.push("a");
     stack.push("b");
-    expect(stack.remove("a")).to.deep.equal({ wasTop: false, last: false });
+    expect(stack.remove("a")).to.deep.equal({ wasTop: false, last: false, above: "b" });
     expect(stack.remove("b")).to.deep.equal({ wasTop: true, last: true });
     // and the page is free to be locked again from its own state
     expect(stack.push("c").first).to.equal(true);
