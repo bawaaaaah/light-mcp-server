@@ -10,7 +10,7 @@ import { stableStringify, type Collection } from "../data/store.js";
 import { Glide } from "../engine/glide.js";
 import type { LookPlayer } from "../engine/player.js";
 import type { MoveFade, Position } from "../engine/move.js";
-import { AXES, claimKey, claimsAxis, ownerOfClaimKey, emptyMotionState, FALLBACK_BPM, holdMotion, isHeld, releasedOf, releaseMotion, resolveMotion, type Axis, type AxisLayer, type AxisMode, type HeadStatus, type LockLevel, type MotionClaim, type MotionState } from "../engine/motion.js";
+import { AXES, claimKey, claimsAxis, ownerOfClaimKey, emptyMotionState, FALLBACK_BPM, holdMotion, isHeld, releasedOf, releaseMotion, resolveMotion, restOf, type Axis, type AxisLayer, type AxisMode, type HeadStatus, type LockLevel, type MotionClaim, type MotionState } from "../engine/motion.js";
 import { aimAt, aimNear, angleBetween, boundPosition, pointing, type AimOptions } from "../venue/aim.js";
 import { motionOffsets } from "../venue/tracks.js";
 import { aimSetupOf, type AttributeFrame, type ResolvedFixture, type Venue } from "../venue/venue.js";
@@ -307,7 +307,9 @@ export class MotionController {
       const aim = (head: string, point: Point3, claim: MotionClaim): Position | { error: string } => {
         const key = claim.shape ? `${claimKey(claim)}@${head}` : undefined;
         const last = key === undefined ? undefined : motion.bases.get(key);
-        const res = this.aimFor(head, point, last ?? motion.sent?.get(head) ?? this.sentPositions.get(head), (noAim ??= this.closedNoAim()));
+        // alone (a look sampled « Seul »): from where this run last put the head, or its rest, never what was really sent
+        const from = this.alone ? (motion.positions?.get(head) ?? restOf({ rest: this.host.settings().restPositions }, head)) : (motion.sent?.get(head) ?? this.sentPositions.get(head));
+        const res = this.aimFor(head, point, last ?? from, (noAim ??= this.closedNoAim()));
         if (key !== undefined) {
           const kept = "error" in res ? last : res;
           if (kept) bases.set(key, kept);

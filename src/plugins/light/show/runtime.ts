@@ -77,6 +77,33 @@ interface ActiveLook {
 
 export type { LaunchCaller } from "./playback-owners.js";
 
+/** CPU time (ms) one `sampleLook` call may take on the engine's thread before it returns the frames made so far. */
+export const SAMPLE_BUDGET_MS = 8;
+/** The furthest step a random or weighted order is drawn to for a sample (the draw is sequential). */
+export const SAMPLE_MAX_STEPS = 20_000;
+
+/** How `ShowRuntime.sampleLook` plays a look in memory (docs/specs/ui-dashboards.md, « Visualiser »). */
+export interface LookSampleOptions {
+  /** « Seul » (default): alone and at full; « Avec ce qui joue »: over what plays now, as `go` would launch it. */
+  mode?: "alone" | "live";
+  /** Live: the seconds since its launch the viewer is at (the launch is put that long ago). */
+  at?: number;
+  /** The tempo to time the frames at (the clock's otherwise). */
+  bpm?: number;
+  budgetMs?: number;
+  /** The CPU clock of the budget (ms), injectable. */
+  cpuNow?: () => number;
+}
+
+/** One frame of a look played in memory. */
+export interface LookSample {
+  at: number;
+  step?: number;
+  buffers: Uint8Array[];
+  untouched: string[];
+  errors: string[];
+}
+
 export interface LookLaunch {
   started: boolean;
   released: string[];
@@ -868,7 +895,7 @@ export class ShowRuntime {
     const parent = parentId === undefined ? undefined : this.active.get(parentId);
     const settings = playbackSettings(look, parent?.settings, link);
     const path = ancestors.concat(id);
-    const groups = this.groups.list().filter((g) => g.exclusive && g.members.looks.includes(id));
+    const groups = this.alone ? [] : this.groups.list().filter((g) => g.exclusive && g.members.looks.includes(id));
     if (groups.some((g) => ancestors.some((p) => g.members.looks.includes(p)))) {
       throw new Error(say(`groupe exclusif commun à un parent et son sous-look : ${path.join(" → ")}`, `parent and sub-look in the same exclusive group: ${path.join(" → ")}`));
     }
@@ -1718,7 +1745,8 @@ export class ShowRuntime {
   private excludedFrom(look: Look): Set<string> {
     // the fixtures it leaves to the other looks (look.fixtureColour « others ») take the path of a group's exclusion
     const excluded = new Set<string>(Object.entries(look.fixtureColour ?? {}).flatMap(([f, choice]) => (choice === "others" ? [f] : [])));
-    for (const g of this.groups.list()) if (g.presets.excluded.includes(look.id)) for (const f of this.fixturesOf(g.id)) excluded.add(f);
+    // a look sampled alone (sampleLook « Seul ») plays without the show's groups: none leaves it out
+    for (const g of this.alone ? [] : this.groups.list()) if (g.presets.excluded.includes(look.id)) for (const f of this.fixturesOf(g.id)) excluded.add(f);
     return excluded;
   }
 
@@ -2339,90 +2367,151 @@ export class ShowRuntime {
 
   /**
    * Runs `fn` on a playback and a colour layer of its own, with a copy of the faders' glides: whatever it launches,
-   * holds or fades stays there, and the live ones, the launch counter and the orphan counter are put back after.
+   * holds or fades stays there, and the live ones, the launch and orphan counters, `alone` and the motion lock hook are
+   * put back after, as they were. `alone`: the show's masters, groups and lock left out (sampleLook « Seul »).
+   * Synchronous only: nothing else may run between the swap and the restore.
    */
-  private aside<T>(playback: Playback, colours: ColourLayer, fn: () => T): T {
-    const [real, realColours, glides, launches, orphans] = [this.playback, this.colours, this.faderGlide, this.launches, this.orphans];
-    this.playback = playback;
-    this.colours = colours;
-    this.faderGlide = glides.fork();
+  private aside<T>(playback: Playback, colours: ColourLayer, fn: () => T, alone = false): T {
+    const saved = { playback: this.playback, colours: this.colours, glide: this.faderGlide, launches: this.launches, orphans: this.orphans, alone: this.alone, lock: this.motionLock };
     try {
+      this.playback = playback;
+      this.colours = colours;
+      this.faderGlide = saved.glide.fork();
+      this.alone = alone;
+      if (alone) this.motionLock = () => "off";
       return fn();
     } finally {
-      this.playback = real;
-      this.colours = realColours;
-      this.faderGlide = glides;
-      this.launches = launches;
-      this.orphans = orphans;
+      this.playback = saved.playback;
+      this.colours = saved.colours;
+      this.faderGlide = saved.glide;
+      this.launches = saved.launches;
+      this.orphans = saved.orphans;
+      this.alone = saved.alone;
+      this.motionLock = saved.lock;
     }
   }
 
   /**
-   * A look (saved or not) played alone, as if launched now on a stage where nothing plays (the look editor's visualizer,
-   * `look.frames`): its frames at `seconds` after the launch, composed by the show's own code (`compose`: colours,
-   * fades, raw channels, sub-looks, the motion layer and its glide from the rest positions, venue.toDmx) into buffers of
-   * its own. The grand master, the DCAs and the channel faders count as at full; the other looks, the colours and
-   * positions applied by hand, the targets engaged by hand and the motion lock are left out; the rules and the guard are
-   * not applied. Nothing reaches the output and no live state changes. `untouched`: the canvas's fixtures the look
-   * leaves to the other looks on that frame (no cell painted, no raw channel, not moved); `step`: the colour step played
-   * (0-based), for a look of more than one.
+   * A look (saved or not) played in memory (the look editor's visualizer, `look.frames`): its frames at `seconds` after
+   * its launch, composed by the show's own code (`compose`: colours, fades, raw channels, sub-looks, the motion layer,
+   * venue.toDmx) into buffers of its own. Nothing reaches the output and no live state changes; the rules and the guard
+   * are not applied.
+   *
+   * - `mode: "alone"` (« Seul », the default): launched now on a stage where nothing plays. The grand master, the DCAs,
+   *   the channel faders count as at full and the show's groups are left out; the other looks, the colours and positions
+   *   applied by hand, the targets engaged by hand and the motion lock too. The heads glide from their rest positions.
+   * - `mode: "live"` (« Avec ce qui joue »): launched over what plays, as `go` would launch it (`at` seconds ago): the
+   *   other looks, masters, groups, manual layers, targets and locks as they are, merged as the engine merges them, the
+   *   heads gliding from where they were sent. On a copy of the playback (launchBounds' scaffolding).
+   *
+   * `untouched`: the fixtures of the canvases of the look and of the sub-looks it launched that none of them gives
+   * anything on that frame (no cell painted, a fixture left to the others by `fixtureColour`, no raw channel, not moved).
+   * `step`: the colour step the look plays (0-based), for a look of more than one. A CPU budget (`budgetMs` on `cpuNow`,
+   * SAMPLE_BUDGET_MS by default) cuts the frames asked after it (one at least is made): `partial`. A random or weighted
+   * order asked further than SAMPLE_MAX_STEPS steps is refused rather than drawn. `bpm`: the tempo the frames are timed
+   * at (given, or the clock's, read without moving it). `fixtures`: those of the canvases, raw channels and moves of the
+   * looks launched (the draft and its sub-looks).
    */
-  sampleLook(look: Look, seconds: readonly number[]): { at: number; step?: number; buffers: Uint8Array[]; untouched: string[]; errors: string[] }[] {
+  sampleLook(look: Look, seconds: readonly number[], opts: LookSampleOptions = {}): { bpm: number; partial: boolean; fixtures: string[]; samples: LookSample[] } {
     this.store.assertAvailable();
+    const live = opts.mode === "live";
     const universes = Math.max(1, ...this.venue.fixtures.list().map((f) => f.universe));
-    const t0 = this.now();
-    const tempo = this.tempo.state();
-    const bpm = tempo.bpm ?? FALLBACK_BPM;
-    const run: MotionRun = { state: emptyMotionState(), bpm, status: new Map(), bases: new Map() };
-    const wheels = new Map<string, WheelChoice>();
-    const lock = this.motionLock;
-    // the launch frame first: the glides start there, the frames asked are read after it (each glide is a curve of time)
-    const times = [...new Set([0, ...seconds])].sort((a, b) => a - b);
-    const asked = new Set(seconds);
-    return this.aside(new Playback(), this.colours.blank(), () =>
+    const tempo = this.tempo.peek?.() ?? this.tempo.state();
+    const bpm = opts.bpm ?? tempo.bpm ?? FALLBACK_BPM;
+    const ago = live ? Math.max(0, opts.at ?? 0) : 0;
+    const t0 = this.now() - ago * 1000;
+    const b0 = tempo.beats - (ago * bpm) / 60;
+    const asked = [...new Set(seconds)].sort((a, b) => a - b);
+    // the launch frame first: the glides start there; then, when a colour wheel turns, the half second before the first
+    // frame asked, so that a wheel enters the window on the slot it holds and not through a change it never made
+    const preroll = (asked[0] ?? 0) > 0 && this.venue.installed().some((f) => this.venue.hasWheel(f.id))
+      ? Array.from({ length: 5 }, (_, k) => Math.round(Math.max(0, asked[0]! - 0.5 + k * 0.1) * 1000) / 1000)
+      : [];
+    const times = [...new Set([0, ...preroll, ...asked])].sort((a, b) => a - b);
+    const wanted = new Set(asked);
+    const cpu = opts.cpuNow ?? (() => performance.now());
+    const budget = opts.budgetMs ?? SAMPLE_BUDGET_MS;
+    const started = cpu();
+    const fork = () => this.playback.fork((player, copy) => {
+      const order = this.launchOrder.get(player);
+      if (order !== undefined) this.launchOrder.set(copy, order);
+    });
+    return this.aside(live ? fork() : new Playback(), live ? this.colours.fork() : this.colours.blank(), () =>
       this.motion.preview(() => {
-        this.alone = true;
-        this.motionLock = () => "off";
-        try {
-          const walk = this.walk({}, t0, tempo.beats);
-          walk.root = { id: look.id };
-          this.launch(look, walk, []);
-          const player = this.active.get(look.id)?.player;
-          let moved: Set<string>;
-          try {
-            moved = new Set(look.move && look.move.enabled !== false ? this.movedBy(look) : []);
-          } catch {
-            moved = new Set();
-          }
-          const raw = new Set((look.channels?.targets ?? []).map((t) => t.fixture));
-          const cells = this.venue.canvases.has(look.canvas) ? this.venue.cellTargets(look.canvas) : [];
-          const out: { at: number; step?: number; buffers: Uint8Array[]; untouched: string[]; errors: string[] }[] = [];
-          for (const s of times) {
-            const now = t0 + s * 1000;
-            const beats = tempo.beats + (s * bpm) / 60;
-            const buffers = Array.from({ length: universes }, () => new Uint8Array(512));
-            const errors = this.compose(buffers, now, beats, wheels, run);
-            if (!asked.has(s)) continue;
-            const step = player?.state(now, beats) ?? [];
-            const painted = new Set<string>();
-            const all = new Set<string>();
-            cells.forEach((targets, k) => {
-              for (const t of targets) {
-                all.add(t.fixture);
-                if (step[k]) painted.add(t.fixture);
-              }
-            });
-            const untouched = [...all].filter((f) => !painted.has(f) && !raw.has(f) && !moved.has(f));
-            const stepPlayed = player && player.steps.length > 1 ? player.stepAt(Math.floor(Math.max(0, player.position(now, beats)))) : undefined;
-            out.push({ at: s, ...(stepPlayed === undefined ? {} : { step: stepPlayed }), buffers, untouched, errors: [...new Set(errors)] });
-          }
-          return out;
-        } finally {
-          this.alone = false;
-          this.motionLock = lock;
+        const run: MotionRun = live ? this.motion.run(bpm) : { state: emptyMotionState(), bpm, status: new Map(), bases: new Map() };
+        const wheels = new Map<string, WheelChoice>(live ? this.wheels : []);
+        const walk = this.walk({}, t0, b0);
+        walk.root = { id: look.id };
+        const playing = this.active.get(look.id);
+        if (playing) this.rebuild(look, playing, walk);
+        else this.launch(look, walk, []);
+        const launched = [look.id, ...walk.started].flatMap((id) => {
+          const a = this.active.get(id);
+          return a ? [a] : [];
+        });
+        const end = asked.at(-1) ?? 0;
+        for (const a of launched) {
+          const random = a.look.timing.order === "random" || a.look.timing.order === "weighted";
+          if (random && a.player.position(t0 + end * 1000, b0 + (end * bpm) / 60) > SAMPLE_MAX_STEPS)
+            throw new Error(say(`« ${a.look.name} » tire ses pas au hasard : trop loin pour l'aperçu, reprenez depuis le début`, `“${a.look.name}” draws its steps at random: too far for the preview, start again from the beginning`));
         }
-      }, true),
-    );
+        const { left, fixtures } = this.leftToOthers(launched.map((a) => ({ look: a.look, player: a.player })));
+        const player = this.active.get(look.id)?.player;
+        const samples: LookSample[] = [];
+        let partial = false;
+        for (const s of times) {
+          const now = t0 + s * 1000;
+          const beats = b0 + (s * bpm) / 60;
+          const buffers = Array.from({ length: universes }, () => new Uint8Array(512));
+          const errors = this.compose(buffers, now, beats, wheels, run);
+          // live: the frames after the launch follow the layer's own course, as launchBounds plays them
+          if (live) this.motion.ownCourse(run);
+          if (!wanted.has(s)) continue;
+          const stepPlayed = player && player.steps.length > 1 ? player.stepAt(Math.floor(Math.max(0, player.position(now, beats)))) : undefined;
+          samples.push({ at: s, ...(stepPlayed === undefined ? {} : { step: stepPlayed }), buffers, untouched: left(now, beats), errors: [...new Set(errors)] });
+          if (s !== end && cpu() - started > budget) {
+            partial = true;
+            break;
+          }
+        }
+        return { bpm, partial, fixtures: [...fixtures], samples };
+      }, !live),
+    !live);
+  }
+
+  /**
+   * What the looks played in memory leave to the other looks on a frame: the fixtures of their canvases none of them
+   * paints (a cell left empty, a fixture `fixtureColour` leaves to the others), writes a raw channel to, nor moves.
+   */
+  private leftToOthers(looks: readonly { look: Look; player: LookPlayer }[]): { left: (now: number, beats: number) => string[]; fixtures: Set<string> } {
+    const fixed = new Set<string>();
+    const cells = looks.map(({ look }) => (this.venue.canvases.has(look.canvas) ? this.venue.cellTargets(look.canvas) : []));
+    for (const { look } of looks) {
+      for (const t of look.channels?.targets ?? []) if (look.fixtureColour?.[t.fixture] !== "others") fixed.add(t.fixture);
+      try {
+        if (look.move && look.move.enabled !== false) for (const f of this.movedBy(look)) fixed.add(f);
+      } catch {
+        // an unknown group moves nothing
+      }
+    }
+    const fixtures = new Set([...fixed, ...cells.flatMap((c) => c.flatMap((targets) => targets.map((t) => t.fixture)))]);
+    const left = (now: number, beats: number): string[] => {
+      const all = new Set<string>();
+      const given = new Set(fixed);
+      looks.forEach(({ look, player }, i) => {
+        const step = player.state(now, beats);
+        cells[i]!.forEach((targets, k) => {
+          for (const t of targets) {
+            all.add(t.fixture);
+            const choice = look.fixtureColour?.[t.fixture];
+            // « off » gives black: something given, not left to the others
+            if (choice === "off" || (choice !== "others" && step[k])) given.add(t.fixture);
+          }
+        });
+      });
+      return [...all].filter((f) => !given.has(f));
+    };
+    return { left, fixtures };
   }
 
   /**

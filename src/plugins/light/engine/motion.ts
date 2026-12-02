@@ -267,7 +267,7 @@ export function claimsAxis(c: MotionClaim, axis: Axis): boolean {
 const claimsAny = (c: MotionClaim) => AXES.some((a) => claimsAxis(c, a));
 
 /** Rest position of a head: the show's, bounded to the travel, else the centre. */
-function restOf(settings: MotionSettings | undefined, head: string): Position {
+export function restOf(settings: MotionSettings | undefined, head: string): Position {
   const r = settings?.rest && Object.hasOwn(settings.rest, head) ? settings.rest[head] : undefined;
   return {
     pan: finite(r?.pan) ? clamp01(r.pan) : CENTRE.pan,

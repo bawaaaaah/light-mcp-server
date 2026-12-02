@@ -1185,9 +1185,10 @@ export class Venue {
    * Blackout): one screen colour per head (or one for a head-less fixture), dimmer applied.
    * For the live 2D preview.
    */
-  displayColors(buffers: readonly Uint8Array[]): Record<string, string[]> {
+  displayColors(buffers: readonly Uint8Array[], only?: ReadonlySet<string>): Record<string, string[]> {
     const out: Record<string, string[]> = {};
     for (const patch of this.fixtures.list()) {
+      if (only && !only.has(patch.id)) continue; // a preview reads its own fixtures only (look.frames)
       const r = this.resolve(patch.id);
       const buf = buffers[patch.universe - 1];
       if ("error" in r || !buf) continue;
@@ -1227,9 +1228,10 @@ export class Venue {
    * Fixtures whose output sits in a strobe range, for the live preview: the frequency in Hz when
    * the definition gives it, null when it only says « slow to fast ».
    */
-  strobing(buffers: readonly Uint8Array[]): Record<string, number | null> {
+  strobing(buffers: readonly Uint8Array[], only?: ReadonlySet<string>): Record<string, number | null> {
     const out: Record<string, number | null> = {};
     for (const patch of this.fixtures.list()) {
+      if (only && !only.has(patch.id)) continue; // a preview reads its own fixtures only (look.frames)
       if (this.absent.has(patch.id)) continue;
       const r = this.resolve(patch.id);
       const buf = buffers[patch.universe - 1];
@@ -1255,10 +1257,11 @@ export class Venue {
    * with the beam opening in degrees when the definition gives it. Fixtures neither placed nor
    * oriented have none.
    */
-  beams(buffers: readonly Uint8Array[], zones: Zone[] = []): Record<string, LiveBeam> {
+  beams(buffers: readonly Uint8Array[], zones: Zone[] = [], only?: ReadonlySet<string>): Record<string, LiveBeam> {
     const out: Record<string, LiveBeam> = {};
     const round = (d: Point3) => ({ x: Math.round(d.x * 1000) / 1000, y: Math.round(d.y * 1000) / 1000, z: Math.round(d.z * 1000) / 1000 });
     for (const patch of this.fixtures.list()) {
+      if (only && !only.has(patch.id)) continue; // a preview reads its own fixtures only (look.frames)
       if (!patch.position || this.absent.has(patch.id)) continue;
       const r = this.resolve(patch.id);
       const buf = buffers[patch.universe - 1];

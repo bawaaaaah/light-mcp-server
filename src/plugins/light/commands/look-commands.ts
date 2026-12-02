@@ -9,7 +9,7 @@ import { CommandError, type CommandContext } from "./registry.js";
 import { flashProfile, MAX_FLASHES_PER_SECOND } from "../show/flashes.js";
 import { canvasCellTargets, type Canvas } from "../venue/venue.js";
 import { fixturesOffCanvas } from "../show/fixture-colour.js";
-import { LookFramesWindowSchema, readLookFrame, windowTimes } from "../show/look-frames.js";
+import { LOOK_FRAMES_GAP_MS, LookFramesWindowSchema, readLookFrame, windowTimes } from "../show/look-frames.js";
 import { checkRawSteps, colorStepSyncIssue, LookSchema, PaletteSchema, type Look } from "../show/model.js";
 import { partialSummary, rawClassOf, writesSummary, type RawClass } from "../show/partial-look.js";
 import { subLookExclusiveWriteIssue, subLookIssueMessage, subLookWriteIssue } from "../show/sub-looks.js";
@@ -253,21 +253,29 @@ export function registerLookCommands(common: ShowCommandScope): LookCommands {
       return { ...(heads ? { heads } : {}), ...(unreachable.length ? { unreachable } : {}), ...(path ? { path: { stops: path.stops, warnings: look.move?.enabled === false ? [] : path.warnings } } : {}), cells: canvas.cells, topology: canvas.topology, columns: canvas.columns, steps: steps.map((step) => step.map((c) => (c ? displayHex(c) : null))), flashes: { ...flashProfile(steps, look.timing.attack, look.timing.order, true), max: MAX_FLASHES_PER_SECOND } };
     },
   });
+  // look.frames runs the frame code on the engine's thread: one call at a time, never back to back
+  let framesFreeAt = 0;
   reg.register({
     name: "look.frames",
     title: "Images d'un look",
     titleEn: "Look frames",
     description:
-      "What a look (saved or not) shows fixture by fixture, frame by frame, played alone as if launched now (the look editor's « Visualiser »): frames every `step` seconds from `from` to `from + span` seconds after the launch (at most 121, about 20 ms of frame code for 40 fixtures), computed by the show's own frame code. Each frame gives, per fixture, `colors` (one screen colour per head, dimmer applied), `level` (its dimmer, 0..1), for a moving head `pan`/`tilt` (0..1 of its travel, inversions undone) and `panDeg`/`tiltDeg`, the projected `gobo` image, `strobe`, and `untouched` when the look leaves it to the other looks; `beams` gives where each placed fixture's beam goes (as the live stage). The look plays alone: the grand master, DCAs and channel faders count as at full; other looks, manual colours and positions, engaged targets and the motion lock are left out; rules and the guard are not applied; heads glide from their rest positions at the launch. Nothing is played: no output, no live state changes.",
+      "What a look (saved or not) shows fixture by fixture, frame by frame, as if launched now, without playing it (the look editor's « Visualiser »): frames every `window.step` seconds from `window.from` to `from + span` seconds after the launch (at most 41), computed by the show's own frame code. `mode`: `alone` (default, « Seul »): the look alone and at full (grand master, DCAs and channel faders at full, the show's groups, other looks, manual colours and positions, engaged targets and the motion lock left out; heads glide from their rest positions); `live` (« Avec ce qui joue »): over what plays now, as look.go would launch it `window.at` seconds ago (other looks, masters, groups, manual layers, targets, locks, merged as the engine does). Rules and the guard are not applied. Each frame gives, per fixture (alone: the fixtures of the look and its sub-looks; live: all), `colors` (one screen colour per head, dimmer applied), `level`, for a moving head `pan`/`tilt` (0..1 of its travel, inversions undone) and `panDeg`/`tiltDeg`, the projected `gobo`, `strobe`, `untouched` when the look and its sub-looks leave it to the other looks; `step`: the colour step played; `beams`: where each placed fixture's beam goes (as the live stage). `bpm`: the tempo used (send it back in `window.bpm` to keep it). A CPU budget of about 8 ms cuts a window: `partial` true, ask again from the last frame. A call less than 25 ms after the previous one is refused: try again. Nothing is played: no output, no live state changes.",
     right: "dashboards:view",
     readOnly: true,
     profiles: ["design"],
-    schema: z.object({ look: LookSchema, window: LookFramesWindowSchema.prefault({}) }),
-    run: ({ look, window }) => {
+    schema: z.object({ look: LookSchema, mode: z.enum(["alone", "live"]).default("alone"), window: LookFramesWindowSchema.prefault({}) }),
+    run: ({ look, mode, window }) => {
       if (!venue.canvases.get(look.canvas)) throw new Error(say(`canevas inconnu : ${look.canvas}`, `unknown canvas: ${look.canvas}`));
-      const samples = show.sampleLook(look, windowTimes(window));
-      const zones = show.zones.list();
-      return { ...window, frames: samples.map((s) => readLookFrame(venue, s, zones)), errors: [...new Set(samples.flatMap((s) => s.errors))] };
+      if (performance.now() < framesFreeAt) throw new CommandError("failed", say("Aperçu occupé : réessayer", "Preview busy: try again"));
+      try {
+        const { bpm, partial, fixtures, samples } = show.sampleLook(look, windowTimes(window), { mode, at: window.at ?? window.from, ...(window.bpm === undefined ? {} : { bpm: window.bpm }) });
+        const zones = show.zones.list();
+        const only = mode === "alone" ? new Set(fixtures) : undefined;
+        return { from: window.from, span: window.span, step: window.step, mode, bpm, partial, frames: samples.map((s) => readLookFrame(venue, s, zones, only)), errors: [...new Set(samples.flatMap((s) => s.errors))] };
+      } finally {
+        framesFreeAt = performance.now() + LOOK_FRAMES_GAP_MS;
+      }
     },
   });
   reg.register({
