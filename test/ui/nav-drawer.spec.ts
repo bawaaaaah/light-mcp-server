@@ -1,5 +1,5 @@
 import { devices, webkit, type Browser, type Page } from "@playwright/test";
-import { expect, test } from "./fixtures.js";
+import { expect, NO_NATIVE_DIALOG, test, watchNativeDialogs, type NativeDialogWatch } from "./fixtures.js";
 import { openPage } from "./nav.js";
 
 /**
@@ -12,10 +12,17 @@ test.use({ trace: "off", screenshot: "off" });
 test.setTimeout(90_000);
 const base = `http://127.0.0.1:${process.env.UI_PORT ?? 8799}`;
 let browser: Browser;
+// a browser of this spec's own: the shared fixture does not see its contexts, they are watched here, checked after each test
+let natives: NativeDialogWatch;
 test.beforeAll(async () => {
   browser = await webkit.launch();
+  natives = watchNativeDialogs(browser);
+});
+test.afterEach(() => {
+  expect(natives.natives.splice(0), NO_NATIVE_DIALOG).toEqual([]);
 });
 test.afterAll(async () => {
+  natives.stop();
   await browser.close();
 });
 
