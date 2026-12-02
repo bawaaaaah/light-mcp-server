@@ -12530,7 +12530,9 @@ test("target pad: the widget's menu chooses its target; on a touch tablet and a 
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1400, height: 900 });
   await login(page);
-  await asDesk(page, "target.put", { target: { id: "t24-autre", name: "Autre cible", fixtures: ["spot"] } });
+  // its own bounds and point: without them they are drawn from the stage (zones another test may leave behind), and the
+  // tap at 85 % of the pad's width may not land east of x = 0.5
+  await asDesk(page, "target.put", { target: { id: "t24-autre", name: "Autre cible", fixtures: ["spot"], bounds: T24_BOUNDS, point: { x: 0, y: 3, z: 1 } } });
   try {
     await withTargetPad(page, async (pad) => {
       await pad.locator(".target-pad-heading").click({ button: "right" });
