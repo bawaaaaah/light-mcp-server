@@ -144,11 +144,12 @@ test("Visualiser: the beams and the pan/tilt shown follow the move edited, and n
     });
     await expect(editor.getByTestId("visu-error")).toHaveText("refusé pour l'essai", { timeout: 6000 });
     // asked again after a refusal, but only after 1 s (the spec; REFUSED_RETRY_MS): measured between the refusals themselves,
-    // not as a count in a fixed window that starts only once the error is shown (a slow render under load let a third,
-    // well-paced ask in)
-    await expect.poll(() => refusedAt.length, { timeout: 5000 }).toBeGreaterThanOrEqual(2);
+    // two intervals at least, not as a count in a fixed window that starts only once the error is shown (a slow render under
+    // load let a third, well-paced ask in). Each interval holds the whole 1 s wait plus the trips of the answer and of the next
+    // ask, so it is never shorter than the wait: 950 ms only leaves room for the timers' own imprecision
+    await expect.poll(() => refusedAt.length, { timeout: 6000 }).toBeGreaterThanOrEqual(3);
     const gaps = refusedAt.slice(1).map((t, i) => t - refusedAt[i]!);
-    expect(gaps.filter((gap) => gap < 800), `gaps between refusals: ${gaps.join(", ")} ms`).toEqual([]);
+    expect(gaps.filter((gap) => gap < 950), `gaps between refusals: ${gaps.join(", ")} ms`).toEqual([]);
     await page.unroute("**/commands/look.frames");
     await expect(editor.getByTestId("visu-error")).toHaveCount(0);
     // the server busy (a call too close to another): asked again in about 50 ms, not a second
