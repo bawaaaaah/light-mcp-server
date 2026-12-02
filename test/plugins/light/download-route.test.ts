@@ -59,6 +59,11 @@ describe("served download route (T57)", () => {
     expect(res.headers.get("content-type")).to.equal("application/zip");
   });
 
+  it("keeps a whole title that holds a slash or a backslash (not only its last part)", async () => {
+    const res = await fetch(base + tokens.issue(prepared({ name: "Medley A / B\\C.mid" })));
+    expect(res.headers.get("content-disposition")).to.equal(`attachment; filename="Medley A - B-C.mid"`);
+  });
+
   it("refuses a used token with 410, and says so without repeating it", async () => {
     const token = tokens.issue(prepared());
     expect((await fetch(base + token)).status).to.equal(200);

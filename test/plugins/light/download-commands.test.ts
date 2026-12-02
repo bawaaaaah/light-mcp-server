@@ -1,4 +1,7 @@
 import { expect } from "chai";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { z } from "zod";
 import { OneTimeTokens } from "../../../src/core/one-time-tokens.js";
 import { registerDownloadCommands, type PreparedDownload } from "../../../src/plugins/light/commands/download-commands.js";
@@ -11,6 +14,9 @@ describe("export.download (T57)", () => {
   /** The rights the caller holds right now: a test takes one away to play a lost right or a closed session. */
   let rights: Set<string>;
   let seen: { name: string; args: unknown; binary: boolean }[];
+  let dataRoot: string;
+  /** What each show archive was asked: with the venue or not. */
+  let archived: boolean[];
   const ctx = (): CommandContext => ({ origin: "ui", can: (right) => right === "authenticated" || rights.has(right) });
   const token = (url: string) => url.split("/").at(-1)!;
 
@@ -28,10 +34,40 @@ describe("export.download (T57)", () => {
     stub("fixture.definition.export", "dashboards:view", () => ({ file: "Maker-Model.qxf", xml: "", base64: Buffer.from([0xe9]).toString("base64"), corrected: true, applied: [{ part: "heads", message: "2" }], notExported: [] }));
     stub("export.mid", "show:write", () => ({ file: "exports/chant.mid", name: "Chant d’essai.mid", base64: Buffer.from("MThd").toString("base64"), missing: ["Refrain"] }));
     stub("install.export", "auth:admin", (_args, c) => (c.binary ? new Uint8Array([0x50, 0x4b]) : { archive: "UEs=" }));
+    // a kept backup, and a .lightshow just outside data/backups that no name may reach
+    dataRoot = join(mkdtempSync(join(tmpdir(), "light-download-")), "data");
+    mkdirSync(join(dataRoot, "backups"), { recursive: true });
+    writeFileSync(join(dataRoot, "backups", "show-2026-01-01.lightshow"), Buffer.from("PK-backup"));
+    writeFileSync(join(dataRoot, "outside.lightshow"), Buffer.from("PK-outside"));
+    archived = [];
     registerDownloadCommands(reg, {
-      tokens, validForMs: 30_000, basePath: "/api/plugins/light/public/download/", dataRoot: "/nonexistent",
-      archive: () => ({ bytes: new Uint8Array([0x50, 0x4b]), name: "spectacle.lightshow" }),
+      tokens, validForMs: 30_000, basePath: "/api/plugins/light/public/download/", dataRoot,
+      archive: (withVenue) => (archived.push(withVenue), { bytes: new Uint8Array([0x50, 0x4b]), name: "spectacle.lightshow" }),
     });
+  });
+
+  it("serves a kept backup under its name, and refuses an unknown or escaping name without keeping a token", async () => {
+    const r = (await reg.invoke("export.download", { kind: "backup", args: { file: "show-2026-01-01.lightshow" } }, ctx())) as { url: string; file: string };
+    expect(r.file).to.equal("show-2026-01-01.lightshow");
+    const file = tokens.consume(token(r.url))!;
+    expect(file).to.include({ name: "show-2026-01-01.lightshow", type: "application/zip" });
+    expect(Buffer.from(file.bytes).toString()).to.equal("PK-backup");
+    for (const name of ["missing.lightshow", "../outside.lightshow", "..\\outside.lightshow"]) {
+      let error: unknown;
+      try { await reg.invoke("export.download", { kind: "backup", args: { file: name } }, ctx()); } catch (e) { error = e; }
+      expect(error, name).to.have.property("code", "failed");
+    }
+    expect(tokens.size).to.equal(0);
+    rights.delete("show:write");
+    let refused: unknown;
+    try { await reg.invoke("export.download", { kind: "backup", args: { file: "show-2026-01-01.lightshow" } }, ctx()); } catch (e) { refused = e; }
+    expect(refused).to.have.property("code", "forbidden");
+  });
+
+  it("packs the show with or without its venue, as asked (with it by default)", async () => {
+    await reg.invoke("export.download", { kind: "show", args: { venue: false } }, ctx());
+    await reg.invoke("export.download", { kind: "show" }, ctx());
+    expect(archived).to.deep.equal([false, true]);
   });
 
   it("keeps the export's right to check at the download: a right lost after the preparation refuses the file", async () => {

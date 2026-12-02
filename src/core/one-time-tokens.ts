@@ -1,6 +1,6 @@
 /**
  * Short-lived, single-use random tokens, each carrying a value: the WebSocket tickets (core/auth.ts) and the served
- * downloads (docs/specs/venue-fixtures-stage.md, « Téléchargements servis »). A token is taken out of the store before
+ * downloads (docs/specs/data-cli-sdk.md, « Téléchargements servis par le serveur »). A token is taken out of the store before
  * its expiry is checked, so it never answers twice, even late. The store only lives in memory, and nobody logs a
  * token: it is the credential of whoever holds the link.
  */

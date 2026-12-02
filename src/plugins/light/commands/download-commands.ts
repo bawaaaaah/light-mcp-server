@@ -1,5 +1,5 @@
 /**
- * Served downloads (T57, docs/specs/venue-fixtures-stage.md, « Téléchargements servis »). `export.download` prepares an
+ * Served downloads (T57, docs/specs/data-cli-sdk.md, « Téléchargements servis par le serveur »). `export.download` prepares an
  * export for its caller, through the export's own command and right, and keeps the file behind a random single-use
  * token valid 30 s. `GET /api/plugins/light/public/download/<token>` hands it to the browser once, with
  * `Content-Disposition: attachment`: a plain link can then download it (Safari on iOS shows its own download sheet),
@@ -130,8 +130,9 @@ export function registerDownloadRoute(router: Router, tokens: OneTimeTokens<Prep
       res.status(403).type("text/plain").send(say("Ce téléchargement n’est plus autorisé pour la session qui l’a demandé.", "This download is no longer allowed for the session that asked for it."));
       return;
     }
-    // RFC 6266: filename (ASCII fallback) and filename* (UTF-8); the type is set after, attachment() guesses one from the extension
-    res.attachment(file.name);
+    // RFC 6266: filename (ASCII fallback) and filename* (UTF-8); the type is set after, attachment() guesses one from the
+    // extension. attachment() keeps only a path's last part: a song titled « A / B » would be saved as « B.mid »
+    res.attachment(file.name.replace(/[/\\]/g, "-"));
     res.set("Content-Type", file.type);
     res.send(Buffer.from(file.bytes.buffer, file.bytes.byteOffset, file.bytes.byteLength));
   });
