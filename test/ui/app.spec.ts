@@ -10450,7 +10450,7 @@ test("preview before launch: a momentary button opens no sheet", async ({ page }
   expect(errors).toEqual([]);
 });
 
-test("preview before launch: a confirm rule shows its native dialog after Lancer", async ({ page }) => {
+test("preview before launch: a confirm rule shows its confirmation window after Lancer", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
   await api(page, "look.stopall");
