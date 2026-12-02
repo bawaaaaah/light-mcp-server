@@ -2,8 +2,36 @@ import { useEffect, useRef, type RefObject } from "react";
 import { DialogStack } from "../dialog-stack";
 import { wrappedFocus } from "../focus-trap";
 
+/**
+ * Where a window sits among the windows that hold it (a Modal opened from within another Modal), made when it renders:
+ * React runs the effects of a window opened in the same render as its parent first, so the stack is told who holds whom.
+ */
+export interface DialogLayer {
+  readonly parent?: DialogLayer;
+}
+/** Whether `layer` is held, at any depth, by `holder`. */
+function heldBy(layer: DialogLayer | undefined, holder: DialogLayer): boolean {
+  for (let at = layer?.parent; at; at = at.parent) if (at === holder) return true;
+  return false;
+}
+
+/** An open overlay: its way back, whether it may lose something, who holds it, and where the focus goes back when it closes. */
+interface Open {
+  back: () => void;
+  guard: boolean;
+  layer?: DialogLayer;
+  opener: HTMLElement | null;
+  /** its outermost element, the one painted over the page (a child of the body for a portal) */
+  painted: () => Element | null | undefined;
+}
 /** The overlays open now: an editor can open another over itself, and only the top one answers the keyboard. */
-const dialogs = new DialogStack<{ back: () => void; guard: boolean }>();
+const dialogs = new DialogStack<Open>();
+/**
+ * The keys a window has answered. Each window listens at the document; the one on top closing on Escape is gone from
+ * the stack before the next listener runs (React commits between two listeners), and the one under it, on top by
+ * then, must not take the same key.
+ */
+const answered = new WeakSet<KeyboardEvent>();
 
 /**
  * The browser's back button, with a window open: the window is what goes, not the page under it. Calls the way back of
@@ -49,7 +77,7 @@ const FOCUSABLE = "input, select, textarea, button, summary, [href], [tabindex]"
  */
 export function useDialogBehaviour(
   box: RefObject<HTMLElement | null>,
-  { active = true, onClose, onBack, onEscape, initialFocus, returnFocus, guard = true }: { active?: boolean; onClose?: () => void; /** the browser's back button only, in place of `onClose` */ onBack?: () => void; /** Escape in a window without `onClose`; true when it took the key */ onEscape?: () => boolean; /** false: nothing to lose (the drawer), back on the first entry may leave the app and no history entry is pushed for it */ guard?: boolean; initialFocus?: () => HTMLElement | null | undefined; /** where the focus goes back when its opener is gone; its first control when it is no control itself (a table row) */ returnFocus?: () => HTMLElement | null | undefined },
+  { active = true, onClose, onBack, onEscape, initialFocus, returnFocus, guard = true, layer }: { active?: boolean; /** its place among the windows that hold it: a window opened in the same render as one it holds goes under it */ layer?: DialogLayer; onClose?: () => void; /** the browser's back button only, in place of `onClose` */ onBack?: () => void; /** Escape in a window without `onClose`; true when it took the key */ onEscape?: () => boolean; /** false: nothing to lose (the drawer), back on the first entry may leave the app and no history entry is pushed for it */ guard?: boolean; initialFocus?: () => HTMLElement | null | undefined; /** where the focus goes back when its opener is gone; its first control when it is no control itself (a table row) */ returnFocus?: () => HTMLElement | null | undefined },
 ): void {
   const close = useRef(onClose);
   close.current = onClose;
@@ -63,22 +91,35 @@ export function useDialogBehaviour(
   fallback.current = returnFocus;
   useEffect(() => {
     if (!active) return;
-    const opener = document.activeElement as HTMLElement | null;
-    const me = { back: () => (back.current ?? close.current)?.(), guard };
-    if (dialogs.push(me).first) pageOverflow = document.body.style.overflow;
+    const painted = () => box.current?.closest("body > *");
+    const me: Open = { back: () => (back.current ?? close.current)?.(), guard, layer, opener: document.activeElement as HTMLElement | null, painted };
+    const placed = dialogs.push(me, layer && ((other) => heldBy(other.layer, layer)));
+    if (placed.first) pageOverflow = document.body.style.overflow;
     if (guard) windowsWatcher?.(true);
     document.body.style.overflow = "hidden";
-    (first.current?.() ?? box.current?.querySelector<HTMLElement>("input, select, textarea, button"))?.focus({ preventScroll: true });
+    const start = first.current?.() ?? box.current?.querySelector<HTMLElement>("input, select, textarea, button");
+    const above = placed.above;
+    if (above) {
+      // a window it holds opened in the same render and came first: that one stays on top, with the focus. What opened them
+      // is this window's to give back, and the window on top gives the focus back here, where it would have started
+      me.opener = above.opener;
+      above.opener = start ?? box.current;
+      // and it is painted over this one: portals are put in the body child first
+      const mine = painted();
+      const theirs = above.painted();
+      if (mine && theirs && mine !== theirs && theirs.compareDocumentPosition(mine) & Node.DOCUMENT_POSITION_FOLLOWING) theirs.before(mine);
+    } else start?.focus({ preventScroll: true });
     // a quick choice owns the keyboard wherever the focus is (a press on the backdrop sends it to the page): at the document, before
     // the page behind sees a key (the digits switch dashboards there)
     const keys = (e: KeyboardEvent) => {
-      if (!dialogs.isTop(me)) return; // another window is over this one: it takes the keys
+      if (answered.has(e) || !dialogs.isTop(me)) return; // another window is over this one, or was when the key came: it takes the keys
       // without a way out, only the Tab trap applies: Escape and the page's own keys are not ours to take
       if (!close.current && e.key !== "Tab") return;
       // Keys from inside must reach controls such as trees and radio groups before their propagation stops.
       if (e.key !== "Escape" && e.key !== "Tab" && e.target instanceof Node && box.current?.contains(e.target)) return;
       // an editor's own Tab handlers (a picker that wraps inside it) still get the key: only a way-out dialog owns it
       if (close.current) e.stopPropagation();
+      answered.add(e);
       if (e.key === "Escape") {
         close.current?.();
         return;
@@ -132,6 +173,7 @@ export function useDialogBehaviour(
       }
       // under another window that closed first, the focus stays where that one left it
       if (!gone.wasTop) return;
+      const opener = me.opener;
       if (opener && opener !== document.body && opener.isConnected) opener.focus({ preventScroll: true });
       else {
         // the opener left the page before the dialog did: the caller's fallback, or the first control inside it

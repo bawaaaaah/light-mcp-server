@@ -5,11 +5,22 @@
 export class DialogStack<T> {
   private readonly items: T[] = [];
 
-  /** `first`: nothing was open before it, so the page's own state (its scroll lock) is the one to keep. */
-  push(item: T): { first: boolean } {
+  /**
+   * `first`: nothing was open before it, so the page's own state (its scroll lock) is the one to keep. `inside` tells the
+   * windows opened from within this one: React registers a window opened in the same render as its parent before the
+   * parent, and such a window must stay over it. The new one then goes just under the lowest of them, and `above` is the
+   * one right over it; otherwise it goes on top.
+   */
+  push(item: T, inside?: (other: T) => boolean): { first: boolean; above?: T } {
     const first = this.items.length === 0;
-    this.items.push(item);
-    return { first };
+    const at = inside ? this.items.findIndex(inside) : -1;
+    if (at < 0) {
+      this.items.push(item);
+      return { first };
+    }
+    const above = this.items[at]!;
+    this.items.splice(at, 0, item);
+    return { first, above };
   }
 
   /** `wasTop`: it was the top one (only then does the focus go back to what opened it); `last`: none is left open. */

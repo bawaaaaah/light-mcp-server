@@ -51,4 +51,30 @@ describe("dialog stack", () => {
     stack.remove(editor);
     expect(stack.some((d) => d.guard)).to.equal(false);
   });
+  it("a window opened in the same render as one it holds goes under it, and says which one is over it", () => {
+    type W = { name: string; parent?: W };
+    const outer: W = { name: "outer" };
+    const middle: W = { name: "middle", parent: outer };
+    const inner: W = { name: "inner", parent: middle };
+    const page: W = { name: "page" };
+    const heldBy = (holder: W) => (other: W) => { for (let at = other.parent; at; at = at.parent) if (at === holder) return true; return false; };
+    const stack = new DialogStack<W>();
+    expect(stack.push(page, heldBy(page))).to.deep.equal({ first: true });
+    // React runs the effects child first: inner, then middle, then outer
+    expect(stack.push(inner, heldBy(inner))).to.deep.equal({ first: false });
+    expect(stack.push(middle, heldBy(middle)).above).to.equal(inner);
+    expect(stack.push(outer, heldBy(outer)).above).to.equal(middle);
+    expect(stack.isTop(inner)).to.equal(true);
+    expect(stack.remove(inner).wasTop).to.equal(true);
+    expect(stack.remove(middle).wasTop).to.equal(true);
+    expect(stack.remove(outer).wasTop).to.equal(true);
+    expect(stack.isTop(page)).to.equal(true);
+  });
+  it("a window that holds none of the open ones goes on top (a question asked from its own root, the drawer)", () => {
+    const stack = new DialogStack<string>();
+    stack.push("editor");
+    expect(stack.push("question", () => false)).to.deep.equal({ first: false });
+    expect(stack.push("drawer")).to.deep.equal({ first: false });
+    expect(stack.isTop("drawer")).to.equal(true);
+  });
 });
