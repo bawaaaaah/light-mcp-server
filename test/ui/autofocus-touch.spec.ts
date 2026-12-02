@@ -1,4 +1,5 @@
-import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
+import type { Browser, Locator, Page } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
 import { TOUCH_PRIMARY_QUERY } from "../../web/src/touch.js";
 import { command } from "./command.js";
 import { loginWithPin, openPage } from "./nav.js";
