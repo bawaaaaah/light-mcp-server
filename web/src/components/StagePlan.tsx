@@ -21,6 +21,7 @@
  * the magnetic grid; the page then asks the zone's name and settings. An aiming zone is outlined in its colour with a
  * reticle on its aiming point; in « Viser », a click in it aims at that point (the exact point with Alt / Option).
  */
+import { windowOpen } from "../hooks/useDialogBehaviour";
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type ReactElement } from "react";
 import { can, cmd } from "../api";
 import { useMe } from "../app-context";
@@ -312,6 +313,8 @@ export function StagePlan({
   // zoom: the drawing grows inside a scrolling frame, keeping what was at the centre there
   const [zoom, setZoom] = useState(1);
   const scroller = useRef<HTMLDivElement>(null);
+  /** A window is open over the page (a fixture's MIDI editor…): the keys are its, wherever the focus is, unless the plan itself has it. */
+  const windowHasTheKeys = (e: { target: EventTarget | null }): boolean => windowOpen() && !(e.target instanceof Node && svg.current?.contains(e.target));
   // a fixture, a zone or a frame held near an edge scrolls; Escape calls it off (nothing is applied before the drop)
   useEdgeAutoscroll(scroller, Boolean(drag || band || zoneDrag || handleDrag), { onCancel: () => (setDrag(null), setBand(null), setZoneDrag(null), setHandleDrag(null)) });
   const centre = useRef<[number, number] | null>(null);
@@ -589,6 +592,7 @@ export function StagePlan({
     if (!placing || !chosen.length || !onMove) return;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
+      if (windowHasTheKeys(e)) return;
       if (compact && !scroller.current?.contains(el)) return;
       if (e.defaultPrevented || el?.getAttribute("role") === "slider") return; // a pad or a fader already took the key
       if (el && (el.tagName === "INPUT" || el.tagName === "SELECT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
@@ -619,6 +623,7 @@ export function StagePlan({
     if (!orienting || !selectedFixture || !onOrient) return;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
+      if (windowHasTheKeys(e)) return;
       if (e.defaultPrevented || el?.getAttribute("role") === "slider") return; // a pad or a fader already took the key
       if (el && (el.tagName === "INPUT" || el.tagName === "SELECT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
@@ -773,6 +778,7 @@ export function StagePlan({
     if (!drawing || pending) return;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
+      if (windowHasTheKeys(e)) return;
       if (e.defaultPrevented || el?.getAttribute("role") === "slider") return;
       if (el && (el.tagName === "INPUT" || el.tagName === "SELECT" || el.tagName === "TEXTAREA" || el.isContentEditable || el.closest('[role="dialog"]'))) return;
       if (e.key === "Escape") {
