@@ -590,6 +590,8 @@ async function withPathLook(page: Page, n: number, body: () => Promise<void>): P
     for (const step of undo) await step().catch(() => undefined);
     const kept = (await api<{ id: string; position?: unknown; mount?: string }[]>(page, "venue.fixture.list")).find((f) => f.id === "spot");
     expect(kept, "the moving head put back").toEqual(spot);
+    expect((await api<{ id: string }[]>(page, "look.list", { brief: true })).some((l) => l.id === "carry-look"), "the look gone").toBe(false);
+    expect((await api<{ id: string }[]>(page, "venue.canvas.list")).some((c) => c.id === "carry-canvas"), "the canvas gone").toBe(false);
   }
 }
 
@@ -874,6 +876,60 @@ test.describe("carried by pointer events: the edges of a carry", () => {
     await page.waitForTimeout(300);
     await expect(cells(page), "the call-off's release adds nothing").toHaveCount(before);
   });
+
+  test("after Escape with the button held, a pen's whole carry meanwhile keeps the late release from adding", async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 640 });
+    await login(page);
+    await tallDashboard(page);
+    await editLayout(page);
+    const covered = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop));
+    const before = await cells(page).count();
+    await pressAt(page, (await chipOf(page).boundingBox())!);
+    await page.mouse.move(600, (covered + 640) / 2, { steps: 6 });
+    await expect(page.locator(".drag-ghost")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".drag-ghost")).toHaveCount(0);
+    // a pen carries the second chip and lets it go on the palette's hint (no drop there), the mouse still held: the
+    // drivers have one mouse, so the pen's events are dispatched in the page
+    const hint = (await page.locator(".palette .hint").boundingBox())!;
+    await chipOf(page, 1).evaluate((chip, to) => {
+      const at = chip.getBoundingClientRect();
+      const pen = (type: string, x: number, y: number) => new PointerEvent(type, { bubbles: true, pointerId: 77, pointerType: "pen", isPrimary: false, button: type === "pointermove" ? -1 : 0, buttons: type === "pointerup" ? 0 : 1, clientX: x, clientY: y });
+      chip.dispatchEvent(pen("pointerdown", at.left + 5, at.top + 5));
+      window.dispatchEvent(pen("pointermove", at.left + 25, at.top + 25));
+      window.dispatchEvent(pen("pointermove", to.x, to.y));
+    }, { x: hint.x + 5, y: hint.y + hint.height / 2 });
+    await expect(page.locator(".drag-ghost"), "the pen carries").toBeVisible();
+    await page.evaluate((to) => window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 77, pointerType: "pen", isPrimary: false, clientX: to.x, clientY: to.y })), { x: hint.x + 5, y: hint.y + hint.height / 2 });
+    await expect(page.locator(".drag-ghost"), "the pen let go").toHaveCount(0);
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    await expect(cells(page), "neither the pen nor the mouse's late release added anything").toHaveCount(before);
+  });
+
+  test("a carry called off by the window losing the focus, released in another app: the next click on a chip adds", async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 640 });
+    await login(page);
+    await tallDashboard(page);
+    await editLayout(page);
+    const covered = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop));
+    const before = await cells(page).count();
+    await pressAt(page, (await chipOf(page).boundingBox())!);
+    await page.mouse.move(600, (covered + 640) / 2, { steps: 6 });
+    await expect(page.locator(".drag-ghost")).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await expect(page.locator(".drag-ghost"), "put down").toHaveCount(0);
+    // released in the other app: neither the release nor its click reaches the page
+    await page.evaluate(() => {
+      const lose = (e: Event) => e.stopImmediatePropagation();
+      window.addEventListener("pointerup", lose, { capture: true, once: true });
+      window.addEventListener("click", lose, { capture: true, once: true });
+    });
+    await page.mouse.up();
+    // back: the first click on a chip is a click
+    await chipOf(page, 1).click();
+    await expect(cells(page), "the chip's click added its widget").toHaveCount(before + 1);
+  });
 });
 
 touchTest("another hand meanwhile: a stop removed while one is carried keeps the carried one carried", async ({ page, browserName }) => {
@@ -881,29 +937,26 @@ touchTest("another hand meanwhile: a stop removed while one is carried keeps the
   await login(page);
   const cdp = await page.context().newCDPSession(page);
   const finger = (type: "touchStart" | "touchMove" | "touchEnd", x: number, y: number, id = 1) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y, id }] });
-  try {
-    // B carried by its grip; another hand removes A; B dropped on D goes there (not C, now at B's old index)
-    await withPathLook(page, 6, async () => {
-      await openPathEditor(page);
-      const rows = page.getByTestId("path-stop");
-      const names = await stopNames(page);
-      await rows.nth(0).evaluate((el) => el.scrollIntoView({ block: "center" }));
-      const grip = (await rows.nth(1).locator(".path-stop-grip").boundingBox())!;
-      const [gx, gy] = [grip.x + grip.width / 2, grip.y + grip.height / 2];
-      await finger("touchStart", gx, gy);
-      for (let k = 1; k <= 3; k++) await finger("touchMove", gx + 5 * k, gy);
-      await expect(page.locator(".drag-ghost"), "B carried").toHaveText(`2. ${names[1]}`);
-      await page.getByRole("button", { name: "Retirer l'arrêt 1" }).click(); // the mouse, another hand
-      await expect(rows).toHaveCount(5);
-      const d = (await rows.nth(2).boundingBox())!;
-      const [dx, dy] = [d.x + d.width / 2, d.y + d.height / 2];
-      for (let k = 1; k <= 6; k++) await finger("touchMove", gx + 15 + ((dx - gx - 15) * k) / 6, gy + ((dy - gy) * k) / 6);
-      await finger("touchEnd", dx, dy);
-      await expect.poll(() => stopNames(page)).toEqual([names[2], names[3], names[1], names[4], names[5]]);
-      await page.getByRole("button", { name: "Fermer", exact: true }).click();
-      await discardDraft(page);
-    });
-  } finally {
-    await api(page, "dashboard.delete", { id: DASH }).catch(() => undefined);
-  }
+  // B carried by its grip; another hand removes A; B dropped on D goes there (not C, now at B's old index). withPathLook
+  // makes and removes everything this test uses
+  await withPathLook(page, 6, async () => {
+    await openPathEditor(page);
+    const rows = page.getByTestId("path-stop");
+    const names = await stopNames(page);
+    await rows.nth(0).evaluate((el) => el.scrollIntoView({ block: "center" }));
+    const grip = (await rows.nth(1).locator(".path-stop-grip").boundingBox())!;
+    const [gx, gy] = [grip.x + grip.width / 2, grip.y + grip.height / 2];
+    await finger("touchStart", gx, gy);
+    for (let k = 1; k <= 3; k++) await finger("touchMove", gx + 5 * k, gy);
+    await expect(page.locator(".drag-ghost"), "B carried").toHaveText(`2. ${names[1]}`);
+    await page.getByRole("button", { name: "Retirer l'arrêt 1" }).click(); // the mouse, another hand
+    await expect(rows).toHaveCount(5);
+    const d = (await rows.nth(2).boundingBox())!;
+    const [dx, dy] = [d.x + d.width / 2, d.y + d.height / 2];
+    for (let k = 1; k <= 6; k++) await finger("touchMove", gx + 15 + ((dx - gx - 15) * k) / 6, gy + ((dy - gy) * k) / 6);
+    await finger("touchEnd", dx, dy);
+    await expect.poll(() => stopNames(page)).toEqual([names[2], names[3], names[1], names[4], names[5]]);
+    await page.getByRole("button", { name: "Fermer", exact: true }).click();
+    await discardDraft(page);
+  });
 });
