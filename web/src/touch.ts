@@ -1,5 +1,10 @@
-/** The media query of `isTouchPrimary`: no hover, or a coarse primary pointer (the UI tests check their windows with it). */
-export const TOUCH_PRIMARY_QUERY = "(hover: none), (pointer: coarse)";
+/**
+ * The media query of `isTouchPrimary` (the UI tests check their windows with it): a coarse primary pointer, or one that
+ * cannot hover but points finely (a stylus). Not `(hover: none)` alone: a device with no pointer at all (`pointer: none`,
+ * a keyboard only) cannot hover either, and must keep the autofocus. Written with plain `and`, without `not (…)`, which
+ * older Safari versions on tablets do not read.
+ */
+export const TOUCH_PRIMARY_QUERY = "(pointer: coarse), (hover: none) and (pointer: fine)";
 
 /**
  * Whether the primary pointer of this device is a touch screen: the user points with a finger (a
@@ -15,6 +20,14 @@ export function isTouchPrimary(match?: (query: string) => { matches: boolean }):
   // globalThis, not window: the server's typecheck compiles the tests that import this file
   const ask = match ?? (globalThis as { matchMedia?: (query: string) => { matches: boolean } }).matchMedia?.bind(globalThis);
   return ask ? ask(TOUCH_PRIMARY_QUERY).matches : false;
+}
+
+/**
+ * On a touch screen, gives a pressed button the focus a tap does not always give it (Safari): the field it opens takes no
+ * autofocus there, so the focus stays on the button instead of falling back to the page. For a button's onClick.
+ */
+export function focusOnTouch(event: { currentTarget: { focus: (options?: { preventScroll?: boolean }) => void } }): void {
+  if (isTouchPrimary()) event.currentTarget.focus({ preventScroll: true });
 }
 
 

@@ -743,6 +743,9 @@ export function StagePlan({
   const drawDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (pending || (e.pointerType === "mouse" && e.button !== 0)) return;
     svg.current?.focus({ preventScroll: true });
+    // a tap sends a mousedown after the finger lifts, which would take the focus back from the name form the tap just
+    // opened (closing a polygon); the plan has it from the line above already
+    if (e.pointerType === "touch") e.preventDefault();
     const p = onGrid(eventToStage(e));
     // a finger has no hover: no cursor left behind where it lifted
     if (e.pointerType !== "touch") setCursor(p);

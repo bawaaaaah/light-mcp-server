@@ -24,7 +24,7 @@ import { showLockToast } from "./MotionLockButton";
 import { SwatchPicker } from "./SwatchPicker";
 import { Versions } from "./Versions";
 import { XyPad } from "./XyPad";
-import { isTouchPrimary } from "../touch";
+import { focusOnTouch, isTouchPrimary } from "../touch";
 
 interface RefreshReply {
   position: PositionRow;
@@ -173,7 +173,7 @@ export function PositionsPanel({ onError }: { onError: (message: string) => void
                 )}
                 {may("show:write") && (
                   <>
-                    <button className="position-edit" aria-label={w.editing.replace("{name}", () => p.name)} aria-expanded={editing === p.id} onClick={() => setEditing(editing === p.id ? null : p.id)}>
+                    <button className="position-edit" aria-label={w.editing.replace("{name}", () => p.name)} aria-expanded={editing === p.id} onClick={(e) => (focusOnTouch(e), setEditing(editing === p.id ? null : p.id))}>
                       {w.edit}
                     </button>
                     {p.kind === "pantilt" && (

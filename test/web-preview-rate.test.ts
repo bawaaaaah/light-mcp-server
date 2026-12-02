@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import { flashRate, shouldFreeze, stepSeconds, type RateTiming } from "../web/src/preview-rate.js";
-import { isTouchPrimary, prefersReducedMotion } from "../web/src/touch.js";
+import { isTouchPrimary, prefersReducedMotion, TOUCH_PRIMARY_QUERY } from "../web/src/touch.js";
 
 const timing = (every: RateTiming["every"], order = "loop", attack = 0): RateTiming => ({ every, attack, order });
 const steps = (n: number) => Array.from({ length: n }, () => []);
@@ -66,7 +66,23 @@ describe("preview before launch: a touch screen as the primary pointer", () => {
     const asked: string[] = [];
     const match = (query: string) => (asked.push(query), { matches: true });
     expect(isTouchPrimary(match)).to.equal(true);
-    expect(asked).to.deep.equal(["(hover: none), (pointer: coarse)"]);
+    expect(asked).to.deep.equal([TOUCH_PRIMARY_QUERY]);
+  });
+
+  it("tells a finger or a stylus from a mouse, and from a device with no pointer at all (a keyboard only)", () => {
+    // the browser's answer for a device's primary pointer: a comma-separated list of `(feature: value)` joined by `and`
+    const device = (pointer: "none" | "coarse" | "fine", hover: "none" | "hover") => (query: string) => ({
+      matches: query.split(",").some((alternative) =>
+        alternative.split(" and ").every((condition) => {
+          const [, feature, value] = /^\s*\((pointer|hover): (\w+)\)\s*$/.exec(condition) ?? [];
+          if (!feature) throw new Error(`not understood: ${condition}`);
+          return (feature === "pointer" ? pointer : hover) === value;
+        })),
+    });
+    expect(isTouchPrimary(device("coarse", "none")), "a phone or a tablet").to.equal(true);
+    expect(isTouchPrimary(device("fine", "none")), "a stylus").to.equal(true);
+    expect(isTouchPrimary(device("fine", "hover")), "a mouse").to.equal(false);
+    expect(isTouchPrimary(device("none", "none")), "a keyboard only").to.equal(false);
   });
 
   it("answers false when the browser says the pointer is a mouse", () => {

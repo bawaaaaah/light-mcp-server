@@ -1,7 +1,7 @@
 import { useState, type ReactElement } from "react";
 import { cmd } from "../api";
 import { useT } from "../i18n-context";
-import { useBoxFocus, useFloatingMenu } from "./menu";
+import { useBoxFocus, useFloatingMenu, useMenuFocus } from "./menu";
 import { folderLabel } from "../../../src/plugins/light/show/folders.js";
 import { askConfirm } from "./AskConfirm";
 import { isTouchPrimary } from "../touch";
@@ -15,6 +15,8 @@ import { isTouchPrimary } from "../touch";
 export function FolderMenu({ folder, at, onChanged, onClose }: { folder: string; at: { x: number; y: number }; onChanged: () => void; onClose: () => void }): ReactElement {
   const t = useT();
   const { box, style } = useFloatingMenu(at, onClose);
+  // Tab stays inside; the focus goes back to the folder's row on close
+  const trap = useMenuFocus(box);
   const [mode, setMode] = useState<"idle" | "rename" | "sub">("idle");
   const [name, setName] = useState("");
   const [error, setError] = useState("");
@@ -28,7 +30,7 @@ export function FolderMenu({ folder, at, onChanged, onClose }: { folder: string;
     void act(cmd(mode === "sub" ? "show.folder.create" : "show.folder.rename", mode === "sub" ? { folder: v } : { from: folder, to: v }));
   };
   return (
-    <div ref={box} className="widget-menu" role="dialog" tabIndex={-1} aria-label={t.folder} style={style} onContextMenu={(e) => e.preventDefault()}>
+    <div ref={box} className="widget-menu" role="dialog" tabIndex={-1} aria-label={t.folder} style={style} onContextMenu={(e) => e.preventDefault()} onKeyDown={trap}>
       <h3>{folderLabel(folder)}</h3>
       {mode === "idle" ? (
         <div className="row">

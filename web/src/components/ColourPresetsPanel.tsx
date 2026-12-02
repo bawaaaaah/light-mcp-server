@@ -14,7 +14,7 @@ import { quoted } from "../typography";
 import { confirmDelete } from "./confirmDelete";
 import { screenHex } from "./ColourFavorites";
 import { Versions } from "./Versions";
-import { isTouchPrimary } from "../touch";
+import { focusOnTouch, isTouchPrimary } from "../touch";
 
 const fill = (text: string, name: string) => text.replace("{name}", () => name);
 
@@ -86,7 +86,7 @@ export function ColourPresetsPanel({ onError }: { onError: (message: string) => 
                   >
                     <span aria-hidden="true">{p.favorite !== undefined ? "★" : "☆"}</span>
                   </button>
-                  <button className="colour-edit" aria-expanded={editing === p.id} aria-label={fill(w.editing, p.name)} onClick={() => setEditing(editing === p.id ? null : p.id)}>
+                  <button className="colour-edit" aria-expanded={editing === p.id} aria-label={fill(w.editing, p.name)} onClick={(e) => (focusOnTouch(e), setEditing(editing === p.id ? null : p.id))}>
                     {w.edit}
                   </button>
                   <button className="ghost colour-delete" aria-label={fill(w.deleteName, p.name)} title={fill(w.deleteName, p.name)} onClick={() => void confirmDelete("colour", p.id, p.name, t).catch(fail)}>

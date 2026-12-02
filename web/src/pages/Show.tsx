@@ -26,7 +26,7 @@ import { ColourPresetsPanel } from "../components/ColourPresetsPanel";
 import { themeLabel, themesOf, type KnowledgeMoods } from "../themes";
 import { kindHelpId, launchNotes, SubLookMarks, SubLookWarnings, type LookLaunch, type LookLinkStatus } from "../components/SubLookStatus";
 import { askConfirm } from "../components/AskConfirm";
-import { isTouchPrimary } from "../touch";
+import { focusOnTouch, isTouchPrimary } from "../touch";
 
 interface Look extends LookLinkStatus {
   id: string;
@@ -772,7 +772,7 @@ export function ShowPage(): ReactElement {
               setEditing(picked === "colour" ? newLook(canvas) : newPartialLook(canvas, picked, t.partial.names[picked]));
             }}
           />{" "}
-          <button className="ghost" title={t.folderCreateHelp} aria-pressed={folderBar} onClick={() => setFolderBar(!folderBar)}>
+          <button className="ghost" title={t.folderCreateHelp} aria-pressed={folderBar} onClick={(e) => (focusOnTouch(e), setFolderBar(!folderBar))}>
             📁 {t.newFolder}
           </button>
         </h2>
