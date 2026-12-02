@@ -1,5 +1,5 @@
-import { devices, webkit, type Browser, type Page } from "@playwright/test";
-import { expect, NO_NATIVE_DIALOG, test, watchNativeDialogs, type NativeDialogWatch } from "./fixtures.js";
+import { devices, type Browser, type Page } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
 import { openPage } from "./nav.js";
 
 /**
@@ -8,22 +8,27 @@ import { openPage } from "./nav.js";
  * backdrop or a swipe, the focus kept inside and handed back to ☰, « ◉ Live » fixed at the bottom of the other
  * pages, « Compte » in place of ☰ for a volunteer.
  */
-test.use({ trace: "off", screenshot: "off" });
+// the worker's browser is WebKit for this spec: its contexts are watched for native dialogs like any other spec's
+test.use({ browserName: "webkit", trace: "off", screenshot: "off" });
 test.setTimeout(90_000);
 const base = `http://127.0.0.1:${process.env.UI_PORT ?? 8799}`;
 let browser: Browser;
-// a browser of this spec's own: the shared fixture does not see its contexts, they are watched here, checked after each test
-let natives: NativeDialogWatch;
-test.beforeAll(async () => {
-  browser = await webkit.launch();
-  natives = watchNativeDialogs(browser);
+test.beforeAll(({ browser: workerBrowser }) => {
+  browser = workerBrowser;
 });
-test.afterEach(() => {
-  expect(natives.natives.splice(0), NO_NATIVE_DIALOG).toEqual([]);
-});
-test.afterAll(async () => {
-  natives.stop();
-  await browser.close();
+
+test("the worker's browser is WebKit, and a native dialog in it is caught by the shared fixture", async ({ nativeDialogs }) => {
+  expect(browser.browserType().name()).toBe("webkit");
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    await page.setContent("<body></body>");
+    expect(await page.evaluate(() => confirm("Vraiment ?"))).toBe(false);
+  } finally {
+    await context.close();
+  }
+  expect(nativeDialogs).toEqual(["confirm: Vraiment ?"]);
+  nativeDialogs.length = 0;
 });
 
 async function open(device: string, user: string, pin: string, viewport?: { width: number; height: number }): Promise<Page> {

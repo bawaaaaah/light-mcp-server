@@ -68,7 +68,8 @@ export function expectNoNativeDialog(natives: readonly string[]): void {
  * the record is emptied. A dialog after the last test (an `afterAll`) fails the worker's teardown.
  *
  * A test that provokes a native dialog on purpose reads `nativeDialogs` and empties it once it has checked it. A spec that
- * launches a browser of its own watches it with `watchNativeDialogs` (nav-drawer.spec.ts).
+ * needs another engine asks for it with `test.use({ browserName })` (nav-drawer.spec.ts) rather than launching a browser of
+ * its own, which nothing would watch.
  */
 export const test = base.extend<{ nativeDialogs: string[] }, { dialogWatch: NativeDialogWatch }>({
   dialogWatch: [
