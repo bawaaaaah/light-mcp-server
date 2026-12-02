@@ -38,7 +38,7 @@ Groupe {
 - **Une fixture dans plusieurs groupes** : les facteurs se multiplient. Une option par groupe permet de prendre le minimum.
 - **Attribut mis à l'échelle** :
   - par défaut, l'**intensité** (dimmer, ou composantes couleur pour les fixtures sans dimmer) ;
-  - en option : **UV seul**, **taille** ou **vitesse d'effet** (master de vitesse façon Wolfmix).
+  - en option : **UV seul**, **taille** ou **vitesse d'effet** (master de vitesse façon contrôleur matériel de performance).
 - **Contrôles** : fader avec courbe (linéaire ou « audio »), **mute** (on retrouve la valeur en démutant), **flash** (100 % momentané), solo en option.
 - **Groupe de faders avec master** : un groupe de widgets faders peut recevoir **sur demande** un master qui met les faders du groupe à l'échelle proportionnellement. C'est la forme simple, sans hiérarchie à configurer.
 

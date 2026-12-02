@@ -28,27 +28,27 @@ Le **tempo d'exécution n'est jamais persisté** dans les définitions. QLC+ fig
 - **Effet par forme d'onde** (voir plus bas).
 - **Cue stack** :
   - pas avec fade in, fade out, hold, delay et easing par pas et par attribut ;
-  - **tracking** (une valeur reste tant qu'un cue ne la change pas) et **release** d'attributs (Onyx) ;
+  - **tracking** (une valeur reste tant qu'un cue ne la change pas) et **release** d'attributs (logiciel de pupitre) ;
   - commandes GO, BACK, PAUSE et saut.
 - **Collection** : lance plusieurs fonctions ensemble.
 - **Matrice** : motifs pixel (plasma, fire, bars, gradient) sur un canevas grille.
 
-Les fonctions restent **paramétriques** : elles ne sont jamais « cuites » en chaser, contrairement à Daslight, et restent éditables pendant qu'elles jouent. Elles peuvent agir sur **n'importe quel attribut** (zoom, gobo, iris, pan…), pas seulement RGB et dimmer.
+Les fonctions restent **paramétriques** : elles ne sont jamais « cuites » en chaser, contrairement à un logiciel de contrôle DMX grand public, et restent éditables pendant qu'elles jouent. Elles peuvent agir sur **n'importe quel attribut** (zoom, gobo, iris, pan…), pas seulement RGB et dimmer.
 
 ## Modèle à pas (techniques)
 - Une suite de **pas**. Chaque pas donne un état du canevas (couleurs, masque, valeurs absolues ou relatives).
 - **Attaque** : le rapport fondu/durée d'un pas, de 0 à 100 %.
   - **« Claque »** (≈ 0 %) : bord franc puis maintien. C'est ce qui rend une section nerveuse **sans strobe**.
   - **« Respire »** (100 %) : fondu continu.
-- **Width** façon grandMA3 : la durée de transition en % de temps (0 % = saut, 100 % = un temps, 200 % = deux temps).
+- **Width** façon console haut de gamme : la durée de transition en % de temps (0 % = saut, 100 % = un temps, 200 % = deux temps).
 - **Cadence** :
   - durée commune ou **par pas** (mélange voulu de maintiens, par exemple pour la pluie ou l'orage) ;
   - **profils de cadence** nommés : multiple de temps (×½, ×1, ×2, 1 mesure) + attaque ;
   - les machines (brume) et les flashs sont marqués **hors tempo**.
 - **Ordres** : Loop, PingPong, Random, **aléatoire pondéré** (un réservoir de pas avec poids, base de l'orage probabiliste).
-- **Aléatoire sur les choix** (v1), comme l'ordre Random des pas : la **palette** peut tirer la couleur de chaque bloc au hasard (`random`) ; l'**onde** et le **Move FX** peuvent distribuer leur décalage dans un **ordre mélangé** (`shuffle`, le « shuffle » de grandMA3) plutôt que le long du canevas ; le Move FX a une forme **`aleatoire`**. Tout tirage est **déterministe** (graine tirée du look) : un look rejoue toujours de la même façon, comme l'ordre Random, et la répétition ou l'auto-test restent reproductibles.
+- **Aléatoire sur les choix** (v1), comme l'ordre Random des pas : la **palette** peut tirer la couleur de chaque bloc au hasard (`random`) ; l'**onde** et le **Move FX** peuvent distribuer leur décalage dans un **ordre mélangé** (`shuffle`, le « shuffle » des consoles haut de gamme) plutôt que le long du canevas ; le Move FX a une forme **`aleatoire`**. Tout tirage est **déterministe** (graine tirée du look) : un look rejoue toujours de la même façon, comme l'ordre Random, et la répétition ou l'auto-test restent reproductibles.
 - **Pas 0 d'entrée** : fondu d'arrivée optionnel, quelle que soit la cadence ensuite.
-- **Boucle de N mesures** (SoundSwitch) : repart toujours sur le premier temps de la mesure.
+- **Boucle de N mesures** (logiciel d'éclairage pour DJ) : repart toujours sur le premier temps de la mesure.
 
 ### Bibliothèque de techniques (presets paramétrables, v1)
 | Technique | Principe |
@@ -65,7 +65,7 @@ Les fonctions restent **paramétriques** : elles ne sont jamais « cuites » en 
 | Flamme | scintillement aléatoire chaud, maintiens très courts |
 | Flash maison | pas blancs courts, **substitut du strobe** sans toucher au canal strobe |
 
-**Préréglages façon Wolfmix** : Colour FX (rainbow, sparkle, fever), Move FX (pan, tilt, circle, figure‑8, magic carpet) et Beam FX (chase, wave, heartbeat). Ils sont construits sur ces deux modèles, avec **deux couches A et B combinables** par module.
+**Préréglages façon contrôleur matériel de performance** : Colour FX (rainbow, sparkle, fever), Move FX (pan, tilt, circle, figure‑8, magic carpet) et Beam FX (chase, wave, heartbeat). Ils sont construits sur ces deux modèles, avec **deux couches A et B combinables** par module.
 
 ### Blanc automatique (T42)
 
@@ -230,7 +230,7 @@ Un seul endroit décide, pour chaque lyre, **axe par axe** (pan et tilt ont chac
 
 ## Effets par forme d'onde
 - **Formes** : sine, triangle, saw, ramp, square (PWM), random, step, courbe custom (points ou bezier).
-- **Paramètres** : vitesse (Hz ou fraction de BPM), taille, offset, **phase et spread** ; répartition en groups, blocks, wings, shuffle (grandMA3) ; direction (avant, arrière, rebond, aléatoire) ; ordre (patch, groupe, canevas, ou spatial selon X/Y/Z/radial) ; fade-in/out de l'effet.
+- **Paramètres** : vitesse (Hz ou fraction de BPM), taille, offset, **phase et spread** ; répartition en groups, blocks, wings, shuffle (console haut de gamme) ; direction (avant, arrière, rebond, aléatoire) ; ordre (patch, groupe, canevas, ou spatial selon X/Y/Z/radial) ; fade-in/out de l'effet.
 
 ## Exclusivité et conflits
 - L'exclusivité est portée par les **groupes exclusifs** ([groups-masters](groups-masters.md)) : un look lancé relâche les autres membres du groupe.

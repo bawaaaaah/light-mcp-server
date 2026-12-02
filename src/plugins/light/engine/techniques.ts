@@ -44,7 +44,7 @@ export const TechniqueSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("flamme"), colors: z.array(z.string()).min(1), steps: z.number().int().min(2).default(9) }),
   z.object({ kind: z.literal("flash"), color: z.string().default("#ffffff"), steps: z.number().int().min(1).default(4) }),
   /**
-   * Waveform effect (grandMA-like phaser on colour level): each cell's level follows a waveform;
+   * Waveform effect (high-end-console-like phaser on colour level): each cell's level follows a waveform;
    * `spread` = phase spread across the canvas in cycles, `blocks` groups cells, `wings` mirrors the
    * phase from the centre. `resolution` frames per cycle — the player's cadence sets the speed
    * (e.g. every 1/4 beat × 16 frames = one cycle per 4 beats).
@@ -58,7 +58,7 @@ export const TechniqueSchema = z.discriminatedUnion("kind", [
     blocks: z.number().int().min(1).default(1),
     wings: z.boolean().default(false),
     reverse: z.boolean().default(false),
-    /** The blocks take their phase in a shuffled order rather than along the canvas (grandMA « shuffle »). */
+    /** The blocks take their phase in a shuffled order rather than along the canvas (high-end console « shuffle »). */
     shuffle: z.boolean().optional(),
     resolution: z.number().int().min(2).max(64).default(16),
   }),

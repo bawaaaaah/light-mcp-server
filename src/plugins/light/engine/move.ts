@@ -1,5 +1,5 @@
 /**
- * Move FX for moving heads (docs/specs/engine-effects-timing.md, « Move FX » à la Wolfmix): a shape
+ * Move FX for moving heads (docs/specs/engine-effects-timing.md, « Move FX » like a performance controller): a shape
  * drawn in pan/tilt around a centre, one cycle per `every`, with the phase spread across the
  * fixtures (spread = cycles from the first to the last fixture, so 1 = a full rolling wave).
  *
@@ -30,7 +30,7 @@ export type RestPosition = z.infer<typeof RestPositionSchema>;
 
 export const MoveSchema = z.object({
   /**
-   * fixe = static position (position preset); tapis = Wolfmix « magic carpet » (tilt wave, spread 1 by
+   * fixe = static position (position preset); tapis = « magic carpet » (tilt wave, spread 1 by
    * default); aleatoire = each head glides to a new point drawn in the box every cycle.
    */
   shape: z.enum(["fixe", "cercle", "huit", "pan", "tilt", "tapis", "aleatoire"]).default("fixe"),
@@ -43,7 +43,7 @@ export const MoveSchema = z.object({
   /** Mirror the phase from the centre of the row (symmetric moves). */
   wings: z.boolean().default(false),
   reverse: z.boolean().default(false),
-  /** The heads take their phase in a shuffled order rather than along the row (grandMA « shuffle »). */
+  /** The heads take their phase in a shuffled order rather than along the row (high-end console « shuffle »). */
   shuffle: z.boolean().optional(),
   /** Static pan fan across the row: first fixture −fan, last +fan (fractions of the travel). */
   fan: z.number().min(-0.5).max(0.5).default(0),

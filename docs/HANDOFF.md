@@ -142,7 +142,7 @@ Fichiers à déposer (hors git) : définitions `.qxf` dans `data/fixtures/`, wor
 - Lumière de scène avec des **chants** : setlists, sections, presets de chant.
 - **Ableton Live 12 Standard** (bus IAC, MIDI clock, racks générés), AbleSet.
 - Utilise aujourd'hui **QLC+**, avec des `.qxw` générés par scripts, `make` et git, et des tests MIDI de bout en bout. Utilise déjà des agents IA pour générer ses configurations.
-- Connaît Daslight et la Wolfmix. Veut la souplesse de l'un et le côté « performance » de l'autre.
+- Connaît un logiciel de contrôle DMX grand public et un contrôleur matériel de performance. Veut la souplesse de l'un et le côté « performance » de l'autre.
 - Veut que l'IA comprenne la scène, et une doc soignée.
 
 ## Décisions

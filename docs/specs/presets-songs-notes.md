@@ -11,7 +11,7 @@ Tout objet a un `name`, des `tags` (humeur, usage, saison, couleur dominante), u
 ## Palettes
 - Jeux nommés de 1 à 16 couleurs (RGB, avec W, A et UV optionnels).
 - **Par référence** : modifier une palette met à jour tout ce qui l'utilise. Un détachement explicite permet de figer une copie. QLC+ ne permettait pas de réutiliser les couleurs.
-- **Palette de 20 couleurs statiques par groupe** (Wolfmix), en plus des palettes globales.
+- **Palette de 20 couleurs statiques par groupe** (contrôleur matériel de performance), en plus des palettes globales.
 
 ## Presets de couleur (T41)
 Décisions de l'utilisateur du 2026-11-16 ([decisions](../decisions.md)).
@@ -28,7 +28,7 @@ Décisions de l'utilisateur du 2026-11-16 ([decisions](../decisions.md)).
 - Un preset est un **modèle** : une technique, un effet ou un look, avec des emplacements à remplir : palette, cible (canevas, groupe ou rôle), profil de cadence, taille, spread.
 - On l'instancie en remplissant les emplacements, par exemple « Palette qui tourne » + palette « Intime bleu/ambre » + canevas « fond ».
 - Banque globale et **banques par chant** (par référence ou par copie).
-- **Presets automatiques** (Wolfmix, v1) : dès le patch et le canevas définis, on génère des palettes de base et les techniques principales appliquées au canevas du lieu. Le premier allumage est immédiat.
+- **Presets automatiques** (contrôleur matériel de performance, v1) : dès le patch et le canevas définis, on génère des palettes de base et les techniques principales appliquées au canevas du lieu. Le premier allumage est immédiat.
   - `show.autopresets` (bouton « ★ Presets automatiques » de la page Show) : 6 palettes tirées de la base de connaissances (blanc chaud, intime, calme, joie, fête, force) et 6 looks qui les utilisent **par référence** (plat, respiration, onde, palette qui tourne, damier, creux), cadences et attaques selon l'énergie, dans un groupe exclusif ; le blanc chaud devient le look de secours si le show n'en a pas.
   - Proposition d'abord ; les éléments `auto-*` déjà présents ne sont **jamais écrasés** (les retouches survivent à une nouvelle génération).
 
@@ -134,7 +134,7 @@ Chant {
 ## Tests
 - Palettes par référence et détachement.
 - Instanciation de presets, presets automatiques sur un canevas.
-- Sérialisation aller-retour de tous les types (SoundSwitch perdait des données de presets).
+- Sérialisation aller-retour de tous les types (un logiciel d'éclairage pour DJ perdait des données de presets).
 - Timeline suivie par une clock simulée et SPP.
 - Grille : section hors famille signalée.
 - Import d'un `.qxw` d'exemple neutre, reconstruction reconnue sur les techniques connues, mode hybride.

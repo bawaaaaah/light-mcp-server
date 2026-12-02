@@ -40,7 +40,7 @@ import { say } from "../../../core/lang.js";
 import { registerShowLint } from "./show-lint.js";
 
 /**
- * Automatic presets (docs/specs/presets-songs-notes.md, Wolfmix): base palettes from the knowledge
+ * Automatic presets (docs/specs/presets-songs-notes.md, performance controller): base palettes from the knowledge
  * base and one look per main technique, so a new venue lights up at once. Moods, techniques and
  * cadences are chosen to cover the energies: posé, dynamique, survolté.
  */
