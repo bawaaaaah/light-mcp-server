@@ -4574,7 +4574,7 @@ test("venue: export a definition as a .qxf, from the library and from a fixture'
   const [file] = await Promise.all([page.waitForEvent("download", { timeout: 10_000 }), library.getByRole("button", { name: "Exporter le .qxf" }).click({ timeout: 5_000 })]);
   expect(file.suggestedFilename()).toBe("Test-Wash-Zones.qxf");
   expect((await downloadedBytes(file)).toString("utf8")).toBe(original);
-  await expect(library.getByRole("status")).toContainText("Test-Wash-Zones.qxf téléchargé.");
+  await expect(library.getByRole("status")).toContainText("Téléchargement de Test-Wash-Zones.qxf demandé.");
   // the fixture's menu, with the corrections: the deduced heads written, said
   await page.locator("tr", { hasText: "Wash qxf" }).click({ button: "right" });
   const menu = page.getByRole("dialog", { name: "Réglages de l'appareil" });
