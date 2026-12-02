@@ -401,6 +401,50 @@ describe("look.frames: the look editor's visualizer (Visualiser)", () => {
       expect(all.samples).to.have.length(4);
     });
 
+    it("refuses before any frame a random draw that went too far: a chase playing long since (live), a path with its own cadence", () => {
+      const { show, clock } = stage();
+      const random = (id: string) => LookSchema.parse({ id, name: id, canvas: "rangee", technique: { kind: "palette", colors: ["#ff0000", "#00ff00", "#0000ff"] }, timing: { every: { seconds: 0.02 }, order: "random" } });
+      show.looks.put(random("ancien"));
+      show.go("ancien");
+      clock.now += 500_000; // 25 000 steps drawn since
+      expect(() => show.sampleLook(draft(), [0.5], { mode: "live", budgetMs: Infinity })).to.throw(/hasard|random/);
+      expect(() => show.sampleLook(draft(), [0.5], { budgetMs: Infinity })).to.not.throw(); // alone: it does not play
+      const stops = [{ axes: { common: { pan: 0.3, tilt: 0.3 } } }, { axes: { common: { pan: 0.7, tilt: 0.6 } } }, { axes: { common: { pan: 0.5, tilt: 0.9 } } }];
+      const path = look({ shape: "fixe", every: { seconds: 0.1 }, at: { path: { stops, order: "random" } } }, { kind: "plat", color: "#ffffff" });
+      expect(() => show.sampleLook(path, [1000], { budgetMs: Infinity })).to.not.throw(); // 10 000 stops
+      expect(() => show.sampleLook(path, [2500], { budgetMs: Infinity })).to.throw(/hasard|random/); // 25 000
+    });
+
+    it("counts the preparation in its budget: past it, the colour wheel's run-up is left out", () => {
+      const { show } = stage(); // spot16 and spot8 have a colour wheel: a run-up before a window that starts later
+      let calls = 0;
+      let cpu = 0;
+      const out = show.sampleLook(draft(), [1.5, 1.6], { budgetMs: 8, cpuNow: () => (calls++, (cpu += 10)) });
+      expect(out.partial).to.equal(true);
+      expect(out.samples.map((x) => x.at)).to.deep.equal([1.5]);
+      expect(calls).to.equal(3); // the start, after the launch frame (over: no run-up), after the frame asked
+    });
+
+    it("reads each frame within the same budget", () => {
+      const { show } = stage();
+      let cpu = 0;
+      const out = show.sampleLook(draft(), [0.1, 0.2, 0.3], { budgetMs: 8, cpuNow: () => cpu, read: (x) => ((cpu += 10), x.at) });
+      expect(out.partial).to.equal(true);
+      expect(out.samples).to.deep.equal([0.1]);
+    });
+
+    it("live, over the look already playing: its sub-looks reconciled as an edit does (one dropped from the draft lets go)", () => {
+      const { venue, show } = stage();
+      show.looks.put(LookSchema.parse({ id: "enfant", name: "Enfant", canvas: "rangee", technique: { kind: "pas", steps: [["", "", "#00ff00"]] } }));
+      const parent = LookSchema.parse({ id: "brouillon", name: "Brouillon", canvas: "rangee", technique: { kind: "pas", steps: [["#ff0000", "", ""]] }, subLooks: [{ look: "enfant" }] });
+      show.looks.put(parent);
+      show.go("brouillon");
+      const par = (l: Look) => readLookFrame(venue, show.sampleLook(l, [0.5], { mode: "live", budgetMs: Infinity }).samples[0]!, []).fixtures.par!.colors;
+      expect(par(parent)).to.deep.equal(["#00ff00"]);
+      expect(par({ ...parent, subLooks: undefined } as Look)).to.deep.equal(["#000000"]);
+      expect(show.activeLooks().sort()).to.deep.equal(["brouillon", "enfant"]); // the real playback untouched
+    });
+
     it("refuses a random order asked too far instead of drawing every step", () => {
       const { show } = stage();
       const random = look(undefined, { kind: "palette", colors: ["#ff0000", "#00ff00", "#0000ff"] }, { every: { seconds: 0.02 }, order: "random" });

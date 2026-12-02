@@ -83,7 +83,7 @@ export const SAMPLE_BUDGET_MS = 8;
 export const SAMPLE_MAX_STEPS = 20_000;
 
 /** How `ShowRuntime.sampleLook` plays a look in memory (docs/specs/ui-dashboards.md, « Visualiser »). */
-export interface LookSampleOptions {
+export interface LookSampleOptions<R = LookSample> {
   /** « Seul » (default): alone and at full; « Avec ce qui joue »: over what plays now, as `go` would launch it. */
   mode?: "alone" | "live";
   /** Live: the seconds since its launch the viewer is at (the launch is put that long ago). */
@@ -93,6 +93,8 @@ export interface LookSampleOptions {
   budgetMs?: number;
   /** The CPU clock of the budget (ms), injectable. */
   cpuNow?: () => number;
+  /** Reads each frame inside the budget (look.frames decodes it); `fixtures`: those of the looks launched. */
+  read?: (sample: LookSample, fixtures: ReadonlySet<string>) => R;
 }
 
 /** One frame of a look played in memory. */
@@ -2407,12 +2409,13 @@ export class ShowRuntime {
    * `untouched`: the fixtures of the canvases of the look and of the sub-looks it launched that none of them gives
    * anything on that frame (no cell painted, a fixture left to the others by `fixtureColour`, no raw channel, not moved).
    * `step`: the colour step the look plays (0-based), for a look of more than one. A CPU budget (`budgetMs` on `cpuNow`,
-   * SAMPLE_BUDGET_MS by default) cuts the frames asked after it (one at least is made): `partial`. A random or weighted
+   * SAMPLE_BUDGET_MS by default) covers the launch, the wheel's run-up (left out once past it), each frame and its reading
+   * (`read`, given the fixtures of the looks launched): the frames asked after it are cut (one at least is made), `partial`. A random or weighted
    * order asked further than SAMPLE_MAX_STEPS steps is refused rather than drawn. `bpm`: the tempo the frames are timed
    * at (given, or the clock's, read without moving it). `fixtures`: those of the canvases, raw channels and moves of the
    * looks launched (the draft and its sub-looks).
    */
-  sampleLook(look: Look, seconds: readonly number[], opts: LookSampleOptions = {}): { bpm: number; partial: boolean; fixtures: string[]; samples: LookSample[] } {
+  sampleLook<R = LookSample>(look: Look, seconds: readonly number[], opts: LookSampleOptions<R> = {}): { bpm: number; partial: boolean; fixtures: string[]; samples: R[] } {
     this.store.assertAvailable();
     const live = opts.mode === "live";
     const universes = Math.max(1, ...this.venue.fixtures.list().map((f) => f.universe));
@@ -2443,32 +2446,52 @@ export class ShowRuntime {
         const walk = this.walk({}, t0, b0);
         walk.root = { id: look.id };
         const playing = this.active.get(look.id);
-        if (playing) this.rebuild(look, playing, walk);
-        else this.launch(look, walk, []);
-        const launched = [look.id, ...walk.started].flatMap((id) => {
+        if (playing) {
+          // live, the look already playing: rebuilt with its sub-looks reconciled, as an edit restarts it (restart)
+          walk.recheckLinks = true;
+          const a = this.rebuild(look, playing, walk);
+          const adopted = this.adoptLinks(a, walk, [look.id]);
+          this.retryBlocked(walk, [look.id]);
+          for (const link of playing.look.subLooks ?? []) if (!adopted.has(link.look)) this.unhold(look.id, link.look, walk);
+        } else this.launch(look, walk, []);
+        const launched = [...new Set([look.id, ...walk.started, ...(look.subLooks ?? []).map((link) => link.look)])].flatMap((id) => {
           const a = this.active.get(id);
           return a ? [a] : [];
         });
+        // every random or weighted draw a frame will make (the colour steps, a path with its own cadence; live, the looks
+        // that played long before too) is drawn in order from the first: one asked too far is refused before any frame
         const end = asked.at(-1) ?? 0;
-        for (const a of launched) {
-          const random = a.look.timing.order === "random" || a.look.timing.order === "weighted";
-          if (random && a.player.position(t0 + end * 1000, b0 + (end * bpm) / 60) > SAMPLE_MAX_STEPS)
-            throw new Error(say(`« ${a.look.name} » tire ses pas au hasard : trop loin pour l'aperçu, reprenez depuis le début`, `“${a.look.name}” draws its steps at random: too far for the preview, start again from the beginning`));
+        const [endMs, endBeats] = [t0 + end * 1000, b0 + (end * bpm) / 60];
+        const drawn = (order: string | undefined) => order === "random" || order === "weighted";
+        for (const { look: l, player: p } of this.claimingLooks(t0)) {
+          const path = l.move?.at?.path;
+          const steps = Math.max(drawn(l.timing.order) ? p.position(endMs, endBeats) : 0, path && drawn(path.order) && !path.syncColorSteps ? p.position(endMs, endBeats, l.move?.every) : 0);
+          if (steps > SAMPLE_MAX_STEPS)
+            throw new Error(say(`« ${l.name} » tire ses pas au hasard depuis trop longtemps pour l'aperçu : reprenez depuis le début, ou montrez-le seul`, `“${l.name}” has drawn its steps at random for too long for the preview: start again from the beginning, or show it alone`));
         }
         const { left, fixtures } = this.leftToOthers(launched.map((a) => ({ look: a.look, player: a.player })));
         const player = this.active.get(look.id)?.player;
-        const samples: LookSample[] = [];
+        const only = new Set(fixtures);
+        const samples: R[] = [];
         let partial = false;
+        let skipping = false;
         for (const s of times) {
+          // the budget covers the preparation too: past it, the wheel's run-up is left out, the frames asked go on
+          if (skipping && !wanted.has(s)) continue;
           const now = t0 + s * 1000;
           const beats = b0 + (s * bpm) / 60;
           const buffers = Array.from({ length: universes }, () => new Uint8Array(512));
           const errors = this.compose(buffers, now, beats, wheels, run);
           // live: the frames after the launch follow the layer's own course, as launchBounds plays them
           if (live) this.motion.ownCourse(run);
-          if (!wanted.has(s)) continue;
+          if (!wanted.has(s)) {
+            if (cpu() - started > budget) skipping = true;
+            continue;
+          }
           const stepPlayed = player && player.steps.length > 1 ? player.stepAt(Math.floor(Math.max(0, player.position(now, beats)))) : undefined;
-          samples.push({ at: s, ...(stepPlayed === undefined ? {} : { step: stepPlayed }), buffers, untouched: left(now, beats), errors: [...new Set(errors)] });
+          const sample: LookSample = { at: s, ...(stepPlayed === undefined ? {} : { step: stepPlayed }), buffers, untouched: left(now, beats), errors: [...new Set(errors)] };
+          // read within the same budget (look.frames decodes here)
+          samples.push(opts.read ? opts.read(sample, only) : (sample as R));
           if (s !== end && cpu() - started > budget) {
             partial = true;
             break;

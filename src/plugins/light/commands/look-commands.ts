@@ -269,10 +269,19 @@ export function registerLookCommands(common: ShowCommandScope): LookCommands {
       if (!venue.canvases.get(look.canvas)) throw new Error(say(`canevas inconnu : ${look.canvas}`, `unknown canvas: ${look.canvas}`));
       if (performance.now() < framesFreeAt) throw new CommandError("failed", say("Aperçu occupé : réessayer", "Preview busy: try again"));
       try {
-        const { bpm, partial, fixtures, samples } = show.sampleLook(look, windowTimes(window), { mode, at: window.at ?? window.from, ...(window.bpm === undefined ? {} : { bpm: window.bpm }) });
         const zones = show.zones.list();
-        const only = mode === "alone" ? new Set(fixtures) : undefined;
-        return { from: window.from, span: window.span, step: window.step, mode, bpm, partial, frames: samples.map((s) => readLookFrame(venue, s, zones, only)), errors: [...new Set(samples.flatMap((s) => s.errors))] };
+        const errors = new Set<string>();
+        // decoded inside the frame budget: « Seul » reads the fixtures of the look and its sub-looks only
+        const { bpm, partial, samples } = show.sampleLook(look, windowTimes(window), {
+          mode,
+          at: window.at ?? window.from,
+          ...(window.bpm === undefined ? {} : { bpm: window.bpm }),
+          read: (s, fixtures) => {
+            for (const e of s.errors) errors.add(e);
+            return readLookFrame(venue, s, zones, mode === "alone" ? fixtures : undefined);
+          },
+        });
+        return { from: window.from, span: window.span, step: window.step, mode, bpm, partial, frames: samples, errors: [...errors] };
       } finally {
         framesFreeAt = performance.now() + LOOK_FRAMES_GAP_MS;
       }
