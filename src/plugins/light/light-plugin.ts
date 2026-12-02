@@ -1,5 +1,5 @@
 import { assertDefinitionMigrationSettled } from "./data/definition-migration-journal.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { InstallationLightEffect, InstallMachine } from "./data/install-machine.js";
 /**
@@ -33,11 +33,10 @@ import { registerTargetCommands } from "./commands/target-commands.js";
 import { registerInstallCommands } from "./commands/install-commands.js";
 import { registerInstallRoutes } from "./commands/install-routes.js";
 import { registerDownloadCommands, registerDownloadRoute, type PreparedDownload } from "./commands/download-commands.js";
-import { ONE_TIME_TOKEN_TTL_MS } from "../../core/auth.js";
-import { OneTimeTokens } from "../../core/one-time-tokens.js";
+import { ONE_TIME_TOKEN_TTL_MS, OneTimeTokens } from "../../core/one-time-tokens.js";
 import { settingsOn } from "./data/show-folders.js";
 import { registerFixturePatchMove } from "./commands/fixture-patch-move.js";
-import { backupPath, registerFileCommands, sharedWith, showsOnVenueOrThrow, type FileServices } from "./commands/file-commands.js";
+import { registerFileCommands, sharedWith, showsOnVenueOrThrow, type FileServices } from "./commands/file-commands.js";
 import { registerFixtureModeCommands, showFolder } from "./commands/fixture-mode-commands.js";
 import { ActivityLog, commandNotice } from "./activity.js";
 import { PROMPTS, promptArgs } from "./mcp-prompts.js";
@@ -92,6 +91,11 @@ export type { MidiJournalEntry } from "./wiring/midi-wiring.js";
 export const PLUGIN_ID = "light";
 /** Downloads prepared and not yet taken, at most (the oldest goes first): each holds a whole file in memory. */
 const MAX_PENDING_DOWNLOADS = 8;
+/** Downloads one caller (a session, a key) may have waiting: past it their own oldest goes, never another caller's. */
+const PENDING_DOWNLOADS_PER_CALLER = 2;
+
+/** A stable, opaque key for a credential (per-caller quotas): never the credential itself. */
+const callerKey = (credential: string): string => createHash("sha256").update(credential, "utf8").digest("base64url").slice(0, 16);
 
 /** MCP tool name for a command: "dmx.set" → "light_dmx_set". */
 export const toolName = (command: string): string => `light_${command.replace(/\./g, "_")}`;
@@ -170,7 +174,7 @@ export class LightPlugin implements McpPlugin {
   constructor(private readonly opts: LightPluginOptions) {
     const dataRoot = opts.dataRoot ?? defaultDataRoot();
     assertDefinitionMigrationSettled(dataRoot);
-    this.downloads = new OneTimeTokens<PreparedDownload>(ONE_TIME_TOKEN_TTL_MS, opts.now ?? Date.now, MAX_PENDING_DOWNLOADS);
+    this.downloads = new OneTimeTokens<PreparedDownload>(ONE_TIME_TOKEN_TTL_MS, opts.now ?? Date.now, { max: MAX_PENDING_DOWNLOADS, perOwner: PENDING_DOWNLOADS_PER_CALLER });
     const parsed = LightConfigSchema.parse(opts.config?.get() ?? {});
     this.configCell = new ConfigCell(opts.standby === undefined ? parsed : { ...parsed, output: { ...parsed.output, standby: opts.standby } }, () => this.opts.config);
     const config = this.configCell;
@@ -584,7 +588,7 @@ export class LightPlugin implements McpPlugin {
   private invokeForCaller(name: string, args: unknown, origin: Origin, credential?: string, connection?: string, binary?: CommandContext["binary"], lifetime?: AbortSignal): Promise<unknown> {
     const who = this.opts.auth?.nameOf(credential);
     const role = this.opts.auth?.roleOf(credential)?.id;
-    const ctx: CommandContext = { origin, binary, can: (right) => (this.opts.auth ? this.opts.auth.can(credential, right) : true), ...(who ? { who } : {}), ...(role ? { role } : {}), ...(connection ? { connection } : {}) };
+    const ctx: CommandContext = { origin, binary, can: (right) => (this.opts.auth ? this.opts.auth.can(credential, right) : true), ...(who ? { who } : {}), ...(role ? { role } : {}), ...(connection ? { connection } : {}), ...(credential ? { caller: callerKey(credential) } : {}) };
     const auth = this.opts.auth;
     if (auth && (origin === "ui" || origin === "cli") && name.startsWith("library.edit.audition.")) {
       this.auditionReaders.set(ctx, required => {
@@ -744,7 +748,7 @@ export class LightPlugin implements McpPlugin {
             const can = (right: string) => token === undefined || !this.opts.auth || this.opts.auth.can(token, right);
             const who = token === undefined ? "stdio" : this.opts.auth?.nameOf(token);
             const role = token === undefined ? undefined : this.opts.auth?.roleOf(token)?.id;
-            const result = await this.commands.invoke(def.name, args, { origin: "mcp", can, ...(who ? { who } : {}), ...(role ? { role } : {}) });
+            const result = await this.commands.invoke(def.name, args, { origin: "mcp", can, ...(who ? { who } : {}), ...(role ? { role } : {}), ...(token !== undefined ? { caller: callerKey(token) } : {}) });
             return { content: [{ type: "text" as const, text: JSON.stringify(result ?? { ok: true }, null, 2) }] };
           } catch (err) {
             return { isError: true, content: [{ type: "text" as const, text: err instanceof Error ? err.message : String(err) }] };
@@ -921,12 +925,6 @@ export class LightPlugin implements McpPlugin {
       // keepMachine: the archive's intentions (ids, comma separated) whose twin of this machine is kept (T15b)
       const keep = typeof req.query.keepMachine === "string" ? req.query.keepMachine.split(",").filter(Boolean) : [];
       res.json({ restored: true, ...this.restoreArchive(bytes, policy.data, keep) });
-    });
-    router.get("/backups/:file", (req: Request, res: Response) => {
-      if (this.opts.auth && !this.opts.auth.can(credential(req), "show:write")) throw new HttpError(403, say("droit requis : show:write", "right required: show:write"));
-      const file = backupPath(this.dataRoot, String(req.params.file));
-      if (!file) throw new HttpError(404, say("sauvegarde inconnue", "unknown backup"));
-      res.download(file);
     });
   }
 

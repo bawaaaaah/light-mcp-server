@@ -34,7 +34,7 @@ describe("one-time tokens (WebSocket tickets, served downloads)", () => {
   });
 
   it("keeps at most `max` waiting, letting the oldest go first", () => {
-    const tokens = new OneTimeTokens<string>(30_000, () => now, 2);
+    const tokens = new OneTimeTokens<string>(30_000, () => now, { max: 2 });
     const first = tokens.issue("1");
     const second = tokens.issue("2");
     const third = tokens.issue("3");
@@ -42,6 +42,62 @@ describe("one-time tokens (WebSocket tickets, served downloads)", () => {
     expect(tokens.consume(first)).to.equal(undefined);
     expect(tokens.consume(second)).to.equal("2");
     expect(tokens.consume(third)).to.equal("3");
+  });
+
+  it("keeps at most `perOwner` per owner: one owner minting many never evicts another owner's token", () => {
+    const tokens = new OneTimeTokens<string>(30_000, () => now, { max: 8, perOwner: 2 });
+    const theirs = tokens.issue("other's", "b");
+    const mine = Array.from({ length: 6 }, (_, i) => tokens.issue(`mine ${i}`, "a"));
+    expect(tokens.size).to.equal(3);
+    expect(tokens.consume(theirs)).to.equal("other's");
+    // only my two latest are left, my oldest went first
+    expect(mine.map((t) => tokens.consume(t))).to.deep.equal([undefined, undefined, undefined, undefined, "mine 4", "mine 5"]);
+  });
+
+  describe("redeem: a replay window for the client that used the token first", () => {
+    const replay = 60_000;
+
+    it("serves the same client again within the window after the first use, then lets the token go", () => {
+      const tokens = new OneTimeTokens<string>(30_000, () => now);
+      const token = tokens.issue("file");
+      now += 30_000; // its last millisecond before the first use
+      expect(tokens.redeem(token, "me", replay)).to.equal("file");
+      now += replay; // the window counts from the first use, not from the issue
+      expect(tokens.redeem(token, "me", replay)).to.equal("file");
+      now += 1;
+      expect(tokens.redeem(token, "me", replay)).to.equal(undefined);
+      expect(tokens.size).to.equal(0);
+    });
+
+    it("refuses any other client once a first one used it, and keeps it for the first", () => {
+      const tokens = new OneTimeTokens<string>(30_000, () => now);
+      const token = tokens.issue("file");
+      expect(tokens.redeem(token, "me", replay)).to.equal("file");
+      expect(tokens.redeem(token, "someone else", replay)).to.equal(undefined);
+      expect(tokens.redeem(token, "me", replay)).to.equal("file");
+    });
+
+    it("refuses a token never used past its life, and an unknown or revoked one", () => {
+      const tokens = new OneTimeTokens<string>(30_000, () => now);
+      const late = tokens.issue("file");
+      const revoked = tokens.issue("file");
+      tokens.revoke(revoked);
+      expect(tokens.redeem(revoked, "me", replay)).to.equal(undefined);
+      expect(tokens.redeem("not-issued", "me", replay)).to.equal(undefined);
+      now += 30_001;
+      expect(tokens.redeem(late, "me", replay)).to.equal(undefined);
+    });
+
+    it("lets a used token go on sweep once its window closed", () => {
+      const tokens = new OneTimeTokens<string>(30_000, () => now);
+      tokens.redeem(tokens.issue("file"), "me", replay);
+      now += replay;
+      tokens.sweep();
+      expect(tokens.size).to.equal(1);
+      now += 1;
+      tokens.sweep();
+      expect(tokens.size).to.equal(0);
+    });
   });
 
   it("lets the expired ones go on sweep and on the next issue, keeping the valid ones", () => {

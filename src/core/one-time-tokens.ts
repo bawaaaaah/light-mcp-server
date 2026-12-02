@@ -1,43 +1,100 @@
 /**
- * Short-lived, single-use random tokens, each carrying a value: the WebSocket tickets (core/auth.ts) and the served
- * downloads (docs/specs/data-cli-sdk.md, « Téléchargements servis par le serveur »). A token is taken out of the store before
- * its expiry is checked, so it never answers twice, even late. The store only lives in memory, and nobody logs a
- * token: it is the credential of whoever holds the link.
+ * Short-lived random tokens, each carrying a value. The WebSocket tickets (core/auth.ts) and the served downloads
+ * (docs/specs/data-cli-sdk.md, « Téléchargements servis par le serveur ») are two instances of this mechanism.
+ *
+ * - `consume` is strict: a token answers once, taken out of the store before its expiry is checked (WebSocket tickets).
+ * - `redeem` opens a replay window (downloads): the first use marks the token for the client that used it, which may
+ *   use it again for `replayMs`; any other client is refused. A browser may read a download link twice (Safari's
+ *   « Download? » sheet), the link still never serves a second device.
+ *
+ * The store lives in memory only, and nobody logs a token: it is the credential of whoever holds the link.
  */
 import crypto from "node:crypto";
 
+/** A one-time token's life before its first use: WebSocket tickets and download links alike. */
+export const ONE_TIME_TOKEN_TTL_MS = 30_000;
+
+interface Entry<T> {
+  value: T;
+  /** Before the first use: when the link stops answering; after it: when the replay window closes. */
+  expiresAt: number;
+  owner?: string;
+  /** The client that used the token first (its fingerprint), once used through `redeem`. */
+  client?: string;
+}
+
+export interface OneTimeTokenLimits {
+  /** How many tokens may wait at once: the oldest goes first past it (each may hold a whole file). */
+  max?: number;
+  /** How many tokens one owner may have waiting: past it, that owner's oldest goes, never another owner's. */
+  perOwner?: number;
+}
+
 export class OneTimeTokens<T> {
-  private readonly entries = new Map<string, { value: T; expiresAt: number }>();
+  private readonly entries = new Map<string, Entry<T>>();
+  private readonly max: number;
+  private readonly perOwner: number;
 
   /**
-   * @param ttlMs how long a token answers after it is issued (its last millisecond included)
+   * @param ttlMs how long a token answers after it is issued, until its first use (its last millisecond included)
    * @param now the clock, injectable for tests
-   * @param max how many tokens may wait at once: the oldest goes first past it (each may hold a whole file)
    */
   constructor(
     private readonly ttlMs: number,
     private readonly now: () => number = Date.now,
-    private readonly max = Number.POSITIVE_INFINITY,
-  ) {}
+    limits: OneTimeTokenLimits = {},
+  ) {
+    this.max = limits.max ?? Number.POSITIVE_INFINITY;
+    this.perOwner = limits.perOwner ?? Number.POSITIVE_INFINITY;
+  }
 
-  /** A fresh token for `value`, valid `ttlMs`. Expired tokens are let go on the way. */
-  issue(value: T): string {
+  /** A fresh token for `value`, valid `ttlMs`. Expired tokens are let go on the way, then the owner's quota, then the global cap. */
+  issue(value: T, owner?: string): string {
     this.sweep();
+    if (owner !== undefined) {
+      const own = [...this.entries].filter(([, e]) => e.owner === owner).map(([key]) => key);
+      for (const key of own.slice(0, Math.max(0, own.length - this.perOwner + 1))) this.entries.delete(key);
+    }
     while (this.entries.size >= this.max) {
       const oldest = this.entries.keys().next();
       if (oldest.done) break;
       this.entries.delete(oldest.value);
     }
     const token = crypto.randomBytes(24).toString("base64url");
-    this.entries.set(token, { value, expiresAt: this.now() + this.ttlMs });
+    this.entries.set(token, { value, expiresAt: this.now() + this.ttlMs, ...(owner !== undefined ? { owner } : {}) });
     return token;
   }
 
-  /** The value of a token still valid, which is used up by this call; undefined for an unknown, used or expired one. */
+  /** The value of a token still valid, used up by this call; undefined for an unknown, used or expired one. */
   consume(token: string): T | undefined {
     const entry = this.entries.get(token);
     this.entries.delete(token);
     return entry && entry.expiresAt >= this.now() ? entry.value : undefined;
+  }
+
+  /**
+   * The value of a token for `client` (a fingerprint of who asks). The first use, within `ttlMs`, binds the token to
+   * that client for `replayMs`; the same client is answered again until then, any other one gets undefined.
+   */
+  redeem(token: string, client: string, replayMs: number): T | undefined {
+    const entry = this.entries.get(token);
+    if (!entry) return undefined;
+    const now = this.now();
+    if (entry.expiresAt < now) {
+      this.entries.delete(token);
+      return undefined;
+    }
+    if (entry.client === undefined) {
+      entry.client = client;
+      entry.expiresAt = now + replayMs;
+      return entry.value;
+    }
+    return entry.client === client ? entry.value : undefined;
+  }
+
+  /** Forgets a token at once (a download refused to the session that prepared it). */
+  revoke(token: string): void {
+    this.entries.delete(token);
   }
 
   /** Lets go of the expired tokens (and what they hold). */

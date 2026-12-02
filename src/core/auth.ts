@@ -18,7 +18,7 @@ import { BUILT_IN_ROLE_IDS, isBuiltInRoleId } from "./built-in-roles.js";
 import type { ConfigStore } from "./config-store.js";
 import { HttpError } from "./http-errors.js";
 import { say } from "./lang.js";
-import { OneTimeTokens } from "./one-time-tokens.js";
+import { ONE_TIME_TOKEN_TTL_MS, OneTimeTokens } from "./one-time-tokens.js";
 import { PIN_RE } from "./input-limits.js";
 
 export type AuthKind = "static" | "session" | "oauth";
@@ -150,8 +150,6 @@ export interface AuthMiddleware {
   nameOf(credential: string | undefined): string | undefined;
 }
 
-/** A WebSocket ticket's life; the light plugin's served downloads take the same 30 s (and the same store). */
-export const ONE_TIME_TOKEN_TTL_MS = 30_000;
 /** A session left unused this long ends; one in use is extended (see `sessionOf`). */
 const SESSION_TTL_MS = 12 * 3600_000;
 const SessionSchema = z.object({ hash: z.string(), userId: z.string(), expiresAt: z.number() });
@@ -173,6 +171,7 @@ export class AuthService implements AuthMiddleware {
   private masterGeneration = crypto.randomUUID();
   private authorizationRevision = 0;
   private resolveToken: ((token: string) => { userId?: string } | undefined) | undefined;
+  /** WebSocket tickets: the same one-time token mechanism as the served downloads, strictly single use (`consume`). */
   private readonly tickets = new OneTimeTokens<string>(ONE_TIME_TOKEN_TTL_MS, () => this.now());
   private installing = false;
   private readonly pinFailures = new Map<string, { count: number; resetAt: number }>();
