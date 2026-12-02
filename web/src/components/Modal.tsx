@@ -1,4 +1,4 @@
-import { useRef, type ReactNode, type ReactPortal } from "react";
+import { createContext, useContext, useEffect, useRef, type RefObject, type ReactNode, type ReactPortal } from "react";
 import { createPortal } from "react-dom";
 import { useDialogBehaviour } from "../hooks/useDialogBehaviour";
 import { guardPassed } from "../preview-first";
@@ -12,14 +12,21 @@ import { guardPassed } from "../preview-first";
  * Every modal keeps Tab inside it and gives the focus back to what opened it (or to `returnFocus` when that is gone).
  * `onClose` turns it into a quick choice (the preview before a launch): Escape and a press on the backdrop call it
  * too. Only the top window answers the keyboard (see hooks/useDialogBehaviour.ts).
+ *
+ * The browser's back button calls `onBack`, else what the editor inside registered with `useModalBack` (it holds the
+ * draft and knows whether there is something to lose), else `onClose`. Neither is bound to Escape nor to the backdrop.
  */
-export function Modal({ label, className, onClose, returnFocus, children }: { label: string; /** e.g. « narrow » for a short form */ className?: string; /** a way out that loses nothing */ onClose?: () => void; /** where the focus goes back when what opened the dialog is gone (a menu that closed itself): e.g. the row it was opened from */ returnFocus?: () => HTMLElement | null; children: ReactNode }): ReactPortal {
+export function Modal({ label, className, onClose, onBack, returnFocus, children }: { label: string; /** e.g. « narrow » for a short form */ className?: string; /** a way out that loses nothing */ onClose?: () => void; /** the browser's back button only (an editor that has nothing to lose, or asks first) */ onBack?: () => void; /** where the focus goes back when what opened the dialog is gone (a menu that closed itself): e.g. the row it was opened from */ returnFocus?: () => HTMLElement | null; children: ReactNode }): ReactPortal {
   const box = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
   const openedAt = useRef(performance.now());
   const pressedBackdrop = useRef(false);
-  useDialogBehaviour(box, { onClose, returnFocus });
+  const back = useRef(onBack);
+  back.current = onBack;
+  /** The way back an editor inside registered (useModalBack). */
+  const registered = useRef<(() => void) | undefined>(undefined);
+  useDialogBehaviour(box, { onClose, onBack: () => (back.current ?? registered.current ?? close.current)?.(), returnFocus });
   return createPortal(
     <div
       className="modal-backdrop"
@@ -35,9 +42,30 @@ export function Modal({ label, className, onClose, returnFocus, children }: { la
       }}
     >
       <div ref={box} className={className ? `modal ${className}` : "modal"} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} onKeyDown={onClose ? (e) => e.stopPropagation() : undefined}>
-        {children}
+        <ModalBack.Provider value={registered}>{children}</ModalBack.Provider>
       </div>
     </div>,
     document.body,
   );
+}
+
+/** The slot of the nearest Modal where the editor inside puts its way back (undefined outside a Modal). */
+const ModalBack = createContext<RefObject<(() => void) | undefined> | undefined>(undefined);
+
+/**
+ * Makes `back` the answer of the Modal around this component to the browser's back button (its latest version is
+ * called). Outside a Modal, nothing: the component closes by its own buttons only.
+ */
+export function useModalBack(back: () => void): void {
+  const slot = useContext(ModalBack);
+  const latest = useRef(back);
+  latest.current = back;
+  useEffect(() => {
+    if (!slot) return;
+    const mine = () => latest.current();
+    slot.current = mine;
+    return () => {
+      if (slot.current === mine) slot.current = undefined;
+    };
+  }, [slot]);
 }

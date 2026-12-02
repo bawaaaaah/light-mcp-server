@@ -1,7 +1,7 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { command } from "./command.js";
 import { openPage } from "./nav.js";
-import { onceDialog } from "./dialogs.js";
+import { discardDraft, onceDialog } from "./dialogs.js";
 
 /**
  * Partial looks (docs/specs/engine-effects-timing.md, « Looks partiels »; docs/specs/ui-dashboards.md): the template menu
@@ -601,6 +601,7 @@ test.describe("a value per fixture", () => {
     await one.fill("25");
     await expect(two).toHaveValue("30");
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+    await discardDraft(page); // the draft changed: asked first
     await page.getByRole("button", { name: "Modifier PL Gobo commun" }).click();
     const shared = page.locator(".look-editor").getByLabel("pas 1 · Gobo Wheel (2 projecteurs)", { exact: true });
     await expect(shared).toHaveValue("20");
@@ -790,6 +791,7 @@ test.describe("D10: the new movement look of the sub-looks leaves no orphan", ()
     await makeChild("PL Enfant perdu");
     expect((await command<{ id: string }[]>(request, "look.list")).map((l) => l.id)).toContain("pl-enfant-perdu"); // saved at once, as before
     await page.locator(".look-editor").getByRole("button", { name: "Fermer", exact: true }).click();
+    await discardDraft(page); // the link to the child is a change of the draft: asked first
     await expect(page.locator(".look-editor")).toHaveCount(0);
     await expect.poll(async () => (await command<{ id: string }[]>(request, "look.list")).map((l) => l.id)).toEqual(before);
     // A refused deletion keeps the editor open and the same child is retried on close.
@@ -799,6 +801,7 @@ test.describe("D10: the new movement look of the sub-looks leaves no orphan", ()
     await page.route("**/commands/look.delete", (route) => route.fulfill({ status: 409, json: { error: "Suppression temporairement refusée" } }), { times: 1 });
     const retryEditor = page.locator(".look-editor");
     await retryEditor.getByRole("button", { name: "Fermer", exact: true }).click();
+    await discardDraft(page);
     await expect(retryEditor.getByRole("alert")).toContainText("Suppression temporairement refusée");
     expect((await command<{ id: string }[]>(request, "look.list")).map((l) => l.id)).toContain("pl-enfant-a-reessayer");
     await retryEditor.getByRole("button", { name: "Fermer", exact: true }).click();
@@ -850,6 +853,7 @@ test.describe("D10: a deletion refused for good", () => {
     owned.push("pl-enfant-tenace");
     await page.route("**/commands/look.delete", (route) => route.fulfill({ status: 409, json: { error: "Suppression refusée" } }));
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+    await discardDraft(page); // asked once: the second « Fermer » below leaves without asking again
     await expect(editor.getByRole("alert")).toContainText("reste dans le Show");
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
     await expect(page.locator(".look-editor")).toHaveCount(0);
@@ -916,6 +920,7 @@ test.describe("touch and keyboard", () => {
       editor.locator(".raw-steps input[type=number]"), editor.locator(".raw-steps button"), editor.getByRole("button", { name: "+ Ajouter un pas" }),
     ])).toEqual([]);
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+    await discardDraft(page);
 
     await openTemplate(page, "Déplacement seul");
     const startChoices = editor.locator(".move-start label");
@@ -984,9 +989,9 @@ test("Tab wraps in the look editor opened from the Live widget menu", async ({ p
   await expect(first).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await expect(last).toBeFocused();
+  // untouched, Escape closes it (docs/specs/ui-dashboards.md, « Fermeture et brouillon »)
   await page.keyboard.press("Escape");
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "Fermer", exact: true }).click();
+  await expect(dialog).toBeHidden();
 });
 
 test.describe("a readable preview: the canvas of the ticked fixtures, and the warning of a look that lights nothing", () => {

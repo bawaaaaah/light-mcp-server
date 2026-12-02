@@ -78,18 +78,22 @@ test.describe("back with a window open", () => {
     expect(await hash(page)).toBe("#songs");
   });
 
-  test("keeps a look editor open with its draft: nothing is lost behind the page", async ({ page }) => {
+  test("asks before a look draft is lost: « Continuer l’édition » keeps it, nothing is lost behind the page", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await login(page);
     await openPage(page, "Chants");
     await openPage(page, "Show", true);
     await page.getByRole("button", { name: "+ Nouveau look" }).click();
-    const editor = page.getByRole("dialog");
+    const editor = page.getByRole("dialog", { name: "Nouveau look" });
     await expect(editor).toBeVisible();
     const name = editor.getByRole("textbox").first();
     await name.fill("Brouillon de retour");
     await page.goBack();
-    // the window answers first: it stays, with what was typed, and the address names the page that stays
+    // the window answers first: it asks, stays with what was typed, and the address names the page that stays
+    const discard = page.getByRole("dialog", { name: "Abandonner les modifications de ce look ?" });
+    await expect(discard).toBeVisible();
+    await discard.getByRole("button", { name: "Continuer l’édition" }).click();
+    await expect(discard).toBeHidden();
     await expect(editor).toBeVisible();
     await expect(name).toHaveValue("Brouillon de retour");
     await expect(current(page)).toHaveText(/Show/);

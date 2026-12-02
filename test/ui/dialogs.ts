@@ -87,6 +87,14 @@ export async function pressYes(yes: Locator): Promise<void> {
   await yes.click();
 }
 
+/**
+ * Answers « Abandonner » to the question an editor asks before a changed draft is lost (« Fermer », back or Escape:
+ * docs/specs/ui-dashboards.md, « Fermeture et brouillon »), once its double-click guard is over.
+ */
+export async function discardDraft(page: Page): Promise<void> {
+  await pressYes(page.getByRole("dialog", { name: /^Abandonner les modifications de ce/ }).getByRole("button", { name: "Abandonner", exact: true }));
+}
+
 /** A browser dialog is a regression: it is dismissed (the page must not hang) and fails the test. */
 function refuseNative(page: Page): void {
   page.on("dialog", (d) => {

@@ -1,5 +1,6 @@
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import { openPage } from "./nav.js";
+import { discardDraft } from "./dialogs.js";
 
 /**
  * T28 (docs/specs/ui-dashboards.md, « Éditeur d'effets » and « Zones »): looks by zone. In the look editor's move, the
@@ -485,6 +486,7 @@ test("T28 review: a Zones widget on a group without heads says why; a pan/tilt p
       await editor.getByRole("button", { name: /T28 face/ }).click();
       await expect(editor.getByTestId("path-stop").first()).toContainText("pas sur le plan (pan / tilt)");
       await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+      await discardDraft(page);
       await openPage(page, "Lieu");
       const del = page.getByRole("button", { name: "Supprimer T28 fond" }).first();
       await del.scrollIntoViewIfNeeded();

@@ -709,6 +709,15 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
       all();
     }
   };
+  /**
+   * The browser's back button: like Escape, it ends what is open first (the question about broken looks, then the
+   * placing), else the window closes. Nothing is asked: every gesture was already written.
+   */
+  const back = () => {
+    if (ask) cancelAsk();
+    else if (placing) setPlacing(false);
+    else onClose();
+  };
   const focusables = () => [...(box.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((el) => el.tabIndex >= 0 && !el.hasAttribute("disabled") && el.offsetParent !== null);
   const onKey = (e: ReactKeyboardEvent) => {
     const el = e.target as HTMLElement;
@@ -884,7 +893,7 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
   );
   if (!canvas || gone)
     return (
-      <Modal label={canvas ? `${tc.title} · ${canvas.name}` : tc.title}>
+      <Modal label={canvas ? `${tc.title} · ${canvas.name}` : tc.title} onBack={back}>
         <div className="canvas-editor" ref={box} onKeyDown={onKey}>
           {header}
           {gone ? (
@@ -956,7 +965,7 @@ export function CanvasEditor({ id, fixtures, onClose }: { id: string; fixtures: 
   const identifySelected = selectedFixtures.size === 1 ? selectedFixtures.values().next().value : undefined;
 
   return (
-    <Modal label={`${tc.title} · ${canvas.name}`}>
+    <Modal label={`${tc.title} · ${canvas.name}`} onBack={back}>
       <div className="canvas-editor" ref={box} onKeyDown={onKey} aria-busy={busy}>
         {header}
         <details className="canvas-add">

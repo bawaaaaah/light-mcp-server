@@ -8,7 +8,7 @@ import { Modal } from "./Modal";
 
 /**
  * Asks a yes or no in the built-in dialog (the Modal of the Library), in place of the browser's `window.confirm`.
- * `message` may hold line breaks (a list of uses); `yes` names the action (default « Confirmer »); `danger` styles it as a
+ * `message` may hold line breaks (a list of uses); `yes` names the action (default « Confirmer »), `no` the refusal (default « Annuler »); `danger` styles it as a
  * deletion. A « oui » in the first moments (SHEET_GUARD_MS) is ignored: it is the second press of a double click. Resolves true on the yes, false on « Annuler », Escape or the backdrop; the focus starts on « Annuler ».
  * It closes, answering false, when the page that asked goes away (its root leaving the document or <main>), and when
  * `signal` aborts: a question asked from an editor in a portal (the Modal, outside <main>) has no page to watch, so the
@@ -19,6 +19,8 @@ let open = false;
 export interface AskOptions {
   yes?: string;
   danger?: boolean;
+  /** Names the refusal (default « Annuler »), e.g. « Continuer l’édition ». */
+  no?: string;
   /** Aborted: the question closes and answers false (the editor that asked was unmounted). */
   signal?: AbortSignal;
 }
@@ -67,7 +69,7 @@ export function askConfirm(t: Texts, message: string, options: AskOptions = {}):
       <Modal label={message.split("\n")[0]!} className="narrow library-dialog ask-confirm" onClose={() => answer(false)}>
         <p className="ask-confirm-text">{message}</p>
         <div className="row">
-          <button type="button" onClick={() => answer(false)}>{t.cancel}</button>
+          <button type="button" onClick={() => answer(false)}>{options.no ?? t.cancel}</button>
           <button type="button" className={options.danger ? "danger" : "primary"} onClick={(e) => (e.detail === 0 || guardPassed(performance.now(), openedAt)) && answer(true)}>{options.yes ?? t.lieu.confirmYes}</button>
         </div>
       </Modal>,

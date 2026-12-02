@@ -19,6 +19,8 @@ import { defaultsFor, SchemaFields, type JsonSchema } from "./SchemaFields";
 import { BlockNames, StepsEditor, type StepEdit } from "./StepsEditor";
 import { canvasBlocks, canvasCovering, stageOrder, type CanvasRender } from "../canvas-blocks";
 import { LookVisualizer } from "./LookVisualizer";
+import { useDraftGuard } from "../hooks/useDraftGuard";
+import { sameDraft } from "../draft-guard";
 import { LookPreview, usePreviewFrame, type Preview } from "./LookPreview";
 import { useFrozenPreview } from "../hooks/useFrozenPreview";
 import { labelOf, slug, splitList, uniqueId } from "../util";
@@ -432,6 +434,19 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
       setError(`${e.message} · ${t.partial.childKept}`);
     });
   };
+  /**
+   * The look as it was opened, or as last saved (a save with warnings keeps the editor open): « Fermer », back and
+   * Escape ask before a draft that differs from it is given up. The canvas the editor picks by itself for a new look
+   * goes into it too: that is no change of the operator's. The visualizer and the sections opened are not the look.
+   * Nothing is asked once a version was restored (the draft is out of date) nor after « Abandonner » was answered and
+   * the movement look's deletion refused (closing again leaves).
+   */
+  const baseline = useRef<LookDraft>(initial);
+  const adaptCanvas = (picked: string): void => {
+    baseline.current = { ...baseline.current, canvas: picked };
+    setLook((l) => ({ ...l, canvas: picked }));
+  };
+  const { requestClose, onKeyDown: escapeKey } = useDraftGuard({ changed: () => !restored && !closeRefused.current && !sameDraft(look, baseline.current), message: t.draftGuard.look, close: closeDraft });
   const isNew = !look.id;
   const [kinds, setKinds] = useState<{ kind: string; schema: JsonSchema }[]>([]);
   const [canvases, setCanvases] = useState<CanvasNamed[]>([]);
@@ -623,7 +638,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
     ? canvases.find((c) => c.render?.some((r) => r.targets.some((x) => heads.some((h) => h.id === x.fixture))))
     : undefined;
   useEffect(() => {
-    if (movingCanvas && isNew && !look.id) set({ canvas: movingCanvas.id });
+    if (movingCanvas && isNew && !look.id) adaptCanvas(movingCanvas.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once the canvases and the heads are read
   }, [movingCanvas?.id]);
   // « Gobo » and « Gradateur seul » sit on the canvas that drives the ticked fixtures: the preview reads its cells
@@ -631,7 +646,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   const [canvasPicked, setCanvasPicked] = useState(false); // the user chose it: no more adapting
   const partialCanvas = (template === "gobo" || template === "dimmer") && isNew && !canvasPicked ? canvasCovering(canvases, ticked, look.canvas) : look.canvas;
   useEffect(() => {
-    if (partialCanvas !== look.canvas) set({ canvas: partialCanvas });
+    if (partialCanvas !== look.canvas) adaptCanvas(partialCanvas);
   }, [partialCanvas, look.canvas]);
   /** « Déplacement seul »: the first stop at the centre, or where each head of the look is now (position.list, read again at the choice). */
   const chooseMoveStart = async (mode: "center" | "current"): Promise<void> => {
@@ -798,6 +813,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
     }
     try {
       const saved = await cmd<{ warnings?: string[] }>("look.put", { look: draft });
+      baseline.current = look;
       setSavedId(draft.id);
       await dropChildren((draft.subLooks ?? []).map((link) => link.look));
       const played = andPlay ? launchMessages(await cmd<LookLaunch>("look.go", { id: draft.id }), t.subLooks) : [];
@@ -813,7 +829,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   };
 
   return (
-    <section className="look-editor" style={grid}>
+    <section className="look-editor" style={grid} onKeyDown={escapeKey}>
       <h2>{isNew ? t.newLook : `${t.editLook} · ${initial.name}`}</h2>
       {template && (
         <div className="partial-banner">
@@ -1291,7 +1307,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
       <EditorActions
         onSave={() => void save()}
         saveDisabled={restored}
-        onClose={closeDraft}
+        onClose={requestClose}
         onDelete={isNew ? undefined : () => void confirmDelete("look", initial.id, initial.name, t, undefined, {}, undefined, signal()).then((done) => (done ? closeDraft() : undefined), (e: Error) => setError(e.message))}
         error={error || previewError}
         onDismissError={() => (setError(""), setPreviewError(""))}

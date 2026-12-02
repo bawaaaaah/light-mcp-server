@@ -776,6 +776,8 @@ const fr = {
   flagNames: { manualOnly: "Manuel seulement", noCut: "Jamais coupé", danger: "Danger" },
   save: "Enregistrer",
   saveAndPlay: "Enregistrer et lancer",
+  /** Closing an editor (« Fermer », back, Escape) with a draft changed since it was opened: asked first. */
+  draftGuard: { look: "Abandonner les modifications de ce look ?", group: "Abandonner les modifications de ce groupe ?", fader: "Abandonner les modifications de ce fader ?", discard: "Abandonner", keep: "Continuer l’édition" },
   close: "Fermer",
   beats: "Temps",
   seconds: "Secondes",
@@ -3763,6 +3765,7 @@ const en: typeof fr = {
   flagNames: { manualOnly: "Manual only", noCut: "Never cut", danger: "Danger" },
   save: "Save",
   saveAndPlay: "Save and play",
+  draftGuard: { look: "Discard the changes to this look?", group: "Discard the changes to this group?", fader: "Discard the changes to this fader?", discard: "Discard", keep: "Keep editing" },
   close: "Close",
   beats: "Beats",
   seconds: "Seconds",

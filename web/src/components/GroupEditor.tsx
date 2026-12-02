@@ -2,7 +2,9 @@
  * Group editor (docs/specs/groups-masters.md): name, members (fixtures, looks, sub-groups), DCA
  * (master) on or off, exclusive, looks dosed or excluded by the DCA. Saved with `group.put`.
  */
-import { useEffect, useId, useMemo, useState, type ReactElement } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from "react";
+import { useDraftGuard } from "../hooks/useDraftGuard";
+import { sameDraft } from "../draft-guard";
 import { cmd } from "../api";
 import { useT } from "../i18n-context";
 import { slug, uniqueId } from "../util";
@@ -82,6 +84,8 @@ export function GroupEditor({ initial, existing, onClose }: { initial: GroupDraf
   // the channel faders this DCA doses (each fader says it: its « dca »)
   const [faders, setFaders] = useState<(Named & { dca?: string })[]>([]);
   const [dosed, setDosed] = useState<string[]>([]);
+  /** The faders this DCA dosed when the editor opened: ticking or unticking one is a change to ask about. */
+  const dosedAtOpen = useRef<string[]>([]);
   const [error, setError] = useState("");
   const isNew = !initial.id;
   const id = isNew ? uniqueId(slug(g.name, "groupe"), existing) : g.id;
@@ -90,12 +94,20 @@ export function GroupEditor({ initial, existing, onClose }: { initial: GroupDraf
     void cmd<Patched[]>("venue.fixture.list").then((list) => setFixtures(byAddress(list)));
     void cmd<(Named & { dca?: string })[]>("fader.list").then((list) => {
       setFaders(list);
-      setDosed(initial.id ? list.filter((f) => f.dca === initial.id).map((f) => f.id) : []);
+      const atOpen = initial.id ? list.filter((f) => f.dca === initial.id).map((f) => f.id) : [];
+      dosedAtOpen.current = atOpen;
+      setDosed(atOpen);
     });
     void cmd<Named[]>("look.list", { brief: true }).then(setLooks);
     void cmd<Named[]>("group.list").then((list) => setGroups(list.filter((x) => x.id !== initial.id)));
   }, [initial.id]);
 
+  const sorted = (ids: string[]) => [...ids].sort();
+  const { requestClose, onKeyDown } = useDraftGuard({
+    changed: () => !sameDraft(g, initial) || !sameDraft(sorted(dosed), sorted(dosedAtOpen.current)),
+    message: t.draftGuard.group,
+    close: onClose,
+  });
   const members = (k: keyof GroupDraft["members"], ids: string[]) => setG({ ...g, members: { ...g.members, [k]: ids } });
   const save = () => {
     if (!g.name.trim()) return setError(t.nameRequired);
@@ -109,7 +121,7 @@ export function GroupEditor({ initial, existing, onClose }: { initial: GroupDraf
   };
 
   return (
-    <section className="group-editor look-editor">
+    <section className="group-editor look-editor" onKeyDown={onKeyDown}>
       <h2>{isNew ? t.newGroup : `${t.editLook} · ${initial.name}`}</h2>
       <div className="fields">
         <label className="field">
@@ -157,7 +169,7 @@ export function GroupEditor({ initial, existing, onClose }: { initial: GroupDraf
       <textarea placeholder={t.notes} value={g.notes ?? ""} onChange={(e) => setG({ ...g, notes: e.target.value || undefined })} />
       <EditorActions
         onSave={save}
-        onClose={onClose}
+        onClose={requestClose}
         onDelete={isNew ? undefined : () => void confirmDelete("group", initial.id, initial.name, t, undefined, {}, undefined, signal()).then((done) => done && onClose(), (e: Error) => setError(e.message))}
         error={error}
         onDismissError={() => setError("")}

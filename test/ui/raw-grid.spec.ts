@@ -1,6 +1,7 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { command } from "./command.js";
 import { loginWithPin, openPage } from "./nav.js";
+import { discardDraft } from "./dialogs.js";
 
 /**
  * The grid of raw channels of the look editor (web/src/components/RawChannelsEditor.tsx; docs/specs/engine-effects-timing.md,
@@ -114,6 +115,7 @@ test.describe("the raw channels grid, after the interface review", () => {
     await editor.getByRole("checkbox", { name: "Gobo Deux" }).check();
     await expect(editor.getByLabel("pas 1 · Gobo Wheel (2 projecteurs)", { exact: true })).toBeVisible(); // the second fixture joins the column
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+    await discardDraft(page);
     await openTemplate(page, "Gradateur seul");
     await editor.getByRole("checkbox", { name: "Spot 1" }).check();
     await expect(editor.getByLabel("pas 1 · Spot 1 · Dimmer 1", { exact: true })).toHaveValue("255"); // the dimmer, under the name its model gives it

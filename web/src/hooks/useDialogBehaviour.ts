@@ -6,9 +6,9 @@ import { wrappedFocus } from "../focus-trap";
 const dialogs = new DialogStack<{ back: () => void; guard: boolean }>();
 
 /**
- * The browser's back button, with a window open: the window is what goes, not the page under it. Calls the way out of
- * the window on top (the one that asks before it loses a draft, or none for an editor that has only its own buttons:
- * then nothing is lost and nothing closes). Returns whether a window was open, i.e. whether back was answered.
+ * The browser's back button, with a window open: the window is what goes, not the page under it. Calls the way back of
+ * the window on top: its `onBack` (an editor that asks before it loses a draft), else its `onClose`, else nothing (then
+ * nothing is lost and nothing closes). Returns whether a window was open, i.e. whether back was answered.
  */
 export function closeTopDialog(): boolean {
   const top = dialogs.top();
@@ -41,13 +41,18 @@ const FOCUSABLE = "input, select, textarea, button, summary, [href], [tabindex]"
  * Without `onClose` (an editor closes by its own buttons) Escape is left alone, but Tab still goes round inside
  * (a dialog that says `aria-modal` keeps the keyboard in), with the scroll lock, the first focus and the focus
  * given back, as for a quick choice.
+ *
+ * `onBack` answers the browser's back button only (`closeTopDialog`), in place of `onClose`: an editor that may lose a
+ * draft asks there, and binds neither Escape nor the backdrop through it (its own Escape knows what is open inside it).
  */
 export function useDialogBehaviour(
   box: RefObject<HTMLElement | null>,
-  { active = true, onClose, initialFocus, returnFocus, guard = true }: { active?: boolean; onClose?: () => void; /** false: nothing to lose (the drawer), back on the first entry may leave the app and no history entry is pushed for it */ guard?: boolean; initialFocus?: () => HTMLElement | null | undefined; /** where the focus goes back when its opener is gone; its first control when it is no control itself (a table row) */ returnFocus?: () => HTMLElement | null | undefined },
+  { active = true, onClose, onBack, initialFocus, returnFocus, guard = true }: { active?: boolean; onClose?: () => void; /** the browser's back button only, in place of `onClose` */ onBack?: () => void; /** false: nothing to lose (the drawer), back on the first entry may leave the app and no history entry is pushed for it */ guard?: boolean; initialFocus?: () => HTMLElement | null | undefined; /** where the focus goes back when its opener is gone; its first control when it is no control itself (a table row) */ returnFocus?: () => HTMLElement | null | undefined },
 ): void {
   const close = useRef(onClose);
   close.current = onClose;
+  const back = useRef(onBack);
+  back.current = onBack;
   const first = useRef(initialFocus);
   first.current = initialFocus;
   const fallback = useRef(returnFocus);
@@ -55,7 +60,7 @@ export function useDialogBehaviour(
   useEffect(() => {
     if (!active) return;
     const opener = document.activeElement as HTMLElement | null;
-    const me = { back: () => close.current?.(), guard };
+    const me = { back: () => (back.current ?? close.current)?.(), guard };
     if (dialogs.push(me).first) pageOverflow = document.body.style.overflow;
     if (guard) windowsWatcher?.(true);
     document.body.style.overflow = "hidden";

@@ -4,6 +4,8 @@
  * at once. Fixtures without a definition take a channel number by hand. Saved with `fader.put`.
  */
 import { useEffect, useState, type ReactElement } from "react";
+import { useDraftGuard } from "../hooks/useDraftGuard";
+import { sameDraft } from "../draft-guard";
 import { cmd } from "../api";
 import { useT } from "../i18n-context";
 import { slug, uniqueId } from "../util";
@@ -88,6 +90,15 @@ export function FaderEditor({ initial, existing, onClose }: { initial: FaderDraf
     },
   });
 
+  const { requestClose, onKeyDown } = useDraftGuard({
+    changed: () => !sameDraft(
+      { name, notes, channels, dca, range: settled(), smoothing },
+      { name: initial.name, notes: initial.notes, channels: initial.channels, dca: initial.dca ?? "", range: initial.range ?? { min: 0, max: 255 }, smoothing: initial.smoothing },
+    ),
+    message: t.draftGuard.fader,
+    close: onClose,
+  });
+
   const save = () => {
     const r = settled();
     setRange(r);
@@ -102,7 +113,7 @@ export function FaderEditor({ initial, existing, onClose }: { initial: FaderDraf
   };
 
   return (
-    <section className="fader-editor look-editor">
+    <section className="fader-editor look-editor" onKeyDown={onKeyDown}>
       <h2>{isNew ? t.newFader : `${t.editLook} · ${initial.name}`}</h2>
       <div className="fields">
         <label className="field">
@@ -147,7 +158,7 @@ export function FaderEditor({ initial, existing, onClose }: { initial: FaderDraf
       <textarea placeholder={t.notes} value={notes ?? ""} onChange={(e) => setNotes(e.target.value || undefined)} />
       <EditorActions
         onSave={save}
-        onClose={onClose}
+        onClose={requestClose}
         onDelete={isNew ? undefined : () => void confirmDelete("fader", initial.id, initial.name, t, undefined, {}, undefined, signal()).then((done) => done && onClose(), (e: Error) => setError(e.message))}
         error={error}
         onDismissError={() => setError("")}

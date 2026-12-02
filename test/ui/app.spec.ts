@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { expect, request as pwRequest, test as base, type APIRequestContext, type Locator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
 import { afterResize, openPage } from "./nav.js";
 import { command as runCommand } from "./command.js";
-import { onceDialog, onDialog, pressYes } from "./dialogs.js";
+import { discardDraft, onceDialog, onDialog, pressYes } from "./dialogs.js";
 
 /** The UI test server's port, as playwright.config.ts starts it (UI_PORT, 8799 by default). */
 const PORT = Number(process.env.UI_PORT ?? 8799);
@@ -5645,7 +5645,7 @@ test("DCA: a raw scene follows its DCA once, a fader's DCA and the grand master,
   expect(errors).toEqual([]);
 });
 
-test("an editor window with no way out keeps Tab inside, and Escape does not close it", async ({ page }) => {
+test("an editor window with no way out keeps Tab inside, and Escape asks before a changed draft is lost", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
   await openPage(page, "Show");
@@ -5672,9 +5672,16 @@ test("an editor window with no way out keeps Tab inside, and Escape does not clo
   await box.evaluate((el) => el.focus());
   await page.keyboard.press("Tab");
   await expect(name, "Tab from the window itself goes to the first control").toBeFocused();
+  // an edit is never lost to a key: Escape asks first (docs/specs/ui-dashboards.md, « Fermeture et brouillon »)
+  await name.fill("Groupe d’Échap");
   await page.keyboard.press("Escape");
-  await expect(editor).toBeVisible(); // an edit is never lost to a key
+  const discard = page.getByRole("dialog", { name: "Abandonner les modifications de ce groupe ?" });
+  await expect(discard).toBeVisible();
+  await discard.getByRole("button", { name: "Continuer l’édition" }).click();
+  await expect(editor).toBeVisible();
+  await expect(editor.getByRole("textbox", { name: /^Nom/ })).toHaveValue("Groupe d’Échap"); // its name now says the id too
   await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  await pressYes(discard.getByRole("button", { name: "Abandonner" }));
   await expect(editor).toHaveCount(0);
   expect(errors).toEqual([]);
 });
@@ -5694,6 +5701,7 @@ test("DCA: the group editor, the fader editor and the raw channels say what a DC
   await editor.getByLabel("DCA", { exact: true }).uncheck();
   await expect(editor.locator(".dca-doses")).toHaveCount(0); // said only where it applies
   await editor.getByRole("button", { name: "Fermer", exact: true }).click();
+  await discardDraft(page); // a new group is a DCA by default: unticking it is a change, asked about
   await expect(editor).toHaveCount(0);
   // the raw channels of a look say which of them follow the DCAs
   await page.getByRole("button", { name: "+ Nouveau look" }).click();
