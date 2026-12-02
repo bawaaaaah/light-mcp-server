@@ -139,7 +139,7 @@ test("Visualiser: the beams and the pan/tilt shown follow the move edited, and n
     await editor.getByRole("button", { name: "Dessus", exact: true }).click();
     const refusedAt: number[] = [];
     await page.route("**/commands/look.frames", (route) => {
-      refusedAt.push(Date.now());
+      refusedAt.push(performance.now());
       return route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "refusé pour l'essai" }) });
     });
     await expect(editor.getByTestId("visu-error")).toHaveText("refusé pour l'essai", { timeout: 6000 });
@@ -156,10 +156,10 @@ test("Visualiser: the beams and the pan/tilt shown follow the move edited, and n
     const times: { refused?: number; next?: number } = {};
     await page.route("**/commands/look.frames", async (route) => {
       if (times.refused === undefined) {
-        times.refused = Date.now();
+        times.refused = performance.now();
         return route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "Aperçu occupé : réessayer" }) });
       }
-      times.next ??= Date.now();
+      times.next ??= performance.now();
       return route.continue();
     });
     await editor.getByTestId("visu-restart").click();
