@@ -13,14 +13,19 @@ export class HttpError extends Error {
 }
 
 /**
- * A request body the parser refused (body-parser: `type` « entity.* », a 4xx status). Its error carries the raw body
- * (`body`), which may hold a password or a token: it is answered with a generic 4xx and never logged.
+ * A request the parsers refused, whatever the reason: body-parser and its siblings (`entity.parse.failed`,
+ * `entity.too.large`, `parameters.too.many`, `request.size.invalid`, `charset.unsupported`…) raise an error with a 4xx
+ * `status` (or `statusCode`), meant for the client (`expose`), and often the raw body (`body`), which may hold a
+ * password or a token (the OAuth approval form carries the master token). It is answered with its status and a
+ * generic message, and never logged.
  */
-function bodyRefusal(err: unknown): { status: number; type: string } | undefined {
+function clientRefusal(err: unknown): { status: number; type?: string } | undefined {
   if (typeof err !== "object" || err === null) return undefined;
-  const { type, status } = err as { type?: unknown; status?: unknown };
-  if (typeof type !== "string" || !type.startsWith("entity.") && type !== "charset.unsupported" && type !== "encoding.unsupported") return undefined;
-  return { status: typeof status === "number" && status >= 400 && status < 500 ? status : 400, type };
+  const { type, status, statusCode, expose } = err as { type?: unknown; status?: unknown; statusCode?: unknown; expose?: unknown };
+  const code = typeof status === "number" ? status : statusCode;
+  if (typeof code !== "number" || code < 400 || code > 499) return undefined;
+  if (expose !== true && typeof type !== "string" && !("body" in err)) return undefined;
+  return { status: code, ...(typeof type === "string" ? { type } : {}) };
 }
 
 export function errorHandler(): ErrorRequestHandler {
@@ -29,9 +34,9 @@ export function errorHandler(): ErrorRequestHandler {
       res.status(err.status).json({ error: err.message });
       return;
     }
-    const refused = bodyRefusal(err);
+    const refused = clientRefusal(err);
     if (refused) {
-      res.status(refused.status).json({ error: refused.type === "entity.parse.failed" ? say("corps de requête illisible", "unreadable request body") : say("corps de requête refusé", "request body refused") });
+      res.status(refused.status).json({ error: refused.type === "entity.parse.failed" ? say("corps de requête illisible", "unreadable request body") : say("requête refusée", "request refused") });
       return;
     }
     console.error(err);
