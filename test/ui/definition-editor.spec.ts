@@ -995,6 +995,33 @@ test("lets a read-only account consult a shared definition without any way to sa
   await snap(editor, "desktop-read-only");
 });
 
+test.describe("on a touch phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  test("the two ways of saving a shared definition are 44 x 44 px targets", async ({ page }) => {
+    const model = "Lyre tactile partagée";
+    const filename = "test-editor-touch-shared.qxf";
+    const xml = `<FixtureDefinition><Manufacturer>${manufacturer}</Manufacturer><Model>${model}</Model><Type>Moving Head</Type>
+      <Channel Name="Dimmer" Preset="IntensityDimmer"/>
+      <Channel Name="Gobo"><Group Byte="0">Gobo</Group><Capability Min="0" Max="127">Open</Capability><Capability Min="128" Max="255">Dots</Capability></Channel>
+      <Mode Name="Standard"><Channel Number="0">Dimmer</Channel><Channel Number="1">Gobo</Channel></Mode>
+      </FixtureDefinition>`;
+    await command(page.request, "fixture.definition.add", { name: filename, xml });
+    await openLibrary(page);
+    expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), "a coarse pointer").toBe(true);
+    await page.getByRole("button", { name: `Modifier la définition de ${manufacturer} ${model}`, exact: true }).click();
+    const editor = editorOf(page);
+    await editor.getByRole("tab", { name: "Canaux" }).click();
+    await editor.getByRole("combobox", { name: "Canal", exact: true }).selectOption({ label: "2 · Gobo" });
+    await editor.getByRole("textbox", { name: "Nom de la plage", exact: true }).nth(1).fill("Stars");
+    await editor.getByRole("button", { name: "Vérifier avant d’enregistrer" }).click();
+    for (const name of ["Modifier pour tous", "Copie pour ce lieu"]) {
+      const box = (await editor.getByRole("button", { name, exact: true }).boundingBox())!;
+      expect(box.height, `${name}: height`).toBeGreaterThanOrEqual(43.5);
+      expect(box.width, `${name}: width`).toBeGreaterThanOrEqual(43.5);
+    }
+  });
+});
+
 test("keeps an in-flight copy for this venue and old library rows bound to their original venue", async ({ page, request }) => {
   const open = (await command<{ id: string; active: boolean }[]>(request, "venue.list")).find(({ active }) => active);
   if (!open) throw new Error("Expected an active venue");

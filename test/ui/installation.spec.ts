@@ -147,6 +147,19 @@ test("installation is usable on a phone in English", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Export installation", exact: true })).toBeFocused();
 });
 
+test.describe("on a touch phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  test("the file button of the installation import is a 44 px target", async ({ page }) => {
+    await files(page, true);
+    expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), "a coarse pointer").toBe(true);
+    await page.getByRole("button", { name: "Importer une installation" }).click();
+    const dialog = page.getByRole("dialog", { name: "Importer une installation" });
+    const box = (await dialog.getByRole("button", { name: "⤒ Choisir un fichier .lightinstall", exact: true }).boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(43.5);
+    expect(box.width).toBeGreaterThanOrEqual(43.5);
+  });
+});
+
 test("requires a fresh installation preview after an import fails", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const key = "settings/output.json";
