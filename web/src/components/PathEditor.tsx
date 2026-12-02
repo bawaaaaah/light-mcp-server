@@ -24,9 +24,12 @@ import type { Position } from "../hooks/useMotionHeads";
 import type { TargetRow } from "../hooks/useTargets";
 import { usePointerCarry } from "../hooks/usePointerCarry";
 
-/** A stop carried onto another one: where it was, and what the ghost says. */
+/**
+ * A stop carried onto another one: the stop itself (found again in the list at the drop: another finger may have
+ * removed or moved a stop meanwhile, and its index with it), and what the ghost says.
+ */
 interface CarriedStop {
-  from: number;
+  stop: PathStopDraft;
   name: string;
 }
 
@@ -315,9 +318,10 @@ export function PathEditor({
   };
   const stopCarry = usePointerCarry<CarriedStop>(list, {
     over: (x, y) => setOver(rowAt(x, y)),
-    drop: (x, y, { from }) => {
+    drop: (x, y, { stop }) => {
+      const from = path.stops.indexOf(stop); // -1: changed or removed meanwhile, nothing to move
       const to = rowAt(x, y);
-      if (to !== null && to !== from) move(from, to, false); // back on its own row: nothing moved, nothing said
+      if (from >= 0 && to !== null && to !== from) move(from, to, false); // back on its own row: nothing moved, nothing said
     },
     end: () => setOver(null),
   });
@@ -431,11 +435,11 @@ export function PathEditor({
             const n = i + 1;
             const cut = reach(i);
             if (synchronized && i !== outcomeIndex) return null;
-            const item = { from: i, name: `${n}. ${stopName(s, i)}` };
+            const item = { stop: s, name: `${n}. ${stopName(s, i)}` };
             return (
               <li
                 key={i}
-                className={`path-stop${s.axes ? " path-stop-axes" : ""}${over === i ? " over" : ""}${stopCarry.carried?.from === i ? " carried" : ""}`}
+                className={`path-stop${s.axes ? " path-stop-axes" : ""}${over === i ? " over" : ""}${stopCarry.carried?.stop === s ? " carried" : ""}`}
                 data-testid="path-stop"
                 data-stop={i}
                 {...(!synchronized && { ...stopCarry.source(item), onPointerDown: pressStop(item) })}
@@ -526,7 +530,7 @@ export function PathEditor({
           {p.weightsZero}
         </p>
       )}
-      <p className="sr-only" role="status" aria-live="polite">
+      <p className="sr-only" role="status" aria-live="polite" data-testid="path-said">
         {said}
       </p>
 
