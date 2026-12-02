@@ -137,14 +137,18 @@ test("Visualiser: the beams and the pan/tilt shown follow the move edited, and n
     }
     // a window refused is said in the visualizer and not asked again on every frame
     await editor.getByRole("button", { name: "Dessus", exact: true }).click();
-    let refusals = 0;
+    const refusedAt: number[] = [];
     await page.route("**/commands/look.frames", (route) => {
-      refusals++;
+      refusedAt.push(Date.now());
       return route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "refusé pour l'essai" }) });
     });
     await expect(editor.getByTestId("visu-error")).toHaveText("refusé pour l'essai", { timeout: 6000 });
     await page.waitForTimeout(1500);
-    expect(refusals).toBeLessThanOrEqual(2);
+    // an ask after a refusal waits 1 s (the spec; REFUSED_RETRY_MS): measured between the refusals themselves, not as a count
+    // in a fixed window that starts only once the error is shown (a slow render under load let a third, well-paced ask in)
+    expect(refusedAt.length).toBeGreaterThan(0);
+    const gaps = refusedAt.slice(1).map((t, i) => t - refusedAt[i]!);
+    expect(gaps.filter((gap) => gap < 800), `gaps between refusals: ${gaps.join(", ")} ms`).toEqual([]);
     await page.unroute("**/commands/look.frames");
     await expect(editor.getByTestId("visu-error")).toHaveCount(0);
     // the server busy (a call too close to another): asked again in about 50 ms, not a second
