@@ -293,7 +293,7 @@ export function VenuePage(): ReactElement {
                       <input type="checkbox" aria-label={`${t.inNewCanvas} ${f.name}`} checked={canvasDraft.fixtures.includes(f.id)} onChange={(e) => setCanvasDraft((c) => ({ ...c, fixtures: e.target.checked ? [...c.fixtures, f.id] : c.fixtures.filter((x) => x !== f.id) }))} />
                     </td>
                   )}
-                  <td>
+                  <td className="patch-name">
                     {f.color && <span className="swatch-dot" style={{ background: f.color }} aria-hidden />}
                     {f.name}
                     {(() => {

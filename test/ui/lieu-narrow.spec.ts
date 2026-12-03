@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { command } from "./command.js";
 import { openPage } from "./nav.js";
+import { phone } from "./phone.js";
 
 /**
  * The Lieu page at the narrowest phone width (320 px): the page itself never scrolls sideways. A long unbroken name
@@ -123,4 +124,29 @@ test("à 320 px, la portée « zone » du formulaire de règle reste dans la fen
     await expect(scope).toBeVisible();
     await expectNoSidewaysScroll(page);
   });
+});
+
+test("sur un téléphone, un nom court du patch tient sur une ligne et la page ne défile pas de côté", async ({ browser }) => {
+  for (const width of [402, 320]) {
+    const page = await phone(browser, { viewport: { width, height: 874 } });
+    try {
+      await openPage(page, "Lieu", true);
+      const cells = page.locator("table.listing td.patch-name");
+      await expect(cells.first()).toBeVisible();
+      // one line: the middles of the name's line boxes (and of its badges) stay within one line height
+      const lines = await cells.evaluateAll((tds) =>
+        tds.map((td) => {
+          const range = document.createRange();
+          range.selectNodeContents(td);
+          const middles = [...range.getClientRects()].filter((r) => r.width > 0).map((r) => r.top + r.height / 2);
+          return { text: (td.textContent ?? "").trim(), spread: Math.max(...middles) - Math.min(...middles), line: Number.parseFloat(getComputedStyle(td).lineHeight) || 20 };
+        }),
+      );
+      expect(lines.length).toBeGreaterThan(0);
+      for (const l of lines) expect(l.spread, `${width} px · ${l.text}`).toBeLessThan(l.line * 0.75);
+      await expectNoSidewaysScroll(page); // the patch table scrolls inside the page
+    } finally {
+      await page.context().close();
+    }
+  }
 });

@@ -1728,6 +1728,10 @@ table.listing th {
 table.listing[hidden] {
   display: none !important;
 }
+/* a fixture's name in the Lieu patch (« Bar / 0 ») stays on one line with its badges: the table scrolls sideways */
+table.listing td.patch-name {
+  white-space: nowrap;
+}
 /* a look's colour dot stays on its name's line, on a phone too */
 table.listing button.look {
   white-space: nowrap;
