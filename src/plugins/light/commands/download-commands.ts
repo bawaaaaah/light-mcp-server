@@ -45,6 +45,12 @@ export const DOWNLOAD_REPLAY_MS = 60_000;
 /** The name a refused link's explanation is saved under, whatever name the page gave the link. */
 export const REFUSED_DOWNLOAD_NAME = "telechargement-refuse.txt";
 
+/**
+ * The name a download is attached under: a slash or a backslash becomes a dash, since attachment() keeps only a
+ * path's last part (a song titled « A / B » would be saved as « B.mid »). The download link and `GET /archive` share it.
+ */
+export const attachmentFileName = (name: string): string => name.replace(/[/\\]/g, "-");
+
 export const DOWNLOAD_KINDS = ["show", "backup", "installation", "definition", "library", "midi"] as const;
 type DownloadKind = (typeof DOWNLOAD_KINDS)[number];
 
@@ -219,9 +225,8 @@ export function registerDownloadRoute(router: Router, tokens: OneTimeTokens<Prep
     }
     // RFC 6266 through attachment() (the content-disposition serializer): filename alone for a printable ASCII name,
     // plus filename* (UTF-8) when the name needs it (outside printable ASCII, or a %xx sequence). The type is set after:
-    // attachment() guesses one from the extension. attachment() keeps only a path's last part: a song titled « A / B »
-    // would be saved as « B.mid »
-    res.attachment(file.name.replace(/[/\\]/g, "-"));
+    // attachment() guesses one from the extension
+    res.attachment(attachmentFileName(file.name));
     res.set("Content-Type", file.type);
     res.send(Buffer.from(file.bytes.buffer, file.bytes.byteOffset, file.bytes.byteLength));
   });

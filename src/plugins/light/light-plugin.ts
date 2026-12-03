@@ -32,7 +32,7 @@ import { registerMoveCommands } from "./commands/move-commands.js";
 import { registerTargetCommands } from "./commands/target-commands.js";
 import { registerInstallCommands } from "./commands/install-commands.js";
 import { registerInstallRoutes } from "./commands/install-routes.js";
-import { OWN_EXTENSION_TYPE, registerDownloadCommands, registerDownloadRoute, type PreparedDownload } from "./commands/download-commands.js";
+import { attachmentFileName, OWN_EXTENSION_TYPE, registerDownloadCommands, registerDownloadRoute, type PreparedDownload } from "./commands/download-commands.js";
 import { ONE_TIME_TOKEN_TTL_MS, OneTimeTokens } from "../../core/one-time-tokens.js";
 import { settingsOn } from "./data/show-folders.js";
 import { registerFixturePatchMove } from "./commands/fixture-patch-move.js";
@@ -911,9 +911,9 @@ export class LightPlugin implements McpPlugin {
         if (error instanceof WriterBusyError) throw new HttpError(409, error.message);
         throw error;
       }
-      // the name escaped as the download link does it (RFC 6266); a ZIP inside, but typed as an opaque file after
-      // attachment(): WebKit would save it as .lightshow.zip (see OWN_EXTENSION_TYPE)
-      res.attachment(`${this.config.show}.lightshow`);
+      // the same name as the download link, escaped the same way (RFC 6266); a ZIP inside, but typed as an opaque file
+      // after attachment(): WebKit would save it as .lightshow.zip (see OWN_EXTENSION_TYPE)
+      res.attachment(attachmentFileName(`${this.config.show}.lightshow`));
       res.setHeader("content-type", OWN_EXTENSION_TYPE);
       res.send(Buffer.from(zip));
     });
