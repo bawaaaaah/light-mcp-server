@@ -8,10 +8,9 @@ import { useMotionHeads } from "../hooks/useMotionHeads";
 import { useMotionLock, type MotionLockView } from "../hooks/useMotionLock";
 import { noKeyRepeat, useArm } from "../hooks/useArm";
 import { groupLevels, planGlobalPress, planLock, stricter, tapTarget, type LockLevel, type LockPlan, type LockRights } from "../motionLock";
-import { useFloatingMenu } from "./menu";
+// LONG_PRESS_MS: how long a press held still opens the level menu (decision Q1: a long press or the chevron), as elsewhere
+import { holdTouch, LONG_PRESS_MS, useFloatingMenu } from "./menu";
 
-/** How long a press held still opens the level menu (decision Q1: a long press or the chevron), as elsewhere. */
-const LONG_PRESS_MS = 600;
 /** How long a lock control's message stays up. */
 const NOTICE_MS = 4000;
 const LEVELS: readonly LockLevel[] = ["off", "soft", "hard"];
@@ -197,6 +196,7 @@ function LockControl({ variant, label, inert = false, onError, scope }: LockButt
   const [announced, setAnnounced] = useState("");
   const main = useRef<HTMLButtonElement>(null);
   const chevron = useRef<HTMLButtonElement>(null);
+  /** A press under way; a finger's is also followed by `holdTouch` (nothing selected under it, the click ending a long press eaten). */
   const press = useRef<{ timer: number; x: number; y: number; fired: boolean } | null>(null);
   const lastShown = useRef<LockLevel | null>(null);
   // a long press under way when the control goes (a page change, the cell removed) must not open a menu afterwards
@@ -297,9 +297,11 @@ function LockControl({ variant, label, inert = false, onError, scope }: LockButt
         onPointerDown={(e) => {
           if (inert || e.button !== 0 || scope.empty) return;
           const at = { x: e.clientX, y: e.clientY };
+          const hold = e.pointerType === "touch" ? holdTouch() : undefined;
           const timer = window.setTimeout(() => {
             if (!press.current) return;
             press.current.fired = true;
+            hold?.fired();
             setMenuAt(at);
           }, LONG_PRESS_MS);
           press.current = { timer, ...at, fired: false };

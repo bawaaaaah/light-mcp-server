@@ -104,6 +104,9 @@ test.describe("long press on a touch screen", () => {
       const cell = page.locator(".dgrid.fine.editing > .cell").first();
       await cell.scrollIntoViewIfNeeded();
       const before = (await cell.boundingBox())!;
+      // the tools pinned above the grid: their words can be selected at rest, not while the finger is down
+      const tools = page.locator(".dash-manage input").first();
+      expect(await userSelect(tools)).not.toBe("none");
       const clicks = await watchClicks(page);
       await hold(cdp, await centre(cell));
       await page.waitForTimeout(900);
@@ -111,7 +114,7 @@ test.describe("long press on a touch screen", () => {
       await expect(cell).toHaveClass(/\bselected\b/);
       await expect(panel).toHaveCount(0);
       expect(Math.abs((await cell.boundingBox())!.y - before.y)).toBeLessThan(1);
-      expect(await userSelect(cell)).toBe("none");
+      expect(await userSelect(tools)).toBe("none");
       await lift(cdp);
       // then the panel comes, the finger gone; the release's click went to the widget, never into the panel
       await expect(panel).toBeVisible();
@@ -143,6 +146,33 @@ test.describe("long press on a touch screen", () => {
       expect(await userSelect(menu.locator("h3"))).not.toBe("none");
       expect((await command<{ id: string; active: boolean }[]>(page.request, "look.list")).find((l) => l.id === "hole")?.active).toBe(false);
     } finally {
+      await page.context().close();
+    }
+  });
+
+  test("the lock levels opened by a long press on « Figer les lyres » get nothing from the finger's release", async ({ browser }) => {
+    const page = await phone(browser, { viewport: { width: 820, height: 1180 } });
+    try {
+      const cdp = await page.context().newCDPSession(page);
+      const main = page.getByTestId("motion-lock-bar").locator(".motion-lock-main");
+      await expect(main).toHaveText("Lyres libres");
+      await hold(cdp, await centre(main));
+      const menu = page.getByRole("menu", { name: "Niveau du verrou des lyres" });
+      await expect(menu).toBeVisible({ timeout: 2000 });
+      const hardest = menu.getByRole("menuitemradio", { name: /Tout figer/ });
+      expect(await userSelect(hardest)).toBe("none");
+      // the finger lifts over a level of the menu (iOS: where the menu opened under it): its click chooses nothing
+      await hardest.evaluate((item) => {
+        window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch" }));
+        item.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, view: window }));
+      });
+      await page.waitForTimeout(400);
+      await expect(main).toHaveText("Lyres libres");
+      await lift(cdp);
+      await expect(menu).toBeVisible();
+      await expect(main).toHaveText("Lyres libres");
+    } finally {
+      await command(page.request, "motion.unfreeze");
       await page.context().close();
     }
   });
