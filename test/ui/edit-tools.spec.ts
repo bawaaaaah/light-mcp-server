@@ -3,6 +3,7 @@ import { command } from "./command.js";
 import { expect, test } from "./fixtures.js";
 import { editToolsToggle } from "./nav.js";
 import { phone } from "./phone.js";
+import { TOUCH_PRIMARY_QUERY } from "../../web/src/touch.js";
 
 /**
  * The edit tools of a dashboard fold away under the bar's « Outils » (docs/specs/ui-dashboards.md, « Outils
@@ -16,8 +17,9 @@ import { phone } from "./phone.js";
 const DASH = "edit-tools-dash";
 
 /** Signed in on a window of that size, a touch one (a finger points) or not, on a dashboard taller than the window. */
-async function open(browser: Browser, viewport: { width: number; height: number }, touch: boolean): Promise<Page> {
+async function open(browser: Browser, viewport: { width: number; height: number }, touch: boolean, init?: (page: Page) => Promise<unknown>): Promise<Page> {
   const page = await phone(browser, { viewport, touch, user: "regisseur", pin: "1234" });
+  if (init) await init(page); // before the reload below: the page reads its stored choices as it loads
   await command(page.request, "dashboard.put", { dashboard: { id: DASH, name: "Outils repliables", columns: 12, widgets: [{ id: "grab", kind: "label", label: "Attrape-moi", x: 0, y: 0, w: 3, h: 1 }, { id: "far", kind: "label", label: "Tout en bas", x: 0, y: 30, w: 3, h: 1 }] } });
   await page.reload();
   await page.locator(".dash-top .bar .tab", { hasText: "Outils repliables" }).click();
@@ -50,11 +52,26 @@ const centre = async (page: Page, selector: string): Promise<Point> => {
   const box = (await page.locator(selector).first().boundingBox())!;
   return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
 };
+/**
+ * The tools' beginning, their « Nom » field, shows under the bar (not under it, not above the window) and is what a tap
+ * there reaches.
+ */
+async function expectUnderBar(page: Page): Promise<void> {
+  const field = nameField(page);
+  await expect.poll(async () => page.evaluate(() => {
+    const bar = document.querySelector(".dash-top .bar")!.getBoundingClientRect();
+    const input = document.querySelector<HTMLInputElement>("#dash-edit-tools .dash-manage input")!;
+    const r = input.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return r.top >= bar.bottom - 0.5 && r.bottom <= window.innerHeight && hit === input;
+  }), { message: "« Nom » under the bar, in the window, and what a tap reaches" }).toBe(true);
+  await expect(field).toBeVisible();
+}
 const touchAt = (cdp: CDPSession, type: "touchStart" | "touchMove", at: Point) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: [{ ...at, id: 1 }] });
 const lift = (cdp: CDPSession) => cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 
 test.describe("dashboard edit tools, folded or open", () => {
-  test("a computer opens them; « Outils » folds and opens them, says so, and from the keyboard", async ({ browser }) => {
+  test("a computer opens them; « Outils » folds and opens them, says so, and from the keyboard", async ({ browser, browserName }) => {
     const page = await open(browser, { width: 1440, height: 1100 }, false);
     try {
       await enterEdit(page);
@@ -75,9 +92,10 @@ test.describe("dashboard edit tools, folded or open", () => {
       // the bar stays: undo, redo, save, quit, and on a computer the dashboard's settings
       for (const label of ["Défaire", "Rétablir", "Enregistrer", "Quitter sans enregistrer"]) await expect(page.locator(".dash-top .bar").getByRole("button", { name: label, exact: true })).toBeVisible();
       await expect(page.locator(".dash-top .bar").getByLabel("Colonnes")).toBeVisible();
-      // the keyboard: reached by Tab from the dashboards' tabs before it, Enter and Space open and fold
+      // the keyboard: reached by Tab from the dashboards' tabs before it (Safari on a Mac tabs to fields only, by default,
+      // buttons with ⌥Tab), Enter and Space open and fold
       await page.locator(".dash-top .bar .tab").last().focus();
-      await page.keyboard.press("Tab");
+      await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
       await expect(toggle).toBeFocused();
       await page.keyboard.press("Enter");
       await expect(toggle).toHaveAttribute("aria-expanded", "true");
@@ -147,7 +165,8 @@ test.describe("dashboard edit tools, folded or open", () => {
     }
   });
 
-  test("a touch screen measures the tools the same with the page scrolled and the tools unpinned", async ({ browser }) => {
+  test("a touch screen measures the tools the same with the page scrolled and the tools unpinned", async ({ browser, browserName }) => {
+    test.skip(browserName === "webkit", "WebKit brings the page back to the top as edit mode opens: no scrolled entry to measure");
     const page = await open(browser, { width: 1180, height: 820 }, true);
     try {
       await enterEdit(page);
@@ -176,41 +195,154 @@ test.describe("dashboard edit tools, folded or open", () => {
       expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(600);
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-expanded", "true");
-      await expect(palette(page)).toBeInViewport();
+      await expectUnderBar(page);
     } finally {
       await close(page);
     }
   });
 
-  test("without storage (blocked), the tools still fold and open", async ({ browser }) => {
-    const page = await open(browser, { width: 1280, height: 600 }, false);
-    // blocked once signed in (the sign-in keeps its session there across the reload): the local storage only
-    await page.evaluate(() => {
+  test("a phone held sideways, scrolled down: « Outils » opens them with their beginning under the bar", async ({ browser }) => {
+    const page = await open(browser, { width: 844, height: 390 }, true);
+    try {
+      await enterEdit(page);
+      const toggle = editToolsToggle(page);
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await page.locator(".dgrid .cell", { hasText: "Tout en bas" }).scrollIntoViewIfNeeded();
+      expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(300);
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await expectUnderBar(page);
+    } finally {
+      await close(page);
+    }
+  });
+
+  test("without storage for the choice (blocked from the page's start), the tools still fold and open", async ({ browser }) => {
+    // the choice's key only, from the first script of every load: its read and its write throw, and are counted
+    const page = await open(browser, { width: 1280, height: 600 }, false, (p) => p.addInitScript(() => {
+      const w = window as unknown as { __toolsReads: number; __toolsWrites: number };
+      w.__toolsReads = 0;
+      w.__toolsWrites = 0;
       const proto = Storage.prototype;
       const getItem = Object.getOwnPropertyDescriptor(proto, "getItem")!.value as (this: Storage, key: string) => string | null;
       const setItem = Object.getOwnPropertyDescriptor(proto, "setItem")!.value as (this: Storage, key: string, value: string) => void;
-      const blocked = (store: Storage) => {
-        if (store === window.localStorage) throw new DOMException("blocked", "SecurityError");
-      };
       Storage.prototype.getItem = function (this: Storage, key: string) {
-        blocked(this);
+        if (this === window.localStorage && key === "dashboardToolsOpen") {
+          w.__toolsReads++;
+          throw new DOMException("blocked", "SecurityError");
+        }
         return getItem.call(this, key);
       };
       Storage.prototype.setItem = function (this: Storage, key: string, value: string) {
-        blocked(this);
+        if (this === window.localStorage && key === "dashboardToolsOpen") {
+          w.__toolsWrites++;
+          throw new DOMException("blocked", "SecurityError");
+        }
         setItem.call(this, key, value);
       };
-    });
+    }));
     try {
+      const counts = () => page.evaluate(() => {
+        const w = window as unknown as { __toolsReads: number; __toolsWrites: number };
+        return { reads: w.__toolsReads, writes: w.__toolsWrites };
+      });
+      expect((await counts()).reads, "the page tried to read the kept choice").toBeGreaterThan(0);
       await enterEdit(page);
       const toggle = editToolsToggle(page);
       await expect(toggle).toHaveAttribute("aria-expanded", "true");
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-expanded", "false");
       await expect(palette(page)).toBeHidden();
-      expect(await page.evaluate(() => sessionStorage.getItem("token")), "still signed in").toBeTruthy();
+      expect((await counts()).writes, "and to keep the new one").toBeGreaterThan(0);
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    } finally {
+      await close(page);
+    }
+  });
+
+  test("a finger on an empty cell of the grid keeps « Outils » from folding or opening, from the keyboard too", async ({ browser, browserName }) => {
+    test.skip(browserName !== "chromium", "real touches through the Chrome DevTools Protocol");
+    const page = await open(browser, { width: 820, height: 1180 }, true);
+    try {
+      const cdp = await page.context().newCDPSession(page);
+      await enterEdit(page);
+      const toggle = editToolsToggle(page);
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      // an empty cell: the middle of the grid's width, a few rows down, under no widget
+      const grid = (await page.locator(".dgrid").boundingBox())!;
+      const empty = { x: Math.round(grid.x + grid.width * 0.6), y: Math.round(grid.y + 200) };
+      expect(await page.evaluate(({ x, y }) => !document.elementFromPoint(x, y)?.closest(".cell") && !!document.elementFromPoint(x, y)?.closest(".dgrid"), empty), "an empty cell").toBe(true);
+      await touchAt(cdp, "touchStart", empty);
+      const top = (await page.locator(".dgrid").boundingBox())!.y;
+      await toggle.focus();
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(100);
+      await expect(toggle, "nothing opens over the finger").toHaveAttribute("aria-expanded", "false");
+      expect(Math.abs((await page.locator(".dgrid").boundingBox())!.y - top), "the grid did not move under it").toBeLessThan(1);
+      await lift(cdp);
+      await page.waitForTimeout(100);
+      await toggle.focus();
+      await page.keyboard.press("Enter");
+      await expect(toggle, "the finger gone, it opens").toHaveAttribute("aria-expanded", "true");
+    } finally {
+      await close(page);
+    }
+  });
+
+  test("the pointer is read again at each edit's start, never during one", async ({ browser }) => {
+    // the touch query answers what the test says (window.__touch), as a tablet docked to a mouse, then undocked
+    const page = await open(browser, { width: 1180, height: 820 }, false, (p) => p.addInitScript((query) => {
+      const w = window as unknown as { __touch: boolean };
+      w.__touch = false;
+      const own = window.matchMedia.bind(window);
+      window.matchMedia = (q: string) => {
+        const list = own(q);
+        if (q !== query) return list;
+        return new Proxy(list, {
+          get: (target, key): unknown => {
+            if (key === "matches") return w.__touch;
+            const value: unknown = Reflect.get(target, key, target);
+            return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+          },
+        });
+      };
+    }, TOUCH_PRIMARY_QUERY));
+    const setTouch = (on: boolean) => page.evaluate((v) => ((window as unknown as { __touch: boolean }).__touch = v), on);
+    try {
+      const toggle = editToolsToggle(page);
+      const barColumns = page.locator(".dash-top .bar").getByLabel("Colonnes");
+      await enterEdit(page);
+      await expect(toggle, "a mouse: open").toHaveAttribute("aria-expanded", "true");
+      await expect(barColumns, "a mouse: the settings in the bar").toBeVisible();
+      await leaveEdit(page);
+      await setTouch(true);
+      await enterEdit(page);
+      await expect(toggle, "a finger now: folded").toHaveAttribute("aria-expanded", "false");
+      await expect(barColumns, "a finger: the settings fold with the tools").toHaveCount(0);
+      // during the edit, nothing follows the pointer
+      await setTouch(false);
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await expect(barColumns).toHaveCount(0);
+      await expect(page.locator(".dash-manage").getByLabel("Colonnes")).toBeVisible();
+    } finally {
+      await close(page);
+    }
+  });
+
+  test("on a touch screen, folding from a focused « Nom » leaves the focus on « Outils », not on the page", async ({ browser }) => {
+    const page = await open(browser, { width: 820, height: 1180 }, true);
+    try {
+      await enterEdit(page);
+      const toggle = editToolsToggle(page);
+      await toggle.tap();
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await nameField(page).focus();
+      await expect(nameField(page)).toBeFocused();
+      await toggle.tap();
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect(toggle, "the focus stays on the toggle").toBeFocused();
     } finally {
       await close(page);
     }
@@ -237,7 +369,8 @@ test.describe("dashboard edit tools, folded or open", () => {
     }
   });
 
-  test("iPad upright, folded: a widget held gets its panel at the lift; the toggle does nothing while a finger holds it", async ({ browser }) => {
+  test("iPad upright, folded: a widget held gets its panel at the lift; the toggle does nothing while a finger holds it", async ({ browser, browserName }) => {
+    test.skip(browserName !== "chromium", "real touches through the Chrome DevTools Protocol");
     const page = await open(browser, { width: 820, height: 1180 }, true);
     try {
       const cdp = await page.context().newCDPSession(page);

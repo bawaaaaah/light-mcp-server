@@ -7,7 +7,7 @@ import { useFreezeFast, usePreviewFirst } from "../hooks/usePreviewSettings";
 import { useDomainEvents, useTopic, useTopicRead, useTopicState } from "../hooks/useTopic";
 import { useStored } from "../hooks/useStored";
 import { toolsOpen, toolsStartOpen } from "../edit-tools";
-import { isTouchPrimary } from "../touch";
+import { focusOnTouch, isTouchPrimary } from "../touch";
 import type { ZoneChip } from "../components/XyPad";
 import type { PadFixture, PadZone } from "../components/TargetPad";
 import { useTargetNames } from "../hooks/useTargets";
@@ -124,8 +124,31 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   const [toolsChoice, setToolsChoice] = useStored<boolean | null>("dashboardToolsOpen", null);
   const [toolsAuto, setToolsAuto] = useState<boolean | null>(null);
   const toolsRef = useRef<HTMLDivElement>(null);
-  /** A finger points here (tablet, phone): the tools may start folded, and the dashboard's settings fold with them. */
-  const [touch] = useState(() => isTouchPrimary());
+  /**
+   * A finger points here (tablet, phone): the tools may start folded, and the dashboard's settings fold with them. Read
+   * again as each edit starts (a tablet docked to a mouse meanwhile), never while editing: nothing moves mid-edit.
+   */
+  const [touch, setTouch] = useState(() => isTouchPrimary());
+  const editStarted = useRef(false);
+  /**
+   * The fingers down on the grid while editing, wherever they landed (an empty cell, the scroll strip, a widget), each
+   * until it lifts: « Outils » waits for them, as it waits for a held widget. A set by pointer, so a widget's press is
+   * never counted twice.
+   */
+  const gridFingers = useRef(new Set<number>());
+  const onGridFinger = (e: React.PointerEvent) => {
+    if (!edit || e.pointerType !== "touch") return;
+    const id = e.pointerId;
+    gridFingers.current.add(id);
+    const lifted = (u: PointerEvent) => {
+      if (u.pointerId !== id) return;
+      gridFingers.current.delete(id);
+      window.removeEventListener("pointerup", lifted, true);
+      window.removeEventListener("pointercancel", lifted, true);
+    };
+    window.addEventListener("pointerup", lifted, true);
+    window.addEventListener("pointercancel", lifted, true);
+  };
   /** « Outils » just opened them: shown where they are when they scroll with the page (not pinned). */
   const revealTools = useRef(false);
   /** The beams on the Live's stage, and a look's colours on hovering its button: both can be left out. */
@@ -560,7 +583,16 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   const hasDash = dash !== undefined;
   const showTools = toolsOpen(toolsChoice, toolsAuto ?? true);
   useLayoutEffect(() => {
-    if (!edit) return setToolsAuto(null);
+    if (!edit) {
+      editStarted.current = false;
+      return setToolsAuto(null);
+    }
+    if (!editStarted.current) {
+      // the pointer read again as the edit starts, before the first paint: the settings' place and the measure follow it
+      editStarted.current = true;
+      const now = isTouchPrimary();
+      if (now !== touch) return setTouch(now);
+    }
     if (toolsChoice !== null || toolsAuto !== null) return;
     const bar = topRef.current?.querySelector<HTMLElement>(".bar");
     const tools = toolsRef.current;
@@ -569,8 +601,10 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     setToolsAuto(toolsStartOpen(touch, bar.offsetHeight + tools.offsetHeight, window.innerHeight));
   }, [edit, toolsChoice, toolsAuto, hasDash, touch]);
   /** Open or fold the tools, kept on this device; not while a widget or a chip is held: nothing moves under the finger. */
-  const toggleTools = () => {
-    if (holding || chip.carried || fingerDown) return;
+  const toggleTools = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (holding || chip.carried || fingerDown || gridFingers.current.size > 0) return;
+    // Safari gives a tapped button no focus: folded, a focused « Nom » would drop it to the page; it stays on the toggle
+    focusOnTouch(e);
     revealTools.current = !showTools;
     setToolsChoice(!showTools);
   };
@@ -578,7 +612,8 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   useEffect(() => {
     if (!revealTools.current || !showTools) return;
     revealTools.current = false;
-    if (!toolsPinned) toolsRef.current?.scrollIntoView({ block: "nearest" });
+    // their beginning, under what sticks at the top (scroll-padding-top): on a phone they are taller than the window
+    if (!toolsPinned) toolsRef.current?.scrollIntoView({ block: "start" });
   }, [showTools, toolsPinned]);
   // ---- dashboards themselves: the current one is saved first, then the action applies
   const reloadDashboards = async (select?: string) => {
@@ -972,7 +1007,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
       </div>
       <SubLookWarnings looks={looks} />
       {dash && (
-        <div className={`dgrid-scroll${edit ? " editing" : ""}`}>
+        <div className={`dgrid-scroll${edit ? " editing" : ""}`} onPointerDownCapture={onGridFinger}>
         <div
           ref={gridRef}
           className={narrow && !edit ? "dgrid" : `dgrid fine${edit ? " editing" : ""}${edit && !snap ? " free" : ""}${edit && holding ? " holding" : ""}`}
