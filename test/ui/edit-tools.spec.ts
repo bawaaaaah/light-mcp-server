@@ -165,8 +165,7 @@ test.describe("dashboard edit tools, folded or open", () => {
     }
   });
 
-  test("a touch screen measures the tools the same with the page scrolled and the tools unpinned", async ({ browser, browserName }) => {
-    test.skip(browserName === "webkit", "WebKit brings the page back to the top as edit mode opens: no scrolled entry to measure");
+  test("a touch screen measures the tools the same with the page scrolled and the tools unpinned", async ({ browser }) => {
     const page = await open(browser, { width: 1180, height: 820 }, true);
     try {
       await enterEdit(page);
@@ -179,6 +178,33 @@ test.describe("dashboard edit tools, folded or open", () => {
       await enterEdit(page);
       expect(await page.evaluate(() => window.scrollY), "still scrolled down").toBeGreaterThan(300);
       await expect(editToolsToggle(page)).toHaveAttribute("aria-expanded", "false");
+    } finally {
+      await close(page);
+    }
+  });
+
+  test("entering and leaving edit mode keeps the page where it was (WebKit sent it back to the top)", async ({ browser }) => {
+    const page = await open(browser, { width: 1180, height: 820 }, true);
+    // pressed where they are, by the pointer: a locator's click first scrolls a button into view, and for a button in the
+    // sticky bar both engines scroll the page to the bar's place in the flow (Playwright's doing, not the page's)
+    const press = async (name: string) => {
+      const box = (await page.getByRole("button", { name, exact: true }).boundingBox())!;
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    };
+    const settledY = async () => {
+      await page.waitForTimeout(300); // what comes under the grid on leaving may come a moment later
+      return page.evaluate(() => window.scrollY);
+    };
+    try {
+      await page.locator(".dgrid .cell", { hasText: "Tout en bas" }).scrollIntoViewIfNeeded();
+      const live = await page.evaluate(() => window.scrollY);
+      expect(live, "scrolled down the Live").toBeGreaterThan(1000);
+      await press("Modifier la disposition");
+      await expect(page.locator(".dgrid.editing")).toBeVisible();
+      expect(Math.abs((await settledY()) - live), "edit mode opens where the Live was").toBeLessThanOrEqual(1);
+      await press("Quitter sans enregistrer");
+      await expect(page.locator(".dgrid.editing")).toHaveCount(0);
+      expect(Math.abs((await settledY()) - live), "and the Live comes back where it was").toBeLessThanOrEqual(1);
     } finally {
       await close(page);
     }

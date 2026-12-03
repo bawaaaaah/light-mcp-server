@@ -93,7 +93,18 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   const positionColor = (id: string | undefined) => positions.find((x) => x.id === id)?.color;
   /** Folders named ahead (show.folder.create): offered in the look editor like the Show page does. */
   const [namedFolders, setNamedFolders] = useState<string[]>([]);
-  const [edit, setEdit] = useState(false);
+  const [edit, setEditState] = useState(false);
+  /**
+   * Where the page was when edit mode was entered or left. WebKit (Safari, the iPad) sends the page back to the top when
+   * the grid's scroller changes its layout for editing (display: flex, styles.css): it is put back before the first
+   * paint. Leaving, what comes under the grid (« Pour commencer ») may come a moment later: until the page is tall
+   * enough again (a second at most), it is put back as it grows, unless the user meanwhile scrolls or presses something.
+   */
+  const scrollAtSwitch = useRef<number | null>(null);
+  const setEdit = (on: boolean) => {
+    scrollAtSwitch.current = window.scrollY;
+    setEditState(on);
+  };
   const [paletteSearch, setPaletteSearch] = useState("");
   const { kiosk, toggleKiosk } = useKiosk();
   /** The show on the stage plan above the buttons, as it goes out (rehearsing without the kit): remembered by this browser. */
@@ -600,6 +611,29 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     // their heights, not where they sit: the page may be scrolled, and unpinned they scroll with it
     setToolsAuto(toolsStartOpen(touch, bar.offsetHeight + tools.offsetHeight, window.innerHeight));
   }, [edit, toolsChoice, toolsAuto, hasDash, touch]);
+  useLayoutEffect(() => {
+    const at = scrollAtSwitch.current;
+    // entering, the tools are first laid out open to be measured, then maybe folded: put back once they are settled
+    if (at === null || (edit && toolsChoice === null && toolsAuto === null)) return;
+    scrollAtSwitch.current = null;
+    if (window.scrollY === at) return;
+    window.scrollTo(window.scrollX, at);
+    if (window.scrollY >= at || typeof ResizeObserver === "undefined") return;
+    const inputs = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    const stop = () => {
+      grow.disconnect();
+      window.clearTimeout(deadline);
+      for (const type of inputs) window.removeEventListener(type, stop, true);
+    };
+    const grow = new ResizeObserver(() => {
+      window.scrollTo(window.scrollX, at);
+      if (window.scrollY >= at) stop();
+    });
+    grow.observe(document.documentElement);
+    const deadline = window.setTimeout(stop, 1000);
+    for (const type of inputs) window.addEventListener(type, stop, true);
+    // no cleanup: the tools settling right after (a state change) must not end it; it ends by itself within a second
+  }, [edit, toolsChoice, toolsAuto]);
   /** Open or fold the tools, kept on this device; not while a widget or a chip is held: nothing moves under the finger. */
   const toggleTools = (e: React.MouseEvent<HTMLButtonElement>) => {
     if (holding || chip.carried || fingerDown || gridFingers.current.size > 0) return;
