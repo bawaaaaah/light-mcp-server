@@ -64,6 +64,10 @@ test.describe("dashboard edit tools, folded or open", () => {
       await expect(page.locator("#dash-edit-tools")).toBeVisible();
       await expect(nameField(page)).toBeVisible();
       await expect(palette(page)).toBeVisible();
+      // the dashboard's settings stay in the bar on a computer: the name's row keeps one line, as before the toggle
+      const row = (await page.locator(".dash-manage").boundingBox())!;
+      const button = (await page.locator(".dash-manage button").first().boundingBox())!;
+      expect(row.height, "one row of buttons").toBeLessThan(button.height * 2);
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-expanded", "false");
       await expect(nameField(page)).toBeHidden();
@@ -134,6 +138,10 @@ test.describe("dashboard edit tools, folded or open", () => {
       await enterEdit(page);
       await expect(toggle).toHaveAttribute("aria-expanded", "true");
       await expect(palette(page)).toBeVisible();
+      // opened, the settings sit together: « Couleurs auto » never alone on a line
+      const columns = (await page.locator(".dash-manage").getByText("Colonnes").boundingBox())!;
+      const colours = (await page.locator(".dash-manage").getByRole("button", { name: "Couleurs auto" }).boundingBox())!;
+      expect(Math.abs(columns.y + columns.height / 2 - (colours.y + colours.height / 2)), "on the same line").toBeLessThan(4);
     } finally {
       await close(page);
     }
