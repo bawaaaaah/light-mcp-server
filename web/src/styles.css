@@ -107,6 +107,23 @@ html.touch-held * {
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
+/* a control is pressed, never read as text: a long press on a button, a menu entry, a tab or a disclosure selects none of
+   its words and iOS offers no callout. What is meant to be copied is never a control (a field, a snippet, a code: they
+   stay selectable) */
+button,
+input[type="button"],
+input[type="submit"],
+[role="button"],
+[role="menuitem"],
+[role="menuitemradio"],
+[role="menuitemcheckbox"],
+[role="tab"],
+summary,
+.chip {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
 /* Live: the lists that could not be read (pages/Dashboards.tsx), one alert for all, closed by its ✕ */
 .read-error {
   cursor: default;
