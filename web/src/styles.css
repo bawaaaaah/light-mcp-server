@@ -7969,6 +7969,7 @@ button.position-button.on {
   .dashboards .bar button {
     min-height: 44px;
   }
+  /* a sign only (⛶, and in edit mode ↶ ↷ 📌 ✔ ✕): as wide as a finger too */
   .dashboards .bar button.icon {
     min-width: 44px;
   }

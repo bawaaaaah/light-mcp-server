@@ -664,10 +664,10 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
         <span className="grow" />
         {edit ? (
           <>
-            <button title={`${t.liveWidgets.undoLayout} (⌘Z)`} aria-label={t.liveWidgets.undoLayout} disabled={!past.current.length} onClick={undo}>
+            <button className="icon" title={`${t.liveWidgets.undoLayout} (⌘Z)`} aria-label={t.liveWidgets.undoLayout} disabled={!past.current.length} onClick={undo}>
               ↶
             </button>
-            <button title={`${t.redo} (⇧⌘Z)`} aria-label={t.redo} disabled={!future.current.length} onClick={redo}>
+            <button className="icon" title={`${t.redo} (⇧⌘Z)`} aria-label={t.redo} disabled={!future.current.length} onClick={redo}>
               ↷
             </button>
             <button className={touchPick === "add" ? "toggle on" : "toggle"} aria-pressed={touchPick === "add"} title={t.pickAddHelp} onClick={() => setTouchPick(touchPick === "add" ? null : "add")}>
@@ -698,13 +698,14 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
             >
               {t.autoColors}
             </button>
-            <button className={toolsPinned ? "toggle pin on" : "toggle pin"} aria-pressed={toolsPinned} aria-label={t.pinTools} title={t.pinToolsHelp} onClick={() => setToolsPinned(!toolsPinned)}>
+            <button className={toolsPinned ? "toggle pin icon on" : "toggle pin icon"} aria-pressed={toolsPinned} aria-label={t.pinTools} title={t.pinToolsHelp} onClick={() => setToolsPinned(!toolsPinned)}>
               📌
             </button>
-            <button className="primary" title={t.liveWidgets.saveHelp} aria-label={t.liveWidgets.save} onClick={save}>
+            <button className="primary icon" title={t.liveWidgets.saveHelp} aria-label={t.liveWidgets.save} onClick={save}>
               ✔
             </button>
             <button
+              className="icon"
               title={t.liveWidgets.leaveHelp}
               aria-label={t.liveWidgets.leave}
               onClick={() => void (async () => {
