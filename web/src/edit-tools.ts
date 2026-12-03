@@ -1,8 +1,8 @@
 /**
  * The edit tools of a dashboard (its name, settings and palette) fold away under the bar's « Outils » toggle so that the
  * grid gets the room (docs/specs/ui-dashboards.md). Until the user chooses, they start folded when the tools would take
- * more than this share of the window's height (an iPad upright: about half of it, sideways: more), open otherwise (a
- * desktop window of 1440 x 900: about a third).
+ * more than this share of the window's height, open otherwise. The rule decides, not the device: an iPad either way up
+ * and a phone fold them; a 1440 x 900 desktop window keeps them open with a few looks (about 36 %), not with thirty.
  */
 export const TOOLS_OPEN_MAX_SHARE = 0.4;
 

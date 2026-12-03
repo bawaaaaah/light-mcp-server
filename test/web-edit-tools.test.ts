@@ -6,7 +6,7 @@ describe("dashboard edit tools: open or folded", () => {
     expect(TOOLS_OPEN_MAX_SHARE).to.equal(0.4);
     expect(toolsStartOpen(540, 1180)).to.equal(false); // an iPad upright: half the window
     expect(toolsStartOpen(480, 820)).to.equal(false); // an iPad sideways
-    expect(toolsStartOpen(327, 900)).to.equal(true); // a desktop window of 1440 x 900: about a third
+    expect(toolsStartOpen(327, 900)).to.equal(true); // a desktop window of 1440 x 900, a few looks: about 36 %
   });
 
   it("keeps them open at the limit, folded just above it", () => {
