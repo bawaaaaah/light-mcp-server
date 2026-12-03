@@ -13,6 +13,7 @@ import { getEnvBool } from "../core/env.js";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { runInstallation } from "./install.js";
 import { connect, CliError, localServerUrl, reachable, type Caller } from "./client.js";
+import { attachmentName } from "./download-name.js";
 import { applyRestore, readArchive, restoreBackupDir, type FolderDiff, type RestorePreview } from "../plugins/light/data/archive.js";
 import { FixturePolicySchema, type FixturePolicy, type FixtureSummary } from "../plugins/light/data/archive-fixtures.js";
 
@@ -352,7 +353,7 @@ async function pack(caller: Caller, file: string | undefined, withVenue: boolean
     const res = await caller.http(`/archive${withVenue ? "" : "?venue=0"}`);
     if (!res.ok) throw new CliError(`archive : ${res.statusText}`);
     bytes = new Uint8Array(await res.arrayBuffer());
-    name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "show.lightshow";
+    name = attachmentName(res.headers.get("content-disposition"), "show.lightshow");
   } else {
     const p = caller.plugin!;
     bytes = p.exportArchive(withVenue);

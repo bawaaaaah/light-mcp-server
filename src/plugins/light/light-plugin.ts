@@ -911,10 +911,10 @@ export class LightPlugin implements McpPlugin {
         if (error instanceof WriterBusyError) throw new HttpError(409, error.message);
         throw error;
       }
-      // a ZIP inside, but typed as an opaque file: WebKit would save it as .lightshow.zip (see OWN_EXTENSION_TYPE). The
-      // quoted name stays hand-built: `light pack` reads it
+      // the name escaped as the download link does it (RFC 6266); a ZIP inside, but typed as an opaque file after
+      // attachment(): WebKit would save it as .lightshow.zip (see OWN_EXTENSION_TYPE)
+      res.attachment(`${this.config.show}.lightshow`);
       res.setHeader("content-type", OWN_EXTENSION_TYPE);
-      res.setHeader("content-disposition", `attachment; filename="${this.config.show}.lightshow"`);
       res.send(Buffer.from(zip));
     });
     router.post("/archive", express.raw({ type: () => true, limit: "64mb" }), (req: Request, res: Response) => {

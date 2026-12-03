@@ -1,10 +1,13 @@
 import { expect } from "chai";
 import { createSocket, type Socket } from "node:dgram";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { format } from "node:util";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { format, promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import WebSocket from "ws";
@@ -109,16 +112,21 @@ async function fakeNode(): Promise<{ sock: Socket; port: number; next: (pred: (d
   };
 }
 
+const execFileAsync = promisify(execFile);
+const cliMain = fileURLToPath(new URL("../../src/cli/main.ts", import.meta.url));
+
 describe("server end to end", function () {
   this.timeout(15000);
   let running: Running;
   let base: string;
   let node: Awaited<ReturnType<typeof fakeNode>>;
+  let dir: string;
+  let configPath: string;
 
   before(async () => {
     node = await fakeNode();
-    const dir = mkdtempSync(join(tmpdir(), "light-e2e-"));
-    const configPath = join(dir, "config.json");
+    dir = mkdtempSync(join(tmpdir(), "light-e2e-"));
+    configPath = join(dir, "config.json");
     mkdirSync(join(dir, "data", "fixtures"), { recursive: true });
     copyFileSync(new URL("../fixtures/bar4.qxf", import.meta.url), join(dir, "data", "fixtures", "bar4.qxf"));
     mkdirSync(join(dir, "data", "imports"), { recursive: true });
@@ -819,12 +827,27 @@ describe("server end to end", function () {
     expect((await command(token, "export.ableton.rack", { shell: "../../x.adg" })).status).to.equal(422);
   });
 
+  it("light pack over HTTP saves the archive under the name the server gives", async function () {
+    this.timeout(60_000);
+    const out = mkdtempSync(join(tmpdir(), "light-e2e-pack-"));
+    // asynchronous: the server answers in this same process; tsx resolved here, the CLI runs in an empty folder
+    const { stdout } = await execFileAsync(process.execPath, ["--import", pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href, cliMain, "pack"], {
+      cwd: out, env: { ...process.env, LIGHT_CONFIG_PATH: configPath, LIGHT_DATA_ROOT: join(dir, "data"), LIGHT_URL: base },
+    });
+    const name = `${running.light.state().show.id}.lightshow`;
+    expect(stdout).to.contain(`✔ ${name}`);
+    expect(readdirSync(out)).to.deep.equal([name]);
+    expect(readFileSync(join(out, name)).subarray(0, 2).toString()).to.equal("PK");
+  });
+
   it("downloads a .lightshow archive and restores it", async () => {
     const token = await login("1234");
     const auth = { authorization: `Bearer ${token}` };
     const res = await fetch(`${base}/api/plugins/light/archive`, { headers: auth });
     expect(res.status).to.equal(200);
     expect(res.headers.get("content-type")).to.equal("application/octet-stream");
+    // the same RFC 6266 header as the download link, the name escaped by Express (unquoted for a plain id)
+    expect(res.headers.get("content-disposition")).to.equal(`attachment; filename=${running.light.state().show.id}.lightshow`);
     const zip = new Uint8Array(await res.arrayBuffer());
     const looksBefore = running.light.runtime.looks.list().length;
     await command(token, "look.delete", { id: "secours", force: true }); // the safe look: deleted anyway
