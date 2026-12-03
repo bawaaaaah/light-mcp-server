@@ -57,4 +57,14 @@ export async function openEditTools(page: Page): Promise<void> {
   await expect(toggle).toBeVisible();
   if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  // what sticks at the top grew: let the page's measure of it (--live-top, a ResizeObserver) follow before a spec reads it
+  const covered = () => page.evaluate(() => getComputedStyle(document.documentElement).scrollPaddingTop);
+  let last = "";
+  await expect.poll(async () => {
+    await afterResize(page);
+    const now = await covered();
+    const still = now === last;
+    last = now;
+    return still;
+  }).toBe(true);
 }
