@@ -9,7 +9,7 @@ import { useMotionLock, type MotionLockView } from "../hooks/useMotionLock";
 import { noKeyRepeat, useArm } from "../hooks/useArm";
 import { groupLevels, planGlobalPress, planLock, stricter, tapTarget, type LockLevel, type LockPlan, type LockRights } from "../motionLock";
 // LONG_PRESS_MS: how long a press held still opens the level menu (decision Q1: a long press or the chevron), as elsewhere
-import { holdTouch, LONG_PRESS_MS, useFloatingMenu, type TouchHold } from "./menu";
+import { LONG_PRESS_MS, useFloatingMenu, useLongPresses } from "./menu";
 
 /** How long a lock control's message stays up. */
 const NOTICE_MS = 4000;
@@ -196,8 +196,12 @@ function LockControl({ variant, label, inert = false, onError, scope }: LockButt
   const [announced, setAnnounced] = useState("");
   const main = useRef<HTMLButtonElement>(null);
   const chevron = useRef<HTMLButtonElement>(null);
-  /** A press under way; a finger's is also followed by `holdTouch` (nothing selected under it, the click ending a long press eaten). */
-  const press = useRef<{ timer: number; x: number; y: number; fired: boolean; hold?: TouchHold } | null>(null);
+  /** Fingers' long presses, each on its own (`useLongPresses`: nothing selected under a finger, its release's click eaten). */
+  const fingers = useLongPresses();
+  /** A mouse's long press under way (a mouse is one pointer). */
+  const press = useRef<{ timer: number; x: number; y: number; fired: boolean } | null>(null);
+  /** A mouse's long press opened the menu: the click that ends it, on this button, only did that. Reset by the next press. */
+  const mouseFired = useRef(false);
   const lastShown = useRef<LockLevel | null>(null);
   // a long press under way when the control goes (a page change, the cell removed) must not open a menu afterwards
   useEffect(() => () => window.clearTimeout(press.current?.timer), []);
@@ -250,6 +254,7 @@ function LockControl({ variant, label, inert = false, onError, scope }: LockButt
     const r = (chevron.current ?? main.current)?.getBoundingClientRect();
     setMenuAt(r ? { x: r.left, y: r.bottom + 4 } : { x: 8, y: 8 });
   };
+  /** The mouse's long press is called off, if it has not opened the menu yet. */
   const cancelPress = () => {
     const p = press.current;
     if (p && !p.fired) {
@@ -277,9 +282,9 @@ function LockControl({ variant, label, inert = false, onError, scope }: LockButt
         title={[label, stateText + (some ? ` (${some})` : ""), help, tapReason].filter(Boolean).join(" · ")}
         {...noKeyRepeat}
         onClickCapture={(e) => {
-          if (!press.current?.fired) return;
-          // the click that ends a long press only opened the menu
-          press.current = null;
+          // the click that ends a mouse's long press only opened the menu (a finger's is eaten by holdTouch); never a key's
+          if (!mouseFired.current || e.detail === 0) return;
+          mouseFired.current = false;
           e.stopPropagation();
           e.preventDefault();
         }}
@@ -290,31 +295,38 @@ function LockControl({ variant, label, inert = false, onError, scope }: LockButt
         }}
         onContextMenu={(e) => {
           // a browser that opens a menu on a long press itself (Chrome): the finger's release that follows is a ghost
-          press.current?.hold?.fired();
+          fingers.browserMenu(e);
           cancelPress();
           if (variant !== "bar") return; // on the Live, a right-click is the widget's own menu
           e.preventDefault();
           setMenuAt({ x: e.clientX, y: e.clientY });
         }}
         onPointerDown={(e) => {
+          mouseFired.current = false; // a new press: what an earlier long press left must not eat this one's click
           if (inert || e.button !== 0 || scope.empty) return;
+          if (e.pointerType === "touch") return fingers.start(e, setMenuAt);
+          cancelPress();
           const at = { x: e.clientX, y: e.clientY };
-          const hold = e.pointerType === "touch" ? holdTouch(e.pointerId) : undefined;
           const timer = window.setTimeout(() => {
             if (!press.current) return;
             press.current.fired = true;
-            hold?.fired();
             setMenuAt(at);
           }, LONG_PRESS_MS);
-          press.current = { timer, ...at, fired: false, hold };
+          press.current = { timer, ...at, fired: false };
         }}
         onPointerMove={(e) => {
+          if (e.pointerType === "touch") return fingers.move(e);
           const p = press.current;
           if (p && !p.fired && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 10) cancelPress();
         }}
-        onPointerUp={cancelPress}
-        onPointerCancel={cancelPress}
-        onPointerLeave={cancelPress}
+        onPointerUp={(e) => {
+          if (e.pointerType === "touch") return fingers.end(e);
+          if (press.current?.fired) mouseFired.current = true; // its click comes next, to this button
+          window.clearTimeout(press.current?.timer);
+          press.current = null;
+        }}
+        onPointerCancel={(e) => (e.pointerType === "touch" ? fingers.end(e) : cancelPress())}
+        onPointerLeave={(e) => e.pointerType !== "touch" && cancelPress()}
       >
         {variant === "widget" && label && <span className="motion-lock-label">{label}</span>}
         <span className="motion-lock-state">{armed ? pressAgainFor(t, armed as LockLevel) : `${icon}${stateText}`}</span>

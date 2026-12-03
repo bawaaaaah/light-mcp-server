@@ -37,7 +37,7 @@ import { WidgetView } from "../widgets/registry";
 import { ManyEditor, WidgetEditor } from "../widgets/WidgetEditor";
 import { Palette, type PaletteItem } from "../widgets/Palette";
 import { usePointerCarry } from "../hooks/usePointerCarry";
-import { holdTouch, LONG_PRESS_MS, type TouchHold } from "../components/menu";
+import { holdTouch, useLongPresses, type TouchHold } from "../components/menu";
 import { launchNotes, SubLookWarnings, type LookLaunch } from "../components/SubLookStatus";
 import { askConfirm } from "../components/AskConfirm";
 import { PHONE_QUERY } from "../media";
@@ -48,6 +48,8 @@ const FAILURES_TOGETHER_MS = 150;
 const TARGET_STAGE_CHANGES = PROJECTION_CHANGES;
 /** How long « Annuler » stays offered after a widget is removed from the Live (ms). */
 const REMOVED_UNDO_MS = 10_000;
+/** How far a finger may slide and still have its lift followed by a click, as browsers allow a tap (px). */
+const TAP_SLOP_PX = 20;
 
 export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role: Role; gamepadGeneration?: string; gamepadShow?: string }): ReactElement {
   const t = useT();
@@ -171,10 +173,10 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   const advancedFrom = useRef<string | null>(null);
   /**
    * A finger has no right button: a long press opens the same menu on a tablet. Not on what one
-   * holds or drags anyway (momentary buttons, faders, the XY pad); the click that ends it is eaten, wherever it
-   * lands (holdTouch: the menu opens under the finger).
+   * holds or drags anyway (momentary buttons, faders, the XY pad); each finger on its own, the click that ends it eaten
+   * wherever it lands (useLongPresses, holdTouch: the menu opens under the finger).
    */
-  const press$ = useRef<{ timer: number; x: number; y: number; fired: boolean; hold: TouchHold } | null>(null);
+  const presses = useLongPresses();
 
   // ---- layout editing: drag to move, corners to resize, on a grid of quarter cells
   /** Magnetic grid: moves and sizes go by whole cells; off, by quarters. Remembered by this browser. */
@@ -216,36 +218,43 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   /** The pointer that pressed the held widget: the one the scroll follows. */
   const heldPointer = useRef<number | undefined>(undefined);
   useEdgeAutoscroll(gridRef, holding, { onCancel: () => cancelDrag(), pointerId: heldPointer.current });
+  /** The held pointer went farther than a tap's tolerance from where it pressed: no click will follow its lift. */
+  const dragFar = useRef(false);
   const startDrag = (e: React.PointerEvent, w: Widget, mode: Handle) => {
     const grid = gridRef.current;
     if (!edit || !grid || !dash || e.button !== 0) return;
     if (mode === "move" && (e.shiftKey || e.metaKey || e.ctrlKey || touchPick)) return; // a selecting click, not a move
     e.stopPropagation();
     if (e.pointerType === "touch") {
-      // the panel waits for the finger to lift, and nothing is selected nor offered under it (holdTouch)
+      // the panel waits for every finger to lift, and nothing is selected nor offered under them (holdTouch)
       setFingers((n) => n + 1);
       const hold = holdTouch(e.pointerId, () => {
         setFingers((n) => Math.max(0, n - 1));
         if (editHold.current === hold) editHold.current = null;
       });
-      editHold.current = hold;
+      if (!drag.current) editHold.current = hold;
     }
+    if (drag.current) return; // another pointer holds a widget: this one does not take it over
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
     const cw = grid.getBoundingClientRect().width / dash.columns;
     const rh = Number.parseFloat(getComputedStyle(grid).gridAutoRows) * SUB;
     drag.current = { id: w.id, mode, x0: w.x, y0: w.y, w0: w.w, h0: w.h, px: e.clientX, py: e.clientY, cw, rh, minH: minHeight(w.kind), ...reach(dash.widgets, w.id) };
     dragBefore.current = clone(dash);
     heldPointer.current = e.pointerId;
+    dragFar.current = false;
     gridAt.current = null; // measured at the first move
     setHeldRows(dash.widgets.reduce((m, c) => Math.max(m, c.y + c.h), 0) + EMPTY_ROWS_BELOW);
     setHolding(true);
     dragging.current = true; // no undo step while held: one at the drop, if the widget moved
     setSelected(w.id);
   };
+  /** Whether a pointer event is not the held pointer's (another finger on the grid moves nothing, ends nothing). */
+  const notHolder = (e: React.PointerEvent) => drag.current !== null && e.pointerId !== heldPointer.current;
   const moveDrag = (e: React.PointerEvent) => {
     const g = drag.current;
     const grid = gridRef.current;
-    if (!g || !dash || !grid) return;
+    if (!g || !dash || !grid || notHolder(e)) return;
+    if (Math.hypot(e.clientX - g.px, e.clientY - g.py) > TAP_SLOP_PX) dragFar.current = true;
     // read against the grid where it is now: scrolled since the press, the pointer stands over another cell
     const at = grid.getBoundingClientRect();
     const from = (gridAt.current ??= { left: at.left, top: at.top });
@@ -253,7 +262,8 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     const cur = dash.widgets.find((c) => c.id === g.id);
     if (cur && (cur.x !== x || cur.y !== y || cur.w !== w || cur.h !== h)) updateWidget(g.id, { x, y, w, h });
   };
-  const endDrag = (e?: React.PointerEvent) => {
+  const endDrag = (e: React.PointerEvent) => {
+    if (notHolder(e)) return;
     const g = drag.current;
     const before = dragBefore.current;
     drag.current = null;
@@ -266,9 +276,10 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
       past.current.push(before);
       if (past.current.length > 100) past.current.shift();
       future.current = [];
-      // dropped by the finger that held it: no click follows a move, the panel need not wait for one
-      if (e?.type === "pointerup" && e.pointerId === heldPointer.current) editHold.current?.end();
     }
+    // dropped by the finger that held it, far from where it pressed: no click follows, the panel need not wait for one.
+    // A small slide (within a tap's tolerance) is followed by a click: the panel waits for it, or it would take it
+    if (g && e.type === "pointerup" && dragFar.current) editHold.current?.end();
     dragging.current = false;
   };
   /** Escape, a lost release or ⌘Z while a widget is held: it goes back where it was; undo and redo stay as they were. */
@@ -659,7 +670,8 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     alertFocused.current = false;
     focusBar();
   });
-  const patchMany = (fn: (w: Widget) => Partial<Widget> | undefined) => update((d) => ({ ...d, widgets: d.widgets.map((w) => (selection.includes(w.id) ? { ...w, ...fn(w) } : w)) }));
+  // on the widgets the panel shows (`panelOf`), not a selection a finger changed meanwhile
+  const patchMany = (fn: (w: Widget) => Partial<Widget> | undefined) => update((d) => ({ ...d, widgets: d.widgets.map((w) => (panelOf.includes(w.id) ? { ...w, ...fn(w) } : w)) }));
   return (
     <div className="dashboards">
       <div ref={topRef} className={`dash-top${pinned ? " pinned" : ""}${edit ? " editing" : ""}`}>
@@ -858,7 +870,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
           onSetPick={(ids, v) => void putInSet(ids, v).then(refresh, (e: Error) => setError(e.message))}
           onDeselect={() => setSelection([])}
           onRemove={() => {
-            update((d) => ({ ...d, widgets: d.widgets.filter((w) => !selection.includes(w.id)) }));
+            update((d) => ({ ...d, widgets: d.widgets.filter((w) => !panelOf.includes(w.id)) }));
             setSelection([]);
           }}
         />
@@ -910,13 +922,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
                   : { gridColumn: `${Math.round(w.x * SUB) + 1} / span ${Math.round(w.w * SUB)}`, gridRow: `${Math.round(w.y * SUB) + 1} / span ${Math.round(w.h * SUB)}` }),
               }}
               onClickCapture={(e) => {
-                if (press$.current?.fired) {
-                  // the click that ends a long press only opened the menu
-                  press$.current = null;
-                  e.stopPropagation();
-                  e.preventDefault();
-                  return;
-                }
+                // (the click that ends a finger's long press never comes here: holdTouch eats it at the window)
                 if (!edit) return;
                 e.stopPropagation();
                 e.preventDefault();
@@ -928,46 +934,21 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
                 if (!editor) return;
                 e.preventDefault();
                 // a browser that opens the menu on a long press itself (Chrome): the finger's press opened it, its click is a ghost
-                const p = press$.current;
-                if (p && !p.fired) {
-                  window.clearTimeout(p.timer);
-                  p.fired = true;
-                  p.hold.fired();
-                }
-                if (edit) editHold.current?.fired();
+                if (!presses.browserMenu(e) && edit) editHold.current?.fired();
                 refresh();
                 setMenu({ id: w.id, x: e.clientX, y: e.clientY });
               }}
               onPointerDown={(e) => {
-                // a new press: what a long press left « fired » (its menu took the end of it) must not eat this one's click
-                if (press$.current?.fired) press$.current = null;
                 if (edit) return startDrag(e, w, "move");
                 if (!editor || e.pointerType !== "touch" || !(holdable(w) || (holdableOffTrack(w) && !(e.target as Element).closest(".track, button, input")))) return;
-                const at = { x: e.clientX, y: e.clientY };
-                const hold = holdTouch(e.pointerId);
-                const timer = window.setTimeout(() => {
-                  if (!press$.current) return;
-                  press$.current.fired = true;
-                  hold.fired();
+                presses.start(e, (at) => {
                   refresh();
                   setMenu({ id: w.id, ...at });
-                }, LONG_PRESS_MS);
-                press$.current = { timer, ...at, fired: false, hold };
+                });
               }}
-              onPointerMove={(e) => {
-                const p = press$.current;
-                if (p && !p.fired && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 10) {
-                  window.clearTimeout(p.timer);
-                  press$.current = null;
-                }
-              }}
-              onPointerUp={() => {
-                const p = press$.current;
-                if (p && !p.fired) {
-                  window.clearTimeout(p.timer);
-                  press$.current = null;
-                }
-              }}
+              onPointerMove={presses.move}
+              onPointerUp={presses.end}
+              onPointerCancel={presses.end}
             >
               <WidgetView w={w} env={env} />
               {edit && CORNERS.map((c) => <span key={c} className={`handle ${c}`} aria-hidden onPointerDown={(e) => startDrag(e, w, c)} />)}

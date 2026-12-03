@@ -363,8 +363,7 @@ export function ShowPage(): ReactElement {
       title={t.lookRowHint}
       {...rowMenu(l.id)}
       onClickCapture={(e) => {
-        rowMenu(l.id).onClickCapture(e); // the click that ends a long press only opened the menu
-        lookCarry.swallowClick(e); // the click that ends a drag launches nothing
+        lookCarry.swallowClick(e); // the click that ends a drag launches nothing (a long press: holdTouch eats it)
       }}
       onDragStart={(e) => e.preventDefault()} // the browser's own text drag would take the pointer over
       onContextMenu={(e) => {
@@ -474,7 +473,6 @@ export function ShowPage(): ReactElement {
           onDragStart={(e) => e.preventDefault()}
           {...(n.path !== "" ? folderRowMenu(n.path) : {})}
           onClickCapture={(e) => {
-            if (n.path !== "") folderRowMenu(n.path).onClickCapture(e);
             lookCarry.swallowClick(e); // the click that ends a drag folds nothing
           }}
           onPointerDown={(e) => {

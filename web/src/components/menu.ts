@@ -164,27 +164,32 @@ export const TOUCH_HELD_CLASS = "touch-held";
 export interface TouchHold {
   /** The long press acted (a menu opened under the finger): the click that ends this press is eaten, wherever it lands. */
   fired: () => void;
-  /** The press is over now, with no click to wait for (a drag dropped: a move is never followed by a click). */
+  /** The press is over now, with no click to wait for (a drag dropped far from where it began: no click follows). */
   end: () => void;
 }
 
-/** The presses `holdTouch` follows: <html> keeps TOUCH_HELD_CLASS while there is one. */
+/** The presses `holdTouch` follows, by pointer: <html> keeps TOUCH_HELD_CLASS while there is one. */
 const holds = new Map<number, () => void>();
 
 /**
  * Follows one finger (`pointerId`) pressed on what a long press acts on, until its press is over: lifted and its click
- * dispatched (or GHOST_CLICK_MS later when none comes), cancelled (the browser took it for a scroll), `end`ed, or the
- * page left (blur, hidden). Another finger landing or lifting meanwhile leaves it alone (a fader held by the other hand);
- * a new press after this one lifted ends it (its click was not a ghost).
+ * dispatched (or GHOST_CLICK_MS later when none comes), cancelled (`pointercancel`: the browser took it for a scroll),
+ * `end`ed, or the page left (blur, hidden). Another finger landing or lifting meanwhile leaves it alone (a fader held by
+ * the other hand); a new press after this one lifted ends it, and so does a first finger landing (`isPrimary`: no other
+ * finger is down, whatever was left over).
  * While any press is followed, <html> carries TOUCH_HELD_CLASS: iOS selects no text and offers no callout (Copy, Look Up)
  * under the finger, in what it pressed and in what opens under it (a menu, a panel). Once `fired`, the click that ends
  * the press is eaten at the window, before anything under the finger sees it: a menu opened under it gets no choice.
+ * That click is the finger's own: a click naming another pointer (a mouse) passes, a key's (detail 0) is ignored
+ * altogether, and one naming no pointer (an engine whose click is a plain MouseEvent) is taken as the finger's.
+ * `touchcancel` is not listened to: it does not say which fingers it cancels, and the engines that cancel a touch also
+ * send `pointercancel` for it (Safari on iOS, Chrome).
  * `onEnd` runs once, when the press is over, after its click.
  */
 export function holdTouch(pointerId: number, onEnd?: () => void): TouchHold {
   holds.get(pointerId)?.(); // the same pointer pressed again: its last press is over
   const root = document.documentElement;
-  const ending = ["pointerup", "pointercancel", "touchcancel"];
+  const ending = ["pointerup", "pointercancel"];
   let fired = false;
   let lifted = false;
   let done = false;
@@ -203,16 +208,17 @@ export function holdTouch(pointerId: number, onEnd?: () => void): TouchHold {
     onEnd?.();
   };
   const ended = (e: Event) => {
-    // a touchcancel names no pointer: the system took every finger
-    if (lifted || (e.type !== "touchcancel" && (e as PointerEvent).pointerId !== pointerId)) return;
+    if (lifted || (e as PointerEvent).pointerId !== pointerId) return; // another finger
     lifted = true;
     if (e.type !== "pointerup") return finish(); // cancelled: no click follows
     timer = window.setTimeout(finish, GHOST_CLICK_MS);
   };
   const clicked = (e: MouseEvent) => {
-    if (!lifted) return;
-    // a key (Enter, Space) is never the finger's ghost
-    if (fired && e.detail !== 0) {
+    if (!lifted || e.detail === 0) return; // a key (Enter, Space) is never the finger's ghost, nor does it end the wait
+    // the pointer that clicked, when the engine says it (iOS: the finger's id, typed « mouse »; Chrome: typed « touch »)
+    const by = (e as Partial<PointerEvent>).pointerId;
+    if (typeof by === "number" && by !== pointerId) return; // another pointer's click (a mouse): not this finger's
+    if (fired) {
       e.stopPropagation();
       e.preventDefault();
     }
@@ -220,7 +226,7 @@ export function holdTouch(pointerId: number, onEnd?: () => void): TouchHold {
     timer = window.setTimeout(finish, 0); // once the click has gone everywhere it goes
   };
   const pressed = (e: PointerEvent) => {
-    if (lifted || e.pointerId === pointerId) finish();
+    if (lifted || e.pointerId === pointerId || (e.isPrimary && e.pointerType === "touch")) finish();
   };
   const hidden = () => document.visibilityState === "hidden" && finish();
   holds.set(pointerId, finish);
@@ -233,69 +239,109 @@ export function holdTouch(pointerId: number, onEnd?: () => void): TouchHold {
   return { fired: () => void (fired = true), end: finish };
 }
 
+/** One finger's long press under way (`useLongPresses`). */
+interface LongPress {
+  timer: number;
+  x: number;
+  y: number;
+  fired: boolean;
+  hold: TouchHold;
+}
+
+/** The long presses of fingers, each on its own (`useLongPresses`). */
+export interface LongPresses {
+  /** A finger came down (only fingers: the caller checks): held still LONG_PRESS_MS, `fire` runs where it came down. */
+  start: (e: ReactPointerEvent, fire: (at: { x: number; y: number }) => void) => void;
+  /** A finger moved: past 10 px, its long press is called off (its hold stays until it lifts). */
+  move: (e: ReactPointerEvent) => void;
+  /** A finger lifted or was cancelled: its long press is over, fired or not (its click is `holdTouch`'s). */
+  end: (e: ReactPointerEvent) => void;
+  /**
+   * A browser that opens a menu on a long press itself (Chrome) sent `contextmenu`: the finger's press (the one it
+   * names, or the only one under way) fired; its timer is dropped. False when no finger's press was under way.
+   */
+  browserMenu: (e: ReactMouseEvent) => boolean;
+}
+
+/**
+ * Long presses of fingers, each followed on its own by its pointerId: a finger lifting or moving calls off its own press
+ * only, never another finger's (two rows pressed at once). Each press is held by `holdTouch` (nothing selected under the
+ * finger, the click ending a fired press eaten); its entry here ends with the gesture, so nothing is left « fired »
+ * to eat a later click or key. The timers are cleared with the component.
+ */
+export function useLongPresses(): LongPresses {
+  const [presses] = useState(() => new Map<number, LongPress>());
+  useEffect(() => () => {
+    for (const p of presses.values()) window.clearTimeout(p.timer);
+    presses.clear();
+  }, [presses]);
+  const [api] = useState<LongPresses>(() => {
+    const drop = (id: number) => {
+      const p = presses.get(id);
+      if (p) window.clearTimeout(p.timer);
+      presses.delete(id);
+    };
+    return {
+      start: (e, fire) => {
+        drop(e.pointerId);
+        const at = { x: e.clientX, y: e.clientY };
+        const hold = holdTouch(e.pointerId);
+        const press: LongPress = { timer: 0, ...at, fired: false, hold };
+        press.timer = window.setTimeout(() => {
+          press.fired = true;
+          hold.fired();
+          fire(at);
+        }, LONG_PRESS_MS);
+        presses.set(e.pointerId, press);
+      },
+      move: (e) => {
+        const p = presses.get(e.pointerId);
+        if (p && !p.fired && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 10) drop(e.pointerId);
+      },
+      end: (e) => drop(e.pointerId),
+      browserMenu: (e) => {
+        const id = (e.nativeEvent as Partial<PointerEvent>).pointerId;
+        const named = typeof id === "number" ? presses.get(id) : undefined;
+        const p = named ?? (presses.size === 1 ? [...presses.values()][0] : undefined);
+        if (!p) return false;
+        window.clearTimeout(p.timer);
+        p.fired = true;
+        p.hold.fired();
+        return true;
+      },
+    };
+  });
+  return api;
+}
+
 /** The handlers `useContextMenu` gives one row of the list. */
 export interface ContextMenuHandlers {
   onContextMenu: (e: ReactMouseEvent) => void;
   onPointerDown: (e: ReactPointerEvent) => void;
   onPointerMove: (e: ReactPointerEvent) => void;
-  onPointerUp: () => void;
-  onPointerCancel: () => void;
-  onClickCapture: (e: ReactMouseEvent) => void;
+  onPointerUp: (e: ReactPointerEvent) => void;
+  onPointerCancel: (e: ReactPointerEvent) => void;
 }
 
 /**
- * Right-click, or a finger held still on a touch screen, opens a menu at that point; the click that
- * ends a long press is eaten wherever it lands, and nothing is selected under the finger (`holdTouch`).
- * For list rows: the dashboards' widgets have their own (edit mode, drag), on the same `holdTouch`.
+ * Right-click, or a finger held still on a touch screen, opens a menu at that point (`useLongPresses`: each finger on its
+ * own, nothing selected under it, the click that ends a long press eaten wherever it lands). For list rows: the
+ * dashboards' widgets have their own (edit mode, drag), on the same `useLongPresses` and `holdTouch`.
  */
 export function useContextMenu<K>(open: (at: { x: number; y: number }, key: K) => void): (key: K) => ContextMenuHandlers {
-  const press = useRef<{ timer: number; x: number; y: number; fired: boolean; hold: TouchHold } | null>(null);
-  const cancel = () => {
-    const p = press.current;
-    if (p && !p.fired) {
-      window.clearTimeout(p.timer);
-      press.current = null;
-    }
-  };
+  const presses = useLongPresses();
   /** The handlers for one row of the list. */
   return (key: K) => ({
     onContextMenu: (e: ReactMouseEvent) => {
       e.preventDefault();
-      // a browser that opens the menu on a long press itself (Chrome): the finger's press opened it, its click is a ghost
-      const p = press.current;
-      if (p && !p.fired) {
-        window.clearTimeout(p.timer);
-        p.fired = true;
-        p.hold.fired();
-      }
+      presses.browserMenu(e); // a browser's own long press: the finger's release is a ghost
       open({ x: e.clientX, y: e.clientY }, key);
     },
     onPointerDown: (e: ReactPointerEvent) => {
-      // a new press: what an earlier long press left « fired » (its click eaten at the window) must not eat this one's
-      if (press.current) window.clearTimeout(press.current.timer);
-      press.current = null;
-      if (e.pointerType !== "touch") return;
-      const at = { x: e.clientX, y: e.clientY };
-      const hold = holdTouch(e.pointerId);
-      const timer = window.setTimeout(() => {
-        if (!press.current) return;
-        press.current.fired = true;
-        hold.fired();
-        open(at, key);
-      }, LONG_PRESS_MS);
-      press.current = { timer, ...at, fired: false, hold };
+      if (e.pointerType === "touch") presses.start(e, (at) => open(at, key));
     },
-    onPointerMove: (e: ReactPointerEvent) => {
-      const p = press.current;
-      if (p && !p.fired && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 10) cancel();
-    },
-    onPointerUp: cancel,
-    onPointerCancel: cancel,
-    onClickCapture: (e: ReactMouseEvent) => {
-      if (!press.current?.fired) return;
-      press.current = null;
-      e.stopPropagation();
-      e.preventDefault();
-    },
+    onPointerMove: presses.move,
+    onPointerUp: presses.end,
+    onPointerCancel: presses.end,
   });
 }
