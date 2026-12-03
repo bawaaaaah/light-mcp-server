@@ -190,6 +190,7 @@ describe("export.download (T57)", () => {
 
   it("types our own extensions as opaque files, so WebKit keeps their name (no .lightshow.zip, no .qxf.xml)", async () => {
     const show = (await reg.invoke("export.download", { kind: "show" }, ctx())) as { url: string; file: string };
+    expect(show.file).to.match(/\.lightshow$/);
     expect(tokens.consume(token(show.url))).to.include({ type: OWN_EXTENSION_TYPE });
     const library = (await reg.invoke("export.download", { kind: "library", args: { id: "x" } }, ctx())) as { url: string; file: string };
     expect(library.file).to.match(/\.qxf$/);
