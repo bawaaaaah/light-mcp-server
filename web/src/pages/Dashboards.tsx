@@ -37,7 +37,7 @@ import { WidgetView } from "../widgets/registry";
 import { ManyEditor, WidgetEditor } from "../widgets/WidgetEditor";
 import { Palette, type PaletteItem } from "../widgets/Palette";
 import { usePointerCarry } from "../hooks/usePointerCarry";
-import { LONG_PRESS_MS } from "../components/menu";
+import { holdTouch, LONG_PRESS_MS, type TouchHold } from "../components/menu";
 import { launchNotes, SubLookWarnings, type LookLaunch } from "../components/SubLookStatus";
 import { askConfirm } from "../components/AskConfirm";
 import { PHONE_QUERY } from "../media";
@@ -143,14 +143,22 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   const dragging = useRef(false);
   /** The widgets selected while editing: one gets the full panel, several the panel for all of them. */
   const [selection, setSelection] = useState<string[]>([]);
-  const selected = selection.length === 1 ? selection[0]! : null;
   const setSelected = (id: string | null) => setSelection(id ? [id] : []);
+  /**
+   * A finger is down on a widget while editing (until it lifts and its click has come, `holdTouch`). The panel of the
+   * selected widget stays as it was meanwhile: put in above the grid at the press, it would push the grid down and
+   * come under the finger, and iOS would select its words or hand it the finger's click (its label field focused).
+   */
+  const [fingerDown, setFingerDown] = useState(false);
+  /** The selection the panel shows: the selection itself, held as it was while a finger is down. */
+  const [panelSelection, setPanelSelection] = useState<string[]>(selection);
+  if (!fingerDown && panelSelection !== selection) setPanelSelection(selection);
   /** The last widget clicked: the corner a Shift+click frames from. */
   const anchor = useRef<string | undefined>(undefined);
   /** A tablet has no Ctrl nor Shift: each tap adds (add) or frames from the last one (frame). */
   const [touchPick, setTouchPick] = useState<"add" | "frame" | null>(null);
   /** The widget whose right-click menu is open, and where. */
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number; touch?: boolean } | null>(null);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   /** A look opened for editing from its button's menu, over the dashboard. */
   const [editingLook, setEditingLook] = useState<LookDraft | null>(null);
   // a DCA's or a channel fader's whole editor, from the « Advanced » of a widget's menu
@@ -160,9 +168,10 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   const advancedFrom = useRef<string | null>(null);
   /**
    * A finger has no right button: a long press opens the same menu on a tablet. Not on what one
-   * holds or drags anyway (momentary buttons, faders, the XY pad); the click that ends it is eaten.
+   * holds or drags anyway (momentary buttons, faders, the XY pad); the click that ends it is eaten, wherever it
+   * lands (holdTouch: the menu opens under the finger).
    */
-  const press$ = useRef<{ timer: number; x: number; y: number; fired: boolean } | null>(null);
+  const press$ = useRef<{ timer: number; x: number; y: number; fired: boolean; hold: TouchHold } | null>(null);
 
   // ---- layout editing: drag to move, corners to resize, on a grid of quarter cells
   /** Magnetic grid: moves and sizes go by whole cells; off, by quarters. Remembered by this browser. */
@@ -209,6 +218,11 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     if (!edit || !grid || !dash || e.button !== 0) return;
     if (mode === "move" && (e.shiftKey || e.metaKey || e.ctrlKey || touchPick)) return; // a selecting click, not a move
     e.stopPropagation();
+    if (e.pointerType === "touch") {
+      // the panel waits for the finger to lift, and nothing is selected nor offered under it (holdTouch)
+      setFingerDown(true);
+      holdTouch(() => setFingerDown(false));
+    }
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
     const cw = grid.getBoundingClientRect().width / dash.columns;
     const rh = Number.parseFloat(getComputedStyle(grid).gridAutoRows) * SUB;
@@ -569,9 +583,11 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     const c = colorOf(w, (id) => lookById.get(id)?.swatch, positionColor);
     return c ? { className: " tinted", style: { "--wc": c, "--wc-text": textOn(c) } as React.CSSProperties } : { className: "", style: {} };
   };
-  const sel = dash?.widgets.find((w) => w.id === selected);
+  // the panel's widget, or its widgets: as selected, or as they were when a finger came down on the grid (fingerDown)
+  const panelOf = fingerDown ? panelSelection : selection;
+  const sel = panelOf.length === 1 ? dash?.widgets.find((w) => w.id === panelOf[0]) : undefined;
   // several selected: what they share is set for all of them at once (one step to undo)
-  const many = selection.length > 1 ? (dash?.widgets.filter((w) => selection.includes(w.id)) ?? []) : [];
+  const many = panelOf.length > 1 ? (dash?.widgets.filter((w) => panelOf.includes(w.id)) ?? []) : [];
   /** What a widget can drive, per list; a list not read yet is null. */
   const targetLists: TargetLists = {
     looks: listsRead.looks ? looks : null,
@@ -910,13 +926,15 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
                 if (edit) return startDrag(e, w, "move");
                 if (!editor || e.pointerType !== "touch" || !(holdable(w) || (holdableOffTrack(w) && !(e.target as Element).closest(".track, button, input")))) return;
                 const at = { x: e.clientX, y: e.clientY };
+                const hold = holdTouch();
                 const timer = window.setTimeout(() => {
                   if (!press$.current) return;
                   press$.current.fired = true;
+                  hold.fired();
                   refresh();
-                  setMenu({ id: w.id, ...at, touch: true });
+                  setMenu({ id: w.id, ...at });
                 }, LONG_PRESS_MS);
-                press$.current = { timer, ...at, fired: false };
+                press$.current = { timer, ...at, fired: false, hold };
               }}
               onPointerMove={(e) => {
                 const p = press$.current;
@@ -979,7 +997,6 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
             setMenu(null);
           }}
           onClose={() => setMenu(null)}
-          openedByTouch={menu.touch}
           onAdvanced={(kind, id) => {
             advancedFrom.current = menu.id; // the widget it was opened from: the focus comes back to it
             setMenu(null);

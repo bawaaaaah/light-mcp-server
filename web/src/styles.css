@@ -99,6 +99,14 @@ h2 {
   color: var(--danger);
   cursor: pointer;
 }
+/* a finger held on what a long press acts on (components/menu.ts, holdTouch), until it lifts: iOS selects no text and offers
+   no callout (Copy, Look Up), neither in what was pressed nor in the menu or panel that opens under the finger */
+html.touch-held,
+html.touch-held * {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
 /* Live: the lists that could not be read (pages/Dashboards.tsx), one alert for all, closed by its ✕ */
 .read-error {
   cursor: default;

@@ -10,9 +10,6 @@ import { RereadButton, RereadStill, useReread } from "./RereadButton";
 import { SmoothingField, type Smoothing } from "./SmoothingField";
 import { targetListOf, targetRequired, type ButtonMode, type TargetList, type Widget, type WidgetKind } from "../dashboard-layout";
 import type { Texts } from "../i18n";
-
-/** The click that follows the lifting of the finger that opened the menu comes within this (ms). */
-const GHOST_CLICK_MS = 400;
 /** What the menu reads and changes of a widget: not its place on the grid. */
 type MenuWidget = Omit<Widget, "x" | "y" | "w" | "h">;
 /** Something of the show a widget can drive: its id and name. */
@@ -234,11 +231,8 @@ export function WidgetMenu({
   onRemove,
   onClose,
   onAdvanced,
-  openedByTouch = false,
 }: {
   widget: MenuWidget;
-  /** Opened by a long press: the click that ends it is not a choice. */
-  openedByTouch?: boolean;
   at: { x: number; y: number };
   /** The show's looks, groups, faders, snapshots, 3D targets (T24) and named positions (T32): a widget picks its own here. */
   lists: TargetLists;
@@ -259,29 +253,8 @@ export function WidgetMenu({
   onAdvanced?: (kind: AdvancedKind, id: string) => void;
 }): ReactElement {
   const t = useT();
+  // a long press opens this menu under the finger: the click that ends that press is eaten by its `holdTouch` (menu.ts)
   const { box, style } = useFloatingMenu(at, onClose);
-  // A long press opens this menu under the finger: the click that ends THAT press is a ghost, not a choice. Only that
-  // one: the first click right after the finger that opened it lifts. A click that comes with no press of its own
-  // (the one a <label> hands its checkbox) and every later one count.
-  const ghost = useRef<number | null>(null);
-  useEffect(() => {
-    if (!openedByTouch) return;
-    // the finger that opened the menu ends once: lifted (a click follows, ghost until GHOST_CLICK_MS) or cancelled (the
-    // browser took the gesture for a scroll after a ~30 px slide: no click follows, so nothing is left armed to eat the
-    // next real press)
-    const ending = ["pointerup", "pointercancel", "touchcancel"];
-    const ended = (e: Event) => {
-      for (const type of ending) window.removeEventListener(type, ended, true);
-      ghost.current = e.type === "pointerup" ? performance.now() : null;
-    };
-    const pressed = () => (ghost.current = null);
-    for (const type of ending) window.addEventListener(type, ended, true);
-    window.addEventListener("pointerdown", pressed, true);
-    return () => {
-      for (const type of ending) window.removeEventListener(type, ended, true);
-      window.removeEventListener("pointerdown", pressed, true);
-    };
-  }, [openedByTouch]);
   const [label, setLabel] = useState(widget.label ?? "");
   const labelRef = useRef<HTMLInputElement>(null);
   const [mappings, setMappings] = useState<MappingDraft[]>([]);
@@ -319,15 +292,6 @@ export function WidgetMenu({
     <div ref={box} className={wide ? "widget-menu wide" : "widget-menu"} role="dialog" aria-label={t.widgetSettings}
       style={style}
       onContextMenu={(e) => e.preventDefault()}
-      onClickCapture={(e) => {
-        if (e.detail === 0) return; // a key (Enter, Space) is never the finger's ghost
-        const lifted = ghost.current;
-        if (lifted === null) return;
-        ghost.current = null;
-        if (performance.now() - lifted > GHOST_CLICK_MS) return;
-        e.stopPropagation();
-        e.preventDefault();
-      }}
     >
       <h3>
         {t.widgetKinds[widget.kind]}
