@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 /**
  * Goes to a page by its name in the navigation: straight from the side bar on a computer, through the
@@ -43,4 +43,18 @@ export async function loginWithPin(page: Page, pin = "1234"): Promise<void> {
   await page.getByPlaceholder(/PIN/).fill(pin);
   await page.locator("form.pin-login button[type=submit]").click();
   await page.locator("header.top").waitFor();
+}
+
+/** The bar's « Outils » toggle of a dashboard being edited (exact: « Épingler les outils » holds the word too). */
+export const editToolsToggle = (page: Page): Locator => page.locator(".dash-top .bar").getByRole("button", { name: "Outils", exact: true });
+
+/**
+ * Opens the edit tools of a dashboard being edited (its name, settings and palette), which a short window folds at the
+ * start of edit mode (web/src/edit-tools.ts): for a spec about what they hold, not about folding them.
+ */
+export async function openEditTools(page: Page): Promise<void> {
+  const toggle = editToolsToggle(page);
+  await expect(toggle).toBeVisible();
+  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
 }

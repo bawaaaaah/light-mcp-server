@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { ApiError, can, cmd, lightState, type Role } from "../api";
 import { useT } from "../i18n-context";
 import { useHoverPeek } from "../components/HoverPeek";
@@ -6,6 +6,7 @@ import { PreviewBeforeLaunch } from "../components/PreviewBeforeLaunch";
 import { useFreezeFast, usePreviewFirst } from "../hooks/usePreviewSettings";
 import { useDomainEvents, useTopic, useTopicRead, useTopicState } from "../hooks/useTopic";
 import { useStored } from "../hooks/useStored";
+import { toolsOpen, toolsStartOpen } from "../edit-tools";
 import type { ZoneChip } from "../components/XyPad";
 import type { PadFixture, PadZone } from "../components/TargetPad";
 import { useTargetNames } from "../hooks/useTargets";
@@ -114,6 +115,13 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   // stay with it, both remembered by this browser.
   const [stagePinned, setStagePinned] = useStored("liveStagePinned", false);
   const [toolsPinned, setToolsPinned] = useStored("dashboardToolsPinned", !narrow);
+  /**
+   * The edit tools (the dashboard's name, settings and palette) open or folded under « Outils »: the choice kept on this
+   * device, null until one is made; then the window decides each time edit mode opens (edit-tools.ts), measured open.
+   */
+  const [toolsChoice, setToolsChoice] = useStored<boolean | null>("dashboardToolsOpen", null);
+  const [toolsAuto, setToolsAuto] = useState<boolean | null>(null);
+  const toolsRef = useRef<HTMLDivElement>(null);
   /** The beams on the Live's stage, and a look's colours on hovering its button: both can be left out. */
   const [stageBeams, setStageBeams] = useStored("liveStageBeams", true);
   const [hoverPeekOn, setHoverPeekOn] = useStored("lookHoverPeek", true);
@@ -541,6 +549,23 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
       addWidget(item.kind, dropAt(grid, x, y), item.target);
     },
   });
+  // ---- the edit tools, open or folded (« Outils »): measured open as edit mode opens, before the first paint, until a
+  // choice is kept; never again while editing (folded, they would measure smaller and open again)
+  const hasDash = dash !== undefined;
+  const showTools = toolsOpen(toolsChoice, toolsAuto ?? true);
+  useLayoutEffect(() => {
+    if (!edit) return setToolsAuto(null);
+    if (toolsChoice !== null || toolsAuto !== null) return;
+    const bar = topRef.current?.querySelector<HTMLElement>(".bar");
+    const tools = toolsRef.current;
+    if (!bar || !tools) return; // the dashboard not read yet: measured once it is
+    setToolsAuto(toolsStartOpen(tools.getBoundingClientRect().bottom - bar.getBoundingClientRect().top, window.innerHeight));
+  }, [edit, toolsChoice, toolsAuto, hasDash]);
+  /** Open or fold the tools, kept on this device; not while a widget or a chip is held: nothing moves under the finger. */
+  const toggleTools = () => {
+    if (holding || chip.carried || fingerDown) return;
+    setToolsChoice(!showTools);
+  };
   // ---- dashboards themselves: the current one is saved first, then the action applies
   const reloadDashboards = async (select?: string) => {
     const list = mine(await cmd<Dashboard[]>("dashboard.list"));
@@ -704,6 +729,9 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
         <span className="grow" />
         {edit ? (
           <>
+            <button className="tools-toggle" aria-expanded={showTools} aria-controls="dash-edit-tools" title={t.editToolsHelp} onClick={toggleTools}>
+              <span aria-hidden>{showTools ? "▾" : "▸"}</span> {t.editTools}
+            </button>
             <button className="icon" title={`${t.liveWidgets.undoLayout} (⌘Z)`} aria-label={t.liveWidgets.undoLayout} disabled={!past.current.length} onClick={undo}>
               ↶
             </button>
@@ -718,25 +746,6 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
             </button>
             <button className={snap ? "toggle on" : "toggle"} aria-pressed={snap} title={t.snapHelp} onClick={toggleSnap}>
               {t.snapGrid}
-            </button>
-            <label className="inline" title={t.columnsHelp}>
-              {t.columns}
-              <input
-                type="number"
-                min={4}
-                max={64}
-                value={dash?.columns ?? 12}
-                onChange={(e) => {
-                  const columns = Math.max(4, Math.min(64, Number(e.target.value) || 12));
-                  update((d) => ({ ...d, columns }));
-                }}
-              />
-            </label>
-            <button
-              title={t.autoColorsHelp}
-              onClick={() => update((d) => ({ ...d, widgets: d.widgets.map((w) => (w.kind === "look" && !w.color ? { ...w, color: "auto" } : w)) }))}
-            >
-              {t.autoColors}
             </button>
             <button className={toolsPinned ? "toggle pin icon on" : "toggle pin icon"} aria-pressed={toolsPinned} aria-label={t.pinTools} title={t.pinToolsHelp} onClick={() => setToolsPinned(!toolsPinned)}>
               📌
@@ -854,6 +863,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
       </section>
 
       {edit && dash && (
+        <div ref={toolsRef} id="dash-edit-tools" className="edit-tools" hidden={!showTools}>
         <section className="dash-manage">
           <label className="inline">
             {t.dashboardName}
@@ -867,13 +877,33 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
           <button className="ghost" disabled={dashboards.length < 2} onClick={() => void manage("delete")}>
             {t.delete}
           </button>
+          <label className="inline" title={t.columnsHelp}>
+            {t.columns}
+            <input
+              type="number"
+              min={4}
+              max={64}
+              value={dash?.columns ?? 12}
+              onChange={(e) => {
+                const columns = Math.max(4, Math.min(64, Number(e.target.value) || 12));
+                update((d) => ({ ...d, columns }));
+              }}
+            />
+          </label>
+          <button
+            title={t.autoColorsHelp}
+            onClick={() => update((d) => ({ ...d, widgets: d.widgets.map((w) => (w.kind === "look" && !w.color ? { ...w, color: "auto" } : w)) }))}
+          >
+            {t.autoColors}
+          </button>
           <div className="dash-history">
             <Versions key={dash.id} collection="dashboards" id={dash.id} onRestored={() => void reloadDashboards(dash.id)} />
             <RecentlyDeleted collections={["dashboards"]} onRestored={() => void reloadDashboards(dash.id)} />
           </div>
         </section>
+        <Palette looks={looks} snapshots={snapshots} positions={positions} search={paletteSearch} onSearch={setPaletteSearch} onAdd={(kind, target) => addWidget(kind, undefined, target)} carry={(item) => chip.source(item, { hold: true })} />
+        </div>
       )}
-      {edit && dash && <Palette looks={looks} snapshots={snapshots} positions={positions} search={paletteSearch} onSearch={setPaletteSearch} onAdd={(kind, target) => addWidget(kind, undefined, target)} carry={(item) => chip.source(item, { hold: true })} />}
       {chip.carried && (
         <div ref={chip.ghost} className="drag-ghost" aria-hidden>
           {chip.carried.name}

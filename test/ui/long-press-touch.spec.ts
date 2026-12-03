@@ -1,7 +1,7 @@
 import type { CDPSession, Locator, Page } from "@playwright/test";
 import { command } from "./command.js";
 import { expect, test } from "./fixtures.js";
-import { openPage } from "./nav.js";
+import { openEditTools, openPage } from "./nav.js";
 import { phone } from "./phone.js";
 import { GHOST_CLICK_MS, TOUCH_HELD_CLASS } from "../../web/src/components/menu.js";
 
@@ -144,6 +144,7 @@ test.describe("long press on a touch screen", () => {
       const cdp = await page.context().newCDPSession(page);
       await expect(page.locator(".dgrid")).toHaveClass(/\bfine\b/); // a tablet
       await page.getByRole("button", { name: "Modifier la disposition" }).click();
+      await openEditTools(page); // folded at the start on an iPad upright: open, to see their words unselectable
       const panel = page.locator(".dashboards section.editor");
       await expect(panel).toHaveCount(0); // nothing selected yet
       const cell = page.locator(".dgrid.fine.editing > .cell").first();

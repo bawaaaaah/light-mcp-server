@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
-import { openPage } from "./nav.js";
+import { openEditTools, openPage } from "./nav.js";
 import { discardDraft } from "./dialogs.js";
 
 /**
@@ -48,6 +48,8 @@ async function tallDashboard(page: Page, extra: W[] = []): Promise<void> {
 async function editLayout(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Modifier la disposition" }).click();
   await expect(page.locator(".dgrid.editing")).toBeVisible();
+  // open, as these tests were written: the drags measured under the pinned tools, the chips taken from the palette
+  await openEditTools(page);
 }
 
 const scrollY = (page: Page) => page.evaluate(() => window.scrollY);

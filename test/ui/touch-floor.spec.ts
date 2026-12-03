@@ -200,13 +200,13 @@ test.describe("touch floor", () => {
     } finally { await page.context().close(); }
   });
 
-  test("the dashboard edit bar's sign buttons (↶ ↷ 📌 ✔ ✕) are 44 × 44 on a tablet", async ({ browser }) => {
+  test("the dashboard edit bar's sign buttons (↶ ↷ 📌 ✔ ✕) and « Outils » are 44 × 44 on a tablet", async ({ browser }) => {
     const page = await phone(browser, { viewport: { width: 820, height: 1180 } });
     try {
       await page.getByRole("button", { name: "Modifier la disposition" }).click();
       const bar = page.locator(".dashboards .bar");
       const sizes: Record<string, { w: number; h: number }> = {};
-      for (const name of ["Défaire", "Rétablir", "Épingler les outils", "Enregistrer", "Quitter sans enregistrer"]) {
+      for (const name of ["Outils", "Défaire", "Rétablir", "Épingler les outils", "Enregistrer", "Quitter sans enregistrer"]) {
         const box = (await bar.getByRole("button", { name, exact: true }).boundingBox())!;
         sizes[name] = { w: Math.round(box.width * 10) / 10, h: Math.round(box.height * 10) / 10 };
       }

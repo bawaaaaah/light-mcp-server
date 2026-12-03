@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { request as pwRequest, type APIRequestContext, type Download, type Locator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
 import { expect, test as base } from "./fixtures.js";
-import { afterResize, openPage } from "./nav.js";
+import { afterResize, openEditTools, openPage } from "./nav.js";
 import { command as runCommand } from "./command.js";
 import { discardDraft, onceDialog, onDialog, pressYes } from "./dialogs.js";
 
@@ -685,6 +685,7 @@ test("Live: the bar stays in view while the buttons scroll; pinned, the stage or
   // editing: the tools stay in view (by default), or only the bar once unpinned
   await page.locator(".dash-top .bar .tab", { hasText: "Défilement" }).click();
   await page.getByRole("button", { name: "Modifier la disposition" }).click();
+  await openEditTools(page); // a short window folds them at the start
   const pinTools = page.getByRole("button", { name: "Épingler les outils" });
   await expect(pinTools).toHaveAttribute("aria-pressed", "true");
   await far.scrollIntoViewIfNeeded();
@@ -715,6 +716,7 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 375, height: 812 
       await page.reload();
       await page.locator(".dash-top .bar .tab", { hasText: "Superposition" }).click();
       await page.getByRole("button", { name: "Modifier la disposition" }).click();
+      await openEditTools(page); // a short window folds them at the start
       // pinned by default except on a phone, where the tools would take most of the screen: pinned here on purpose
       const pin = page.getByRole("button", { name: "Épingler les outils" });
       if ((await pin.getAttribute("aria-pressed")) !== "true") await pin.click();
@@ -1239,6 +1241,7 @@ test("tablet, editing a dashboard: a blank strip on the right scrolls, widgets s
   await login(page);
   await expect(page.locator(".dgrid")).toHaveClass(/\bfine\b/); // the tablet's grid of cells, not the phone's reading order
   await page.getByRole("button", { name: "Modifier la disposition" }).click();
+  await openEditTools(page); // a short window folds them at the start
   await page.getByLabel("Colonnes").fill("24"); // wider than the tablet: the grid scrolls sideways too
   await expect.poll(() => page.locator(".dgrid-scroll").evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
   const gutter = page.locator(".scroll-gutter");
@@ -1327,6 +1330,7 @@ test("layout editing: drag to move, a corner to resize, magnetic grid on or off,
   const [dash] = (await api(page, "dashboard.list")) as { widgets: { id: string; kind: string; target?: string; x: number; y: number; w: number }[] }[];
   const hole = dash!.widgets.find((w) => w.kind === "look" && w.target === "hole")!;
   await page.getByRole("button", { name: "Modifier la disposition" }).click();
+  await openEditTools(page); // a short window folds them at the start
   const cell = page.locator(`.dgrid .cell[data-widget="${hole.id}"]`);
   const grid = page.locator(".dgrid.fine");
   const pos = page.locator(".dashboards .editor .hint");
@@ -1479,6 +1483,7 @@ test("dashboards: a new one, a look dragged from the palette, undo and redo, a s
   await api(page, "snapshot.save", { name: "Respire" });
   await api(page, "look.stopall");
   await page.getByRole("button", { name: "Modifier la disposition" }).click();
+  await openEditTools(page); // a short window folds them at the start
   await page.getByRole("button", { name: "+ Nouveau" }).click();
   await expect(page.locator(".dashboards .bar .tab.active")).toContainText("Nouveau dashboard");
   await page.getByLabel("Nom", { exact: true }).fill("Louange");
@@ -1515,6 +1520,7 @@ test("dashboards: a snapshot widget gets its snapshot from the edit panel, as fr
   await api(page, "snapshot.save", { name: "Cible essai" });
   await api(page, "snapshot.save", { name: "Autre essai" });
   await page.getByRole("button", { name: "Modifier la disposition" }).click();
+  await openEditTools(page); // a short window folds them at the start
   await page.getByRole("button", { name: "+ Nouveau" }).click();
   await expect(page.locator(".dashboards .bar .tab.active")).toContainText("Nouveau dashboard");
   await page.locator(".palette .chips:not(.bound) .chip", { hasText: "Instantané" }).click(); // added unbound, and selected
@@ -9174,6 +9180,7 @@ test("channel fader: on a dashboard, it drives its channels", async ({ page }) =
   await api(page, "look.stopall");
   await api(page, "fader.put", { fader: { id: "blanc", name: "Blanc", channels: [{ fixture: "bar-0", offset: 2 }], level: 0 } });
   await page.getByRole("button", { name: "Modifier la disposition" }).click();
+  await openEditTools(page); // a short window folds them at the start
   await page.locator(".palette").getByRole("button", { name: "Fader de canaux", exact: true }).click();
   await page.locator(".dashboards .editor select").first().selectOption("blanc");
   await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
@@ -9527,6 +9534,7 @@ test("dashboard editor: add a label widget and save", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
   await page.getByRole("button", { name: "Modifier la disposition" }).click();
+  await openEditTools(page); // a short window folds them at the start
   await page.locator(".palette").getByRole("button", { name: "Titre", exact: true }).click();
   await page.locator(".editor").getByLabel("Libellé", { exact: true }).fill("Mon repère");
   await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
@@ -10078,6 +10086,7 @@ test("live stage widget on a dashboard", async ({ page }) => {
   const errors = watchErrors(page);
   await login(page);
   await page.getByRole("button", { name: "Modifier la disposition" }).click();
+  await openEditTools(page); // a short window folds them at the start
   await page.locator(".palette").getByRole("button", { name: "Scène en direct", exact: true }).click();
   await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
   const widget = page.locator(".preview-widget svg");

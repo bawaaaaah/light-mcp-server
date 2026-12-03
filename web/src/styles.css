@@ -4590,6 +4590,20 @@ button.toggle.on {
 }
 
 /* Dashboard editing: the dashboards themselves, and the palette to drag widgets from. */
+/* « Outils » folds the dashboard's name, settings and palette away (Dashboards.tsx, edit-tools.ts): hidden by the
+   attribute, never by an author display rule; open, its own block so its height includes the palette's margin */
+.edit-tools:not([hidden]) {
+  display: flow-root;
+}
+.dashboards .bar .tools-toggle {
+  white-space: nowrap;
+}
+.dashboards .bar .tools-toggle span {
+  display: inline-block;
+  width: 1em;
+  font-size: 1.2em;
+  line-height: 1;
+}
 .dash-manage {
   display: flex;
   flex-wrap: wrap;
@@ -4599,6 +4613,9 @@ button.toggle.on {
 }
 .dash-manage label.inline input {
   width: 14em;
+}
+.dash-manage label.inline input[type="number"] {
+  width: 5em;
 }
 .palette {
   display: grid;
