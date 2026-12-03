@@ -681,8 +681,11 @@ test("S1b: right after the finger that opened a menu lifts, one click is swallow
     if (await menu.count()) await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
   };
-  const lift = () => page.evaluate("window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))");
-  const press = () => page.evaluate("window.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
+  // the lift made by hand names the finger really down (another finger's lift leaves the press alone); the press made by
+  // hand is another finger's
+  await page.evaluate("window.addEventListener('pointerdown', (e) => { if (e.isTrusted) window.__down = e.pointerId; }, true)");
+  const lift = () => page.evaluate("window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch', pointerId: window.__down }))");
+  const press = () => page.evaluate("window.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', pointerId: window.__down + 100 }))");
   /** A click with a finger's detail and no press of its own, as a <label> hands one to its checkbox. */
   const click = () => page.evaluate(`[...document.querySelectorAll(".widget-menu label")].find((l) => l.textContent.includes("À confirmer")).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }))`);
   // each case starts from whatever the box holds (the dashboard keeps it): « toggled » is the other one

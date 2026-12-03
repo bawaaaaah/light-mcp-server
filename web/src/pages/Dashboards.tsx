@@ -145,11 +145,14 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   const [selection, setSelection] = useState<string[]>([]);
   const setSelected = (id: string | null) => setSelection(id ? [id] : []);
   /**
-   * A finger is down on a widget while editing (until it lifts and its click has come, `holdTouch`). The panel of the
-   * selected widget stays as it was meanwhile: put in above the grid at the press, it would push the grid down and
-   * come under the finger, and iOS would select its words or hand it the finger's click (its label field focused).
+   * How many fingers are down on widgets while editing (each until it lifts and its click has come, `holdTouch`). The
+   * panel of the selected widget stays as it was while there is one: put in above the grid at a press, it would push the
+   * grid down and come under a finger, and iOS would select its words or hand it the finger's click (its label focused).
    */
-  const [fingerDown, setFingerDown] = useState(false);
+  const [fingers, setFingers] = useState(0);
+  const fingerDown = fingers > 0;
+  /** The press of the finger holding the widget being dragged: its drop ends it at once (no click follows a move). */
+  const editHold = useRef<TouchHold | null>(null);
   /** The selection the panel shows: the selection itself, held as it was while a finger is down. */
   const [panelSelection, setPanelSelection] = useState<string[]>(selection);
   if (!fingerDown && panelSelection !== selection) setPanelSelection(selection);
@@ -220,8 +223,12 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     e.stopPropagation();
     if (e.pointerType === "touch") {
       // the panel waits for the finger to lift, and nothing is selected nor offered under it (holdTouch)
-      setFingerDown(true);
-      holdTouch(() => setFingerDown(false));
+      setFingers((n) => n + 1);
+      const hold = holdTouch(e.pointerId, () => {
+        setFingers((n) => Math.max(0, n - 1));
+        if (editHold.current === hold) editHold.current = null;
+      });
+      editHold.current = hold;
     }
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
     const cw = grid.getBoundingClientRect().width / dash.columns;
@@ -246,7 +253,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     const cur = dash.widgets.find((c) => c.id === g.id);
     if (cur && (cur.x !== x || cur.y !== y || cur.w !== w || cur.h !== h)) updateWidget(g.id, { x, y, w, h });
   };
-  const endDrag = () => {
+  const endDrag = (e?: React.PointerEvent) => {
     const g = drag.current;
     const before = dragBefore.current;
     drag.current = null;
@@ -259,6 +266,8 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
       past.current.push(before);
       if (past.current.length > 100) past.current.shift();
       future.current = [];
+      // dropped by the finger that held it: no click follows a move, the panel need not wait for one
+      if (e?.type === "pointerup" && e.pointerId === heldPointer.current) editHold.current?.end();
     }
     dragging.current = false;
   };
@@ -918,6 +927,14 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
               onContextMenu={(e) => {
                 if (!editor) return;
                 e.preventDefault();
+                // a browser that opens the menu on a long press itself (Chrome): the finger's press opened it, its click is a ghost
+                const p = press$.current;
+                if (p && !p.fired) {
+                  window.clearTimeout(p.timer);
+                  p.fired = true;
+                  p.hold.fired();
+                }
+                if (edit) editHold.current?.fired();
                 refresh();
                 setMenu({ id: w.id, x: e.clientX, y: e.clientY });
               }}
@@ -927,7 +944,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
                 if (edit) return startDrag(e, w, "move");
                 if (!editor || e.pointerType !== "touch" || !(holdable(w) || (holdableOffTrack(w) && !(e.target as Element).closest(".track, button, input")))) return;
                 const at = { x: e.clientX, y: e.clientY };
-                const hold = holdTouch();
+                const hold = holdTouch(e.pointerId);
                 const timer = window.setTimeout(() => {
                   if (!press$.current) return;
                   press$.current.fired = true;

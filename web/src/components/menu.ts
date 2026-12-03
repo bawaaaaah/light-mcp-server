@@ -151,31 +151,38 @@ export function trapMenuTab(box: HTMLElement | null, e: ReactKeyboardEvent): voi
 /** How long a finger is held still for a long press (a menu, or a carry that waits for it). */
 export const LONG_PRESS_MS = 600;
 
-/** How long after a finger lifts the click that ends its press may still come (the press's ghost). */
-export const GHOST_CLICK_MS = 400;
+/**
+ * How long after a press lifts the click that ends it may still come (its ghost): `holdTouch` waits that long for it, and
+ * a carry (usePointerCarry) eats it that long.
+ */
+export const GHOST_CLICK_MS = 500;
 
-/** The class `holdTouch` puts on <html> while a finger is down (styles.css: no selection, no callout anywhere). */
+/** The class on <html> while a finger is held by `holdTouch` (styles.css: no selection, no callout anywhere). */
 export const TOUCH_HELD_CLASS = "touch-held";
 
 /** A finger press followed by `holdTouch`, until it ends. */
 export interface TouchHold {
   /** The long press acted (a menu opened under the finger): the click that ends this press is eaten, wherever it lands. */
   fired: () => void;
+  /** The press is over now, with no click to wait for (a drag dropped: a move is never followed by a click). */
+  end: () => void;
 }
 
-/** The press `holdTouch` follows, if one is under way. */
-let held: { finish: () => void } | null = null;
+/** The presses `holdTouch` follows: <html> keeps TOUCH_HELD_CLASS while there is one. */
+const holds = new Map<number, () => void>();
 
 /**
- * Follows one finger pressed on what a long press acts on, until the press is over: lifted and its click dispatched
- * (or GHOST_CLICK_MS later when none comes), cancelled (the browser took it for a scroll), or another press began.
- * Meanwhile <html> carries TOUCH_HELD_CLASS: iOS selects no text and offers no callout (Copy, Look Up) under the
- * finger, in what it pressed and in what opens under it (a menu, a panel). Once `fired`, the click that ends the press
- * is eaten at the window, before anything under the finger sees it: a menu opened under it gets no choice from it.
+ * Follows one finger (`pointerId`) pressed on what a long press acts on, until its press is over: lifted and its click
+ * dispatched (or GHOST_CLICK_MS later when none comes), cancelled (the browser took it for a scroll), `end`ed, or the
+ * page left (blur, hidden). Another finger landing or lifting meanwhile leaves it alone (a fader held by the other hand);
+ * a new press after this one lifted ends it (its click was not a ghost).
+ * While any press is followed, <html> carries TOUCH_HELD_CLASS: iOS selects no text and offers no callout (Copy, Look Up)
+ * under the finger, in what it pressed and in what opens under it (a menu, a panel). Once `fired`, the click that ends
+ * the press is eaten at the window, before anything under the finger sees it: a menu opened under it gets no choice.
  * `onEnd` runs once, when the press is over, after its click.
  */
-export function holdTouch(onEnd?: () => void): TouchHold {
-  held?.finish(); // a new press: the previous one is over
+export function holdTouch(pointerId: number, onEnd?: () => void): TouchHold {
+  holds.get(pointerId)?.(); // the same pointer pressed again: its last press is over
   const root = document.documentElement;
   const ending = ["pointerup", "pointercancel", "touchcancel"];
   let fired = false;
@@ -189,14 +196,15 @@ export function holdTouch(onEnd?: () => void): TouchHold {
     for (const type of ending) window.removeEventListener(type, ended, true);
     window.removeEventListener("click", clicked, true);
     window.removeEventListener("pointerdown", pressed, true);
-    if (held === hold) {
-      held = null;
-      root.classList.remove(TOUCH_HELD_CLASS);
-    }
+    window.removeEventListener("blur", finish);
+    document.removeEventListener("visibilitychange", hidden);
+    if (holds.get(pointerId) === finish) holds.delete(pointerId);
+    if (holds.size === 0) root.classList.remove(TOUCH_HELD_CLASS);
     onEnd?.();
   };
   const ended = (e: Event) => {
-    if (lifted) return;
+    // a touchcancel names no pointer: the system took every finger
+    if (lifted || (e.type !== "touchcancel" && (e as PointerEvent).pointerId !== pointerId)) return;
     lifted = true;
     if (e.type !== "pointerup") return finish(); // cancelled: no click follows
     timer = window.setTimeout(finish, GHOST_CLICK_MS);
@@ -211,14 +219,18 @@ export function holdTouch(onEnd?: () => void): TouchHold {
     window.clearTimeout(timer);
     timer = window.setTimeout(finish, 0); // once the click has gone everywhere it goes
   };
-  const pressed = () => finish();
-  const hold = { finish };
-  held = hold;
+  const pressed = (e: PointerEvent) => {
+    if (lifted || e.pointerId === pointerId) finish();
+  };
+  const hidden = () => document.visibilityState === "hidden" && finish();
+  holds.set(pointerId, finish);
   root.classList.add(TOUCH_HELD_CLASS);
   for (const type of ending) window.addEventListener(type, ended, true);
   window.addEventListener("click", clicked, true);
   window.addEventListener("pointerdown", pressed, true);
-  return { fired: () => void (fired = true) };
+  window.addEventListener("blur", finish);
+  document.addEventListener("visibilitychange", hidden);
+  return { fired: () => void (fired = true), end: finish };
 }
 
 /** The handlers `useContextMenu` gives one row of the list. */
@@ -264,7 +276,7 @@ export function useContextMenu<K>(open: (at: { x: number; y: number }, key: K) =
       press.current = null;
       if (e.pointerType !== "touch") return;
       const at = { x: e.clientX, y: e.clientY };
-      const hold = holdTouch();
+      const hold = holdTouch(e.pointerId);
       const timer = window.setTimeout(() => {
         if (!press.current) return;
         press.current.fired = true;

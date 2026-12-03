@@ -9,7 +9,7 @@ import { useMotionLock, type MotionLockView } from "../hooks/useMotionLock";
 import { noKeyRepeat, useArm } from "../hooks/useArm";
 import { groupLevels, planGlobalPress, planLock, stricter, tapTarget, type LockLevel, type LockPlan, type LockRights } from "../motionLock";
 // LONG_PRESS_MS: how long a press held still opens the level menu (decision Q1: a long press or the chevron), as elsewhere
-import { holdTouch, LONG_PRESS_MS, useFloatingMenu } from "./menu";
+import { holdTouch, LONG_PRESS_MS, useFloatingMenu, type TouchHold } from "./menu";
 
 /** How long a lock control's message stays up. */
 const NOTICE_MS = 4000;
@@ -197,7 +197,7 @@ function LockControl({ variant, label, inert = false, onError, scope }: LockButt
   const main = useRef<HTMLButtonElement>(null);
   const chevron = useRef<HTMLButtonElement>(null);
   /** A press under way; a finger's is also followed by `holdTouch` (nothing selected under it, the click ending a long press eaten). */
-  const press = useRef<{ timer: number; x: number; y: number; fired: boolean } | null>(null);
+  const press = useRef<{ timer: number; x: number; y: number; fired: boolean; hold?: TouchHold } | null>(null);
   const lastShown = useRef<LockLevel | null>(null);
   // a long press under way when the control goes (a page change, the cell removed) must not open a menu afterwards
   useEffect(() => () => window.clearTimeout(press.current?.timer), []);
@@ -289,6 +289,8 @@ function LockControl({ variant, label, inert = false, onError, scope }: LockButt
           else choose(tap, tapPlan);
         }}
         onContextMenu={(e) => {
+          // a browser that opens a menu on a long press itself (Chrome): the finger's release that follows is a ghost
+          press.current?.hold?.fired();
           cancelPress();
           if (variant !== "bar") return; // on the Live, a right-click is the widget's own menu
           e.preventDefault();
@@ -297,14 +299,14 @@ function LockControl({ variant, label, inert = false, onError, scope }: LockButt
         onPointerDown={(e) => {
           if (inert || e.button !== 0 || scope.empty) return;
           const at = { x: e.clientX, y: e.clientY };
-          const hold = e.pointerType === "touch" ? holdTouch() : undefined;
+          const hold = e.pointerType === "touch" ? holdTouch(e.pointerId) : undefined;
           const timer = window.setTimeout(() => {
             if (!press.current) return;
             press.current.fired = true;
             hold?.fired();
             setMenuAt(at);
           }, LONG_PRESS_MS);
-          press.current = { timer, ...at, fired: false };
+          press.current = { timer, ...at, fired: false, hold };
         }}
         onPointerMove={(e) => {
           const p = press.current;

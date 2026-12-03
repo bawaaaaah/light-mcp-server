@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
-import { LONG_PRESS_MS } from "../components/menu";
+import { GHOST_CLICK_MS, LONG_PRESS_MS } from "../components/menu";
 import { useEdgeAutoscroll } from "./useEdgeAutoscroll";
 
 /** The travel, in pixels, before a press carries what it took: a press that only clicks never carries. */
@@ -71,7 +71,7 @@ export function usePointerCarry<T>(scroll: RefObject<Element | null> | null, han
   const last = useRef({ x: 0, y: 0 });
   /**
    * Per pointer, the click that follows its carry (dropped or called off), not to act on the source: `held` while a
-   * carry called off (Escape, a blur) awaits its release, however late; then eaten for 500 ms (`timer`). Kept per pointer:
+   * carry called off (Escape, a blur) awaits its release, however late; then eaten for GHOST_CLICK_MS (`timer`). Kept per pointer:
    * another pointer's carry meanwhile never takes the first one's place.
    */
   const eaten = useRef(new Map<number, { held: boolean; timer?: number }>());
@@ -99,7 +99,7 @@ export function usePointerCarry<T>(scroll: RefObject<Element | null> | null, han
   /** The click of the release that ended a pointer's carry is eaten for a while after that release. */
   const eatClickSoon = (id: number) => {
     window.clearTimeout(eaten.current.get(id)?.timer);
-    eaten.current.set(id, { held: false, timer: window.setTimeout(() => eaten.current.delete(id), 500) });
+    eaten.current.set(id, { held: false, timer: window.setTimeout(() => eaten.current.delete(id), GHOST_CLICK_MS) });
   };
   /** The carry is over: a drop, or a call-off (`released`: the pointer is no longer held; otherwise its release is awaited). */
   const finish = (released: boolean) => {
