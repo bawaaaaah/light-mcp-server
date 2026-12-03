@@ -63,7 +63,8 @@ describe("SDK (TypeScript and Python) and OpenAPI", function () {
   it("describes every command in OpenAPI", async () => {
     const light = await LightClient.login(url, "1234");
     const res = await fetch(`${url}/api/plugins/light/openapi.json`, { headers: { authorization: `Bearer ${(light as unknown as { token: string }).token}` } });
-    const doc = (await res.json()) as { openapi: string; paths: Record<string, { post?: { "x-right"?: string; requestBody?: unknown } }> };
+    type Responses = Record<string, { description?: string; content?: Record<string, unknown> }>;
+    const doc = (await res.json()) as { openapi: string; paths: Record<string, { get?: { responses?: Responses }; post?: { "x-right"?: string; requestBody?: unknown; responses?: Responses } }> };
     expect(doc.openapi).to.equal("3.0.3");
     const commands = await light.commands();
     for (const c of commands) expect(doc.paths[`/api/plugins/light/commands/${c.name}`]?.post?.["x-right"], c.name).to.equal(c.right);
@@ -74,6 +75,10 @@ describe("SDK (TypeScript and Python) and OpenAPI", function () {
       expect(body.content).to.have.property(operation === "export" ? "application/json" : "application/vnd.light.install-import");
       expect(doc.paths["/api/plugins/light/commands/install." + operation]?.post).to.have.property("description").that.does.not.include("OSC");
     }
+    // our own extensions are served as opaque binary files (WebKit renames a .lightshow typed as application/zip)
+    const binary = { "application/octet-stream": { schema: { type: "string", format: "binary" } } };
+    expect(doc.paths["/api/plugins/light/archive"]?.get?.responses?.["200"]?.content).to.deep.equal(binary);
+    expect(doc.paths["/api/plugins/light/install/export"]?.post?.responses?.["200"]).to.deep.equal({ description: "Archive .lightinstall (ZIP)", content: binary });
     const routes = await light.call<{ command: string }[]>("osc.table");
     expect(routes.some((entry) => entry.command.startsWith("install."))).to.equal(false);
     expect(routes.some((entry) => entry.command === "tempo.tap")).to.equal(true);

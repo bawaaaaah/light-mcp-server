@@ -12,6 +12,7 @@ import { allowsOrigin, type CommandDef } from "./registry.js";
 const ERROR = { type: "object", properties: { ok: { type: "boolean", enum: [false] }, error: { type: "string" }, detail: {} }, required: ["error"] };
 
 export function openApiDocument(commands: CommandDef[], version: string): Record<string, unknown> {
+  const binary = { type: "string", format: "binary" };
   const paths: Record<string, unknown> = {
     "/api/auth/login": {
       post: {
@@ -25,11 +26,10 @@ export function openApiDocument(commands: CommandDef[], version: string): Record
     },
     "/api/plugins/light/state": { get: { operationId: "state", summary: "État : blackout, veille, univers, autres consoles", tags: ["light"], responses: { "200": { description: "état" }, "401": { description: "jeton manquant ou invalide" } } } },
     "/api/plugins/light/archive": {
-      get: { operationId: "archiveDownload", summary: "Sauvegarde .lightshow du show (et du lieu, sauf venue=0)", tags: ["light"], parameters: [{ name: "venue", in: "query", schema: { type: "string", enum: ["0", "1"] } }], responses: { "200": { description: "archive", content: { "application/octet-stream": {} } }, "403": { description: "droit requis : show:write" } } },
+      get: { operationId: "archiveDownload", summary: "Sauvegarde .lightshow du show (et du lieu, sauf venue=0)", tags: ["light"], parameters: [{ name: "venue", in: "query", schema: { type: "string", enum: ["0", "1"] } }], responses: { "200": { description: "Archive .lightshow (ZIP)", content: { "application/octet-stream": { schema: binary } } }, "403": { description: "droit requis : show:write" } } },
       post: { operationId: "archiveRestore", summary: "Restaure une sauvegarde .lightshow (copie de l'existant d'abord) ; dryRun=1 : aperçu sans rien écrire ; fixtures : sort des définitions .qxf de l'archive", tags: ["light"], parameters: [{ name: "dryRun", in: "query", schema: { type: "string", enum: ["1"] } }, { name: "fixtures", in: "query", schema: { type: "string", enum: ["missing", "replace", "none"], default: "missing" } }], requestBody: { required: true, content: { "application/zip": { schema: { type: "string", format: "binary" } } } }, responses: { "200": { description: "restauré" }, "400": { description: "archive illisible" } } },
     },
   };
-  const binary = { type: "string", format: "binary" };
   const access = { "401": { description: "Jeton manquant ou invalide" }, "403": { description: "Droit auth:admin requis" }, "400": { description: "Requête refusée", content: { "application/json": { schema: ERROR } } } };
   const metadata = { tags: ["install"], "x-right": "auth:admin" };
   const exported = commands.find((command) => command.name === "install.export");
@@ -37,7 +37,7 @@ export function openApiDocument(commands: CommandDef[], version: string): Record
     paths["/api/plugins/light/install/export"] = { post: {
       ...metadata, "x-read-only": true, operationId: "downloadInstallation", summary: "Télécharger les éléments cochés dans une archive .lightinstall",
       requestBody: { required: true, content: { "application/json": { schema: z.toJSONSchema(exported.schema, { target: "openapi-3.0", io: "input" }) } } },
-      responses: { ...access, "200": { description: "Archive ZIP", content: { "application/octet-stream": { schema: binary } } } },
+      responses: { ...access, "200": { description: "Archive .lightinstall (ZIP)", content: { "application/octet-stream": { schema: binary } } } },
     } };
   }
   for (const operation of ["preview", "apply"]) {
