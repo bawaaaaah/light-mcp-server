@@ -86,8 +86,9 @@ test.describe("dashboard edit tools, folded or open", () => {
       await expect(page.getByLabel("Colonnes")).toBeHidden();
       // the bar stays: undo, redo, save, quit
       for (const label of ["Défaire", "Rétablir", "Enregistrer", "Quitter sans enregistrer"]) await expect(page.locator(".dash-top .bar").getByRole("button", { name: label, exact: true })).toBeVisible();
-      // the keyboard: it takes the focus, Enter and Space open and fold
-      await toggle.focus();
+      // the keyboard: reached by Tab from the dashboards' tabs before it, Enter and Space open and fold
+      await page.locator(".dash-top .bar .tab").last().focus();
+      await page.keyboard.press("Tab");
       await expect(toggle).toBeFocused();
       await page.keyboard.press("Enter");
       await expect(toggle).toHaveAttribute("aria-expanded", "true");
