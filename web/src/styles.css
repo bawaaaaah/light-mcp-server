@@ -4612,10 +4612,18 @@ button.toggle.on {
   padding: 0.4em 0;
 }
 .dash-manage label.inline input {
-  width: 14em;
+  width: 11em;
 }
-.dash-manage label.inline input[type="number"] {
-  width: 5em;
+/* the dashboard's settings (Colonnes, Couleurs auto): in the bar on a computer, folded with the tools on a touch screen;
+   kept together on one line, so that one never sits alone */
+.dash-settings {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.4em;
+}
+.dash-settings label.inline input {
+  width: 4.5em;
 }
 .palette {
   display: grid;

@@ -1,45 +1,31 @@
 import type { Browser, CDPSession, Page } from "@playwright/test";
+import { command } from "./command.js";
 import { expect, test } from "./fixtures.js";
 import { editToolsToggle } from "./nav.js";
+import { phone } from "./phone.js";
 
 /**
  * The edit tools of a dashboard fold away under the bar's « Outils » (docs/specs/ui-dashboards.md, « Outils
- * repliables »): the name, settings and palette are hidden, the bar (undo, redo, save, quit) and the chosen widget's
- * panel stay. Folded at the start of edit mode when, open, they would take more than 40 % of the window's height, open
- * otherwise; the user's choice is kept by the device and wins after that. The toggle does nothing while a widget or a
- * chip is held. Each test makes its own dashboard and removes it.
+ * repliables », validated by the user on 2026-12-03): the name, settings and palette are hidden, the bar (undo, redo,
+ * save, quit) and the chosen widget's panel stay. A computer opens them; a touch screen folds them at the start of edit
+ * mode when, open, they would take more than 40 % of the window's height, opens them otherwise; the user's choice is kept
+ * by the device and wins everywhere. The toggle does nothing while a widget or a chip is held. Each test makes its own
+ * dashboard and removes it.
  */
 
 const DASH = "edit-tools-dash";
 
-async function signIn(browser: Browser, viewport: { width: number; height: number }, touch: boolean): Promise<Page> {
-  const context = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch, locale: "fr-FR" });
-  const page = await context.newPage();
-  await page.goto("/");
-  await page.locator("form.pin-login select").selectOption("regisseur");
-  await page.getByPlaceholder(/PIN/).fill("1234");
-  await page.locator("form.pin-login button[type=submit]").click();
-  await expect(page.locator("header.top")).toBeVisible();
-  await api(page, "dashboard.put", { dashboard: { id: DASH, name: "Outils repliables", columns: 12, widgets: [{ id: "grab", kind: "label", label: "Attrape-moi", x: 0, y: 0, w: 3, h: 1 }, { id: "far", kind: "label", label: "Tout en bas", x: 0, y: 30, w: 3, h: 1 }] } });
+/** Signed in on a window of that size, a touch one (a finger points) or not, on a dashboard taller than the window. */
+async function open(browser: Browser, viewport: { width: number; height: number }, touch: boolean): Promise<Page> {
+  const page = await phone(browser, { viewport, touch, user: "regisseur", pin: "1234" });
+  await command(page.request, "dashboard.put", { dashboard: { id: DASH, name: "Outils repliables", columns: 12, widgets: [{ id: "grab", kind: "label", label: "Attrape-moi", x: 0, y: 0, w: 3, h: 1 }, { id: "far", kind: "label", label: "Tout en bas", x: 0, y: 30, w: 3, h: 1 }] } });
   await page.reload();
   await page.locator(".dash-top .bar .tab", { hasText: "Outils repliables" }).click();
   return page;
 }
 
-async function api<T = unknown>(page: Page, name: string, args: unknown = {}): Promise<T> {
-  return page.evaluate(
-    async ([n, a]) => {
-      const res = await fetch(`/api/plugins/light/commands/${n}`, { method: "POST", headers: { authorization: `Bearer ${sessionStorage.getItem("token")}`, "content-type": "application/json" }, body: JSON.stringify(a) });
-      const body = (await res.json()) as { result?: unknown; error?: unknown };
-      if (!res.ok) throw new Error(`${n}: ${JSON.stringify(body.error ?? body)}`);
-      return body.result;
-    },
-    [name, args] as const,
-  ) as Promise<T>;
-}
-
 async function close(page: Page): Promise<void> {
-  await api(page, "dashboard.delete", { id: DASH }).catch(() => undefined);
+  await command(page.request, "dashboard.delete", { id: DASH }).catch(() => undefined);
   await page.context().close();
 }
 
@@ -68,8 +54,8 @@ const touchAt = (cdp: CDPSession, type: "touchStart" | "touchMove", at: Point) =
 const lift = (cdp: CDPSession) => cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 
 test.describe("dashboard edit tools, folded or open", () => {
-  test("a tall window starts with the tools open; « Outils » folds and opens them, says so, and from the keyboard", async ({ browser }) => {
-    const page = await signIn(browser, { width: 1440, height: 1100 }, false);
+  test("a computer opens them; « Outils » folds and opens them, says so, and from the keyboard", async ({ browser }) => {
+    const page = await open(browser, { width: 1440, height: 1100 }, false);
     try {
       await enterEdit(page);
       const toggle = editToolsToggle(page);
@@ -78,14 +64,13 @@ test.describe("dashboard edit tools, folded or open", () => {
       await expect(page.locator("#dash-edit-tools")).toBeVisible();
       await expect(nameField(page)).toBeVisible();
       await expect(palette(page)).toBeVisible();
-      await expect(page.getByLabel("Colonnes")).toBeVisible();
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-expanded", "false");
       await expect(nameField(page)).toBeHidden();
       await expect(palette(page)).toBeHidden();
-      await expect(page.getByLabel("Colonnes")).toBeHidden();
-      // the bar stays: undo, redo, save, quit
+      // the bar stays: undo, redo, save, quit, and on a computer the dashboard's settings
       for (const label of ["Défaire", "Rétablir", "Enregistrer", "Quitter sans enregistrer"]) await expect(page.locator(".dash-top .bar").getByRole("button", { name: label, exact: true })).toBeVisible();
+      await expect(page.locator(".dash-top .bar").getByLabel("Colonnes")).toBeVisible();
       // the keyboard: reached by Tab from the dashboards' tabs before it, Enter and Space open and fold
       await page.locator(".dash-top .bar .tab").last().focus();
       await page.keyboard.press("Tab");
@@ -104,36 +89,18 @@ test.describe("dashboard edit tools, folded or open", () => {
     }
   });
 
-  test("a short window starts with the tools folded, a tall one open; the choice made is kept by the device and wins", async ({ browser }) => {
-    const page = await signIn(browser, { width: 1280, height: 600 }, false);
+  test("a computer's short window opens them too; folded by choice, they stay folded, over a reload", async ({ browser }) => {
+    const page = await open(browser, { width: 1280, height: 600 }, false);
     try {
       await enterEdit(page);
       const toggle = editToolsToggle(page);
-      await expect(toggle).toHaveAttribute("aria-expanded", "false");
-      await expect(palette(page)).toBeHidden();
-      await leaveEdit(page);
-      // the same device, taller: nothing chosen yet, the window decides again at the next edit
-      await page.setViewportSize({ width: 1280, height: 1200 });
-      await enterEdit(page);
       await expect(toggle).toHaveAttribute("aria-expanded", "true");
-      await leaveEdit(page);
-      // short again, the user opens them: kept, over a reload, and wins over the short window
-      await page.setViewportSize({ width: 1280, height: 600 });
-      await enterEdit(page);
-      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect(palette(page)).toBeVisible();
       await toggle.click();
-      await expect(toggle).toHaveAttribute("aria-expanded", "true");
-      expect(await page.evaluate(() => localStorage.getItem("dashboardToolsOpen"))).toBe("true");
+      expect(await page.evaluate(() => localStorage.getItem("dashboardToolsOpen"))).toBe("false");
       await leaveEdit(page);
       await page.reload();
       await page.locator(".dash-top .bar .tab", { hasText: "Outils repliables" }).click();
-      await enterEdit(page);
-      await expect(toggle).toHaveAttribute("aria-expanded", "true");
-      await expect(palette(page)).toBeVisible();
-      // and folded by choice on the tall window: kept too
-      await toggle.click();
-      await leaveEdit(page);
-      await page.setViewportSize({ width: 1280, height: 1200 });
       await enterEdit(page);
       await expect(toggle).toHaveAttribute("aria-expanded", "false");
     } finally {
@@ -141,8 +108,74 @@ test.describe("dashboard edit tools, folded or open", () => {
     }
   });
 
+  test("a touch screen folds them in a short window, opens them in a tall one; the choice made is kept and wins", async ({ browser }) => {
+    const page = await open(browser, { width: 1180, height: 820 }, true);
+    try {
+      await enterEdit(page);
+      const toggle = editToolsToggle(page);
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect(palette(page)).toBeHidden();
+      await expect(page.getByLabel("Colonnes"), "on a touch screen the settings fold with the tools").toBeHidden();
+      await leaveEdit(page);
+      // the same device, taller: nothing chosen yet, the window decides again at the next edit
+      await page.setViewportSize({ width: 1180, height: 1600 });
+      await enterEdit(page);
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await leaveEdit(page);
+      // short again, the user opens them: kept over a reload, and wins over the short window
+      await page.setViewportSize({ width: 1180, height: 820 });
+      await enterEdit(page);
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await leaveEdit(page);
+      await page.reload();
+      await page.locator(".dash-top .bar .tab", { hasText: "Outils repliables" }).click();
+      await enterEdit(page);
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await expect(palette(page)).toBeVisible();
+    } finally {
+      await close(page);
+    }
+  });
+
+  test("a touch screen measures the tools the same with the page scrolled and the tools unpinned", async ({ browser }) => {
+    const page = await open(browser, { width: 1180, height: 820 }, true);
+    try {
+      await enterEdit(page);
+      const pin = page.getByRole("button", { name: "Épingler les outils" });
+      if ((await pin.getAttribute("aria-pressed")) === "true") await pin.click();
+      await expect(editToolsToggle(page)).toHaveAttribute("aria-expanded", "false");
+      await leaveEdit(page);
+      await page.locator(".dgrid .cell", { hasText: "Tout en bas" }).scrollIntoViewIfNeeded();
+      expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(300);
+      await enterEdit(page);
+      expect(await page.evaluate(() => window.scrollY), "still scrolled down").toBeGreaterThan(300);
+      await expect(editToolsToggle(page)).toHaveAttribute("aria-expanded", "false");
+    } finally {
+      await close(page);
+    }
+  });
+
+  test("a phone, scrolled down: « Outils » opens them in view, not above the window", async ({ browser }) => {
+    const page = await open(browser, { width: 375, height: 812 }, true);
+    try {
+      await enterEdit(page);
+      const toggle = editToolsToggle(page);
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect(page.getByRole("button", { name: "Épingler les outils" }), "not pinned on a phone").toHaveAttribute("aria-pressed", "false");
+      await page.locator(".dgrid .cell", { hasText: "Tout en bas" }).scrollIntoViewIfNeeded();
+      expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(600);
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await expect(palette(page)).toBeInViewport();
+    } finally {
+      await close(page);
+    }
+  });
+
   test("without storage (blocked), the tools still fold and open", async ({ browser }) => {
-    const page = await signIn(browser, { width: 1280, height: 600 }, false);
+    const page = await open(browser, { width: 1280, height: 600 }, false);
     // blocked once signed in (the sign-in keeps its session there across the reload): the local storage only
     await page.evaluate(() => {
       const proto = Storage.prototype;
@@ -163,20 +196,20 @@ test.describe("dashboard edit tools, folded or open", () => {
     try {
       await enterEdit(page);
       const toggle = editToolsToggle(page);
-      await expect(toggle).toHaveAttribute("aria-expanded", "false");
-      await toggle.click();
       await expect(toggle).toHaveAttribute("aria-expanded", "true");
-      await expect(palette(page)).toBeVisible();
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect(palette(page)).toBeHidden();
       expect(await page.evaluate(() => sessionStorage.getItem("token")), "still signed in").toBeTruthy();
       await toggle.click();
-      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
     } finally {
       await close(page);
     }
   });
 
   test("iPad upright: folded at the start, a 44 px toggle, and the grid gets far more of the window", async ({ browser }) => {
-    const page = await signIn(browser, { width: 820, height: 1180 }, true);
+    const page = await open(browser, { width: 820, height: 1180 }, true);
     try {
       await enterEdit(page);
       const toggle = editToolsToggle(page);
@@ -187,9 +220,9 @@ test.describe("dashboard edit tools, folded or open", () => {
       const folded = await gridInView(page);
       await toggle.click();
       await expect(palette(page)).toBeVisible();
-      const open = await gridInView(page);
+      const opened = await gridInView(page);
       // measured on 2026-12-03: 1062 px folded, 604 open
-      expect(folded - open, "px of grid gained by folding").toBeGreaterThan(400);
+      expect(folded - opened, "px of grid gained by folding").toBeGreaterThan(400);
       expect(folded, "most of the window is grid").toBeGreaterThan(1180 * 0.8);
     } finally {
       await close(page);
@@ -197,7 +230,7 @@ test.describe("dashboard edit tools, folded or open", () => {
   });
 
   test("iPad upright, folded: a widget held gets its panel at the lift; the toggle does nothing while a finger holds it", async ({ browser }) => {
-    const page = await signIn(browser, { width: 820, height: 1180 }, true);
+    const page = await open(browser, { width: 820, height: 1180 }, true);
     try {
       const cdp = await page.context().newCDPSession(page);
       await enterEdit(page);
@@ -224,13 +257,12 @@ test.describe("dashboard edit tools, folded or open", () => {
     }
   });
 
-  test("opened in one tap, a chip carried over the bar is not dropped; the toggle does nothing while a chip is carried", async ({ browser }) => {
-    const page = await signIn(browser, { width: 1280, height: 600 }, false);
+  test("a chip carried over the bar is not dropped; the toggle does nothing while a chip is carried", async ({ browser }) => {
+    const page = await open(browser, { width: 1280, height: 600 }, false);
     try {
       await enterEdit(page);
       const toggle = editToolsToggle(page);
-      await expect(toggle).toHaveAttribute("aria-expanded", "false");
-      await toggle.click(); // one tap, and the palette is there
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
       const chip = page.locator(".palette .chips:not(.bound) .chip").first();
       await expect(chip).toBeVisible();
       const cells = await page.locator(".dgrid .cell").count();

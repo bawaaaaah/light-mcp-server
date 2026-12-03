@@ -48,8 +48,6 @@ async function tallDashboard(page: Page, extra: W[] = []): Promise<void> {
 async function editLayout(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Modifier la disposition" }).click();
   await expect(page.locator(".dgrid.editing")).toBeVisible();
-  // open, as these tests were written: the drags measured under the pinned tools, the chips taken from the palette
-  await openEditTools(page);
 }
 
 const scrollY = (page: Page) => page.evaluate(() => window.scrollY);
@@ -464,6 +462,7 @@ touchTest("a widget held by a finger near the bottom edge scrolls the page once 
   try {
     await tallDashboard(page);
     await editLayout(page);
+    await openEditTools(page); // a touch screen folds them at the start in a short window
     const grab = page.locator(".dgrid .cell", { hasText: "Attrape-moi" });
     const box = (await grab.boundingBox())!;
     const cdp = await page.context().newCDPSession(page);
@@ -693,6 +692,7 @@ touchTest("a finger carries a palette chip after a long press (a swipe from it s
   try {
     await tallDashboard(page);
     await editLayout(page);
+    await openEditTools(page); // a touch screen folds them at the start in a short window
     const chip = page.locator(".palette .chips:not(.bound) .chip").first();
     const before = await page.locator(".dgrid .cell").count();
     let box = (await chip.boundingBox())!;
