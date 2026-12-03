@@ -59,23 +59,30 @@ test("no control (button, menu entry, tab) is selectable text; fields, plain tex
     expect(levels.filter((c) => !c.endsWith(": none"))).toEqual([]);
     await page.keyboard.press("Escape");
     // each family as the rule names it, and what it leaves out (an information chip, a disclosure), put in the page
+    // each one under a key of its own (`data-family`), read one by one
     const families = await page.evaluate(() => {
       const host = document.createElement("div");
       host.innerHTML =
-        '<div role="button">b</div><div role="menuitem">m</div><div role="menuitemradio">r</div><div role="menuitemcheckbox">c</div>' +
-        '<div role="tab">t</div><input type="button" value="i"><input type="submit" value="s">' +
-        '<span class="chip">info</span><details><summary>hôte</summary></details><div contenteditable="true">e</div>';
+        '<button data-family="button">b</button><div role="button" data-family="role-button">b</div>' +
+        '<div role="menuitem" data-family="menuitem">m</div><div role="menuitemradio" data-family="menuitemradio">r</div>' +
+        '<div role="menuitemcheckbox" data-family="menuitemcheckbox">c</div><div role="tab" data-family="tab">t</div>' +
+        '<input type="button" value="i" data-family="input-button"><input type="submit" value="s" data-family="input-submit">' +
+        '<span class="chip" data-family="chip">info</span><details><summary data-family="summary">hôte</summary></details>' +
+        '<div contenteditable="true" data-family="editable">e</div>';
       document.querySelector("main")!.append(host);
-      const out = [...host.querySelectorAll("*")].filter((el) => el.tagName !== "DETAILS").map((el) => {
+      const out: Record<string, string> = {};
+      for (const el of host.querySelectorAll<HTMLElement>("[data-family]")) {
         const style = getComputedStyle(el);
-        return `${el.getAttribute("role") ?? el.getAttribute("type") ?? el.className ?? ""}${el.tagName === "SUMMARY" ? "summary" : ""}${el.hasAttribute("contenteditable") ? "editable" : ""}: ${style.userSelect || style.webkitUserSelect}`;
-      });
+        out[el.dataset.family!] = style.userSelect || style.webkitUserSelect;
+      }
       host.remove();
       return out;
     });
-    const none = (family: string) => families.some((f) => f.startsWith(`${family}:`) && f.endsWith(": none"));
-    for (const family of ["button", "menuitem", "menuitemradio", "menuitemcheckbox", "tab", "submit"]) expect(none(family), family).toBe(true);
-    for (const family of ["chip", "summary", "editable"]) expect(none(family), `${family}: ${families.join(" | ")}`).toBe(false);
+    for (const family of ["button", "role-button", "menuitem", "menuitemradio", "menuitemcheckbox", "tab", "input-button", "input-submit"]) expect(families[family], family).toBe("none");
+    for (const family of ["chip", "summary", "editable"]) {
+      expect(families[family], family).toBeDefined();
+      expect(families[family], family).not.toBe("none");
+    }
     expect(await servedControlRule(page)).toBe(true);
   } finally {
     await page.context().close();

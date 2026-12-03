@@ -153,8 +153,11 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
    */
   const [fingers, setFingers] = useState(0);
   const fingerDown = fingers > 0;
-  /** The press of the finger holding the widget being dragged: its drop ends it at once (no click follows a move). */
-  const editHold = useRef<TouchHold | null>(null);
+  /**
+   * The presses of the fingers on widgets while editing, by pointer (a move or a selecting tap): the one a browser's own
+   * menu opens from is marked, and the dragging finger's drop far away ends its own at once (no click follows a move).
+   */
+  const [editHolds] = useState(() => new Map<number, TouchHold>());
   /** The selection the panel shows: the selection itself, held as it was while a finger is down. */
   const [panelSelection, setPanelSelection] = useState<string[]>(selection);
   if (!fingerDown && panelSelection !== selection) setPanelSelection(selection);
@@ -223,17 +226,19 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   const startDrag = (e: React.PointerEvent, w: Widget, mode: Handle) => {
     const grid = gridRef.current;
     if (!edit || !grid || !dash || e.button !== 0) return;
+    if (e.pointerType === "touch") {
+      // every finger, a selecting tap (« ＋ Sélection ») too: the panel waits for them all to lift, and nothing is
+      // selected nor offered under them (holdTouch)
+      const id = e.pointerId;
+      setFingers((n) => n + 1);
+      const hold = holdTouch(id, () => {
+        setFingers((n) => Math.max(0, n - 1));
+        if (editHolds.get(id) === hold) editHolds.delete(id);
+      });
+      editHolds.set(id, hold);
+    }
     if (mode === "move" && (e.shiftKey || e.metaKey || e.ctrlKey || touchPick)) return; // a selecting click, not a move
     e.stopPropagation();
-    if (e.pointerType === "touch") {
-      // the panel waits for every finger to lift, and nothing is selected nor offered under them (holdTouch)
-      setFingers((n) => n + 1);
-      const hold = holdTouch(e.pointerId, () => {
-        setFingers((n) => Math.max(0, n - 1));
-        if (editHold.current === hold) editHold.current = null;
-      });
-      if (!drag.current) editHold.current = hold;
-    }
     if (drag.current) return; // another pointer holds a widget: this one does not take it over
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
     const cw = grid.getBoundingClientRect().width / dash.columns;
@@ -279,7 +284,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     }
     // dropped by the finger that held it, far from where it pressed: no click follows, the panel need not wait for one.
     // A small slide (within a tap's tolerance) is followed by a click: the panel waits for it, or it would take it
-    if (g && e.type === "pointerup" && dragFar.current) editHold.current?.end();
+    if (g && e.type === "pointerup" && dragFar.current) editHolds.get(e.pointerId)?.end();
     dragging.current = false;
   };
   /** Escape, a lost release or ⌘Z while a widget is held: it goes back where it was; undo and redo stay as they were. */
@@ -474,6 +479,20 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   };
   const update = (fn: (d: Dashboard) => Dashboard) => {
     if (edit && !dragging.current) remember();
+    setDashboards((ds) => ds.map((d, i) => (i === current ? fn(d) : d)));
+  };
+  /**
+   * A change made from the panel: always a step of its own to undo. Made while a finger holds a widget, it goes into what
+   * that gesture would go back to as well: calling the gesture off then undoes only the gesture, and its drop, if the
+   * widget moved, is the next step to undo after this one.
+   */
+  const updateFromPanel = (fn: (d: Dashboard) => Dashboard) => {
+    const before = dragBefore.current;
+    if (!edit || !before) return update(fn);
+    past.current.push(before);
+    if (past.current.length > 100) past.current.shift();
+    future.current = [];
+    dragBefore.current = fn(before);
     setDashboards((ds) => ds.map((d, i) => (i === current ? fn(d) : d)));
   };
   const updateWidget = (id: string, patch: Partial<Widget>) => {
@@ -671,7 +690,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     focusBar();
   });
   // on the widgets the panel shows (`panelOf`), not a selection a finger changed meanwhile
-  const patchMany = (fn: (w: Widget) => Partial<Widget> | undefined) => update((d) => ({ ...d, widgets: d.widgets.map((w) => (panelOf.includes(w.id) ? { ...w, ...fn(w) } : w)) }));
+  const patchMany = (fn: (w: Widget) => Partial<Widget> | undefined) => updateFromPanel((d) => ({ ...d, widgets: d.widgets.map((w) => (panelOf.includes(w.id) ? { ...w, ...fn(w) } : w)) }));
   return (
     <div className="dashboards">
       <div ref={topRef} className={`dash-top${pinned ? " pinned" : ""}${edit ? " editing" : ""}`}>
@@ -870,8 +889,8 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
           onSetPick={(ids, v) => void putInSet(ids, v).then(refresh, (e: Error) => setError(e.message))}
           onDeselect={() => setSelection([])}
           onRemove={() => {
-            update((d) => ({ ...d, widgets: d.widgets.filter((w) => !panelOf.includes(w.id)) }));
-            setSelection([]);
+            updateFromPanel((d) => ({ ...d, widgets: d.widgets.filter((w) => !panelOf.includes(w.id)) }));
+            setSelection((s) => s.filter((id) => !panelOf.includes(id))); // a widget a finger holds meanwhile stays selected
           }}
         />
       )}
@@ -884,10 +903,13 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
           lists={targetLists}
           readStates={listReadStates}
           onRetry={rereadAll}
-          onPatch={(patch) => updateWidget(sel.id, patch)}
+          onPatch={(patch) => {
+            if ((Object.keys(patch) as (keyof Widget)[]).every((k) => sel[k] === patch[k])) return; // nothing changes (an arrow at its limit): no step to undo
+            updateFromPanel((d) => ({ ...d, widgets: d.widgets.map((w) => (w.id === sel.id ? { ...w, ...patch } : w)) }));
+          }}
           onRemove={() => {
-            update((d) => ({ ...d, widgets: d.widgets.filter((w) => w.id !== sel.id) }));
-            setSelected(null);
+            updateFromPanel((d) => ({ ...d, widgets: d.widgets.filter((w) => w.id !== sel.id) }));
+            setSelection((s) => s.filter((id) => id !== sel.id));
           }}
         />
       )}
@@ -934,7 +956,11 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
                 if (!editor) return;
                 e.preventDefault();
                 // a browser that opens the menu on a long press itself (Chrome): the finger's press opened it, its click is a ghost
-                if (!presses.browserMenu(e) && edit) editHold.current?.fired();
+                if (!presses.browserMenu(e) && edit) {
+                  // in edit mode, the finger it names (or the only one down when it names none): never another finger's
+                  const id = (e.nativeEvent as Partial<PointerEvent>).pointerId;
+                  (typeof id === "number" ? editHolds.get(id) : editHolds.size === 1 ? [...editHolds.values()][0] : undefined)?.fired();
+                }
                 refresh();
                 setMenu({ id: w.id, x: e.clientX, y: e.clientY });
               }}

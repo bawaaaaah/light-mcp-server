@@ -174,14 +174,16 @@ const holds = new Map<number, () => void>();
 /**
  * Follows one finger (`pointerId`) pressed on what a long press acts on, until its press is over: lifted and its click
  * dispatched (or GHOST_CLICK_MS later when none comes), cancelled (`pointercancel`: the browser took it for a scroll),
- * `end`ed, or the page left (blur, hidden). Another finger landing or lifting meanwhile leaves it alone (a fader held by
- * the other hand); a new press after this one lifted ends it, and so does a first finger landing (`isPrimary`: no other
- * finger is down, whatever was left over).
+ * `end`ed, the same pointer id pressing again, or the page left (blur, hidden). Another finger or a mouse landing or
+ * lifting meanwhile leaves it alone (a fader held by the other hand), even once this finger lifted: its own click is
+ * still told apart by its pointerId until it comes or the time is out. Held, it is ended by a first finger landing
+ * (`isPrimary`: no other finger is down, whatever was left over).
  * While any press is followed, <html> carries TOUCH_HELD_CLASS: iOS selects no text and offers no callout (Copy, Look Up)
  * under the finger, in what it pressed and in what opens under it (a menu, a panel). Once `fired`, the click that ends
  * the press is eaten at the window, before anything under the finger sees it: a menu opened under it gets no choice.
  * That click is the finger's own: a click naming another pointer (a mouse) passes, a key's (detail 0) is ignored
- * altogether, and one naming no pointer (an engine whose click is a plain MouseEvent) is taken as the finger's.
+ * altogether, and one naming no pointer (an engine whose click is a plain MouseEvent) is taken as the finger's unless
+ * another pointer pressed since it lifted.
  * `touchcancel` is not listened to: it does not say which fingers it cancels, and the engines that cancel a touch also
  * send `pointercancel` for it (Safari on iOS, Chrome).
  * `onEnd` runs once, when the press is over, after its click.
@@ -213,11 +215,13 @@ export function holdTouch(pointerId: number, onEnd?: () => void): TouchHold {
     if (e.type !== "pointerup") return finish(); // cancelled: no click follows
     timer = window.setTimeout(finish, GHOST_CLICK_MS);
   };
+  /** Another pointer pressed after this finger lifted: a click naming no pointer is then that press's, not this finger's. */
+  let pressedSince = false;
   const clicked = (e: MouseEvent) => {
     if (!lifted || e.detail === 0) return; // a key (Enter, Space) is never the finger's ghost, nor does it end the wait
     // the pointer that clicked, when the engine says it (iOS: the finger's id, typed « mouse »; Chrome: typed « touch »)
     const by = (e as Partial<PointerEvent>).pointerId;
-    if (typeof by === "number" && by !== pointerId) return; // another pointer's click (a mouse): not this finger's
+    if (typeof by === "number" ? by !== pointerId : pressedSince) return; // another pointer's click: not this finger's
     if (fired) {
       e.stopPropagation();
       e.preventDefault();
@@ -226,7 +230,11 @@ export function holdTouch(pointerId: number, onEnd?: () => void): TouchHold {
     timer = window.setTimeout(finish, 0); // once the click has gone everywhere it goes
   };
   const pressed = (e: PointerEvent) => {
-    if (lifted || e.pointerId === pointerId || (e.isPrimary && e.pointerType === "touch")) finish();
+    if (e.pointerId === pointerId) return finish(); // the same pointer again (its id reused): this press is over
+    // lifted, the finger's own click is still awaited (an identified one is told apart from the new press's); held, a
+    // first finger landing means no other finger is down: this press was left over (its release lost)
+    if (lifted) pressedSince = true;
+    else if (e.isPrimary && e.pointerType === "touch") finish();
   };
   const hidden = () => document.visibilityState === "hidden" && finish();
   holds.set(pointerId, finish);
@@ -258,7 +266,8 @@ export interface LongPresses {
   end: (e: ReactPointerEvent) => void;
   /**
    * A browser that opens a menu on a long press itself (Chrome) sent `contextmenu`: the finger's press (the one it
-   * names, or the only one under way) fired; its timer is dropped. False when no finger's press was under way.
+   * names, or the only one under way when it names no pointer) fired; its timer is dropped. False when it names no
+   * finger's press under way (a mouse's right-click).
    */
   browserMenu: (e: ReactMouseEvent) => boolean;
 }
@@ -283,16 +292,18 @@ export function useLongPresses(): LongPresses {
     };
     return {
       start: (e, fire) => {
-        drop(e.pointerId);
+        const id = e.pointerId;
+        drop(id);
         const at = { x: e.clientX, y: e.clientY };
-        const hold = holdTouch(e.pointerId);
+        // the hold ended another way (the page left, a first finger landing over a lost release): no menu afterwards
+        const hold = holdTouch(id, () => presses.get(id) === press && drop(id));
         const press: LongPress = { timer: 0, ...at, fired: false, hold };
         press.timer = window.setTimeout(() => {
           press.fired = true;
           hold.fired();
           fire(at);
         }, LONG_PRESS_MS);
-        presses.set(e.pointerId, press);
+        presses.set(id, press);
       },
       move: (e) => {
         const p = presses.get(e.pointerId);
@@ -301,8 +312,9 @@ export function useLongPresses(): LongPresses {
       end: (e) => drop(e.pointerId),
       browserMenu: (e) => {
         const id = (e.nativeEvent as Partial<PointerEvent>).pointerId;
-        const named = typeof id === "number" ? presses.get(id) : undefined;
-        const p = named ?? (presses.size === 1 ? [...presses.values()][0] : undefined);
+        // the press it names; only an event naming no pointer falls back on the one press under way (a mouse's
+        // right-click names the mouse: it never marks a finger's press)
+        const p = typeof id === "number" ? presses.get(id) : presses.size === 1 ? [...presses.values()][0] : undefined;
         if (!p) return false;
         window.clearTimeout(p.timer);
         p.fired = true;

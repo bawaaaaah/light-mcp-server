@@ -418,6 +418,7 @@ test.describe("long press on a touch screen", () => {
       for (const id of ids.slice(0, 2)) {
         const at = await centre(cell(id));
         await page.touchscreen.tap(at.x, at.y);
+        await page.waitForTimeout(GHOST_CLICK_MS); // the panel comes in after the tap and moves the grid: the next widget is measured after it
       }
       await pickAdd.click();
       const many = page.locator(".dashboards section.editor.many");
@@ -434,7 +435,19 @@ test.describe("long press on a touch screen", () => {
       await expect(cell(ids[0]!)).toHaveCount(0);
       await expect(cell(ids[1]!)).toHaveCount(0);
       await expect(cell(ids[2]!)).toHaveCount(1);
+      // the gesture on C called off (Escape): only the gesture goes back, A and B stay removed
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(150);
+      await expect(cell(ids[0]!)).toHaveCount(0);
+      await expect(cell(ids[1]!)).toHaveCount(0);
+      await expect(cell(ids[2]!)).toHaveCount(1);
       await lift(cdp);
+      await page.waitForTimeout(GHOST_CLICK_MS);
+      // the removal is a step of its own to undo: A and B come back
+      await page.getByRole("button", { name: "Défaire" }).click();
+      await expect(cell(ids[0]!)).toHaveCount(1);
+      await expect(cell(ids[1]!)).toHaveCount(1);
+      await expect(cell(ids[2]!)).toHaveCount(1);
     } finally {
       await page.context().close();
     }
@@ -510,6 +523,8 @@ test.describe("long press on a touch screen", () => {
       await liftByHand(page); // the finger lifts; its click is yet to come
       await clickByHand(menu.locator("h3").first(), { key: true }); // a key's click meanwhile: passes, and the wait goes on
       await clickByHand(menu.locator("h3").first(), { pointerId: 1, pointerType: "mouse" }); // a mouse's: passes too
+      // a mouse pressing meanwhile (in the menu, which stays open) does not end the wait for the finger's own click
+      await menu.locator("h3").first().evaluate((el) => el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse", pointerId: 1, isPrimary: true })));
       expect(await clicks()).toEqual(["menu", "menu"]);
       await clickByHand(words); // then the finger's own click, late, on « Inverser X »: eaten
       await page.waitForTimeout(100);
@@ -614,7 +629,79 @@ test.describe("long press on a touch screen", () => {
       await page.evaluate(() => window.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", pointerId: 4242, isPrimary: true })));
       expect(await held(page)).toBe(false);
       await page.waitForTimeout(700);
+      // its long press went with it: no menu opens after the press it belonged to was given up
+      await expect(page.getByRole("dialog", { name: "Réglages du widget" })).toHaveCount(0);
       await lift(cdp);
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  test("Lieu: a mouse's right-click on another row leaves a finger's long press under way to open its menu", async ({ browser }) => {
+    const page = await phone(browser);
+    try {
+      const cdp = await page.context().newCDPSession(page);
+      await openPage(page, "Lieu", true);
+      const row = (text: string) => page.getByRole("row").filter({ hasText: text }).getByText(text, { exact: true });
+      await row("Lyre").scrollIntoViewIfNeeded();
+      const other = await centre(row("Bar 1"));
+      await hold(cdp, await centre(row("Lyre")));
+      await page.waitForTimeout(150);
+      await page.mouse.click(other.x, other.y, { button: "right" }); // a mouse opens Bar 1's menu meanwhile
+      const menu = page.getByRole("dialog", { name: "Réglages de l'appareil" });
+      await expect(menu).toContainText("Bar 1");
+      // the finger's long press was not taken for the mouse's: at 600 ms it opens its own
+      await expect(menu).toContainText("Lyre", { timeout: 2000 });
+      await lift(cdp);
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  test("Live, edit mode: a menu the browser opens from a second finger marks that finger's press, not the first one's", async ({ browser }) => {
+    const page = await phone(browser, { viewport: { width: 820, height: 1180 } });
+    try {
+      const cdp = await page.context().newCDPSession(page);
+      await page.getByRole("button", { name: "Modifier la disposition" }).click();
+      const cells = page.locator(".dgrid.fine.editing > .cell");
+      await cells.nth(0).scrollIntoViewIfNeeded();
+      const first: Finger = { ...(await centre(cells.nth(0))), id: 1 };
+      const second: Finger = { ...(await centre(cells.nth(1))), id: 2 };
+      const clicks = await watchClicks(page);
+      await touch(cdp, "touchStart", [first]);
+      await page.waitForTimeout(150);
+      await touch(cdp, "touchStart", [first, second]);
+      await page.waitForTimeout(100);
+      // the browser's own menu, from the second finger (its pointerId)
+      await cells.nth(1).evaluate((el, p) => {
+        const pointerId = (window as unknown as { __down: number }).__down;
+        el.dispatchEvent(new PointerEvent("contextmenu", { bubbles: true, cancelable: true, pointerId, pointerType: "touch", clientX: p.x, clientY: p.y, view: window }));
+      }, second);
+      await expect(page.getByRole("dialog", { name: "Réglages du widget" })).toBeVisible();
+      // the second finger lifts and its click comes, by hand (Chrome sends no click for one finger of two): eaten
+      await liftByHand(page);
+      await clickByHand(cells.nth(1));
+      await page.waitForTimeout(100);
+      expect(await clicks()).toEqual([]);
+      expect(await held(page)).toBe(true); // the first finger, still down, keeps its own press
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  test("Live, edit mode: a selecting tap (« ＋ Sélection ») is held too", async ({ browser }) => {
+    const page = await phone(browser, { viewport: { width: 820, height: 1180 } });
+    try {
+      const cdp = await page.context().newCDPSession(page);
+      await page.getByRole("button", { name: "Modifier la disposition" }).click();
+      await page.getByRole("button", { name: "＋ Sélection" }).click();
+      const cell = page.locator(".dgrid.fine.editing > .cell").first();
+      await cell.scrollIntoViewIfNeeded();
+      await hold(cdp, await centre(cell));
+      await expect.poll(() => held(page)).toBe(true);
+      await lift(cdp);
+      await expect(cell).toHaveClass(/\bselected\b/);
     } finally {
       await page.context().close();
     }
