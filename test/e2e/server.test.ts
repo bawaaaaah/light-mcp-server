@@ -1,7 +1,7 @@
 import { expect } from "chai";
 import { createSocket, type Socket } from "node:dgram";
 import { execFile } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -830,14 +830,18 @@ describe("server end to end", function () {
   it("light pack over HTTP saves the archive under the name the server gives", async function () {
     this.timeout(60_000);
     const out = mkdtempSync(join(tmpdir(), "light-e2e-pack-"));
-    // asynchronous: the server answers in this same process; tsx resolved here, the CLI runs in an empty folder
-    const { stdout } = await execFileAsync(process.execPath, ["--import", pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href, cliMain, "pack"], {
-      cwd: out, env: { ...process.env, LIGHT_CONFIG_PATH: configPath, LIGHT_DATA_ROOT: join(dir, "data"), LIGHT_URL: base },
-    });
-    const name = `${running.light.state().show.id}.lightshow`;
-    expect(stdout).to.contain(`✔ ${name}`);
-    expect(readdirSync(out)).to.deep.equal([name]);
-    expect(readFileSync(join(out, name)).subarray(0, 2).toString()).to.equal("PK");
+    try {
+      // asynchronous: the server answers in this same process; tsx resolved here, the CLI runs in an empty folder
+      const { stdout } = await execFileAsync(process.execPath, ["--import", pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href, cliMain, "pack"], {
+        cwd: out, env: { ...process.env, LIGHT_CONFIG_PATH: configPath, LIGHT_DATA_ROOT: join(dir, "data"), LIGHT_URL: base },
+      });
+      const name = `${running.light.state().show.id}.lightshow`;
+      expect(stdout).to.contain(`✔ ${name}`);
+      expect(readdirSync(out)).to.deep.equal([name]);
+      expect(readFileSync(join(out, name)).subarray(0, 2).toString()).to.equal("PK");
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
   });
 
   it("downloads a .lightshow archive and restores it", async () => {
