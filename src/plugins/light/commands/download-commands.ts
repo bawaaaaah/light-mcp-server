@@ -217,8 +217,10 @@ export function registerDownloadRoute(router: Router, tokens: OneTimeTokens<Prep
       refuse(res, 403, say("Ce téléchargement n’est plus autorisé pour la session qui l’a demandé.", "This download is no longer allowed for the session that asked for it."));
       return;
     }
-    // RFC 6266 through attachment(): filename alone for a plain ASCII name, plus filename* (UTF-8) when the name needs it
-    // (non-ASCII, or a %xx sequence); the type is set after, attachment() guesses one from the extension. attachment() keeps only a path's last part: a song titled « A / B » would be saved as « B.mid »
+    // RFC 6266 through attachment() (the content-disposition serializer): filename alone for a printable ASCII name,
+    // plus filename* (UTF-8) when the name needs it (outside printable ASCII, or a %xx sequence). The type is set after:
+    // attachment() guesses one from the extension. attachment() keeps only a path's last part: a song titled « A / B »
+    // would be saved as « B.mid »
     res.attachment(file.name.replace(/[/\\]/g, "-"));
     res.set("Content-Type", file.type);
     res.send(Buffer.from(file.bytes.buffer, file.bytes.byteOffset, file.bytes.byteLength));

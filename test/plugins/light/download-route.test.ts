@@ -68,12 +68,13 @@ describe("served download route (T57)", () => {
 
   it("names a .lightshow archive as such, with the type it was prepared with (not guessed from the extension)", async () => {
     const res = await get(tokens.issue(prepared({ name: "spectacle.lightshow", type: "application/octet-stream" })));
-    // a plain ASCII name: filename alone, RFC 6266 needs filename* only for what filename cannot carry
+    // a printable ASCII name: filename alone. Adding filename* only for what filename cannot carry is the rule of the
+    // content-disposition serializer behind res.attachment(), not one RFC 6266 sets
     expect(res.headers.get("content-disposition")).to.equal("attachment; filename=spectacle.lightshow");
     expect(res.headers.get("content-type")).to.equal("application/octet-stream");
   });
 
-  it("adds filename* to an ASCII name holding a %xx sequence, which a reader could decode", async () => {
+  it("adds filename* to an ASCII name holding a %xx sequence, which a reader could decode (serializer rule)", async () => {
     const res = await get(tokens.issue(prepared({ name: "a%20b.mid" })));
     expect(res.headers.get("content-disposition")).to.equal("attachment; filename=a%20b.mid; filename*=UTF-8''a%2520b.mid");
   });
