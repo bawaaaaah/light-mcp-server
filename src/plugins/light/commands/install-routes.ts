@@ -1,5 +1,6 @@
 import express, { type Request, type Response, type Router } from "express";
 import { CommandError } from "./registry.js";
+import { OWN_EXTENSION_TYPE } from "./download-commands.js";
 import { HttpError } from "../../../core/http-errors.js";
 import { say } from "../../../core/lang.js";
 import { decodeInstallUpload, INSTALL_UPLOAD_TYPE } from "../data/install-wire.js";
@@ -11,7 +12,7 @@ export function registerInstallRoutes(router: Router, allowed: (request: Request
   router.post("/install/export", guard, async (req, res) => {
     try {
       const result = await invoke(req, "install.export", req.body, {}) as Uint8Array;
-      res.set({ "Content-Type": "application/zip", "Content-Disposition": 'attachment; filename="installation.lightinstall"', "Cache-Control": "no-store" }).send(Buffer.from(result.buffer, result.byteOffset, result.byteLength));
+      res.set({ "Content-Type": OWN_EXTENSION_TYPE, "Content-Disposition": 'attachment; filename="installation.lightinstall"', "Cache-Control": "no-store" }).send(Buffer.from(result.buffer, result.byteOffset, result.byteLength));
     } catch (error) { failure(res, error); }
   });
   for (const name of ["preview", "apply"]) {

@@ -66,10 +66,16 @@ describe("served download route (T57)", () => {
     expect([...new Uint8Array(await res.arrayBuffer())]).to.deep.equal([0x4d, 0x54, 0x68, 0x64]);
   });
 
-  it("names a .lightshow archive as such, typed as a ZIP (not guessed from the extension)", async () => {
-    const res = await get(tokens.issue(prepared({ name: "spectacle.lightshow", type: "application/zip" })));
+  it("names a .lightshow archive as such, with the type it was prepared with (not guessed from the extension)", async () => {
+    const res = await get(tokens.issue(prepared({ name: "spectacle.lightshow", type: "application/octet-stream" })));
+    // a plain ASCII name: filename alone, RFC 6266 needs filename* only for what filename cannot carry
     expect(res.headers.get("content-disposition")).to.equal("attachment; filename=spectacle.lightshow");
-    expect(res.headers.get("content-type")).to.equal("application/zip");
+    expect(res.headers.get("content-type")).to.equal("application/octet-stream");
+  });
+
+  it("adds filename* to an ASCII name holding a %xx sequence, which a reader could decode", async () => {
+    const res = await get(tokens.issue(prepared({ name: "a%20b.mid" })));
+    expect(res.headers.get("content-disposition")).to.equal("attachment; filename=a%20b.mid; filename*=UTF-8''a%2520b.mid");
   });
 
   it("keeps a whole title that holds a slash or a backslash (not only its last part)", async () => {

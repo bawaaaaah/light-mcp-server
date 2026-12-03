@@ -32,7 +32,7 @@ import { registerMoveCommands } from "./commands/move-commands.js";
 import { registerTargetCommands } from "./commands/target-commands.js";
 import { registerInstallCommands } from "./commands/install-commands.js";
 import { registerInstallRoutes } from "./commands/install-routes.js";
-import { registerDownloadCommands, registerDownloadRoute, type PreparedDownload } from "./commands/download-commands.js";
+import { OWN_EXTENSION_TYPE, registerDownloadCommands, registerDownloadRoute, type PreparedDownload } from "./commands/download-commands.js";
 import { ONE_TIME_TOKEN_TTL_MS, OneTimeTokens } from "../../core/one-time-tokens.js";
 import { settingsOn } from "./data/show-folders.js";
 import { registerFixturePatchMove } from "./commands/fixture-patch-move.js";
@@ -911,7 +911,9 @@ export class LightPlugin implements McpPlugin {
         if (error instanceof WriterBusyError) throw new HttpError(409, error.message);
         throw error;
       }
-      res.setHeader("content-type", "application/zip");
+      // a ZIP inside, but typed as an opaque file: WebKit would save it as .lightshow.zip (see OWN_EXTENSION_TYPE). The
+      // quoted name stays hand-built: `light pack` reads it
+      res.setHeader("content-type", OWN_EXTENSION_TYPE);
       res.setHeader("content-disposition", `attachment; filename="${this.config.show}.lightshow"`);
       res.send(Buffer.from(zip));
     });

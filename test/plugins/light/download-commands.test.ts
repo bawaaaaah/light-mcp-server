@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { OneTimeTokens } from "../../../src/core/one-time-tokens.js";
-import { registerDownloadCommands, type PreparedDownload } from "../../../src/plugins/light/commands/download-commands.js";
+import { OWN_EXTENSION_TYPE, registerDownloadCommands, type PreparedDownload } from "../../../src/plugins/light/commands/download-commands.js";
 import { CommandRegistry, type CommandContext } from "../../../src/plugins/light/commands/registry.js";
 
 /** export.download over stand-in export commands (T57): each kind runs its own command, with its right, as the caller. */
@@ -168,7 +168,7 @@ describe("export.download (T57)", () => {
     const r = (await reg.invoke("export.download", { kind: "backup", args: { file: "show-2026-01-01.lightshow" } }, ctx())) as { url: string; file: string };
     expect(r.file).to.equal("show-2026-01-01.lightshow");
     const file = tokens.consume(token(r.url))!;
-    expect(file).to.include({ name: "show-2026-01-01.lightshow", type: "application/zip" });
+    expect(file).to.include({ name: "show-2026-01-01.lightshow", type: "application/octet-stream" });
     expect(Buffer.from(file.bytes).toString()).to.equal("PK-backup");
     for (const name of ["missing.lightshow", "../outside.lightshow", "..\\outside.lightshow"]) {
       let error: unknown;
@@ -186,6 +186,15 @@ describe("export.download (T57)", () => {
     await reg.invoke("export.download", { kind: "show", args: { venue: false } }, ctx());
     await reg.invoke("export.download", { kind: "show" }, ctx());
     expect(archived).to.deep.equal([false, true]);
+  });
+
+  it("types our own extensions as opaque files, so WebKit keeps their name (no .lightshow.zip, no .qxf.xml)", async () => {
+    const show = (await reg.invoke("export.download", { kind: "show" }, ctx())) as { url: string; file: string };
+    expect(tokens.consume(token(show.url))).to.include({ type: OWN_EXTENSION_TYPE });
+    const library = (await reg.invoke("export.download", { kind: "library", args: { id: "x" } }, ctx())) as { url: string; file: string };
+    expect(library.file).to.match(/\.qxf$/);
+    expect(tokens.consume(token(library.url))).to.include({ type: OWN_EXTENSION_TYPE });
+    expect(OWN_EXTENSION_TYPE).to.equal("application/octet-stream");
   });
 
   it("keeps the export's right to check at the download: a right lost after the preparation refuses the file", async () => {
@@ -219,7 +228,7 @@ describe("export.download (T57)", () => {
     const r = (await reg.invoke("export.download", { kind: "definition", args: { fixture: "f", corrections: true } }, ctx())) as { url: string; detail: unknown };
     expect(r.detail).to.deep.equal({ corrected: true, applied: [{ part: "heads", message: "2" }], notExported: [] });
     const file = tokens.consume(token(r.url))!;
-    expect(file.type).to.equal("application/xml");
+    expect(file.type).to.equal("application/octet-stream");
     expect([...file.bytes]).to.deep.equal([0xe9]);
   });
 
@@ -228,7 +237,7 @@ describe("export.download (T57)", () => {
     expect(seen.at(-1)).to.deep.equal({ name: "install.export", args: { selected: ["a"], password: "secret-du-test" }, binary: true });
     expect(JSON.stringify(r)).to.not.contain("secret-du-test");
     const file = tokens.consume(token(r.url))!;
-    expect(file).to.include({ name: "installation.lightinstall", type: "application/zip" });
+    expect(file).to.include({ name: "installation.lightinstall", type: "application/octet-stream" });
     expect([...file.bytes]).to.deep.equal([0x50, 0x4b]);
     rights.delete("auth:admin");
     expect(file.allowed()).to.equal(false);

@@ -58,8 +58,12 @@ const KIND_ARGS = {
   midi: z.record(z.string(), z.unknown()),
 } satisfies Record<DownloadKind, z.ZodType>;
 
-const ZIP = "application/zip";
-const XML = "application/xml";
+/**
+ * The type of a file with one of our own extensions (.lightshow, .lightinstall, .qxf): WebKit (Safari, iOS) appends the
+ * extension of a declared type the file's own extension is not registered for (`show.lightshow.zip`, `x.qxf.xml`), and
+ * keeps the name with a generic type. Standard files keep their own type (`audio/midi`).
+ */
+export const OWN_EXTENSION_TYPE = "application/octet-stream";
 
 /** The export command each kind runs (its right is checked before a place is taken); the show and backups have none. */
 const EXPORT_COMMANDS: Record<DownloadKind, string | undefined> = {
@@ -91,17 +95,17 @@ export function registerDownloadCommands(reg: CommandRegistry, services: Downloa
       const allowed = () => ctx.can("show:write");
       if (kind === "show") {
         const made = services.archive(KIND_ARGS.show.parse(args).venue);
-        return { file: { name: made.name, type: ZIP, bytes: made.bytes }, allowed };
+        return { file: { name: made.name, type: OWN_EXTENSION_TYPE, bytes: made.bytes }, allowed };
       }
       const { file: name } = KIND_ARGS.backup.parse(args);
       const full = backupPath(services.dataRoot, name);
       if (!full) throw new CommandError("failed", say("sauvegarde inconnue", "unknown backup"));
-      return { file: { name, type: ZIP, bytes: readFileSync(full) }, allowed };
+      return { file: { name, type: OWN_EXTENSION_TYPE, bytes: readFileSync(full) }, allowed };
     }
     if (kind === "installation") {
       // the binary transport: install.export hands back the bytes, not base64
       const done = await through<Uint8Array>("install.export", args, { ...ctx, binary: {} });
-      return { file: { name: "installation.lightinstall", type: ZIP, bytes: done.result }, allowed: done.allowed };
+      return { file: { name: "installation.lightinstall", type: OWN_EXTENSION_TYPE, bytes: done.result }, allowed: done.allowed };
     }
     if (kind === "midi") {
       const done = await through<{ base64: string; name: string; missing: string[] }>("export.mid", { ...args, inline: true }, ctx);
@@ -110,11 +114,11 @@ export function registerDownloadCommands(reg: CommandRegistry, services: Downloa
     if (kind === "definition") {
       const done = await through<QxfAnswer & { corrected: boolean; applied: unknown[]; notExported: unknown[] }>("fixture.definition.export", args, ctx);
       const { corrected, applied, notExported } = done.result;
-      return { file: { name: done.result.file, type: XML, bytes: qxfBytes(done.result) }, allowed: done.allowed, detail: { corrected, applied, notExported } };
+      return { file: { name: done.result.file, type: OWN_EXTENSION_TYPE, bytes: qxfBytes(done.result) }, allowed: done.allowed, detail: { corrected, applied, notExported } };
     }
     // the exact library file, even when a sibling definition of the same model wins in the patch
     const read = await through<QxfAnswer>("library.get", args, ctx);
-    return { file: { name: read.result.file, type: XML, bytes: qxfBytes(read.result) }, allowed: read.allowed };
+    return { file: { name: read.result.file, type: OWN_EXTENSION_TYPE, bytes: qxfBytes(read.result) }, allowed: read.allowed };
   };
   reg.register({
     name: "export.download",
@@ -213,8 +217,8 @@ export function registerDownloadRoute(router: Router, tokens: OneTimeTokens<Prep
       refuse(res, 403, say("Ce téléchargement n’est plus autorisé pour la session qui l’a demandé.", "This download is no longer allowed for the session that asked for it."));
       return;
     }
-    // RFC 6266: filename (ASCII fallback) and filename* (UTF-8); the type is set after, attachment() guesses one from the
-    // extension. attachment() keeps only a path's last part: a song titled « A / B » would be saved as « B.mid »
+    // RFC 6266 through attachment(): filename alone for a plain ASCII name, plus filename* (UTF-8) when the name needs it
+    // (non-ASCII, or a %xx sequence); the type is set after, attachment() guesses one from the extension. attachment() keeps only a path's last part: a song titled « A / B » would be saved as « B.mid »
     res.attachment(file.name.replace(/[/\\]/g, "-"));
     res.set("Content-Type", file.type);
     res.send(Buffer.from(file.bytes.buffer, file.bytes.byteOffset, file.bytes.byteLength));

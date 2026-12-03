@@ -180,6 +180,12 @@ describe("server end to end", function () {
     const inventory = await admin.installationInventory();
     expect(inventory.map(({ key }) => key)).to.include.members(["settings/universes.json", "secrets/master.json"]);
     const archive = await admin.exportInstallation(["settings/universes.json"]);
+    // the Bearer route types it as an opaque file too, under its quoted name
+    const raw = await fetch(`${base}/api/plugins/light/install/export`, { method: "POST", headers: { authorization: `Bearer ${running.masterToken}`, "content-type": "application/json" }, body: JSON.stringify({ selected: ["settings/universes.json"] }) });
+    expect(raw.status).to.equal(200);
+    expect(raw.headers.get("content-type")).to.equal("application/octet-stream");
+    expect(raw.headers.get("content-disposition")).to.equal('attachment; filename="installation.lightinstall"');
+    await raw.arrayBuffer();
     const preview = await admin.importInstallation(archive);
     expect(preview.errors).to.deep.equal([]);
     expect(preview.rows).to.deep.equal([{
@@ -202,7 +208,8 @@ describe("server end to end", function () {
     // no Authorization header: the link alone downloads it, to this client again within the window, never to another one
     const res = await fetch(base + body.result.url);
     expect(res.status).to.equal(200);
-    expect(res.headers.get("content-type")).to.equal("application/zip");
+    // an opaque type: WebKit would otherwise save it as .lightshow.zip
+    expect(res.headers.get("content-type")).to.equal("application/octet-stream");
     expect(res.headers.get("cache-control")).to.equal("no-store");
     expect(res.headers.get("content-disposition")).to.contain(`filename=${body.result.file}`);
     expect(Buffer.from(await res.arrayBuffer()).subarray(0, 2).toString()).to.equal("PK");
@@ -232,6 +239,7 @@ describe("server end to end", function () {
     const file = await fetch(base + result.url);
     expect(file.status).to.equal(200);
     expect(file.headers.get("content-disposition")).to.equal("attachment; filename=installation.lightinstall");
+    expect(file.headers.get("content-type")).to.equal("application/octet-stream");
     // a bad argument for the kind is the caller's mistake: 400, not a failed export
     expect((await command(running.masterToken, "export.download", { kind: "show", args: { venue: "no" } })).status).to.equal(400);
     const archive = new Uint8Array(await file.arrayBuffer());
@@ -816,7 +824,7 @@ describe("server end to end", function () {
     const auth = { authorization: `Bearer ${token}` };
     const res = await fetch(`${base}/api/plugins/light/archive`, { headers: auth });
     expect(res.status).to.equal(200);
-    expect(res.headers.get("content-type")).to.contain("application/zip");
+    expect(res.headers.get("content-type")).to.equal("application/octet-stream");
     const zip = new Uint8Array(await res.arrayBuffer());
     const looksBefore = running.light.runtime.looks.list().length;
     await command(token, "look.delete", { id: "secours", force: true }); // the safe look: deleted anyway
