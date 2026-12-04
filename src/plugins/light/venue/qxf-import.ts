@@ -74,20 +74,41 @@ export interface FixtureDefinition {
 
 const ARRAYS = new Set(["Alias", "Channel", "Capability", "Mode", "Head"]);
 /**
+ * The most characters a document's own entities may add to it, over all its texts and attributes (the XML library's
+ * default `maxExpandedLength`, which a custom decoder replaces): a few kilobytes of repeated references would otherwise
+ * build hundreds of millions of characters on the thread that sends the DMX. A reference that does not grow (every
+ * numeric one, the five of XML) counts nothing.
+ */
+const MAX_ENTITY_GROWTH = 100_000;
+/**
  * The parser's entity decoder: the five XML entities, the numeric character references (a Latin-1 file holds a letter
  * outside Latin-1 as `&#x175;`, library.duplicate writes one) and a DOCTYPE's own entities — never HTML's named ones
- * (`&deg;` stays as written). The same function as the export's name comparison (definition-files.ts).
+ * (`&deg;` stays as written). The same function as the export's name comparison (definition-files.ts). What the
+ * declared entities add is counted per document (the parser calls `reset` at the start of each one).
  */
 function entityDecoder(entitiesRead?: (value: Record<string, string>) => void): EntityDecoderOptions {
   let declared: Record<string, string> = {};
+  let growth = 0;
+  // `decodeXmlReferences` reads one declared entity per reference it expands: refused there, before the text is built
+  const counted = (): Record<string, string> => new Proxy(declared, {
+    get: (entities, name: string) => {
+      const value = Object.hasOwn(entities, name) ? entities[name] : undefined;
+      if (value !== undefined) growth += Math.max(0, value.length - (name.length + 2));
+      if (growth > MAX_ENTITY_GROWTH) throw new Error(`QLC+ fixture definition: entity expansion over ${MAX_ENTITY_GROWTH} characters`);
+      return value!;
+    },
+  });
   return {
     setExternalEntities: (entities) => void (declared = { ...declared, ...entities }),
     addInputEntities: (entities) => {
       declared = { ...declared, ...entities };
       entitiesRead?.(declared);
     },
-    reset: () => void (declared = {}),
-    decode: (value) => decodeXmlReferences(value, declared),
+    reset: () => {
+      declared = {};
+      growth = 0;
+    },
+    decode: (value) => decodeXmlReferences(value, counted()),
     setXmlVersion: () => undefined,
   };
 }

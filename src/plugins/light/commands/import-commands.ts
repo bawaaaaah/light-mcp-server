@@ -11,7 +11,7 @@ import type { Collection, FolderStore } from "../data/store.js";
 import { mappingInputKey, type Mapping, type MidiMapper } from "../midi/mapping.js";
 import { parseQxw } from "../presets/qxw-import.js";
 import { addDefinition } from "./library-commands.js";
-import { definitionConfirmation, type ReplaceDefinition } from "./library-edit-commands.js";
+import { boundedBase64, boundedXml, checkSize, definitionConfirmation, type ReplaceDefinition } from "./library-edit-commands.js";
 import { declaredEncoding, encodeDefinition } from "../venue/definition-files.js";
 import { exportDefinition } from "../venue/definition-export.js";
 import { mergeImport } from "../presets/merge-import.js";
@@ -59,8 +59,8 @@ export function registerImportCommands(reg: CommandRegistry, s: ImportServices):
     schema: z
       .object({
         name: z.string().min(1),
-        xml: z.string().min(1).optional(),
-        base64: z.string().min(1).optional().describe("the file's bytes, for a file that is not UTF-8"),
+        xml: boundedXml.optional(),
+        base64: boundedBase64.optional().describe("the file's bytes, for a file that is not UTF-8"),
         replace: z.boolean().default(false),
         ...definitionConfirmation,
       })
@@ -71,6 +71,7 @@ export function registerImportCommands(reg: CommandRegistry, s: ImportServices):
     // « Remplacer » is the definition editor's save (decision of 2026-12-02): one plan, one token, one history
     run: async ({ name, xml, base64, replace, ...check }, ctx) => {
       const bytes = base64 !== undefined ? Buffer.from(base64, "base64") : textBytes(xml!);
+      checkSize(bytes.length);
       const key = replace || check.dryRun ? await s.definitionReviewKey?.() : undefined;
       const venue = s.runtime.venue;
       return addDefinition(venue, s.fixturesDir, name, bytes, {

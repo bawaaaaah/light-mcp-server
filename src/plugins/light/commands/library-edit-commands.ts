@@ -38,10 +38,13 @@ import { fixtureEditImpact, movedModes, touchedModes, type FixtureEditImpact } f
 import { ANSWERING_ORIGINS, CommandError, type CommandContext, type CommandRegistry } from "./registry.js";
 
 const sizeMessage = () => say("La définition dépasse la limite de 4 Mio des archives .lightshow.", "The definition exceeds the .lightshow archive limit of 4 MiB.");
-function checkSize(bytes: number): void {
+export function checkSize(bytes: number): void {
   if (bytes > MAX_DEFINITION_BYTES) throw new CommandError("invalid", sizeMessage(), { maxBytes: MAX_DEFINITION_BYTES });
 }
-const base64 = z.string().min(1).max(4 * Math.ceil(MAX_DEFINITION_BYTES / 3), { error: sizeMessage }).pipe(z.base64());
+/** A definition's bytes as base64, or its text: neither longer than a definition may be (`checkSize` weighs a text's bytes). */
+export const boundedBase64 = z.string().min(1).max(4 * Math.ceil(MAX_DEFINITION_BYTES / 3), { error: sizeMessage });
+export const boundedXml = z.string().min(1).max(MAX_DEFINITION_BYTES, { error: sizeMessage });
+const base64 = boundedBase64.pipe(z.base64());
 const librarySourceSchema = z.object({ kind: z.literal("library"), id: z.string().min(1), action: z.enum(["copy", "edit"]) });
 export const qxfSourceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("empty") }),
