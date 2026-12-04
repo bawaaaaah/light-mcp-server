@@ -553,3 +553,26 @@ test("on a phone the button and the window are finger-sized and nothing spills s
     }
   });
 });
+
+test("a right or middle press on the pad moves no head: only the main button aims", async ({ page }) => {
+  await login(page);
+  await openPage(page, "Live");
+  await withPad(page, async (cell) => {
+    const writes: string[] = [];
+    page.on("request", (r) => {
+      if (r.url().endsWith("/commands/position.set")) writes.push(r.postData() ?? "");
+    });
+    const pad = cell.locator(".pad");
+    const box = (await pad.boundingBox())!;
+    const at = { x: box.width * 0.8, y: box.height * 0.2 };
+    await pad.click({ button: "right", position: at });
+    await page.keyboard.press("Escape"); // the widget's menu, where the right press opens one
+    await pad.click({ button: "middle", position: at });
+    // long enough for a write the press would have sent: the pad's throttle is far shorter
+    await page.waitForTimeout(500);
+    expect(writes).toEqual([]);
+    // the control of the above: the same press with the main button is sent, and seen
+    await pad.click({ position: at });
+    await expect.poll(() => writes.length).toBeGreaterThan(0);
+  });
+});

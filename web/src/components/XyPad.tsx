@@ -854,7 +854,8 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
         onPointerDown={(event) => {
           // another pointer is ignored (a second finger, a mouse click over a finger); a mouse press while a mouse drag seems on
           // (its release was lost) starts afresh
-          if (disabled || (activePointer.current !== null && !(event.pointerType === "mouse" && activePointerType.current === "mouse"))) return;
+          // the main button only: a right or middle press opens a menu, it aims nothing
+          if (disabled || event.button !== 0 || (activePointer.current !== null && !(event.pointerType === "mouse" && activePointerType.current === "mouse"))) return;
           event.preventDefault();
           pad.current?.focus({ preventScroll: true });
           dragRect.current = event.currentTarget.getBoundingClientRect();
