@@ -14,6 +14,7 @@ import { z } from "zod";
 import { say } from "../../../core/lang.js";
 import { FolderStore, stableStringify } from "../data/store.js";
 import type { DmxEngine } from "../engine/dmx-engine.js";
+import { usersOfRemovedFaders } from "./library-edit-inventory.js";
 import { ChannelFaderSchema, LookSchema, type ChannelFader, type Look } from "../show/model.js";
 import type { ShowRuntime } from "../show/runtime.js";
 import { channelModes, valueOf } from "../venue/channel-modes.js";
@@ -92,6 +93,17 @@ export function registerFixtureModeCommands(reg: CommandRegistry, engine: DmxEng
     }
   };
 
+  /** The same for another show, read from its folder; when it cannot be read, `unread` says so (never a refusal of its own). */
+  const usesInFolder = (folder: OtherShow, unread: string[]): ((id: string) => string[]) => {
+    try {
+      return usersOfRemovedFaders(folder.dir);
+    } catch (err) {
+      const why = (err as Error).message;
+      unread.push(say(`${folder.name} : usages des faders supprimés illisibles (${why})`, `${folder.name}: the uses of the deleted faders cannot be read (${why})`));
+      return () => [];
+    }
+  };
+
   reg.register({
     name: "venue.fixture.mode",
     title: "Changer le mode DMX",
@@ -99,7 +111,7 @@ export function registerFixtureModeCommands(reg: CommandRegistry, engine: DmxEng
     hints: "D",
     changes: ["patch", "looks", "faders", "canvases", "proposals", "motion"],
     description:
-      "Changes a patched fixture's DMX mode (one of its definition's modes, venue.library), carrying over by channel name what names its channels: the raw channels of looks, the channels of channel faders, the heads canvases target (a head is known by its channels' names). A channel whose name is not in the new mode, or is repeated in either mode, is lost: taken out of the look or the fader (a fader left with none is deleted: emptied names what used it), a lost canvas target taken out of the canvas (cellsWithoutRender says which cells it leaves dark). dryRun: the plan only, nothing written (show it first). Written as one proposal, fixture first then canvases, faders, looks, all or nothing: show.revert with the returned proposal id takes it all back (not redone by show.apply: run it again). Refused unless force when something is lost, when another show's looks or faders cannot be read (unreadable), or when the new footprint shares channels with another fixture (freeAddress: the first place where it fits). A venue shared with other shows is refused unless `shared` says what to do: « copy » gives this show its own copy of the venue (show.venue.detach, made once every check passed; the show is reopened on it, its playing looks stop — `detach.stopped` — and an undo does not bring it back to the shared venue), « all » changes it for every show and carries over their looks and faders too. Looks playing whose channels move are restarted (relaunched). info: overrides of the model that no longer apply in the new mode (a wheel, a halo). A fixture patched under a model that is an alias of another (library.merge) is rewritten onto the target's manufacturer and model, its mode one of the target's (renamed says so); the alias stays for the others. With `requireStandby: true`, refuses live output when applying the mode (detail reason: output-live). A dry run ignores this option.",
+      "Changes a patched fixture's DMX mode (one of its definition's modes, venue.library), carrying over by channel name what names its channels: the raw channels of looks, the channels of channel faders, the heads canvases target (a head is known by its channels' names). A channel whose name is not in the new mode, or is repeated in either mode, is lost: taken out of the look or the fader (a fader left with none is deleted: emptied names what used it), a lost canvas target taken out of the canvas (cellsWithoutRender says which cells it leaves dark). dryRun: the plan only, nothing written (show it first). Written as one proposal, fixture first then canvases, faders, looks, all or nothing: show.revert with the returned proposal id takes it all back (not redone by show.apply: run it again). Refused unless force when something is lost, when another show's looks or faders cannot be read (unreadable), or when the new footprint shares channels with another fixture (freeAddress: the first place where it fits). A venue shared with other shows is refused unless `shared` says what to do: « copy » gives this show its own copy of the venue (show.venue.detach, made once every check passed; the show is reopened on it, its playing looks stop — `detach.stopped` — and an undo does not bring it back to the shared venue), « all » changes it for every show and carries over their looks and faders too. Looks playing whose channels move are restarted (relaunched). info: overrides of the model that no longer apply in the new mode (a wheel, a halo), and the other shows where what uses an emptied fader cannot be read. A fixture patched under a model that is an alias of another (library.merge) is rewritten onto the target's manufacturer and model, its mode one of the target's (renamed says so); the alias stays for the others. With `requireStandby: true`, refuses live output when applying the mode (detail reason: output-live). A dry run ignores this option.",
     right: "show:write",
     profiles: ["setup"],
     dry: (a) => a.dryRun,
@@ -208,7 +220,13 @@ export function registerFixtureModeCommands(reg: CommandRegistry, engine: DmxEng
       const lost = all.filter((c) => c.fate === "lost");
       const moved = all.filter((c) => c.fate === "moved");
       const emptied: { show?: string; id: string; name: string; usedBy: string[] }[] = [];
-      for (const r of rewrites) for (const x of r.emptied) emptied.push({ ...showOf(r), id: x.id, name: x.name, usedBy: r.folder ? [] : await usesOfFader(x.id, ctx) });
+      const unreadUses: string[] = [];
+      for (const r of rewrites) {
+        if (!r.emptied.length) continue;
+        const uses = r.folder ? usesInFolder(r.folder, unreadUses) : (faderId: string) => usesOfFader(faderId, ctx);
+        for (const x of r.emptied) emptied.push({ ...showOf(r), id: x.id, name: x.name, usedBy: await uses(x.id) });
+      }
+      info.push(...unreadUses);
       const names = (ids: readonly string[]) => ids.map((l) => show.looks.get(l)?.name ?? l);
       // with a copy the show is reopened: every look playing stops; otherwise those whose channels move restart
       const stopped = copying ? names(show.activeLooks()) : [];

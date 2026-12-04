@@ -87,6 +87,16 @@ describe("moving a fixture on a shared venue", () => {
     expect((await venues()).length).to.equal(original.length);
   });
 
+  it("moves in place when « copy » is asked on a venue no longer shared", async () => {
+    const preview = await plan();
+    await run("venue.fixture.move", { ...address, revision: preview.copyRevision, shared: "copy" });
+    const venuesAfter = await venues();
+    expect((await plan({ ...address, address: 200 })).sharedWith).to.deep.equal([]);
+    expect(await run("venue.fixture.move", { ...address, address: 200, shared: "copy" })).to.include({ moved: true });
+    expect(fixture().address).to.equal(200);
+    expect(await venues()).to.deep.equal(venuesAfter);
+  });
+
   it("rejects an invalid destination and a stale plan before copying", async () => {
     const original = await venues();
     const preview = await plan();

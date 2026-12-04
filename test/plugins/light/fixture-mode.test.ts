@@ -392,6 +392,32 @@ describe("fixture modes: DMX mode and a channel's working mode (T6)", () => {
       expect(theirs().channels.targets[0]!.offset).to.equal(0);
     });
 
+    const speedFader = () => {
+      mkdirSync(join(dataRoot, "shows", other, "faders"), { recursive: true });
+      writeFixtureFile(join(dataRoot, "shows", other, "faders", "speed.json"), JSON.stringify({ id: "speed", name: "Vitesse", channels: [{ fixture: "par", offset: 5 }], level: 0 }));
+    };
+    const emptiedSpeed = (plan: unknown) => (plan as { emptied: { id: string; usedBy: string[] }[] }).emptied.find((x) => x.id === "speed")!;
+
+    it("« all »: says what uses a fader emptied in the other show", async () => {
+      speedFader();
+      const dir = join(dataRoot, "shows", other, "mappings");
+      mkdirSync(dir, { recursive: true });
+      writeFixtureFile(join(dir, "knob.json"), JSON.stringify({ id: "knob", label: "Molette", input: { type: "cc", channel: 1, number: 5 }, mode: "latch", on: { command: "fader.level", args: { id: "speed" } }, levelArg: "level" }));
+      const preview = await run("venue.fixture.mode", { id: "par", mode: "Pixel", shared: "all", dryRun: true });
+      expect(emptiedSpeed(preview).usedBy.join()).to.contain("Molette");
+      expect((await refusal(run("venue.fixture.mode", { id: "par", mode: "Pixel", shared: "all" }))).message).to.contain("Molette");
+    });
+
+    it("« all »: usages that cannot be read in the other show are said, without refusing the preview", async () => {
+      speedFader();
+      const dir = join(dataRoot, "shows", other, "mappings");
+      mkdirSync(dir, { recursive: true });
+      writeFixtureFile(join(dir, "broken.json"), "{");
+      const preview = (await run("venue.fixture.mode", { id: "par", mode: "Pixel", shared: "all", dryRun: true })) as Plan;
+      expect(emptiedSpeed(preview).usedBy).to.deep.equal([]);
+      expect(preview.info.join()).to.contain("Deuxième").and.contain("mappings/broken.json");
+    });
+
     it("« all »: a look of the other show that cannot be read refuses unless forced, named", async () => {
       const { writeFileSync } = await import("node:fs");
       writeFileSync(join(dataRoot, "shows", other, "looks", "broken.json"), JSON.stringify({ id: "broken" }));

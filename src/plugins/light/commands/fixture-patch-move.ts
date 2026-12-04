@@ -120,7 +120,7 @@ export function registerFixturePatchMove(
           copying = false;
         }
       }
-      const result = await registry.invoke("venue.fixture.put", { fixture: moved, ...(shared ? { shared } : {}) }, context) as { warning?: string };
+      const result = await registry.invoke("venue.fixture.put", { fixture: moved, ...(shared === "all" ? { shared } : {}) }, context) as { warning?: string };
       return { ...plan, moved: true, warnings: plan.warnings.length ? plan.warnings : result.warning ? [result.warning] : [] };
     },
   });
