@@ -1458,3 +1458,52 @@ test.describe("a dashboard opened after the topic spoke", () => {
     });
   });
 });
+
+test("a momentary look or Blackout button held is let go when its dashboard leaves, and in the edit mode", async ({ page }) => {
+  await withDashboards(page, async () => {
+    await reviewDashboard(page, [
+      { kind: "look", target: "masks", mode: "momentary", x: 0, y: 0, w: 3, h: 2 },
+      { kind: "blackout", mode: "momentary", x: 4, y: 0, w: 3, h: 2 },
+    ]);
+    await desk(page, "look.stopall");
+    const calls: string[] = [];
+    page.on("request", (r) => {
+      const name = r.url().split("/commands/")[1];
+      if (name === "look.go" || name === "look.stop") calls.push(name);
+      if (name === "blackout") calls.push(`${name} ${String((r.postDataJSON() as { on: boolean }).on)}`);
+    });
+    try {
+      await login(page);
+      for (const [selector, on, off] of [["button.look", "look.go", "look.stop"], ["button.blackout", "blackout true", "blackout false"]] as const) {
+        const press = async () => {
+          await openReview(page);
+          const box = (await page.locator(`.dgrid .cell ${selector}`).boundingBox())!;
+          calls.length = 0;
+          await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          await page.mouse.down();
+          await expect.poll(() => calls).toEqual([on]);
+        };
+        // held while another dashboard opens: the button goes, what it held with it, once
+        await press();
+        await page.keyboard.press("1");
+        await expect.poll(() => calls).toEqual([on, off]);
+        await page.mouse.up();
+        // held while the edit mode starts (the pencil, clicked without the held pointer)
+        await press();
+        await page.getByRole("button", { name: "Modifier la disposition" }).dispatchEvent("click");
+        await expect.poll(() => calls).toEqual([on, off]);
+        await page.mouse.up();
+        await page.getByRole("button", { name: "Quitter sans enregistrer" }).click();
+        // an ordinary press and release still sends one of each, nothing more
+        await press();
+        await page.mouse.up();
+        await expect.poll(() => calls).toEqual([on, off]);
+        await page.waitForTimeout(300);
+        expect(calls).toEqual([on, off]);
+      }
+    } finally {
+      await desk(page, "blackout", { on: false });
+      await desk(page, "look.stopall");
+    }
+  });
+});

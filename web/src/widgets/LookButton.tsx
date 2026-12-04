@@ -4,7 +4,7 @@ import { warmPeek } from "../components/LookPeek";
 import { asksBeforeLaunch } from "../preview-first";
 import { tagsShown } from "../intentions";
 import { MissingCell } from "./marks";
-import { ArmedMark, pressHandlers } from "./press";
+import { ArmedMark, usePressHandlers } from "./press";
 import type { WidgetProps } from "./env";
 import { kindHelpId, SubLookMarks } from "../components/SubLookStatus";
 
@@ -15,6 +15,7 @@ import { kindHelpId, SubLookMarks } from "../components/SubLookStatus";
 export function LookButtonWidget({ w, env }: WidgetProps): ReactElement {
   const t = useT();
   const { edit, hoverPeek, previewFirst, armed, run, setOf } = env;
+  const press = usePressHandlers(env);
   const l = env.lookById.get(w.target ?? "");
   if (!l) return <MissingCell target={w.target} read={env.listsRead.looks} canChoose={env.may("show:write")} />;
   const set = setOf(l.id);
@@ -30,8 +31,7 @@ export function LookButtonWidget({ w, env }: WidgetProps): ReactElement {
       {...hoverPeek.bind(l.id, title)}
       {...env.locked("commands:trigger")}
       onPointerDown={() => previewFirst && !edit && warmPeek(l.id)}
-      {...pressHandlers(
-        env,
+      {...press(
         w.mode ?? "latch",
         l.active,
         asksFirst ? () => env.preview({ id: l.id, name: w.label ?? l.name, fire: go }) : go,

@@ -1,10 +1,10 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactElement } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactElement } from "react";
 import { useT } from "../i18n-context";
 import { FaderTrack } from "../components/FaderTrack";
 import { applyColour, ColourPresetPicker, releaseColour } from "../components/ColourFavorites";
 import { useColoursApplied } from "../hooks/useColourPresets";
 import { MissingCell, SmoothedMark } from "./marks";
-import { pressHandlers } from "./press";
+import { usePressHandlers } from "./press";
 import type { WidgetProps } from "./env";
 
 /** A DCA's fader (docs/specs/groups-masters.md): its limits, its effective level, Mute, Flash, and a saved colour (T41). */
@@ -14,7 +14,9 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
   const appliedColours = useColoursApplied();
   const { edit, may, locked, run } = env;
   const g = env.groupById.get(w.target ?? "");
-  // Flash is a held button: on while pressed, off on release wherever the pointer is (pressHandlers, « momentary »)
+  const press = usePressHandlers(env);
+  // Flash is a held button: on while pressed, off on release wherever the pointer is, in the edit mode and when the
+  // widget leaves (usePressHandlers, « momentary »)
   const [flashing, setFlashing] = useState(false);
   const flash = useRef<{ id: string; on: boolean } | null>(null);
   const latest = useRef({ run, allowed: may("commands:trigger") });
@@ -27,20 +29,6 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
     setFlashing(on);
     void latest.current.run("group.flash", { id, on });
   };
-  /** Lets go of a flash still held: the pointer was lost, the focus moved on (a key held), the widget stopped playing. */
-  const release = () => flash.current && setFlash(flash.current.id, false);
-  // the edit mode starts while F is held (the press handlers do not play there, so would never see the release)
-  useEffect(() => {
-    if (edit) release();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `release` only reads refs and the setter
-  }, [edit]);
-  // the widget leaves while held (another dashboard, the page): the DCA must not stay at full
-  useEffect(
-    () => () => {
-      if (flash.current?.on) void latest.current.run("group.flash", { id: flash.current.id, on: false });
-    },
-    [],
-  );
   // What a DCA's cell can hold, by the real layout rather than by sizes (decisions of 2026-11-26 and 2026-12-01): the name
   // on two lines if the rail keeps 40 px, else on one; the limits on their own line if that fits, else beside the level,
   // else only in the rail's marks and the titles (a phone always has them on their own line). Measured on the cell as it
@@ -133,7 +121,7 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
         <button className={g.master?.mute ? "mute on" : "mute"} title={t.muteHelp} aria-label={`${t.muteHelp} ${w.label ?? g.name}`} {...locked("commands:level")} onClick={() => void run("group.mute", { id: g.id, mute: !g.master?.mute })}>
           M
         </button>
-        <button className={flashing ? "flash on" : "flash"} aria-pressed={flashing} title={t.flashHelp} aria-label={`${t.flashHelp} ${w.label ?? g.name}`} {...locked("commands:trigger")} {...pressHandlers(env, "momentary", flashing, () => setFlash(g.id, true), () => setFlash(g.id, false))}>
+        <button className={flashing ? "flash on" : "flash"} aria-pressed={flashing} title={t.flashHelp} aria-label={`${t.flashHelp} ${w.label ?? g.name}`} {...locked("commands:trigger")} {...press("momentary", flashing, () => setFlash(g.id, true), () => setFlash(g.id, false))}>
           F
         </button>
         {/* a saved colour on the group's fixtures (T41) */}
