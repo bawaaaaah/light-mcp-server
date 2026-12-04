@@ -35,7 +35,7 @@ export function openApiDocument(commands: CommandDef[], version: string): Record
   const exported = commands.find((command) => command.name === "install.export");
   if (exported) {
     paths["/api/plugins/light/install/export"] = { post: {
-      ...metadata, "x-read-only": true, operationId: "downloadInstallation", summary: "Télécharger les éléments cochés dans une archive .lightinstall",
+      ...metadata, "x-read-only": Boolean(exported.readOnly), operationId: "downloadInstallation", summary: "Télécharger les éléments cochés dans une archive .lightinstall",
       requestBody: { required: true, content: { "application/json": { schema: z.toJSONSchema(exported.schema, { target: "openapi-3.0", io: "input" }) } } },
       responses: { ...access, "200": { description: "Archive .lightinstall (ZIP)", content: { "application/octet-stream": { schema: binary } } } },
     } };

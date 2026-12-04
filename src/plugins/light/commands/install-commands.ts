@@ -9,7 +9,7 @@ import { inventoryInstallFiles, readInstallFile } from "../data/install-inventor
 import type { InstallMachine } from "../data/install-machine.js";
 import { InstallOptionsSchema, planInstall, type InstallOptions } from "../data/install-plan.js";
 import { applyInstallChanges, prepareInstallChanges } from "../data/install-restore.js";
-import { ANSWERING_ORIGINS, type CommandRegistry } from "./registry.js";
+import { ANSWERING_ORIGINS, type CommandRegistry, type Origin } from "./registry.js";
 
 export interface InstallationServices {
   dataRoot: string;
@@ -19,6 +19,12 @@ export interface InstallationServices {
   reload(affected: readonly string[]): Promise<void>;
 }
 
+/**
+ * An export carries the secrets, the master token among them, and an import can set them: a person's own hand only,
+ * never an AI client (an OAuth token is meant for /mcp alone).
+ */
+const SECRET_TRANSFER_ORIGINS: readonly Origin[] = ["ui", "cli"];
+const exportPassword = z.string().min(1, { error: () => say("mot de passe vide : l’omettre pour exporter sans chiffrer", "empty password: leave it out to export unencrypted") }).max(1024).optional();
 const archiveField = z.string().min(1).max(Math.ceil((MAX_ARCHIVE_BYTES + 16 * 1024 * 1024) / 3) * 4);
 const importSchema = InstallOptionsSchema.extend({ archive: archiveField });
 
@@ -59,8 +65,10 @@ export function registerInstallCommands(reg: CommandRegistry, service: Installat
     schema: z.object({}), run: () => ({ items: inspect().items }),
   });
   reg.register({
-    name: "install.export", title: "Exporter l’installation", titleEn: "Export installation", description: "Exports exactly the selected installation items as a base64 ZIP. A password encrypts selected secrets.", right: "auth:admin", origins: ANSWERING_ORIGINS, readOnly: true, profiles: ["setup"],
-    schema: z.object({ selected: z.array(z.string()), password: z.string().max(1024).optional() }),
+    name: "install.export", title: "Exporter l’installation", titleEn: "Export installation", description: "Exports exactly the selected installation items as a base64 ZIP. A password encrypts selected secrets. Written in the activity log; refused from an AI client.", right: "auth:admin", origins: SECRET_TRANSFER_ORIGINS, profiles: ["setup"],
+    // not read-only, though nothing changes: an export is a line of the activity log. Its event carries no argument
+    hints: "", changes: [], eventArgs: () => ({}),
+    schema: z.object({ selected: z.array(z.string()), password: exportPassword }),
     run: ({ selected, password }, ctx) => withDefinitionLocks([path.join(service.dataRoot, "fixtures")], false, async () => {
       service.flush();
       const { items, snapshot } = inspect(new Set(selected));
@@ -73,7 +81,7 @@ export function registerInstallCommands(reg: CommandRegistry, service: Installat
     schema: importSchema, run: ({ archive, ...options }, ctx) => restore(ctx.binary?.upload ?? Buffer.from(archive, "base64"), options, false),
   });
   reg.register({
-    name: "install.apply", title: "Importer l’installation", titleEn: "Import installation", description: "Backs up the destination, then applies the selected installation items, per-row copies and explicitly selected replacement categories.", right: "auth:admin", origins: ANSWERING_ORIGINS, hints: "D", changes: ["show", "shows", "machine", "definitions", "backups", "intentions", "colour-presets"], profiles: ["setup"],
+    name: "install.apply", title: "Importer l’installation", titleEn: "Import installation", description: "Backs up the destination, then applies the selected installation items, per-row copies and explicitly selected replacement categories. Refused from an AI client.", right: "auth:admin", origins: SECRET_TRANSFER_ORIGINS, hints: "D", changes: ["show", "shows", "machine", "definitions", "backups", "intentions", "colour-presets"], profiles: ["setup"],
     schema: importSchema, eventArgs: () => ({}), run: ({ archive, ...options }, ctx) => restore(ctx.binary?.upload ?? Buffer.from(archive, "base64"), options, true),
   });
 }

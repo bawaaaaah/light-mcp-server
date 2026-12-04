@@ -22,7 +22,8 @@ export async function runInstallation(caller: Caller, positionals: string[], opt
   if ((action !== "export" && action !== "import") || !filename || extra) {
     throw new CliError("usage : light install export|import <fichier.lightinstall>");
   }
-  const password = options["password-file"] ? (await readFile(options["password-file"], "utf8")).replace(/\r?\n$/, "") : undefined;
+  const password = options["password-file"] !== undefined ? (await readFile(options["password-file"], "utf8")).replace(/\r?\n$/, "") : undefined;
+  if (password === "") throw new CliError("--password-file : le fichier est vide (retirer l’option pour se passer de mot de passe)");
   if (action === "export") {
     const { items } = await caller.call<{ items: InstallItem[] }>("install.inventory");
     const selected = options.select ?? items.filter((item) =>
