@@ -653,3 +653,25 @@ test("a group without a DCA: faders ticked under a DCA unticked again are no cha
     await command(page.request, "group.delete", { id: "guard-plain", force: true });
   }
 });
+
+test("« Dupliquer » after a save that kept the editor open saves a copy, never over the original", async ({ page }) => {
+  await signedInOnShow(page);
+  await withLook(page, async () => {
+    // a move alone lights nothing on its own: « Enregistrer et lancer » says so and keeps the editor open
+    await command(page.request, "look.put", { look: { id: LOOK, name: NAME, canvas: CANVAS.id, technique: { kind: "aucune" }, move: { shape: "fixe", center: { pan: 0.5, tilt: 0.3 }, size: { pan: 0.25, tilt: 0.2 }, every: { seconds: 2 } } } });
+    const copies = async () => (await command<{ id: string; name: string }[]>(page.request, "look.list")).filter((l) => l.name.startsWith(NAME) && l.id !== LOOK);
+    try {
+      const editor = await openEditor(page);
+      await editor.getByRole("button", { name: "Enregistrer et lancer" }).click();
+      await expect(editor.getByTestId("look-saved-warnings")).toBeVisible();
+      await editor.getByRole("button", { name: "Dupliquer", exact: true }).click();
+      await expect(editor.getByTestId("look-saved-warnings")).toBeHidden();
+      await editor.getByRole("button", { name: "Enregistrer", exact: true }).click();
+      await expect.poll(async () => (await copies()).map((l) => l.name)).toEqual([`${NAME} (copie)`]);
+      expect((await command<{ name: string }>(page.request, "look.get", { id: LOOK })).name).toBe(NAME);
+    } finally {
+      await command(page.request, "look.stopall");
+      for (const copy of await copies()) await command(page.request, "look.delete", { id: copy.id, force: true });
+    }
+  });
+});

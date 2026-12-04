@@ -864,6 +864,13 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
     }
   };
 
+  /** The draft becomes a new look: the id a save stored it under stays the original's, as do the warnings that save said. */
+  const duplicate = (): void => {
+    setSavedId(null);
+    setSavedWarnings(null);
+    setLook({ ...look, id: "", name: `${look.name} (${t.copySuffix})` });
+  };
+
   return (
     <section className="look-editor" style={grid}>
       <h2>{isNew ? t.newLook : `${t.editLook} · ${initial.name}`}</h2>
@@ -1357,7 +1364,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
         versions={isNew ? undefined : { collection: "looks", id: initial.id, onRestored: () => (setRestored(true), void closeDraft()) }}
       >
         <button disabled={restored || saving} onClick={() => void track(save(true))}>{t.saveAndPlay}</button>
-        {!isNew && <button disabled={restored} onClick={() => setLook({ ...look, id: "", name: `${look.name} (${t.copySuffix})` })}>{t.duplicate}</button>}
+        {!isNew && <button disabled={restored} onClick={duplicate}>{t.duplicate}</button>}
       </EditorActions>
       {savedWarnings && (
         <div className="path-warnings saved" role="alert" data-testid="look-saved-warnings">
