@@ -22,7 +22,7 @@ describe("changing one's own PIN", () => {
   const status = async (promise: Promise<unknown>): Promise<number> => {
     try { await promise; return 204; } catch (error) { return (error as HttpError).status; }
   };
-  const change = (pin: string | null, user = "benevole", client = "a") => status(auth.setOwnPin(user, pin, client));
+  const change = (pin: string | null, user = "benevole", client = "a") => status(auth.setOwnSecret(user, "pin", pin, client));
 
   it("stops a sweep after five tries, whether the PINs tried are free or taken", async () => {
     const seen: number[] = [];

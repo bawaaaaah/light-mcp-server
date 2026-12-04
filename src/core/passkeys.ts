@@ -70,7 +70,7 @@ function summarize(p: StoredPasskey): PasskeySummary {
  * Hardware keys (YubiKey) and platform passkeys for the web UI and the OAuth approval page. A key is
  * registered for a user; signing in with it opens a session of that user (`AuthService.openSession`),
  * never the master token. WebAuthn needs a secure context bound to a hostname: localhost (the stage
- * Mac) or the public HTTPS address behind the reverse proxy — not a LAN IP, where the PIN stays.
+ * Mac) or the public HTTPS address behind the reverse proxy — not a LAN IP, where the PIN or password stays.
  */
 export class PasskeyService {
   private installing = false;

@@ -46,6 +46,28 @@ describe("CLI light (offline)", function () {
     expect(light("token").out.trim()).to.equal(second);
   });
 
+  it("sets a password from a file or standard input, never from the command line", () => {
+    const file = join(dir, "password.txt");
+    writeFileSync(file, "mot-de-passe-de-test\n");
+    expect(light("pin", "regisseur", "1234").code).to.equal(0);
+    const refused = light("password", "regisseur", "mot-de-passe-de-test");
+    expect(refused.code).to.not.equal(0);
+    expect(refused.out + refused.err).to.not.include("mot-de-passe-de-test");
+    expect(light("users").out).to.match(/regisseur.*PIN défini/);
+    const set = light("password", "regisseur", "--password-file", file);
+    expect(set.code, set.err).to.equal(0);
+    const piped = spawnSync(process.execPath, ["--import", "tsx", main, "password", "benevole"], { env, encoding: "utf8", input: "autre-valeur-de-test\n" });
+    expect(piped.status, piped.stderr).to.equal(0);
+    const users = light("users").out;
+    expect(users).to.match(/regisseur.*mot de passe défini/).and.match(/benevole.*mot de passe défini/);
+    const saved = readFileSync(join(dir, "config.json"), "utf8");
+    expect(saved + set.out + piped.stdout).to.not.include("mot-de-passe-de-test").and.not.include("autre-valeur-de-test");
+    writeFileSync(file, "court\n");
+    const short = light("password", "regisseur", "--password-file", file);
+    expect(short.code).to.not.equal(0);
+    expect(short.err).to.match(/8 à 128 caractères/);
+  });
+
   it("exports an installation offline and previews or applies a selected setting", () => {
     const archive = join(dir, "machine.lightinstall");
     const exported = light("install", "export", archive, "--offline", "--select", "settings/universes.json");

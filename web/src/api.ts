@@ -1,5 +1,6 @@
 /** HTTP client: login and the command layer (POST /api/plugins/light/commands/:name). */
 import { browserSupportsWebAuthn, startAuthentication, startRegistration } from "@simplewebauthn/browser";
+import type { SecretKind } from "../../src/core/input-limits.js";
 import type { InstallItem } from "../../src/plugins/light/data/install-archive.js";
 import type { InstallOptions, InstallPreview } from "../../src/plugins/light/data/install-plan.js";
 import { encodeInstallUploadHeader, INSTALL_UPLOAD_TYPE } from "../../src/plugins/light/data/install-wire.js";
@@ -18,11 +19,11 @@ export interface Role {
   name: string;
   /** The role's name. */
   role?: string;
-  user?: { id: string; name: string };
+  user?: { id: string; name: string; secret?: SecretKind };
   rights: string[];
   /** Dashboards this role sees; absent = all. */
   dashboards?: string[];
-  /** "static": signed in with the master token (server.authToken); "session": with a PIN. */
+  /** "static": signed in with the master token (server.authToken); "session": as a user. */
   kind?: "static" | "session";
 }
 
@@ -81,7 +82,7 @@ window.addEventListener("hashchange", () => {
   if (SIGN_IN_LINK.test(location.hash)) location.reload();
 });
 
-/** A sign-in link for a user: anyone who opens it enters with that role (until the PIN changes). */
+/** A sign-in link for a user: anyone who opens it enters with that role (until the PIN changes). PINs only: a password never goes into an address. */
 export function shareLink(base: string, user: string, pin: string): string {
   return `${base.replace(/\/$/, "")}/#${new URLSearchParams({ user, pin }).toString()}`;
 }
@@ -152,15 +153,16 @@ async function json<T>(res: Response, sent: string | null): Promise<T> {
   return body as T;
 }
 
-export async function login(pin: string, user?: string): Promise<Role> {
-  const r = await json<{ token: string; role: Role }>(await fetch("/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin, user }) }), null);
+/** Signs in with a PIN (which may name its user by itself) or a user's password: sent in the body, never in an address. */
+export async function login(kind: SecretKind, value: string, user?: string): Promise<Role> {
+  const r = await json<{ token: string; role: Role }>(await fetch("/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ [kind]: value, user }) }), null);
   setToken(r.token);
   return r.role;
 }
 
 /**
  * Hardware keys (YubiKey) and passkeys run only in a secure context bound to a hostname: localhost
- * or the public HTTPS address, never a LAN IP (where the PIN stays).
+ * or the public HTTPS address, never a LAN IP (where the PIN or password stays).
  */
 export function keysUsableHere(): boolean {
   const host = location.hostname;
@@ -182,8 +184,8 @@ export async function loginWithToken(t: string): Promise<Role | null> {
   return me();
 }
 
-/** Who can sign in with a PIN, and whether hardware keys are registered at all. */
-export async function loginUsers(): Promise<{ users: { id: string; name: string }[]; keys: boolean }> {
+/** Who can sign in with a PIN or a password (which of the two), and whether hardware keys are registered at all. */
+export async function loginUsers(): Promise<{ users: { id: string; name: string; secret: SecretKind }[]; keys: boolean }> {
   return json(await fetch("/api/auth/login-users"), null);
 }
 
@@ -207,6 +209,7 @@ export interface UserRow {
   role: string;
   roleName: string;
   hasPin: boolean;
+  hasPassword: boolean;
   disabled: boolean;
   keys: number;
 }
@@ -229,7 +232,7 @@ export async function registerKey(user: string | undefined, name: string): Promi
 
 /** On load: the PIN of a share link, else the stored session. Throws when the link's PIN is refused. */
 export async function restoreSession(): Promise<Role | null> {
-  if (linkPin) return login(linkPin.pin, linkPin.user);
+  if (linkPin) return login("pin", linkPin.pin, linkPin.user);
   return me();
 }
 

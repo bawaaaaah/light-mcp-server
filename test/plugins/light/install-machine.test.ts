@@ -83,6 +83,43 @@ describe("installation machine settings", () => {
     assert.equal(cell.persisted().discovery, false);
   });
 
+  it("carries a password as a secret, which replaces the destination's PIN and rolls back", async () => {
+    const source = await machine("source");
+    const target = await machine("target");
+    const password = "mot-de-passe-de-test";
+    await source.auth.addUser({ id: "operator", name: "Operator", role: "regisseur", password });
+    await target.auth.addUser({ id: "operator", name: "Operator", role: "regisseur", pin: "7426" });
+    const { items, files } = source.installation.snapshot();
+    const key = "secrets/password-operator.json";
+    const user = files.get("users/operator.json");
+    const secret = files.get(key);
+    assert.ok(user && secret);
+    assert.equal(Buffer.from(user).toString().includes("scrypt"), false);
+    assert.equal(Buffer.from(secret).toString().includes(password), false);
+    assert.equal(items.find((item) => item.key === key)?.kind, "secret");
+    assert.equal(files.has("secrets/pin-operator.json"), false);
+    const { token } = target.auth.openSession("operator");
+
+    const plan = target.installation.prepare(new Map([[key, secret]]), []);
+    assert.equal(plan.warnings.length, 1);
+    await plan.apply();
+    assert.equal(target.auth.loginWithPassword(password, "operator").user.id, "operator");
+    assert.throws(() => target.auth.login("7426", "operator"), /PIN incorrect/);
+    assert.equal(target.auth.isValidCredential(token), false); // the secret changed: its sessions end
+    await plan.rollback();
+    assert.equal(target.auth.login("7426", "operator").user.id, "operator");
+    assert.equal(target.auth.userById("operator")?.hasPassword, false);
+
+    // removing the account asks for its password with it, and one archive may not give an account both
+    assert.throws(() => source.installation.prepare(new Map(), ["users/operator.json"]), /Sélectionne aussi/);
+    const pin = target.installation.snapshot().files.get("secrets/pin-operator.json");
+    assert.ok(pin);
+    assert.throws(() => target.installation.prepare(new Map([[key, secret], ["secrets/pin-operator.json", pin]]), []));
+    // a replace import: the destination's PIN goes, the password comes
+    await target.installation.prepare(new Map([[key, secret]]), ["secrets/pin-operator.json"]).apply();
+    assert.deepEqual([target.auth.userById("operator")?.hasPin, target.auth.userById("operator")?.hasPassword], [false, true]);
+  });
+
   it("preserves an excluded PIN when removing its user would orphan it", async () => {
     const { installation, auth } = await machine("target");
     await auth.addUser({ id: "operator", name: "Operator", role: "regisseur", pin: "7426" });

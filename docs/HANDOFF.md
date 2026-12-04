@@ -40,11 +40,11 @@ Point d'entrée pour un agent ou un humain qui reprend le projet. **À lire en p
   - **app de la zone de notification Windows** (`windows/`, même menu) : arrête le serveur proprement en fermant son entrée standard (`LIGHT_STOP_ON_STDIN_CLOSE`), compilée par la CI (artefact `windows-menubar`) ;
   - **shows et sauvegardes** comme une console lumière (page Fichiers, `light show`, `light backup`) ;
   - **instantanés** (état complet rappelé d'un coup) et **secours complet** du Panic neutre ;
-  - **utilisateurs** nommés (rôle, PIN, clés de sécurité YubiKey / passkeys) et **OAuth** pour claude.ai, repris de wing-mcp-server ;
+  - **utilisateurs** nommés (rôle, PIN ou mot de passe, clés de sécurité YubiKey / passkeys en option) et **OAuth** pour claude.ai, repris de wing-mcp-server ;
   - **import QLC+ guidé** (définitions `.qxf` depuis le navigateur, workspace dans le show ouvert ou dans un nouveau show) ;
   - **clic droit sur les widgets** des dashboards (cible, libellé, mode, couleur, apprentissage MIDI, retrait ; appui long sur tablette) ;
   - **droits appliqués partout** (pages, contrôles du Live, outils MCP), **éditeur de rôles**, page **Mon compte** (clés), nouvelle **mise en page** (barre latérale ; onglets sur tablette, bande qui défile sur téléphone), tour Playwright de chaque rôle (ordinateur, tablette, téléphone, anglais, show vide) ;
-  - **connexion** : jeton d'authentification par défaut, PIN pour un utilisateur choisi, liens de partage (utilisateur + PIN), essais de PIN limités ; `server.port` / `server.host` dans `data/machine/config.json` ; page **Connexion IA** et doc du reverse proxy (README) ;
+  - **connexion** : jeton d'authentification par défaut, PIN ou mot de passe pour un utilisateur choisi, liens de partage (utilisateur + PIN, jamais de mot de passe), essais faux limités ; `server.port` / `server.host` dans `data/machine/config.json` ; page **Connexion IA** et doc du reverse proxy (README) ;
   - **2026-10-16** :
     - dashboards : glisser-déposer, coins pour redimensionner, grille magnétique, jusqu'à 64 colonnes (défilement horizontal), palette, annuler/rétablir, plein écran, couleurs des widgets, appui long ;
     - séparation des deux workspaces en deux shows ; « autre console » reconnue au contenu des paquets (une autre instance sur la même machine est signalée « cette machine ») ;
@@ -120,7 +120,7 @@ Point d'entrée pour un agent ou un humain qui reprend le projet. **À lire en p
    - répétition v0 avec QLC+ en secours, en suivant [bascule-qlc.md](bascule-qlc.md).
 2. Corriger d'après ses retours. **Demandes de l'utilisateur du 2026-10-15, pas encore faites** :
    - **interface** : retours de l'utilisateur sur la nouvelle mise en page, les couleurs et l'édition des dashboards.
-   - choisi par l'utilisateur le 2026-10-16 : la liste des utilisateurs à PIN reste visible sur l'écran de connexion, même depuis l'adresse publique.
+   - choisi par l'utilisateur le 2026-10-16 : la liste des utilisateurs à PIN reste visible sur l'écran de connexion, même depuis l'adresse publique (depuis le 2026-12-04, les comptes à mot de passe y figurent aussi, avec la sorte de secret attendue).
 3. Plus tard (roadmap) : Max for Live, RDM (l'IA en live, les comptes, le QR, la vue 3D, le tempo depuis l'audio, le tempo au micro, OS2L, l'horloge MIDI en sortie, le suivi d'AbleSet et la phase d'Ableton Link sont faits ; le suivi d'AbleSet reste à essayer sur la régie, où AbleSet est installé).
 
 ## Démarrer
@@ -166,7 +166,7 @@ Le journal complet et daté est dans [decisions.md](decisions.md). Résumé :
 | Chants | Grille, boutons et/ou timeline (SPP), setlist, feuille de conduite, planche |
 | Existant | Import `.qxw` puis reconstruction en techniques |
 | UI | Dashboards modulables, groupes de widgets, FR + EN, console DMX, éditeurs |
-| Rôles | Utilisateurs nommés (rôle, PIN, clés de sécurité), jeton par défaut, liens de partage et leur QR code, OAuth pour les clients IA |
+| Rôles | Utilisateurs nommés (rôle, PIN ou mot de passe, clés de sécurité en option), jeton par défaut, liens de partage et leur QR code, OAuth pour les clients IA |
 | IA | **Conception d'abord** (MCP, lint, selftest). Live plus tard |
 | Panic | « Panic neutre » : rappelle l'instantané de secours (état complet), sinon le look de secours, sinon Blackout ; plus un bouton « Blackout » |
 | Dépôt | Public, open source, **licence MIT** |

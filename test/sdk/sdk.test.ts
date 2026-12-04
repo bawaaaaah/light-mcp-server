@@ -60,6 +60,34 @@ describe("SDK (TypeScript and Python) and OpenAPI", function () {
     );
   });
 
+  it("logs in with a user's password, the user named", async () => {
+    await running.auth.setPassword("lecture", "mot-de-passe-de-test");
+    const reader = await LightClient.loginWithPassword(url, "lecture", "mot-de-passe-de-test");
+    expect(reader.role.id).to.equal("lecture");
+    const script = fileURLToPath(new URL("../../sdk/python", import.meta.url));
+    if (spawnSync("python3", ["--version"]).status !== 0) return;
+    const code = `import sys; sys.path.insert(0, sys.argv[1]); from light_client import LightClient; print(LightClient.login_with_password(sys.argv[2], "lecture", "mot-de-passe-de-test").role["id"])`;
+    const out = await new Promise<string>((resolve) => {
+      const p = spawn("python3", ["-B", "-c", code, script, url]);
+      let text = "";
+      p.stdout.on("data", (d: Buffer) => (text += d.toString()));
+      p.on("close", () => resolve(text.trim()));
+    });
+    expect(out).to.equal("lecture");
+  });
+
+  it("has the running server make a password set by the CLI", async () => {
+    const main = fileURLToPath(new URL("../../src/cli/main.ts", import.meta.url));
+    const env = { ...process.env, LIGHT_CONFIG_PATH: join(dir, "config.json"), LIGHT_DATA_ROOT: join(dir, "data"), LIGHT_URL: url };
+    const code = await new Promise<number | null>((resolve) => {
+      const p = spawn(process.execPath, ["--import", "tsx", main, "password", "admin"], { env, stdio: ["pipe", "ignore", "ignore"] });
+      p.stdin.end("autre-valeur-de-test\n");
+      p.on("close", resolve);
+    });
+    expect(code).to.equal(0);
+    expect(running.auth.userById("admin")).to.include({ hasPassword: true });
+  });
+
   it("describes every command in OpenAPI", async () => {
     const light = await LightClient.login(url, "1234");
     const res = await fetch(`${url}/api/plugins/light/openapi.json`, { headers: { authorization: `Bearer ${(light as unknown as { token: string }).token}` } });

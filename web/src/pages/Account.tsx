@@ -3,10 +3,11 @@ import { api, can, keysUsableHere, registerKey, serverInfo, type KeyRow, type Ro
 import { useT } from "../i18n-context";
 import { roleLabel } from "../i18n";
 import { PasskeyTable } from "../components/PasskeyTable";
-import { PIN_RE } from "../../../src/core/input-limits.js";
+import { SecretInput, SecretKindSelect } from "../components/SecretInput";
+import { isPassword, PIN_RE, type SecretKind } from "../../../src/core/input-limits.js";
 
 /**
- * Who is signed in, their security keys (YubiKey, passkeys) and their PIN. Signed in with the master
+ * Who is signed in, their security keys (YubiKey, passkeys) and their PIN or password. Signed in with the master
  * token there is no account to hang a key on: the page offers to create one (administrator role).
  */
 export function AccountPage({ role }: { role: Role }): ReactElement {
@@ -15,10 +16,13 @@ export function AccountPage({ role }: { role: Role }): ReactElement {
   const admin = can(role, "auth:admin");
   const [keys, setKeys] = useState<KeyRow[]>([]);
   const [created, setCreated] = useState<UserRow | null>(null);
-  const [draft, setDraft] = useState({ name: "", pin: "" });
-  const [pin, setPin] = useState("");
-  const [pinError, setPinError] = useState("");
-  const pinField = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState<{ name: string; kind: SecretKind; secret: string }>({ name: "", kind: "pin", secret: "" });
+  /** What the account signs in with, and the kind being set (the same until changed). */
+  const [own, setOwn] = useState(me?.secret);
+  const [kind, setKind] = useState<SecretKind>(me?.secret ?? "pin");
+  const [secret, setSecret] = useState("");
+  const [secretError, setSecretError] = useState("");
+  const secretField = useRef<HTMLInputElement>(null);
   const [publicUrl, setPublicUrl] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -41,6 +45,20 @@ export function AccountPage({ role }: { role: Role }): ReactElement {
     );
   const addKey = () => act(registerKey(me ? undefined : owner, `${t.keyOf} ${me?.name ?? created?.name ?? ""}`), t.keyAdded);
   const elsewhere = publicUrl && location.origin !== publicUrl ? publicUrl : null;
+  const saveSecret = () => {
+    if (!(kind === "pin" ? PIN_RE.test(secret) : isPassword(secret))) {
+      setSecretError(kind === "pin" ? t.pinFormatError : t.passwordFormatError);
+      secretField.current?.focus();
+      return;
+    }
+    act(
+      api(`/api/auth/me/${kind}`, "PUT", { [kind]: secret }).then(() => {
+        setSecret("");
+        setOwn(kind);
+      }),
+      kind === "pin" ? t.pinSaved : t.passwordSaved,
+    );
+  };
 
   return (
     <div className="account">
@@ -65,12 +83,13 @@ export function AccountPage({ role }: { role: Role }): ReactElement {
           <p className="hint">{t.createMyAccountHelp}</p>
           <div className="row">
             <input aria-label={t.userName} placeholder={t.userName} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-            <input type="password" inputMode="numeric" aria-label={t.pinOptional} placeholder={t.pinOptional} value={draft.pin} onChange={(e) => setDraft({ ...draft, pin: e.target.value })} />
+            <SecretKindSelect label={t.secretKind} value={draft.kind} onValue={(next) => setDraft({ ...draft, kind: next, secret: "" })} />
+            <SecretInput kind={draft.kind} use="new" aria-label={draft.kind === "pin" ? t.pinOptional : t.passwordOptional} placeholder={draft.kind === "pin" ? t.pinOptional : t.passwordOptional} value={draft.secret} onValue={(next) => setDraft({ ...draft, secret: next })} />
             <button
               className="primary"
               disabled={!draft.name.trim()}
               onClick={() =>
-                void api<UserRow>("/api/auth/users", "POST", { name: draft.name.trim(), role: "admin", pin: draft.pin || undefined }).then(
+                void api<UserRow>("/api/auth/users", "POST", { name: draft.name.trim(), role: "admin", [draft.kind]: draft.secret || undefined }).then(
                   (u) => {
                     setCreated(u);
                     setMessage(t.userAdded);
@@ -105,15 +124,17 @@ export function AccountPage({ role }: { role: Role }): ReactElement {
 
       {me && (
         <section className="card">
-          <h2>{t.myPin}</h2>
-          <p className="hint">{t.myPinHelp}</p>
+          <h2>{t.mySecret}</h2>
+          <p className="hint">{kind === "pin" ? t.myPinHelp : t.myPasswordHelp}</p>
+          {own && own !== kind && <p className="warn">{kind === "pin" ? t.pinReplacesPassword : t.passwordReplacesPin}</p>}
           <div className="row">
-            <input type="password" inputMode="numeric" aria-label={t.newPin} ref={pinField} aria-invalid={pinError ? true : undefined} aria-describedby={pinError ? "account-pin-error" : undefined} placeholder={t.newPin} value={pin} onChange={(e) => { setPin(e.target.value); setPinError(""); }} />
-            <button disabled={!pin} onClick={() => { if (!PIN_RE.test(pin)) { setPinError(t.pinFormatError); pinField.current?.focus(); return; } act(api("/api/auth/me/pin", "PUT", { pin }).then(() => setPin("")), t.pinSaved); }}>
+            <SecretKindSelect label={t.secretKind} value={kind} onValue={(next) => { setKind(next); setSecret(""); setSecretError(""); }} />
+            <SecretInput key={kind} kind={kind} use="new" ref={secretField} aria-label={kind === "pin" ? t.newPin : t.newPassword} aria-invalid={secretError ? true : undefined} aria-describedby={secretError ? "account-secret-error" : undefined} placeholder={kind === "pin" ? t.newPin : t.newPassword} value={secret} onValue={(next) => { setSecret(next); setSecretError(""); }} />
+            <button disabled={!secret} onClick={saveSecret}>
               {t.save}
             </button>
           </div>
-          {pinError && <p id="account-pin-error" className="error" role="alert">{pinError}</p>}
+          {secretError && <p id="account-secret-error" className="error" role="alert">{secretError}</p>}
         </section>
       )}
     </div>

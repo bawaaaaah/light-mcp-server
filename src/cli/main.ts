@@ -14,6 +14,8 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { runInstallation } from "./install.js";
 import { connect, CliError, localServerUrl, reachable, type Caller } from "./client.js";
 import { attachmentName } from "./download-name.js";
+import { readPassword, writeSecret } from "./secret.js";
+import type { SecretKind } from "../core/input-limits.js";
 import { applyRestore, readArchive, restoreBackupDir, type FolderDiff, type RestorePreview } from "../plugins/light/data/archive.js";
 import { FixturePolicySchema, type FixturePolicy, type FixtureSummary } from "../plugins/light/data/archive-fixtures.js";
 
@@ -21,9 +23,13 @@ const USAGE = `light <commande>
   serve [--port 8790] [--host 0.0.0.0] [--stdio] [--no-http] [--standby | --live]
                                   lance le serveur (--standby : n'envoie rien, QLC+ tient les nodes)
   token [--new]                   jeton maître (clients MCP, scripts) ; --new : le renouveler, sans l'afficher
-  pin <utilisateur> <pin>         PIN d'un utilisateur (un nom de rôle crée l'utilisateur de ce rôle)
+  pin <utilisateur> <pin>         PIN d'un utilisateur, à la place de son mot de passe (un nom de rôle
+                                  crée l'utilisateur de ce rôle)
+  password <utilisateur> [--password-file <fichier>]
+                                  mot de passe, à la place du PIN : demandé sans écho, ou lu sur l'entrée
+                                  standard ou dans le fichier — jamais en argument
   roles                           liste des rôles
-  users                           liste des utilisateurs (rôle, PIN)
+  users                           liste des utilisateurs (rôle, PIN ou mot de passe)
   check                           vérifie le show (lint) ; code de sortie 1 en cas d'erreur
   selftest [--cadence]            auto-test (mappings, exclusivité, latence, cadence)
   import qxw <fichier> [--apply] [--replace] [--force]
@@ -81,6 +87,19 @@ async function machine(): Promise<{ store: ConfigStore; auth: AuthService; token
   return { store, auth: new AuthService(token, store), token };
 }
 
+/** `light pin`, `light password`: a refusal is said in a line, never with what was typed. */
+async function storeSecret(user: string, kind: SecretKind, read: () => Promise<string>): Promise<void> {
+  try {
+    const value = await read();
+    if (!value) throw new CliError(kind === "pin" ? "PIN vide" : "mot de passe vide");
+    await writeSecret(await machine(), user, kind, value);
+    console.log(`${kind === "pin" ? "PIN" : "Mot de passe"} de « ${user} » enregistré.`);
+  } catch (err) {
+    console.error((err as Error).message);
+    process.exit(1);
+  }
+}
+
 const [command, ...rest] = process.argv.slice(2);
 switch (command) {
   case "serve": {
@@ -127,7 +146,7 @@ switch (command) {
         await store.setServerAuthToken(newMasterToken());
         console.log("Jeton maître renouvelé (non affiché ; « light token » pour le lire) : le serveur le prendra à son démarrage.");
       }
-      console.log("À mettre à jour : les clients qui ont le jeton en dur (scripts, clients MCP par jeton) et les onglets ouverts avec lui ; le menu de la barre le relit tout seul. Les sessions par PIN, les clés et les connexions OAuth restent valides.");
+      console.log("À mettre à jour : les clients qui ont le jeton en dur (scripts, clients MCP par jeton) et les onglets ouverts avec lui ; le menu de la barre le relit tout seul. Les sessions par PIN ou mot de passe, les clés et les connexions OAuth restent valides.");
       break;
     }
     console.log((await machine()).token);
@@ -139,12 +158,21 @@ switch (command) {
       console.error("usage : light pin <utilisateur> <pin>");
       process.exit(1);
     }
-    await (await machine()).auth.setPin(role, pin);
-    console.log(`PIN de « ${role} » enregistré.`);
+    await storeSecret(role, "pin", () => Promise.resolve(pin));
+    break;
+  }
+  case "password": {
+    const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { "password-file": { type: "string" } } });
+    const [user, extra] = positionals;
+    if (!user || extra !== undefined) {
+      console.error("usage : light password <utilisateur> [--password-file <fichier>] (le mot de passe ne se passe pas en argument)");
+      process.exit(1);
+    }
+    await storeSecret(user, "password", () => readPassword(values["password-file"]));
     break;
   }
   case "users": {
-    for (const u of (await machine()).auth.users()) console.log(`${u.id.padEnd(20)} ${u.name.padEnd(24)} ${u.roleName.padEnd(24)} PIN ${u.hasPin ? "défini" : "—"}${u.disabled ? "  (désactivé)" : ""}`);
+    for (const u of (await machine()).auth.users()) console.log(`${u.id.padEnd(20)} ${u.name.padEnd(24)} ${u.roleName.padEnd(24)} ${u.hasPassword ? "mot de passe défini" : `PIN ${u.hasPin ? "défini" : "—"}`}${u.disabled ? "  (désactivé)" : ""}`);
     break;
   }
   case "roles": {

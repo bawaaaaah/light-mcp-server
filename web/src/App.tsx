@@ -1,4 +1,6 @@
 import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode, type ReactElement } from "react";
+import type { SecretKind } from "../../src/core/input-limits.js";
+import { SecretInput } from "./components/SecretInput";
 import { ApiError, can, keysUsableHere, lightState, login, loginUsers, loginWithKey, loginWithToken, logout, onSignedOut, rememberOnDevice, remembered, restoreSession, setApiLang, switchInProgress, unreachable, type Role } from "./api";
 import { initialLang, roleLabel, TEXTS, type Lang, type Texts } from "./i18n";
 import { control, stream } from "./ws";
@@ -85,16 +87,17 @@ const PAGE_RIGHTS: Partial<Record<Page, string>> = {
 
 type LightState = Awaited<ReturnType<typeof lightState>>;
 
-/** A refused PIN reads as such; anything else (too many tries) keeps the server's words. */
-const pinError = (e: unknown, t: Texts) => (e instanceof ApiError && e.status !== 401 ? e.message : t.badPin);
+/** A refused PIN or password reads as such; anything else (too many tries) keeps the server's words. */
+const secretError = (e: unknown, t: Texts, kind: SecretKind) => (e instanceof ApiError && e.status !== 401 ? e.message : kind === "pin" ? t.badPin : t.badPassword);
 
-/** The master token first (default), a hardware key where it works, then a PIN for a user picked below. */
+/** The master token first (default), a hardware key where it works, then the PIN or password of a user picked below. */
 function Login({ onLogin, t, initialError = "" }: { onLogin: (r: Role) => void; t: Texts; initialError?: string }) {
   const [token, setToken] = useState("");
-  const [users, setUsers] = useState<{ id: string; name: string }[]>([]);
+  const [users, setUsers] = useState<Awaited<ReturnType<typeof loginUsers>>["users"]>([]);
   const [keys, setKeys] = useState(false);
   const [user, setUser] = useState("");
-  const [pin, setPin] = useState("");
+  const [secret, setSecret] = useState("");
+  const kind = users.find((u) => u.id === user)?.secret ?? "pin";
   const [error, setError] = useState(initialError);
   const [stay, setStay] = useState(remembered());
   useEffect(() => rememberOnDevice(stay), [stay]);
@@ -118,13 +121,13 @@ function Login({ onLogin, t, initialError = "" }: { onLogin: (r: Role) => void; 
       setToken("");
     }
   };
-  const submitPin = async (e: React.FormEvent) => {
+  const submitSecret = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      onLogin(await login(pin, user || undefined));
+      onLogin(await login(kind, secret, user || undefined));
     } catch (err) {
-      setError(pinError(err, t));
-      setPin("");
+      setError(secretError(err, t, kind));
+      setSecret("");
     }
   };
   return (
@@ -145,16 +148,25 @@ function Login({ onLogin, t, initialError = "" }: { onLogin: (r: Role) => void; 
       {users.length === 0 ? (
         <p className="hint">{t.noPins}</p>
       ) : (
-        <form className="pin-login" onSubmit={(e) => void submitPin(e)}>
-          <select aria-label={t.user} value={user} onChange={(e) => setUser(e.target.value)}>
+        <form className="pin-login" onSubmit={(e) => void submitSecret(e)}>
+          <select
+            aria-label={t.user}
+            value={user}
+            onChange={(e) => {
+              // what was typed for one account is not sent for another, nor a password shown to a digits-only field
+              setUser(e.target.value);
+              setSecret("");
+              setError("");
+            }}
+          >
             {users.map((u) => (
               <option key={u.id} value={u.id}>
                 {u.name}
               </option>
             ))}
           </select>
-          <input inputMode="numeric" type="password" placeholder={t.pin} value={pin} onChange={(e) => setPin(e.target.value)} />
-          <button type="submit" disabled={!pin}>
+          <SecretInput key={kind} kind={kind} use="current" placeholder={kind === "pin" ? t.pin : t.passwordWord} value={secret} onValue={setSecret} />
+          <button type="submit" disabled={!secret}>
             {t.login}
           </button>
         </form>
@@ -263,7 +275,7 @@ export function App(): ReactElement | null {
             timer = window.setTimeout(attempt, 2000);
             return;
           }
-          setLinkError(pinError(err, TEXTS[lang]));
+          setLinkError(secretError(err, TEXTS[lang], "pin"));
           setChecked(true);
         },
       );

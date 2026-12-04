@@ -17,11 +17,11 @@ export function openApiDocument(commands: CommandDef[], version: string): Record
     "/api/auth/login": {
       post: {
         operationId: "login",
-        summary: "Connexion par PIN : renvoie un jeton (Bearer) et le rôle",
+        summary: "Connexion par PIN ou mot de passe (l'un des deux ; user obligatoire avec password) : renvoie un jeton (Bearer) et le rôle",
         security: [],
         tags: ["auth"],
-        requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { pin: { type: "string" } }, required: ["pin"] } } } },
-        responses: { "200": { description: "jeton et rôle", content: { "application/json": { schema: { type: "object", properties: { token: { type: "string" }, role: { type: "object" } } } } } }, "401": { description: "PIN incorrect" } },
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { pin: { type: "string" }, password: { type: "string", format: "password" }, user: { type: "string" } } } } } },
+        responses: { "200": { description: "jeton et rôle", content: { "application/json": { schema: { type: "object", properties: { token: { type: "string" }, role: { type: "object" } } } } } }, "401": { description: "PIN ou mot de passe incorrect" }, "429": { description: "trop d'essais" } },
       },
     },
     "/api/plugins/light/state": { get: { operationId: "state", summary: "État : blackout, veille, univers, autres consoles", tags: ["light"], responses: { "200": { description: "état" }, "401": { description: "jeton manquant ou invalide" } } } },
@@ -95,7 +95,7 @@ export function openApiDocument(commands: CommandDef[], version: string): Record
   }
   return {
     openapi: "3.0.3",
-    info: { title: "light-mcp-server", version, license: { name: "MIT", url: "https://opensource.org/licenses/MIT" }, description: "Toutes les actions du serveur lumière : la même couche de commandes que les outils MCP et les adresses OSC. Jeton : `POST /api/auth/login` (PIN) ou le jeton maître (`light token`)." },
+    info: { title: "light-mcp-server", version, license: { name: "MIT", url: "https://opensource.org/licenses/MIT" }, description: "Toutes les actions du serveur lumière : la même couche de commandes que les outils MCP et les adresses OSC. Jeton : `POST /api/auth/login` (PIN ou mot de passe) ou le jeton maître (`light token`)." },
     servers: [{ url: "http://localhost:8790" }],
     security: [{ bearer: [] }],
     components: { securitySchemes: { bearer: { type: "http", scheme: "bearer" } } },

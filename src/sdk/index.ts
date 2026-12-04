@@ -48,7 +48,7 @@ export class LightClient {
   private readonly handlers = new Map<string, Set<(data: unknown) => void>>();
   private closed = false;
 
-  /** `token`: from a PIN login, or the master token (`light token`). */
+  /** `token`: from a PIN or password login, or the master token (`light token`). */
   constructor(
     readonly url: string,
     private readonly token: string,
@@ -56,9 +56,18 @@ export class LightClient {
     this.url = url.replace(/\/$/, "");
   }
 
-  /** Logs in with a role's PIN. */
-  static async login(url: string, pin: string): Promise<LightClient & { role: Role }> {
-    const res = await fetch(`${url.replace(/\/$/, "")}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin }) });
+  /** Logs in with a PIN: it names its user by itself. */
+  static login(url: string, pin: string): Promise<LightClient & { role: Role }> {
+    return LightClient.signIn(url, { pin });
+  }
+
+  /** Logs in with a user's password: the user (its id) must be named. */
+  static loginWithPassword(url: string, user: string, password: string): Promise<LightClient & { role: Role }> {
+    return LightClient.signIn(url, { user, password });
+  }
+
+  private static async signIn(url: string, credentials: { pin: string } | { user: string; password: string }): Promise<LightClient & { role: Role }> {
+    const res = await fetch(`${url.replace(/\/$/, "")}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(credentials) });
     const body = (await res.json().catch(() => ({}))) as { token?: string; role?: Role; error?: string };
     if (!res.ok || !body.token) throw new LightError(res.status, body.error ?? "connexion refusée");
     return Object.assign(new LightClient(url, body.token), { role: body.role! });

@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { DEFAULT_ROLES, newMasterToken, RoleSchema, UserSchema, type AuthService, type AuthState, type InstallationSession } from "../../../core/auth.js";
+import { SECRET_KINDS, type SecretKind } from "../../../core/input-limits.js";
 import { TrustProxySchema, type ConfigStore, type PersistedConfigFile } from "../../../core/config-store.js";
 import { say } from "../../../core/lang.js";
 import { ToolVisibilitySchema } from "../../../core/tool-visibility.js";
@@ -31,9 +32,21 @@ const serverSchema = z.strictObject({
   tools: ToolVisibilitySchema.optional(),
 });
 const installedRoleSchema = RoleSchema.omit({ pinHash: true }).strict();
-const installedUserSchema = UserSchema.omit({ pinHash: true }).strict();
-const installedPinSchema = z.string().regex(/^scrypt:[A-Za-z0-9_-]{22}:[A-Za-z0-9_-]{43}$/);
+const installedUserSchema = UserSchema.omit({ pinHash: true, passwordHash: true }).strict();
+const installedHashSchema = z.string().regex(/^scrypt:[A-Za-z0-9_-]{22}:[A-Za-z0-9_-]{43}$/);
+/** A user's PIN or password hash travels as `secrets/<kind>-<user>.json`. */
+type SecretHash = { kind: SecretKind; hash: string };
+const secretHashOf = (user: AuthState["users"][number]): SecretHash | undefined => {
+  if (user.passwordHash) return { kind: "password", hash: user.passwordHash };
+  return user.pinHash ? { kind: "pin", hash: user.pinHash } : undefined;
+};
+const secretLabel = (kind: SecretKind): string => (kind === "pin" ? "PIN" : say("Mot de passe", "Password"));
 const installedTokenSchema = z.string().min(1).max(4096).regex(/^[!-~]+$/);
+
+function secretOfId(id: string): { kind: SecretKind; userId: string } | undefined {
+  const kind = SECRET_KINDS.find((k) => id.startsWith(`${k}-`));
+  return kind && { kind, userId: id.slice(kind.length + 1) };
+}
 
 interface MachineChanges {
   light: (typeof pluginSettings)[number][];
@@ -107,8 +120,9 @@ export class InstallationMachine implements InstallMachine {
     for (const user of auth.users) {
       const userKey = `users/${user.id}.json`;
       add(userKey, "user", user.name, installedUserSchema.strip().parse(user), [`roles/${user.role}.json`]);
-      if (user.pinHash) {
-        add(`secrets/pin-${user.id}.json`, "secret", `PIN · ${user.name}`, user.pinHash, [userKey]);
+      const secret = secretHashOf(user);
+      if (secret) {
+        add(`secrets/${secret.kind}-${user.id}.json`, "secret", `${secretLabel(secret.kind)} · ${user.name}`, secret.hash, [userKey]);
       }
       const keys = credentials.filter((key) => key.userId === user.id);
       if (keys.length > 0) {
@@ -131,7 +145,9 @@ export class InstallationMachine implements InstallMachine {
     const warnings: string[] = [];
     const roles = new Map(next.auth.roles.map((role) => [role.id, role]));
     const users = new Map(next.auth.users.map((user) => [user.id, user]));
-    const pins = new Map(next.auth.users.map((user) => [user.id, user.pinHash]));
+    const hashes = new Map(next.auth.users.map((user) => [user.id, secretHashOf(user)]));
+    const importedHashes = new Set<string>();
+    const previousSecrets = new Map(next.auth.users.map((user) => [user.id, secretHashOf(user)?.kind]));
     const passkeys = new Map<string, StoredPasskey[]>();
     for (const credential of next.credentials) {
       const keys = passkeys.get(credential.userId) ?? [];
@@ -147,7 +163,8 @@ export class InstallationMachine implements InstallMachine {
       } else if (group === "users") {
         users.delete(id);
       } else if (group === "secrets") {
-        if (id.startsWith("pin-")) pins.delete(id.slice(4));
+        const secret = secretOfId(id);
+        if (secret && hashes.get(secret.userId)?.kind === secret.kind) hashes.delete(secret.userId);
         if (id.startsWith("passkeys-")) passkeys.delete(id.slice(9));
         if (id === "master") next.masterToken = newMasterToken();
       } else if (group === "settings") {
@@ -179,8 +196,12 @@ export class InstallationMachine implements InstallMachine {
       } else if (group === "secrets") {
         if (id === "master") {
           next.masterToken = installedTokenSchema.parse(value);
-        } else if (id.startsWith("pin-")) {
-          pins.set(id.slice(4), installedPinSchema.parse(value));
+        } else if (secretOfId(id)) {
+          const { kind, userId } = secretOfId(id)!;
+          // an account holds one secret: the imported one replaces the other kind, and an archive may not carry both
+          if (importedHashes.has(userId)) throw this.invalid(key);
+          importedHashes.add(userId);
+          hashes.set(userId, { kind, hash: installedHashSchema.parse(value) });
         } else if (id.startsWith("passkeys-")) {
           const userId = id.slice(9);
           const credentials = z.array(storedPasskeySchema).parse(value);
@@ -205,10 +226,10 @@ export class InstallationMachine implements InstallMachine {
       if (!roles.has(role.id)) roles.set(role.id, structuredClone(role));
     }
     for (const previousUser of previous.auth.users) {
-      if (!users.has(previousUser.id) && (pins.get(previousUser.id) || passkeys.get(previousUser.id)?.length)) {
+      if (!users.has(previousUser.id) && (hashes.get(previousUser.id) || passkeys.get(previousUser.id)?.length)) {
         throw new Error(say(
-          `Sélectionne aussi le PIN et les clés d’accès de ${previousUser.name} pour retirer ce compte.`,
-          `Select the PIN and passkeys for ${previousUser.name} too before removing this account.`,
+          `Sélectionne aussi le PIN ou le mot de passe et les clés d’accès de ${previousUser.name} pour retirer ce compte.`,
+          `Select the PIN or password and passkeys for ${previousUser.name} too before removing this account.`,
         ));
       }
     }
@@ -222,9 +243,14 @@ export class InstallationMachine implements InstallMachine {
       if (!roles.has(user.role)) {
         throw new Error(say(`Rôle introuvable pour ${user.id} : ${user.role}`, `Missing role for ${user.id}: ${user.role}`));
       }
-      const pinHash = pins.get(user.id);
-      if (pinHash === undefined) delete user.pinHash;
-      else user.pinHash = pinHash;
+      delete user.pinHash;
+      delete user.passwordHash;
+      const secret = hashes.get(user.id);
+      if (secret) user[`${secret.kind}Hash`] = secret.hash;
+      const had = previousSecrets.get(user.id);
+      if (had && secret && had !== secret.kind) {
+        warnings.push(say(`${user.name} : ${secretLabel(secret.kind)} importé, à la place du ${secretLabel(had)}.`, `${user.name}: the imported ${secretLabel(secret.kind)} replaces the ${secretLabel(had)}.`));
+      }
       next.auth.users.push(user);
       for (const credential of passkeys.get(user.id) ?? []) {
         if (credentialIds.has(credential.id)) {
@@ -235,7 +261,7 @@ export class InstallationMachine implements InstallMachine {
       }
     }
     for (const key of files.keys()) {
-      const secretUser = /^secrets\/(?:pin|passkeys)-(.+)\.json$/.exec(key)?.[1];
+      const secretUser = /^secrets\/(?:pin|password|passkeys)-(.+)\.json$/.exec(key)?.[1];
       if (secretUser && !users.has(secretUser)) throw this.invalid(key);
       if (key.startsWith("secrets/passkeys-") && secretUser) {
         const publicUrl = next.server.publicUrl && URL.parse(next.server.publicUrl);
@@ -256,7 +282,7 @@ export class InstallationMachine implements InstallMachine {
     const changes: MachineChanges = {
       light: pluginSettings.filter((key) => !isDeepStrictEqual(previous.light[key], next.light[key])),
       server: serverSettings.filter((key) => !isDeepStrictEqual(previous.server[key], next.server[key])),
-      auth: touched.some((key) => /^(?:roles\/|users\/|secrets\/pin-)/.test(key)) && !isDeepStrictEqual(previous.auth, next.auth),
+      auth: touched.some((key) => /^(?:roles\/|users\/|secrets\/(?:pin|password)-)/.test(key)) && !isDeepStrictEqual(previous.auth, next.auth),
       credentials: touched.some((key) => key.startsWith("secrets/passkeys-")) && !isDeepStrictEqual(previous.credentials, next.credentials),
       token: previous.masterToken !== next.masterToken,
     };

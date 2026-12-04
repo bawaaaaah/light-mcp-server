@@ -20,9 +20,10 @@ docker compose up -d --build      # réseau hôte, données dans ./data
 ## 2. Démarrer
 ```bash
 npm run light -- pin regisseur 1234     # PIN d'un utilisateur (un nom de rôle crée l'utilisateur de ce rôle)
+npm run light -- password regisseur     # ou un mot de passe à la place, demandé sans écho
 npm start                               # ou npm run serve en développement
 ```
-- Interface : `http://<machine>:8790`. On entre avec le **jeton** (`npm run light -- token`) ou, en dessous, avec le **PIN** d'un utilisateur choisi dans la liste. Un administrateur crée dans **Réglages** des **liens de partage** (utilisateur + PIN) qui connectent d'un clic.
+- Interface : `http://<machine>:8790`. On entre avec le **jeton** (`npm run light -- token`) ou, en dessous, avec le **PIN ou le mot de passe** d'un utilisateur choisi dans la liste. Un administrateur crée dans **Réglages** des **liens de partage** (utilisateur + PIN) qui connectent d'un clic.
 - **Sur le Mac, depuis la barre de menus** : `macos/build-app.sh` installe `~/Applications/LightMCP.app`, qui lance le serveur compilé, le relance s'il plante, le recompile, ouvre l'interface et les journaux, et peut s'ouvrir à la connexion (voir [macos/README.md](../macos/README.md)).
 - **Sur un PC Windows, depuis la zone de notification** : `windows\build-app.ps1` installe la même app dans `%LOCALAPPDATA%\LightMCP` (voir [windows/README.md](../windows/README.md)).
 - MCP : `http://<machine>:8790/mcp` avec le jeton de `npm run light -- token`, ou en stdio avec `node dist/cli/main.js serve --stdio --no-http`. La page **Connexion IA** de l'interface donne la marche à suivre par client.
@@ -43,7 +44,7 @@ Dans `data/machine/config.json`, section `server` (à la main, serveur arrêté 
 ### Tablettes et téléphones
 - Ouvrir l'adresse du serveur dans le navigateur, puis **« Ajouter à l'écran d'accueil »** (Safari : bouton de partage ; Chrome : menu) : l'interface s'ouvre ensuite comme une application, sur le Live, sans les barres du navigateur (Safari sur iPad ne sait pas mettre une page en plein écran autrement).
 - En plein écran (⛶ sur le Live), l'**écran reste allumé** pendant le service, là où le navigateur le permet (adresse HTTPS ou localhost ; pas sur une adresse IP du réseau local en http).
-- La session tient d'un redémarrage du serveur à l'autre. Par défaut elle reste dans l'onglet : une application de l'écran d'accueil que le système a fermée redemande le PIN. Sur une tablette dédiée à la scène, cocher **« Rester connecté sur cet appareil »** à la connexion (la session survit alors à la fermeture, jusqu'à 12 h sans servir ; « Quitter » l'efface) ; à éviter sur un appareil partagé.
+- La session tient d'un redémarrage du serveur à l'autre. Par défaut elle reste dans l'onglet : une application de l'écran d'accueil que le système a fermée redemande le PIN ou le mot de passe. Sur une tablette dédiée à la scène, cocher **« Rester connecté sur cet appareil »** à la connexion (la session survit alors à la fermeture, jusqu'à 12 h sans servir ; « Quitter » l'efface) ; à éviter sur un appareil partagé.
 
 ## 3. Reprendre un show QLC+
 1. Copier les définitions de fixtures (`.qxf`) dans `data/fixtures/` : celles de la bibliothèque QLC+ du Mac et les tiennes.

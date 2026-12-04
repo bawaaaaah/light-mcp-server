@@ -33,7 +33,17 @@ class LightClient:
 
     @classmethod
     def login(cls, url: str, pin: str) -> "LightClient":
-        body = _request(url.rstrip("/") + "/api/auth/login", data={"pin": pin})
+        """Connexion par PIN : il désigne son utilisateur à lui seul."""
+        return cls._sign_in(url, {"pin": pin})
+
+    @classmethod
+    def login_with_password(cls, url: str, user: str, password: str) -> "LightClient":
+        """Connexion par mot de passe : l'utilisateur (son identifiant) est à nommer."""
+        return cls._sign_in(url, {"user": user, "password": password})
+
+    @classmethod
+    def _sign_in(cls, url: str, credentials: dict) -> "LightClient":
+        body = _request(url.rstrip("/") + "/api/auth/login", data=credentials)
         client = cls(url, body["token"])
         client.role = body.get("role")
         return client

@@ -2582,6 +2582,10 @@ table.rules td {
 .users-table input[type="password"] {
   width: 7em;
 }
+/* a password's field (a PIN's carries inputmode): its placeholder and a longer entry need more room */
+.users-table input[type="password"]:not([inputmode]) {
+  width: 10em;
+}
 /* « PIN (facultatif) » is 16 characters: at 16 px under a finger, 7em cut it off; the row wraps on a phone */
 .new-user input[type="password"] {
   width: 10em;

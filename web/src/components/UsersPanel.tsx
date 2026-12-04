@@ -6,6 +6,8 @@ import { CopyButton } from "./Copy";
 import { QrCode } from "./QrCode";
 import { quoted } from "../typography";
 import { PasskeyTable } from "./PasskeyTable";
+import { SecretInput, SecretKindSelect } from "./SecretInput";
+import { PIN_RE, type SecretKind } from "../../../src/core/input-limits.js";
 import { askConfirm } from "./AskConfirm";
 
 interface RoleRow {
@@ -15,8 +17,8 @@ interface RoleRow {
 }
 
 /**
- * Users (administrator): each has a role (its rights), a PIN and/or hardware keys (YubiKey, passkeys).
- * Everyone signed in as a user manages their own keys here. Share links sign a user in with their PIN.
+ * Users (administrator): each has a role (its rights), a PIN or a password, and/or hardware keys (YubiKey, passkeys).
+ * Everyone signed in as a user manages their own keys here. Share links sign a user in with their PIN, PIN accounts only.
  */
 export function UsersPanel({ role }: { role: Role }): ReactElement {
   const t = useT();
@@ -24,8 +26,10 @@ export function UsersPanel({ role }: { role: Role }): ReactElement {
   const [users, setUsers] = useState<UserRow[]>([]);
   const [roles, setRoles] = useState<RoleRow[]>([]);
   const [keys, setKeys] = useState<KeyRow[]>([]);
-  const [pins, setPins] = useState<Record<string, string>>({});
-  const [draft, setDraft] = useState({ name: "", role: "benevole", pin: "" });
+  /** What is typed in each user's row, and the kind chosen there (the account's own until changed). */
+  const [typed, setTyped] = useState<Record<string, string>>({});
+  const [kinds, setKinds] = useState<Record<string, SecretKind>>({});
+  const [draft, setDraft] = useState<{ name: string; role: string; kind: SecretKind; secret: string }>({ name: "", role: "benevole", kind: "pin", secret: "" });
   const [share, setShare] = useState({ user: "", pin: "" });
   /** The QR code shows on request: it carries the PIN, like the link. */
   const [showQr, setShowQr] = useState(false);
@@ -59,10 +63,36 @@ export function UsersPanel({ role }: { role: Role }): ReactElement {
   const addKey = (user: string | undefined, name: string) => act(registerKey(user, name), t.keyAdded);
   const patch = (id: string, body: unknown) => act(api(`/api/auth/users/${id}`, "PATCH", body));
 
+  const secretCell = (u: UserRow) => {
+    const own: SecretKind | undefined = u.hasPassword ? "password" : u.hasPin ? "pin" : undefined;
+    const kind = kinds[u.id] ?? own ?? "pin";
+    const value = typed[u.id] ?? "";
+    const clear = () => setTyped((all) => ({ ...all, [u.id]: "" }));
+    const field = `${kind === "pin" ? "PIN" : t.passwordWord} ${u.name}`;
+    const save = `${kind === "pin" ? t.savePin : t.savePassword} ${u.name}`;
+    const remove = own === "password" ? t.removePassword : t.removePin;
+    return (
+      <div className="row">
+        <span className="hint">{own === "pin" ? "PIN ✔" : own === "password" ? `${t.passwordWord} ✔` : t.noPin}</span>
+        <SecretKindSelect label={`${t.secretKind} ${u.name}`} value={kind} onValue={(next) => { setKinds({ ...kinds, [u.id]: next }); clear(); }} />
+        <SecretInput kind={kind} use="new" placeholder={kind === "pin" ? "PIN" : t.passwordWord} aria-label={field} value={value} onValue={(next) => setTyped({ ...typed, [u.id]: next })} />
+        <button disabled={!value} aria-label={save} title={kind === "pin" ? t.savePin : t.savePassword} onClick={() => act(api(`/api/auth/users/${u.id}/${kind}`, "PUT", { [kind]: value }).then(clear), kind === "pin" ? t.pinSaved : t.passwordSaved)}>
+          ✔
+        </button>
+        {own && (
+          <button className="ghost" title={remove} aria-label={`${remove} ${u.name}`} onClick={() => act(api(`/api/auth/users/${u.id}/${own}`, "PUT", { [own]: "" }))}>
+            ✕
+          </button>
+        )}
+      </div>
+    );
+  };
+
   const withPin = users.filter((u) => u.hasPin && !u.disabled);
   const shareUser = share.user || withPin[0]?.id || "";
   const base = publicUrl ?? location.origin;
-  const link = shareUser && share.pin ? shareLink(base, shareUser, share.pin) : "";
+  // only what reads as a PIN goes into a link: never a password typed here by mistake
+  const link = shareUser && PIN_RE.test(share.pin) ? shareLink(base, shareUser, share.pin) : "";
   const localOnly = !publicUrl && ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 
   return (
@@ -95,18 +125,7 @@ export function UsersPanel({ role }: { role: Role }): ReactElement {
                     </select>
                   </td>
                   <td>
-                    <div className="row">
-                      <span className="hint">{u.hasPin ? "PIN ✔" : t.noPin}</span>
-                      <input type="password" inputMode="numeric" placeholder="PIN" aria-label={`PIN ${u.name}`} value={pins[u.id] ?? ""} onChange={(e) => setPins({ ...pins, [u.id]: e.target.value })} />
-                      <button disabled={!pins[u.id]} aria-label={`${t.savePin} ${u.name}`} title={t.savePin} onClick={() => act(api(`/api/auth/users/${u.id}/pin`, "PUT", { pin: pins[u.id] }).then(() => setPins({ ...pins, [u.id]: "" })), t.pinSaved)}>
-                        ✔
-                      </button>
-                      {u.hasPin && (
-                        <button className="ghost" title={t.removePin} aria-label={`${t.removePin} ${u.name}`} onClick={() => act(api(`/api/auth/users/${u.id}/pin`, "PUT", { pin: "" }))}>
-                          ✕
-                        </button>
-                      )}
-                    </div>
+                    {secretCell(u)}
                   </td>
                   <td>
                     <div className="row">
@@ -143,11 +162,12 @@ export function UsersPanel({ role }: { role: Role }): ReactElement {
                 </option>
               ))}
             </select>
-            <input type="password" inputMode="numeric" aria-label={t.pinOptional} placeholder={t.pinOptional} value={draft.pin} onChange={(e) => setDraft({ ...draft, pin: e.target.value })} />
+            <SecretKindSelect label={t.secretKind} value={draft.kind} onValue={(kind) => setDraft({ ...draft, kind, secret: "" })} />
+            <SecretInput kind={draft.kind} use="new" aria-label={draft.kind === "pin" ? t.pinOptional : t.passwordOptional} placeholder={draft.kind === "pin" ? t.pinOptional : t.passwordOptional} value={draft.secret} onValue={(secret) => setDraft({ ...draft, secret })} />
             <button
               className="primary"
               disabled={!draft.name.trim()}
-              onClick={() => act(api("/api/auth/users", "POST", { ...draft, name: draft.name.trim() }).then(() => setDraft({ name: "", role: draft.role, pin: "" })), t.userAdded)}
+              onClick={() => act(api("/api/auth/users", "POST", { name: draft.name.trim(), role: draft.role, [draft.kind]: draft.secret || undefined }).then(() => setDraft({ ...draft, name: "", secret: "" })), t.userAdded)}
             >
               {t.addUser}
             </button>
@@ -174,7 +194,7 @@ export function UsersPanel({ role }: { role: Role }): ReactElement {
                 </option>
               ))}
             </select>
-            <input type="password" inputMode="numeric" placeholder="PIN" aria-label={t.sharePin} value={share.pin} onChange={(e) => setShare({ ...share, pin: e.target.value })} />
+            <SecretInput kind="pin" use="new" placeholder="PIN" aria-label={t.sharePin} value={share.pin} onValue={(pin) => setShare({ ...share, pin })} />
           </div>
           {link && (
             <>

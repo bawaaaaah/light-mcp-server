@@ -356,6 +356,24 @@ test("users: the administrator adds a user with a PIN and a security key, who th
   await page.getByPlaceholder(/PIN/).fill("2468");
   await page.locator("form.pin-login button").click();
   await expect(page.locator(".role")).toHaveText("Régie test");
+  // a password in the PIN's place leaves the key as it is: both ways in work
+  await page.getByRole("button", { name: "Quitter" }).click();
+  await page.goto("about:blank");
+  await page.goto(`${origin}/#token=ui-test-token`);
+  await openPage(page, "Réglages");
+  await row.getByLabel("Type Régie test").selectOption("password");
+  await row.getByLabel("Mot de passe Régie test", { exact: true }).fill("mot-de-passe-de-test");
+  await row.getByRole("button", { name: "Enregistrer le mot de passe Régie test" }).click();
+  await expect(row).toContainText("Mot de passe ✔");
+  await expect(row).toContainText("1 clé");
+  await page.getByRole("button", { name: "Quitter" }).click();
+  await page.getByRole("button", { name: "Entrer avec une clé de sécurité" }).click();
+  await expect(page.locator(".role")).toHaveText("Régie test");
+  await page.getByRole("button", { name: "Quitter" }).click();
+  await page.locator("form.pin-login select").selectOption({ label: "Régie test" });
+  await page.getByPlaceholder("Mot de passe").fill("mot-de-passe-de-test");
+  await page.locator("form.pin-login button").click();
+  await expect(page.locator(".role")).toHaveText("Régie test");
   // clean up as the administrator
   await page.getByRole("button", { name: "Quitter" }).click();
   await page.goto("about:blank");
