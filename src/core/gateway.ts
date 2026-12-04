@@ -167,7 +167,7 @@ export class Gateway {
       const user = auth.userOf(auth.bearerOf(req));
       if (!user) return next(new HttpError(400, say("entré avec le jeton : pas de compte à qui donner un PIN", "signed in with the token: no account to give a PIN to")));
       const pin = bodyString(req.body, "pin");
-      auth.setPin(user.id, pin ? pin : null).then(() => res.status(204).end(), next);
+      auth.setOwnPin(user.id, pin ? pin : null, req.ip ?? req.socket.remoteAddress).then(() => res.status(204).end(), next);
     });
     app.post("/api/auth/ws-ticket", auth.requireAuth(), (req, res) => {
       res.json({ ticket: auth.issueStreamTicket(auth.bearerOf(req)!) });

@@ -410,6 +410,38 @@ export class AuthService implements AuthMiddleware {
     await this.save();
   }
 
+  /**
+   * One's own PIN (PUT /api/auth/me/pin). A PIN being unique, each try tells whether another account has it: refused
+   * (409) when taken, accepted when free, which says as much. So every try counts, by account and by address, in the
+   * sign-in's limiter under keys of its own (a success gives none back, and sign-ins stay open): past
+   * MAX_PIN_FAILURES, 429 until the window ends. Removing a PIN and a badly written one tell nothing.
+   */
+  async setOwnPin(userId: string, pin: string | null, client = ""): Promise<void> {
+    if (pin !== null && PIN_RE.test(pin)) {
+      const keys = [`own-pin:account:${userId}`, `own-pin:address:${client}`];
+      for (const key of keys) this.checkPinTries(key);
+      // before the first await: requests arriving together do not all pass the check
+      for (const key of keys) this.countPinTry(key);
+    }
+    await this.setPin(userId, pin);
+  }
+
+  /** 429 while `key` has used up its PIN tries; ended windows are dropped on the way. */
+  private checkPinTries(key: string): void {
+    const now = this.now();
+    for (const [c, e] of this.pinFailures) if (e.resetAt <= now) this.pinFailures.delete(c);
+    const failures = this.pinFailures.get(key);
+    if (failures && failures.count >= MAX_PIN_FAILURES) {
+      throw new HttpError(429, say(`trop d'essais : réessayer dans ${Math.ceil((failures.resetAt - now) / 1000)} s`, `too many attempts: try again in ${Math.ceil((failures.resetAt - now) / 1000)} s`));
+    }
+  }
+
+  private countPinTry(key: string): void {
+    const entry = this.pinFailures.get(key) ?? { count: 0, resetAt: this.now() + PIN_FAILURE_WINDOW_MS };
+    entry.count++;
+    this.pinFailures.set(key, entry);
+  }
+
   /** Users who can sign in with a PIN, for the login screen (no rights, no hash). */
   loginUsers(): { id: string; name: string }[] {
     return this.state.users.filter((u) => u.pinHash && !u.disabled).map((u) => ({ id: u.id, name: u.name }));
@@ -478,21 +510,14 @@ export class AuthService implements AuthMiddleware {
    * window ends, even for the right PIN.
    */
   login(pin: string, userId?: string, client = ""): { token: string; user: UserSummary; role: Role } {
-    const now = this.now();
-    for (const [c, e] of this.pinFailures) if (e.resetAt <= now) this.pinFailures.delete(c);
-    const failures = this.pinFailures.get(client);
-    if (failures && failures.count >= MAX_PIN_FAILURES) {
-      throw new HttpError(429, say(`trop d'essais : réessayer dans ${Math.ceil((failures.resetAt - now) / 1000)} s`, `too many attempts: try again in ${Math.ceil((failures.resetAt - now) / 1000)} s`));
-    }
+    this.checkPinTries(client);
     const eligible = PIN_RE.test(pin) ? this.state.users.filter((candidate) => !candidate.disabled && candidate.pinHash) : [];
     const chosen = userId ? eligible.find((candidate) => candidate.id === userId) : undefined;
     const matches = (candidate: User) => Boolean(candidate.pinHash && verifyPin(pin, candidate.pinHash));
     const user = userId ? chosen && matches(chosen) ? chosen : undefined : eligible.find(matches);
     const ambiguous = user && eligible.some((other) => other.id !== user.id && matches(other));
     if (!user || ambiguous) {
-      const entry = this.pinFailures.get(client) ?? { count: 0, resetAt: now + PIN_FAILURE_WINDOW_MS };
-      entry.count++;
-      this.pinFailures.set(client, entry);
+      this.countPinTry(client);
       throw new HttpError(401, say("PIN incorrect", "wrong PIN"));
     }
     this.pinFailures.delete(client);
