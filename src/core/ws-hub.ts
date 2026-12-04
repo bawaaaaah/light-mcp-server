@@ -49,9 +49,23 @@ const LIMITS: Record<LiveChannel, { maxPayload: number; ratePerSecond: number; b
 };
 /**
  * A lossy route's own rate (McpPlugin.liveLossyRoutes), per connection: a browser relaying MIDI sends far more than the
- * pages' calls, and past this a message is dropped, never the connection closed.
+ * pages' calls, and past this a message is dropped, the connection kept (until far past it: `lossyCeiling`).
  */
 const LOSSY_LIMITS = { ratePerSecond: 400, burst: 800 };
+/** How far past a lossy route's rate a connection is no longer a sustained flow but a flood. */
+const LOSSY_CEILING_FACTOR = 10;
+
+/**
+ * The hard ceiling of a lossy route, past which the connection is closed: every message of it counts, dropped or not,
+ * since each one is received and decoded before any right is checked. Many times its rate, and never below many times
+ * the default one, so that a rate an administrator lowered only drops what a page sends.
+ */
+export function lossyCeiling(limits: RateLimits): RateLimits {
+  return {
+    ratePerSecond: Math.max(limits.ratePerSecond, LOSSY_LIMITS.ratePerSecond) * LOSSY_CEILING_FACTOR,
+    burst: Math.max(limits.burst, LOSSY_LIMITS.burst) * LOSSY_CEILING_FACTOR,
+  };
+}
 
 /**
  * A client that stops reading (a laptop lid closed on a dashboard tab, a stalled proxy) must not
@@ -215,8 +229,8 @@ interface Connection {
   /** topic id → the group it sits in */
   readonly subscriptions: Map<string, SubscriberGroup>;
   readonly bucket: TokenBucket;
-  /** Each plugin with lossy routes has an independent bucket on this connection. */
-  readonly lossyBuckets: Map<McpPlugin, TokenBucket>;
+  /** Each plugin with lossy routes has an independent bucket on this connection, and its hard ceiling. */
+  readonly lossyBuckets: Map<McpPlugin, { rate: TokenBucket; ceiling: TokenBucket }>;
   readonly remoteAddress: string | undefined;
   readonly forwardedHeaders: Record<string, string>;
   inFlight: number;
@@ -257,6 +271,8 @@ export interface WsHubOptions {
   requestTimeoutMs?: number;
   heartbeatIntervalMs?: number;
   streamStallTimeoutMs?: number;
+  /** The clock of the lossy routes' limits, in milliseconds. */
+  now?: () => number;
 }
 
 export class WsHub {
@@ -549,17 +565,24 @@ export class WsHub {
     }
 
     const message: ClientMessage = parsed.data;
-    // a lossy route (a sustained MIDI flow) has its own rate: past it the message is dropped and said, the connection kept;
-    // anything else spends the common one, and past it the connection is closed. Read once decoded (bounded by maxPayload)
+    // a lossy route (a sustained MIDI flow) has its own rate: past it the message is dropped and said, the connection kept
+    // (until far past it: lossyCeiling); anything else spends the common one, and past it the connection is closed. Read
+    // once decoded (bounded by maxPayload)
     const lossy = message.t === "req" && conn.channel === "control" ? this.lossyRoutes.get(message.path) : undefined;
     if (lossy) {
       const limits = lossy.plugin.liveLossyLimits?.() ?? LOSSY_LIMITS;
-      let bucket = conn.lossyBuckets.get(lossy.plugin);
-      if (!bucket) {
-        bucket = new TokenBucket(limits);
-        conn.lossyBuckets.set(lossy.plugin, bucket);
+      const now = this.opts.now?.() ?? performance.now();
+      const ceiling = lossyCeiling(limits);
+      let buckets = conn.lossyBuckets.get(lossy.plugin);
+      if (!buckets) {
+        buckets = { rate: new TokenBucket(limits, now), ceiling: new TokenBucket(ceiling, now) };
+        conn.lossyBuckets.set(lossy.plugin, buckets);
       }
-      if (!bucket.take(limits)) {
+      if (!buckets.ceiling.take(ceiling, now)) {
+        this.closeConnection(conn, WS_CLOSE.tooManyMessages, "too many messages");
+        return;
+      }
+      if (!buckets.rate.take(limits, now)) {
         this.send(conn, { t: "res", id: message.id, status: 429, body: { error: "dropped: too many messages" } });
         try {
           lossy.plugin.liveRequestDropped?.(lossy.route, conn.id);

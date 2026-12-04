@@ -88,7 +88,8 @@ export interface McpPlugin {
    * Routes whose requests over a live connection carry a sustained flow (a browser's Web MIDI): each an exact path relative
    * to `/api/plugins/<id>/` (no prefix match, no query), whatever the method, on control connections only (a stream
    * connection serves no request). Routes of one plugin share a bucket per connection. The hub answers excess
-   * requests with 429 and calls `liveRequestDropped`, leaving the connection open. Read once at startup.
+   * requests with 429 and calls `liveRequestDropped`, leaving the connection open (a flood far past the rate closes it,
+   * ws-hub.ts `lossyCeiling`). Read once at startup.
    */
   liveLossyRoutes?(): readonly string[];
   /** Read for each request, including on existing connections. Defaults to 400 requests/s with a burst of 800. */

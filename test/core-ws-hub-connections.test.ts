@@ -5,7 +5,7 @@ import WebSocket from "ws";
 import { EventBus } from "../src/core/event-bus.js";
 import type { AuthMiddleware } from "../src/core/auth.js";
 import type { McpPlugin } from "../src/core/plugin.js";
-import { TokenBucket, WsHub } from "../src/core/ws-hub.js";
+import { lossyCeiling, TokenBucket, WsHub } from "../src/core/ws-hub.js";
 
 describe("Web MIDI rate changes", () => {
   it("never refills the idle interval retroactively at a faster rate", () => {
@@ -33,6 +33,8 @@ describe("WebSocket hub: live connections", () => {
   const dropped: string[] = [];
   const handled: unknown[] = [];
   let limits = { ratePerSecond: 400, burst: 800 };
+  /** The hub's clock: real unless a test holds it still. */
+  let frozen: number | undefined;
   const plugin = {
     id: "test",
     liveTopics: () => ({}),
@@ -47,7 +49,8 @@ describe("WebSocket hub: live connections", () => {
     closed.length = 0;
     dropped.length = 0;
     handled.length = 0;
-    hub = new WsHub({ plugins: [plugin], eventBus: new EventBus(), auth, heartbeatIntervalMs: 60_000, handleRequest: async (req) => (handled.push(req.body), { status: 200, body: { ok: true } }) });
+    frozen = undefined;
+    hub = new WsHub({ plugins: [plugin], eventBus: new EventBus(), auth, heartbeatIntervalMs: 60_000, now: () => frozen ?? performance.now(), handleRequest: async (req) => (handled.push(req.body), { status: 200, body: { ok: true } }) });
     server = createServer();
     server.on("upgrade", (req, socket, head) => hub.handleUpgrade(req, socket, head));
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -194,5 +197,33 @@ describe("WebSocket hub: live connections", () => {
     const code = await closeCodeAfter(stream.ws, (i) => JSON.stringify({ t: "req", id: i + 1, method: "POST", path: "/api/plugins/test/commands/midi.in", body: {} }), 200);
     expect(code).to.equal(4429);
     expect(dropped).to.deep.equal([]);
+  });
+
+  const midi = (i: number) => JSON.stringify({ t: "req", id: i + 1, method: "POST", path: "/api/plugins/test/commands/midi.in", body: {} });
+
+  it("a lossy flood far past its rate closes the connection (4429), its drops counted until then", async () => {
+    frozen = performance.now();
+    const tab = await open("token-a");
+    expect(await closeCodeAfter(tab.ws, midi, 9000)).to.equal(4429);
+    expect(dropped).to.have.length(8000 - limits.burst); // up to the ceiling's reserve, then nothing more is served
+  });
+
+  it("the ceiling stays far above a lowered rate: a page sending more than an administrator allows is only dropped", async () => {
+    limits = { ratePerSecond: 1, burst: 1 };
+    frozen = performance.now();
+    const tab = await open("token-a");
+    expect(await closeCodeAfter(tab.ws, midi, 4000)).to.equal(undefined);
+    expect(dropped).to.have.length(3999);
+    tab.ws.close();
+  });
+});
+
+describe("the ceiling of a lossy route", () => {
+  it("never closes a flow sustained for a minute at the highest rate that can be set, nor a page's fastest window", () => {
+    for (const [limits, perSecond] of [[{ ratePerSecond: 2000, burst: 4000 }, 4000], [{ ratePerSecond: 1, burst: 1 }, 2000]] as const) {
+      const ceiling = lossyCeiling(limits);
+      const bucket = new TokenBucket(ceiling, 0);
+      for (let i = 0; i < 60 * perSecond; i++) expect(bucket.take(ceiling, (i * 1000) / perSecond)).to.equal(true);
+    }
   });
 });
