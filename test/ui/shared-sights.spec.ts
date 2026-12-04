@@ -276,3 +276,24 @@ test("keeps sighting controls disabled across a queued pad write and a pending r
     releaseMotion();
   }
 });
+
+test("refuses a survey with a sight taken on the wrong object and offers to take it again", async ({ page }) => {
+  await setup(page);
+  await command(page.request, "calibration.shared.start", { fixtures: fixtureIds, reference: rig[0].id, fixedTilt: fixtureIds });
+  await directSurvey(page, false);
+  const session = (await command<Report>(page.request, "calibration.shared.get")).session!;
+  // the first head is neither inverted nor swapped: what the pad is given is what the sight records
+  const wrong = session.points[1]!;
+  const held = wrong.sights.find((sight) => sight.fixture === rig[0].id)!;
+  await command(page.request, "position.set", { fixtures: [rig[0].id], pan: Math.abs(held.pan - 100 / 540), tilt: held.tilt + 70 / 270 });
+  await command(page.request, "calibration.shared.sight", { fixture: rig[0].id, point: wrong.id });
+  const survey = await open(page, "fr");
+  await survey.getByRole("button", { name: "Calculer les positions" }).click();
+  const failure = survey.locator(".survey-failure");
+  await expect(failure.getByRole("alert")).toContainText("Calcul refusé");
+  await expect(failure).toContainText("Reprenez d’abord ces visées");
+  await expect(failure.getByRole("listitem").filter({ hasText: "Lyre A" })).toContainText("P2");
+  await expect(survey.locator("[data-survey-ghost]")).toHaveCount(0);
+  await failure.getByRole("button", { name: "Refaire cette visée" }).first().click();
+  await expect(survey.getByRole("combobox", { name: "Lyre à piloter" })).toBeFocused();
+});

@@ -3,7 +3,7 @@ import type { Position } from "../engine/move.js";
 import { pointing, type HeadFrame } from "./beam-direction.js";
 import { wrapYaw } from "./orientation.js";
 import type { Point3 } from "./target-aim.js";
-import { SIGHT_SIGMA_DEG, widthSigma, type PositionUncertainty } from "./placement-uncertainty.js";
+import { REFUSED_RMS_DEG, REFUSED_SIGHT_DEG, SIGHT_SIGMA_DEG, widthSigma, type PositionUncertainty } from "./placement-uncertainty.js";
 import { surveyControls } from "./survey-controls.js";
 import { covariance, derivatives, leastSquares } from "./triangulation-fit.js";
 
@@ -62,16 +62,21 @@ export interface SurveyCoverage {
   unseenPairs: { point: string; fixture: string }[];
   connected: boolean;
 }
-export type SurveyFailure = "invalid-input" | "inconsistent-controls" | "insufficient-anchors" | "reference-position" | "height-needs-floor" | "relative-floor-levels" | "coverage" | "degenerate" | "aligned-points" | "nonphysical" | "no-convergence";
+export type SurveyFailure = "invalid-input" | "inconsistent-controls" | "insufficient-anchors" | "reference-position" | "height-needs-floor" | "relative-floor-levels" | "coverage" | "degenerate" | "aligned-points" | "nonphysical" | "no-convergence" | "high-residual";
+export interface SightResidual { fixture: string; point: string; errorDeg: number }
 export interface SurveySolution {
   ok: true;
   units: "metres" | "relative";
   fixtures: { id: string; position: Point3; yaw: number; tiltOffset: number; errorDeg: number; positionSigma: number; uncertainty: PositionUncertainty; yawSigma: number; tiltOffsetSigma: number }[];
   points: { id: string; position: Point3; errorDeg: number | null }[];
-  sights: { fixture: string; point: string; errorDeg: number }[];
+  sights: SightResidual[];
   checkInversions: string[];
 }
-export type SurveyResult = SurveySolution | { ok: false; reason: SurveyFailure; coverage?: SurveyCoverage; checkInversions?: string[] };
+export type SurveyResult = SurveySolution | {
+  ok: false; reason: SurveyFailure; coverage?: SurveyCoverage; checkInversions?: string[];
+  /** With « high-residual », the sights to take again first, worst first; absent when none stands out from the others. */
+  suspects?: SightResidual[];
+};
 
 const degrees = 180 / Math.PI;
 const axes = ["x", "y", "z"] as const;
@@ -572,6 +577,13 @@ function suspectedInversions(s: Survey, best: ReturnType<typeof bundle>): string
   return suspects;
 }
 
+/** The few sights at least half as far off as the worst one; none when the error is spread over more. */
+function standingOut(sights: readonly SightResidual[]): SightResidual[] | undefined {
+  const sorted = [...sights].sort((a, b) => b.errorDeg - a.errorDeg);
+  const out = sorted.filter(v => v.errorDeg >= sorted[0].errorDeg / 2);
+  return out.length <= 3 ? out : undefined;
+}
+
 /** Head positions, shared marks, angular residuals and propagated position uncertainties in the declared units. */
 export function triangulate(s: Survey): SurveyResult {
   const reason = inputFailure(s);
@@ -580,7 +592,7 @@ export function triangulate(s: Survey): SurveyResult {
   if (!coverage.connected || coverage.missingSights || coverage.underseen.length || !coverage.observations) return { ok: false, reason: "coverage", coverage };
   const best = fitSurvey(s);
   const checkInversions = suspectedInversions(s, best);
-  const fail = (why: SurveyFailure): SurveyResult => ({ ok: false, reason: why, ...(checkInversions.length ? { checkInversions } : {}) });
+  const fail = (why: SurveyFailure) => ({ ok: false as const, reason: why, ...(checkInversions.length ? { checkInversions } : {}) });
   const controls = s.placements?.length ? surveyControls(s) : undefined;
   // A tape measurement beyond three of its declared centimetre standard deviations needs rechecking.
   if (controls?.distances([...best.scene.heads.map(h => h.position), ...best.scene.marks]).some(e => Math.abs(e) > 3)) return fail("inconsistent-controls");
@@ -589,6 +601,10 @@ export function triangulate(s: Survey): SurveyResult {
   const variance = covariance(best.parameters, best.residual);
   if (!variance) return fail("degenerate");
   if (!best.converged) return fail("no-convergence");
+  if (rms(best.sights) > REFUSED_RMS_DEG || best.sights.some(v => v.errorDeg > REFUSED_SIGHT_DEG)) {
+    const suspects = standingOut(best.sights);
+    return { ...fail("high-residual"), ...(suspects ? { suspects } : {}) };
+  }
   const scale = Math.max(1, best.cost / Math.max(1, best.values.length - best.parameters.length));
   const gradients = derivatives(best.parameters, v => best.decode(v).heads.flatMap(h => [h.position.x, h.position.y, h.position.z, h.yaw, h.tiltOffset]));
   return { ok: true, units: s.scale.kind === "relative" ? "relative" : "metres", checkInversions, sights: best.sights,

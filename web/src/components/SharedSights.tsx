@@ -215,8 +215,15 @@ function SightingPad({ mark, head, busy, onPending, onSight, onUnsight, onAim, o
   );
 }
 
-function Failure({ reason }: { reason: SurveyFailure }): ReactElement {
-  const t = useT().sharedSights;
+function Failure({ failure, headName, markName, busy, onRetake }: {
+  failure: Extract<SurveyResult, { ok: false }>;
+  headName: (id: string) => string;
+  markName: (id: string) => string;
+  busy: boolean;
+  onRetake: (point: string, fixture: string) => void;
+}): ReactElement {
+  const texts = useT();
+  const t = texts.sharedSights;
   const messages: Partial<Record<SurveyFailure, string>> = {
     "invalid-input": t.invalid,
     "insufficient-anchors": t.needsAnchors,
@@ -229,8 +236,26 @@ function Failure({ reason }: { reason: SurveyFailure }): ReactElement {
     nonphysical: t.nonphysical,
     "no-convergence": t.noConvergence,
     "inconsistent-controls": t.inconsistent,
+    "high-residual": t.highResidual,
   };
-  return <p className="error" role="alert">{messages[reason] ?? t.invalid}</p>;
+  return (
+    <div className="survey-failure">
+      <p className="error" role="alert">{messages[failure.reason] ?? t.invalid}</p>
+      {failure.reason === "high-residual" && (failure.suspects ? (
+        <>
+          <p className="hint">{t.retakeFirst}</p>
+          <ul>
+            {failure.suspects.map((sight) => (
+              <li key={`${sight.point}:${sight.fixture}`}>
+                <span>{markName(sight.point)} · {headName(sight.fixture)} · {metresText(sight.errorDeg, texts.decimalMark)}°</span>{" "}
+                <button type="button" className="ghost" onClick={() => onRetake(sight.point, sight.fixture)} disabled={busy}>{t.retake}</button>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : <p className="hint">{t.retakeAll}</p>)}
+    </div>
+  );
 }
 
 const format = (value: number, decimalMark: string) => Number.isFinite(value) ? metresText(value, decimalMark) : "—";
@@ -667,7 +692,7 @@ export function SharedSights({ fixtures, zones, showName, onApplied }: {
             }}>{busy ? t.pending : t.calculate}</button>
           </div>
         </fieldset>
-        {failure && <Failure reason={failure.reason} />}
+        {failure && <Failure failure={failure} headName={headName} markName={markName} busy={actionDisabled} onRetake={retake} />}
         {failure?.checkInversions?.length ? <p className="warn">{t.checks} · {failure.checkInversions.map(headName).join(", ")}</p> : null}
         {currentPreview && resultNow && (
           <Result key={currentPreview.preview} preview={currentPreview} fixtures={resultNow.fixtures} zones={resultNow.zones} origin={session.origin}

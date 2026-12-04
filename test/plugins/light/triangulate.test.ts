@@ -362,6 +362,31 @@ describe("shared-sighting triangulation", () => {
     expect(triangulate({ ...s, sightSigmaDeg: NaN })).to.have.property("reason", "invalid-input");
   });
 
+  it("refuses a fit far from its sightings and names the sights to take again", () => {
+    // one sight taken on the wrong object, a hundred degrees away: the adjustment converges but explains nothing
+    const s = survey(0, [...marks, xyz(3, 3, 0.8), xyz(-3, 0, 2), xyz(1.5, 2.5, 0)]);
+    s.points = s.points.map((p, j) => ({ ...p, sights: p.sights.map((v, i) => i === 0 && j === 1 ? { ...v, pan: v.pan - 90 / 540, tilt: v.tilt - 60 / 360 } : v) }));
+    const result = triangulate(s);
+    expect(result).to.include({ ok: false, reason: "high-residual" });
+    if (result.ok) return;
+    expect(result.suspects).to.have.length.within(1, 3);
+    expect(`${result.suspects![0].fixture}/${result.suspects![0].point}`).to.equal("H0/P1");
+    expect(result.suspects![0].errorDeg).to.be.greaterThan(30);
+  });
+
+  it("refuses a fit whose error is spread over the survey, naming no sight", () => {
+    const s = survey(0, [...marks, xyz(3, 3, 0.8), xyz(-3, 0, 2), xyz(1.5, 2.5, 0)]);
+    s.points = s.points.map((p, j) => ({ ...p, sights: p.sights.map((v, i) => i === 0 && j === 1 ? { ...v, pan: v.pan - 120 / 540 } : v) }));
+    const result = triangulate(s);
+    expect(result).to.include({ ok: false, reason: "high-residual" });
+    expect(result).not.to.have.property("suspects");
+  });
+
+  it("keeps a clumsy but honest survey, aimed three degrees off", () => {
+    const result = solve(survey(3));
+    expect(Math.max(...result.sights.map(v => v.errorDeg))).to.be.lessThan(10);
+  });
+
   it("ranks a ten-degree bad sight and diagnoses a reversed pan without changing the input", () => {
     const s = survey();
     s.points = s.points.map((p, j) => ({ ...p, sights: p.sights.map((v, i) => i === 0 && j === 1 ? { ...v, tilt: v.tilt + 10 / heads[0].tiltMax } : v) }));
