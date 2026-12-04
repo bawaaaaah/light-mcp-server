@@ -2252,7 +2252,7 @@ export class ShowRuntime {
         this.renderIdentification(buffers, now, rules);
       }
       // Rules mask: last stage of the show's output.
-      this.lastClamps = this.mask(buffers, rules);
+      this.lastClamps = this.mask(buffers, rules, this.holdSince);
       this.lastErrors = errors;
       // what the heads were really sent (the guard reads it again after the console and its own limits)
       this.motion.noteSent(buffers);
@@ -2986,7 +2986,7 @@ export class ShowRuntime {
     this.motion.boundToStops(buffers);
     const rules = this.rulesInForce();
     const locked = rules.filter((r) => r.locked);
-    if (locked.length) this.lastClamps.push(...this.mask(buffers, locked));
+    if (locked.length) this.lastClamps.push(...this.mask(buffers, locked, this.guardHoldSince));
     // motion and machines, once a frame and over everything (forced channels too): pan/tilt speed, steady channels
     if (rules.some((r) => r.maxDegPerSecond || r.steadySeconds)) {
       const now = this.now();
@@ -3043,6 +3043,11 @@ export class ShowRuntime {
 
   /** Since when each channel bound by a duration rule has been above its level (rules.ts, applyHolds). */
   private readonly holdSince = new Map<string, number>();
+  /**
+   * The guard's own memory of the locked duration bounds: it reads a channel after the render's pass held it, then after
+   * the console, and a value the render held must not start the render's count again, nor the show's value the guard's.
+   */
+  private readonly guardHoldSince = new Map<string, number>();
   /** Last pan/tilt sent per axis (applySpeeds), and last value per steady channel (applySteady). */
   private readonly speedSamples = new Map<string, { v: number; t: number }>();
   private readonly steady = new Map<string, { v: number; t: number }>();
@@ -3056,7 +3061,7 @@ export class ShowRuntime {
    * holds at rest rather than at the nearest value; a voluntary reset lifts it on its slots, for
    * every fixture sharing them.
    */
-  private mask(buffers: Uint8Array[], rules: Rule[]): Clamp[] {
+  private mask(buffers: Uint8Array[], rules: Rule[], holdSince: Map<string, number>): Clamp[] {
     const clamps: Clamp[] = [];
     if (!rules.length) return clamps;
     const now = this.now();
@@ -3070,7 +3075,7 @@ export class ShowRuntime {
       const buf = buffers[f.universe - 1];
       return "error" in r || !buf ? [] : [{ f, r, buf }];
     });
-    for (const { r, buf } of fixtures) clamps.push(...applyRules(ordinary, r, buf, zoneById), ...applyHolds(ordinary, r, buf, now, this.holdSince, zoneById));
+    for (const { r, buf } of fixtures) clamps.push(...applyRules(ordinary, r, buf, zoneById), ...applyHolds(ordinary, r, buf, now, holdSince, zoneById));
     // after every ordinary rule of every fixture: one sharing the slot may write it after this one's turn
     if (protect) for (const { f, r, buf } of fixtures) clamps.push(...holdAtRest(r, buf, this.atRest, (index) => lifted.get(f.universe)?.has(index) ?? false));
     return clamps;
