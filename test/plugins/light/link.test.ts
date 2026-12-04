@@ -125,3 +125,27 @@ describe("Ableton Link (listening)", () => {
     await plugin.link.stop();
   });
 });
+
+describe("Ableton Link chosen as the tempo source", () => {
+  const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  it("a session tempo the clock refuses is said, never an unhandled rejection", async () => {
+    let cfg: Record<string, unknown> = { discovery: false, output: { routes: [] }, osc: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } };
+    const plugin = new LightPlugin({ eventBus: new EventBus(), config: { get: () => cfg, set: async (c) => void (cfg = c as Record<string, unknown>) }, dataRoot: join(mkdtempSync(join(tmpdir(), "light-link-tempo-")), "data"), midiNative: null });
+    // never the real listener: it would join the multicast group of the network
+    plugin.link.start = async () => undefined;
+    plugin.link.stop = async () => undefined;
+    plugin.link.status = () => ({ listening: true, peers: 1, sessions: 1, bpm: 999, phase: false });
+    const warn = console.warn;
+    const said: string[] = [];
+    console.warn = (...args: unknown[]) => void said.push(args.join(" "));
+    try {
+      await plugin.commands.invoke("tempo.set", { source: "link" }, systemContext());
+      await settle();
+    } finally {
+      console.warn = warn;
+    }
+    expect(plugin.tempo.state()).to.deep.include({ bpm: 120, source: "link" });
+    expect(said.join()).to.contain("999");
+  });
+});

@@ -136,3 +136,31 @@ describe("tempo clock", () => {
     expect(sa.beats).to.be.closeTo(sb.beats, 1e-9);
   });
 });
+
+describe("tap tempo bounds", () => {
+  for (const gap of [0, 10, 149]) {
+    it(`ignores taps ${gap} ms apart (past 400 BPM): the tempo and its source stay`, () => {
+      const { tempo, wait } = setup();
+      tempo.tap();
+      wait(gap);
+      expect(tempo.tap()).to.equal(null);
+      expect(tempo.state()).to.deep.include({ bpm: 120, source: "manual" });
+    });
+  }
+
+  it("does not count a refused tap: the next one is timed from the taps before it", () => {
+    const { tempo, wait } = setup();
+    tempo.tap();
+    wait(10);
+    tempo.tap();
+    wait(490);
+    expect(tempo.tap()).to.equal(120);
+  });
+
+  it("takes taps 150 ms apart: 400 BPM, the limit", () => {
+    const { tempo, wait } = setup();
+    tempo.tap();
+    wait(150);
+    expect(tempo.tap()).to.equal(400);
+  });
+});

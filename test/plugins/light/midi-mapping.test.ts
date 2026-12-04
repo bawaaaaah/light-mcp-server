@@ -299,6 +299,28 @@ describe("ignoreRepeats: one press sent twice is one press (decision of 2026-11-
     expect(cc(100, "Web MIDI · Pad", "tab-a")).to.equal(0);
   });
 
+  for (const [how, forget] of [
+    ["its port", (m: MidiMapper) => m.forgetPort("Web MIDI · Pad", false, "tab-a")],
+    ["its client", (m: MidiMapper) => m.forgetClient("tab-a", false)],
+  ] as const) {
+    it(`an input gone takes its last value with it (${how}); another input keeps its own`, () => {
+      let now = 0;
+      const mapper = new MidiMapper(() => now);
+      mapper.setMappings([MappingSchema.parse({ id: "pad", input: { type: "cc", channel: 1, number: 20 }, mode: "toggle", ignoreRepeats: true, on: { command: "look.go", args: { id: "hole" } }, off: { command: "look.stop", args: { id: "hole" } } })]);
+      const cc = (at: number, port: string, client?: string) => {
+        now = at;
+        return mapper.handle(parseMidi([0xb0, 20, 127]), port, client).calls.length;
+      };
+      cc(0, "Web MIDI · Pad", "tab-a");
+      cc(1, "USB Pad");
+      forget(mapper);
+      const kept = (mapper as unknown as { state: Map<string, { received?: Map<string, unknown> }> }).state.get("pad")!.received!;
+      expect(kept.size).to.equal(1);
+      expect(cc(20, "USB Pad")).to.equal(0); // still there: its repetition
+      expect(cc(30, "Web MIDI · Pad", "tab-a")).to.equal(1); // gone and back: a new press
+    });
+  }
+
   it("the limit is exact: 149 ms after, a repetition; 150 ms after, a new press", () => {
     const h = harness("toggle", true);
     expect(h.cc(127, 0)).to.have.length(1);

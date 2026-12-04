@@ -34,6 +34,7 @@ const TAP_WINDOW = 4;
 const TAP_RESET_MS = 2000;
 /** A heard beat's phase is caught up over this many beats, never by a jump. */
 const CATCH_UP_BEATS = 2;
+const inRange = (bpm: number): boolean => bpm >= 20 && bpm <= 400;
 
 export class TempoClock {
   private source: TempoSource = "manual";
@@ -59,20 +60,21 @@ export class TempoClock {
   }
 
   setBpm(bpm: number): void {
-    if (!(bpm >= 20 && bpm <= 400)) throw new RangeError(`BPM ${bpm} hors de 20..400`);
+    if (!inRange(bpm)) throw new RangeError(`BPM ${bpm} hors de 20..400`);
     this.reanchor();
     this.manualBpm = bpm;
     if (this.source === "midi") this.source = "manual";
   }
 
+  /** The tempo of the last taps; null while it cannot be told: one tap only, or a tap putting it past 20..400 BPM (a bounce), the tempo then left as it is. */
   tap(): number | null {
     const t = this.now();
     if (this.taps.length && t - this.taps[this.taps.length - 1]! > TAP_RESET_MS) this.taps = [];
-    this.taps.push(t);
-    if (this.taps.length > TAP_WINDOW + 1) this.taps.shift();
-    if (this.taps.length < 2) return null;
-    const span = this.taps[this.taps.length - 1]! - this.taps[0]!;
-    const bpm = (60000 * (this.taps.length - 1)) / span;
+    const taps = [...this.taps, t].slice(-(TAP_WINDOW + 1));
+    const bpm = taps.length < 2 ? undefined : (60000 * (taps.length - 1)) / (t - taps[0]!);
+    if (bpm !== undefined && !inRange(bpm)) return null; // not counted: the next tap is timed from those before
+    this.taps = taps;
+    if (bpm === undefined) return null;
     this.reanchor();
     this.manualBpm = Math.round(bpm * 10) / 10;
     this.source = "tap";
@@ -87,7 +89,7 @@ export class TempoClock {
    * never a jump (a step would flash twice or be skipped), never backward.
    */
   follow(bpm: number, beatAgoMs?: number, source: "audio" | "os2l" | "link" = "audio"): void {
-    if (!(bpm >= 20 && bpm <= 400)) throw new RangeError(`BPM ${bpm} hors de 20..400`);
+    if (!inRange(bpm)) throw new RangeError(`BPM ${bpm} hors de 20..400`);
     this.reanchor();
     this.manualBpm = Math.round(bpm * 10) / 10;
     this.source = source;

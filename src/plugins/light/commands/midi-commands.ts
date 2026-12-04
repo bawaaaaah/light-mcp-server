@@ -457,7 +457,7 @@ export function registerMidiCommands(reg: CommandRegistry, s: MidiServices): voi
     titleEn: "Tap tempo",
     hints: "",
     changes: ["playback"],
-    description: "Tap tempo: call on each beat; returns the BPM once two taps are in.",
+    description: "Tap tempo: call on each beat; returns the BPM once two taps are in. A tap putting it past 20..400 BPM (a bounce) is not counted: null, the tempo left as it is.",
     right: "commands:tempo",
     profiles: ["live"],
     schema: z.object({}),

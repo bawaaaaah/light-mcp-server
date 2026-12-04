@@ -232,6 +232,7 @@ export class MidiMapper {
   }
 
   private forget(gone: (key: string) => boolean, releaseHeld: boolean): void {
+    for (const { received } of this.state.values()) for (const key of received?.keys() ?? []) if (gone(key)) received!.delete(key);
     for (const [id, holds] of [...this.holds]) {
       const keys = [...holds.keys()].filter(gone);
       if (!keys.length) continue;

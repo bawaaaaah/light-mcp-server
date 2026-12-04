@@ -118,7 +118,7 @@ export class ExternalSync {
           void link.start().then(() => {
             const bpm = link.status().bpm;
             if (bpm !== undefined && tempo.state().source === "link") tempo.follow(bpm, undefined, "link");
-          });
+          }).catch((err: Error) => console.warn(`Ableton Link : tempo non suivi (${err.message})`));
         } else void link.stop();
       }
       this.syncOs2lFeedback();
