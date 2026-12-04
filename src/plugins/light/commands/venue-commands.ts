@@ -36,7 +36,7 @@ export function fixtureRollbackContext(ctx: CommandContext, before: PatchedFixtu
 }
 
 export function registerVenueCommands(common: ShowCommandScope): void {
-  const { reg, engine, show, standby, outputSafetyRevision, venue, keepFrozenFlips, removable, sharedWith, sharedWithOrRefuse } = common;
+  const { reg, engine, show, standby, outputCut, outputSafetyRevision, venue, keepFrozenFlips, removable, sharedWith, sharedWithOrRefuse } = common;
   // ---- venue
   reg.register({
     name: "venue.library",
@@ -408,6 +408,9 @@ export function registerVenueCommands(common: ShowCommandScope): void {
       };
     },
   });
+  const assertOutputOpen = (): void => {
+    if (outputCut()) throw new CommandError("failed", say("Sortie coupée : rien n'atteint les projecteurs (Réglages → Sortie).", "Output cut: nothing reaches the fixtures (Settings → Output)."));
+  };
   reg.register({
     name: "venue.fixture.identify",
     title: "Repérer le projecteur",
@@ -419,6 +422,7 @@ export function registerVenueCommands(common: ShowCommandScope): void {
     origins: ["ui", "cli"],
     schema: z.object({ id: z.string().min(1) }).strict(),
     run: ({ id }, context) => {
+      assertOutputOpen();
       if (engine.isBlackout() || standby()) {
         throw new CommandError("failed", say("Le repérage est indisponible pendant le Blackout ou la veille de la sortie.", "Identification is unavailable during blackout or output standby."));
       }
@@ -467,6 +471,7 @@ export function registerVenueCommands(common: ShowCommandScope): void {
         throw new CommandError("failed", say("Une réinitialisation de cet appareil est déjà en cours.", "A reset of this fixture is already under way."));
       // before asking the user: a yes would be for nothing
       if (engine.isBlackout()) throw new CommandError("failed", say("Blackout en cours : la valeur Reset ne sortirait pas (le lever d'abord)", "Blackout is on: the Reset value would not go out (lift it first)"));
+      assertOutputOpen();
       if (standby()) throw new CommandError("failed", say("sortie en veille : rien n'atteint les projecteurs (Réglages → Reprendre la main)", "output on standby: nothing reaches the fixtures (Settings → Take over)"));
       if (ctx.origin === "mcp" && !confirm) {
         const ranges = preview.channels.map((c) => `${c.name} : ${c.range}${c.others.length ? say(` (autres plages Reset non envoyées : ${c.others.join(", ")})`, ` (other Reset ranges, not sent: ${c.others.join(", ")})`) : ""}`).join(", ");

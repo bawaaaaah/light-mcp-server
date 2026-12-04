@@ -26,6 +26,8 @@ import type { HeadFlips } from "../show/motion-lock.js";
 export interface ShowCommandOptions {
   sharedWith?: () => string[];
   standby?: () => boolean;
+  /** The output could not bind its address at start: nothing reaches a fixture. */
+  outputCut?: () => boolean;
   outputSafetyRevision?: () => number;
   /** Where an intention is used, other shows of this machine included (T15): what show.references says of one. */
   intentionReferences?: (id: string) => string[];
@@ -71,6 +73,7 @@ export interface ShowCommandScope {
   venue: Venue;
   sharedWith: () => string[];
   standby: () => boolean;
+  outputCut: () => boolean;
   outputSafetyRevision: () => number;
   intentionReferences: ShowCommandOptions["intentionReferences"];
   migrateTags: ShowCommandOptions["migrateTags"];
@@ -102,7 +105,7 @@ export function createShowCommandScope(reg: CommandRegistry, engine: DmxEngine, 
   const intentions = show.store.collection("intentions", IntentionSchema);
   const songs = show.store.collection("songs", SongSchema);
   const mappings = show.store.collection("mappings", MappingSchema);
-  const { sharedWith = () => [], standby = () => false, outputSafetyRevision = () => 0, intentionReferences, migrateTags, ambiguousTags, newIntentionId: freshIntentionId = () => newIntentionId(Date.now()) } = options;
+  const { sharedWith = () => [], standby = () => false, outputCut = () => false, outputSafetyRevision = () => 0, intentionReferences, migrateTags, ambiguousTags, newIntentionId: freshIntentionId = () => newIntentionId(Date.now()) } = options;
   const venue = show.venue;
   /**
    * « Figer les lyres », hard level (T26): a hard-frozen head keeps its pan/tilt where it is held, a logical position
@@ -170,5 +173,5 @@ export function createShowCommandScope(reg: CommandRegistry, engine: DmxEngine, 
     }
   };
 
-  return { reg, engine, show, sharedWith, standby, outputSafetyRevision, intentionReferences, migrateTags, ambiguousTags, freshIntentionId, venue, idSchema, keepFrozenFlips, parts, removable, sharedWithOrRefuse, deletable, canvasDeletable, checkChannels, dashboards, intentions, songs, mappings };
+  return { reg, engine, show, sharedWith, standby, outputCut, outputSafetyRevision, intentionReferences, migrateTags, ambiguousTags, freshIntentionId, venue, idSchema, keepFrozenFlips, parts, removable, sharedWithOrRefuse, deletable, canvasDeletable, checkChannels, dashboards, intentions, songs, mappings };
 }

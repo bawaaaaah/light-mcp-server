@@ -71,7 +71,7 @@ import { realClock, type TickerClock } from "./engine/ticker.js";
 import { DmxAudition } from "./engine/dmx-audition.js";
 import type { AuditionAuthorization } from "./commands/library-audition-commands.js";
 import { DmxEngine } from "./engine/dmx-engine.js";
-import { OutputRouter, type OutputConfig } from "./output/output-router.js";
+import { OutputRouter, type OutputConfig, type OutputFailure } from "./output/output-router.js";
 import { DmxUsbOutputs, type SerialBinding } from "./output/dmx-usb.js";
 import { LoopDelay } from "../../core/loop-delay.js";
 import { say } from "../../core/lang.js";
@@ -93,6 +93,11 @@ export const PLUGIN_ID = "light";
 const MAX_PENDING_DOWNLOADS = 8;
 /** Downloads one account (all its sessions, or the master token) may have waiting: past it, its own oldest goes. */
 const PENDING_DOWNLOADS_PER_CALLER = 2;
+
+const outputFailureMessage = (failure: OutputFailure | undefined, error: string): string => say(
+  `Sortie coupée : impossible de la lier à l’adresse ${failure?.bindAddress ?? "demandée"} (${error}). Rien n’est envoyé.`,
+  `Output cut: cannot bind it to the address ${failure?.bindAddress ?? "asked"} (${error}). Nothing is sent.`,
+);
 
 /** MCP tool name for a command: "dmx.set" → "light_dmx_set". */
 export const toolName = (command: string): string => `light_${command.replace(/\./g, "_")}`;
@@ -218,6 +223,7 @@ export class LightPlugin implements McpPlugin {
         });
         await config.save();
       },
+      { get: () => ({ running: this.router.getConfig(), saved: config.persisted().output }), set: (patch) => config.configureOutputNetwork(patch) },
     );
 
     // show and venue
@@ -241,6 +247,7 @@ export class LightPlugin implements McpPlugin {
     const showApi = registerShowCommands(this.commands, this.engine, this.runtime, {
       sharedWith: otherShowsSharing,
       standby: () => this.router.isStandby(),
+      outputCut: () => this.router.failure !== undefined,
       outputSafetyRevision: () => this.router.safetyRevision,
       ...showIntentionHooks(() => this.intentions, () => ({ songs: this.songs?.songs.list() ?? [], looks: this.runtime.looks.list() })),
     });
@@ -545,7 +552,7 @@ export class LightPlugin implements McpPlugin {
     this.opts.eventBus.publish({ pluginId: this.id, type, payload, timestamp: Date.now() });
   }
 
-  state(): { show: { id: string; name: string }; showGeneration: string; showSession: string; midiShowSession: string; blackout: boolean; universes: number; discovery: string; standby: boolean; foreignSources: string[]; foreignLocal: string[]; program: string | null; parked: number; panicUndo: boolean; liveAi: boolean; grandMaster: number; grandMasterSmoothed: boolean; motionLock: MotionLockSummary; movingHeads: { total: number; frozen: number; hard: number } } {
+  state(): { show: { id: string; name: string }; showGeneration: string; showSession: string; midiShowSession: string; blackout: boolean; universes: number; discovery: string; standby: boolean; outputUnavailable: boolean; foreignSources: string[]; foreignLocal: string[]; program: string | null; parked: number; panicUndo: boolean; liveAi: boolean; grandMaster: number; grandMasterSmoothed: boolean; motionLock: MotionLockSummary; movingHeads: { total: number; frozen: number; hard: number } } {
     this.show.assertAvailable();
     return {
       show: { id: this.config.show, name: this.runtime?.settings.name ?? this.config.show },
@@ -557,6 +564,8 @@ export class LightPlugin implements McpPlugin {
       universes: this.config.universes,
       discovery: this.router.stats.discovery,
       standby: this.router.isStandby(),
+      // the output could not bind its address at start: nothing is sent, whatever the standby says
+      outputUnavailable: this.router.failure !== undefined,
       foreignSources: this.router.foreignSources().map((f) => f.ip),
       // another instance or QLC+ on this very computer: said as such, it is not a stranger on the network
       foreignLocal: this.router.foreignSources().filter((f) => f.local).map((f) => f.ip),
@@ -649,7 +658,7 @@ export class LightPlugin implements McpPlugin {
     if (this.opts.standby !== undefined) await this.configCell.save();
     if (!this.resumeLive()) this.recallStartup(); // a recent crash resume wins over the startup snapshot
     this.loopDelay.start();
-    await this.router.start({ discovery: this.config.discovery });
+    await this.startOutput();
     if (this.router.isStandby()) console.warn("Sortie en veille : rien n'est envoyé aux nodes (Réglages → Reprendre la main, ou light serve --live).");
     this.engine.start();
     await this.hub.start();
@@ -675,6 +684,20 @@ export class LightPlugin implements McpPlugin {
     // the day's automatic backup (data/retention.ts): a first look a few minutes in, then every hour
     this.backups.start(() => this.autoBackup());
     this.started = true;
+  }
+
+  /**
+   * Opens the output sockets. An address that cannot be bound leaves the output cut and the server starting, so that the
+   * address can be corrected in the interface; `output.onBindFailure: "stop"` fails the start instead.
+   */
+  private async startOutput(): Promise<void> {
+    try {
+      await this.router.start({ discovery: this.config.discovery });
+    } catch (error) {
+      const message = outputFailureMessage(this.router.failure, (error as Error).message);
+      if (this.config.output.onBindFailure === "stop") throw new Error(message, { cause: error });
+      console.warn(`${message} ${say("Corrigez l’adresse dans Réglages → Sortie, puis redémarrez.", "Correct the address in Settings → Output, then restart.")}`);
+    }
   }
 
   /** Writes the day's automatic backup when due, and prunes old copies; never stops the show for it. */
@@ -713,12 +736,14 @@ export class LightPlugin implements McpPlugin {
   async getHealth(): Promise<PluginHealth> {
     if (this.show.quarantined) return { status: "ERROR", errorMessage: this.show.quarantineReason };
     const s = this.router.stats;
-    const status = !this.started ? "ERROR" : s.discovery === "unavailable" ? "DEGRADED" : "HEALTHY";
+    const failure = this.router.failure;
+    const status = !this.started ? "ERROR" : failure || s.discovery === "unavailable" ? "DEGRADED" : "HEALTHY";
     const rtpError = this.hub.status().rtp.error;
     const warnings = [...(this.hub.localAvailable ? [] : [`MIDI local indisponible : ${this.hub.localError}`]), ...(rtpError ? [`RTP-MIDI indisponible : ${rtpError}`] : [])];
     return {
       status,
       detail: { frames: this.engine.frames, packets: s.packetsSent, errors: s.errors, discovery: s.discovery, nodes: this.router.registry.list().length },
+      ...(failure ? { errorMessage: outputFailureMessage(failure, failure.error) } : {}),
       ...(s.discovery === "unavailable" ? { errorMessage: say(`découverte Art-Net indisponible (port 6454 occupé ?) : ${s.discoveryError}`, `Art-Net discovery unavailable (port 6454 taken?): ${s.discoveryError}`) } : {}),
       ...(warnings.length ? { warnings } : {}),
     };
@@ -935,7 +960,7 @@ export class LightPlugin implements McpPlugin {
     });
   }
 
-  /** A browser's Web MIDI relay is a sustained flow: past its own rate a message is dropped, never the connection closed. */
+  /** A browser's Web MIDI relay is a sustained flow: past its own rate a message is dropped, the connection kept (until far past it). */
   liveLossyRoutes(): readonly string[] {
     return ["commands/midi.in"];
   }

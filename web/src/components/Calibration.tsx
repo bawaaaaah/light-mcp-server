@@ -26,6 +26,8 @@ const TABS: Tab[] = ["guided", "manual"];
  */
 function useStandby(): {
   standby: boolean | null;
+  /** The output could not bind its address at start: nothing goes out, whatever the standby says. */
+  cut: boolean;
   failed: boolean;
   retry: () => void;
   /** The server refused an aim for a live output: the standby said is no longer true. */
@@ -48,7 +50,7 @@ function useStandby(): {
     if (!control.online) return Promise.reject(new Error("live link down"));
     return lightState();
   }, [attempt]);
-  const state = useTopicRead<{ standby?: boolean } | null>("light:state", read, null, {
+  const state = useTopicRead<{ standby?: boolean; outputUnavailable?: boolean } | null>("light:state", read, null, {
     failed: () => setFailed(true),
     // the link is cut: another console may put the output live and nothing says it, so what was read is no longer
     // known, and aiming asks for the confirmation until the link is back and read again
@@ -68,7 +70,8 @@ function useStandby(): {
   const standby = forcedLive ? false : state && known ? Boolean(state.standby) : null;
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   const markLive = useCallback(() => setForcedLive(true), []);
-  return { standby, failed, retry, markLive };
+  const cut = Boolean(state?.outputUnavailable) && known;
+  return { standby, cut, failed, retry, markLive };
 }
 
 interface Head {
@@ -110,7 +113,7 @@ export function Calibration({
   const [confirmed, setConfirmed] = useState(false);
   /** The head whose manual panel was shown: kept mounted (hidden) under the confirmation, so a refusal loses no state. */
   const [shownFor, setShownFor] = useState<string | null>(null);
-  const { standby, failed: standbyFailed, retry: readStandby, markLive } = useStandby();
+  const { standby, cut: outputCut, failed: standbyFailed, retry: readStandby, markLive } = useStandby();
   /** The output may move the head: live, or not known (its state could not be read). */
   const mayMove = standby === false || (standby === null && standbyFailed);
   const root = useRef<HTMLDivElement>(null);
@@ -337,8 +340,8 @@ export function Calibration({
               </p>
             ) : (
               standby !== null && (
-                <p className={standby ? "hint" : "warn"} role="status" data-testid="cal-output">
-                  {standby ? m.outputStandby : m.outputLive}
+                <p className={standby && !outputCut ? "hint" : "warn"} role="status" data-testid="cal-output">
+                  {outputCut ? t.outputNetwork.cutHelp : standby ? m.outputStandby : m.outputLive}
                 </p>
               )
             )}
@@ -362,7 +365,7 @@ export function Calibration({
                     <strong>{m.confirmTitle}</strong>
                   </p>
                   <p id="cal-confirm-text" role="alert">
-                    {m.confirmText.replace("{name}", headName)}
+                    {m.confirmText.replace("{name}", () => headName)}
                   </p>
                   <div className="row actions">
                     <button type="button" className="primary" onClick={confirmMove}>

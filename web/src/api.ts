@@ -318,6 +318,8 @@ export async function lightState(): Promise<{
   universes: number;
   discovery: string;
   standby?: boolean;
+  /** The output could not bind its address at start: nothing is sent. */
+  outputUnavailable?: boolean;
   foreignSources?: string[];
   /** Those of foreignSources on this very computer (another instance, QLC+). */
   foreignLocal?: string[];

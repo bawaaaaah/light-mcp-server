@@ -1829,6 +1829,26 @@ table.sections th {
 .standby-bar {
   margin: 0.5em 0;
 }
+/* the output's address (Settings), read at start: one field per line, so a long choice is read whole on a phone */
+.output-network {
+  display: grid;
+  gap: 0.5em;
+  justify-items: start;
+  min-width: 0;
+  margin: 0.8em 0;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+}
+.output-network label {
+  display: grid;
+  gap: 0.2em;
+  min-width: 0;
+  max-width: 100%;
+}
+.output-network select {
+  min-width: 0;
+  max-width: 100%;
+}
 /* a route that reaches nobody (Settings): the reason, then its ways out on a line of their own */
 .reach {
   margin: 0.6em 0;

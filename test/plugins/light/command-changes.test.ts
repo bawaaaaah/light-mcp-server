@@ -306,6 +306,7 @@ describe("what a command changes, measured (T45)", () => {
     ["fixture.channel.mode", { fixture: "h1", channel: "Control", mode: "No function" }],
     ["output.standby", { on: true }],
     ["output.standby", { on: false }],
+    ["output.network", { onBindFailure: "stop" }],
     ["position.set", { fixtures: ["spot"], pan: 0.3, tilt: 0.6 }],
     ["position.nudge", { fixtures: ["spot"], pan: 0.125 }],
     ["position.preset.save", { fixtures: ["spot"], id: "pos1", name: "Face" }],
@@ -404,6 +405,7 @@ describe("what a command changes, measured (T45)", () => {
     ["show.open", async () => ({ id: ((await run("show.list")) as { id: string; active: boolean }[]).find((s) => !s.active)!.id })],
     ["show.delete", async () => ({ id: ((await run("show.list")) as { id: string; active: boolean }[]).find((s) => !s.active)!.id })],
     ["show.reset", {}],
+    ["install.export", { selected: [] }],
     ["install.apply", async () => {
       const key = "shows/installed";
       const paths = [key + "/show.json"];

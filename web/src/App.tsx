@@ -317,6 +317,9 @@ export function App(): ReactElement | null {
   const direct = directAccount(pages);
   // the states the header reports, as data: words on a computer, one compact badge on a narrow screen
   const states: StatusEntry[] = [];
+  if (output?.outputUnavailable) {
+    states.push({ key: "output-cut", className: "badge conflict", icon: "⚠", text: `⚠ ${t.outputNetwork.cut}`, label: t.outputNetwork.cut, title: t.outputNetwork.cutHelp, onClick: () => allowed("settings") && setPage("settings") });
+  }
   if (output?.standby) {
     states.push({ key: "standby", className: "badge standby", icon: "⏸", text: `⏸ ${t.standbyShort}`, label: t.standbyShort, title: `${t.standby}${output.foreignSources?.length ? ` · ${t.otherHolds} ${output.foreignSources.map(sourceName).join(", ")}` : ""}. ${t.standbyHelp}` });
   } else if (output?.foreignSources?.length) {

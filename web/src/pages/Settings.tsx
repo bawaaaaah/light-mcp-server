@@ -11,6 +11,7 @@ import { MAX_ARTNET_PORT_ADDRESS } from "../../../src/core/input-limits.js";
 import { fill } from "../intentions";
 import { isFrench } from "../typography";
 import { askConfirm } from "../components/AskConfirm";
+import { OutputNetwork, type OutputNetworkState } from "../components/OutputNetwork";
 
 interface Node {
   key: string;
@@ -49,6 +50,8 @@ interface UsbPort {
 }
 interface Output {
   standby: boolean;
+  unavailable?: { bindAddress: string; error: string };
+  network?: OutputNetworkState;
   foreignSources: { ip: string; portAddresses: number[]; local?: boolean }[];
   merging: { ip: string; shortName: string; portAddresses: number[] }[];
   stats: { framesSent: number; packetsSent: number; errors: number; discovery: string; discoveryError?: string };
@@ -146,8 +149,8 @@ export function reachProblems(output: Pick<Output, "config" | "destinations" | "
 function reachReasons(p: ReachProblem, t: ReturnType<typeof useT>): { failing: string; counters: string; misdirected: string } {
   const f = p.failing;
   // the reasons are stable from one poll to the next (they sit in a live region); the counters change at each one and stay out of it
-  const failing = f ? (f.broadcast ? t.sendRefused : f.hosts.length > 1 ? t.sendFailingMany : t.sendFailing).replace("{hosts}", f.hosts.join(", ")) : "";
-  const misdirected = p.misdirected ? t.sendMisdirected.replace("{targets}", p.misdirected.targets.join(", ")).replace("{nodes}", p.misdirected.nodes.join(", ")) : "";
+  const failing = f ? (f.broadcast ? t.sendRefused : f.hosts.length > 1 ? t.sendFailingMany : t.sendFailing).replace("{hosts}", () => f.hosts.join(", ")) : "";
+  const misdirected = p.misdirected ? t.sendMisdirected.replace("{targets}", () => p.misdirected!.targets.join(", ")).replace("{nodes}", () => p.misdirected!.nodes.join(", ")) : "";
   const counters = f ? t.sendCounters.replace("{sends}", String(f.sends)).replace("{errors}", String(f.errors)).replace("{seconds}", String(f.seconds)) : "";
   return { failing, counters, misdirected };
 }
@@ -383,6 +386,12 @@ export function SettingsPage({ role }: { role: Role }): ReactElement {
       {showSettings && <div className="cols" id="settings-output">
         <section>
           <h2>{t.output}</h2>
+          {output?.unavailable && (
+            <div className="output-cut" role="alert">
+              <p className="error">⚠ {t.outputNetwork.failed(output.unavailable.bindAddress)} <small>({output.unavailable.error})</small></p>
+              <p>{t.outputNetwork.fix}</p>
+            </div>
+          )}
           {output && (
             <div className="row standby-bar">
               {output.standby ? (
@@ -412,6 +421,7 @@ export function SettingsPage({ role }: { role: Role }): ReactElement {
               {output.stats.discoveryError && <small className="warn"> ({output.stats.discoveryError})</small>}
             </p>
           )}
+          {output?.network && <OutputNetwork network={output.network} cut={Boolean(output.unavailable)} editable={routing} onSaved={load} />}
           <h2>{t.routes}</h2>
           {routing && <p className="hint">{t.routeHelp}</p>}
           {error && <p className="error">{error}</p>}

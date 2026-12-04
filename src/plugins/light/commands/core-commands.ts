@@ -2,11 +2,14 @@
  * Base commands: DMX console (park/release), blackout, output and Art-Net nodes.
  */
 import { isIPv4 } from "node:net";
+import { networkInterfaces } from "node:os";
 import { z } from "zod";
 import { CommandError, type CommandRegistry } from "./registry.js";
 import type { DmxEngine } from "../engine/dmx-engine.js";
 import type { OutputRouter, UniverseRoute } from "../output/output-router.js";
 import { portPath } from "../output/dmx-usb.js";
+import { subnetsOf } from "../output/subnet.js";
+import { BindFailurePolicySchema, type BindFailurePolicy, type OutputNetworkPatch } from "../light-config.js";
 import { say } from "../../../core/lang.js";
 import { MAX_ARTNET_PORT_ADDRESS } from "../../../core/input-limits.js";
 
@@ -19,14 +22,31 @@ function compact<T extends object>(o: T): { [K in keyof T]: Exclude<T[K], null> 
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null && v !== undefined && !(Array.isArray(v) && v.length === 0))) as { [K in keyof T]: Exclude<T[K], null> };
 }
 
+/** The output's start settings: what the running sockets use, what the machine config keeps for the next start. */
+export interface OutputNetworkSettings {
+  get(): { running: { bindAddress?: string }; saved: { bindAddress?: string; onBindFailure?: BindFailurePolicy } };
+  set(patch: OutputNetworkPatch): Promise<void>;
+}
+
 export function registerCoreCommands(
   reg: CommandRegistry,
   engine: DmxEngine,
   router: OutputRouter,
   setStandby: (on: boolean) => Promise<void> = async on => router.setStandby(on),
   setRoutes: (routes: UniverseRoute[]) => Promise<void> = async routes => router.setRoutes(routes),
+  network: OutputNetworkSettings = { get: () => ({ running: router.getConfig(), saved: router.getConfig() }), set: async () => { throw new CommandError("invalid", say("aucune configuration de la machine", "no machine configuration")); } },
 ): void {
   const routeCoverage = () => router.coverage();
+  const networkStatus = () => {
+    const { running, saved } = network.get();
+    return {
+      running: { ...(running.bindAddress === undefined ? {} : { bindAddress: running.bindAddress }) },
+      saved: { ...(saved.bindAddress === undefined ? {} : { bindAddress: saved.bindAddress }), onBindFailure: saved.onBindFailure ?? "muted" },
+      restartRequired: running.bindAddress !== saved.bindAddress,
+      addresses: [...new Set(subnetsOf(networkInterfaces()).map((s) => s.address))],
+    };
+  };
+  const unavailable = () => (router.failure ? { unavailable: router.failure } : {});
   reg.register({
     name: "dmx.get",
     title: "Lire un univers",
@@ -95,7 +115,7 @@ export function registerCoreCommands(
     title: "État de la sortie",
     titleEn: "Output status",
     description:
-      "Art-Net/sACN/DMX USB output: routes, where each universe actually goes now (destinations: node IPs, broadcast or multicast address), packets sent, errors, discovery state, foreignSources (other controllers sending Art-Net: seenAgoMs how long ago, lastSeen that moment as epoch ms), coverage (routes whose Art-Net port-address no node seen outputs: unheard; node ports no route feeds: unfed; routes sent to chosen nodes none of which answered discovery for a few polls while another node outputs their address: misdirected, with the nodes that do — a likely cause, the node may answer from another address; a broadcast target is never misdirected), sendHealth (sends and errors per target host over the last windowSeconds; failing = most sends failed, i.e. that host does not answer — detected from the operating system's send errors, which macOS gives for an unreachable link-local target and Linux may not), broadcast (the Art-Net broadcast address used), localBroadcasts (the broadcast addresses of the output's subnets — the bound interface's, else every interface's — 255.255.255.255 first: on such a subnet, only its broadcast is one, a .255 inside a wider subnet is a host), outOfSubnet (the node and target IPs on none of those subnets: unreachable without a router, do not retarget to them; absent when they judge nothing, a bound /32, and then any .255 is a broadcast), and the DMX USB interfaces in use (open, frames sent, error).",
+      "Art-Net/sACN/DMX USB output: routes, where each universe actually goes now (destinations: node IPs, broadcast or multicast address), packets sent, errors, discovery state, foreignSources (other controllers sending Art-Net: seenAgoMs how long ago, lastSeen that moment as epoch ms), coverage (routes whose Art-Net port-address no node seen outputs: unheard; node ports no route feeds: unfed; routes sent to chosen nodes none of which answered discovery for a few polls while another node outputs their address: misdirected, with the nodes that do — a likely cause, the node may answer from another address; a broadcast target is never misdirected), unavailable (present when the output could not bind its address at start: nothing is sent, whatever standby says), network (the bind address running, the one saved for the next start with onBindFailure, restartRequired, and this machine's IPv4 addresses; change with output.network), sendHealth (sends and errors per target host over the last windowSeconds; failing = most sends failed, i.e. that host does not answer — detected from the operating system's send errors, which macOS gives for an unreachable link-local target and Linux may not), broadcast (the Art-Net broadcast address used), localBroadcasts (the broadcast addresses of the output's subnets — the bound interface's, else every interface's — 255.255.255.255 first: on such a subnet, only its broadcast is one, a .255 inside a wider subnet is a host), outOfSubnet (the node and target IPs on none of those subnets: unreachable without a router, do not retarget to them; absent when they judge nothing, a bound /32, and then any .255 is a broadcast), and the DMX USB interfaces in use (open, frames sent, error).",
     right: "dashboards:view",
     readOnly: true,
     profiles: ["setup"],
@@ -105,6 +125,8 @@ export function registerCoreCommands(
       stats: router.stats,
       frames: engine.frames,
       standby: router.isStandby(),
+      ...unavailable(),
+      network: networkStatus(),
       foreignSources: router.foreignSources(),
       merging: router.registry.list().filter((n) => n.merging.length).map((n) => ({ ip: n.ip, shortName: n.shortName, portAddresses: n.merging })),
       coverage: routeCoverage(),
@@ -192,7 +214,28 @@ export function registerCoreCommands(
     schema: z.object({ on: z.boolean() }),
     run: async ({ on }) => {
       await setStandby(on);
-      return { standby: on, foreignSources: router.foreignSources().map((f) => f.ip) };
+      return { standby: on, ...unavailable(), foreignSources: router.foreignSources().map((f) => f.ip) };
+    },
+  });
+
+  reg.register({
+    name: "output.network",
+    title: "Adresse réseau de la sortie",
+    titleEn: "Output network address",
+    hints: "I",
+    changes: ["machine"],
+    description:
+      "Network settings of the output, kept in the machine config and used at the next start (the running output is not rebound): bindAddress, the IPv4 address of this machine the output is sent from (output.status → network.addresses; null: every interface), and onBindFailure, what a start does when that address cannot be bound: « muted » (default) starts the server with the output cut and the error in output.status → unavailable, « stop » fails the start.",
+    right: "commands:output",
+    profiles: ["setup"],
+    schema: z.object({
+      bindAddress: z.string().refine((ip) => isIPv4(ip), { error: () => say("adresse IPv4 attendue", "an IPv4 address is expected") }).nullable().optional(),
+      onBindFailure: BindFailurePolicySchema.optional(),
+    }),
+    run: async (patch) => {
+      if (patch.bindAddress === undefined && patch.onBindFailure === undefined) throw new CommandError("invalid", say("rien à changer : donner bindAddress ou onBindFailure", "nothing to change: give bindAddress or onBindFailure"));
+      await network.set(patch);
+      return networkStatus();
     },
   });
 

@@ -56,6 +56,7 @@ export function registerMcpResources(server: McpServer, { commands, runtime, ven
     const song = (await commands.invoke("song.state", {}, sys)) as { song?: string; section?: string };
     const parked = engine.parkedCount();
     const text = [
+      router.failure ? `Sortie COUPÉE : liaison à ${router.failure.bindAddress} impossible au démarrage, rien n'atteint les projecteurs (output.status ; corriger avec output.network puis redémarrer).` : "",
       router.isStandby() ? "Sortie EN VEILLE : rien n'atteint les projecteurs (une autre console tient peut-être la lumière)." : "",
       parked ? `${parked} canal(aux) FORCÉ(S) depuis la console DMX, par-dessus le show tant qu'ils ne sont pas relâchés.` : "",
       engine.isBlackout() ? "BLACKOUT actif." : "",

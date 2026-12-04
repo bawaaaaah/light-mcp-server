@@ -22,6 +22,7 @@ import { NodeRegistry, artnetDestinations, coverage, type ArtnetRoute, type Cove
 import { broadcastOf, isBroadcast, judgesReach, localBroadcasts, outOfSubnet, subnetsOf, type Subnet } from "./subnet.js";
 import { SACN_PORT, encodeSacnData, multicastGroup } from "./sacn.js";
 import { DmxUsbOutputs, portPath, type DmxUsbKind } from "./dmx-usb.js";
+import { bindUdp } from "../udp-bind.js";
 
 export interface UniverseRoute {
   universe: number; // 1-based internal universe
@@ -47,6 +48,12 @@ interface ReviewedRoute extends UnicastRoute {
   socket: ArtNetDatagramSocket;
   port: number;
   key: string;
+}
+
+/** A start that failed: the address asked, and what the system answered. */
+export interface OutputFailure {
+  bindAddress: string;
+  error: string;
 }
 
 /** Each explicit resume owns its own permission, including any datagrams awaiting a receipt. */
@@ -121,7 +128,11 @@ export class OutputRouter {
   /** Only an explicit resume may restore the former local route while ordinary output is muted. */
   private resumePermit?: ResumePermit;
   private outputStopped = false;
+  private startFailure?: OutputFailure;
   private routeRevision = 0;
+
+  /** Set while the last start failed: nothing is sent, by any protocol, until a start succeeds. */
+  get failure(): OutputFailure | undefined { return this.startFailure; }
 
   /** Changes on route and standby transitions, even when a change is reversed between frames. */
   get safetyRevision(): number { return this.routeRevision; }
@@ -230,33 +241,48 @@ export class OutputRouter {
 
   private createArtnetSocket(reuseAddr: boolean): Socket {
     this.artnetWriter = new ArtNetSocketOutput(lookup => createSocket({ type: "udp4", reuseAddr, lookup }));
-    return this.artnetWriter.socket;
+    return this.watchErrors(this.artnetWriter.socket, "Art-Net");
+  }
+
+  /** A socket error nobody listens to would stop the process: counted and said instead. */
+  private watchErrors(socket: Socket, protocol: string): Socket {
+    return socket.on("error", (err) => {
+      this.stats.errors += 1;
+      console.warn(`${protocol} socket error:`, err.message);
+    });
   }
 
   async start(options: { discovery?: boolean } = {}): Promise<void> {
     if (this.guardedChanges && this.artnet) throw new Error("Stop the current Art-Net output before rebinding");
     this.outputStopped = true;
+    this.startFailure = undefined;
     this.artnet = this.createArtnetSocket(true);
-    this.artnet.on("error", (err) => {
-      this.stats.errors += 1;
-      console.warn("Art-Net socket error:", err.message);
-    });
     this.artnet.on("message", (msg, rinfo) => {
       const reply = decodePollReply(msg);
       if (reply && this.registry.seen(reply, this.clock()) === "added") this.nodeListener?.({ added: this.registry.list().find((n) => n.ip === reply.ip) });
       if (!reply) this.received(msg, rinfo.address, rinfo.port);
     });
+    try {
+      await this.bindSockets(options.discovery !== false);
+    } catch (err) {
+      this.stop(); // nothing half open: no socket left to send from another address than the asked one
+      this.startFailure = { bindAddress: this.config.bindAddress ?? "0.0.0.0", error: (err as Error).message };
+      this.stats.discovery = "off";
+      delete this.stats.discoveryError;
+      throw err;
+    }
+    this.usb.setActive(!this.config.standby);
+    this.usb.use(this.usbRoutes());
+    this.outputStopped = false;
+  }
+
+  private async bindSockets(discovery: boolean): Promise<void> {
     const bindAddress = this.config.bindAddress ?? "0.0.0.0";
-    if (options.discovery !== false) {
+    const anyOr = bindAddress === "0.0.0.0" ? undefined : bindAddress;
+    if (discovery) {
       try {
-        await new Promise<void>((resolve, reject) => {
-          this.artnet!.once("error", reject);
-          this.artnet!.bind(this.artnetPort, bindAddress, () => {
-            this.artnet!.off("error", reject);
-            resolve();
-          });
-        });
-        this.artnet.setBroadcast(true);
+        await bindUdp(this.artnet!, this.artnetPort, bindAddress);
+        this.artnet!.setBroadcast(true);
         this.stats.discovery = "active";
         this.discoverySince = this.clock();
         this.poll();
@@ -266,22 +292,19 @@ export class OutputRouter {
         // Port 6454 busy: fall back to an ephemeral port, output only.
         this.stats.discovery = "unavailable";
         this.stats.discoveryError = (err as Error).message;
-        this.artnet.close();
+        this.artnet!.close();
         this.artnet = this.createArtnetSocket(false);
-        await new Promise<void>((resolve) => this.artnet!.bind(0, bindAddress === "0.0.0.0" ? undefined : bindAddress, resolve));
+        await bindUdp(this.artnet, 0, anyOr);
         this.artnet.setBroadcast(true);
       }
     } else {
-      await new Promise<void>((resolve) => this.artnet!.bind(0, bindAddress === "0.0.0.0" ? undefined : bindAddress, resolve));
-      this.artnet.setBroadcast(true);
+      await bindUdp(this.artnet!, 0, anyOr);
+      this.artnet!.setBroadcast(true);
     }
-    this.sacn = createSocket({ type: "udp4", reuseAddr: true });
-    await new Promise<void>((resolve) => this.sacn!.bind(0, bindAddress === "0.0.0.0" ? undefined : bindAddress, resolve));
+    this.sacn = this.watchErrors(createSocket({ type: "udp4", reuseAddr: true }), "sACN");
+    await bindUdp(this.sacn, 0, anyOr);
     if (bindAddress !== "0.0.0.0") this.sacn.setMulticastInterface(bindAddress);
     this.sacn.setMulticastTTL(8);
-    this.usb.setActive(!this.config.standby);
-    this.usb.use(this.usbRoutes());
-    this.outputStopped = false;
   }
 
   stop(): void {
@@ -447,6 +470,7 @@ export class OutputRouter {
 
   /** Where each routed universe goes now, by protocol: node IPs, the broadcast or the multicast address. */
   destinations(): { universe: number; artnet?: string[]; sacn?: string[] }[] {
+    if (this.startFailure) return [];
     return this.config.routes.map((r) => ({ universe: r.universe, ...(r.artnet ? { artnet: this.artnetHosts(r.artnet) } : {}), ...(r.sacn ? { sacn: sacnHosts(r.sacn) } : {}) }));
   }
 
@@ -605,6 +629,7 @@ export class OutputRouter {
   }
 
   private sendRoutedFrame(buffers: readonly Uint8Array[], nowMs: number, force: boolean): void {
+    if (this.startFailure) return; // nothing is counted as sent either
     let sentAny = false;
     const usbPorts = new Set<string>();
     for (const route of this.config.routes) {

@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { createSocket } from "node:dgram";
+import { createSocket, type Socket } from "node:dgram";
 import { decodeControl, decodeRtpMidi, encodeControl, encodeRtpMidi, rtpMidiBatches } from "../../../src/plugins/light/midi/rtp/applemidi.js";
 import { RtpMidiSession } from "../../../src/plugins/light/midi/rtp/session.js";
 
@@ -88,6 +88,27 @@ describe("RTP-MIDI session (loopback)", () => {
       expect(error?.message).to.match(/EADDRINUSE/);
     } finally {
       squatter.close();
+    }
+  });
+});
+
+describe("RTP-MIDI session: socket errors", () => {
+  type Sockets = { control: Socket; data: Socket };
+
+  it("survives an error on either socket instead of stopping the process", async () => {
+    const session = new RtpMidiSession({ name: "A", port: 0, host: "127.0.0.1" });
+    await session.start();
+    const { control, data } = session as unknown as Sockets;
+    const warn = console.warn;
+    const said: unknown[][] = [];
+    console.warn = (...args: unknown[]) => void said.push(args);
+    try {
+      expect(() => control.emit("error", new Error("control down"))).not.to.throw();
+      expect(() => data.emit("error", new Error("data down"))).not.to.throw();
+      expect(said.map((a) => a.join(" ")).join()).to.contain("control down").and.contain("data down");
+    } finally {
+      console.warn = warn;
+      session.stop();
     }
   });
 });

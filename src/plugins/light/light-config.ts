@@ -14,11 +14,26 @@ const RouteSchema = z.object({
   usb: z.object({ path: z.string().min(1).transform((p) => portPath(p)), kind: z.enum(["open", "pro"]) }).optional(),
 });
 
+/**
+ * What the start does when the output cannot bind the address asked: « muted » (the default, also when absent) starts the
+ * server with the output cut, so the address can be corrected in the interface; « stop » fails the start.
+ */
+export const BindFailurePolicySchema = z.enum(["muted", "stop"]);
+export type BindFailurePolicy = z.infer<typeof BindFailurePolicySchema>;
+
+/** The network settings of the output read at start only: kept for the next start, never applied to the running sockets. */
+export interface OutputNetworkPatch {
+  /** null: every interface. */
+  bindAddress?: string | null;
+  onBindFailure?: BindFailurePolicy;
+}
+
 export const LightConfigSchema = z.object({
   universes: z.number().int().min(1).max(16).default(4),
   output: z
     .object({
       bindAddress: z.string().optional(),
+      onBindFailure: BindFailurePolicySchema.optional(),
       artSync: z.boolean().optional(),
       sourceName: z.string().optional(),
       /** Tests only: another Art-Net port, out of reach of the real consoles and nodes. */
@@ -158,6 +173,23 @@ export class ConfigCell {
         throw error;
       }
     });
+  }
+
+  /**
+   * The output's start settings. The policy is only read at start, so it is also taken by the live config; the address
+   * is staged: the running sockets keep theirs until the restart.
+   */
+  configureOutputNetwork({ bindAddress, onBindFailure }: OutputNetworkPatch): Promise<void> {
+    if (onBindFailure !== undefined) this.put({ ...this.value, output: { ...this.value.output, onBindFailure } });
+    if (bindAddress !== undefined) {
+      const output = { ...this.persisted().output };
+      if (bindAddress === null) delete output.bindAddress;
+      else output.bindAddress = bindAddress;
+      if (isDeepStrictEqual(output, this.value.output)) delete this.pending.output;
+      else this.pending.output = output;
+      this.writeRevision++;
+    }
+    return this.save();
   }
 
   /** Keep the live policy until the write succeeds. Other saves see the result in queue order. */

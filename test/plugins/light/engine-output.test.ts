@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { createSocket, type Socket } from "node:dgram";
 import { decodeDmx, decodePollReply, encodeDmx, encodePollReply, portAddress } from "../../../src/plugins/light/output/artnet.js";
 import { OutputRouter } from "../../../src/plugins/light/output/output-router.js";
 import { MISDIRECTED_GRACE_MS, NodeRegistry, artnetDestinations, coverage } from "../../../src/plugins/light/output/artnet-discovery.js";
@@ -293,4 +294,67 @@ describe("the router's nodes and clock", () => {
     router.setRoutes([]);
     expect(dates().has(1)).to.equal(false);
   });
+});
+
+describe("output sockets: errors never stop the process", () => {
+  const loopback = () => [{ address: "127.0.0.1", netmask: "255.0.0.0" }];
+  const sockets = (router: OutputRouter) => router as unknown as { artnet?: Socket; sacn?: Socket };
+  const quietly = async (fn: () => Promise<void>) => {
+    const warn = console.warn;
+    console.warn = () => undefined;
+    try {
+      await fn();
+    } finally {
+      console.warn = warn;
+    }
+  };
+
+  it("survives an error on the sACN socket", async () => {
+    const router = new OutputRouter({ bindAddress: "127.0.0.1", routes: [] }, undefined, undefined, loopback);
+    await router.start({ discovery: false });
+    await quietly(async () => {
+      try {
+        expect(() => sockets(router).sacn!.emit("error", new Error("sacn down"))).not.to.throw();
+        expect(router.stats.errors).to.equal(1);
+      } finally {
+        router.stop();
+      }
+    });
+  });
+
+  it("survives an error on the output-only socket taken when the Art-Net port is busy", async () => {
+    const squatter = createSocket("udp4");
+    await new Promise<void>((resolve) => squatter.bind(0, "127.0.0.1", resolve));
+    const router = new OutputRouter({ bindAddress: "127.0.0.1", artnetPort: squatter.address().port, routes: [] }, undefined, undefined, loopback);
+    await quietly(async () => {
+      try {
+        await router.start();
+        expect(router.stats.discovery).to.equal("unavailable");
+        const before = router.stats.errors;
+        expect(() => sockets(router).artnet!.emit("error", new Error("art-net down"))).not.to.throw();
+        expect(router.stats.errors).to.equal(before + 1);
+      } finally {
+        router.stop();
+        squatter.close();
+      }
+    });
+  });
+
+  for (const discovery of [true, false]) {
+    it(`rejects start when the bind address is not this machine's (discovery ${discovery})`, async () => {
+      // a documentation address (RFC 5737): the bind fails, nothing is sent
+      const router = new OutputRouter({ bindAddress: "192.0.2.1", artnetPort: 16454, routes: [] }, undefined, undefined, loopback);
+      await quietly(async () => {
+        let timer: NodeJS.Timeout | undefined;
+        const outcome = await Promise.race([
+          router.start({ discovery }).then(() => "started", (err: NodeJS.ErrnoException) => err.code),
+          new Promise((resolve) => void (timer = setTimeout(resolve, 1000, "hung"))),
+        ]);
+        clearTimeout(timer);
+        expect(outcome).to.equal("EADDRNOTAVAIL");
+        expect(sockets(router).artnet).to.equal(undefined);
+        expect(() => router.stop()).not.to.throw();
+      });
+    });
+  }
 });
