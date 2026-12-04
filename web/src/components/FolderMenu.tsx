@@ -42,7 +42,7 @@ export function FolderMenu({ folder, at, onChanged, onClose, returnFocus }: { fo
           <button onClick={() => (setMode("sub"), setName(`${folder}/`))}>
             {t.newSub}
           </button>
-          <button className="danger" onClick={() => void askConfirm(t, t.disbandFolderConfirm.replace("{name}", folder), { danger: true, yes: t.disbandFolder }).then((yes) => yes && act(cmd("show.folder.delete", { folder })))}>
+          <button className="danger" onClick={() => void askConfirm(t, t.disbandFolderConfirm.replace("{name}", () => folder), { danger: true, yes: t.disbandFolder }).then((yes) => yes && act(cmd("show.folder.delete", { folder })))}>
             {t.disbandFolder}
           </button>
         </div>

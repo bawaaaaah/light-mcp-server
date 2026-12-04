@@ -45,7 +45,7 @@ export function ThemePicker({ themes, chosen, onChange, title, help, loading = f
         {chosen.map((c) => (
           <li key={c} className={themeOf(themes, c) ? "chip" : "chip free"}>
             <span>{chipLabel(c)}</span>
-            <button type="button" aria-label={t.themeRemove.replace("{name}", chipLabel(c))} onClick={() => removeChip(c)}>
+            <button type="button" aria-label={t.themeRemove.replace("{name}", () => chipLabel(c))} onClick={() => removeChip(c)}>
               ×
             </button>
           </li>
@@ -115,7 +115,7 @@ export function ThemePicker({ themes, chosen, onChange, title, help, loading = f
       </ul>
       {free && (
         <button type="button" className="theme-add" onClick={addFree}>
-          {t.themeAdd.replace("{text}", quoted(t, query.trim()))}
+          {t.themeAdd.replace("{text}", () => quoted(t, query.trim()))}
         </button>
       )}
       {shown.length === 0 && !free && query.trim() !== "" && <p className="hint">{t.noMatch}</p>}

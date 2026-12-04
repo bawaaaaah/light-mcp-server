@@ -516,7 +516,7 @@ function ReplaceDialog({ file, name = file.name, onClose, onDone }: { file: File
     setError("");
     setChoosing({ name: review.args.name, base64: review.args.base64 });
   } : undefined;
-  const title = l.importReplaceTitle.replace("{file}", name);
+  const title = l.importReplaceTitle.replace("{file}", () => name);
   return (
     <Modal label={title} className="narrow library-dialog" onClose={onClose}>
       <h3>{title}</h3>

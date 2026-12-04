@@ -53,7 +53,7 @@ export function Proposals({ onChanged }: { onChanged: () => void }): ReactElemen
     setNotice("");
     void cmd<{ warnings?: string[] }>(name, { id, ...pass }).then(
       (r) => {
-        if (r?.warnings?.length) setNotice(t.fixtureMode.undoWarnings.replace("{list}", r.warnings.join(" ; ")));
+        if (r?.warnings?.length) setNotice(t.fixtureMode.undoWarnings.replace("{list}", () => r.warnings!.join(" ; ")));
         load();
         onChanged();
       },

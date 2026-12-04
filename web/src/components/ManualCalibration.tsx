@@ -479,6 +479,13 @@ export function ManualCalibration({
   /** A measure or an application on its way: a double press sends once (aria-disabled: the button keeps the focus). */
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  /** A write of the correction pad on its way: aiming, measuring and applying wait for it, never overtaking it. */
+  const [padPending, setPadPending] = useState(false);
+  const padPendingRef = useRef(false);
+  const onPadPending = useCallback((pending: boolean) => {
+    padPendingRef.current = pending;
+    setPadPending(pending);
+  }, []);
   /** The axes given a stop while the head is frozen hard: the output does not hold it there until it is unfrozen. */
   const [stopWhileFrozen, setStopWhileFrozen] = useState<Axis[]>([]);
   /** Per section, the server's last refusal: said where the operator is working. */
@@ -631,7 +638,7 @@ export function ManualCalibration({
   };
 
   const correct = async (apply: boolean) => {
-    if (busyRef.current) {
+    if (busyRef.current || padPendingRef.current) {
       return;
     }
     busyRef.current = true;
@@ -738,7 +745,7 @@ export function ManualCalibration({
           {m.padTitle}
         </h4>
         <div className="row actions">
-          <button ref={aimButton} type="button" className={aimedOnce ? "" : "primary"} disabled={frozenHard || !markValid} onClick={() => void aim()}>
+          <button ref={aimButton} type="button" className={aimedOnce ? "" : "primary"} disabled={frozenHard || !markValid} aria-disabled={padPending || undefined} onClick={() => { if (!padPendingRef.current) void aim(); }}>
             {aimedOnce ? m.aimAgain : m.aim}
           </button>
           {travel && <SegmentedRadio label={m.span} options={SPAN_OPTIONS} value={spanNow} onChange={setSpan} />}
@@ -757,7 +764,7 @@ export function ManualCalibration({
         )}
         {travel && travel.finerModes.length > 0 && fixture && (
           <div className="manual-finer" data-testid="manual-finer">
-            <p className="warn">{m.finer.replace("{modes}", travel.finerModes.map((x) => quoted(t, x)).join(", "))}</p>
+            <p className="warn">{m.finer.replace("{modes}", () => travel.finerModes.map((x) => quoted(t, x)).join(", "))}</p>
             <details>
               <summary>{m.changeMode}</summary>
               <DmxModeSection fixture={fixture} onSaved={reload} requireStandby={standbyOnly === true} onOutputLive={onOutputLive} />
@@ -766,7 +773,7 @@ export function ManualCalibration({
         )}
         {padSpan ? (
           <div className="calibration-pad">
-            <XyPad fixture={head} label={name} onError={(msg) => say("aim", msg)} span={padSpan} requireStandby={standbyOnly === true} onOutputLive={onOutputLive} />
+            <XyPad fixture={head} label={name} onError={(msg) => say("aim", msg)} span={padSpan} requireStandby={standbyOnly === true} onOutputLive={onOutputLive} onWritePending={onPadPending} />
           </div>
         ) : (
           <p className="hint">{m.notAimed}</p>
@@ -782,11 +789,11 @@ export function ManualCalibration({
         <h4 id={`manual-correct-${head}`}>{m.correct}</h4>
         <p className="hint">{m.correctHelp}</p>
         <div className="row actions">
-          <button type="button" disabled={frozenHard || !aimedOnce || !markValid} aria-disabled={busy || undefined} aria-busy={busy || undefined} onClick={() => void correct(false)}>
+          <button type="button" disabled={frozenHard || !aimedOnce || !markValid} aria-disabled={busy || padPending || undefined} aria-busy={busy || undefined} onClick={() => void correct(false)}>
             {m.measure}
           </button>
           {preview && !preview.applied && !stale && (
-            <button type="button" className={smallGap ? "" : "primary"} disabled={frozenHard} aria-disabled={busy || undefined} aria-busy={busy || undefined} onClick={() => void correct(true)}>
+            <button type="button" className={smallGap ? "" : "primary"} disabled={frozenHard} aria-disabled={busy || padPending || undefined} aria-busy={busy || undefined} onClick={() => void correct(true)}>
               {t.apply}
             </button>
           )}
@@ -923,7 +930,7 @@ export function ManualCalibration({
           </div>
           {(keeping.length > 0 || (scope === "model" && travel.model && travel.modesKeepingTravel.length > 0)) && (
             <p className="hint" data-testid="manual-keeping">
-              {m.travelKeeping.replace("{modes}", (keeping.length ? keeping : travel.modesKeepingTravel).map((x) => quoted(t, x)).join(", "))}
+              {m.travelKeeping.replace("{modes}", () => (keeping.length ? keeping : travel.modesKeepingTravel).map((x) => quoted(t, x)).join(", "))}
             </p>
           )}
           {errors.travel && (

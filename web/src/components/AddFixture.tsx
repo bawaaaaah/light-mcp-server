@@ -87,7 +87,7 @@ export function AddFixture({ library, fixtures, onPatched, onError }: { library:
         </button>
       </div>
       <p id="add-fixture-state" className={clash.length ? "warn add-fixture-clash" : "hint"} aria-live="polite">
-        {missing || (clash.length ? t.lieu.overlapNow.replace("{span}", span).replace("{list}", clash.map((f) => f.name).join(", ")) : needName ? t.lieu.needName : "")}
+        {missing || (clash.length ? t.lieu.overlapNow.replace("{span}", span).replace("{list}", () => clash.map((f) => f.name).join(", ")) : needName ? t.lieu.needName : "")}
       </p>
       {/* QLC+'s built-in generic dimmer has no file to export */}
       {def && hasQxfFile(def.manufacturer, def.model) && <QxfExport key={draft.def} target={{ manufacturer: def.manufacturer, model: def.model }} />}

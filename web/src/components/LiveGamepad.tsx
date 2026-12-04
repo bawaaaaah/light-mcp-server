@@ -295,7 +295,7 @@ export function LiveGamepad({ generation, show, role }: { generation: string; sh
                   <button className="primary" disabled={!loaded || !validDraft?.success || !validTargets(draft) || conflictingZoom(draft)} type="submit">{t.saveScene}</button>
                   <button type="button" onClick={() => setDraft(undefined)}>{t.cancel}</button>
                   {scene?.id === draft.id && <button type="button" onClick={() => {
-                    void ask(t.deleteQuestion.replace("{name}", scene.name), { danger: true, yes: t.deleteScene }).then((yes) => {
+                    void ask(t.deleteQuestion.replace("{name}", () => scene.name), { danger: true, yes: t.deleteScene }).then((yes) => {
                       if (!yes) return;
                       setStoredScenes(scenes.filter(({ id }) => id !== scene.id));
                       setDraft(undefined);

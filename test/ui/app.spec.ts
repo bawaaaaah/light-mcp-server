@@ -14387,3 +14387,200 @@ test.describe("Show, Songs and Notes review", () => {
     // the teardown above takes it off the stage and out of the list, and checks it
   });
 });
+
+// ---- writes and reads that overtake each other, and typed names said as typed
+
+test("manual calibration: nothing is aimed, measured nor applied while a write of the correction pad is on its way", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await login(page);
+  const spot = await calSetup(page);
+  const aims = calCalls(page, "position.aim");
+  const corrections = calCalls(page, "calibration.correct");
+  let open: () => void = () => undefined;
+  try {
+    const box = await calOpenManual(page);
+    const pad = box.locator(".calibration-pad .xy .pad");
+    const aim = box.getByRole("button", { name: "Viser de nouveau" });
+    const measure = box.getByRole("button", { name: "Mesurer l'écart" });
+    const apply = box.getByRole("button", { name: "Appliquer" });
+    await expect.poll(() => calManual(page)).not.toBeNull();
+    await pad.focus();
+    const center = (await calManual(page))!;
+    await pad.press("ArrowRight");
+    await expect.poll(async () => (await calManual(page))!.pan).not.toBe(center.pan);
+    await page.waitForTimeout(1200); // the page has read the head back: the gap measured now is not stale
+    await measure.click();
+    await expect(apply).toBeEnabled();
+    const gate = new Promise<void>((resolve) => { open = resolve; });
+    await page.route("**/api/plugins/light/commands/position.set", async (route) => {
+      await gate;
+      await route.continue();
+    });
+    const wrote = page.waitForRequest("**/api/plugins/light/commands/position.set");
+    await pad.press("ArrowRight");
+    await wrote;
+    const before = { aims: aims(), corrections: corrections() };
+    for (const button of [apply, measure, aim]) {
+      await expect(button).toBeDisabled();
+      await button.dispatchEvent("click"); // aria-disabled: a finger presses it anyway
+    }
+    await page.waitForTimeout(300);
+    expect({ aims: aims(), corrections: corrections() }).toEqual(before);
+    // another height, another mark: the pad goes away with its write still out, and the buttons come back once it lands
+    await box.getByLabel("Hauteur z (m)").fill("0,5");
+    await expect(box.locator(".calibration-pad")).toHaveCount(0);
+    const first = box.getByRole("button", { name: "Viser le repère" });
+    await expect(first).toBeDisabled();
+    open();
+    await expect(first).toBeEnabled();
+  } finally {
+    open();
+    await page.unrouteAll({ behavior: "wait" });
+    await calRestore(page, spot);
+  }
+});
+
+test("motion heads: a first read of a pad's heads that failed on the server is tried again", async ({ page }) => {
+  await login(page);
+  await openPage(page, "Réglages");
+  await expect(page.locator(".xy")).toHaveCount(0);
+  let down = true;
+  let failed = 0;
+  let answered = 0;
+  // every read fails as behind a proxy while the page settles; the link stays up and no command is sent
+  await page.route("**/api/plugins/light/commands/position.list", async (route) => {
+    if (down) {
+      failed++;
+      await route.fulfill({ status: 502, contentType: "text/plain", body: "bad gateway" });
+      return;
+    }
+    answered++;
+    await route.continue();
+  });
+  try {
+    await openPage(page, "Live");
+    const xy = page.locator(".cell .xy").first();
+    await expect(xy).toBeVisible();
+    await expect.poll(() => failed).toBeGreaterThan(0);
+    await page.waitForTimeout(1500);
+    await expect(xy.getByTestId("xy-sent-dot")).toHaveCount(0);
+    down = false;
+    await expect(xy.getByTestId("xy-sent-dot").first()).toBeVisible({ timeout: 6000 });
+    expect(answered).toBeGreaterThan(0);
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  }
+});
+
+test("motion lock: a read of the state made before a freeze never writes over it", async ({ page }) => {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let held = 0;
+  let delivered = 0;
+  // every read of the state is answered by the server at once (before the freeze) and delivered late
+  await page.route("**/api/plugins/light/state", async (route) => {
+    const response = await route.fetch();
+    held++;
+    await gate;
+    await route.fulfill({ response });
+    delivered++;
+  });
+  const main = page.getByTestId("motion-lock-bar").locator(".motion-lock-main");
+  try {
+    await login(page);
+    await expect.poll(() => held).toBeGreaterThan(0);
+    await page.waitForTimeout(1500); // the live link is up and its topics taken
+    await asDesk(page, "motion.freeze", { level: "soft" });
+    await expect(main).toHaveText("🔒 Figées"); // heard on the topic, no read delivered yet
+    // the server says a change again within a second (its periodic look at the state): after that the topic stays silent
+    await page.waitForTimeout(2000);
+    expect(delivered).toBe(0);
+    const stale = held;
+    release();
+    await expect.poll(() => delivered).toBeGreaterThanOrEqual(stale);
+    await page.waitForTimeout(500);
+    await expect(main).toHaveText("🔒 Figées");
+  } finally {
+    release();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await asDesk(page, "motion.unfreeze");
+  }
+});
+
+/** A name holding what String.replace reads as « the placeholder » and « what follows it » when given as a string. */
+const ODD_NAME = "Prix $& $'";
+
+test("a folder is named as typed in the question that disbands it", async ({ page }) => {
+  await login(page);
+  const canvas = ((await api(page, "venue.canvas.list")) as { id: string }[])[0]!.id;
+  await api(page, "look.put", { look: folderLook("odd-folder", "Look rangé", [`dossier:${ODD_NAME}`], canvas) });
+  try {
+    await openPage(page, "Show", true);
+    await page.locator("tr.group-row", { hasText: "Prix" }).click({ button: "right" });
+    await page.getByRole("dialog", { name: "Dossier", exact: true }).getByRole("button", { name: "Dissoudre" }).click();
+    await expect(page.locator(".ask-confirm")).toContainText(`le dossier « ${ODD_NAME} » et`);
+  } finally {
+    await api(page, "look.delete", { id: "odd-folder", force: true });
+  }
+});
+
+test("live: a channel fader's ranges are named after the fader as typed", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await login(page);
+  await api(page, "venue.fixture.put", { fixture: modePar() });
+  await api(page, "fader.put", { fader: { id: "odd-fader", name: ODD_NAME, channels: [{ fixture: "mode-par", offset: 4 }], level: 0.2 } });
+  await api(page, "dashboard.put", { dashboard: { id: "odd-live", name: "Noms", columns: 12, widgets: [{ id: "odd", kind: "channel-fader", target: "odd-fader", x: 0, y: 0, w: 3, h: 4 }] } });
+  try {
+    await page.reload();
+    await page.locator(".dash-top .bar .tab", { hasText: "Noms" }).click();
+    await expect(page.locator('[data-widget="odd"] ol.range-ladder')).toHaveAttribute("aria-label", `Plages de ${ODD_NAME}`);
+  } finally {
+    await api(page, "dashboard.delete", { id: "odd-live", force: true });
+    await api(page, "fader.delete", { id: "odd-fader", force: true });
+    await api(page, "venue.fixture.delete", { id: "mode-par", force: true });
+  }
+});
+
+test("venue: the patch form names the appareil in the way as typed", async ({ page }) => {
+  await login(page);
+  await api(page, "venue.fixture.put", { fixture: modePar({ id: "odd-par", name: ODD_NAME, address: 300 }) });
+  try {
+    await openPage(page, "Lieu");
+    const form = page.locator("section", { has: page.getByRole("heading", { name: "Ajouter un appareil" }) });
+    await form.getByRole("searchbox", { name: "Rechercher", exact: true }).fill("Mode Par");
+    await form.getByRole("combobox", { name: "Définition" }).selectOption("Test|Mode Par");
+    await form.getByRole("region", { name: "Mode", exact: true }).getByRole("button", { name: /^6 Channel/ }).click();
+    await form.getByRole("spinbutton", { name: "Univers" }).fill("2");
+    await form.getByRole("spinbutton", { name: "Adresse" }).fill("300");
+    await expect(form.locator("#add-fixture-state")).toContainText(ODD_NAME);
+  } finally {
+    await api(page, "venue.fixture.delete", { id: "odd-par", force: true });
+  }
+});
+
+test("venue plan: the panel names the look holding a channel higher as typed", async ({ page }) => {
+  await login(page, "9999");
+  await api(page, "venue.fixture.put", { fixture: modePar({ position: { x: 2, y: 1, z: 4 } }) });
+  const canvas = ((await api(page, "venue.canvas.list")) as { id: string }[])[0]!.id;
+  await api(page, "look.put", { look: { id: "odd-hold", name: ODD_NAME, canvas, technique: { kind: "plat", color: "#000000" }, channels: { targets: [{ fixture: "mode-par", offset: 4 }], steps: [[230]] } } });
+  try {
+    await openPage(page, "Lieu");
+    await page.evaluate('document.querySelector(".stage-plan")?.scrollIntoView({ block: "center" })');
+    const body = page.locator('.stage-plan g.fixture[data-fixture="mode-par"]').first();
+    const box = (await body.boundingBox())!;
+    for (const [fx, fy] of [[0.5, 0.5], [0.85, 0.85], [0.15, 0.15]]) {
+      await body.click({ position: { x: box.width * fx!, y: box.height * fy! }, timeout: 1500 }).catch(() => undefined);
+      if (await page.locator(".fixture-panel").isVisible()) break;
+    }
+    const panel = page.locator(".fixture-panel");
+    await api(page, "look.go", { id: "odd-hold" });
+    await panel.getByRole("button", { name: /^Program : / }).click();
+    await page.getByRole("dialog", { name: /^Program — / }).getByRole("button", { name: /^Auto 1/ }).click();
+    await expect(panel.getByRole("status").filter({ hasText: "plus haut" })).toContainText(`« ${ODD_NAME} » tient ce canal`);
+  } finally {
+    await api(page, "look.stop", { id: "odd-hold" });
+    await api(page, "look.delete", { id: "odd-hold", force: true });
+    for (const f of (await api(page, "fader.list")) as { id: string; channels: { fixture: string }[] }[]) if (f.channels.some((c) => c.fixture === "mode-par")) await api(page, "fader.delete", { id: f.id, force: true });
+    await api(page, "venue.fixture.delete", { id: "mode-par", force: true });
+  }
+});

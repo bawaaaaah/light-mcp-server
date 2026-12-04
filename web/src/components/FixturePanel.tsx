@@ -236,13 +236,13 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
         const below = r.blackout
           ? t.fixtureMode.blackout
           : [
-              r.dcas?.length === 1 ? t.fixtureMode.dosedBy.replace("{dca}", r.dcas[0]!) : r.dcas?.length ? t.fixtureMode.dosedByMany.replace("{list}", r.dcas.map((d) => quoted(t, d)).join(", ")) : "",
+              r.dcas?.length === 1 ? t.fixtureMode.dosedBy.replace("{dca}", () => r.dcas![0]!) : r.dcas?.length ? t.fixtureMode.dosedByMany.replace("{list}", () => r.dcas!.map((d) => quoted(t, d)).join(", ")) : "",
               r.grandMaster !== undefined ? t.fixtureMode.grandMasterBelow.replace("{n}", String(Math.round(r.grandMaster * 100))) : "",
-              r.clamps?.length ? t.fixtureMode.boundBy.replace("{rules}", r.clamps.map((x) => quoted(t, x.name ?? x.rule)).join(", ")) : "",
+              r.clamps?.length ? t.fixtureMode.boundBy.replace("{rules}", () => r.clamps!.map((x) => quoted(t, x.name ?? x.rule)).join(", ")) : "",
             ]
               .filter(Boolean)
               .join(" ");
-        setAsked((a) => ({ ...a, [c.offset]: { min: v.min, max: v.max, above: heldBy ? t.fixtureMode.heldBy.replace("{who}", heldBy) : "", below } }));
+        setAsked((a) => ({ ...a, [c.offset]: { min: v.min, max: v.max, above: heldBy ? t.fixtureMode.heldBy.replace("{who}", () => heldBy) : "", below } }));
       })
       .catch((e: Error) => onError(e.message));
   };
@@ -288,7 +288,7 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
       <div key={c.offset} className="fader" style={c.color ? ({ "--wc": c.color } as CSSProperties) : undefined}>
         {c.modes?.length
           ? (() => {
-              const text = t.fixtureMode.pick.replace("{channel}", c.name).replace("{mode}", actual === undefined ? "…" : shown);
+              const text = t.fixtureMode.pick.replace("{channel}", () => c.name).replace("{mode}", () => actual === undefined ? "…" : shown);
               return (
                 <button
                   type="button"
@@ -317,7 +317,7 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
           interactive={true}
           onChange={(v) => setChannelLevel(c, v)}
           ranges={c.ranges}
-          rangesLabel={t.fixtureMode.ranges.replace("{channel}", c.name)}
+          rangesLabel={t.fixtureMode.ranges.replace("{channel}", () => c.name)}
           {...(c.ceiling === undefined ? {} : { describedBy: `ceiling-${fixture.id}-${c.offset}` })}
         >
           {c.ceiling !== undefined && <span className="mark cap" aria-hidden style={{ bottom: `${(c.ceiling / 255) * 100}%` }} />}

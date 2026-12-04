@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { lightState, type MotionLockSummary } from "../api";
+import { followTopic } from "../topic-state";
 import { control } from "../ws";
 
 /** « Figer les lyres » as every control shows it (T26): the lock's levels and the installed moving heads. */
@@ -27,11 +28,8 @@ function take(state: StatePayload): void {
 function start(): void {
   if (started) return;
   started = true;
-  control.subscribe("light:state", (data) => take(data as StatePayload));
-  const read = () => void lightState().then(take, () => undefined);
-  // the topic only speaks on a change: read once now, and again whenever the link comes back
-  control.onStatus((up) => up && read());
-  read();
+  // the topic only speaks on a change: read once now and whenever the link comes back; never over a newer word
+  followTopic<StatePayload>({ control }, "light:state", lightState, take);
 }
 
 function subscribe(listener: () => void): () => void {

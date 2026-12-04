@@ -309,9 +309,9 @@ export function FixtureMenu({
         )}
         {movePlan && movePlan.generation === generation && (
           <div className="mode-plan" role="region" aria-label={t.fixtureMoveScope}>
-            <small className="warn">{t.fixtureMoveShared.replace("{list}", movePlan.sharedWith.join(", "))}</small>
+            <small className="warn">{t.fixtureMoveShared.replace("{list}", () => movePlan.sharedWith.join(", "))}</small>
             {movePlan.warnings.map((message) => <small className="warn" key={message}>{message}</small>)}
-            <small className="hint">{t.fixtureMoveCopy.replace("{stopped}", movePlan.stopped.length ? ` (${movePlan.stopped.join(", ")})` : "")}</small>
+            <small className="hint">{t.fixtureMoveCopy.replace("{stopped}", () => movePlan.stopped.length ? ` (${movePlan.stopped.join(", ")})` : "")}</small>
             <div className="mode-actions">
               <button ref={copyMoveButton} disabled={moving} onClick={() => void move("copy")}>{t.fixtureMode.sharedCopy}</button>
               <button disabled={moving} onClick={() => void move("all")}>{t.fixtureMode.sharedAll}</button>

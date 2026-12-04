@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, cmd } from "../api";
+import { RETRY_MS } from "../command-store";
 import { control } from "../ws";
 import type { Position } from "../../../src/plugins/light/engine/move";
 import type { HeadMotionEntry } from "../../../src/plugins/light/show/motion-report";
@@ -57,6 +58,8 @@ class MotionHeadsStore {
   private motionSequence = 0;
   private gestureUntil = 0;
   private timer: number | undefined;
+  /** Set while a scope never read yet waits to be asked again. */
+  private retry: number | undefined;
   private stopTopic: (() => void) | undefined;
   private stopCommands: (() => void) | undefined;
   private stopStatus: (() => void) | undefined;
@@ -86,7 +89,8 @@ class MotionHeadsStore {
       }
       this.generation += 1;
       if (this.timer !== undefined) window.clearTimeout(this.timer);
-      this.timer = undefined;
+      if (this.retry !== undefined) window.clearTimeout(this.retry);
+      this.timer = this.retry = undefined;
       this.queue.clear();
       this.scopes.clear();
       this.heads.clear();
@@ -168,6 +172,16 @@ class MotionHeadsStore {
     for (const [key, scope] of this.scopes) this.enqueue({ key: `scope:${key}`, target: scope.target, scope });
   }
 
+  /** A first read that failed is tried again, or its pads would stay without heads until something else happens. */
+  private retryUnloaded(): void {
+    if (this.retry !== undefined) return;
+    this.retry = window.setTimeout(() => {
+      this.retry = undefined;
+      for (const [key, scope] of this.scopes) if (!scope.loaded) this.enqueue({ key: `scope:${key}`, target: scope.target, scope });
+      this.pump();
+    }, RETRY_MS);
+  }
+
   private enqueue(job: ReadJob): void {
     this.queue.set(job.key, job);
   }
@@ -216,7 +230,7 @@ class MotionHeadsStore {
           // Only a refusal (4xx) says so: a network drop or a server error leaves the heads shown until a later read.
           job.scope.ids.clear();
           job.scope.loaded = true;
-        }
+        } else if (job.scope && !job.scope.loaded) this.retryUnloaded();
         // Otherwise a later topic, command, reconnect or active poll retries; no unhandled rejection reaches the UI.
       })
       .finally(() => {

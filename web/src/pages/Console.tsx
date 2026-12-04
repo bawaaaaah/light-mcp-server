@@ -163,7 +163,7 @@ function WhyPanel({ why, fn, onClose, onError, onRelease }: { why: Explain; /** 
         )}
         {why.ceiling && (
           <li className="why-ceiling">
-            {(why.ceiling.above ? t.whyCeiling.replace("{above}", why.ceiling.above) : t.whyCeilingPlain).replace("{value}", String(why.ceiling.value))}
+            {(why.ceiling.above ? t.whyCeiling.replace("{above}", () => why.ceiling!.above!) : t.whyCeilingPlain).replace("{value}", String(why.ceiling.value))}
           </li>
         )}
         {why.track && <li className="why-track">{why.track === "fade" ? t.whyTrackFade : t.whyTrackJump}</li>}
@@ -185,7 +185,7 @@ function WhyPanel({ why, fn, onClose, onError, onRelease }: { why: Explain; /** 
             {/* a claim handed back is not masked by whoever holds the axis now: it is simply released */}
             {m.released
               ? `${motionOwner(t, maskedLayer(m.owner), m.owner, m.name)} — ${t.whyMotionReleased}`
-              : t.whyMotionMasked.replace("{who}", motionOwner(t, maskedLayer(m.owner), m.owner, m.name)).replace("{by}", motionOwner(t, why.motion!.layer, why.motion!.owner, why.motion!.name))}
+              : t.whyMotionMasked.replace("{who}", () => motionOwner(t, maskedLayer(m.owner), m.owner, m.name)).replace("{by}", () => motionOwner(t, why.motion!.layer, why.motion!.owner, why.motion!.name))}
           </li>
         ))}
         {why.undosed && !why.wheel && <li className="why-undosed">{why.ceiling ? t.whyUndosedFunction : t.whyUndosed}</li>}
@@ -225,7 +225,7 @@ function WhyPanel({ why, fn, onClose, onError, onRelease }: { why: Explain; /** 
         ))}
         {why.clamps.map((c, i) => (
           <li key={i} className="warn">
-            {t.whyClamp.replace("{rule}", c.name ?? c.rule).replace("{from}", String(c.from)).replace("{to}", String(c.to))}
+            {t.whyClamp.replace("{rule}", () => c.name ?? c.rule).replace("{from}", String(c.from)).replace("{to}", String(c.to))}
           </li>
         ))}
       </ul>

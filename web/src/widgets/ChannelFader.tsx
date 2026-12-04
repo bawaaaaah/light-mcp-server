@@ -27,7 +27,7 @@ export function ChannelFaderWidget({ w, env }: WidgetProps): ReactElement {
         }}
         ranges={ranges}
         travel={f.range}
-        rangesLabel={t.fixtureMode.ranges.replace("{channel}", f.name)}
+        rangesLabel={t.fixtureMode.ranges.replace("{channel}", () => f.name)}
         // one cell wide, the column would push the track out of its cell: the range input still says the range
         ladder={w.w >= 2}
       />

@@ -1,7 +1,7 @@
 import type { Page, Request } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { command } from "./command.js";
-import { onceDialog } from "./dialogs.js";
+import { onceDialog, pressYes } from "./dialogs.js";
 
 const headers = { authorization: "Bearer ui-test-token" };
 const zoomHead = "t10-gamepad-opens";
@@ -446,4 +446,18 @@ test("T10 scenes cannot share a zoom channel across triggers, including after a 
   } finally {
     await command(request, "fader.delete", { id });
   }
+});
+
+test("a gamepad scene is named as typed in the question that deletes it", async ({ page }) => {
+  const name = "Prix $& $'";
+  await driver(page);
+  await page.getByRole("button", { name: "Nouvelle scène" }).click();
+  await page.getByLabel("Nom de la scène").fill(name);
+  await page.getByRole("button", { name: "Enregistrer la scène" }).click();
+  await page.getByRole("button", { name: "Modifier la scène" }).click();
+  await page.getByRole("button", { name: "Supprimer la scène" }).click();
+  const ask = page.locator(".ask-confirm");
+  await expect(ask).toContainText(`la scène « ${name} » ?`);
+  await pressYes(ask.getByRole("button", { name: "Supprimer la scène" }));
+  await expect(page.getByLabel("Scène de manette").locator("option")).toHaveCount(1);
 });

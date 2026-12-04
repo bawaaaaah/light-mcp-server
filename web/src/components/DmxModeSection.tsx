@@ -67,10 +67,10 @@ export function changedSince(t: Texts, changed: readonly { collection: string; n
 export async function revertPass(t: Texts, e: unknown, pass: { overwrite?: true; force?: true; shared?: true }): Promise<{ overwrite?: true; force?: true; shared?: true } | null | undefined> {
   const detail = e instanceof ApiError ? e.detail : undefined;
   if (!detail || detail.blockedBy) return undefined;
-  if (Array.isArray(detail.changed) && !pass.overwrite) return (await askConfirm(t, t.fixtureMode.revertChanged.replace("{list}", changedSince(t, detail.changed as { collection: string; name: string }[])))) ? { ...pass, overwrite: true } : null;
+  if (Array.isArray(detail.changed) && !pass.overwrite) return (await askConfirm(t, t.fixtureMode.revertChanged.replace("{list}", () => changedSince(t, detail.changed as { collection: string; name: string }[])))) ? { ...pass, overwrite: true } : null;
   const broken = Array.isArray(detail.broken) && detail.broken.length > 0;
   const shared = Array.isArray(detail.shared) && detail.shared.length > 0;
-  if ((broken || shared) && !pass.force) return (await askConfirm(t, t.fixtureMode.revertBroken.replace("{reason}", (e as Error).message))) ? { ...pass, force: true, ...(shared ? { shared: true } : {}) } : null;
+  if ((broken || shared) && !pass.force) return (await askConfirm(t, t.fixtureMode.revertBroken.replace("{reason}", () => (e as Error).message))) ? { ...pass, force: true, ...(shared ? { shared: true } : {}) } : null;
   return undefined;
 }
 
@@ -140,9 +140,9 @@ export function DmxModeSection({ fixture, onSaved, requireStandby = false, onOut
   };
   const losses = (p: Plan) => [
     ...p.lost.map((l) => `${l.show ? `${l.show} · ` : ""}${l.message}`),
-    ...p.emptied.map((e) => `${e.show ? `${e.show} · ` : ""}${tm.emptied.replace("{name}", e.name)}${e.usedBy.length ? ` (${tm.usedBy.replace("{list}", e.usedBy.join(", "))})` : ""}`),
-    ...p.unreadable.map((u) => tm.unreadable.replace("{show}", u.show).replace("{errors}", u.errors.join(" ; "))),
-    ...(p.othersUnreadable ? [tm.othersUnreadable.replace("{reason}", p.othersUnreadable)] : []),
+    ...p.emptied.map((e) => `${e.show ? `${e.show} · ` : ""}${tm.emptied.replace("{name}", () => e.name)}${e.usedBy.length ? ` (${tm.usedBy.replace("{list}", () => e.usedBy.join(", "))})` : ""}`),
+    ...p.unreadable.map((u) => tm.unreadable.replace("{show}", () => u.show).replace("{errors}", () => u.errors.join(" ; "))),
+    ...(p.othersUnreadable ? [tm.othersUnreadable.replace("{reason}", () => p.othersUnreadable!)] : []),
   ];
   const apply = async () => {
     if (!plan) return;
@@ -150,7 +150,7 @@ export function DmxModeSection({ fixture, onSaved, requireStandby = false, onOut
     // what is lost and what overlaps are named before it is forced: one more yes
     if (lost.length || plan.overlaps.length) {
       const parts = [lost.length ? `${tm.lostHeading}\n${lost.map((l) => `• ${l}`).join("\n")}` : "", plan.overlaps.length ? `${tm.overlapHeading}\n${plan.overlaps.map((o) => `• ${o}`).join("\n")}` : ""].filter(Boolean);
-      if (!(await askConfirm(t, tm.forceConfirm.replace("{list}", parts.join("\n\n")), { signal: unmounted() }))) return;
+      if (!(await askConfirm(t, tm.forceConfirm.replace("{list}", () => parts.join("\n\n")), { signal: unmounted() }))) return;
     }
     setBusy(true);
     setError("");
@@ -184,7 +184,7 @@ export function DmxModeSection({ fixture, onSaved, requireStandby = false, onOut
       const r = await cmd<{ warnings?: string[] }>("show.revert", { id: done.proposal, ...pass });
       lastChange.delete(fixture.id);
       focusNext.current = "status";
-      setNote([done.detached ? tm.undoneCopy : tm.undone, r.warnings?.length ? tm.undoWarnings.replace("{list}", r.warnings.join(" ; ")) : ""].filter(Boolean).join(" "));
+      setNote([done.detached ? tm.undoneCopy : tm.undone, r.warnings?.length ? tm.undoWarnings.replace("{list}", () => r.warnings!.join(" ; ")) : ""].filter(Boolean).join(" "));
       setDone(null);
       onSaved();
     } catch (e) {
@@ -215,8 +215,8 @@ export function DmxModeSection({ fixture, onSaved, requireStandby = false, onOut
         </>
       )}
       {plan && (
-        <div className="mode-plan" role="region" aria-label={tm.planTitle.replace("{mode}", plan.to)} ref={planBox}>
-          <strong>{tm.planTitle.replace("{mode}", plan.to)}</strong>
+        <div className="mode-plan" role="region" aria-label={tm.planTitle.replace("{mode}", () => plan.to)} ref={planBox}>
+          <strong>{tm.planTitle.replace("{mode}", () => plan.to)}</strong>
           {plan.renamed && (
             <p className="hint">
               {t.libraryPage.modeRenamed.replace("{from}", () => `${plan.renamed!.from.manufacturer} ${plan.renamed!.from.model}`).replace(/\{to\}/g, () => `${plan.renamed!.to.manufacturer} ${plan.renamed!.to.model}`)}
@@ -250,7 +250,7 @@ export function DmxModeSection({ fixture, onSaved, requireStandby = false, onOut
           )}
           {plan.cellsWithoutRender.map((c) => (
             <small key={c.name} className="warn">
-              {tm.dark.replace("{name}", c.name).replace("{n}", String(c.cells.length))}
+              {tm.dark.replace("{name}", () => c.name).replace("{n}", String(c.cells.length))}
             </small>
           ))}
           {plan.overlaps.length > 0 && (
@@ -270,15 +270,15 @@ export function DmxModeSection({ fixture, onSaved, requireStandby = false, onOut
               {t.colon} {plan.info.join(" ; ")}
             </small>
           )}
-          {plan.relaunched.length > 0 && <small className="warn">{tm.relaunched.replace("{list}", plan.relaunched.join(", "))}</small>}
-          {others.length > 0 && !choice && <small className="warn">{tm.shared.replace("{list}", others.join(", "))}</small>}
-          {choice === "copy" && <small className="warn">{tm.sharedCopyPlan.replace("{stopped}", plan.detach?.stopped.length ? ` (${plan.detach.stopped.map((s) => quoted(t, s)).join(", ")})` : "")}</small>}
+          {plan.relaunched.length > 0 && <small className="warn">{tm.relaunched.replace("{list}", () => plan.relaunched.join(", "))}</small>}
+          {others.length > 0 && !choice && <small className="warn">{tm.shared.replace("{list}", () => others.join(", "))}</small>}
+          {choice === "copy" && <small className="warn">{tm.sharedCopyPlan.replace("{stopped}", () => plan.detach?.stopped.length ? ` (${plan.detach.stopped.map((s) => quoted(t, s)).join(", ")})` : "")}</small>}
           {choice === "all" && (
             <div className="hint">
               <small>{tm.sharedAllPlan}</small>
               <ul>
                 {(plan.otherShows ?? []).map((o) => (
-                  <li key={o.show}>{tm.otherShow.replace("{show}", o.show).replace("{looks}", String(o.looks)).replace("{faders}", String(o.faders)).replace("{lost}", String(o.lost))}</li>
+                  <li key={o.show}>{tm.otherShow.replace("{show}", () => o.show).replace("{looks}", String(o.looks)).replace("{faders}", String(o.faders)).replace("{lost}", String(o.lost))}</li>
                 ))}
               </ul>
             </div>
@@ -311,7 +311,7 @@ export function DmxModeSection({ fixture, onSaved, requireStandby = false, onOut
           tabIndex={-1}
           ref={status}
         >
-          {undoable ? `${tm.done.replace("{mode}", undoable.mode)}${undoable.detached ? ` ${tm.doneCopy}` : ""} ` : note}
+          {undoable ? `${tm.done.replace("{mode}", () => undoable.mode)}${undoable.detached ? ` ${tm.doneCopy}` : ""} ` : note}
           {undoable?.proposal && !requireStandby && (
             // « Défaire » writes the patch back, and moves a head: not offered on the strength of a standby read earlier
             <button className="ghost" onClick={() => void undo()}>

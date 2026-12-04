@@ -119,7 +119,7 @@ export function DmxCorrectionEditor<Rule, Draft extends DraftRange, View extends
         {open && !data && !error && <p role="status">{texts.loading}</p>}
         {open && data && (
           <form className="dmx-correction-form" aria-label={title} onSubmit={submit}>
-            <p><strong>{t.scope.replace("{mode}", data.mode)}</strong></p>
+            <p><strong>{t.scope.replace("{mode}", () => data.mode)}</strong></p>
             <p className="hint">{help}</p>
             {data.stale && <p className="warn" role="status">{stale}</p>}
             {offsets.length === 0 && noChannels ? <p className="hint">{noChannels}</p>

@@ -8,7 +8,7 @@ export function ReservedPage({ role, backLabel, onBack }: { role: string; backLa
   return (
     <section className="reserved-page" role="status">
       <h2>{t.lieu.reserved}</h2>
-      <p>{t.lieu.reservedHelp.replace("{role}", role)}</p>
+      <p>{t.lieu.reservedHelp.replace("{role}", () => role)}</p>
       <button type="button" className="primary" onClick={onBack}>
         {t.lieu.reservedBack.replace("{page}", backLabel)}
       </button>

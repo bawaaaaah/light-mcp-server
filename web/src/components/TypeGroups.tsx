@@ -47,8 +47,8 @@ export function TypeGroups({ checked, onError, onApplied }: { checked: unknown; 
   const affects = (tag: string) => {
     const list = proposal.affected.filter((a) => a.tag === tag);
     if (!list.length) return null;
-    const groups = list.map((a) => `${quoted(t, a.name)}${a.show ? ` (${t.typeGroupOtherShow.replace("{show}", a.show)})` : ""} +${a.joins.length}`).join(", ");
-    return <p className="warn">{t.typeGroupAffects.replace("{groups}", groups)}</p>;
+    const groups = list.map((a) => `${quoted(t, a.name)}${a.show ? ` (${t.typeGroupOtherShow.replace("{show}", () => a.show!)})` : ""} +${a.joins.length}`).join(", ");
+    return <p className="warn">{t.typeGroupAffects.replace("{groups}", () => groups)}</p>;
   };
   // kinds whose fixtures lack their tag but that need no new group (one fixture, or a group already there)
   const tagOnly = [...new Set(proposal.tags.map((x) => x.tag))].filter((tag) => !proposal.groups.some((g) => g.tag === tag));
@@ -78,7 +78,7 @@ export function TypeGroups({ checked, onError, onApplied }: { checked: unknown; 
               </div>
               <p className="hint">
                 {g.names.join(", ")}
-                {g.complete && ` — ${t.typeGroupMissing.replace("{names}", g.complete.missing.join(", "))}`}
+                {g.complete && ` — ${t.typeGroupMissing.replace("{names}", () => g.complete!.missing.join(", "))}`}
               </p>
               {live && affects(g.tag)}
             </li>
@@ -90,7 +90,7 @@ export function TypeGroups({ checked, onError, onApplied }: { checked: unknown; 
             <li key={tag}>
               <div className="row">
                 <button disabled={busy !== null} aria-busy={busy === tag} onClick={() => apply(tag, { tags: [tag] })}>
-                  {t.typeTagsAdd.replace("{tag}", tag).replace("{n}", String(tagged.length))}
+                  {t.typeTagsAdd.replace("{tag}", () => tag).replace("{n}", String(tagged.length))}
                 </button>
               </div>
               <p className="hint">{tagged.map((x) => x.name).join(", ")}</p>

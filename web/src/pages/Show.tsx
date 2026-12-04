@@ -296,7 +296,7 @@ export function ShowPage(): ReactElement {
     const fixtures = g.selector ? (g.fixtureCount ?? 0) : g.members.fixtures.length;
     const channels = faders.filter((f) => f.dca === g.id).length;
     return [
-      g.selector ? t.groupFollows.replace("{tags}", [g.selector.role, ...(g.selector.tags ?? [])].filter(Boolean).join(" + ")) : "",
+      g.selector ? t.groupFollows.replace("{tags}", () => [g.selector!.role, ...(g.selector!.tags ?? [])].filter(Boolean).join(" + ")) : "",
       g.members.looks.length && plural(g.members.looks.length, t.groupLooksOne, t.groupLooksMany),
       fixtures && plural(fixtures, t.groupFixturesOne, t.groupFixturesMany),
       g.members.groups.length && plural(g.members.groups.length, t.groupSubGroupsOne, t.groupSubGroupsMany),

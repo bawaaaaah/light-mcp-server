@@ -27,7 +27,7 @@ function FadeField({ label, value, onChange }: { label: string; value: Fade; onC
       }}>
         <option value="own">{t.ownFade}</option><option value="parent">{t.parentFade}</option><option value="fixed">{t.fixedFade}</option>
       </select></label>
-      {value?.mode === "fixed" && <NumberField label={t.secondsFor.replace("{name}", label)} value={value.seconds} min={0} max={30} onChange={(seconds) => onChange({ mode: "fixed", seconds })} />}
+      {value?.mode === "fixed" && <NumberField label={t.secondsFor.replace("{name}", () => label)} value={value.seconds} min={0} max={30} onChange={(seconds) => onChange({ mode: "fixed", seconds })} />}
     </div>
   );
 }
@@ -100,7 +100,7 @@ export function SubLookEditor({ id, links, bpm, section, onChange, onNewMovement
               <div className="sub-look-header">
                 {child?.swatch && <span className="swatch-dot" style={{ background: child.swatch }} aria-hidden="true" />}
                 <strong>{name}</strong>{child?.partialKind && <KindPill kind={child.partialKind} />}{detail(child) && <small className={child ? "hint" : "warn"}>{detail(child)}</small>}
-                <button type="button" className="ghost" aria-label={t.remove.replace("{name}", name)} title={t.remove.replace("{name}", name)} onClick={() => { onChange(links.filter((_, i) => i !== index)); addButton.current?.focus(); }}><span aria-hidden="true">✕</span></button>
+                <button type="button" className="ghost" aria-label={t.remove.replace("{name}", () => name)} title={t.remove.replace("{name}", () => name)} onClick={() => { onChange(links.filter((_, i) => i !== index)); addButton.current?.focus(); }}><span aria-hidden="true">✕</span></button>
               </div>
               <div className="sub-look-settings" role="group" aria-label={name}>
                 <label className="field"><span>{t.restart}</span><select value={link.restart} onChange={(e) => patch(index, { restart: e.target.value === "restart" ? "restart" : "continue" })}><option value="continue">{t.keepPhase}</option><option value="restart">{t.restartPhase}</option></select></label>
