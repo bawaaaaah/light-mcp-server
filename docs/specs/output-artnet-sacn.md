@@ -7,6 +7,11 @@
 
 ## Art-Net 4
 - Socket UDP sur le **port 6454**, broadcast, **choix de l'interface réseau** (dans la config machine) et bind IP.
+- **Liaison impossible** (2026-12-04, demandé par l'utilisateur). Si la sortie ne peut pas se lier à l'adresse demandée au démarrage, elle n'émet jamais depuis une autre adresse. Le réglage de la machine `output.onBindFailure` décide de la suite :
+  - `muted` (par défaut, aussi quand le réglage est absent) : le serveur démarre et l'interface reste joignable, la sortie est **coupée**. Rien ne part, ni Art-Net, ni sACN, ni DMX USB, et la découverte est arrêtée. `output.status` et `output.standby` portent `unavailable` (adresse et erreur), la santé du serveur est `DEGRADED`, l'interface l'affiche (en-tête, réglages de sortie, veille) et `venue.fixture.identify` comme `fixture.reset` sont refusés. Quitter la veille ne rend pas la sortie active.
+  - `stop` : le démarrage s'arrête avec l'erreur, avant le serveur web.
+- **Corriger** : la commande `output.network` (droit `commands:output`), ou Réglages → Sortie, enregistre l'adresse (`null` : toutes les interfaces) et le réglage ci-dessus dans la config machine. L'adresse sert au **démarrage suivant** : la sortie en cours ne se lie pas de nouveau à chaud. `output.status.network` donne l'adresse en service, l'adresse enregistrée, `restartRequired` et les adresses de la machine.
+- Un port 6454 occupé garde le repli en émission seule.
 - **Découverte** :
   - `ArtPoll` toutes les ~3 s et à la demande ;
   - décodage des `ArtPollReply` : IP, firmware, Net/Sub/SwOut (port-address 15 bits), noms court et long, NodeReport, ports, MAC, Status, BindIndex ;
