@@ -180,4 +180,4 @@ Une note qui « ne marche pas » se lit, au lieu de se deviner (l'utilisateur so
 - Clock, PLL et SPP avec une horloge simulée.
 - Registre : épinglage, réservation, collision bloquante.
 - `.adg` généré : gunzip, XML valide, relecture des **noms de chaînes** et des key zones, et tout le reste identique à la coquille.
-- `light selftest` : balayage de tous les mappings, relecture du DMX, cadence, exclusivité.
+- **Auto-test** (`light selftest`, `selftest.run`) : balayage des mappings, relecture du DMX, cadence, exclusivité. Seuls sont rejoués les mappings dont le test sait **remettre l'effet en état** : `look.go`, `look.stop`, `group.level`, `blackout`, à l'appui comme au relâchement. Les autres (faders de canaux, grand master, flash tenu, positions, instantanés, veille, verrou des lyres…) sont listés **non testés**, avec la commande en cause, et ne sont pas exécutés (2026-12-04).
