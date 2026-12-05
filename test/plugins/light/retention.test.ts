@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, symlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
@@ -74,6 +74,45 @@ describe("automatic backups and history retention", () => {
       const left = readdirSync(dir).filter((s) => s.startsWith("2026-01-01"));
       expect(left).to.have.length(500);
       expect(existsSync(join(dataRoot, "backups", "default-2026-10-16_09-00-00-auto.lightshow"))).to.equal(true);
+    });
+
+    it("prunes the common history of shared definitions by the same rule", () => {
+      const dir = join(dataRoot, "backups", "shared-definitions");
+      mkdirSync(dir, { recursive: true });
+      const old = Array.from({ length: 505 }, (_, i) => `2026-01-01T10-00-${String(i % 60).padStart(2, "0")}-${String(i).padStart(3, "0")}Z-${i.toString(16).padStart(6, "0")}`);
+      for (const s of old) {
+        mkdirSync(join(dir, s, "fixture-definitions"), { recursive: true });
+        writeFileSync(join(dir, s, "fixture-definitions", "x.qxf"), "<FixtureDefinition/>");
+      }
+      plugin.autoBackup(new Date(2026, 9, 16, 9, 0));
+      expect(readdirSync(dir)).to.have.length(500);
+    });
+
+    it("refuses a backups folder that is itself a symbolic link, to write, list or prune", async () => {
+      const elsewhere = join(dataRoot, "..", "elsewhere-backups");
+      mkdirSync(elsewhere, { recursive: true });
+      // fifteen automatic backups, the last one today: nothing is due, and only the pruning would touch them
+      const old = Array.from({ length: 15 }, (_, i) => `default-2026-10-${String(i + 2).padStart(2, "0")}_09-00-00-auto.lightshow`);
+      for (const file of old) writeFileSync(join(elsewhere, file), "x");
+      rmSync(join(dataRoot, "backups"), { recursive: true, force: true });
+      symlinkSync(elsewhere, join(dataRoot, "backups"));
+      // the automatic backup reports the refusal and writes nothing
+      expect(plugin.autoBackup(new Date(2026, 9, 16, 9, 0))).to.equal(undefined);
+      expect((await run("backup.create", {}).then(() => "", (error: Error) => error.message))).to.include("Dossier refusé");
+      expect(readdirSync(elsewhere).sort()).to.deep.equal(old);
+      expect(await run("backup.list")).to.deep.equal([]);
+    });
+
+    it("never prunes through a symbolic link planted in the history", () => {
+      const elsewhere = join(dataRoot, "..", "elsewhere");
+      mkdirSync(elsewhere, { recursive: true });
+      const old = Array.from({ length: 505 }, (_, i) => `2026-01-01T10-00-${String(i % 60).padStart(2, "0")}-${String(i).padStart(3, "0")}Z-${i.toString(16).padStart(6, "0")}`);
+      for (const s of old) mkdirSync(join(elsewhere, s));
+      mkdirSync(join(dataRoot, "backups", "shows"), { recursive: true });
+      symlinkSync(elsewhere, join(dataRoot, "backups", "shared-definitions"));
+      symlinkSync(elsewhere, join(dataRoot, "backups", "shows", "linked"));
+      plugin.autoBackup(new Date(2026, 9, 16, 9, 0));
+      expect(readdirSync(elsewhere)).to.have.length(505);
     });
   });
 });

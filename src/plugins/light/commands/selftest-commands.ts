@@ -17,6 +17,8 @@ export interface SelftestResult {
   total: number;
   passed: number;
   failed: { mapping: string; label: string; reason: string }[];
+  /** Mappings not replayed, with why: those naming a command the test could not put back (REPLAYED_COMMANDS). */
+  untested: { mapping: string; label: string; reason: string }[];
   exclusivity: { group: string; ok: boolean; detail?: string }[];
   latencyMs: { p50: number; max: number };
   /** Real-time cadence of the looks (with `cadence: true`), at the tempo of the moment. */
@@ -55,6 +57,14 @@ export function checkCadence(changes: number[], expectedMs: number, toleranceMs 
   const detail = !medianOk ? say(`cadence ${measuredMs} ms au lieu de ${Math.round(expectedMs)} (${tol})`, `rate ${measuredMs} ms instead of ${Math.round(expectedMs)} (${tol})`) : hiccups.length > 1 ? say(`${hiccups.length} à-coups jusqu'à ${Math.round(Math.max(...hiccups))} ms (${tol})`, `${hiccups.length} hiccups up to ${Math.round(Math.max(...hiccups))} ms (${tol})`) : hiccups.length === 1 ? say(`un à-coup isolé de ${Math.round(hiccups[0]!)} ms, toléré`, `a single hiccup of ${Math.round(hiccups[0]!)} ms, tolerated`) : undefined;
   return { expectedMs: Math.round(expectedMs * 10) / 10, measuredMs, ok, ...(detail ? { detail } : {}) };
 }
+
+/**
+ * The commands a replayed mapping may run: those whose effect the test puts back (what plays, the group masters, the
+ * Blackout). An allow list, since a mapping names any command; a held flash is not one (its release is never replayed).
+ */
+const REPLAYED_COMMANDS: ReadonlySet<string> = new Set(["look.go", "look.stop", "group.level", "blackout"]);
+/** Commands of the motion lock (T26): said apart among those not replayed. */
+const LOCK_COMMANDS: ReadonlySet<string> = new Set(["motion.freeze", "motion.unfreeze"]);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -139,24 +149,37 @@ export function registerSelftestCommands(reg: CommandRegistry, engine: DmxEngine
   reg.register({
     name: "selftest.run",
     title: "Auto-test",
+    titleEn: "Self-test",
+    hints: "O",
+    changes: ["playback", "motion"],
     description:
-      "Replays every MIDI mapping, checks its effect (look playing with DMX on its fixtures, group level), checks exclusive groups, measures trigger→frame time, then restores the previous state. With cadence: true, also plays each look (or the given ones) alone and measures its step cadence on the real output against the current tempo (about 4 steps per look: takes a while).",
+      "Replays the MIDI mappings whose commands it can put back (look.go, look.stop, group.level, blackout; the others are listed as untested), checks its effect (look playing with DMX on its fixtures, group level), checks exclusive groups, measures trigger→frame time, then restores the previous state. With cadence: true, also plays each look (or the given ones) alone and measures its step cadence on the real output against the current tempo (about 4 steps per look: takes a while).",
     right: "commands:selftest",
     profiles: ["setup"],
     schema: z.object({ cadence: z.boolean().default(false), looks: z.array(z.string()).optional() }),
     run: async ({ cadence, looks }): Promise<SelftestResult> => {
-      const activeBefore = runtime.activeLooks();
+      const rootsBefore = runtime.captureRoots();
       const levelsBefore = new Map(runtime.groups.list().map((g) => [g.id, g.master]));
       const blackoutBefore = engine.isBlackout();
       engine.setBlackout(false);
       const mapper = new MidiMapper();
       const all = mappings();
-      mapper.setMappings(all);
+      // what the test could not put back is not run at all, whether the mapping's press or its release names it
+      const untested: SelftestResult["untested"] = all.flatMap((m) => {
+        const others = [m.on, m.off].flatMap((c) => (c && !REPLAYED_COMMANDS.has(c.command) ? [c.command] : []));
+        if (!others.length) return [];
+        const reason = others.some((c) => LOCK_COMMANDS.has(c))
+          ? say("fige ou défige les lyres : non rejoué", "freezes or unfreezes the moving heads: not replayed")
+          : say(`${others[0]} : le test ne saurait pas le remettre en état, non rejoué`, `${others[0]}: the test could not put it back, not replayed`);
+        return [{ mapping: m.id, label: m.label, reason }];
+      });
+      const replayed = all.filter((m) => !untested.some((u) => u.mapping === m.id));
+      mapper.setMappings(replayed);
       const failed: SelftestResult["failed"] = [];
       const latencies: number[] = [];
       const ctx = { origin: "system" as const, can: () => true };
       try {
-        for (const m of all) {
+        for (const m of replayed) {
           runtime.stopAll();
           engine.setBlackout(false); // a previous mapping (e.g. a blackout button) must not mask the next ones
           const t0 = performance.now();
@@ -215,19 +238,20 @@ export function registerSelftestCommands(reg: CommandRegistry, engine: DmxEngine
         }
         return {
           total: all.length,
-          passed: all.length - failed.length,
+          passed: replayed.length - failed.length,
           failed,
+          untested,
           exclusivity,
           latencyMs: { p50: Math.round((latencies[Math.floor(latencies.length / 2)] ?? 0) * 100) / 100, max: Math.round((latencies.at(-1) ?? 0) * 100) / 100 },
           ...(cadenceResult ? { cadence: cadenceResult } : {}),
         };
       } finally {
         runtime.stopAll();
-        for (const id of activeBefore) runtime.go(id);
         for (const g of runtime.groups.list()) {
           const before = levelsBefore.get(g.id);
           if (JSON.stringify(before) !== JSON.stringify(g.master)) runtime.groups.put({ ...g, master: before });
         }
+        runtime.restoreRoots(rootsBefore);
         engine.setBlackout(blackoutBefore);
       }
     },

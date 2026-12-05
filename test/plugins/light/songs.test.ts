@@ -48,6 +48,9 @@ describe("songs", () => {
   describe("in the plugin", () => {
     let plugin: LightPlugin;
     let dataRoot: string;
+    const bus = new EventBus();
+    const published: { type: string; payload: { setlist?: string } }[] = [];
+    bus.subscribe((e) => void (e.type === "song" && published.push(e as unknown as (typeof published)[number])));
     const run = (name: string, args: unknown = {}) => plugin.commands.invoke(name, args, systemContext());
 
     before(async () => {
@@ -57,7 +60,7 @@ describe("songs", () => {
       mkdirSync(join(dataRoot, "private"), { recursive: true });
       writeFileSync(join(dataRoot, "private", "set.als"), gzipSync(readFileSync(new URL("../../fixtures/live-set.xml", import.meta.url))));
       const config = { light: { discovery: false, osc: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } } };
-      plugin = new LightPlugin({ eventBus: new EventBus(), config: { get: () => config.light, set: async () => undefined }, dataRoot, midiNative: null });
+      plugin = new LightPlugin({ eventBus: bus, config: { get: () => config.light, set: async () => undefined }, dataRoot, midiNative: null });
       await run("venue.fixture.put", { fixture: { id: "bar", name: "Barre", manufacturer: "Test", model: "Bar 4", mode: "15 Channel", universe: 1, address: 1 } });
       await run("venue.canvas.put", { canvas: { id: "mur", name: "Mur", cells: 4, render: [{ from: 0, to: 3, targets: [{ fixture: "bar", head: -1 }] }] } });
       await run("look.put", { look: { id: "a", name: "Look A", canvas: "mur", technique: { kind: "plat", color: "#ff0000" } } });
@@ -75,6 +78,92 @@ describe("songs", () => {
       await run("song.next");
       expect(plugin.runtime.activeLooks()).to.deep.equal(["b"]); // exclusive group released "a"
       expect(((await run("song.state")) as { section: string }).section).to.equal("refrain");
+    });
+
+    it("publishes the song state when an empty setlist is selected", async () => {
+      await run("setlist.put", { setlist: { id: "vide", name: "Vide", songs: [] } });
+      published.length = 0;
+      await run("setlist.select", { id: "vide" });
+      expect(published.map((e) => e.payload.setlist)).to.deep.equal(["vide"]);
+      await run("setlist.select", { id: "dimanche" });
+    });
+
+    it("goes back to no setlist on the stage with an empty id, and says so", async () => {
+      await run("setlist.select", { id: "dimanche" });
+      published.length = 0;
+      await run("setlist.select", { id: "" });
+      expect(((await run("song.state")) as { setlist?: string }).setlist).to.equal(undefined);
+      expect(published.map((e) => e.payload.setlist)).to.deep.equal([undefined]);
+      expect(published).to.have.length(1);
+      // the song stays; the steps need a setlist again
+      expect(((await run("song.state")) as { song?: string }).song).to.equal("chant");
+      expect(await run("setlist.next").then(() => "ok", (e: Error) => e.message)).to.match(/aucune setlist|no setlist/);
+      await run("setlist.select", { id: "dimanche" });
+    });
+
+    it("deletes a setlist into the recently deleted, and puts it back", async () => {
+      await run("setlist.put", { setlist: { id: "corbeille", name: "Corbeille", songs: ["chant"] } });
+      expect(await run("setlist.delete", { id: "corbeille" })).to.deep.equal({ deleted: true });
+      expect(((await run("setlist.list")) as { id: string }[]).map((x) => x.id)).to.not.include("corbeille");
+      const gone = ((await run("history.deleted", { collection: "setlists" })) as { id: string; name?: string; stamp: string }[]).find((x) => x.id === "corbeille");
+      expect(gone?.name).to.equal("Corbeille");
+      await run("history.restore", { collection: "setlists", id: "corbeille", stamp: gone!.stamp });
+      expect(((await run("setlist.list")) as { id: string; songs: string[] }[]).find((x) => x.id === "corbeille")?.songs).to.deep.equal(["chant"]);
+      expect(((await run("history.deleted", { collection: "setlists" })) as { id: string }[]).map((x) => x.id)).to.not.include("corbeille");
+      expect(await run("setlist.delete", { id: "corbeille" })).to.deep.equal({ deleted: true });
+      expect(await run("setlist.delete", { id: "corbeille" })).to.deep.equal({ deleted: false });
+    });
+
+    it("deleting the setlist on the stage goes back to none, deleting another leaves it", async () => {
+      await run("setlist.put", { setlist: { id: "autre", name: "Autre", songs: [] } });
+      await run("setlist.select", { id: "dimanche" });
+      await run("setlist.delete", { id: "autre" });
+      expect(((await run("song.state")) as { setlist?: string }).setlist).to.equal("dimanche");
+      await run("setlist.put", { setlist: { id: "scene", name: "Scène", songs: ["chant"] } });
+      await run("setlist.select", { id: "scene" });
+      published.length = 0;
+      await run("setlist.delete", { id: "scene" });
+      expect(((await run("song.state")) as { setlist?: string }).setlist).to.equal(undefined);
+      expect(published.map((e) => e.payload.setlist)).to.deep.equal([undefined]);
+      const gone = ((await run("history.deleted", { collection: "setlists" })) as { id: string; stamp: string }[]).find((x) => x.id === "scene")!;
+      await run("history.restore", { collection: "setlists", id: "scene", stamp: gone.stamp });
+      // put back in the list, not put back on the stage
+      expect(((await run("song.state")) as { setlist?: string }).setlist).to.equal(undefined);
+      await run("setlist.delete", { id: "scene" });
+      await run("setlist.select", { id: "dimanche" });
+    });
+
+    it("refuses an unknown setlist id, and the stage keeps the setlist it has", async () => {
+      await run("setlist.select", { id: "dimanche" });
+      expect(await run("setlist.select", { id: "n-existe-pas" }).then(() => "ok", (e: Error) => e.message)).to.match(/setlist inconnue|unknown setlist/);
+      expect(((await run("song.state")) as { setlist?: string }).setlist).to.equal("dimanche");
+    });
+
+    it("setlist.put with mustExist refuses a setlist deleted meanwhile, and creating without it still works", async () => {
+      await run("setlist.put", { setlist: { id: "editee", name: "Éditée", songs: [] } });
+      await run("setlist.put", { setlist: { id: "editee", name: "Éditée v2", songs: [] }, mustExist: true });
+      expect(((await run("setlist.list")) as { id: string; name: string }[]).find((x) => x.id === "editee")?.name).to.equal("Éditée v2");
+      await run("setlist.delete", { id: "editee" });
+      const refused = await run("setlist.put", { setlist: { id: "editee", name: "Éditée v3", songs: [] }, mustExist: true }).then(() => undefined, (e: { message: string; detail?: unknown }) => e);
+      expect(refused?.message).to.match(/setlist inconnue|unknown setlist/);
+      expect(refused?.detail).to.deep.equal({ gone: true });
+      expect(((await run("setlist.list")) as { id: string }[]).map((x) => x.id)).to.not.include("editee");
+      // without the option, the same put creates it (a creation, or a restore through history)
+      await run("setlist.put", { setlist: { id: "editee", name: "Recréée", songs: [] } });
+      expect(((await run("setlist.list")) as { id: string }[]).map((x) => x.id)).to.include("editee");
+      await run("setlist.delete", { id: "editee" });
+    });
+
+    it("keeps the rights: deleting needs show:write, going back to none needs only commands:trigger", async () => {
+      await run("setlist.put", { setlist: { id: "droits", name: "Droits", songs: [] } });
+      const asOperator = { origin: "ui" as const, can: (right: string) => right === "commands:trigger" };
+      expect(await plugin.commands.invoke("setlist.delete", { id: "droits" }, asOperator).then(() => "ok", (e: Error) => e.message)).to.match(/droit requis : show:write|right required: show:write/);
+      expect(((await run("setlist.list")) as { id: string }[]).map((x) => x.id)).to.include("droits");
+      await run("setlist.select", { id: "dimanche" });
+      await plugin.commands.invoke("setlist.select", { id: "" }, asOperator);
+      expect(((await run("song.state")) as { setlist?: string }).setlist).to.equal(undefined);
+      await run("setlist.delete", { id: "droits" });
+      await run("setlist.select", { id: "dimanche" });
     });
 
     it("follows the MIDI clock position after a jump (SPP)", async () => {
@@ -111,7 +200,7 @@ describe("songs", () => {
       const move = async (beats: number) => {
         songs.state.transport!.startBeats -= beats; // as if the engine had played `beats` more
         followPosition(songs);
-        await new Promise((r) => setImmediate(r));
+        await new Promise((done) => setImmediate(done));
       };
       for (let i = 0; i < 17; i++) await move(0.25); // playback through bar 5 (0-based: beat 20)
       expect(plugin.runtime.groups.get("public")!.master!.level).to.equal(0.5);
@@ -132,12 +221,12 @@ describe("songs", () => {
       followPosition(songs); // first position: nothing fired
       for (let i = 0; i < 12; i++) plugin.tempo.handleMidi({ type: "clock" }); // half a beat of playback
       followPosition(songs);
-      await new Promise((r) => setImmediate(r));
+      await new Promise((done) => setImmediate(done));
       expect(plugin.runtime.groups.get("public")!.master!.level).to.equal(0.5); // the action at beat 20 fired
       plugin.tempo.handleMidi({ type: "songposition", sixteenths: 41 * 4 }); // scrub past bar 10 (beat 40)
       for (let i = 0; i < 3; i++) plugin.tempo.handleMidi({ type: "clock" });
       followPosition(songs);
-      await new Promise((r) => setImmediate(r));
+      await new Promise((done) => setImmediate(done));
       expect(plugin.runtime.groups.get("public")!.master!.level).to.equal(0.5);
       plugin.tempo.handleMidi({ type: "stop" });
       await run("tempo.set", { source: "manual" });

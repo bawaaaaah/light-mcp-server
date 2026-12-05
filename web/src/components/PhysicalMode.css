@@ -1,0 +1,97 @@
+.physical-mode-status {
+  display: block;
+  margin-block-start: 0.25rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.physical-mode-status[data-state="unconfirmed"] {
+  color: var(--warn);
+}
+/* the state of the mode, beside the button that checks it */
+.physical-mode-state {
+  display: inline-block;
+  margin-block-start: 0.25rem;
+  margin-inline-end: 0.4rem;
+  padding: 0.05em 0.45em;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.physical-mode-state[data-state="unconfirmed"] {
+  color: var(--warn);
+}
+button.physical-mode-status {
+  display: inline-block;
+  color: var(--text);
+  min-height: 34px;
+  padding: 0.2em 0.35em;
+  border: 1px solid var(--line);
+  text-align: start;
+  white-space: nowrap;
+}
+.physical-mode-status:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.modal.physical-mode-dialog {
+  width: min(520px, 100%);
+  padding: 1rem;
+  overflow-wrap: anywhere;
+}
+.physical-mode-dialog h2 {
+  margin: 0 0 0.5em;
+}
+.physical-mode-fixture {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.25em 0.6em;
+  margin-block: 0;
+}
+.physical-mode-fixture span,
+.physical-mode-dialog dt {
+  color: var(--muted);
+}
+.physical-mode-dialog dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.4em 1em;
+  padding: 0.75em;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.physical-mode-dialog dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.physical-mode-attest {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  min-height: 44px;
+  cursor: pointer;
+}
+.physical-mode-attest input {
+  flex: 0 0 1.15em;
+  height: 1.15em;
+  margin: 0;
+}
+.physical-mode-attest input[aria-disabled="true"] {
+  opacity: 0.55;
+}
+.physical-mode-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-block-start: 1em;
+}
+.physical-mode-actions button {
+  min-height: 44px;
+}
+@media (pointer: coarse) {
+  button.physical-mode-status {
+    min-height: 44px;
+  }
+}

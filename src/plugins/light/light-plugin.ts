@@ -1,127 +1,103 @@
+import { assertDefinitionMigrationSettled } from "./data/definition-migration-journal.js";
+import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import type { InstallationLightEffect, InstallMachine } from "./data/install-machine.js";
 /**
  * The light plugin: engine + output + command layer, exposed as MCP tools, HTTP routes and live
  * WebSocket topics — all generated from the command registry (docs/architecture.md, principle 2).
+ * The constructor wires the pieces in a fixed order (wiring/: MIDI, the knowledge stores, the activity log,
+ * the external sync, the live publications, the automatic backup). The order that is part of the behaviour is
+ * that of the subscriptions (commands.onCommand: who hears a command first; hub.on; engine.onFrame) and of the
+ * collections opened; the command list is sorted by name (registry.ts), whatever the registration order.
  */
-import { ResourceTemplate, type McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { wsConnectionOf, wsLifetimeOf } from "../../core/ws-rest.js";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import express, { type Request, type Response, type Router } from "express";
-import { applyRestore, packArchive, previewRestore, readArchive, restoreBackupDir, type RestorePreview, type RestoreResult, type RestoreTargets } from "./data/archive.js";
+import { WriterBusyError } from "./venue/definition-lock.js";
+import { applyRestore, withArchivePacker, previewRestore, readArchive, restoreBackupDir, type RestorePreview, type RestoreResult, type RestoreTargets } from "./data/archive.js";
 import { definitionDirsFor, FixturePolicySchema, type FixturePolicy } from "./data/archive-fixtures.js";
 import { z } from "zod";
 import type { AuthMiddleware } from "../../core/auth.js";
 import type { EventBus } from "../../core/event-bus.js";
 import { HttpError } from "../../core/http-errors.js";
 import type { LiveTopic, McpPlugin, PluginHealth } from "../../core/plugin.js";
-import { throttleMerge } from "../../core/throttle.js";
 import { summarizeDescription, type PluginToolCatalogue } from "../../core/tool-catalogue.js";
 import type { ScopedConfigStore } from "../../core/config-store.js";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { registerCoreCommands } from "./commands/core-commands.js";
-import { MidiProfileSchema, registerMidiCommands, type MidiProfile } from "./commands/midi-commands.js";
-import { registerShowCommands } from "./commands/show-commands.js";
+import { recallStartupSnapshot, registerShowCommands } from "./commands/show-commands.js";
+import { registerTracksCommands } from "./commands/tracks-commands.js";
 import { registerMoveCommands } from "./commands/move-commands.js";
-import { backupPath, registerFileCommands, runAutoBackup, type FileServices } from "./commands/file-commands.js";
-import { ActivityLog, commandNotice, undoOf } from "./activity.js";
+import { registerTargetCommands } from "./commands/target-commands.js";
+import { registerInstallCommands } from "./commands/install-commands.js";
+import { registerInstallRoutes } from "./commands/install-routes.js";
+import { attachmentFileName, OWN_EXTENSION_TYPE, registerDownloadCommands, registerDownloadRoute, type PreparedDownload } from "./commands/download-commands.js";
+import { ONE_TIME_TOKEN_TTL_MS, OneTimeTokens } from "../../core/one-time-tokens.js";
+import { settingsOn } from "./data/show-folders.js";
+import { registerFixturePatchMove } from "./commands/fixture-patch-move.js";
+import { registerFileCommands, sharedWith, showsOnVenueOrThrow, type FileServices } from "./commands/file-commands.js";
+import { registerFixtureModeCommands, showFolder } from "./commands/fixture-mode-commands.js";
+import { ActivityLog, commandNotice } from "./activity.js";
 import { PROMPTS, promptArgs } from "./mcp-prompts.js";
 import { registerImportCommands } from "./commands/import-commands.js";
+import { registerLibraryCommands } from "./commands/library-commands.js";
 import { registerSelftestCommands } from "./commands/selftest-commands.js";
 import { registerExportCommands } from "./commands/export-commands.js";
-import { followPosition, registerSongCommands, type SongServices } from "./commands/song-commands.js";
+import { registerSongCommands, type SongServices } from "./commands/song-commands.js";
 import { SetlistSchema, SongSchema } from "./songs/songs.js";
-import { registerDesignCommands } from "./commands/design-commands.js";
-import { loadKnowledge, type Knowledge } from "./knowledge/knowledge.js";
+import { registerDesignCommands, type IntentionStores } from "./commands/design-commands.js";
+import { registerColourPresetCommands, type ColourStores } from "./commands/colour-preset-commands.js";
 import { ShowRuntime } from "./show/runtime.js";
+import { groupsOfOtherShows } from "./show/shared-venue.js";
 import { ShowSettingsSchema } from "./show/model.js";
 import { Venue } from "./venue/venue.js";
 import { FolderStore, ID_RE } from "./data/store.js";
-import { MidiHub, type HubMessage } from "./midi/hub.js";
-import { MappingSchema, MidiMapper, OS2L_PORT } from "./midi/mapping.js";
+import type { MidiHub } from "./midi/hub.js";
+import { MidiMapper } from "./midi/mapping.js";
 import { OscServer } from "./osc/server.js";
-import { Os2lServer } from "./os2l/server.js";
-import type { Os2lEvent } from "./os2l/codec.js";
-import { advertise, localHost } from "../../core/mdns.js";
-import { ClockOut } from "./timing/clock-out.js";
-import { AbleSetClient } from "./ableset/ableset.js";
+import type { Os2lServer } from "./os2l/server.js";
+import type { AbleSetClient } from "./ableset/ableset.js";
 import { LinkListener } from "./link/link.js";
 import { TempoClock } from "./timing/tempo.js";
 import { dataRoot as defaultDataRoot } from "../../core/paths.js";
 import { LiveSnapshotFile } from "./data/live-snapshot.js";
 import { openApiDocument } from "./commands/openapi.js";
 import { getPackageVersion } from "../../core/version.js";
-import { CommandError, CommandRegistry, type CommandContext, type CommandDef, type Origin } from "./commands/registry.js";
+import { argsShape, CommandError, CommandRegistry, commandTitle, type CommandContext, type CommandDef, type Origin } from "./commands/registry.js";
+import { invalidatesGamepad } from "./commands/domains.js";
 import { toolHints } from "./commands/tool-hints.js";
+import { realClock, type TickerClock } from "./engine/ticker.js";
+import { DmxAudition } from "./engine/dmx-audition.js";
+import type { AuditionAuthorization } from "./commands/library-audition-commands.js";
 import { DmxEngine } from "./engine/dmx-engine.js";
-import { OutputRouter, type OutputConfig } from "./output/output-router.js";
-import { DmxUsbOutputs, portPath, type SerialBinding } from "./output/dmx-usb.js";
+import { OutputRouter, type OutputConfig, type OutputFailure } from "./output/output-router.js";
+import { DmxUsbOutputs, type SerialBinding } from "./output/dmx-usb.js";
 import { LoopDelay } from "../../core/loop-delay.js";
-import type { MidiMessage } from "./midi/parse.js";
-
-const MIDI_JOURNAL_SIZE = 300;
-
-export interface MidiJournalEntry {
-  at: number;
-  port: string;
-  source: string;
-  msg: MidiMessage;
-  /** The mappings it matched (a note off in latch matches and does nothing). */
-  matched: { id: string; label: string; mode: string }[];
-  calls: { command: string; target: string; ok: boolean; error?: string }[];
-  /** From its arrival in the handler to its commands done, in ms. */
-  ms: number;
-}
 import { say } from "../../core/lang.js";
+import { ConfigCell, LightConfigSchema, type LightConfig } from "./light-config.js";
+import { MidiWiring } from "./wiring/midi-wiring.js";
+import { attachSongIntentions, intentionLineLabel, machineRestoreHooks, migrateIntentionWords, openColours, openIntentions, showExtraFiles, showIntentionHooks } from "./wiring/knowledge-wiring.js";
+import { activityFile, restoreActivity, wireActivity, writeActivity } from "./wiring/activity-wiring.js";
+import { ExternalSync } from "./wiring/external-sync.js";
+import { wireLivePublications } from "./wiring/live-publications.js";
+import { AutoBackup } from "./wiring/auto-backup.js";
+import { motionLockSummary, movingHeadsSummary, type MotionLockSummary } from "./show/motion-summary.js";
+import { LIGHT_INSTRUCTIONS, registerMcpResources } from "./mcp-resources.js";
+
+export { LightConfigSchema, type LightConfig } from "./light-config.js";
+export type { MidiJournalEntry } from "./wiring/midi-wiring.js";
 
 export const PLUGIN_ID = "light";
-/** First look for the day's automatic backup after start (a short test server never writes one), then hourly. */
-const AUTO_BACKUP_FIRST_MS = 5 * 60_000;
-const AUTO_BACKUP_EVERY_MS = 3600_000;
+/** Downloads prepared and not yet taken, at most (the oldest goes first): each holds a whole file in memory. */
+const MAX_PENDING_DOWNLOADS = 8;
+/** Downloads one account (all its sessions, or the master token) may have waiting: past it, its own oldest goes. */
+const PENDING_DOWNLOADS_PER_CALLER = 2;
 
-const RouteSchema = z.object({
-  universe: z.number().int().min(1),
-  artnet: z.object({ portAddress: z.number().int().min(0).max(32767), send: z.enum(["auto", "broadcast", "nodes"]).optional(), targets: z.array(z.string()).optional(), broadcast: z.boolean().optional() }).optional(),
-  sacn: z.object({ universe: z.number().int().min(1).max(63999), priority: z.number().int().min(0).max(200).optional(), unicast: z.array(z.string()).optional() }).optional(),
-  usb: z.object({ path: z.string().min(1).transform((p) => portPath(p)), kind: z.enum(["open", "pro"]) }).optional(),
-});
-
-export const LightConfigSchema = z.object({
-  universes: z.number().int().min(1).max(16).default(4),
-  output: z
-    .object({
-      bindAddress: z.string().optional(),
-      artSync: z.boolean().optional(),
-      sourceName: z.string().optional(),
-      /** Tests only: another Art-Net port, out of reach of the real consoles and nodes. */
-      artnetPort: z.number().int().min(1).max(65535).optional(),
-      routes: z.array(RouteSchema),
-      /** Standby: the show runs but nothing is sent (QLC+ or another console holds the nodes). Kept across restarts. */
-      standby: z.boolean().default(false),
-    })
-    .prefault({ routes: [{ universe: 1, artnet: { portAddress: 0 } }] }),
-  discovery: z.boolean().default(true),
-  /** Current show and venue (folders under <dataRoot>/shows and /venues). */
-  show: z.string().default("default"),
-  venue: z.string().default("default"),
-  midi: z
-    .object({
-      profiles: z.record(z.string(), MidiProfileSchema).prefault({ local: MidiProfileSchema.parse({ inputs: ["IAC"] }) }),
-      active: z.string().default("local"),
-    })
-    .prefault({}),
-  osc: z.object({ enabled: z.boolean().default(true), port: z.number().int().min(0).max(65535).default(9000), allow: z.array(z.string()).default([]) }).prefault({}),
-  /** DJ software (VirtualDJ…) over OS2L: TCP, any DJ computer of the network unless `allow` names some, as for OSC. */
-  os2l: z
-    .object({
-      enabled: z.boolean().default(true),
-      port: z.number().int().min(0).max(65535).default(7272),
-      allow: z.array(z.string()).default([]),
-      /** Announced on the network (mDNS, `_os2l._tcp`), so the DJ software finds the desk by itself. */
-      advertise: z.boolean().default(true),
-    })
-    .prefault({}),
-  /** AbleSet (setlist for Ableton Live) followed over OSC: off until the desk turns it on. */
-  ableset: z.object({ enabled: z.boolean().default(false), host: z.string().default("127.0.0.1"), port: z.number().int().min(1).max(65535).default(39051) }).prefault({}),
-});
-export type LightConfig = z.infer<typeof LightConfigSchema>;
+const outputFailureMessage = (failure: OutputFailure | undefined, error: string): string => say(
+  `Sortie coupée : impossible de la lier à l’adresse ${failure?.bindAddress ?? "demandée"} (${error}). Rien n’est envoyé.`,
+  `Output cut: cannot bind it to the address ${failure?.bindAddress ?? "asked"} (${error}). Nothing is sent.`,
+);
 
 /** MCP tool name for a command: "dmx.set" → "light_dmx_set". */
 export const toolName = (command: string): string => `light_${command.replace(/\./g, "_")}`;
@@ -130,88 +106,127 @@ export interface LightPluginOptions {
   eventBus: EventBus;
   config?: ScopedConfigStore;
   auth?: AuthMiddleware;
+  /** Persistent installation key used to sign definition previews across separate CLI invocations. */
+  definitionReviewKey?: () => string | Promise<string>;
+  installMachine?: (light: LightPlugin) => InstallMachine;
   /** Root of the data folders (machine/venues/shows). Default: <repo>/data. */
   dataRoot?: string;
   /** Start on standby (true) or sending (false), overriding and saving the config (`light serve --standby | --live`). */
   standby?: boolean;
   /** Test seams. */
   tickerRateHz?: number;
+  tickerClock?: TickerClock;
+  outputRouter?: OutputRouter;
   midiNative?: null;
+  /** The show runtime's clock (ms): fades, holds and voluntary resets follow it. */
+  now?: () => number;
   /** The serial ports for DMX USB: null, none; a fake one in tests. */
   serial?: SerialBinding | null;
 }
 
 export class LightPlugin implements McpPlugin {
+  private readonly guardedOutput?: ReturnType<OutputRouter["auditionOutput"]>;
+  private readonly auditionReaders = new WeakMap<CommandContext, (required: readonly string[]) => AuditionAuthorization | undefined>();
+  private installationMachine?: InstallMachine;
+  private installationOutputReserved = false;
   readonly id = PLUGIN_ID;
   readonly name = "Lumière";
   readonly commands = new CommandRegistry();
+  /** Exports prepared by `export.download`, each behind a single-use 30 s token; a few at once, each holds a file. */
+  private readonly downloads: OneTimeTokens<PreparedDownload>;
   readonly engine: DmxEngine;
   readonly router: OutputRouter;
   readonly show: FolderStore;
+  /** The layers of the colour knowledge base and the intentions of this machine and of the show (T15). */
+  readonly intentions: IntentionStores;
+  /** The colour presets of the show and of the personal library (T41). */
+  readonly colours: ColourStores;
   readonly venue: Venue;
   readonly runtime: ShowRuntime;
   readonly hub: MidiHub;
   readonly mapper = new MidiMapper();
-  readonly tempo = new TempoClock();
+  readonly tempo = new TempoClock(undefined, () => this.configCell.get().tempo.unboundedTap);
   readonly osc: OscServer;
   readonly os2l: Os2lServer;
-  /** The DJ pad's buttons met so far, with the look each plays and the state its pad shows. */
-  private readonly os2lButtons = new Map<string, { name: string; page?: string; look: string; on: boolean }>();
-  /** The DJ leads while the MIDI clock, the chosen source, is silent: it leads again when it comes back. */
-  private djOverMidi = false;
-  private os2lAnnounce: { stop: () => Promise<void> } | undefined;
-  /** The light's tempo as MIDI clock, to the profile's clock output (none set: nothing is sent). */
-  private readonly clockOut = new ClockOut(() => this.tempo.state(), (bytes) => this.hub.sendClock(bytes));
-  private clockTimer: NodeJS.Timeout | undefined;
   readonly ableset: AbleSetClient;
-  /** The last MIDI messages and what each did (midi.journal, the MIDI page's monitor). */
-  private readonly midiJournal: MidiJournalEntry[] = [];
   /** How long Node keeps a message waiting (midi.status → node). */
   readonly loopDelay = new LoopDelay();
   /** Ableton Link, listened to only while it is the tempo source: its tempo, and its beats once measured. */
   readonly link = new LinkListener((bpm, beatAgoMs) => this.tempo.state().source === "link" && this.tempo.follow(bpm, beatAgoMs, "link"));
-  private config: LightConfig;
+  /** The config, changed only through it (put, then save). */
+  private readonly configCell: ConfigCell;
+  private get config(): LightConfig {
+    return this.configCell.get();
+  }
   private started = false;
   private tempoTimer: NodeJS.Timeout | undefined;
   private readonly files: FileServices;
-  private changedSinceAutoBackup = false;
   readonly activity = new ActivityLog();
-  private autoBackupTimers: NodeJS.Timeout[] = [];
   private songs: SongServices | undefined;
   private readonly liveFile: LiveSnapshotFile;
   private readonly dataRoot: string;
+  /** MIDI in: the mappings, the journal and the controllers' feedback. */
+  private readonly midi: MidiWiring;
+  /** The DJ (OS2L), AbleSet and Ableton Link. */
+  private readonly sync: ExternalSync;
+  private readonly backups: AutoBackup;
   /** What was resumed at start-up after a restart, if anything. */
   resumed: { looks: string[]; blackout: boolean; song?: string; section?: string } | undefined;
 
   constructor(private readonly opts: LightPluginOptions) {
-    this.config = LightConfigSchema.parse(opts.config?.get() ?? {});
-    if (opts.standby !== undefined) this.config = { ...this.config, output: { ...this.config.output, standby: opts.standby } };
-    this.engine = new DmxEngine(this.config.universes, { rateHz: opts.tickerRateHz });
-    this.router = new OutputRouter(this.config.output as OutputConfig, new DmxUsbOutputs(opts.serial));
+    const dataRoot = opts.dataRoot ?? defaultDataRoot();
+    assertDefinitionMigrationSettled(dataRoot);
+    this.downloads = new OneTimeTokens<PreparedDownload>(ONE_TIME_TOKEN_TTL_MS, opts.now ?? Date.now, { max: MAX_PENDING_DOWNLOADS, perOwner: PENDING_DOWNLOADS_PER_CALLER });
+    const parsed = LightConfigSchema.parse(opts.config?.get() ?? {});
+    this.configCell = new ConfigCell(opts.standby === undefined ? parsed : { ...parsed, output: { ...parsed.output, standby: opts.standby } }, () => this.opts.config);
+    const config = this.configCell;
+    const publish = (type: string, payload: unknown) => this.publish(type, payload);
+
+    // output and engine; every command's outcome first goes to the screens and the MIDI feedback
+    const clock = opts.tickerClock ?? realClock;
+    const trial = opts.auth ? new DmxAudition(clock, () => this.engine.requestFrame()) : undefined;
+    this.engine = new DmxEngine(this.config.universes, { rateHz: opts.tickerRateHz, clock }, trial);
+    this.router = opts.outputRouter ?? new OutputRouter(this.config.output as OutputConfig, new DmxUsbOutputs(opts.serial));
+    if (trial) this.guardedOutput = this.router.auditionOutput(this.engine);
     this.commands.onStateChange = () => {
       this.engine.requestFrame();
       this.publish("state", this.state());
     };
     this.commands.onCommand((e) => {
+      if (invalidatesGamepad(e.name, e.changes) && --this.gamepadTargetChanges === 0) {
+        // Publish a fresh generation even after a refusal. Any generation observed during an async change is stale.
+        this.showGeneration = randomUUID();
+        this.publish("state", this.state());
+      }
       this.publish("command", commandNotice(e));
-      if (e.ok) this.syncMidiFeedback();
+      // a lock command refused (a MIDI press on a hard lock, decision V1) flipped its mapping all the same: put it back
+      if (e.ok || e.name.startsWith("motion.")) this.syncMidiFeedback();
     });
     registerCoreCommands(
       this.commands,
       this.engine,
       this.router,
       async (standby) => {
-        this.config = { ...this.config, output: { ...this.config.output, standby } };
-        await this.opts.config?.set(this.config);
+        const change = (): undefined => {
+          this.router.setStandby(standby);
+          config.put({ ...this.config, output: { ...this.config.output, standby } });
+        };
+        if (standby) change();
+        else await this.changeOutput(change, "resume");
+        await config.save();
         if (!standby) this.syncMidiFeedback(true); // take the controllers' LEDs back too
       },
       async (routes) => {
-        this.config = { ...this.config, output: { ...this.config.output, routes } };
-        await this.opts.config?.set(this.config);
+        await this.changeOutput(() => {
+          this.router.setRoutes(routes);
+          config.put({ ...this.config, output: { ...this.config.output, routes } });
+        });
+        await config.save();
       },
+      { get: () => ({ running: this.router.getConfig(), saved: config.persisted().output }), set: (patch) => config.configureOutputNetwork(patch) },
     );
 
-    const dataRoot = opts.dataRoot ?? defaultDataRoot();
+    // show and venue
     this.dataRoot = dataRoot;
     this.show = new FolderStore(path.join(dataRoot, "shows", this.config.show), path.join(dataRoot, "backups", "shows", this.config.show));
     this.liveFile = new LiveSnapshotFile(path.join(dataRoot, "machine", "live.json"));
@@ -219,42 +234,45 @@ export class LightPlugin implements McpPlugin {
       new FolderStore(path.join(dataRoot, "venues", this.config.venue), path.join(dataRoot, "backups", "venues", this.config.venue)),
       this.definitionDirs(this.config.venue),
     );
-    this.runtime = new ShowRuntime(this.show, this.venue, this.tempo);
-    this.engine.setRenderer((buffers) => this.runtime.render(buffers));
+    this.runtime = new ShowRuntime(this.show, this.venue, this.tempo, opts.now);
+    this.runtime.resetRoutingIdentity = () => this.router.resetRoutingIdentity;
+    this.runtime.otherShowsGroups = () => groupsOfOtherShows(dataRoot, this.config.show, this.config.venue);
+    this.engine.setRenderer((buffers, beforeRules) => this.runtime.render(buffers, beforeRules));
     this.engine.setGuard((buffers) => this.runtime.guard(buffers));
+    // the hard motion lock freezes pan/tilt bytes in the guard, but leaves the DMX console's (T26, Q4)
+    this.runtime.consoleSlots = () => this.engine.parkedSlots();
     this.engine.setBlackoutKeep(() => this.venue.positionSlots());
-    registerShowCommands(this.commands, this.engine, this.runtime);
-    registerMoveCommands(this.commands, this.runtime);
-    const mappings = this.show.collection("mappings", MappingSchema);
-    this.mapper.setMappings(mappings.list());
-    this.hub = new MidiHub(this.activeMidiProfile(), opts.midiNative === null ? { native: null } : {});
-    this.hub.on("message", (m: HubMessage) => this.onMidi(m));
-    this.hub.on("ports", () => this.publish("midi", { status: this.hub.status() }));
-    this.hub.on("warning", (w: string) => this.publish("midi", { warning: w }));
-    registerMidiCommands(this.commands, {
-      journal: () => this.midiJournal,
-      loopDelay: () => this.loopDelay.stats(),
-      hub: this.hub,
-      mapper: this.mapper,
-      mappings,
-      tempo: this.tempo,
-      profiles: () => this.config.midi.profiles,
-      activeProfile: () => this.config.midi.active,
-      selectProfile: async (name) => {
-        if (!this.config.midi.profiles[name]) throw new Error(say(`profil inconnu : ${name}`, `unknown profile: ${name}`));
-        this.config = { ...this.config, midi: { ...this.config.midi, active: name } };
-        await this.hub.setConfig(this.activeMidiProfile());
-        await this.opts.config?.set(this.config);
-      },
-      saveProfile: async (name, profile) => {
-        this.config = { ...this.config, midi: { ...this.config.midi, profiles: { ...this.config.midi.profiles, [name]: profile } } };
-        if (name === this.config.midi.active) await this.hub.setConfig(this.activeMidiProfile());
-        await this.opts.config?.set(this.config);
-      },
+    // the other shows on the open venue, read from disk at the time of a delete (file-commands.ts)
+    const otherShowsSharing = () => sharedWith({ dataRoot, current: () => ({ show: this.config.show, venue: this.config.venue }) });
+    const showApi = registerShowCommands(this.commands, this.engine, this.runtime, {
+      sharedWith: otherShowsSharing,
+      standby: () => this.router.isStandby(),
+      outputCut: () => this.router.failure !== undefined,
+      outputSafetyRevision: () => this.router.safetyRevision,
+      ...showIntentionHooks(() => this.intentions, () => ({ songs: this.songs?.songs.list() ?? [], looks: this.runtime.looks.list() })),
     });
+    // a fixture's DMX mode, and a channel's working mode (T6); a mode changed « for every show » rewrites their folders
+    registerFixtureModeCommands(this.commands, this.engine, this.runtime, showApi, {
+      standby: () => this.router.isStandby(),
+      sharedWith: otherShowsSharing,
+      otherShows: () => showsOnVenueOrThrow(dataRoot, this.config.venue, this.config.show).map(({ id, settings }) => showFolder(dataRoot, id, settings.name || id)),
+      place: () => ({ show: this.config.show, venue: this.config.venue }),
+    });
+    registerMoveCommands(this.commands, this.runtime, this.engine, () => this.nextFrame(), {
+      dataRoot, place: () => ({ venue: this.config.venue, show: this.config.show }), sharedWith: otherShowsSharing, proposals: showApi,
+    }, () => this.router.isStandby());
+    registerTargetCommands(this.commands, this.runtime);
+    registerTracksCommands(this.commands, this.runtime, dataRoot);
+
+    // MIDI: the show's mappings, the hub, the midi.* commands
+    this.midi = new MidiWiring({ commands: this.commands, engine: this.engine, router: this.router, runtime: this.runtime, show: this.show, mapper: this.mapper, tempo: this.tempo, loopDelay: this.loopDelay, config: config.section("midi"), tempoConfig: config.section("tempo"), configureWebMidi: (patch) => config.configureWebMidi(patch), ...(opts.midiNative === null ? { midiNative: null } : {}), publish, state: () => this.state(), showSession: () => this.midiShowSession });
+    this.hub = this.midi.hub;
+    const mappings = this.midi.mappings;
     registerSelftestCommands(this.commands, this.engine, this.runtime, () => mappings.list(), () => this.tempo.state().bpm);
     registerExportCommands(this.commands, this.runtime, () => mappings.list(), dataRoot);
-    this.songs = {
+
+    // songs and setlists
+    const songs: SongServices = {
       runtime: this.runtime,
       songs: this.show.collection("songs", SongSchema),
       setlists: this.show.collection("setlists", SetlistSchema),
@@ -263,183 +281,166 @@ export class LightPlugin implements McpPlugin {
       dataRoot,
       state: { follow: true },
       publish: (state) => this.publish("song", state),
+      persist: () => this.saveLive(),
       run: (command, args) => this.commands.invoke(command, args, { origin: "timeline", can: () => true }),
     };
-    registerSongCommands(this.commands, this.songs);
-    const knowledgePath = path.join(dataRoot, "private", "knowledge.json");
-    let kb: Knowledge | undefined;
-    registerDesignCommands(this.commands, this.runtime, this.songs.songs, () => mappings.list(), () => (kb ??= loadKnowledge(knowledgePath)));
-    registerImportCommands(this.commands, { runtime: this.runtime, show: this.show, mappings, mapper: this.mapper, tempo: this.tempo, importsDir: path.join(dataRoot, "imports"), fixturesDir: path.join(dataRoot, "fixtures") });
+    this.songs = songs;
+    registerSongCommands(this.commands, songs);
+
+    // the knowledge: intentions (T15), then the colour presets (T41), the imports and the fixture library (T20b)
+    const knowledge = { dataRoot, show: this.show, currentShow: () => this.config.show, ...(opts.now ? { now: opts.now } : {}) };
+    const { personal, intentions, reload: reloadLibrary } = openIntentions(knowledge);
+    this.intentions = intentions;
+    attachSongIntentions(songs, intentions);
+    registerDesignCommands(this.commands, this.runtime, songs.songs, () => mappings.list(), this.intentions, (id) => this.colours.show.has(id) || this.colours.personal.has(id));
+    this.colours = openColours({ ...knowledge, personal, mappings, songs: songs.songs });
+    registerColourPresetCommands(this.commands, this.runtime, this.colours);
+    // « Remplacer » at import is the definition editor's save, registered with the library just below
+    registerImportCommands(this.commands, { runtime: this.runtime, show: this.show, mappings, mapper: this.mapper, tempo: this.tempo, importsDir: path.join(dataRoot, "imports"), fixturesDir: path.join(dataRoot, "fixtures"),
+      replaceDefinition: (...args) => library.replaceDefinition(...args), definitionReviewKey: opts.definitionReviewKey });
+    // the fixture library (T20b): list, duplicates, duplicate, delete to a trash, merge (pick or alias)
+    const library = registerLibraryCommands(this.commands, { runtime: this.runtime, engine: this.engine, dataRoot, venue: () => this.config.venue, definitionReviewKey: opts.definitionReviewKey, ...(opts.now ? { now: opts.now } : {}) },
+      trial && this.guardedOutput ? { trial, engine: this.engine, routeFor: universe => this.guardedOutput?.routeFor(universe),
+        sessionFor: (ctx, required) => this.auditionReaders.get(ctx)?.(required) } : undefined);
+
+    // files: open, copy, archive, restore, backups
     this.files = {
       dataRoot,
       current: () => ({ show: this.config.show, venue: this.config.venue }),
-      open: (id) => this.openShow(id),
+      open: (id, beforeStagedActivation) => this.openShow(id, beforeStagedActivation),
+      standby: () => this.router.isStandby(),
       flush: () => {
+        this.runtime.flushHeld(); // where a locked head is held, before a copy, an archive or a rename re-reads the show
         this.show.flushLive();
         this.venue.store.flushLive();
       },
+      flipsMoveFrozen: (fixture, before, after) => this.runtime.flipsMoveFrozen(fixture, before, after),
       reload: () => {
         this.runtime.resetLive();
         this.reloadFromDisk();
       },
-      restore: (bytes, fixtures) => this.restoreArchive(bytes, fixtures),
+      restore: (bytes, fixtures, keepMachine) => this.restoreArchive(bytes, fixtures, keepMachine),
       preview: (bytes, fixtures) => this.previewArchive(bytes, fixtures),
       importQxw: (xml) => this.commands.invoke("import.qxw", { xml, apply: true, force: true }, { origin: "ui", can: () => true }),
+      showExtra: () => this.showExtra(),
     };
-    registerFileCommands(this.commands, this.files);
-    try {
-      if (existsSync(this.activityFile)) this.activity.restore(JSON.parse(readFileSync(this.activityFile, "utf8")), Date.now());
-    } catch {
-      /* an unreadable log only loses the past lines */
-    }
-    this.commands.onCommand((e) => this.activity.record(e, this.commands.get(e.name)?.title ?? e.name));
-    this.commands.register({
-      name: "activity.list",
-      title: "Activité récente",
-      description: "What changed (the last week, kept across restarts), newest first: command, who (user name, master token, AI client), from where (ui, midi, osc, mcp, timeline), the object acted on, and whether it worked. A burst of the same command (a fader dragged) is one line with a count. undo, on a change to a look, group, channel fader or dashboard: what history.undo takes (with the line's at and until) to put it back as it was.",
-      right: "show:write",
-      readOnly: true,
-      profiles: ["setup", "design", "live"],
-      schema: z.object({ limit: z.number().int().min(1).max(500).default(100) }),
-      run: ({ limit }) => {
-        const designWrite = (name: string) => {
-          const def = this.commands.get(name);
-          return def?.right === "show:write" && !def.readOnly;
-        };
-        return this.activity.list(limit).map((e) => {
-          const undo = undoOf(e, designWrite);
-          return undo ? { ...e, undo } : e;
-        });
+    const copyOpenVenue = registerFileCommands(this.commands, this.files);
+    registerFixturePatchMove(this.commands, this.engine, this.runtime, {
+      current: () => this.files.current(), sharedWith: otherShowsSharing, copyOpenVenue,
+    });
+    registerDownloadCommands(this.commands, {
+      tokens: this.downloads, validForMs: ONE_TIME_TOKEN_TTL_MS, basePath: `/api/plugins/${PLUGIN_ID}/public/download/`, dataRoot,
+      archive: (withVenue) => ({ bytes: this.exportArchive(withVenue), name: `${this.config.show}.lightshow` }),
+    });
+    registerInstallCommands(this.commands, {
+      dataRoot, current: () => this.files.current(), flush: () => this.files.flush(), machine: () => this.getInstallMachine(),
+      reload: async (affected) => {
+        if (affected.some((key) => key.startsWith("private/"))) reloadLibrary();
+        const { show, venue } = this.config;
+        const changedShow = affected.includes("shows/" + show);
+        if (changedShow) {
+          const nextVenue = settingsOn(dataRoot, show).venue;
+          if (!ID_RE.test(nextVenue)) throw new Error(say("Lieu invalide", "Invalid venue"));
+          const nextRoot = path.join(dataRoot, "venues", nextVenue);
+          // A failed retarget can already have moved the store while the saved venue still names the old folder.
+          if (this.venue.store.root !== nextRoot || nextVenue !== venue) {
+            this.venue.retarget(nextRoot, path.join(dataRoot, "backups", "venues", nextVenue), this.definitionDirs(nextVenue));
+          }
+          if (nextVenue !== venue) {
+            this.configCell.put({ ...this.config, venue: nextVenue });
+            await this.configCell.save();
+          }
+        }
+        if (changedShow || affected.includes("venues/" + venue)) this.files.reload();
+        else if (affected.some((key) => key.startsWith("fixtures/") || key.startsWith("venues/" + venue + "/fixture-definitions/"))) this.venue.reload();
       },
-    });
-    // any change of the show or its venue (a show switch reloads them: a change too) makes the day's automatic backup due
-    this.show.onChange(() => (this.changedSinceAutoBackup = true));
-    this.venue.store.onChange(() => (this.changedSinceAutoBackup = true));
-    this.osc = new OscServer(this.config.osc, this.commands, (command, args) => this.commands.invoke(command, args, { origin: "osc", can: () => true }));
-    this.os2l = new Os2lServer(this.config.os2l, (event) => this.onOs2l(event));
-    this.ableset = new AbleSetClient(this.config.ableset, (song, section) => this.followAbleSet(song, section));
-    this.commands.register({
-      name: "link.status",
-      title: "Ableton Link",
-      description: "The Ableton Link session heard on the network (listening only, while the tempo source is « link »): peers, sessions, the tempo of the session with the most peers, and whether its beats are placed (`phase`: its time measured from a peer, the light's beats fall on the session's).",
-      right: "dashboards:view",
-      readOnly: true,
-      profiles: ["setup", "live"],
-      schema: z.object({}),
-      run: () => this.link.status(),
-    });
-    this.commands.register({
-      name: "ableset.status",
-      title: "AbleSet",
-      description: "AbleSet (setlist for Ableton Live) followed over OSC: on or off, where it is, connected (its heartbeat), the song and section it plays, and whether the show had the last one asked.",
-      right: "dashboards:view",
-      readOnly: true,
-      profiles: ["setup", "live"],
-      schema: z.object({}),
-      run: () => this.ableset.status(),
-    });
-    this.commands.register({
-      name: "ableset.jump",
-      title: "Aller dans AbleSet",
-      description: "Moves AbleSet to a song of the show (id or title) and, optionally, one of its sections (id or name): AbleSet receives the song's title and the section's name. While the follower is on, the light then follows AbleSet there as it plays.",
-      right: "commands:trigger",
-      profiles: ["live"],
-      schema: z.object({ song: z.string(), section: z.string().optional() }),
-      run: ({ song: wanted, section: part }) => {
-        if (!this.config.ableset.enabled) throw new CommandError("failed", say("le suivi d'AbleSet est éteint (page MIDI)", "the AbleSet follower is off (MIDI page)"));
-        const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-        const song = this.songs?.songs.list().find((s) => s.id === wanted || same(s.title, wanted));
-        if (!song) throw new CommandError("invalid", say(`chant inconnu : ${wanted}`, `unknown song: ${wanted}`));
-        const section = part === undefined ? undefined : song.sections.find((x) => x.id === part || same(x.name, part));
-        if (part !== undefined && !section) throw new CommandError("invalid", say(`section inconnue : ${part}`, `unknown section: ${part}`));
-        this.ableset.jump(song.title, section?.name);
-        return { song: song.title, ...(section ? { section: section.name } : {}), connected: this.ableset.connected };
-      },
-    });
-    this.commands.register({
-      name: "ableset.configure",
-      title: "Suivre AbleSet",
-      description: "Turns the AbleSet follower on or off and says where AbleSet runs (host, default this machine; port 39051). While AbleSet plays, the section of the same name in the song of the same title starts (as a song's timeline would: never a manual-only look). Kept in the machine config.",
-      right: "midi:configure",
-      profiles: ["setup"],
-      schema: z.object({ enabled: z.boolean().optional(), host: z.string().min(1).optional(), port: z.number().int().min(1).max(65535).optional() }),
-      run: async (patch) => {
-        this.config = { ...this.config, ableset: { ...this.config.ableset, ...patch } };
-        await this.ableset.setConfig(this.config.ableset);
-        await this.opts.config?.set(this.config);
-        return this.ableset.status();
-      },
-    });
-    this.commands.onCommand((e) => {
-      if (!e.ok) return;
-      if (e.name === "tempo.set" || e.name === "tempo.tap") {
-        this.djOverMidi = false; // the desk chose
-        // Link listened to only while it leads; its tempo taken at once when chosen
-        if (this.tempo.state().source === "link") {
-          void this.link.start().then(() => {
-            const bpm = this.link.status().bpm;
-            if (bpm !== undefined && this.tempo.state().source === "link") this.tempo.follow(bpm, undefined, "link");
-          });
-        } else void this.link.stop();
-      }
-      this.syncOs2lFeedback();
-    });
-    this.commands.register({
-      name: "os2l.status",
-      title: "DJ (OS2L)",
-      description: "DJ software connected over OS2L (VirtualDJ…): port, DJ computers with their tempo and beats received, the last buttons pressed. Their beats lead the tempo unless the MIDI clock plays; a button plays the look (or recalls the snapshot) of its name.",
-      right: "dashboards:view",
-      readOnly: true,
-      profiles: ["setup", "live"],
-      schema: z.object({}),
-      run: () => this.os2l.status(),
     });
 
-    const publishFrame = throttleMerge<number>(
-      40, // ≤ 25 Hz to dashboards (docs/architecture.md, topic light:dmx)
-      (xs) => xs[xs.length - 1]!,
-      (now) => this.publish("frame", { now, buffers: this.engine.output.buffers }),
-    );
-    // smoothed faders on their way (docs/specs/groups-masters.md, « Lissage »): ghost bars on the Live;
-    // one empty message once all have arrived, so they go away
-    const publishGlide = throttleMerge<ReturnType<ShowRuntime["gliding"]>>(40, (xs) => xs[xs.length - 1]!, (g) => this.publish("glide", g));
-    let wasGliding = false;
-    let lastClampKey = "";
-    this.engine.onFrame((buffers, now) => {
-      if (this.songs) followPosition(this.songs);
-      this.router.sendFrame(buffers);
-      publishFrame(now);
-      const glide = this.runtime?.gliding();
-      const gliding = !!glide && (glide.gm !== undefined || Object.keys(glide.groups).length > 0 || Object.keys(glide.faders).length > 0);
-      if (glide && (gliding || wasGliding)) publishGlide(glide);
-      wasGliding = gliding;
-      const clamps = this.runtime?.lastClamps ?? [];
-      const key = clamps.map((c) => `${c.fixture}/${c.channel}/${c.to}`).join("|");
-      if (key !== lastClampKey) {
-        lastClampKey = key;
-        this.publish("rules", { clamps });
+    // Invalidate delayed hands-on requests before a target changes or Panic releases claims.
+    const beforeChange = this.commands.onBeforeChange;
+    this.commands.onBeforeChange = (name, changes) => {
+      if (invalidatesGamepad(name, changes)) {
+        this.gamepadTargetChanges++;
+        this.showGeneration = randomUUID();
       }
-    });
-    this.router.onNodesChanged(() => this.publish("nodes", this.router.registry.list()));
+      if (name === "panic") this.midiShowSession = randomUUID();
+      beforeChange?.(name, changes);
+    };
+
+    // the activity log, read back from the last run, then recording every command
+    restoreActivity(this.activity, activityFile(dataRoot));
+    wireActivity(this.commands, this.activity, (args) => intentionLineLabel(this.intentions, args));
+    // the personal intentions a show uses go into its backups (T15): a change there is a change of the backup
+    this.backups = new AutoBackup(this.files);
+    this.runtime.assertExclusiveDefinitionPublication = () => this.commands.assertExclusiveCommand();
+    this.runtime.onDefinitionRecoveryRequired = reason => {
+      this.commands.suspend(reason);
+      personal.quarantine(reason);
+      void this.engine.stop().then(result => {
+        if (result === "restoration-failed") console.error("DMX audition: guarded output could not be restored before quarantine.");
+      });
+      this.backups.stop();
+      if (this.tempoTimer) clearInterval(this.tempoTimer);
+    };
+    this.backups.watch([this.show, personal, this.venue.store]);
+
+    // OSC, then the DJ (OS2L), AbleSet and Link
+    this.osc = new OscServer(this.config.osc, this.commands, (command, args) => this.commands.invoke(command, args, { origin: "osc", can: () => true }));
+    this.sync = new ExternalSync({ commands: this.commands, runtime: this.runtime, songs, tempo: this.tempo, link: this.link, hub: this.hub, os2l: config.section("os2l"), ableset: config.section("ableset") });
+    this.os2l = this.sync.os2l;
+    this.ableset = this.sync.ableset;
+
+    // every frame to the nodes and the dashboards
+    wireLivePublications({ engine: this.engine, router: this.router, output: this.guardedOutput, runtime: this.runtime, songs, publish });
   }
 
   private definitionDirs(venue: string): string[] {
     return definitionDirsFor(this.dataRoot, venue);
   }
 
+  /** Set by start(): the show's loads migrate its intention references from then on (never offline, T15b). */
+  private serving = false;
+
+  /**
+   * The words of the show's songs (mood) and looks (ambiance: tags) written by name become the id of
+   * the intention they name, where one intention only answers to the name (T15b): at the show's load
+   * by the server (start, open, restore, reset; never the offline CLI), once (an id stays an id: loading
+   * again writes nothing), each change kept in the history as any put. An ambiguous name, a masked one
+   * or a free word stay as they are (show.lint says the ambiguous ones). Nothing while the private
+   * intentions file is unreadable. Public for the tests: start() calls it.
+   */
+  migrateIntentionRefs(): void {
+    this.serving = true;
+    this.migrateLoaded();
+  }
+
+  private migrateLoaded(): void {
+    if (!this.serving) return;
+    migrateIntentionWords(this.intentions, this.songs?.songs, this.runtime.looks);
+  }
+
+  private showGeneration = randomUUID();
+  private showSession = randomUUID();
+  private midiShowSession = randomUUID();
+  private gamepadTargetChanges = 0;
+
   /** Re-reads the show and venue folders (archive restored, show reset or opened) and tells every screen. */
   private reloadFromDisk(): void {
+    this.showSession = randomUUID();
+    this.showGeneration = randomUUID();
+    this.midiShowSession = randomUUID();
     this.show.reloadAll();
-    this.venue.store.reloadAll();
-    this.venue.refreshDefinitions();
+    this.migrateLoaded();
+    this.venue.reload(); // an archive restored may hold model overrides under an old key
     this.runtime.reloadSettings();
-    this.mapper.setMappings(this.show.collection("mappings", MappingSchema).list());
+    this.mapper.setMappings(this.midi.mappings.list()); // the guarded collection, re-read by reloadAll
     this.engine.requestFrame();
     this.publish("state", this.state());
   }
 
   /** Opens another show and its venue, in place: everything live stops, every screen follows. */
-  async openShow(id: string): Promise<void> {
+  async openShow(id: string, beforeStagedActivation?: () => void): Promise<void> {
+    this.show.assertAvailable();
     const showRoot = path.join(this.dataRoot, "shows", id);
     const settingsFile = path.join(showRoot, "show.json");
     const venue = ShowSettingsSchema.parse(existsSync(settingsFile) ? JSON.parse(readFileSync(settingsFile, "utf8")) : {}).venue;
@@ -447,19 +448,70 @@ export class LightPlugin implements McpPlugin {
     if (!ID_RE.test(venue)) throw new Error(say(`lieu invalide dans le show ${id} : ${venue}`, `invalid venue in show ${id}: ${venue}`));
     // the open show again is a no-op, unless its venue changed (show.venue.set / detach): then it follows
     if (id === this.config.show && venue === this.config.venue) return;
-    this.saveLive();
-    this.runtime.resetLive();
-    this.engine.setBlackout(false);
-    this.show.retarget(showRoot, path.join(this.dataRoot, "backups", "shows", id));
-    if (venue !== this.config.venue) this.venue.retarget(path.join(this.dataRoot, "venues", venue), path.join(this.dataRoot, "backups", "venues", venue), this.definitionDirs(venue));
-    this.config = { ...this.config, show: id, venue };
-    await this.opts.config?.set(this.config);
-    if (this.songs) Object.assign(this.songs.state, { setlist: undefined, song: undefined, section: undefined });
-    this.reloadFromDisk();
+    const activate = () => {
+      // where the locked heads are frozen goes to the show they were frozen in, before it is left (T26)
+      this.runtime.flushHeld();
+      this.saveLive();
+      this.runtime.resetLive();
+      this.engine.setBlackout(false);
+      this.show.retarget(showRoot, path.join(this.dataRoot, "backups", "shows", id));
+      if (venue !== this.config.venue) this.venue.retarget(path.join(this.dataRoot, "venues", venue), path.join(this.dataRoot, "backups", "venues", venue), this.definitionDirs(venue));
+      this.configCell.put({ ...this.config, show: id, venue });
+      if (this.songs) Object.assign(this.songs.state, { setlist: undefined, song: undefined, section: undefined });
+      // from the retarget to here, nothing awaits: no frame can write the old show's settings into the new folder
+      this.reloadFromDisk();
+      this.recallStartup(); // the opened show's own startup snapshot
+    };
+    if (beforeStagedActivation) {
+      const source = this.files.current();
+      await this.configCell.saveShowTarget({ show: id, venue }, () => {
+        const current = this.files.current();
+        const attached = ShowSettingsSchema.parse(JSON.parse(readFileSync(settingsFile, "utf8"))).venue;
+        if (current.show !== source.show || current.venue !== source.venue || attached !== venue) throw new CommandError("invalid", say(
+          "Le show ou le lieu ouvert a changé. Demandez un nouveau plan.",
+          "The open show or venue changed. Request a new plan.",
+        ));
+        beforeStagedActivation();
+        activate();
+      });
+      return;
+    }
+    activate();
+    await this.configCell.save();
+  }
+
+  /**
+   * The intentions of this machine (personal library, private file) the open show names, as files of
+   * its own: its archives carry them, so that a restore anywhere brings them back as the show's (T15).
+   */
+  showExtra(): Record<string, string> {
+    return showExtraFiles(this.intentions, this.colours, { songs: this.songs?.songs.list() ?? [], looks: this.runtime.looks.list() });
   }
 
   restoreTargets(): RestoreTargets {
-    return { showDir: this.show.root, venueDir: this.venue.store.root, venueId: this.config.venue, definitionDirs: this.definitionDirs(this.config.venue), fixturesDir: path.join(this.dataRoot, "fixtures") };
+    this.show.assertAvailable();
+    return {
+      dataRoot: this.dataRoot,
+      showDir: this.show.root,
+      venueDir: this.venue.store.root,
+      venueId: this.config.venue,
+      definitionDirs: this.definitionDirs(this.config.venue),
+      fixturesDir: path.join(this.dataRoot, "fixtures"),
+      ...machineRestoreHooks(this.intentions, this.colours),
+    };
+  }
+
+  /** Read one committed view of the show, including its buffered live levels. */
+  exportArchive(withVenue: boolean): Uint8Array {
+    this.show.assertAvailable();
+    return withArchivePacker(this.definitionDirs(this.config.venue), pack => {
+      this.show.flushLive();
+      return pack({
+        dataRoot: this.dataRoot,
+        show: { id: this.config.show, dir: this.show.root, extra: this.showExtra() },
+        venue: withVenue ? { id: this.config.venue, dir: this.venue.store.root } : undefined,
+      });
+    });
   }
 
   /** What restoring an archive would change (show, venue, definitions); nothing is written. */
@@ -470,150 +522,50 @@ export class LightPlugin implements McpPlugin {
   /**
    * Replaces the current show (and venue, when the archive has one), after copying them to the
    * backups, and merges the archive's fixture definitions into the library as the policy says.
+   * `keepMachine`: intentions of the archive (ids) whose twin of this machine is kept instead (T15b).
    */
-  private restoreArchive(bytes: Uint8Array, fixtures: FixturePolicy = "missing"): RestoreResult & { manifest: ReturnType<typeof readArchive>["manifest"] } {
+  private restoreArchive(bytes: Uint8Array, fixtures: FixturePolicy = "missing", keepMachine: readonly string[] = []): RestoreResult & { manifest: ReturnType<typeof readArchive>["manifest"] } {
+    this.show.assertAvailable();
     const content = readArchive(bytes);
-    this.runtime.stopAll();
-    try {
-      return { manifest: content.manifest, ...applyRestore(content, this.restoreTargets(), fixtures, restoreBackupDir(this.dataRoot)) };
-    } finally {
-      this.reloadFromDisk(); // also re-reads the definitions that were added or replaced; after a failure, what is on disk now
-    }
-  }
-
-  private activeMidiProfile(): { inputs: string[]; feedbackOutput?: string; clockOutput?: string; rtp: MidiProfile["rtp"] } {
-    const p = this.config.midi.profiles[this.config.midi.active] ?? MidiProfileSchema.parse({});
-    return { inputs: p.inputs, feedbackOutput: p.feedbackOutput, clockOutput: p.clockOutput, rtp: p.rtp };
-  }
-
-  /**
-   * MIDI feedback follows the real state, whatever changed it (UI, OSC, MCP, timeline, MIDI):
-   * look mappings light up when their look plays, level mappings mirror their group's master.
-   */
-  /**
-   * OS2L (docs/specs/midi.md, « OS2L ») : the DJ's beats lead the tempo, catching up their phase,
-   * unless the MIDI clock plays (Ableton leads, and takes it back when it returns) or the desk's
-   * microphone listens; a pad button plays the look of its name (by name or id, any case) while
-   * « on », or recalls the snapshot of its name.
-   */
-  private onOs2l(event: Os2lEvent): void {
-    if (event.evt === "beat") {
-      const s = this.tempo.state();
-      if (s.source === "audio") return; // the microphone the desk switched on leads
-      if (s.source === "midi") {
-        if (this.tempo.midiReceiving()) return; // Ableton plays: it leads
-        this.djOverMidi = true;
-      }
-      if (event.bpm >= 20 && event.bpm <= 400) this.tempo.follow(event.bpm, 0, "os2l");
-      return;
-    }
-    if (event.evt === "cmd") {
-      // a numbered command (a VirtualDJ slider): a CC on the « OS2L » port, for the MIDI mappings
-      if (Number.isInteger(event.id) && event.id >= 0 && event.id <= 127) this.hub.dispatch("os2l", OS2L_PORT, [0xb0, event.id, Math.round(event.param * 127)]);
-      return;
-    }
-    if (event.evt !== "btn") return;
-    const wanted = event.name.toLowerCase();
-    const named = <T extends { id: string; name: string }>(list: T[]) => list.find((x) => x.id.toLowerCase() === wanted || x.name.trim().toLowerCase() === wanted);
-    const ctx = { origin: "os2l" as const, can: () => true };
-    const look = named(this.runtime.looks.list());
-    if (look) {
-      this.os2lButtons.set(wanted, { name: event.name, page: event.page, look: look.id, on: event.state === "on" });
-      void this.commands.invoke(event.state === "on" ? "look.go" : "look.stop", { id: look.id }, ctx).catch(() => undefined);
-      return;
-    }
-    const snapshot = event.state === "on" ? named(this.runtime.snapshots.list()) : undefined;
-    if (snapshot) void this.commands.invoke("snapshot.recall", { id: snapshot.id }, ctx).catch(() => undefined);
-  }
-
-  /** AbleSet reached a section: the song of that title (or id), its section of that name (or id), any case. */
-  private followAbleSet(songName: string, sectionName: string): boolean {
-    const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-    const song = this.songs?.songs.list().find((s) => same(s.title, songName) || same(s.id, songName));
-    const section = song?.sections.find((x) => same(x.name, sectionName) || same(x.id, sectionName));
-    if (!song || !section) return false;
-    void this.commands.invoke("song.section.go", { song: song.id, section: section.id }, { origin: "ableset", can: () => true }).catch(() => undefined);
-    return true;
-  }
-
-  /** The DJ's pad shows what plays: a look started or stopped elsewhere lights or darkens its button. */
-  private syncOs2lFeedback(): void {
-    for (const b of this.os2lButtons.values()) {
-      const on = this.runtime.isActive(b.look);
-      if (on === b.on) continue;
-      b.on = on;
-      this.os2l.feedback(b.name, on, b.page);
-    }
+    const restored = applyRestore(content, this.restoreTargets(), fixtures, restoreBackupDir(this.dataRoot), keepMachine, {
+      beforeWrite: () => {
+        this.runtime.flushHeld(); // back up held heads in their current positions (T26)
+        this.runtime.stopAll();
+      },
+      reload: () => this.reloadFromDisk(),
+    });
+    return { manifest: content.manifest, ...restored };
   }
 
   /** Sends MIDI feedback for state changes (all of it with `full`); silent on standby, where QLC+ holds the controllers. */
   syncMidiFeedback(full = false): void {
-    if (this.router.isStandby()) return;
-    const out: number[][] = [];
-    for (const m of this.mapper.list()) {
-      const target = String(m.on.args.id ?? "");
-      if (m.on.command === "look.go") out.push(...this.mapper.syncState(m.id, this.runtime.isActive(target)));
-      else if (m.on.command === "group.level") {
-        const g = this.runtime.groups.get(target);
-        if (g?.master) out.push(...this.mapper.syncState(m.id, !g.master.mute && g.master.level > 0, g.master.level));
-      }
-    }
-    this.hub.sendFeedback(full ? this.mapper.allFeedback() : out);
+    if (this.show.quarantined) return;
+    this.midi.syncFeedback(full);
   }
 
-  /**
-   * Every MIDI message: tempo follows the clock; mappings turn the rest into commands. What each
-   * message did (the mappings it matched, each command and whether it worked, how long it took)
-   * goes to the monitor and the journal: a note that « did not work » shows why.
-   */
-  private onMidi(m: HubMessage): void {
-    const started = performance.now();
-    this.tempo.handleMidi(m.msg);
-    const t = m.msg.type;
-    if (t === "clock" || t === "start" || t === "stop" || t === "continue" || t === "songposition") return;
-    // A Program Change selects the rule program carrying that number on that channel (no mapping needed).
-    if (m.msg.type === "programchange") {
-      const program = this.runtime.programFor(m.msg.channel, m.msg.program);
-      if (program && this.runtime.selectProgram(program.id)) {
-        this.engine.requestFrame();
-        this.publish("state", this.state());
-      }
-    }
-    const out = this.mapper.handle(m.msg, m.port);
-    if (!this.router.isStandby() && m.source !== "os2l") this.hub.sendFeedback(out.feedback); // a controller's LEDs, not the DJ's
-    const calls = out.calls.map((call) => {
-      const target = String(call.args.id ?? call.args.section ?? "");
-      return this.commands.invoke(call.command, call.args, { origin: m.source === "os2l" ? "os2l" : "midi", can: () => true }).then(
-        () => ({ command: call.command, target, ok: true }),
-        (err: Error) => {
-          this.publish("midi", { error: `${call.command} : ${err.message}` });
-          return { command: call.command, target, ok: false, error: err.message };
-        },
-      );
-    });
-    // in the journal at once, in the order of arrival; its commands' outcome filled in when done
-    const entry: MidiJournalEntry = { at: Date.now(), port: m.port, source: m.source, msg: m.msg, matched: out.matched, calls: [], ms: 0 };
-    this.midiJournal.push(entry);
-    if (this.midiJournal.length > MIDI_JOURNAL_SIZE) this.midiJournal.shift();
-    void Promise.all(calls).then((done) => {
-      entry.calls = done;
-      entry.ms = Math.round((performance.now() - started) * 100) / 100;
-      this.publish("midi", { monitor: entry });
-    });
+  /** Give the calibration gesture up to 100 ms to reach a newly rendered and published frame. */
+  private nextFrame(): Promise<boolean> {
+    return this.engine.waitForNextFrame();
   }
 
   private publish(type: string, payload: unknown): void {
     this.opts.eventBus.publish({ pluginId: this.id, type, payload, timestamp: Date.now() });
   }
 
-  state(): { show: { id: string; name: string }; blackout: boolean; universes: number; discovery: string; standby: boolean; foreignSources: string[]; foreignLocal: string[]; program: string | null; parked: number; panicUndo: boolean; liveAi: boolean; grandMaster: number; grandMasterSmoothed: boolean } {
+  state(): { show: { id: string; name: string }; showGeneration: string; showSession: string; midiShowSession: string; blackout: boolean; universes: number; discovery: string; standby: boolean; outputUnavailable: boolean; foreignSources: string[]; foreignLocal: string[]; program: string | null; parked: number; panicUndo: boolean; liveAi: boolean; grandMaster: number; grandMasterSmoothed: boolean; motionLock: MotionLockSummary; movingHeads: { total: number; frozen: number; hard: number } } {
+    this.show.assertAvailable();
     return {
       show: { id: this.config.show, name: this.runtime?.settings.name ?? this.config.show },
+      showGeneration: this.showGeneration,
+      showSession: this.showSession,
+      midiShowSession: this.midiShowSession,
       program: this.runtime?.activeProgram ?? null,
       blackout: this.engine.isBlackout(),
       universes: this.config.universes,
       discovery: this.router.stats.discovery,
       standby: this.router.isStandby(),
+      // the output could not bind its address at start: nothing is sent, whatever the standby says
+      outputUnavailable: this.router.failure !== undefined,
       foreignSources: this.router.foreignSources().map((f) => f.ip),
       // another instance or QLC+ on this very computer: said as such, it is not a stranger on the network
       foreignLocal: this.router.foreignSources().filter((f) => f.local).map((f) => f.ip),
@@ -625,68 +577,99 @@ export class LightPlugin implements McpPlugin {
       liveAi: Boolean(this.runtime?.settings.liveAi),
       grandMaster: this.runtime?.settings.grandMaster ?? 1,
       grandMasterSmoothed: Boolean(this.runtime?.settings.grandMasterSmoothing),
+      // « Figer les lyres » (T26): said on every page; `effective` is the strictest level a moving head is under (the
+      // badge: a head frozen hard under a soft global lock is « everything frozen » for it)
+      motionLock: motionLockSummary(this.runtime),
+      // the installed moving heads and how many of them are frozen (effective level not off): the top bar shows its
+      // « Figer les lyres » button only where the venue has heads, and says when only some are frozen
+      movingHeads: movingHeadsSummary(this.runtime),
     };
   }
 
+  /**
+   * The account a credential belongs to, for per-account quotas: all of a user's sessions are one account, the master
+   * token another. Without the account service, an opaque hash of the credential (never the credential itself).
+   */
+  private callerOf(credential: string): string {
+    return this.opts.auth?.accountOf?.(credential) ?? `key:${createHash("sha256").update(credential, "utf8").digest("base64url").slice(0, 16)}`;
+  }
+
   /** Invokes a command for a caller identified by its credential (HTTP, WS, OSC…). */
-  invoke(name: string, args: unknown, origin: Origin, credential?: string): Promise<unknown> {
+  invoke(name: string, args: unknown, origin: Origin, credential?: string, connection?: string, binary?: CommandContext["binary"]): Promise<unknown> {
+    return this.invokeForCaller(name, args, origin, credential, connection, binary);
+  }
+
+  private invokeForCaller(name: string, args: unknown, origin: Origin, credential?: string, connection?: string, binary?: CommandContext["binary"], lifetime?: AbortSignal): Promise<unknown> {
     const who = this.opts.auth?.nameOf(credential);
     const role = this.opts.auth?.roleOf(credential)?.id;
-    const ctx: CommandContext = { origin, can: (right) => (this.opts.auth ? this.opts.auth.can(credential, right) : true), ...(who ? { who } : {}), ...(role ? { role } : {}) };
+    const ctx: CommandContext = { origin, binary, can: (right) => (this.opts.auth ? this.opts.auth.can(credential, right) : true), ...(who ? { who } : {}), ...(role ? { role } : {}), ...(connection ? { connection } : {}), ...(credential ? { caller: this.callerOf(credential) } : {}) };
+    const auth = this.opts.auth;
+    if (auth && (origin === "ui" || origin === "cli") && name.startsWith("library.edit.audition.")) {
+      this.auditionReaders.set(ctx, required => {
+        if (connection && (!lifetime || lifetime.aborted)) return;
+        return auth.auditionSession(credential, connection, required);
+      });
+    }
     return this.commands.invoke(name, args, ctx);
   }
 
   /** Saves what is playing, for a resume after a restart. */
   saveLive(): void {
+    if (this.show.quarantined) return;
     const s = this.songs?.state;
     try {
-      this.liveFile.save({ show: this.config.show, looks: this.runtime.activeLooks(), blackout: this.engine.isBlackout(), setlist: s?.setlist, song: s?.song, section: s?.section, program: this.runtime.activeProgram });
+      this.liveFile.save({ show: this.config.show, ...this.runtime.captureRoots(), blackout: this.engine.isBlackout(), setlist: s?.setlist, song: s?.song, section: s?.section, program: this.runtime.activeProgram });
     } catch (err) {
       console.warn("sauvegarde de l'état en direct :", (err as Error).message);
     }
   }
 
   /** Restores a recent live state (crash or quick restart during a service). */
-  private resumeLive(): void {
+  private resumeLive(): boolean {
     const snap = this.liveFile.load(this.config.show);
-    if (!snap) return;
-    const looks = snap.looks.filter((id) => {
-      try {
-        return this.runtime.looks.get(id) !== undefined && (this.runtime.go(id), true);
-      } catch {
-        return false;
-      }
-    });
-    this.engine.setBlackout(snap.blackout);
+    if (!snap) return false;
+    // A clean stop with nothing playing saves an empty state: it must not win over the startup snapshot.
+    if (!snap.looks.length && !snap.blackout && !snap.song && !snap.section) return false;
     if (snap.program && this.runtime.programs.get(snap.program)) this.runtime.selectProgram(snap.program);
-    if (this.songs) Object.assign(this.songs.state, { setlist: snap.setlist, song: snap.song, section: snap.section });
+    this.runtime.restoreRoots(snap, { origin: "system" });
+    const looks = this.runtime.activeLooks();
+    this.engine.setBlackout(snap.blackout);
+    // a setlist deleted since (by hand on the disk, or before a stop that did not save) is not put back on the stage
+    if (this.songs) Object.assign(this.songs.state, { setlist: snap.setlist && this.songs.setlists.get(snap.setlist) ? snap.setlist : undefined, song: snap.song, section: snap.section });
     this.resumed = { looks, blackout: snap.blackout, song: snap.song, section: snap.section };
     console.warn(`Reprise après redémarrage : ${looks.length} look(s)${snap.blackout ? ", Blackout actif" : ""}${snap.song ? `, chant ${snap.song}` : ""}.`);
+    return true;
+  }
+
+  /** Recalls the open show's startup snapshot (output standby is not touched: the state is applied, nothing is sent on standby). */
+  private recallStartup(): void {
+    try {
+      const done = recallStartupSnapshot(this.engine, this.runtime);
+      if (!done) return;
+      console.warn("missing" in done ? `Instantané de démarrage introuvable, ignoré : ${done.missing}.` : `Instantané de démarrage rappelé : ${done.name}`);
+    } catch (err) {
+      console.warn("instantané de démarrage :", (err as Error).message);
+    }
   }
 
   async start(): Promise<void> {
-    if (this.opts.standby !== undefined) await this.opts.config?.set(this.config);
-    this.resumeLive();
+    this.show.assertAvailable();
+    this.migrateIntentionRefs(); // the show's words by name become ids, now and at each load (T15b)
+    if (this.opts.standby !== undefined) await this.configCell.save();
+    if (!this.resumeLive()) this.recallStartup(); // a recent crash resume wins over the startup snapshot
     this.loopDelay.start();
-    await this.router.start({ discovery: this.config.discovery });
+    await this.startOutput();
     if (this.router.isStandby()) console.warn("Sortie en veille : rien n'est envoyé aux nodes (Réglages → Reprendre la main, ou light serve --live).");
     this.engine.start();
     await this.hub.start();
     await this.osc.start().catch((err: Error) => console.warn(`OSC indisponible sur le port ${this.config.osc.port} : ${err.message}`));
-    await this.os2l.start().catch((err: Error) => console.warn(`OS2L indisponible sur le port ${this.config.os2l.port} : ${err.message}`));
-    const os2lPort = this.os2l.port;
-    if (os2lPort && this.config.os2l.advertise) this.os2lAnnounce = await advertise({ instance: "Lumière", type: "_os2l._tcp", port: os2lPort, ...localHost() });
-    // every millisecond: a clock every ~21 ms at 120 BPM, measured within ±1 ms of its time
-    this.clockTimer = setInterval(() => this.activeMidiProfile().clockOutput && this.clockOut.tick(), 1);
-    this.clockTimer.unref();
+    await this.sync.startOs2l();
+    this.midi.startClock();
     await this.ableset.start();
     let lastState = "";
     let ticks = 0;
     this.tempoTimer = setInterval(() => {
-      if (this.djOverMidi && this.tempo.midiReceiving()) {
-        this.djOverMidi = false;
-        this.tempo.setSource("midi"); // Ableton plays again: it leads
-      }
+      this.sync.handBackToMidi();
       this.publish("tempo", this.tempo.state());
       // Output state (standby, other Art-Net sources) changes without commands: check it every second.
       if (++ticks % 4) return;
@@ -699,73 +682,68 @@ export class LightPlugin implements McpPlugin {
     }, 250);
     this.tempoTimer.unref();
     // the day's automatic backup (data/retention.ts): a first look a few minutes in, then every hour
-    const check = () => this.autoBackup();
-    this.autoBackupTimers = [setTimeout(check, AUTO_BACKUP_FIRST_MS), setInterval(check, AUTO_BACKUP_EVERY_MS)];
-    for (const t of this.autoBackupTimers) t.unref();
+    this.backups.start(() => this.autoBackup());
     this.started = true;
+  }
+
+  /**
+   * Opens the output sockets. An address that cannot be bound leaves the output cut and the server starting, so that the
+   * address can be corrected in the interface; `output.onBindFailure: "stop"` fails the start instead.
+   */
+  private async startOutput(): Promise<void> {
+    try {
+      await this.router.start({ discovery: this.config.discovery });
+    } catch (error) {
+      const message = outputFailureMessage(this.router.failure, (error as Error).message);
+      if (this.config.output.onBindFailure === "stop") throw new Error(message, { cause: error });
+      console.warn(`${message} ${say("Corrigez l’adresse dans Réglages → Sortie, puis redémarrez.", "Correct the address in Settings → Output, then restart.")}`);
+    }
   }
 
   /** Writes the day's automatic backup when due, and prunes old copies; never stops the show for it. */
   autoBackup(now = new Date()): string | undefined {
-    try {
-      const file = runAutoBackup(this.files, this.changedSinceAutoBackup, now);
-      if (file) {
-        this.changedSinceAutoBackup = false;
-        console.log(`Sauvegarde automatique : data/backups/${file}`);
-      }
-      return file;
-    } catch (err) {
-      console.warn(`Sauvegarde automatique impossible : ${(err as Error).message}`);
-      return undefined;
-    }
-  }
-
-  /** The activity log survives a restart (data/machine/activity.json, the last week). */
-  private get activityFile(): string {
-    return path.join(this.dataRoot, "machine", "activity.json");
+    if (this.show.quarantined) return;
+    return this.backups.run(now);
   }
 
   /** Writes the activity log when it changed (also called by the CLI, which runs commands in its own process). */
   saveActivity(): void {
-    const lines = this.activity.takeChanges();
-    if (!lines) return;
-    try {
-      mkdirSync(path.dirname(this.activityFile), { recursive: true });
-      writeFileSync(`${this.activityFile}.tmp`, JSON.stringify(lines));
-      renameSync(`${this.activityFile}.tmp`, this.activityFile);
-    } catch (err) {
-      console.warn(`Journal d'activité non enregistré : ${(err as Error).message}`);
-    }
+    if (this.show.quarantined) return;
+    writeActivity(this.activity, activityFile(this.dataRoot));
   }
 
   async stop(): Promise<void> {
+    const stopping = this.engine.stop();
     if (this.tempoTimer) clearInterval(this.tempoTimer);
     this.loopDelay.stop();
     this.saveActivity();
-    for (const t of this.autoBackupTimers) clearTimeout(t);
+    this.backups.stop();
     if (this.started) this.saveLive();
     this.show.flushLive();
+    this.runtime.flushHeld(); // the pad's last move under a soft lock, still within its second (T26)
     this.osc.stop();
-    if (this.clockTimer) clearInterval(this.clockTimer);
+    this.midi.stopClock();
     await this.ableset.stop();
     await this.link.stop();
-    await this.os2lAnnounce?.stop();
-    this.os2lAnnounce = undefined;
-    await this.os2l.stop();
+    await this.sync.stopOs2l();
     this.hub.stop();
-    this.engine.stop();
+    const stopped = await stopping;
     this.router.stop();
     this.started = false;
+    if (stopped === "restoration-failed") throw new Error(say("Arrêt DMX sans restitution confirmée du rendu protégé.", "DMX stopped without confirming restoration of the guarded output."));
   }
 
   async getHealth(): Promise<PluginHealth> {
+    if (this.show.quarantined) return { status: "ERROR", errorMessage: this.show.quarantineReason };
     const s = this.router.stats;
-    const status = !this.started ? "ERROR" : s.discovery === "unavailable" ? "DEGRADED" : "HEALTHY";
+    const failure = this.router.failure;
+    const status = !this.started ? "ERROR" : failure || s.discovery === "unavailable" ? "DEGRADED" : "HEALTHY";
     const rtpError = this.hub.status().rtp.error;
     const warnings = [...(this.hub.localAvailable ? [] : [`MIDI local indisponible : ${this.hub.localError}`]), ...(rtpError ? [`RTP-MIDI indisponible : ${rtpError}`] : [])];
     return {
       status,
       detail: { frames: this.engine.frames, packets: s.packetsSent, errors: s.errors, discovery: s.discovery, nodes: this.router.registry.list().length },
+      ...(failure ? { errorMessage: outputFailureMessage(failure, failure.error) } : {}),
       ...(s.discovery === "unavailable" ? { errorMessage: say(`découverte Art-Net indisponible (port 6454 occupé ?) : ${s.discoveryError}`, `Art-Net discovery unavailable (port 6454 taken?): ${s.discoveryError}`) } : {}),
       ...(warnings.length ? { warnings } : {}),
     };
@@ -773,16 +751,7 @@ export class LightPlugin implements McpPlugin {
 
   /** What a model needs before its first call: safety, cheap reads, safe edits, where to look (docs/specs/mcp.md). */
   getInstructions(): string {
-    return [
-      "light-mcp-server drives DMX lighting (Art-Net/sACN). Every tool maps to one server command, the same ones the web UI, MIDI and OSC use; you only see the tools your role may call, and rules (UV max, forbidden modes…) are applied last to whatever you do.",
-      "Safety: light_panic recalls the safe snapshot (else the safe look, else a Blackout); light_blackout cuts everything. light_output_status says whether the output is in standby (then nothing reaches the rig). Looks marked manualOnly are for a human finger, not for you.",
-      "Reading: light_look_list is brief (name, playing, colour, technique kind); read one look whole with light_look_get before changing it with light_look_put (a brief look is refused). light_stage_describe and the light://show, light://venue and light://knowledge resources give the context.",
-      "Changing safely: propose before you write — light_show_diff says what a put would change, field by field, without writing; for several changes, light_show_propose holds them as one proposal that the user applies on the Show page (or you, on their yes, with light_show_apply; light_show_revert takes it back as a whole). Show what it does and write on the user's yes. light_show_references says where a look, group or channel fader is used; deletes are refused while something uses it unless force. light_history_undo takes back a change from its light_activity_list line (say first what was changed on that object since); light_history_list / light_history_restore put an earlier version back, light_history_deleted lists what can come back.",
-      "Checking: light_show_lint (references, patch overlaps, missing definitions, ambiguous names), light_venue_patch_check, light_selftest_run. light_activity_list says who did what and from where.",
-      "Building a show: patch fixtures, make a canvas, create looks (light_look_from_intent, light_show_autopresets), then light_dashboard_generate.",
-      "Venues: several shows may play on one venue (light_venue_list), and a patch change then changes all of them; light_show_venue_detach gives the open show its own copy first. Gear not installed for this show is marked with light_venue_fixture_presence (dark, silent, kept in the patch), not deleted; light_venue_positions_import copies placement from another venue (preview, then apply).",
-      "During a service (profile live), only if the desk switched « IA en live » on (show settings, liveAi): light_live_adjust makes small touch-ups — a DCA by up to 25 % at a time, a look started or stopped — within the rules, without asking each time. Never a manual-only or danger look; Panic and Blackout remain for emergencies.",
-    ].join("\n");
+    return LIGHT_INSTRUCTIONS;
   }
 
   toolRight(name: string): string | undefined {
@@ -790,14 +759,14 @@ export class LightPlugin implements McpPlugin {
   }
 
   registerTools(server: McpServer): void {
-    this.registerResources(server);
+    registerMcpResources(server, { commands: this.commands, runtime: this.runtime, venue: this.venue, engine: this.engine, router: this.router, tempo: this.tempo, auth: this.opts.auth });
     for (const p of PROMPTS) {
       server.registerPrompt(p.name, { title: p.title, description: p.description, argsSchema: promptArgs(p) }, (args: Record<string, string | undefined>) => ({
         messages: [{ role: "user" as const, content: { type: "text" as const, text: p.text(args ?? {}) } }],
       }));
     }
     for (const def of this.commands.list()) {
-      const shape = (def.schema as unknown as z.ZodObject).shape ?? {};
+      const shape = argsShape(def);
       server.registerTool(
         toolName(def.name),
         { title: def.title, description: def.description, inputSchema: shape, annotations: toolHints(def) },
@@ -809,7 +778,7 @@ export class LightPlugin implements McpPlugin {
             const can = (right: string) => token === undefined || !this.opts.auth || this.opts.auth.can(token, right);
             const who = token === undefined ? "stdio" : this.opts.auth?.nameOf(token);
             const role = token === undefined ? undefined : this.opts.auth?.roleOf(token)?.id;
-            const result = await this.commands.invoke(def.name, args, { origin: "mcp", can, ...(who ? { who } : {}), ...(role ? { role } : {}) });
+            const result = await this.commands.invoke(def.name, args, { origin: "mcp", can, ...(who ? { who } : {}), ...(role ? { role } : {}), ...(token !== undefined ? { caller: this.callerOf(token) } : {}) });
             return { content: [{ type: "text" as const, text: JSON.stringify(result ?? { ok: true }, null, 2) }] };
           } catch (err) {
             return { isError: true, content: [{ type: "text" as const, text: err instanceof Error ? err.message : String(err) }] };
@@ -817,90 +786,6 @@ export class LightPlugin implements McpPlugin {
         },
       );
     }
-  }
-
-  /** MCP resources: readable snapshots for the AI (docs/specs/mcp.md, « Ressources »). */
-  private registerResources(server: McpServer): void {
-    const json = (uri: URL, value: unknown) => ({ contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(value, null, 2) }] });
-    const sys = { origin: "mcp" as const, can: () => true };
-    server.registerResource("show", "light://show", { title: "Show", description: "Looks, palettes, groups, songs, setlists and settings of the current show.", mimeType: "application/json" }, async (uri) =>
-      json(uri, {
-        settings: this.runtime.settings,
-        palettes: this.runtime.palettes.list(),
-        looks: this.runtime.looks.list().map(({ technique, ...l }) => ({ ...l, technique: technique.kind })),
-        groups: this.runtime.groups.list(),
-        songs: await this.commands.invoke("song.list", {}, sys),
-        setlists: await this.commands.invoke("setlist.list", {}, sys),
-      }),
-    );
-    server.registerResource("venue", "light://venue", { title: "Lieu", description: "Patch, canvases and rules of the venue.", mimeType: "application/json" }, (uri) =>
-      json(uri, { fixtures: this.venue.fixtures.list().map((f) => (this.venue.absent.has(f.id) ? { ...f, absent: true } : f)), canvases: this.venue.canvases.list().map(({ render, ...c }) => ({ ...c, renderedRanges: render.length })), rules: this.runtime.venueRules.list() }),
-    );
-    server.registerResource("live", "light://live", { title: "En direct", description: "What is playing now, in plain French: standby, forced channels, looks, masters, blackout, tempo, song and section.", mimeType: "text/plain" }, async (uri) => {
-      const t = this.tempo.state();
-      const looks = this.runtime.activeLooks().map((id) => this.runtime.looks.get(id)?.name ?? id);
-      const masters = this.runtime.groups.list().filter((g) => g.master).map((g) => `${g.name} ${Math.round((g.master!.mute ? 0 : g.master!.level) * 100)} % (effectif ${Math.round(this.runtime.effectiveLevel(g.id) * 100)} %)`);
-      const song = (await this.commands.invoke("song.state", {}, sys)) as { song?: string; section?: string };
-      const parked = this.engine.parkedCount();
-      const text = [
-        this.router.isStandby() ? "Sortie EN VEILLE : rien n'atteint les projecteurs (une autre console tient peut-être la lumière)." : "",
-        parked ? `${parked} canal(aux) FORCÉ(S) depuis la console DMX, par-dessus le show tant qu'ils ne sont pas relâchés.` : "",
-        this.engine.isBlackout() ? "BLACKOUT actif." : "",
-        `Looks en cours : ${looks.length ? looks.join(", ") : "aucun"}.`,
-        masters.length ? `Masters : ${masters.join(" ; ")}.` : "",
-        `Tempo : ${t.bpm.toFixed(1)} BPM (${t.source}${t.clockMissing ? ", horloge absente" : ""}).`,
-        song.song ? `Chant : ${song.song}, section ${song.section ?? "—"}.` : "",
-        this.runtime.lastClamps.length ? `Règles appliquées : ${this.runtime.lastClamps.length} valeur(s) bornée(s).` : "",
-      ].filter(Boolean).join("\n");
-      return { contents: [{ uri: uri.href, mimeType: "text/plain", text }] };
-    });
-    server.registerResource("stage", "light://stage", { title: "Scène", description: "The stage in plain French: zones (protected ones flagged), fixtures in them and fixtures lighting them.", mimeType: "text/plain" }, async (uri) => ({
-      contents: [{ uri: uri.href, mimeType: "text/plain", text: String(await this.commands.invoke("stage.describe", {}, sys)) }],
-    }));
-    server.registerResource("knowledge", "light://knowledge", { title: "Base de connaissances couleur", description: "Mood → colours and design rules.", mimeType: "application/json" }, async (uri) => json(uri, await this.commands.invoke("knowledge.get", {}, sys)));
-
-    // Read with the caller's own rights: a resource gives nothing its tools would refuse (the log needs show:write).
-    const as = (extra: { authInfo?: { token: string } } | undefined) => {
-      const token = extra?.authInfo?.token;
-      return { origin: "mcp" as const, can: (right: string) => token === undefined || !this.opts.auth || this.opts.auth.can(token, right) };
-    };
-    server.registerResource("rules", "light://rules", { title: "Règles", description: "Rules of the venue and the show, the rule programs and the active one.", mimeType: "application/json" }, async (uri, extra) =>
-      json(uri, { rules: await this.commands.invoke("rule.list", {}, as(extra)), programs: await this.commands.invoke("program.list", {}, as(extra)), activeProgram: this.runtime.activeProgram ?? null }),
-    );
-    server.registerResource("midi-map", "light://midi/map", { title: "Table MIDI", description: "MIDI mappings as a Markdown table: input, mode, action, label.", mimeType: "text/markdown" }, async (uri, extra) => ({
-      contents: [{ uri: uri.href, mimeType: "text/markdown", text: String(await this.commands.invoke("export.notes", {}, as(extra))) }],
-    }));
-    server.registerResource("osc-map", "light://osc/map", { title: "Table OSC", description: "OSC addresses, their parameters and the command each one runs.", mimeType: "application/json" }, async (uri, extra) => json(uri, await this.commands.invoke("osc.table", {}, as(extra))));
-    server.registerResource("notes", "light://notes", { title: "Notes", description: "Every note of the show and the venue (looks, groups, fixtures, songs…).", mimeType: "application/json" }, async (uri, extra) => json(uri, await this.commands.invoke("notes.search", { query: "" }, as(extra))));
-    type SongRow = { id: string; title: string; sections: { look?: string }[] };
-    const lookName = (id?: string) => (id ? (this.runtime.looks.get(id)?.name ?? id) : undefined);
-    // one song, its sections with their looks by name; listed so a client can browse the songs
-    server.registerResource(
-      "song",
-      new ResourceTemplate("light://song/{id}", {
-        list: async (extra) => ({ resources: ((await this.commands.invoke("song.list", {}, as(extra))) as SongRow[]).map((s) => ({ uri: `light://song/${s.id}`, name: s.title })) }),
-      }),
-      { title: "Chant", description: "One song: sections with their looks (by name), cues, tempo and mood.", mimeType: "application/json" },
-      async (uri, vars, extra) => {
-        const song = ((await this.commands.invoke("song.list", {}, as(extra))) as SongRow[]).find((x) => x.id === String(vars.id));
-        if (!song) throw new Error(say(`chant inconnu : ${String(vars.id)}`, `unknown song: ${String(vars.id)}`));
-        return json(uri, { ...song, sections: song.sections.map((x) => ({ ...x, lookName: lookName(x.look) })) });
-      },
-    );
-    server.registerResource("setlist", "light://setlist", { title: "Setlist", description: "The setlist in use with its songs in order, where the service is (song, section), and the other setlists.", mimeType: "application/json" }, async (uri, extra) => {
-      const state = (await this.commands.invoke("song.state", {}, as(extra))) as { setlist?: string; song?: string; section?: string };
-      const setlists = (await this.commands.invoke("setlist.list", {}, as(extra))) as { id: string; name: string; songs: string[] }[];
-      const songs = (await this.commands.invoke("song.list", {}, as(extra))) as SongRow[];
-      const current = setlists.find((x) => x.id === state.setlist);
-      return json(uri, {
-        current: current ? { ...current, songs: current.songs.map((id) => ({ id, title: songs.find((x) => x.id === id)?.title ?? id })) } : null,
-        position: { song: state.song ?? null, section: state.section ?? null },
-        setlists: setlists.map(({ id, name }) => ({ id, name })),
-      });
-    });
-    server.registerResource("log", "light://log", { title: "Journal d'activité", description: "Who did what, from where, on which object, over the last week (needs the show:write right).", mimeType: "application/json" }, async (uri, extra) =>
-      json(uri, await this.commands.invoke("activity.list", { limit: 500 }, as(extra))),
-    );
   }
 
   async getToolCatalogue(): Promise<PluginToolCatalogue> {
@@ -926,28 +811,117 @@ export class LightPlugin implements McpPlugin {
   }
 
   getConfig(): unknown {
-    return this.config;
+    return structuredClone(this.config);
   }
 
   async setConfig(config: unknown): Promise<void> {
     const next = LightConfigSchema.parse(config);
     if (next.universes !== this.config.universes) throw new HttpError(409, say("changer le nombre d'univers demande un redémarrage", "changing the number of universes needs a restart"));
-    this.config = next;
-    this.router.setConfig(next.output as OutputConfig);
-    await this.opts.config?.set(next);
+    if (next.show !== this.config.show || next.venue !== this.config.venue) this.runtime.onAuditionInvalidated?.();
+    await this.commitOutputConfig(next.output, () => this.configCell.put(next));
+    await this.configCell.save();
+  }
+
+  getInstallMachine(): InstallMachine | undefined {
+    this.installationMachine ??= this.opts.installMachine?.(this);
+    return this.installationMachine;
+  }
+
+  getInstallationConfig(): LightConfig {
+    return structuredClone(this.configCell.persisted());
+  }
+
+  reserveInstallationOutput(): () => void {
+    if (this.installationOutputReserved) throw new HttpError(409, say("Une modification des sorties de l’installation est en cours.", "An installation output change is in progress."));
+    this.installationOutputReserved = true;
+    return () => { this.installationOutputReserved = false; };
+  }
+
+  private async changeOutput(change: () => undefined, intent?: "resume" | "installation-resume"): Promise<void> {
+    const check = (): void => {
+      if (intent === "resume" && this.installationOutputReserved && this.router.isStandby()) throw new HttpError(409,
+        say("Attendez la fin de la modification des sorties avant de reprendre.", "Wait for the installation output change before resuming."));
+    };
+    check();
+    if (!this.guardedOutput) { change(); return; }
+    if (await this.guardedOutput.reconfigure(() => { check(); change(); }, intent ? "resume" : undefined) !== "restored") {
+      throw new HttpError(409, say("La restitution DMX a échoué. La configuration de sortie est conservée.", "DMX restoration failed. Output configuration was retained."));
+    }
+  }
+
+  private async commitOutputConfig(output: LightConfig["output"], commit: () => void, intent: "resume" | "installation-resume" = "resume"): Promise<InstallationLightEffect> {
+    const entering = output.standby && !this.config.output.standby;
+    if (output.standby) this.router.setStandby(true);
+    if (entering) this.configCell.put({ ...this.config, output: { ...this.config.output, standby: true } });
+    // Standby already released the old destinations. Keep it across restart even if the
+    // requested route can no longer receive a guarded return or this whole-config edit goes stale.
+    const revision = this.configCell.revision;
+    const assertCurrent = (): void => {
+      if (revision !== this.configCell.revision) throw new HttpError(409,
+        say("La configuration a changé pendant la restitution DMX. Relisez les réglages.", "The configuration changed during DMX restoration. Read the settings again."));
+    };
+    const retainedStandby = entering && (this.started || this.guardedOutput !== undefined);
+    if (retainedStandby) {
+      await this.configCell.save();
+      assertCurrent();
+    }
+    if (isDeepStrictEqual(this.config.output, output)) commit();
+    else await this.changeOutput(() => {
+      assertCurrent();
+      this.applyOutput(output);
+      commit();
+    }, output.standby ? undefined : intent);
+    return { retainedStandby, outputMuted: this.router.isStandby() };
+  }
+
+  private applyOutput(output: LightConfig["output"]): void {
+    const standby = this.router.isStandby();
+    this.router.setConfig({ ...output, standby });
+    if (standby !== output.standby) this.router.setStandby(output.standby);
+    this.engine.requestFrame();
+  }
+
+  async applyInstallationConfig(config: LightConfig): Promise<InstallationLightEffect> {
+    this.show.assertAvailable();
+    return this.commitOutputConfig(this.configCell.installationOutput(config), () => this.configCell.stageInstallation(config), "installation-resume");
+  }
+
+  /** The served downloads (export.download): the token in the path is the only proof, no bearer header. */
+  registerPublicHttpRoutes(router: Router): void {
+    registerDownloadRoute(router, this.downloads);
   }
 
   registerHttpRoutes(router: Router): void {
+    router.use((_req, _res, next) => {
+      const reason = this.show.quarantineReason;
+      if (reason) return next(new HttpError(503, reason));
+      next();
+    });
     const credential = (req: Request) => this.opts.auth?.bearerOf(req);
+    registerInstallRoutes(router, (req) => !this.opts.auth || this.opts.auth.can(credential(req), "auth:admin"), (req, name, args, binary) => this.invoke(name, args, req.get("x-light-origin") === "cli" ? "cli" : "ui", credential(req), undefined, binary));
     router.get("/openapi.json", (_req: Request, res: Response) => res.json(openApiDocument(this.commands.list(), getPackageVersion())));
     router.get("/commands", (_req: Request, res: Response) => {
-      res.json(this.commands.list().map((d) => ({ name: d.name, title: d.title, description: d.description, right: d.right, readOnly: Boolean(d.readOnly), schema: z.toJSONSchema(d.schema, { io: "input", reused: "inline", unrepresentable: "any" }) })));
+      res.json(this.commands.list().map((d) => ({ name: d.name, title: commandTitle(d), description: d.description, right: d.right, readOnly: Boolean(d.readOnly), schema: z.toJSONSchema(d.schema, { io: "input", reused: "inline", unrepresentable: "any" }) })));
     });
     router.post("/commands/:name", async (req: Request, res: Response) => {
       try {
+        // A continuous gesture may outlive the show it was armed on. The guarded commands run synchronously.
+        const generation = req.get("x-light-show-generation");
+        if (generation !== undefined && (this.gamepadTargetChanges > 0 || generation !== this.showGeneration)) {
+          res.status(409).json({ ok: false, error: say("Le pilotage doit être réactivé.", "Control needs to be enabled again.") });
+          return;
+        }
+        const session = req.get("x-light-show-session");
+        if (session !== undefined && session !== this.showSession) {
+          res.status(409).json({ ok: false, error: say("Le show ou le lieu ouvert a changé.", "The active show or venue has changed.") });
+          return;
+        }
+        // The synchronous library and patch reads belong to the active session at dispatch.
+        res.setHeader("x-light-show-session", this.showSession);
         // the CLI says so (activity log); anything else over HTTP is the interface or a script
         const origin = req.get("x-light-origin") === "cli" ? "cli" : "ui";
-        res.json({ ok: true, result: await this.invoke(String(req.params.name), req.body, origin, credential(req)) });
+        // the live connection it came over, if any: read from the transport, never from the request
+        res.json({ ok: true, result: await this.invokeForCaller(String(req.params.name), req.body, origin, credential(req), wsConnectionOf(req), undefined, wsLifetimeOf(req)) });
       } catch (err) {
         const status = err instanceof CommandError ? { unknown: 404, invalid: 400, forbidden: 403, failed: 422 }[err.code] : 500;
         res.status(status).json({ ok: false, error: err instanceof Error ? err.message : String(err), detail: err instanceof CommandError ? err.detail : undefined });
@@ -956,11 +930,16 @@ export class LightPlugin implements McpPlugin {
     router.get("/state", (_req, res) => res.json(this.state()));
     router.get("/archive", (req: Request, res: Response) => {
       if (!this.opts.auth?.can(credential(req), "show:write") && this.opts.auth) throw new HttpError(403, say("droit requis : show:write", "right required: show:write"));
-      const withVenue = req.query.venue !== "0";
-      this.show.flushLive(); // live levels not yet on disk
-      const zip = packArchive({ show: { id: this.config.show, dir: this.show.root }, venue: withVenue ? { id: this.config.venue, dir: this.venue.store.root } : undefined, definitionDirs: this.definitionDirs(this.config.venue) });
-      res.setHeader("content-type", "application/zip");
-      res.setHeader("content-disposition", `attachment; filename="${this.config.show}.lightshow"`);
+      let zip: Uint8Array;
+      try { zip = this.exportArchive(req.query.venue !== "0"); }
+      catch (error) {
+        if (error instanceof WriterBusyError) throw new HttpError(409, error.message);
+        throw error;
+      }
+      // the same name as the download link, escaped the same way (RFC 6266); a ZIP inside, but typed as an opaque file
+      // after attachment(): WebKit would save it as .lightshow.zip (see OWN_EXTENSION_TYPE)
+      res.attachment(attachmentFileName(`${this.config.show}.lightshow`));
+      res.setHeader("content-type", OWN_EXTENSION_TYPE);
       res.send(Buffer.from(zip));
     });
     router.post("/archive", express.raw({ type: () => true, limit: "64mb" }), (req: Request, res: Response) => {
@@ -975,19 +954,35 @@ export class LightPlugin implements McpPlugin {
       }
       // preview: what restoring would change, nothing written
       if (req.query.dryRun === "1") return void res.json(this.previewArchive(bytes, policy.data));
-      res.json({ restored: true, ...this.restoreArchive(bytes, policy.data) });
+      // keepMachine: the archive's intentions (ids, comma separated) whose twin of this machine is kept (T15b)
+      const keep = typeof req.query.keepMachine === "string" ? req.query.keepMachine.split(",").filter(Boolean) : [];
+      res.json({ restored: true, ...this.restoreArchive(bytes, policy.data, keep) });
     });
-    router.get("/backups/:file", (req: Request, res: Response) => {
-      if (this.opts.auth && !this.opts.auth.can(credential(req), "show:write")) throw new HttpError(403, say("droit requis : show:write", "right required: show:write"));
-      const file = backupPath(this.dataRoot, String(req.params.file));
-      if (!file) throw new HttpError(404, say("sauvegarde inconnue", "unknown backup"));
-      res.download(file);
-    });
+  }
+
+  /** A browser's Web MIDI relay is a sustained flow: past its own rate a message is dropped, the connection kept (until far past it). */
+  liveLossyRoutes(): readonly string[] {
+    return ["commands/midi.in"];
+  }
+
+  liveLossyLimits(): { ratePerSecond: number; burst: number; uncappedFlood: boolean } {
+    return this.config.midi.webMidiRelay;
+  }
+
+  /** A Web MIDI batch dropped (its rate exceeded): counted, and said on the MIDI page's monitor. */
+  liveRequestDropped(): void {
+    this.midi.dropped();
+  }
+
+  /** A browser's connection closed: the Web MIDI inputs it relayed go (as the « web » port-loss setting says). */
+  liveConnectionClosed(id: string): void {
+    this.midi.clientClosed(id);
   }
 
   liveTopics(): Record<string, LiveTopic> {
     let lastPreview = "";
     let lastPreviewAt = 0;
+    let lastParked: string | undefined; // undefined: nothing sent yet, so even "no forced channel" goes out once
     const universesParam = z.object({ universes: z.array(z.number().int().min(1).max(this.config.universes)).min(1).max(16) });
     return {
       dmx: {
@@ -1020,6 +1015,25 @@ export class LightPlugin implements McpPlugin {
           return update;
         },
       },
+      /**
+       * What the DMX console forces, per universe (`{ universes: { "1": { "10": 200 } } }`, those with none left out), whenever it
+       * changes (dmx.set, dmx.release, a release of everything) and once at every subscription: the consoles show this, whoever forced.
+       */
+      parked: {
+        channel: "control",
+        source: "frame",
+        subscribe: () => {
+          lastParked = undefined; // the next frame sends the state, to the new subscriber too
+          return { key: "all", params: {} };
+        },
+        encode: () => {
+          const universes = this.engine.parkedAll();
+          const key = JSON.stringify(universes);
+          if (key === lastParked) return null;
+          lastParked = key;
+          return { universes };
+        },
+      },
       state: { channel: "control" },
       nodes: { channel: "control" },
       command: { channel: "control" },
@@ -1028,6 +1042,12 @@ export class LightPlugin implements McpPlugin {
       rules: { channel: "control" },
       /** Smoothed faders on their way: the level each one sends (groups-masters.md, « Lissage »). */
       glide: { channel: "control" },
+      /**
+       * Why each moving head is where it is (position.list's report), on a change of layer, owner, lock, rest or glide
+       * start/end (engine-effects-timing.md, « Couche Mouvement »). Not a position feed: sent, position and remainingMs
+       * are those of the message's moment and are not followed (read position.list, or the light:dmx stream).
+       */
+      motion: { channel: "control" },
       song: { channel: "control" },
     };
   }

@@ -60,6 +60,12 @@ export interface McpPlugin {
   setConfig(config: unknown): Promise<void>;
   registerHttpRoutes?(router: Router): void;
   /**
+   * Routes reached without a bearer token, mounted on `/api/plugins/<id>/public` before the authenticated ones. A
+   * route here must carry its own proof (a one-time download token): a plain link cannot send an `Authorization`
+   * header, and the master token never goes into a URL.
+   */
+  registerPublicHttpRoutes?(router: Router): void;
+  /**
    * Static description of this plugin's tool surface, for the dashboard's tool-visibility page
    * and for `GET /api/tools`. Must not touch a device or a live connection — it describes what
    * the code registers, not the state of any console — so the gateway can build it once at boot
@@ -72,4 +78,25 @@ export interface McpPlugin {
    * gateway starts. A plugin that omits this offers none.
    */
   liveTopics?(): Record<string, LiveTopic>;
+  /**
+   * A live connection closed (a tab closed, a browser cut from the network, or replaced by the same browser's new one):
+   * what it relayed is gone with it. Its id is the one its « hello » gave, which a request made over that connection
+   * carries (`wsConnectionOf`). Never called when the server stops: the show stops as it stands.
+   */
+  liveConnectionClosed?(id: string): void;
+  /**
+   * Routes whose requests over a live connection carry a sustained flow (a browser's Web MIDI): each an exact path relative
+   * to `/api/plugins/<id>/` (no prefix match, no query), whatever the method, on control connections only (a stream
+   * connection serves no request). Routes of one plugin share a bucket per connection. The hub answers excess
+   * requests with 429 and calls `liveRequestDropped`, leaving the connection open (a flood far past the rate closes it,
+   * ws-hub.ts `lossyCeiling`). Read once at startup.
+   */
+  liveLossyRoutes?(): readonly string[];
+  /**
+   * Read for each request, including on existing connections. Defaults to 400 requests/s with a burst of 800.
+   * `uncappedFlood`: a flood is only dropped, however far past the rate, never closing the connection.
+   */
+  liveLossyLimits?(): { ratePerSecond: number; burst: number; uncappedFlood?: boolean };
+  /** A request to a lossy route dropped (its rate exceeded), for the plugin to count and show. */
+  liveRequestDropped?(route: string, connectionId: string): void;
 }

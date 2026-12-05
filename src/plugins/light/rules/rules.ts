@@ -103,8 +103,10 @@ export interface Clamp {
 
 export function ruleApplies(rule: Rule, fx: ResolvedFixture, ch: FixtureChannel, zoneOfFixture?: (id: string) => string | undefined): boolean {
   if (rule.scope.zone && fx.patch.target !== rule.scope.zone && zoneOfFixture?.(fx.patch.id) !== rule.scope.zone) return false;
+  // the definition's name, or the one the fixture is patched under (an alias, T20b): a rule naming either applies
   const model = `${fx.def.manufacturer} ${fx.def.model}`.toLowerCase();
-  if (rule.scope.model && !model.includes(rule.scope.model.toLowerCase())) return false;
+  const patched = `${fx.patch.manufacturer} ${fx.patch.model}`.toLowerCase();
+  if (rule.scope.model && !model.includes(rule.scope.model.toLowerCase()) && !patched.includes(rule.scope.model.toLowerCase())) return false;
   if (rule.scope.fixture && rule.scope.fixture !== fx.patch.id) return false;
   const t = rule.target;
   if (t.channel && t.channel.toLowerCase() !== ch.name.toLowerCase()) return false;
@@ -145,6 +147,14 @@ export interface EffectiveRule {
   locked: string[];
 }
 
+/** Copies one constraint a rule sets (an empty list sets none) into the effective rule; whether it did. */
+function takeConstraint<K extends Constraint>(eff: EffectiveRule, rule: Pick<EffectiveRule, Constraint>, k: K): boolean {
+  const v = rule[k];
+  if (v === undefined || (Array.isArray(v) && v.length === 0)) return false;
+  eff[k] = v;
+  return true;
+}
+
 /**
  * The rule in force on one channel (docs/specs/rules-limits.md): each constraint comes from the
  * most specific rule that sets it — level (type < venue < show), then scope (all < model < zone <
@@ -155,12 +165,8 @@ export function effectiveRule(rules: Rule[], fx: ResolvedFixture, ch: FixtureCha
   if (!applicable.length) return undefined;
   const eff: EffectiveRule = { from: {}, locked: applicable.filter((r) => r.locked).map((r) => r.id) };
   for (const r of applicable) {
-    for (const k of CONSTRAINTS) {
-      const v = r[k];
-      if (v === undefined || (Array.isArray(v) && v.length === 0)) continue;
-      (eff as unknown as Record<string, unknown>)[k] = v;
-      eff.from[k] = r.id;
-    }
+    const constraints: Pick<EffectiveRule, Constraint> = r; // a rule's constraints are those of the effective rule
+    for (const k of CONSTRAINTS) if (takeConstraint(eff, constraints, k)) eff.from[k] = r.id;
   }
   // contradictory bounds (min above max): the more specific rule's bound wins
   if (eff.min !== undefined && eff.max !== undefined && eff.min > eff.max) {
@@ -189,22 +195,31 @@ function limitHz(v: number, ch: FixtureChannel, maxHz: number): number {
   return outside.sort((a, b) => Math.abs(a - v) - Math.abs(b - v))[0] ?? v;
 }
 
-/** Applies constraints to a value; returns the new value. */
-function enforce(v: number, c: { min?: number; max?: number; maxHz?: number; values?: number[]; forbidTags?: string[]; allowCapabilities?: string[] }, ch: FixtureChannel): number {
+/** Apply constraints in engine order, retaining the last one that actually changed the byte. */
+type RuleStep = (key: Constraint, from: number, to: number) => void;
+function enforce(value: number, c: Pick<EffectiveRule, Constraint>, ch: FixtureChannel, step?: RuleStep): { value: number; changedBy?: Constraint } {
+  let changedBy: Constraint | undefined;
+  function apply(key: Constraint, next: number): void {
+    if (next !== value) {
+      step?.(key, value, next);
+      value = next;
+      changedBy = key;
+    }
+  }
   const forbid = c.forbidTags;
-  if (forbid?.length) v = avoidRanges(v, ch, (cap) => cap.tags.some((t) => forbid.includes(t)));
+  if (forbid?.length) apply("forbidTags", avoidRanges(value, ch, cap => cap.tags.some(t => forbid.includes(t))));
   const allow = c.allowCapabilities;
   if (allow?.length) {
-    v = avoidRanges(v, ch, (cap) => {
+    apply("allowCapabilities", avoidRanges(value, ch, cap => {
       const kind = capabilityKind(cap);
       return kind !== "neutral" && !allow.includes(kind);
-    });
+    }));
   }
-  if (c.maxHz !== undefined) v = limitHz(v, ch, c.maxHz);
-  if (c.values?.length) v = c.values.reduce((best, x) => (Math.abs(x - v) < Math.abs(best - v) ? x : best), c.values[0]!);
-  if (c.min !== undefined && v < c.min) v = c.min;
-  if (c.max !== undefined && v > c.max) v = c.max;
-  return v;
+  if (c.maxHz !== undefined) apply("maxHz", limitHz(value, ch, c.maxHz));
+  if (c.values?.length) apply("values", c.values.reduce((best, x) => Math.abs(x - value) < Math.abs(best - value) ? x : best, c.values[0]!));
+  if (c.min !== undefined && value < c.min) apply("min", c.min);
+  if (c.max !== undefined && value > c.max) apply("max", c.max);
+  return { value, changedBy };
 }
 
 /**
@@ -239,28 +254,46 @@ export function applyHolds(rules: Rule[], fx: ResolvedFixture, buffer: Uint8Arra
 }
 
 /**
+ * The pan/tilt speed limits that apply to a head (`maxDegPerSecond`), per axis: the slowest rule that applies to the
+ * channel that axis drives (model, zone, fixture, channel), with its id; an axis no rule bounds is left out. Read by
+ * `applySpeeds` and by the path checks (T28: a trip too fast for the rule is said ahead).
+ */
+export function speedLimits(rules: Rule[], fx: ResolvedFixture, zoneOfFixture?: (id: string) => string | undefined): { pan?: { degPerSecond: number; rule: string }; tilt?: { degPerSecond: number; rule: string } } {
+  const out: { pan?: { degPerSecond: number; rule: string }; tilt?: { degPerSecond: number; rule: string } } = {};
+  const speeds = rules.filter((r) => r.maxDegPerSecond);
+  if (!speeds.length) return out;
+  for (const [axis, ch] of [["pan", fx.pan], ["tilt", fx.tilt]] as const) {
+    if (!ch) continue;
+    const def = fx.def.channels.get(fx.mode.channels[ch.coarse]!);
+    const applying = def ? speeds.filter((r) => ruleApplies(r, fx, def, zoneOfFixture)) : [];
+    if (!applying.length) continue;
+    const slowest = applying.reduce((a, b) => (b.maxDegPerSecond! < a.maxDegPerSecond! ? b : a));
+    out[axis] = { degPerSecond: slowest.maxDegPerSecond!, rule: slowest.id };
+  }
+  return out;
+}
+
+/**
  * Pan/tilt speed bounds (`maxDegPerSecond`): each axis moves toward what is asked no faster than the
  * slowest rule allows, in degrees of the fixture's travel. `last` remembers each axis' last value
  * and time (16-bit, 0..1). Returns what it slowed.
  */
 export function applySpeeds(rules: Rule[], fx: ResolvedFixture, buffer: Uint8Array, now: number, last: Map<string, { v: number; t: number }>, zoneOfFixture?: (id: string) => string | undefined): Clamp[] {
   const clamps: Clamp[] = [];
-  const speeds = rules.filter((r) => r.maxDegPerSecond);
-  if (!speeds.length) return clamps;
+  const limits = speedLimits(rules, fx, zoneOfFixture);
+  if (!limits.pan && !limits.tilt) return clamps;
   const base = fx.patch.address - 1;
   for (const [axis, ch, travel] of [["pan", fx.pan, fx.panMax], ["tilt", fx.tilt, fx.tiltMax]] as const) {
-    if (!ch) continue;
+    const limit = limits[axis];
+    if (!ch || !limit) continue;
     const name = fx.mode.channels[ch.coarse]!;
-    const def = fx.def.channels.get(name);
-    const limits = def ? speeds.filter((r) => ruleApplies(r, fx, def, zoneOfFixture)).map((r) => r.maxDegPerSecond!) : [];
-    if (!limits.length) continue;
     const fine = ch.fine !== undefined;
     const v = fine ? ((buffer[base + ch.coarse] ?? 0) * 256 + (buffer[base + ch.fine!] ?? 0)) / 65535 : (buffer[base + ch.coarse] ?? 0) / 255;
     const key = `${fx.patch.id}/${axis}`;
     const prev = last.get(key);
     let out = v;
     if (prev) {
-      const step = ((Math.min(...limits) / travel) * Math.max(0, now - prev.t)) / 1000;
+      const step = ((limit.degPerSecond / travel) * Math.max(0, now - prev.t)) / 1000;
       if (Math.abs(v - prev.v) > step) out = prev.v + Math.sign(v - prev.v) * step;
     }
     last.set(key, { v: out, t: now });
@@ -271,14 +304,15 @@ export function applySpeeds(rules: Rule[], fx: ResolvedFixture, buffer: Uint8Arr
       buffer[base + ch.coarse] = v16 >> 8;
       buffer[base + ch.fine!] = v16 & 255;
     } else buffer[base + ch.coarse] = Math.round(out * 255);
-    clamps.push({ fixture: fx.patch.id, channel: name, from: before, to: buffer[base + ch.coarse]!, rule: speeds.find((r) => r.maxDegPerSecond === Math.min(...limits))!.id });
+    clamps.push({ fixture: fx.patch.id, channel: name, from: before, to: buffer[base + ch.coarse]!, rule: limit.rule });
   }
   return clamps;
 }
 
 /**
  * Steady channels (`steadySeconds`): a value changes at most once every so many seconds; a change
- * asked sooner waits. `last` remembers each channel's value and when it last changed.
+ * asked sooner waits. `last` remembers each channel's value and when it last changed. A channel
+ * tagged reset is left out: the built-in Reset protection holds it (it runs before this, in guard).
  */
 export function applySteady(rules: Rule[], fx: ResolvedFixture, buffer: Uint8Array, now: number, last: Map<string, { v: number; t: number }>, zoneOfFixture?: (id: string) => string | undefined): Clamp[] {
   const clamps: Clamp[] = [];
@@ -287,7 +321,9 @@ export function applySteady(rules: Rule[], fx: ResolvedFixture, buffer: Uint8Arr
   fx.mode.channels.forEach((name, offset) => {
     const ch = fx.def.channels.get(name);
     const index = fx.patch.address - 1 + offset;
-    if (!ch || index < 0 || index >= 512) return;
+    // a Reset channel is the built-in protection's (reset-protection.ts): held at rest already, and a
+    // steady rule would keep a voluntary reset from going out, then prolong it past its window
+    if (!ch || ch.tags.includes("reset") || index < 0 || index >= 512) return;
     const rule = steady.filter((r) => ruleApplies(r, fx, ch, zoneOfFixture)).sort((a, b) => b.steadySeconds! - a.steadySeconds!)[0];
     if (!rule) return;
     const key = `${fx.patch.id}/${name}`;
@@ -307,7 +343,7 @@ export function applySteady(rules: Rule[], fx: ResolvedFixture, buffer: Uint8Arr
 }
 
 /** Applies the effective rules to a fixture's channels in a DMX buffer; returns what was moved. */
-export function applyRules(rules: Rule[], fx: ResolvedFixture, buffer: Uint8Array, zoneOfFixture?: (id: string) => string | undefined): Clamp[] {
+export function applyRules(rules: Rule[], fx: ResolvedFixture, buffer: Uint8Array, zoneOfFixture?: (id: string) => string | undefined, detail: "channel" | "steps" = "channel"): Clamp[] {
   const clamps: Clamp[] = [];
   const byId = new Map(rules.map((r) => [r.id, r]));
   fx.mode.channels.forEach((name, offset) => {
@@ -318,16 +354,18 @@ export function applyRules(rules: Rule[], fx: ResolvedFixture, buffer: Uint8Arra
     const index = fx.patch.address - 1 + offset;
     if (index < 0 || index >= 512) return;
     const original = buffer[index]!;
-    let v = enforce(original, eff, ch);
-    let last = v !== original ? (Object.values(eff.from).at(-1) ?? "") : "";
+    const record = (rule: string, from: number, to: number): void => { clamps.push({ fixture: fx.patch.id, channel: name, from, to, rule }); };
+    const applied = enforce(original, eff, ch, detail === "steps" ? (key, from, to) => record(eff.from[key]!, from, to) : undefined);
+    let v = applied.value;
+    let last = applied.changedBy ? eff.from[applied.changedBy] : undefined;
     for (const id of eff.locked) {
       const before = v;
-      v = enforce(v, byId.get(id)!, ch); // locked bounds cannot be relaxed
+      v = enforce(v, byId.get(id)!, ch, detail === "steps" ? (_key, from, to) => record(id, from, to) : undefined).value; // locked bounds cannot be relaxed
       if (v !== before) last = id;
     }
     if (v !== original) {
       buffer[index] = v;
-      clamps.push({ fixture: fx.patch.id, channel: name, from: original, to: v, rule: last });
+      if (detail === "channel") record(last!, original, v);
     }
   });
   return clamps;

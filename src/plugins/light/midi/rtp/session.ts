@@ -12,7 +12,8 @@
 import { createSocket, type Socket } from "node:dgram";
 import { EventEmitter } from "node:events";
 import { randomInt } from "node:crypto";
-import { PROTOCOL_VERSION, decodeControl, decodeRtpMidi, encodeControl, encodeRtpMidi, isControlPacket } from "./applemidi.js";
+import { bindUdp } from "../../udp-bind.js";
+import { PROTOCOL_VERSION, decodeControl, decodeRtpMidi, encodeControl, encodeRtpMidi, isControlPacket, rtpMidiBatches } from "./applemidi.js";
 
 export interface Peer {
   name: string;
@@ -31,42 +32,59 @@ export interface RtpSessionOptions {
 /** AppleMIDI timestamps are in 100 µs units. */
 const now100us = (): bigint => BigInt(Math.round(performance.now() * 10));
 
-/** Rejects when the port is taken (on a Mac, the system's network MIDI session holds 5004) instead of never settling. */
-const bind = (socket: Socket, port: number, host: string): Promise<void> =>
-  new Promise((resolve, reject) => {
-    socket.once("error", reject);
-    socket.bind(port, host, () => {
-      socket.off("error", reject);
-      resolve();
-    });
-  });
-
 export class RtpMidiSession extends EventEmitter {
   readonly ssrc = randomInt(1, 0xffffffff);
   private control!: Socket;
   private data!: Socket;
   private peers = new Map<number, Peer>();
   private sequence = randomInt(0, 0xffff);
+  private lastError: string | undefined;
   private pendingInvites = new Map<number, { resolve: (p: Peer) => void; reject: (e: Error) => void; stage: "control" | "data"; address: string; port: number }>();
 
   constructor(private readonly options: RtpSessionOptions) {
     super();
   }
 
-  async start(): Promise<void> {
+  async start(): Promise<number> {
     const host = this.options.host ?? "0.0.0.0";
-    this.control = createSocket("udp4");
-    this.data = createSocket("udp4");
-    this.control.on("message", (msg, rinfo) => this.onControl(msg, rinfo.address, rinfo.port, "control"));
-    this.data.on("message", (msg, rinfo) => this.onData(msg, rinfo.address, rinfo.port));
-    try {
-      await bind(this.control, this.options.port, host);
-      await bind(this.data, this.options.port + 1, host);
-    } catch (err) {
-      this.control.close();
-      this.data.close();
-      throw err;
+    // A kernel-assigned control port can have an occupied neighbour. Keep it
+    // bound while claiming the data port, and try a fresh pair on collision.
+    for (let attempt = 1; ; attempt++) {
+      this.control = createSocket("udp4");
+      this.data = createSocket("udp4");
+      this.control.on("message", (msg, rinfo) => this.onControl(msg, rinfo.address, rinfo.port, "control"));
+      this.data.on("message", (msg, rinfo) => this.onData(msg, rinfo.address, rinfo.port));
+      try {
+        // rejects when the port is taken (on a Mac, the system's network MIDI session holds 5004)
+        await bindUdp(this.control, this.options.port, host);
+        this.watchErrors(this.control); // once bound: a taken port is the caller's to say
+        const port = this.control.address().port;
+        if (port === 65535 && this.options.port === 0 && attempt < 10) {
+          this.control.close();
+          this.data.close();
+          continue;
+        }
+        await bindUdp(this.data, port + 1, host);
+        this.watchErrors(this.data);
+        return port;
+      } catch (err) {
+        this.control.close();
+        this.data.close();
+        if (this.options.port !== 0 || attempt === 10 || (err as NodeJS.ErrnoException).code !== "EADDRINUSE") throw err;
+      }
     }
+  }
+
+  /**
+   * A socket error nobody listens to would stop the process (a send to a peer the network lost, say): said instead,
+   * once while it repeats. Not re-emitted as the session's « error », which would stop it just the same.
+   */
+  private watchErrors(socket: Socket): void {
+    socket.on("error", (err) => {
+      if (err.message === this.lastError) return;
+      this.lastError = err.message;
+      console.warn("RTP-MIDI socket error:", err.message);
+    });
   }
 
   stop(): void {
@@ -119,9 +137,12 @@ export class RtpMidiSession extends EventEmitter {
 
   send(messages: number[][]): void {
     if (this.peers.size === 0 || messages.length === 0) return;
-    this.sequence = (this.sequence + 1) & 0xffff;
-    const packet = encodeRtpMidi({ sequence: this.sequence, timestamp: Number(now100us() & 0xffffffffn), ssrc: this.ssrc, messages });
-    for (const peer of this.peers.values()) this.data.send(packet, peer.dataPort, peer.address);
+    const timestamp = Number(now100us() & 0xffffffffn);
+    for (const batch of rtpMidiBatches(messages)) {
+      this.sequence = (this.sequence + 1) & 0xffff;
+      const packet = encodeRtpMidi({ sequence: this.sequence, timestamp, ssrc: this.ssrc, messages: batch });
+      for (const peer of this.peers.values()) this.data.send(packet, peer.dataPort, peer.address);
+    }
   }
 
   private onControl(msg: Buffer, address: string, port: number, via: "control" | "data"): void {

@@ -4,10 +4,13 @@
  * field by field; someone who may write applies it all or nothing, takes it back, or applies it again.
  * Hidden while there is nothing to decide.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { cmd } from "../api";
-import { useT } from "../App";
-import { useCommandEvents } from "../hooks/useTopic";
+import { useT } from "../i18n-context";
+import { useDomainEvents } from "../hooks/useTopic";
+import type { Texts } from "../i18n";
+import { quoted } from "../typography";
+import { revertPass } from "./DmxModeSection";
 
 interface Preview {
   command: string;
@@ -30,24 +33,40 @@ interface Proposal {
 }
 
 /** A value as it reads in one line. */
-const short = (v: unknown) => {
-  const s = v === undefined ? "—" : typeof v === "string" ? `« ${v} »` : JSON.stringify(v);
+const short = (t: Texts, v: unknown) => {
+  const s = v === undefined ? "—" : typeof v === "string" ? quoted(t, v) : JSON.stringify(v);
   return s.length > 60 ? `${s.slice(0, 57)}…` : s;
 };
 const time = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 
-export function Proposals({ onChanged }: { onChanged: () => void }) {
+export function Proposals({ onChanged }: { onChanged: () => void }): ReactElement | null {
   const t = useT();
   const [list, setList] = useState<Proposal[]>([]);
   const [error, setError] = useState("");
+  /** What a revert left as it was (objects of another show edited since), said after it. */
+  const [notice, setNotice] = useState("");
   const load = useCallback(() => void cmd<Proposal[]>("show.proposals").then(setList, () => setList([])), []);
   useEffect(load, [load]);
-  useCommandEvents(["show.propose", "show.apply", "show.revert", "show.discard"], load);
-  const act = (name: string, id: string) => {
+  useDomainEvents(["proposals"], load);
+  const act = (name: string, id: string, pass: { overwrite?: true; force?: true; shared?: true } = {}) => {
     setError("");
-    void cmd(name, { id }).then(
-      () => (load(), onChanged()),
-      (e: Error) => setError(e.message),
+    setNotice("");
+    void cmd<{ warnings?: string[] }>(name, { id, ...pass }).then(
+      (r) => {
+        if (r?.warnings?.length) setNotice(t.fixtureMode.undoWarnings.replace("{list}", () => r.warnings!.join(" ; ")));
+        load();
+        onChanged();
+      },
+      async (e: Error) => {
+        // a mode change edited since: taken back only on a yes that names what would be lost
+        // a revert refused over edits made since or over a canvas: asked, then passed on a yes
+        if (name === "show.revert") {
+          const next = await revertPass(t, e, pass);
+          if (next) return act(name, id, next);
+          if (next === null) return;
+        }
+        setError(e.message);
+      },
     );
   };
   const shown = list.filter((p) => p.status !== "discarded").slice(0, 5);
@@ -57,6 +76,11 @@ export function Proposals({ onChanged }: { onChanged: () => void }) {
       <h2>{t.proposals}</h2>
       <p className="hint">{t.proposalsHelp}</p>
       {error && <p className="error">{error}</p>}
+      {notice && (
+        <p className="warn" role="status">
+          {notice}
+        </p>
+      )}
       {shown.map((p) => (
         <div key={p.id} className={`proposal ${p.status}`}>
           <div className="row">
@@ -92,7 +116,7 @@ export function Proposals({ onChanged }: { onChanged: () => void }) {
                     {c.changes.slice(0, 8).map((d) => (
                       <li key={d.path}>
                         <small>
-                          {d.path} : {short(d.before)} → {short(d.after)}
+                          {d.path}{t.colon} {short(t, d.before)} → {short(t, d.after)}
                         </small>
                       </li>
                     ))}

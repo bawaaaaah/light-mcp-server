@@ -7,11 +7,15 @@ import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
 import { systemContext } from "../../../src/plugins/light/commands/registry.js";
 import { usesOf, type ShowParts } from "../../../src/plugins/light/show/references.js";
 
-describe("references: what uses a look, a group or a fader", () => {
-  const empty: ShowParts = { groups: [], faders: [], mappings: [], dashboards: [], snapshots: [], songs: [] };
+describe("references: what uses a look, a group, a fader or a canvas", () => {
+  const empty: ShowParts = { groups: [], faders: [], mappings: [], dashboards: [], snapshots: [], looks: [], songs: [] };
 
   it("finds every place, once per place", () => {
     const show: ShowParts = {
+      looks: [
+        { id: "warm", name: "Chaud", canvas: "mur" },
+        { id: "cold", name: "Froid", canvas: "mur" },
+      ],
       groups: [
         { id: "master", name: "Master", members: { looks: [], groups: ["front"] } },
         { id: "scenes", name: "Scènes", members: { looks: ["warm"], groups: [] } },
@@ -36,8 +40,57 @@ describe("references: what uses a look, a group or a fader", () => {
     ]);
     expect(usesOf("look", "warm", show)).to.deep.equal(["groupe « Scènes »", "mapping MIDI « n-36 »", "dashboard « Principal »", "instantané « Accueil »", "chant « Chant A » (Intro)", "secours du Panic"]);
     expect(usesOf("fader", "uv", show)).to.deep.equal(["instantané « Accueil »"]);
+    expect(usesOf("canvas", "mur", show)).to.deep.equal(["look « Chaud »", "look « Froid »", "instantané « Accueil »", "secours du Panic (look de secours)"]);
+    expect(usesOf("canvas", "parvis", show)).to.deep.equal([]);
     expect(usesOf("group", "nobody", show)).to.deep.equal([]);
     expect(usesOf("look", "warm", empty)).to.deep.equal([]);
+  });
+
+  it("finds where a patched fixture is used: groups, channel faders, raw channels of looks, canvases, mappings and song cues", () => {
+    const target = { fixture: "bar-0" };
+    const show: ShowParts = {
+      ...empty,
+      groups: [{ id: "avant", name: "Avant", members: { looks: [], groups: [], fixtures: ["bar-0", "bar-1"] } }, { id: "autre", name: "Autre", members: { looks: [], groups: [], fixtures: ["bar-1"] } }],
+      faders: [{ id: "uv", name: "UV", channels: [target] }, { id: "fog", name: "Fumée", channels: [{ fixture: "bar-1" }] }],
+      looks: [{ id: "smoke", name: "Fumée seule", canvas: "mur", channels: { targets: [target] } }, { id: "plain", name: "Plat", canvas: "mur" }],
+      canvases: [{ id: "mur", name: "Mur", render: [{ targets: [target] }] }, { id: "autre", name: "Autre mur", render: [{ targets: [{ fixture: "bar-1" }] }] }],
+      mappings: [{ id: "m1", label: "Couleur", on: { command: "venue.fixture.mark", args: { id: "bar-0" } } }, { id: "m2", on: { command: "look.go", args: { id: "bar-0" } } }],
+      songs: [{ id: "a", title: "Chant A", sections: [], cues: [{ command: "venue.fixture.mark", args: { id: "bar-0" } }] }],
+      // a snapshot holds looks, groups and faders, never a fixture
+      snapshots: [{ id: "s", name: "Accueil", looks: [], groups: {}, faders: { uv: 1 } }],
+    };
+    expect(usesOf("fixture", "bar-0", show)).to.deep.equal([
+      "groupe « Avant »",
+      "fader de canaux « UV »",
+      "look « Fumée seule » (canaux bruts)",
+      "canevas « Mur »",
+      "mapping MIDI « Couleur »",
+      "chant « Chant A » (1 action de la piste)",
+    ]);
+    expect(usesOf("fixture", "bar-9", show)).to.deep.equal([]);
+  });
+
+  it("finds a fixture named by any command's fixture or fixtures, and the rules scoped to it", () => {
+    const show: ShowParts = {
+      ...empty,
+      mappings: [
+        { id: "m1", label: "Viser", on: { command: "position.aim", args: { fixture: "bar-0", zone: "scene" } } },
+        { id: "m2", label: "Installer", on: { command: "venue.fixture.presence", args: { fixtures: ["bar-1", "bar-0"], present: true } } },
+        { id: "m3", label: "Autre", on: { command: "position.release", args: { fixture: "bar-1" } } },
+      ],
+      songs: [{ id: "a", title: "Chant A", sections: [], cues: [{ command: "position.set", args: { fixture: "bar-0", pan: 0.5 } }, { command: "fader.fromChannel", args: { fixture: "bar-0", offset: 0 } }] }],
+      rules: [{ id: "r1", name: "Pas de strobe", scope: { fixture: "bar-0" } }, { id: "r2", name: "Tous", scope: {} }],
+      venueRules: [{ id: "r3", name: "", scope: { fixture: "bar-0" } }],
+    };
+    expect(usesOf("fixture", "bar-0", show)).to.deep.equal([
+      "règle du show « Pas de strobe »",
+      "règle du lieu « r3 »",
+      "mapping MIDI « Viser »",
+      "mapping MIDI « Installer »",
+      "chant « Chant A » (2 actions de la piste)",
+    ]);
+    // another kind is never named by `fixture`: a look's mapping with a fixture argument is not the look's
+    expect(usesOf("look", "bar-0", show)).to.deep.equal([]);
   });
 
   describe("in the show", () => {
@@ -63,6 +116,63 @@ describe("references: what uses a look, a group or a fader", () => {
       expect(plugin.runtime.groups.get("master-b")).to.not.equal(undefined);
       await run("group.delete", { id: "master-b", force: true });
       expect(plugin.runtime.groups.get("master-b")).to.equal(undefined);
+    });
+
+    it("refuses to delete a canvas a look plays on, names the look, deletes it once unused or forced", async () => {
+      const canvas = { id: "test-mur", name: "Mur test", cells: 2, render: [{ from: 0, to: 1, targets: [{ fixture: "bar-0", head: -1 }] }] };
+      await run("venue.canvas.put", { canvas });
+      await run("look.put", { look: { id: "test-look", name: "Look du mur", canvas: "test-mur", technique: { kind: "plat", color: "#ff0000" } } });
+      expect(await run("show.references", { kind: "canvas", id: "test-mur" })).to.deep.equal({ uses: ["look « Look du mur »"] });
+      let refused = "";
+      await run("venue.canvas.delete", { id: "test-mur" }).catch((e: Error) => (refused = e.message));
+      expect(refused).to.contain("look « Look du mur »");
+      expect(plugin.runtime.venue.canvases.get("test-mur")).to.not.equal(undefined);
+      await run("look.delete", { id: "test-look" });
+      expect(await run("venue.canvas.delete", { id: "test-mur" })).to.deep.equal({ deleted: true });
+      expect(plugin.runtime.venue.canvases.get("test-mur")).to.equal(undefined);
+      // forced: deleted although a look still names it
+      await run("venue.canvas.put", { canvas });
+      await run("look.put", { look: { id: "test-look", name: "Look du mur", canvas: "test-mur", technique: { kind: "plat", color: "#ff0000" } } });
+      expect(await run("venue.canvas.delete", { id: "test-mur", force: true })).to.deep.equal({ deleted: true });
+      expect(plugin.runtime.venue.canvases.get("test-mur")).to.equal(undefined);
+      // an unknown id is an error
+      refused = "";
+      await run("venue.canvas.delete", { id: "nulle-part" }).catch((e: Error) => (refused = e.message));
+      expect(refused).to.equal("canevas inconnu : nulle-part");
+    });
+
+    it("refuses to unpatch a fixture the show uses, names the uses, unpatches it once forced or unused", async () => {
+      await run("group.put", { group: { id: "avant", name: "Avant", members: { fixtures: ["bar-0"], looks: [], groups: [] }, master: { level: 1, mute: false } } });
+      await run("fader.put", { fader: { id: "uv", name: "UV", channels: [{ fixture: "bar-0", offset: 0 }], level: 0 } });
+      await run("midi.mapping.put", { mapping: { id: "m-mark", label: "Couleur", input: { type: "note", channel: 1, number: 9 }, on: { command: "venue.fixture.mark", args: { id: "bar-0" } } } });
+      const uses = ((await run("show.references", { kind: "fixture", id: "bar-0" })) as { uses: string[] }).uses;
+      expect(uses).to.include.members(["groupe « Avant »", "fader de canaux « UV »", "mapping MIDI « Couleur »"]);
+      let refused = "";
+      await run("venue.fixture.delete", { id: "bar-0" }).catch((e: Error) => (refused = e.message));
+      expect(refused).to.contain("groupe « Avant »").and.contain("fader de canaux « UV »").and.contain("force: true");
+      expect(plugin.runtime.venue.fixtures.get("bar-0")).to.not.equal(undefined);
+      const forced = (await run("venue.fixture.delete", { id: "bar-0", force: true })) as { deleted: boolean; usedBy: string[] };
+      expect(forced.deleted).to.equal(true);
+      expect(forced.usedBy).to.include.members(uses);
+      expect(plugin.runtime.venue.fixtures.get("bar-0")).to.equal(undefined);
+      // nothing uses a new fixture: no force needed, and an unknown id is not an error
+      await run("venue.fixture.put", { fixture: { id: "libre", name: "Libre", manufacturer: "Test", model: "Bar 4", mode: "15 Channel", universe: 3, address: 1 } });
+      expect(await run("venue.fixture.delete", { id: "libre" })).to.deep.include({ deleted: true });
+      expect(await run("venue.fixture.delete", { id: "nulle-part" })).to.deep.include({ deleted: false });
+    });
+
+    it("answers deleted: false for an id out of the patch, even when a mapping still names it", async () => {
+      await run("midi.mapping.put", { mapping: { id: "m-stale", label: "Ancien", input: { type: "note", channel: 1, number: 10 }, on: { command: "position.release", args: { fixture: "parti" } } } });
+      expect(await run("venue.fixture.delete", { id: "parti" })).to.deep.equal({ deleted: false, usedBy: [] });
+    });
+
+    it("refuses to patch on a universe the output does not have, and says when a fixture ends past channel 512", async () => {
+      const fixture = { id: "loin", name: "Loin", manufacturer: "Test", model: "Bar 4", mode: "15 Channel", universe: 99, address: 1 };
+      let refused = "";
+      await run("venue.fixture.put", { fixture }).catch((e: Error) => (refused = e.message));
+      expect(refused).to.contain("univers 99 hors de 1..");
+      const put = (await run("venue.fixture.put", { fixture: { ...fixture, universe: 1, address: 505 } })) as { warning?: string };
+      expect(put.warning).to.contain("512");
     });
 
     it("deletes what nothing uses, and the check flags names used twice", async () => {

@@ -1,7 +1,7 @@
 /** Small shared helpers of the web UI. */
 
 /** Readable id from a name: « Refrain final » → "refrain-final". */
-export const slug = (s: string, fallback = "item") =>
+export const slug = (s: string, fallback = "item"): string =>
   s
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
@@ -18,7 +18,7 @@ export function uniqueId(base: string, existing: string[]): string {
 }
 
 /** "a, b ,c" → ["a", "b", "c"] */
-export const splitList = (s: string) =>
+export const splitList = (s: string): string[] =>
   s
     .split(",")
     .map((x) => x.trim())
@@ -31,4 +31,7 @@ export function jumpTo(e: { preventDefault(): void }, id: string): void {
 }
 
 /** The label of a server identifier (technique, order, topology…), or the identifier itself when the UI has none. */
-export const labelOf = (labels: Record<string, string>, id: string) => labels[id] ?? id;
+export const labelOf = (labels: Record<string, string>, id: string): string => labels[id] ?? id;
+
+// kept apart, without the DOM, so pure modules tested in Node (mappingActions.ts) can use it
+export { plain } from "./plain.js";

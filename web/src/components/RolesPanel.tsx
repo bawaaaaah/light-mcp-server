@@ -1,6 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 import { api, cmd, grants } from "../api";
-import { useT } from "../App";
+import { impliedBy } from "../rights";
+import { useT } from "../i18n-context";
+import { roleLabel } from "../i18n";
+import { quoted, beforeMark } from "../typography";
+import { askConfirm } from "./AskConfirm";
 
 interface RoleRow {
   id: string;
@@ -11,7 +15,7 @@ interface RoleRow {
 
 /** The rights a role can be given, by area, as the commands ask for them (see `right` in the command layer). */
 const AREAS: [area: string, rights: string[]][] = [
-  ["live", ["commands:trigger", "commands:level", "commands:panic", "commands:blackout", "commands:tempo", "commands:position", "commands:snapshot"]],
+  ["live", ["commands:trigger", "commands:level", "commands:panic", "commands:freeze", "commands:blackout", "commands:tempo", "commands:position", "commands:snapshot"]],
   ["technique", ["commands:dmx", "commands:output", "commands:selftest", "midi:configure", "midi:input"]],
   ["design", ["show:propose", "show:write", "show:admin"]],
   ["access", ["dashboards:view", "mcp:use", "auth:admin"]],
@@ -32,7 +36,7 @@ function toggle(rights: string[], right: string): string[] {
  * Roles (administrator): the rights of each, by what they let one do, and the dashboards it sees.
  * The administrator keeps every right; built-in roles stay; a role given to nobody can go.
  */
-export function RolesPanel() {
+export function RolesPanel(): ReactElement {
   const t = useT();
   const [roles, setRoles] = useState<RoleRow[]>([]);
   const [dashboards, setDashboards] = useState<{ id: string; name: string }[]>([]);
@@ -61,15 +65,16 @@ export function RolesPanel() {
           {error}
         </p>
       )}
+      <p className="hint roles-scroll">{t.rolesScroll}</p>
       <table className="roles-table">
         <thead>
           <tr>
             <th />
             {roles.map((r) => (
               <th key={r.id}>
-                {r.name}
+                {roleLabel(t, r.id, r.name)}
                 {!BUILT_IN.includes(r.id) && (
-                  <button className="ghost" title={t.delete} onClick={() => confirm(`${t.delete} « ${r.name} » ?`) && void api(`/api/auth/roles/${r.id}`, "DELETE").then(load, (e: Error) => setError(e.message))}>
+                  <button className="ghost" title={t.delete} onClick={() => void askConfirm(t, `${t.delete} ${quoted(t, roleLabel(t, r.id, r.name))}${beforeMark(t)}?`, { danger: true, yes: t.delete }).then((yes) => (yes ? api(`/api/auth/roles/${r.id}`, "DELETE").then(load, (e: Error) => setError(e.message)) : undefined))}>
                     ✕
                   </button>
                 )}
@@ -80,22 +85,31 @@ export function RolesPanel() {
         <tbody>
           {AREAS.map(([area, rights]) => [
             <tr key={area} className="area">
-              <td colSpan={roles.length + 1}>{t.rightAreas[area as keyof typeof t.rightAreas]}</td>
+              <td colSpan={roles.length + 1}>
+                <span className="area-name">{t.rightAreas[area as keyof typeof t.rightAreas]}</span>
+              </td>
             </tr>,
             ...rights.map((right) => (
               <tr key={right}>
                 <td>{t.rightNames[right as keyof typeof t.rightNames] ?? right}</td>
-                {roles.map((r) => (
-                  <td key={r.id} className="check">
-                    <input
-                      type="checkbox"
-                      aria-label={`${r.name} · ${t.rightNames[right as keyof typeof t.rightNames] ?? right}`}
-                      checked={grants(r.rights, right)}
-                      disabled={r.id === "admin"}
-                      onChange={() => patch(r.id, { rights: toggle(r.rights, right) })}
-                    />
-                  </td>
-                ))}
+                {roles.map((r) => {
+                  // granted through another right (commands:position brings commands:freeze): shown, not removable here
+                  const by = impliedBy(r.rights, right);
+                  const byName = by && (t.rightNames[by as keyof typeof t.rightNames] ?? by);
+                  return (
+                    <td key={r.id} className="check" title={byName ? `${t.rightImpliedBy} ${quoted(t, byName)}` : undefined}>
+                      <label>
+                        <input
+                          type="checkbox"
+                          aria-label={`${roleLabel(t, r.id, r.name)} · ${t.rightNames[right as keyof typeof t.rightNames] ?? right}${byName ? ` (${t.rightImpliedBy} ${quoted(t, byName)})` : ""}`}
+                          checked={grants(r.rights, right)}
+                          disabled={r.id === "admin" || by !== undefined}
+                          onChange={() => patch(r.id, { rights: toggle(r.rights, right) })}
+                        />
+                      </label>
+                    </td>
+                  );
+                })}
               </tr>
             )),
           ])}
@@ -107,17 +121,19 @@ export function RolesPanel() {
               <td>{d.name}</td>
               {roles.map((r) => (
                 <td key={r.id} className="check">
-                  <input
-                    type="checkbox"
-                    aria-label={`${r.name} · ${d.name}`}
-                    checked={!r.dashboards?.length || r.dashboards.includes(d.id)}
-                    disabled={r.id === "admin"}
-                    onChange={(e) => {
-                      const current = r.dashboards?.length ? r.dashboards : dashboards.map((x) => x.id);
-                      const next = e.target.checked ? [...current, d.id] : current.filter((x) => x !== d.id);
-                      patch(r.id, { dashboards: next.length === dashboards.length ? null : next });
-                    }}
-                  />
+                  <label>
+                    <input
+                      type="checkbox"
+                      aria-label={`${roleLabel(t, r.id, r.name)} · ${d.name}`}
+                      checked={!r.dashboards?.length || r.dashboards.includes(d.id)}
+                      disabled={r.id === "admin"}
+                      onChange={(e) => {
+                        const current = r.dashboards?.length ? r.dashboards : dashboards.map((x) => x.id);
+                        const next = e.target.checked ? [...current, d.id] : current.filter((x) => x !== d.id);
+                        patch(r.id, { dashboards: next.length === dashboards.length ? null : next });
+                      }}
+                    />
+                  </label>
                 </td>
               ))}
             </tr>

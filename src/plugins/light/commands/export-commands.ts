@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { CommandRegistry } from "./registry.js";
-import type { Mapping } from "../midi/mapping.js";
+import { argText, type Mapping } from "../midi/mapping.js";
 import type { ShowRuntime } from "../show/runtime.js";
 import { buildRackXml, readAdg, writeAdg } from "../ableton/midi-effect-rack.js";
 import { slugify } from "../data/store.js";
@@ -17,7 +17,7 @@ import { say } from "../../../core/lang.js";
 
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 /** Live names note 60 "C3" (note 0 = C-2). */
-export const liveNoteName = (n: number) => `${NOTE_NAMES[n % 12]}${Math.floor(n / 12) - 2}`;
+export const liveNoteName = (n: number): string => `${NOTE_NAMES[n % 12]}${Math.floor(n / 12) - 2}`;
 
 export function registerExportCommands(reg: CommandRegistry, runtime: ShowRuntime, mappings: () => Mapping[], dataRoot: string): void {
   const inside = (base: string, file: string) => {
@@ -27,14 +27,15 @@ export function registerExportCommands(reg: CommandRegistry, runtime: ShowRuntim
   };
   const label = (m: Mapping) => {
     if (m.label) return m.label;
-    const id = String(m.on.args.id ?? "");
+    const id = argText(m.on.args.id);
     return runtime.looks.get(id)?.name ?? runtime.groups.get(id)?.name ?? `${m.on.command} ${id}`.trim();
   };
-  const isDanger = (m: Mapping) => m.danger || Boolean(runtime.looks.get(String(m.on.args.id ?? ""))?.danger) || Boolean(runtime.looks.get(String(m.on.args.id ?? ""))?.manualOnly);
+  const isDanger = (m: Mapping) => m.danger || Boolean(runtime.looks.get(argText(m.on.args.id))?.danger) || Boolean(runtime.looks.get(argText(m.on.args.id))?.manualOnly);
 
   reg.register({
     name: "export.notes",
     title: "Table des notes et CC",
+    titleEn: "Note and CC table",
     description: "The show's MIDI table: note (with Live's name), channel, action, mode; then the CCs. Markdown or CSV.",
     right: "dashboards:view",
     readOnly: true,
@@ -61,6 +62,9 @@ export function registerExportCommands(reg: CommandRegistry, runtime: ShowRuntim
   reg.register({
     name: "export.ableton.rack",
     title: "Rack Ableton",
+    titleEn: "Ableton rack",
+    hints: "I",
+    changes: [],
     description:
       "Builds a MIDI Effect Rack (.adg) with one chain per note mapping, named after its action, on a one-key zone; danger/manual actions in red. Clones the shell rack exported by your Live (file inside data/private). Writes data/exports/<name>.adg.",
     right: "show:write",
@@ -79,7 +83,7 @@ export function registerExportCommands(reg: CommandRegistry, runtime: ShowRuntim
       const ccs = mappings().filter((m) => m.input.type === "cc");
       const xml = buildRackXml(readAdg(readFileSync(shellPath)), {
         userName: `${runtime.settings.name} · ch ${channel ?? "tous"}`,
-        annotation: [`Généré par light-mcp-server. Un rack = une piste : ne pas empiler.`, ccs.length ? `Faders en CC : ${ccs.map((m) => `${label(m)} = CC ${m.input.number}`).join(", ")}.` : ""].join(" ").trim(),
+        annotation: ["Généré par light-mcp-server. Un rack = une piste : ne pas empiler.", ccs.length ? `Faders en CC : ${ccs.map((m) => `${label(m)} = CC ${m.input.number}`).join(", ")}.` : ""].join(" ").trim(),
         chains: [...byNote.entries()].sort((a, b) => a[0] - b[0]).map(([note, m]) => ({ name: `${isDanger(m) ? "❌ " : ""}${label(m)}`, note, color: isDanger(m) ? 0 : color })),
       });
       const outDir = path.join(dataRoot, "exports");
@@ -93,6 +97,9 @@ export function registerExportCommands(reg: CommandRegistry, runtime: ShowRuntim
   reg.register({
     name: "export.ableton.programs",
     title: "Clips des programmes",
+    titleEn: "Program clips",
+    hints: "I",
+    changes: [],
     description:
       "One Ableton clip (.alc) per rule program that has a Program Change: launching it in Live sends that Program Change, which activates the program (« Prière #100 »). Clones the shell clip exported by your Live (data/private), changing only the clip name and Program Change. Writes data/exports/programmes/.",
     right: "show:write",

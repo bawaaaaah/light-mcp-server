@@ -47,7 +47,7 @@ describe("DMX USB", () => {
 
   it("Open DMX: makes the signal itself, a break before every frame, again and again", async () => {
     const serial = new FakeSerial();
-    const d = new DmxUsbDevice(PORT, "open", serial, fast);
+    const d = new DmxUsbDevice(PORT, "open", serial, { sleep: fast });
     const data = new Uint8Array(512);
     data[2] = 128;
     d.frame(data);
@@ -63,7 +63,7 @@ describe("DMX USB", () => {
   it("USB Pro: a message when the universe changes, and every second", async () => {
     const serial = new FakeSerial();
     let now = 0;
-    const d = new DmxUsbDevice(PORT, "pro", serial, fast, () => now);
+    const d = new DmxUsbDevice(PORT, "pro", serial, { sleep: fast, now: () => now });
     d.frame(new Uint8Array(512)); // nothing goes out before a real frame has come in
     d.start();
     await until(() => serial.writes(PORT).length === 1);
@@ -82,7 +82,7 @@ describe("DMX USB", () => {
 
   it("unplugged, says why and opens the interface again when it comes back", async () => {
     const serial = new FakeSerial();
-    const d = new DmxUsbDevice(PORT, "open", serial, fast);
+    const d = new DmxUsbDevice(PORT, "open", serial, { sleep: fast });
     d.frame(new Uint8Array(512));
     d.start();
     await until(() => d.status().open);
@@ -114,7 +114,7 @@ describe("DMX USB", () => {
 
     it("sends nothing before a real frame has come in, and after a stop starts again from a real one, never from the old buffer", async () => {
       const serial = new FakeSerial();
-      const d = new DmxUsbDevice(PORT, "open", serial, fast, undefined, quiet);
+      const d = new DmxUsbDevice(PORT, "open", serial, { sleep: fast, log: quiet });
       d.start();
       await until(() => d.status().open);
       for (let i = 0; i < 20; i++) await fast();
@@ -138,7 +138,7 @@ describe("DMX USB", () => {
 
     it("on standby sends one last all-zero frame, then lets the line go", async () => {
       const serial = new FakeSerial();
-      const d = new DmxUsbDevice(PORT, "open", serial, fast, undefined, quiet);
+      const d = new DmxUsbDevice(PORT, "open", serial, { sleep: fast, log: quiet });
       const lit = zeros();
       lit[0] = 200;
       d.frame(lit);
@@ -153,7 +153,8 @@ describe("DMX USB", () => {
       const serial = new FakeSerial();
       serial.unplugged.add(PORT);
       const waits: number[] = [];
-      const d = new DmxUsbDevice(PORT, "open", serial, async (ms) => void (waits.push(ms), await fast()), () => 5000, quiet);
+      let t = 0;
+      const d = new DmxUsbDevice(PORT, "open", serial, { sleep: async (ms) => void (waits.push(ms), (t += ms), await fast()), now: () => t, log: quiet, wallClock: () => 5000 }); // the time of day comes from the wall clock
       d.frame(zeros());
       d.start();
       await until(() => waits.filter((w) => w >= 250).length >= 6);
@@ -169,7 +170,7 @@ describe("DMX USB", () => {
     it("a hiccup on the line does not cut it for two seconds: closed, opened again at the first delay, counted", async () => {
       const serial = new FakeSerial();
       const waits: number[] = [];
-      const d = new DmxUsbDevice(PORT, "open", serial, async (ms) => void (waits.push(ms), await fast()), undefined, quiet);
+      const d = new DmxUsbDevice(PORT, "open", serial, { sleep: async (ms) => void (waits.push(ms), await fast()), log: quiet });
       d.frame(zeros());
       d.start();
       await until(() => serial.writes(PORT).length >= 2);
@@ -189,7 +190,7 @@ describe("DMX USB", () => {
       serial.unplugged.add(PORT);
       const lines: string[] = [];
       let t = 0;
-      const d = new DmxUsbDevice(PORT, "open", serial, async () => void (t < 70_000 && (t += 1000), await fast()), () => t, (m) => lines.push(m)); // the clock stops at 70 s
+      const d = new DmxUsbDevice(PORT, "open", serial, { sleep: async () => void (t < 70_000 && (t += 1000), await fast()), now: () => t, log: (m) => lines.push(m) }); // the clock stops at 70 s
       d.frame(zeros());
       d.start();
       await until(() => t >= 70_000);
@@ -203,22 +204,22 @@ describe("DMX USB", () => {
       let t = 0;
       serial.before = (op) => void (op === "set" && (t += 2)); // a break signal takes 2 ms to reach the line
       const waits: number[] = [];
-      const d = new DmxUsbDevice(PORT, "open", serial, async (ms) => void (waits.push(ms), (t += ms), await fast()), () => t, quiet);
+      const d = new DmxUsbDevice(PORT, "open", serial, { sleep: async (ms) => void (waits.push(ms), (t += ms), await fast()), now: () => t, log: quiet });
       d.frame(zeros());
       d.start();
       await until(() => d.status().framesSent >= 1);
       await d.stop();
-      // the frame starts at 5 ms (2 + the 1 ms break + 2) and takes 22.6 ms: the next break not before 29.6 ms
-      // (2 ms of margin), not at 25 ms as the period alone would say, although drain() returned at once
-      const wait = waits.find((w) => w > 2)!;
-      expect(wait).to.be.closeTo(5 + 22.572 + 2 - 5, 0.01);
+      // the frame starts 6 ms after the loop began (2 + the 2 ms break + 2) and takes 22.6 ms: the next break not before
+      // 22.6 + 8 ms after the write began (8 ms of margin), more than the 33 ms period alone, although drain() returned at once
+      const wait = waits.find((w) => w > 20)!;
+      expect(wait).to.be.closeTo(22.572 + 8, 0.01);
       expect(d.status().drainMs).to.equal(0);
-      expect(d.status().breakMs).to.equal(5);
+      expect(d.status().breakMs).to.be.at.least(2 + 1 + 2); // both calls to set() and the break itself
     });
 
     it("sets DTR and RTS low as soon as the port is open, not at the first break: the OS raises them at open", async () => {
       const serial = new FakeSerial();
-      const d = new DmxUsbDevice(PORT, "open", serial, fast, undefined, quiet);
+      const d = new DmxUsbDevice(PORT, "open", serial, { sleep: fast, log: quiet });
       d.start();
       await until(() => d.status().open);
       await d.stop();
@@ -228,7 +229,7 @@ describe("DMX USB", () => {
 
     it("on standby the last frame, all zeros, is written before the port is closed, and nothing after the close", async () => {
       const serial = new FakeSerial(); // refuses anything after close(), as the real binding does
-      const d = new DmxUsbDevice(PORT, "open", serial, fast, undefined, quiet);
+      const d = new DmxUsbDevice(PORT, "open", serial, { sleep: fast, log: quiet });
       const lit = zeros();
       lit[0] = 200;
       d.frame(lit);
@@ -243,7 +244,7 @@ describe("DMX USB", () => {
 
     it("a stop that is followed at once by a start does not open the port while the old loop still holds it", async () => {
       const serial = new FakeSerial(); // an open that finds the port held fails, as flock does
-      const d = new DmxUsbDevice(PORT, "open", serial, fast, undefined, quiet);
+      const d = new DmxUsbDevice(PORT, "open", serial, { sleep: fast, log: quiet });
       const lit = zeros();
       lit[0] = 200;
       d.frame(lit);
@@ -263,7 +264,7 @@ describe("DMX USB", () => {
 
     it("a driver that hangs does not hold a stop, and the port is closed", async () => {
       const serial = new FakeSerial();
-      const d = new DmxUsbDevice(PORT, "open", serial, fast, undefined, quiet);
+      const d = new DmxUsbDevice(PORT, "open", serial, { sleep: fast, log: quiet });
       d.frame(zeros());
       d.start();
       await until(() => serial.writes(PORT).length >= 2);
@@ -276,7 +277,7 @@ describe("DMX USB", () => {
     it("counts the longest gap since the interface was opened, not since the object was made", async () => {
       const serial = new FakeSerial();
       let t = 0;
-      const d = new DmxUsbDevice(PORT, "open", serial, async (ms) => void ((t += ms), await fast()), () => t, quiet);
+      const d = new DmxUsbDevice(PORT, "open", serial, { sleep: async (ms) => void ((t += ms), await fast()), now: () => t, log: quiet });
       d.frame(zeros());
       d.start();
       await until(() => d.status().framesSent >= 3);
@@ -291,7 +292,7 @@ describe("DMX USB", () => {
 
     it("after a driver that hung and a stop, a new start sends again once the old loop is given up on", async () => {
       const serial = new FakeSerial();
-      const d = new DmxUsbDevice(PORT, "open", serial, fast, undefined, quiet);
+      const d = new DmxUsbDevice(PORT, "open", serial, { sleep: fast, log: quiet });
       d.frame(zeros());
       d.start();
       await until(() => serial.writes(PORT).length >= 2);
@@ -309,7 +310,7 @@ describe("DMX USB", () => {
 
     it("a second stop before the loop has ended does not cancel the last all-zero frame of the first", async () => {
       const serial = new FakeSerial();
-      const d = new DmxUsbDevice(PORT, "open", serial, fast, undefined, quiet);
+      const d = new DmxUsbDevice(PORT, "open", serial, { sleep: fast, log: quiet });
       const lit = zeros();
       lit[0] = 200;
       d.frame(lit);
@@ -323,7 +324,7 @@ describe("DMX USB", () => {
 
     it("a standby before any frame writes nothing at all", async () => {
       const serial = new FakeSerial();
-      const d = new DmxUsbDevice(PORT, "open", serial, fast, undefined, quiet);
+      const d = new DmxUsbDevice(PORT, "open", serial, { sleep: fast, log: quiet });
       d.start();
       await until(() => d.status().open);
       await d.stop(true);
@@ -335,7 +336,7 @@ describe("DMX USB", () => {
       let t = 0;
       const waits: number[] = [];
       open.before = (op) => void (op === "set" && (t += 2));
-      const d = new DmxUsbDevice(PORT, "open", open, async (ms) => void (waits.push(ms), (t += ms), await fast()), () => t, quiet);
+      const d = new DmxUsbDevice(PORT, "open", open, { sleep: async (ms) => void (waits.push(ms), (t += ms), await fast()), now: () => t, log: quiet });
       d.frame(zeros());
       d.start();
       await until(() => d.status().framesSent >= 2);
@@ -343,7 +344,7 @@ describe("DMX USB", () => {
       await d.stop(true);
       expect(waits.some((w) => w > 20)).to.equal(true); // the 22.6 ms of the frame, not an instant
       const pro = new FakeSerial();
-      const p = new DmxUsbDevice(PORT, "pro", pro, fast, undefined, quiet);
+      const p = new DmxUsbDevice(PORT, "pro", pro, { sleep: fast, log: quiet });
       const lit = zeros();
       lit[0] = 9;
       p.frame(lit);
@@ -358,7 +359,7 @@ describe("DMX USB", () => {
       const serial = new FakeSerial();
       let opened!: () => void;
       serial.slowOpen = new Promise<void>((r) => (opened = r));
-      const d = new DmxUsbDevice(PORT, "open", serial, fast, undefined, quiet);
+      const d = new DmxUsbDevice(PORT, "open", serial, { sleep: fast, log: quiet });
       d.frame(zeros());
       d.start();
       for (let i = 0; i < 5; i++) await fast();
@@ -411,7 +412,7 @@ describe("DMX USB", () => {
     it("a refused DTR/RTS at open leaves the interface open, and leaves a trace", async () => {
       const serial = new FakeSerial();
       serial.fail = { op: "set", times: 1, message: "set refused" };
-      const d = new DmxUsbDevice(PORT, "open", serial, fast, undefined, quiet);
+      const d = new DmxUsbDevice(PORT, "open", serial, { sleep: fast, log: quiet });
       d.frame(zeros());
       d.start();
       await until(() => d.status().framesSent >= 2);
@@ -436,7 +437,7 @@ describe("DMX USB", () => {
 
     it("names DTR and RTS with every break, at 0 as they have always been left", async () => {
       const serial = new FakeSerial();
-      const d = new DmxUsbDevice(PORT, "open", serial, fast, undefined, quiet);
+      const d = new DmxUsbDevice(PORT, "open", serial, { sleep: fast, log: quiet });
       d.frame(zeros());
       d.start();
       await until(() => serial.calls.filter((c) => c.op === "brk").length >= 4);
@@ -444,15 +445,118 @@ describe("DMX USB", () => {
       for (const c of serial.calls.filter((x) => x.op === "brk")) expect([c.dtr, c.rts]).to.deep.equal([false, false]);
     });
 
-    it("measures the longest gap between two frames", async () => {
+    /** The time of every call on the port (set, write, drain), next to what it was, from a clock the test moves. */
+    const timed = (serial: FakeSerial, clock: () => number) => {
+      const at: number[] = [];
+      serial.before = () => void at.push(clock());
+      return () => {
+        const ops = serial.calls.filter((c) => c.op !== "open" && c.op !== "close");
+        return ops.map((c, i) => ({ op: c.op === "brk" ? (c.on ? "brk+" : "brk-") : c.op, t: at[i]! }));
+      };
+    };
+    /** Per frame: when its break began and ended, when its write began. */
+    const frameTimes = (calls: { op: string; t: number }[]) => {
+      const out: { brk: number; brkOff: number; write: number }[] = [];
+      for (let i = 0; i + 2 < calls.length; i++) {
+        if (calls[i]!.op === "brk+" && calls[i + 1]!.op === "brk-" && calls[i + 2]!.op === "write") out.push({ brk: calls[i]!.t, brkOff: calls[i + 1]!.t, write: calls[i + 2]!.t });
+      }
+      return out;
+    };
+    const FRAME = (513 * 11) / 250; // ms on the line
+
+    it("Open DMX at about 30 frames a second, with 8 ms between the end of a frame and the next break", async () => {
       const serial = new FakeSerial();
       let t = 0;
-      const d = new DmxUsbDevice(PORT, "open", serial, async (ms) => void ((t += ms), await fast()), () => t, quiet);
+      const calls = timed(serial, () => t);
+      const inner = serial.before!;
+      serial.before = (op) => (inner(op), void (t += 0.3)); // every call on the driver takes a little time
+      const d = new DmxUsbDevice(PORT, "open", serial, { sleep: async (ms) => void ((t += ms), await fast()), now: () => t, log: quiet });
+      d.frame(zeros());
+      d.start();
+      await until(() => d.status().framesSent >= 31);
+      await d.stop();
+      const f = frameTimes(calls()).slice(0, 31);
+      const rate = (1000 * (f.length - 1)) / (f.at(-1)!.brk - f[0]!.brk);
+      expect(rate).to.be.within(29, 30.5);
+      for (let i = 1; i < f.length; i++) {
+        expect(f[i]!.brk - f[i - 1]!.brk).to.be.at.least(33 - 1e-9);
+        expect(f[i]!.brk - (f[i - 1]!.write + FRAME)).to.be.at.least(8 - 1e-9);
+      }
+      for (const x of f) expect(x.brkOff - x.brk).to.be.at.least(2 - 1e-9);
+    });
+
+    it("a drain() that comes back late still leaves the whole guard before the next break", async () => {
+      const serial = new FakeSerial();
+      let t = 0;
+      const calls = timed(serial, () => t);
+      const inner = serial.before!;
+      serial.before = (op) => (inner(op), void (op === "drain" && (t += 40))); // the driver holds drain() for 40 ms, past the frame's end
+      const d = new DmxUsbDevice(PORT, "open", serial, { sleep: async (ms) => void ((t += ms), await fast()), now: () => t, log: quiet });
+      d.frame(zeros());
+      d.start();
+      await until(() => d.status().framesSent >= 3);
+      await d.stop();
+      const all = calls();
+      const drained = all.filter((c) => c.op === "drain").map((c) => c.t + 40);
+      const breaks = frameTimes(all).map((x) => x.brk);
+      expect(breaks.length).to.be.at.least(3);
+      for (let i = 1; i < breaks.length; i++) expect(breaks[i]! - drained[i - 1]!).to.be.at.least(8 - 1e-9);
+    });
+
+    it("a timer that fires early cuts short neither the break nor the guard: the clock is read again on waking", async () => {
+      const serial = new FakeSerial();
+      let t = 0;
+      const calls = timed(serial, () => t);
+      const asked: number[] = [];
+      // every timer fires 1 ms early (as Node's may, counting from the start of the loop's turn), down to half its time
+      const early = async (ms: number) => void (asked.push(ms), (t += Math.max(ms / 2, ms - 1)), await fast());
+      const d = new DmxUsbDevice(PORT, "open", serial, { sleep: early, now: () => t, log: quiet });
       d.frame(zeros());
       d.start();
       await until(() => d.status().framesSent >= 5);
       await d.stop();
-      expect(d.status().maxGapMs).to.be.within(25, 40);
+      const f = frameTimes(calls());
+      expect(f.length).to.be.at.least(5);
+      for (const x of f) expect(x.brkOff - x.brk).to.be.at.least(2 - 1e-9);
+      for (let i = 1; i < f.length; i++) expect(f[i]!.brk - (f[i - 1]!.write + FRAME)).to.be.at.least(8 - 1e-9);
+      expect(asked.length).to.be.greaterThan(2 * f.length); // it did go back to sleep
+    });
+
+    it("setting the system clock forward or back moves neither a break nor the guard (the rhythm is on a monotonic clock)", async () => {
+      const serial = new FakeSerial();
+      const calls = timed(serial, () => performance.now());
+      const realNow = Date.now;
+      const d = new DmxUsbDevice(PORT, "open", serial, { sleep: fast, log: quiet }); // the real clocks, as in the server
+      try {
+        d.frame(zeros());
+        d.start();
+        await until(() => d.status().framesSent >= 2);
+        Date.now = () => realNow() + 3_600_000; // an hour forward
+        await until(() => d.status().framesSent >= 4);
+        Date.now = () => realNow() - 3_600_000; // and back
+        await until(() => d.status().framesSent >= 6);
+      } finally {
+        Date.now = realNow;
+        await d.stop();
+      }
+      const f = frameTimes(calls());
+      expect(f.length).to.be.at.least(6);
+      for (let i = 1; i < f.length; i++) {
+        // no break early (a late one is the machine's business, not the clock's: no upper bound on a real clock)
+        expect(f[i]!.brk - f[i - 1]!.brk).to.be.at.least(33 - 0.1); // a real clock read around the write: a shade early
+        expect(f[i]!.brk - (f[i - 1]!.write + FRAME)).to.be.at.least(8 - 0.1);
+      }
+    });
+
+    it("measures the longest gap between two frames", async () => {
+      const serial = new FakeSerial();
+      let t = 0;
+      const d = new DmxUsbDevice(PORT, "open", serial, { sleep: async (ms) => void ((t += ms), await fast()), now: () => t, log: quiet });
+      d.frame(zeros());
+      d.start();
+      await until(() => d.status().framesSent >= 5);
+      await d.stop();
+      expect(d.status().maxGapMs).to.be.within(33, 36);
     });
   });
 

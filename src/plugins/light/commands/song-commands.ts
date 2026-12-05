@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import type { CommandRegistry } from "./registry.js";
+import { CommandError, type CommandContext, type CommandRegistry } from "./registry.js";
 import type { Collection } from "../data/store.js";
 import { slugify } from "../data/store.js";
 import type { ShowRuntime } from "../show/runtime.js";
@@ -16,6 +16,7 @@ import { writeMidiFile, type MidiFileEvent } from "../ableton/midi-file.js";
 import { displayHex } from "../engine/display.js";
 import { readAls, setLocators, setTempoSteps, setTrackClips, writeAls, type ClipSpec } from "../ableton/live-set.js";
 import { say } from "../../../core/lang.js";
+import { INTENTION_REFS_HELP, type AmbiguousRef } from "../knowledge/intentions.js";
 
 export interface SongState {
   setlist?: string;
@@ -37,8 +38,16 @@ export interface SongServices {
   dataRoot: string;
   state: SongState;
   publish: (state: SongState) => void;
+  /** Saves what is playing for a resume after a restart (the plugin's saveLive): called when the stage setlist is left. */
+  persist: () => void;
   /** Runs a timeline action through the command layer (origin "timeline"). */
   run?: (command: string, args: Record<string, unknown>) => Promise<unknown>;
+  /** What the words of a song's mood are shown as (T15b): the labels of the intentions they name, else the words (read once per call). */
+  intentionLabels?: () => (mood: readonly string[]) => string[];
+  /** The words of a mood several intentions answer to (T15b): warned of by song.put. */
+  ambiguousMood?: (mood: string[]) => AmbiguousRef[];
+  /** A song's mood as stored (T15b): words written by name become the id one intention only answers to. */
+  migrateMood?: (mood: string[]) => string[];
   /** Last position seen, to fire the cues passed since (internal). */
   lastPosition?: { song: string; at: number };
 }
@@ -60,10 +69,6 @@ function applySectionProgram(s: SongServices, section: Section): void {
   }
 }
 
-/** Commands asked by the timeline or the AI are « automatic »: « manuel seulement » looks refuse them. */
-/** Started by no hand (a song's timeline, AbleSet following the set, an AI): never a manual-only look. */
-const isAuto = (origin: string) => origin === "timeline" || origin === "mcp" || origin === "ableset";
-
 export function registerSongCommands(reg: CommandRegistry, s: SongServices): void {
   const id = z.object({ id: z.string() });
   const song = (songId?: string) => {
@@ -72,11 +77,11 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
     if (!found) throw new Error(sid ? say(`chant inconnu : ${sid}`, `unknown song: ${sid}`) : say("aucun chant sélectionné", "no song selected"));
     return found;
   };
-  /** `auto`: asked by the timeline or the AI — a « manuel seulement » look then refuses. */
-  const goSection = (sg: Song, sectionId: string, auto = false) => {
+  /** Keep the caller when a section launches a look and its children. */
+  const goSection = (sg: Song, sectionId: string, caller: CommandContext) => {
     const sec = sg.sections.find((x) => x.id === sectionId);
     if (!sec) throw new Error(say(`section inconnue : ${sectionId}`, `unknown section: ${sectionId}`));
-    if (sec.look) s.runtime.go(sec.look, auto);
+    if (sec.look) s.runtime.go(sec.look, { origin: caller.origin, role: caller.role });
     applySectionProgram(s, sec);
     s.state.song = sg.id;
     s.state.section = sec.id;
@@ -84,15 +89,37 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
     return { song: sg.id, section: sec.id, look: sec.look };
   };
 
-  reg.register({ name: "song.list", title: "Chants", description: "Songs of the show with their sections (look, cue, idea, position in bars).", right: "dashboards:view", readOnly: true, profiles: ["design", "live"], schema: z.object({}), run: () => s.songs.list() });
+  /** A song's mood as people read it (T15b): the intentions' labels. */
+  const labeller = () => s.intentionLabels?.() ?? ((mood: readonly string[]) => [...mood]);
+  /** A song as an export shows it: its mood by the intentions' labels (cue sheet, board). */
+  const shownWith = (label: (mood: readonly string[]) => string[]) => (sg: Song): Song => ({ ...sg, mood: label(sg.mood) });
+  const shown = (sg: Song): Song => shownWith(labeller())(sg);
+  reg.register({
+    name: "song.list",
+    title: "Chants",
+    titleEn: "Songs",
+    description: "Songs of the show with their sections (look, cue, idea, position in bars). mood holds intentions by id (or a word); moodLabels says them as people read them (two of one label each with where it lives: “Joie (shipped)”).",
+    right: "dashboards:view",
+    readOnly: true,
+    profiles: ["design", "live"],
+    schema: z.object({}),
+    run: () => {
+      const label = labeller();
+      return s.songs.list().map((sg) => ({ ...sg, moodLabels: label(sg.mood) }));
+    },
+  });
   reg.register({
     name: "song.put",
     title: "Chant",
-    description: "Creates or updates a song: title, key, BPM, mood keywords (guard rail), palette, sections (name, look, cue « repère », idea, bars, optional atBar), timeline actions (cues: any non-song command with its args, at a 0-based bar and beat, fired in playback), start position in the DAW (startBeat).",
+    titleEn: "Song",
+    hints: "DI",
+    changes: ["songs"],
+    description: "Creates or updates a song: title, key, BPM, mood (intentions: their id as knowledge.get gives it, or a name: a name one intention only answers to is stored as its id, an unknown word stays a word; guard rail), palette, sections (name, look, cue « repère », idea, bars, optional atBar), timeline actions (cues: any non-song command with its args, at a 0-based bar and beat, fired in playback), start position in the DAW (startBeat). A name several intentions answer to stays a name and is returned in ambiguous (the one it goes to, the candidates). " + INTENTION_REFS_HELP,
     right: "show:write",
     profiles: ["design"],
     schema: z.object({ song: SongSchema }),
-    run: ({ song: sg }) => {
+    run: ({ song: given }) => {
+      const sg = s.migrateMood ? { ...given, mood: s.migrateMood(given.mood) } : given;
       for (const sec of sg.sections) {
         if (sec.look && !s.runtime.looks.get(sec.look)) throw new Error(say(`section ${sec.id} : look inconnu ${sec.look}`, `section ${sec.id}: unknown look ${sec.look}`));
         if (sec.program && !s.runtime.programs.get(sec.program)) throw new Error(say(`section ${sec.id} : programme inconnu ${sec.program}`, `section ${sec.id}: unknown program ${sec.program}`));
@@ -104,13 +131,19 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
         const parsed = def.schema.safeParse(c.args);
         if (!parsed.success) throw new Error(say(`action ${c.id} (${c.command}) : ${parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join(", ")}`, `cue ${c.id} (${c.command}): ${parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join(", ")}`));
       }
-      return s.songs.put(sg);
+      const saved = s.songs.put(sg);
+      // a name several intentions answer to stays a name (T15b): said, with which one it goes to
+      const ambiguous = s.ambiguousMood?.(saved.mood) ?? [];
+      return ambiguous.length ? { ...saved, ambiguous } : saved;
     },
   });
-  reg.register({ name: "song.delete", title: "Supprimer un chant", description: "Deletes a song.", right: "show:write", profiles: ["design"], schema: id, run: ({ id: i }) => ({ deleted: s.songs.delete(i) }) });
+  reg.register({ name: "song.delete", title: "Supprimer un chant", titleEn: "Delete a song", hints: "DI", changes: ["songs"], description: "Deletes a song.", right: "show:write", profiles: ["design"], schema: id, run: ({ id: i }) => ({ deleted: s.songs.delete(i) }) });
   reg.register({
     name: "song.select",
     title: "Sélectionner un chant",
+    titleEn: "Select a song",
+    hints: "I",
+    changes: ["playback", "rules"],
     description: "Makes a song current (sets the manual tempo to its BPM unless the tempo follows the MIDI clock) and starts its first section.",
     right: "commands:trigger",
     profiles: ["live"],
@@ -121,7 +154,7 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
       s.state.section = undefined;
       s.state.transport = undefined;
       if (s.tempo.state().source !== "midi") s.tempo.setBpm(sg.bpm);
-      if (start && sg.sections[0]) return goSection(sg, sg.sections[0].id, isAuto(ctx.origin));
+      if (start && sg.sections[0]) return goSection(sg, sg.sections[0].id, ctx);
       s.publish({ ...s.state });
       return { song: sg.id };
     },
@@ -129,6 +162,9 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
   reg.register({
     name: "song.play",
     title: "Lecture du chant",
+    titleEn: "Play the song",
+    hints: "",
+    changes: ["playback", "rules"],
     description:
       "Internal transport, for playing without a DAW: the song runs on the engine tempo (its BPM unless the tempo follows the MIDI clock) from a section or a bar, sections start by themselves and timeline actions fire. Stops at the end of the song. A running MIDI clock (DAW playing) always takes precedence.",
     right: "commands:trigger",
@@ -151,6 +187,9 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
   reg.register({
     name: "song.stop",
     title: "Arrêter la lecture",
+    titleEn: "Stop playback",
+    hints: "I",
+    changes: ["playback"],
     description: "Stops the internal transport (the looks keep playing).",
     right: "commands:trigger",
     profiles: ["live"],
@@ -166,6 +205,9 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
   reg.register({
     name: "export.mid",
     title: "Fichier MIDI d'un chant",
+    titleEn: "Song MIDI file",
+    hints: "I",
+    changes: [],
     description:
       "Standard MIDI file of a song (96 ticks per beat, its tempo and metre): at each section, the trigger note of its look (from the MIDI mappings, 1/16 long) and the Program Change of its rule program. Drop it on a MIDI track. Note: Live most likely ignores Program Changes inside imported MIDI files (to check on the Mac) — the program clips (export.ableton.programs) carry them reliably. Writes data/exports/<song>.mid.",
     right: "show:write",
@@ -194,24 +236,26 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
       mkdirSync(outDir, { recursive: true });
       const file = path.join(outDir, `${slugify(sg.title)}.mid`);
       writeFileSync(file, bytes);
-      return { file: path.relative(s.dataRoot, file), events: events.length, missing, ...(inline ? { base64: Buffer.from(bytes).toString("base64") } : {}) };
+      // name: what a download saves it under, the song's own title (file is the slug kept in data/exports)
+      return { file: path.relative(s.dataRoot, file), name: `${sg.title}.mid`, events: events.length, missing, ...(inline ? { base64: Buffer.from(bytes).toString("base64") } : {}) };
     },
   });
   reg.register({
     name: "export.board",
     title: "Planche d'un chant",
+    titleEn: "Song board",
     description: "Storyboard of a song as SVG: one band per section (height by length), the first steps of its look in colour on the canvas, cadence, cue and timeline actions. Printable.",
     right: "dashboards:view",
     readOnly: true,
     profiles: ["design"],
     schema: z.object({ song: z.string().optional() }),
     run: ({ song: sid }) =>
-      songBoard(song(sid), (lookId) => {
+      songBoard(shown(song(sid)), (lookId) => {
         const look = s.runtime.looks.get(lookId);
         if (!look) return undefined;
         let steps: (string | null)[][] = [];
         try {
-          steps = s.runtime.stepsOf(look).map((st) => st.map((c) => (c ? displayHex(c) : null)));
+          steps = s.runtime.shownStepsOf(look).map((st) => st.map((c) => (c ? displayHex(c) : null)));
         } catch {
           steps = [];
         }
@@ -220,20 +264,23 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
         return { name: look.name, steps, cadence };
       }),
   });
-  reg.register({ name: "song.section.go", title: "Lancer une section", description: "Starts a section of a song (its look; exclusive groups release the previous one).", right: "commands:trigger", profiles: ["live"], schema: z.object({ song: z.string().optional(), section: z.string() }), run: ({ song: sid, section }, ctx) => goSection(song(sid), section, isAuto(ctx.origin)) });
-  const step = (dir: 1 | -1) => (_args: unknown, ctx: { origin: string }) => {
+  reg.register({ name: "song.section.go", title: "Lancer une section", titleEn: "Launch a section", hints: "I", changes: ["playback", "rules"], description: "Starts a section of a song (its look; exclusive groups release the previous one).", right: "commands:trigger", profiles: ["live"], schema: z.object({ song: z.string().optional(), section: z.string() }), run: ({ song: sid, section }, ctx) => goSection(song(sid), section, ctx) });
+  const step = (dir: 1 | -1) => (_args: unknown, ctx: CommandContext) => {
     const sg = song();
     const i = sg.sections.findIndex((x) => x.id === s.state.section);
     const next = sg.sections[Math.max(0, Math.min(sg.sections.length - 1, i + dir))];
     if (!next) throw new Error(say("chant sans section", "song without sections"));
-    return goSection(sg, next.id, isAuto(ctx.origin));
+    return goSection(sg, next.id, ctx);
   };
-  reg.register({ name: "song.next", title: "Section suivante", description: "Next section of the current song.", right: "commands:trigger", profiles: ["live"], schema: z.object({}), run: step(1) });
-  reg.register({ name: "song.prev", title: "Section précédente", description: "Previous section of the current song.", right: "commands:trigger", profiles: ["live"], schema: z.object({}), run: step(-1) });
-  reg.register({ name: "song.state", title: "Chant courant", description: "Current setlist, song and section, and whether the position follows the MIDI clock.", right: "dashboards:view", readOnly: true, profiles: ["live"], schema: z.object({}), run: () => ({ ...s.state }) });
+  reg.register({ name: "song.next", title: "Section suivante", titleEn: "Next section", hints: "", changes: ["playback", "rules"], description: "Next section of the current song.", right: "commands:trigger", profiles: ["live"], schema: z.object({}), run: step(1) });
+  reg.register({ name: "song.prev", title: "Section précédente", titleEn: "Previous section", hints: "", changes: ["playback", "rules"], description: "Previous section of the current song.", right: "commands:trigger", profiles: ["live"], schema: z.object({}), run: step(-1) });
+  reg.register({ name: "song.state", title: "Chant courant", titleEn: "Current song", description: "Current setlist, song and section, and whether the position follows the MIDI clock.", right: "dashboards:view", readOnly: true, profiles: ["live"], schema: z.object({}), run: () => ({ ...s.state }) });
   reg.register({
     name: "song.follow",
     title: "Suivre la position MIDI",
+    titleEn: "Follow the MIDI position",
+    hints: "I",
+    changes: ["playback"],
     description: "When on, the section under the MIDI clock position (SPP from the DAW) is started automatically, so a scrub in the middle of a section re-establishes the right look.",
     right: "commands:trigger",
     profiles: ["live"],
@@ -245,8 +292,31 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
     },
   });
 
-  reg.register({ name: "setlist.list", title: "Setlists", description: "Setlists of the show.", right: "dashboards:view", readOnly: true, profiles: ["design", "live"], schema: z.object({}), run: () => s.setlists.list() });
-  reg.register({ name: "setlist.put", title: "Setlist", description: "Creates or updates a setlist (ordered song ids).", right: "show:write", profiles: ["design"], schema: z.object({ setlist: SetlistSchema }), run: ({ setlist }) => s.setlists.put(setlist) });
+  reg.register({ name: "setlist.list", title: "Setlists", titleEn: "Setlists", description: "Setlists of the show.", right: "dashboards:view", readOnly: true, profiles: ["design", "live"], schema: z.object({}), run: () => s.setlists.list() });
+  reg.register({ name: "setlist.put", title: "Setlist", titleEn: "Setlist", hints: "DI", changes: ["songs"], description: "Creates or updates a setlist (ordered song ids). mustExist: true makes it an update only: refused (detail.gone) when no setlist has that id any more, so an editor open on a setlist another client deleted cannot bring it back.", right: "show:write", profiles: ["design"], schema: z.object({ setlist: SetlistSchema, mustExist: z.boolean().optional() }), run: ({ setlist, mustExist }) => {
+    if (mustExist && !s.setlists.get(setlist.id)) throw new CommandError("failed", say(`setlist inconnue : ${setlist.id}`, `unknown setlist: ${setlist.id}`), { gone: true });
+    return s.setlists.put(setlist);
+  } });
+  reg.register({
+    name: "setlist.delete",
+    title: "Supprimer une setlist",
+    titleEn: "Delete a setlist",
+    hints: "DI",
+    changes: ["songs", "playback"],
+    description: "Deletes a setlist (its songs stay); the last copy stays in the history (history.deleted, history.restore with collection setlists). Deleting the setlist on the stage goes back to no setlist on the stage: the current song stays as it is.",
+    right: "show:write",
+    profiles: ["design"],
+    schema: id,
+    run: ({ id: i }) => {
+      const deleted = s.setlists.delete(i);
+      if (deleted && s.state.setlist === i) {
+        delete s.state.setlist;
+        s.publish({ ...s.state });
+        s.persist();
+      }
+      return { deleted };
+    },
+  });
   const setlistStep = (dir: 1 | -1) => () => {
     const sl = s.state.setlist ? s.setlists.get(s.state.setlist) : undefined;
     if (!sl) throw new Error(say("aucune setlist sélectionnée", "no setlist selected"));
@@ -258,23 +328,36 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
   reg.register({
     name: "setlist.select",
     title: "Sélectionner une setlist",
-    description: "Makes a setlist current and selects its first song.",
+    titleEn: "Select a setlist",
+    hints: "I",
+    changes: ["playback", "rules"],
+    description: "Makes a setlist current and selects its first song. An empty id (\"\") goes back to no setlist on the stage: the current song stays as it is, setlist.next and setlist.prev are refused until one is chosen again.",
     right: "commands:trigger",
     profiles: ["live"],
-    schema: id,
+    schema: z.object({ id: z.string().describe("setlist id, or empty for none") }),
     run: async ({ id: i }) => {
+      if (i === "") {
+        delete s.state.setlist;
+        s.publish({ ...s.state });
+        s.persist();
+        return { setlist: null };
+      }
       const sl = s.setlists.get(i);
       if (!sl) throw new Error(say(`setlist inconnue : ${i}`, `unknown setlist: ${i}`));
       s.state.setlist = i;
-      return sl.songs[0] ? reg.invoke("song.select", { id: sl.songs[0] }, { origin: "system", can: () => true }) : { setlist: i };
+      if (sl.songs[0]) return reg.invoke("song.select", { id: sl.songs[0] }, { origin: "system", can: () => true });
+      // an empty setlist selects no song (which publishes): the new setlist is published here, or the pages would not see it
+      s.publish({ ...s.state });
+      return { setlist: i };
     },
   });
-  reg.register({ name: "setlist.next", title: "Chant suivant", description: "Next song of the current setlist.", right: "commands:trigger", profiles: ["live"], schema: z.object({}), run: setlistStep(1) });
-  reg.register({ name: "setlist.prev", title: "Chant précédent", description: "Previous song of the current setlist.", right: "commands:trigger", profiles: ["live"], schema: z.object({}), run: setlistStep(-1) });
+  reg.register({ name: "setlist.next", title: "Chant suivant", titleEn: "Next song", hints: "", changes: ["playback", "rules"], description: "Next song of the current setlist.", right: "commands:trigger", profiles: ["live"], schema: z.object({}), run: setlistStep(1) });
+  reg.register({ name: "setlist.prev", title: "Chant précédent", titleEn: "Previous song", hints: "", changes: ["playback", "rules"], description: "Previous song of the current setlist.", right: "commands:trigger", profiles: ["live"], schema: z.object({}), run: setlistStep(-1) });
 
   reg.register({
     name: "export.cuesheet",
     title: "Feuille de conduite",
+    titleEn: "Cue sheet",
     description: "Cue sheet in Markdown for a setlist (or every song): per section, bar, cue, look, trigger note and idea.",
     right: "dashboards:view",
     readOnly: true,
@@ -283,7 +366,7 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
     run: ({ setlist }) => {
       const ids = setlist ? (s.setlists.get(setlist)?.songs ?? []) : s.songs.list().map((x) => x.id);
       const songs = ids.map((x) => s.songs.get(x)).filter((x): x is Song => Boolean(x));
-      return cueSheet(songs, (lookId) => s.runtime.looks.get(lookId)?.name, (lookId) => {
+      return cueSheet(songs.map(shownWith(labeller())), (lookId) => s.runtime.looks.get(lookId)?.name, (lookId) => {
         const n = noteForLook(s.mappings(), lookId);
         return n ? `${n.note} (ch ${n.channel})` : undefined;
       });
@@ -293,6 +376,9 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
   reg.register({
     name: "export.liveset",
     title: "Poser la setlist dans un Live Set",
+    titleEn: "Put the setlist in a Live Set",
+    hints: "I",
+    changes: [],
     description:
       "Writes a copy of a Live Set (data/private/<als>) with one locator per song (+ STOP), one autonomous clip per section carrying its trigger note on the given track, and a flat tempo per song. Live must be closed. Output: data/exports/<name>.als.",
     right: "show:write",
@@ -375,7 +461,7 @@ export function followPosition(s: SongServices): void {
       s.state.section = sec.id;
       if (sec.look) {
         try {
-          s.runtime.go(sec.look, true); // automatic: a « manuel seulement » look is left to the operator
+          s.runtime.go(sec.look, { origin: "timeline" }); // automatic: a « manuel seulement » look is left to the operator
         } catch {
           /* manual only or unknown look: the section is followed, the look is not started */
         }

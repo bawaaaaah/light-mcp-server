@@ -7,7 +7,19 @@
   --accent: #ffb454;
   --on: #2fbf71;
   --danger: #e5484d;
+  /* the danger red as text on the panels (--panel: a widget's menu, its reasons and errors): 4.5:1 at least */
+  --danger-text: #ea5a5f;
   --warn: #f0b429;
+  /* motion layers on the pad (T25): one hue each, readable on the dark panels */
+  --layer-manual: #f2c14e;
+  --layer-target: #78b7ff;
+  --layer-look: #c79bf2;
+  --layer-hold: #f29a62;
+  --layer-rest: #9aa4b2;
+  --layer-lock: #ef476f;
+  /* an aiming zone without a colour of its own (T27), and the drawing cursor on the plan */
+  --aim-color: #f59e0b;
+  --draw-cursor: #f5f7fa;
   color-scheme: dark;
 }
 * {
@@ -87,6 +99,75 @@ h2 {
   color: var(--danger);
   cursor: pointer;
 }
+/* a finger held on what a long press acts on (components/menu.ts, holdTouch), until it lifts: iOS selects no text and offers
+   no callout (Copy, Look Up), neither in what was pressed nor in the menu or panel that opens under the finger */
+html.touch-held,
+html.touch-held * {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+/* a control is pressed, never read as text: a long press on a button, a menu entry or a tab selects none of its words and
+   iOS offers no callout. An information chip and a disclosure (a host, an address people copy) stay selectable, as does
+   what is meant to be copied (a field, a snippet, a code: never a control) */
+button,
+input[type="button"],
+input[type="submit"],
+[role="button"],
+[role="menuitem"],
+[role="menuitemradio"],
+[role="menuitemcheckbox"],
+[role="tab"] {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+/* Live: the lists that could not be read (pages/Dashboards.tsx), one alert for all, closed by its ✕ */
+.read-error {
+  cursor: default;
+  overflow-wrap: anywhere;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.3em;
+}
+.read-error button,
+.read-why button {
+  min-width: 44px;
+  min-height: 44px;
+}
+/* « Relire » (components/RereadButton.tsx): never squeezed, never broken in two, in the text's colour */
+.reread {
+  flex: none;
+  white-space: nowrap;
+  color: var(--text);
+}
+/* « Relire » pressed and failed again: on a line of its own, the whole width; there, empty, from the start (a live
+   region must exist before what it says) */
+.reread-still {
+  width: 0;
+  min-width: 100%; /* the whole width of the alert as it is, never widening it */
+}
+/* one line per message */
+.read-error-lines {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+}
+/* a widget's target picker whose list could not be read: why, and « Relire » (components/WidgetMenu.tsx) */
+.read-why {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.4em;
+  color: var(--danger-text);
+  overflow-wrap: anywhere;
+}
+/* its message's line is kept even empty: « Relire » does not move when it comes */
+.read-why .reread-still {
+  min-height: 1.4em;
+  min-height: 1lh;
+}
 .warn {
   color: var(--warn);
 }
@@ -94,11 +175,14 @@ h2 {
   max-width: 300px;
   margin: 18vh auto;
   display: grid;
+  /* WebKit sizes an implicit grid column to its min-content (a PIN field is about 490 px wide): pin it to the box */
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.8em;
   text-align: center;
 }
 .login form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.6em;
 }
 /* A token is long and not typed by hand: no PIN-sized digits. */
@@ -179,8 +263,113 @@ main {
   align-items: center;
   padding: 0.8em 0;
 }
+.live-gamepad {
+  order: 1;
+  flex-basis: 100%;
+  padding: 0.75rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  max-height: 62dvh;
+  overflow-y: auto;
+  scroll-padding: 0.75rem;
+}
+.live-gamepad-targets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.55rem;
+}
+.live-gamepad-targets label {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+  flex: 1 1 10rem;
+  max-width: 16rem;
+}
+.live-gamepad-targets :is(button, select) {
+  min-height: 2.75rem;
+}
+.live-gamepad.editing-scene,
+.editing-scene .live-gamepad-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.live-gamepad.editing-scene {
+  overflow: hidden;
+}
+.editing-scene .live-gamepad-fields {
+  overflow-y: auto;
+  padding: 0.25rem;
+  margin: 0 -0.25rem;
+}
+.live-gamepad-save {
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--line);
+}
+.live-gamepad-scenes {
+  margin-bottom: 0.75rem;
+}
+.live-gamepad-name {
+  display: grid;
+  gap: 0.25rem;
+  max-width: 24rem;
+  margin-bottom: 0.75rem;
+}
+.live-gamepad-name input {
+  min-height: 2.75rem;
+  min-width: 0;
+}
+.live-gamepad fieldset {
+  min-width: 0;
+  margin: 0.75rem 0;
+  padding: 0.55rem 0.65rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+}
+@media (max-width: 620px) {
+  .live-gamepad fieldset {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .live-gamepad fieldset select {
+    width: 100%;
+  }
+}
+.live-gamepad legend {
+  padding: 0 0.3rem;
+  font-weight: 600;
+}
+.live-gamepad-bindings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  margin: 0.6rem 0 0;
+}
+.live-gamepad-bindings div {
+  min-width: 0;
+}
+.live-gamepad-bindings dt {
+  color: var(--muted);
+}
+.live-gamepad-bindings dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.live-gamepad p {
+  margin: 0.5rem 0 0;
+}
+.live-gamepad-status {
+  color: var(--accent);
+}
+.live-gamepad-targets select:disabled {
+  opacity: 0.85;
+}
+/* white on #b91c1c: 6.5:1 (the lighter --danger gave the label 3.2:1) */
 .panic {
-  background: var(--danger);
+  background: #b91c1c;
+  color: #fff;
   border: none;
   font-weight: 700;
   padding: 0.8em 1.4em;
@@ -216,7 +405,7 @@ main {
 }
 .look.on {
   background: var(--on);
-  color: #062;
+  color: #031a0c; /* 7.6:1 on --on (#062 gave 3:1) */
   border-color: var(--on);
   font-weight: 600;
 }
@@ -246,11 +435,6 @@ main {
   gap: 0.3em;
   min-width: 70px;
 }
-.fader input[type="range"] {
-  writing-mode: vertical-lr;
-  direction: rtl;
-  height: 180px;
-}
 .fader label {
   font-size: 0.8rem;
   text-align: center;
@@ -260,6 +444,12 @@ main {
 }
 .mute.on {
   background: var(--danger);
+}
+/* a held Flash: lit while pressed */
+.fader button.flash.on {
+  background: var(--warn);
+  color: #1a1100;
+  border-color: var(--warn);
 }
 .channels {
   display: grid;
@@ -276,6 +466,20 @@ main {
 }
 .ch.parked {
   outline: 1px solid var(--accent);
+}
+/* past channel 512: a fixture running off the universe, never sent */
+.ch.unsent {
+  outline: 1px dashed var(--danger);
+}
+/* only the slider is greyed: the channel number and the note stay readable */
+.ch.unsent input[type="range"] {
+  opacity: 0.4;
+}
+.ch.unsent .unsent-note {
+  color: var(--danger);
+  font-size: 0.7rem;
+  line-height: 1.1;
+  text-align: center;
 }
 .ch input[type="range"] {
   writing-mode: vertical-lr;
@@ -370,6 +574,10 @@ td {
 .warnings li {
   color: var(--warn);
 }
+/* information notes: nothing wrong, not coloured like a warning */
+.warnings li.hint {
+  color: var(--muted);
+}
 
 .grow {
   flex: 1;
@@ -435,11 +643,6 @@ td {
 button.danger {
   border-color: var(--danger);
 }
-.cell .fader input[type="range"] {
-  height: auto;
-  flex: 1;
-  min-height: 48px;
-}
 /* in a dashboard cell the fader takes the cell's height: the slider shrinks, the buttons and
    the name stay visible */
 .cell .fader {
@@ -458,9 +661,34 @@ button.danger {
 .cell .fader > .track {
   flex-shrink: 1;
 }
+/* a DCA's read-out gives its second number a line of its own, whether it has one to show or not: while
+   the level glides the line goes from the effective level to the one sent, and the read-out must keep
+   the same height through it, or the track would take back the room under the finger */
+.cell .fader .value.dca {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
 
-.song h2 {
+/* the name is a real button (Tab reaches it, Enter selects) dressed as the heading's text */
+.song .song-name {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: left;
+  color: inherit;
   cursor: pointer;
+}
+.song .song-name small {
+  text-transform: none;
+}
+@media (pointer: coarse) {
+  .song .song-name {
+    min-height: 44px;
+  }
 }
 .song.current h2 {
   color: var(--accent);
@@ -469,6 +697,13 @@ button.danger {
   display: block;
   color: var(--muted);
   font-size: 0.75rem;
+}
+
+.song .look.on {
+  color: #111;
+}
+.song .look.on .cue {
+  color: inherit;
 }
 
 tr.muted td {
@@ -522,6 +757,18 @@ label.inline {
 label.inline input {
   width: 4.5em;
 }
+/* a checkbox with a long text, to be used with .row (<label className="row check">): the box stays at the first line,
+   the text wraps beside it, never under it. On its own it is not a flex container. */
+label.check {
+  align-items: flex-start;
+  flex-wrap: nowrap; /* cancels the wrap a .row gets under 600 px */
+}
+label.check > input {
+  flex: none;
+}
+label.check > span {
+  min-width: 0;
+}
 label.inline input[type="checkbox"],
 label.inline input[type="radio"] {
   width: auto;
@@ -540,9 +787,15 @@ textarea {
 
 /* XY pad (moving heads) */
 .xy {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0.3em;
+}
+.xy.dragging,
+.xy .pad {
+  user-select: none;
+  -webkit-user-select: none;
 }
 .xy .pad {
   position: relative;
@@ -554,6 +807,11 @@ textarea {
   touch-action: none;
   cursor: crosshair;
 }
+/* A pad that takes no gesture (every head frozen hard, no right to move them): a finger on it scrolls the page */
+.xy .pad[aria-disabled="true"] {
+  touch-action: auto;
+  cursor: default;
+}
 .xy .cross {
   position: absolute;
   inset: 0;
@@ -562,22 +820,471 @@ textarea {
     linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
   pointer-events: none;
 }
-.xy .dot {
+/* Each layer has its colour, never its only signal: the text names it, the dot's fill says manual or not. */
+:is(.xy, .xy-info-body) [data-layer="manual"] { --layer-color: var(--layer-manual); }
+:is(.xy, .xy-info-body) [data-layer="target"] { --layer-color: var(--layer-target); }
+:is(.xy, .xy-info-body) [data-layer="look"] { --layer-color: var(--layer-look); }
+:is(.xy, .xy-info-body) [data-layer="hold"] { --layer-color: var(--layer-hold); }
+:is(.xy, .xy-info-body) [data-layer="rest"] { --layer-color: var(--layer-rest); }
+:is(.xy, .xy-info-body) [data-layer="lock"] { --layer-color: var(--layer-lock); }
+.xy .dot,
+.xy .rest-dot {
   position: absolute;
   width: 1em;
   height: 1em;
   margin: -0.5em 0 0 -0.5em;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--layer-color, var(--accent));
   pointer-events: none;
+}
+.xy .dot.remote {
+  background: var(--bg);
+  border: 2px solid var(--layer-color, var(--accent));
+}
+.xy .dot.requested {
+  width: 0.8em;
+  height: 0.8em;
+  margin: -0.4em 0 0 -0.4em;
+  background: color-mix(in srgb, var(--text) 35%, transparent);
+  border: 1px solid var(--text);
+  opacity: 0.65;
+}
+.xy .rest-dot {
+  background: transparent;
+  border: 2px solid var(--muted);
+  opacity: 0.35;
 }
 .xy .row {
   display: flex;
   align-items: center;
   gap: 0.5em;
 }
-.xy .row label {
-  flex: 1;
+.xy-status {
+  display: grid;
+  gap: 0.15em;
+  min-width: 0;
+  font-size: 0.75rem;
+}
+/* Title, read-out and layers flow as one text and wrap when the names are long: nothing is cut off. */
+.xy-heading {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.xy-heading label {
+  margin-right: 0.5em;
+  font-size: 0.875rem;
+}
+.xy-position {
+  margin-right: 0.5em;
+  color: var(--muted);
+  font-size: inherit; /* a <small> would drop it to 10 px */
+}
+.xy-layers {
+  color: var(--muted);
+}
+.xy-layers [data-axis] {
+  margin-right: 0.6em;
+  color: var(--layer-color, var(--muted));
+}
+.xy-layers [data-layer="mixed"] {
+  color: var(--text);
+}
+.xy-chip {
+  color: var(--layer-color, var(--muted));
+  /* « ● Verrou » never split from its mark (a tablet's narrow cell cut it after the colon) */
+  white-space: nowrap;
+}
+.layer-mark {
+  display: inline-block;
+  width: 0.6em;
+  height: 0.6em;
+  margin-right: 0.25em;
+  border-radius: 50%;
+  background: var(--layer-color, var(--muted));
+}
+.xy-detail {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  min-width: 0;
+}
+.xy-layer-count {
+  flex: 0 0 auto;
+  color: var(--muted);
+  white-space: nowrap;
+  font-size: inherit;
+}
+.xy-masked {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 1.2em;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The counts and « +N » never shrink; only the name is cut, so « 1 lyre masquée » always reads whole. */
+.xy-masked-line {
+  display: flex;
+  min-width: 0;
+}
+.xy-masked-count {
+  flex: none;
+  white-space: pre;
+}
+.xy-masked-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.xy-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2em 0.8em;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.xy-actions {
+  align-items: stretch;
+  flex-wrap: wrap;
+}
+.xy-actions button {
+  min-height: 32px;
+  font-size: 0.75rem;
+}
+/* T27, lot 5: the aiming zones as one head sees them, over its pad (read-only: no pointer event, under the dots) */
+.xy .xy-zones {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  background: none; /* over the dots: never hide them */
+  pointer-events: none;
+}
+.xy .xy-zones :is(polygon, polyline) {
+  fill: none;
+  stroke: var(--zone-color);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.xy .xy-zones polygon {
+  fill: color-mix(in srgb, var(--zone-color) 12%, transparent);
+}
+/* zoomed on the zones: what lies beyond the frame is cut at the pad's edge */
+.xy .xy-zones.zoomed {
+  overflow: hidden;
+}
+/* a dark colour of its own: a light rim under the outline, as on the venue's plan */
+.xy .xy-zones :is(polygon, polyline).halo {
+  fill: none;
+  stroke: rgba(245, 247, 250, 0.55);
+  stroke-width: 4;
+  stroke-dasharray: none;
+}
+/* a zone partly out of reach: its runs dashed, so a cut reads as « goes on beyond », not as the zone's edge */
+.xy .xy-zones [data-reach="partial"] polyline {
+  stroke-dasharray: 6 4;
+}
+.xy .xy-zone-aim {
+  position: absolute;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border: 2px solid var(--zone-color);
+  border-radius: 50%;
+  pointer-events: none;
+}
+.xy .xy-zone-aim.halo {
+  filter: drop-shadow(0 0 1.5px rgba(245, 247, 250, 0.9));
+}
+.xy .xy-zone-name {
+  position: absolute;
+  transform: translateX(-50%);
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: 600;
+  text-shadow: 0 0 3px var(--bg), 0 0 2px var(--bg);
+  pointer-events: none;
+}
+.xy .xy-zone-name::before {
+  content: "";
+  display: inline-block;
+  width: 0.6em;
+  height: 0.6em;
+  margin-right: 0.3em;
+  border-radius: 50%;
+  background: var(--zone-color);
+}
+.xy .xy-zone-name.partial {
+  font-style: italic;
+}
+/* T27, lots 4-5: the aiming zones under a pad, one chip each (a press sends the heads there); they wrap onto lines
+   (a chip never cut, its focus ring never clipped: the padding gives it room, the margin gives it back) */
+.xy-zone-chips {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35em;
+  padding: 4px;
+  margin: -4px;
+}
+.xy-zone-chip {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.35em;
+  min-height: 32px;
+  padding: 0 0.7em;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--zone-color) 65%, var(--line));
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.xy-zone-chip .zone-chip-mark {
+  width: 0.7em;
+  height: 0.7em;
+  border-radius: 50%;
+  background: var(--zone-color);
+}
+/* a zone partly out of reach: its swatch dashed, as its outline on the pad */
+.xy-zone-chip .zone-chip-mark.dashed {
+  background: transparent;
+  border: 2px dashed var(--zone-color);
+  box-sizing: border-box;
+}
+.xy-zone-chip .zone-chip-state {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.xy-zone-legend .xy-zone-dashed,
+.xy-zone-unplaced {
+  flex-basis: 100%;
+  font-size: 0.75rem;
+}
+.xy-zone-tools {
+  gap: 0.35em;
+}
+.xy-zone-tools button {
+  min-height: 32px;
+  font-size: 0.75rem;
+}
+.xy-zone-tools button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, var(--panel));
+}
+/* a phone, or a finger anywhere (a desktop with a touch screen too): 44 px targets */
+@media (max-width: 600px), (pointer: coarse), (any-pointer: coarse) {
+  .xy-zone-chip,
+  .xy-zone-tools button,
+  .target-pad-actions .tp-exact {
+    min-height: 44px;
+  }
+}
+.xy-release-info {
+  flex: 0 0 auto;
+  margin-left: auto;
+  align-self: center;
+}
+.xy-release-info summary {
+  display: grid;
+  min-width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+}
+.xy-release-info summary::-webkit-details-marker {
+  display: none;
+}
+/* By the count (fixture panel, calibration): the « i » follows it instead of sitting alone after the buttons. */
+.xy-detail .xy-release-info {
+  margin-left: 0;
+}
+/* A popover over the page, anchored to its « i » and clamped to the viewport by XyPad (top/left set there): a Live cell
+   clips nothing, the legend never hides behind an inner scroll, a phone panel never pushes it off the screen. */
+.xy-info-body {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 40;
+  width: min(22em, calc(100vw - 16px));
+  box-sizing: border-box;
+  overflow-y: auto;
+  padding: 0.5em;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: 0 4px 16px #0008;
+  font-size: 0.75rem;
+  white-space: normal;
+}
+/* a press on its text focuses it without a ring; Tab reaches it only when it must scroll, and then shows the ring */
+.xy-info-body:focus:not(:focus-visible) {
+  outline: none;
+}
+.xy-info-body:focus-visible {
+  outline-offset: -2px;
+}
+/* never shown at the page's corner before XyPad has placed it by its « i » */
+.xy-info-body:not([data-placed]) {
+  visibility: hidden;
+}
+.xy-info-body p {
+  margin: 0 0 0.4em;
+}
+/* The Live cell is fixed-height: the pad flexes, the two status lines and the button row keep their room. */
+.cell .xy {
+  min-height: 0;
+  gap: 2px;
+}
+/* A fixed row (desktop or tablet dashboard) holds the cell at one height; a phone grid sizes each row to its content. */
+.dgrid.fine .cell .xy {
+  height: 100%;
+}
+/* a short cell (3 rows) keeps its status lines and buttons: the pad gives up its height first */
+.dgrid.fine .cell .xy .pad {
+  min-height: 40px;
+}
+.cell .xy .pad {
+  min-height: 120px;
+}
+.cell .xy-status {
+  flex: 0 0 auto;
+  gap: 0;
+  line-height: 14px;
+}
+.cell .xy-heading label {
+  font-size: inherit;
+}
+/* Two lines kept for the status line: when the layers wrap (a tablet, a mixed group), the pad above never moves. */
+.cell .xy-heading {
+  min-height: 28px;
+}
+.cell .xy-masked {
+  min-height: 14px;
+}
+.cell .xy-actions {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+/* A narrow cell breaks a label on two lines rather than cutting it (« Rendre la m… »). */
+.cell .xy-actions button {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 2px 6px;
+  line-height: 1.1;
+}
+.cell .xy-release-info summary {
+  border-radius: 6px;
+}
+/* « Enregistrer la position » in a Live cell: a square icon, as wide as it is tall (the « i » beside it) */
+.cell .xy-actions .xy-save-position.icon {
+  flex: 0 0 auto;
+  min-width: 32px;
+  padding: 2px 4px;
+  font-size: 1rem;
+}
+/* The error shows under the field without moving anything: a Save pressed as the field is left still gets the click. */
+.move-fade-input {
+  position: relative;
+  flex-wrap: wrap;
+}
+.move-fade-input .move-fade-error {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  z-index: 4;
+  width: max-content;
+  max-width: min(26em, calc(100vw - 32px));
+  padding: 0 0.3em;
+  border-radius: 4px;
+  background: var(--panel);
+  font-size: 0.75rem;
+  white-space: normal;
+}
+/* The Show page's settings row: the refusal takes a whole line of its own under the row and wraps there. */
+.move-fade-error-line {
+  flex: 0 0 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.move-fade-error-line:empty {
+  display: none;
+}
+.move-fade-error-line .move-fade-error {
+  display: block;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+/* In the look editor the room under the field is always kept: the error lands there, over no label (« Forme »). */
+.field > .move-fade-input {
+  padding-bottom: 1.3em;
+}
+.field > .move-fade-input .move-fade-error {
+  top: auto;
+  bottom: 0;
+  white-space: nowrap;
+}
+.move-fade-input input {
+  width: 6em;
+  min-width: 0;
+}
+.move-fade-input input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.move-fade-error,
+.calibration .error {
+  cursor: default;
+}
+.move-fade-setting {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.3em;
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .xy-actions button,
+  .xy-zone-chip,
+  .xy-release-info summary,
+  .move-fade-input select,
+  .move-fade-input input,
+  .calibration select,
+  .calibration input,
+  .calibration button {
+    min-height: 44px;
+  }
+  .xy-release-info summary {
+    min-width: 44px;
+    height: 44px;
+    border-radius: 6px;
+  }
+  .cell .xy-actions .xy-save-position.icon {
+    min-width: 44px;
+  }
+  .xy-actions {
+    gap: 8px;
+  }
+  .cell .xy-actions {
+    gap: 4px;
+  }
+  .move-fade-setting {
+    flex-wrap: wrap;
+  }
 }
 
 /* Look editor */
@@ -596,6 +1303,140 @@ textarea {
   color: var(--muted);
   margin: 1em 0 0.4em;
 }
+.sub-look-editor {
+  margin-block: 0.9rem;
+  padding-inline: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.sub-look-editor summary {
+  cursor: pointer;
+  padding-block: 0.65rem;
+  font-weight: 600;
+}
+.sub-look-count {
+  margin-inline-start: 0.6rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 1rem;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+  font-size: 0.8rem;
+}
+.sub-look-editor .hint { margin-block: 0.25rem 0.7rem; }
+.sub-look-entries {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0 0 0.65rem;
+  padding: 0;
+  list-style: none;
+}
+.sub-look-entries > li {
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.sub-look-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  margin-bottom: 0.4rem;
+}
+.sub-look-header > strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sub-look-header > small.hint { margin: 0; }
+.sub-look-header > button { margin-inline-start: auto; }
+.sub-look-settings {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: start;
+  gap: 0.6rem;
+}
+.sub-look-adjustment {
+  display: grid;
+  gap: 0.45rem;
+  min-width: 0;
+}
+.sub-look-settings select { width: 100%; }
+.sub-look-settings .field input { width: 100%; }
+.sub-look-actions { margin-bottom: 0.65rem; }
+.sub-look-editor .search-picker { margin-bottom: 0.65rem; }
+.sub-look-marks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.15rem 0.4rem;
+  max-width: 100%;
+  font-size: max(12px, 0.85em); /* never under 12 px, whatever the button it sits in */
+  font-weight: 600;
+}
+.sub-look-marks small { min-width: 0; }
+.sub-look-held {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* nothing lights the look's fixtures: the pill itself is dashed; « éteint » is shown where there is room, read everywhere */
+.look-kind-pill[data-dark] { border-style: dashed; font-style: italic; }
+.cell .look-kind-pill .dark-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.launch-note { margin-inline-start: 0.6em; color: var(--muted, inherit); cursor: pointer; }
+.sub-look-conflict {
+  border-radius: 4px;
+  padding-inline: 0.25rem;
+  color: var(--warn);
+  background: var(--panel);
+  white-space: normal;
+}
+.sub-look-warnings {
+  margin: 0.6rem 0;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--warn);
+  border-radius: 8px;
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 8%, var(--panel));
+  overflow-wrap: anywhere;
+}
+.sub-look-warnings ul { margin: 0.2rem 0 0; padding-inline-start: 1.2rem; }
+.cell .look:has(.sub-look-marks) {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
+  gap: 0.2em;
+  padding: 0.2em 0.45em;
+  overflow: hidden;
+}
+.cell .look:has(.sub-look-marks):focus-visible { outline-offset: -3px; }
+.cell .look:has(.sub-look-marks) .look-widget-name {
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* a one-cell button: the marks are cut inside it, never spill over */
+.cell .sub-look-marks {
+  flex: none;
+  flex-wrap: nowrap;
+  line-height: 1.15;
+  min-width: 0;
+  overflow: hidden;
+}
+.cell .sub-look-conflict { flex: none; }
+.cell .sub-look-marks .look-kind-pill { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1000px) {
+  .sub-look-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .sub-look-editor :is(summary, button, input, select) { min-height: 44px; }
+  .sub-look-header > button { min-width: 44px; }
+  .sub-look-header { flex-wrap: wrap; }
+}
+@media (max-width: 600px) {
+  .sub-look-settings { grid-template-columns: 1fr; }
+}
 .fields {
   display: flex;
   flex-wrap: wrap;
@@ -603,17 +1444,32 @@ textarea {
   align-items: flex-end;
   margin: 0.5em 0;
 }
+/* A select takes the width of its longest option: in a flex row of fields it would keep it on a phone and widen the page.
+   The field shrinks to its row and the select with it, cutting the label that does not fit. */
 .field {
   display: flex;
   flex-direction: column;
   gap: 0.2em;
+  max-width: 100%;
+  min-width: 0;
 }
-.field > span:first-child {
+.field select {
+  max-width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.field > span:first-child,
+.calibration .fields .field > label:first-child {
   font-size: 0.8rem;
   color: var(--muted);
 }
 .field input[type="number"] {
   width: 6em;
+}
+/* a free input and its picker side by side (the folder of the look editor): the input takes the room */
+.field .row > input {
+  flex: 1;
+  min-width: 6em;
 }
 .field textarea {
   min-width: 12em;
@@ -669,6 +1525,31 @@ input.swatch {
   column-gap: 3px;
   margin: 2px 0;
 }
+.step-brush { flex-wrap: wrap; }
+.step-brush .step-eyedropper[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.look-editor .steps-editor .cell[data-pickable="true"] { cursor: crosshair; }
+.look-editor .steps-editor .cell[data-pickable="true"]:hover {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+@media (pointer: coarse) {
+  .step-brush > button { min-height: 44px; }
+}
+.sync-step-navigation { margin-block: 0.45rem; }
+.path-step-sync > input[type="checkbox"] { flex: none; min-width: 0; }
+.look-editor .step-row.active-color-step {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+.look-editor .step-row .step-number { width: 100%; min-width: 0; padding-inline: 0.2em; }
+@media (pointer: coarse) {
+  .steps-editor:has(.step-number) { --step-index-width: 44px; }
+  .steps-editor .step-number, .sync-step-navigation button { min-height: 44px; }
+}
+.look-editor .step-row .step-number[aria-pressed="true"] { color: var(--accent); }
 .look-editor .step-row .cell {
   width: 100%;
   cursor: pointer;
@@ -737,6 +1618,61 @@ input.swatch {
   gap: 0.8em;
   margin-bottom: 0.3em;
 }
+/* « Visualiser » (look.frames): its controls, then the pan / tilt / level of each fixture under the plan */
+.look-visualizer {
+  display: grid;
+  gap: 0.4em;
+  margin-top: 0.4em;
+}
+.look-visualizer .visu-controls {
+  flex-wrap: wrap;
+  gap: 0.5em;
+  align-items: center;
+}
+.look-visualizer .visu-controls button {
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+}
+.look-visualizer .visu-clock {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.look-visualizer > .hint {
+  margin: 0;
+}
+.look-visualizer .visu-readout {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22em), 1fr));
+  gap: 0.3em 1em;
+  font-variant-numeric: tabular-nums;
+}
+.look-visualizer .visu-readout li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2em 0.6em;
+}
+.look-visualizer .visu-name {
+  font-weight: 600;
+}
+.look-visualizer .visu-swatch {
+  width: 0.9em;
+  height: 0.9em;
+  border-radius: 50%;
+  border: 1px solid var(--muted);
+}
+.look-visualizer .visu-state {
+  color: var(--muted);
+  font-style: italic;
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .look-editor .cells-tools button.toggle {
+    min-height: 2.75rem;
+  }
+}
 .look-editor .step-blocks .swatch-dot {
   margin-right: 0.25em;
 }
@@ -744,19 +1680,24 @@ input.swatch {
   width: 2em;
   color: var(--muted);
 }
+.look-editor .auto-white-option {
+  align-self: flex-start;
+  min-height: 2.75rem;
+  color: var(--text);
+}
 .look-editor .actions {
   margin-top: 0.8em;
   flex-wrap: wrap;
 }
 button.danger {
-  color: var(--danger, #e5484d);
+  color: var(--danger-text);
 }
 
 /* Song editor */
 .timeline {
   position: relative;
   height: 2.2em;
-  margin: 0.8em 0;
+  margin: 0.8em 0 0;
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -768,7 +1709,8 @@ button.danger {
   bottom: 0;
   display: flex;
   align-items: center;
-  padding: 0 0.4em;
+  /* room at the start for a focused marker, which would hide the first letters */
+  padding: 0 0.4em 0 0.9em;
   overflow: hidden;
   white-space: nowrap;
   font-size: 0.8rem;
@@ -801,10 +1743,15 @@ table.listing th {
 table.listing[hidden] {
   display: none !important;
 }
+/* a fixture's name in the Lieu patch (« Bar / 0 ») stays on one line with its badges: the table scrolls sideways */
+table.listing td.patch-name {
+  white-space: nowrap;
+}
 /* a look's colour dot stays on its name's line, on a phone too */
 table.listing button.look {
   white-space: nowrap;
 }
+/* the folder reads on the members, not on each name: the member tint above and the branch rails say it */
 table.sections th {
   text-align: left;
   font-size: 0.75rem;
@@ -814,15 +1761,57 @@ table.sections th {
 .setlist-songs li {
   margin: 0.2em 0;
 }
+/* the list of every setlist (Songs page): one row each, name then its buttons */
+.setlist-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.setlist-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding-block: 0.3rem;
+  border-bottom: 1px solid var(--border, color-mix(in srgb, currentColor 15%, transparent));
+}
+.setlist-list li:last-child { border-bottom: 0; }
+.setlist-list .grow {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.setlist-list li button { flex: none; }
+.setlist-list h2:focus { outline: none; }
+.setlist-list h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 600px), (pointer: coarse) {
+  .setlist-list li button { min-height: 44px; min-width: 44px; }
+}
 
 /* Output standby / another console */
+.badge.invert {
+  margin-left: 0.45em;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+  font-weight: 600;
+  cursor: help;
+}
+/* A fixture whose fadeable tracks are enabled (T5), beside its inversions */
+.badge.tracks {
+  margin-left: 0.45em;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+  cursor: help;
+}
 .badge {
   padding: 0.2em 0.6em;
   border-radius: 999px;
   font-size: 0.8rem;
   white-space: nowrap;
 }
-.badge.standby {
+.badge.standby,
+.badge.approximate {
   background: color-mix(in srgb, var(--warn) 25%, transparent);
   color: var(--warn);
   border: 1px solid var(--warn);
@@ -832,8 +1821,44 @@ table.sections th {
   color: var(--danger);
   border: 1px solid var(--danger);
 }
+/* the engine's own rule: locked, but nothing wrong */
+.badge.builtin {
+  border: 1px solid var(--muted);
+  color: var(--muted);
+}
 .standby-bar {
   margin: 0.5em 0;
+}
+/* the output's address (Settings), read at start: one field per line, so a long choice is read whole on a phone */
+.output-network {
+  display: grid;
+  gap: 0.5em;
+  justify-items: start;
+  min-width: 0;
+  margin: 0.8em 0;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+}
+.output-network label {
+  display: grid;
+  gap: 0.2em;
+  min-width: 0;
+  max-width: 100%;
+}
+.output-network select {
+  min-width: 0;
+  max-width: 100%;
+}
+/* a route that reaches nobody (Settings): the reason, then its ways out on a line of their own */
+.reach {
+  margin: 0.6em 0;
+}
+.reach > p {
+  margin: 0 0 0.4em;
+}
+.reach-actions {
+  flex-wrap: wrap;
+  gap: 0.5em;
 }
 
 .timeline .cue-mark {
@@ -844,7 +1869,20 @@ table.sections th {
   margin-left: -1px;
   background: var(--text);
   opacity: 0.8;
-  pointer-events: none;
+}
+.timeline .cue-mark:focus {
+  z-index: 1;
+  width: 4px;
+  background: var(--accent);
+  outline: 2px solid var(--bg);
+  outline-offset: 0;
+  opacity: 1;
+}
+.timeline-caption {
+  /* always there, even empty: the table below does not move when a marker takes the focus */
+  margin: 0.25em 0 0.8em;
+  min-height: 1.3em;
+  white-space: pre;
 }
 table.cues select {
   max-width: 14em;
@@ -867,6 +1905,9 @@ table.cues select {
 }
 
 /* Live 2D stage preview */
+.stage-plan > .row {
+  flex-wrap: wrap;
+}
 .stage-plan svg {
   display: block;
   width: 100%;
@@ -889,8 +1930,13 @@ table.cues select {
   cursor: crosshair;
 }
 .stage-plan .zone-name {
-  font-size: 13px;
-  fill: #8b93a7;
+  fill: #a3aabb;
+  /* readable over a zone's outline or another zone: a dark rim around the letters */
+  paint-order: stroke;
+  stroke: #12141a;
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  pointer-events: none;
 }
 .stage-plan .fixture-name {
   font-size: 10px;
@@ -992,15 +2038,90 @@ table.cues select {
   color: var(--muted);
 }
 
-/* DCA limits on faders */
+/* A dashboard fader is drawn entirely in DOM: no engine-specific vertical range rendering.
+   The transparent horizontal range keeps native focus and assistive-tool behaviour; pointer
+   mapping and vertical arrows are normalized by FaderTrack. The thumb's overhang lives in fixed margins. */
 .fader .track {
   position: relative;
-  display: flex;
   flex: 1;
-  justify-content: center;
+  width: 36px;
+  min-height: 48px;
+  margin: 8px 0;
+  touch-action: none;
+  user-select: none;
+  cursor: pointer;
+}
+/* Keep the dashboard fader's layers together below the sticky Live tools. */
+.dgrid .fader .track {
+  isolation: isolate;
+}
+.fader .track input[type="range"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.fader .track .fader-rail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 6px;
+  transform: translateX(-50%);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--wc, var(--accent)) 6%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent);
+  pointer-events: none;
+}
+.fader .track .ghost-bar,
+.fader .track .level-bar {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  width: 14px;
+  transform: translateX(-50%);
+  border-radius: 3px 3px 0 0;
+  pointer-events: none;
+}
+.fader .track .level-bar {
+  background: color-mix(in srgb, var(--wc, var(--accent)) 30%, transparent);
+}
+.fader .track .ghost-bar {
+  z-index: 2;
+  background: color-mix(in srgb, var(--wc, var(--accent)) 40%, transparent);
+  border-top: 2px solid var(--wc, var(--accent));
+}
+.fader .track .fader-thumb {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  width: 30px;
+  height: 16px;
+  transform: translate(-50%, 50%);
+  border: 1px solid color-mix(in srgb, var(--wc, var(--accent)) 65%, var(--text));
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--wc, var(--accent)) 28%, var(--text));
+  box-shadow: 0 1px 4px #0008;
+  touch-action: none;
+}
+.fader .track input[type="range"]:focus-visible ~ .fader-thumb {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.fader .track.disabled {
+  cursor: default;
+}
+.fader .track.disabled .fader-thumb {
+  opacity: 0.55;
 }
 .fader .track .mark {
   position: absolute;
+  z-index: 3;
   left: 10%;
   right: 10%;
   height: 2px;
@@ -1009,28 +2130,66 @@ table.cues select {
 .fader .track .mark.max {
   background: var(--danger);
 }
+.fader .track .mark.cap {
+  background: var(--accent);
+}
 .fader .track .mark.min {
   background: var(--warn);
 }
 .fader .limits {
   font-size: 0.7rem;
 }
-/* smoothed fader on its way: the level really sent (groups-masters.md, « Lissage ») */
-.fader .track .ghost-bar {
-  position: absolute;
-  bottom: 0;
-  left: 50%;
-  width: 14px;
-  transform: translateX(-50%);
-  background: color-mix(in srgb, var(--wc, var(--accent)) 40%, transparent);
-  border-top: 2px solid var(--wc, var(--accent));
-  border-radius: 3px 3px 0 0;
-  pointer-events: none;
-}
 .fader .sent {
   color: var(--wc, var(--accent));
 }
 .fader .smoothed-mark {
+  cursor: help;
+}
+/* The control panel of a fixture held on the stage plan: its channel faders in a row of small tracks */
+.fixture-panel {
+  border: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
+  border-radius: 8px;
+  padding: 0.5em 0.7em;
+  margin-top: 0.5em;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+}
+/* the selected fixture's pad: square, so pan and tilt are as fine as each other (it was a flat strip) */
+.fixture-panel .xy .pad {
+  flex: none;
+  width: min(100%, 18em);
+  aspect-ratio: 1;
+}
+/* The read-out, the layer count and the « i » belong with the pad, not at the far right of a desktop-width panel. */
+.fixture-panel .xy {
+  max-width: min(100%, 18em);
+}
+.fixture-panel section h4 {
+  margin: 0.2em 0;
+}
+.fixture-panel .panel-channels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6em;
+  align-items: flex-end;
+}
+.fixture-panel .panel-channels .fader {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 64px;
+}
+.fixture-panel .panel-channels .fader .track {
+  flex: none;
+  height: 92px;
+}
+.fixture-panel .panel-channels .fader label {
+  max-width: 88px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
   cursor: help;
 }
 .preview-widget {
@@ -1063,12 +2222,231 @@ table.cues select {
   color: var(--muted);
 }
 .calibration-pad {
-  width: 260px;
-  height: 260px;
+  width: min(260px, 100%);
+  min-height: 260px;
   display: flex;
 }
 .calibration-pad .xy {
   flex: 1;
+}
+.calibration-pad .xy .pad {
+  flex: none;
+  width: 100%;
+  aspect-ratio: 1;
+}
+/* Calibration tabs (T8): « Guidée » and « Manuelle » above the head and mark they share */
+.cal-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3em;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 0.3em;
+  margin: 0.4em 0 0.6em;
+}
+.calibration [role="tabpanel"] {
+  margin-top: 0.6em;
+}
+/* « La lyre va bouger en direct »: asked once when the manual tab opens on a live output */
+.cal-confirm {
+  border: 1px solid var(--warn);
+  border-radius: 8px;
+  padding: 0.6em 0.9em;
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
+  max-width: 40em;
+}
+.cal-confirm p {
+  margin: 0.3em 0;
+}
+/* The manual tab: one framed section per step, side by side when there is room */
+.manual-cal {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22em), 1fr));
+  gap: 0.8em;
+  align-items: start;
+}
+.manual-cal > .hint,
+.manual-cal > .warn {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.manual-cal section {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.5em 0.8em 0.7em;
+  min-width: 0;
+}
+.manual-cal section h4 {
+  margin: 0.2em 0 0.4em;
+}
+.manual-cal section p {
+  margin: 0.4em 0;
+}
+.manual-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6em 1em;
+  align-items: flex-start;
+}
+.manual-field > label,
+.manual-field > span:first-child {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.manual-field input {
+  width: 6em;
+}
+.manual-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2em;
+}
+.manual-input button {
+  min-width: 2.2em;
+  padding-inline: 0.4em;
+}
+.manual-switches {
+  display: grid;
+  gap: 0.2em;
+  max-width: 22em;
+  margin-top: 0.5em;
+}
+.manual-switches .invert-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5em;
+}
+.manual-stop {
+  border: none;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.manual-stop legend {
+  padding: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.manual-stop-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4em;
+  align-items: center;
+}
+.manual-stop-fields label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+}
+.manual-stop-fields input {
+  width: 4.5em;
+}
+/* where the stop leaves the head free, over the whole travel */
+.manual-stop-bar {
+  position: relative;
+  height: 6px;
+  max-width: 14em;
+  margin: 0.4em 0 0.2em;
+  border-radius: 3px;
+  background: var(--line);
+}
+.manual-stop-bar span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 3px;
+  background: var(--accent);
+}
+.manual-finer details summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.manual-cal-report .ok {
+  color: var(--on);
+}
+/* a gap measured before the head moved: greyed, « Appliquer » gone until measured again */
+.manual-cal-stale {
+  opacity: 0.45;
+}
+/* a field the server would refuse (the mark's height, a travel, a stop, a degree): its border says it */
+.calibration input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.calibration .field small.error {
+  font-size: 0.8rem;
+}
+/* the orientation's switches: a sliding switch (not a radio), the whole button a finger's size */
+.manual-cal button.manual-switch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: none;
+  background: none;
+}
+.manual-switch-track {
+  position: relative;
+  display: block;
+  width: 2.4em;
+  height: 1.3em;
+  border-radius: 1em;
+  border: 1px solid var(--muted);
+  background: var(--line);
+  transition: background 0.15s;
+}
+.manual-switch-knob {
+  position: absolute;
+  top: 50%;
+  left: 0.15em;
+  width: 0.95em;
+  height: 0.95em;
+  border-radius: 50%;
+  background: var(--muted);
+  transform: translateY(-50%);
+  transition:
+    left 0.15s,
+    background 0.15s;
+}
+.manual-switch.on .manual-switch-track {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 45%, var(--panel));
+}
+.manual-switch.on .manual-switch-knob {
+  left: calc(100% - 1.1em);
+  background: var(--accent);
+}
+.manual-switch[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: progress;
+}
+@media (prefers-reduced-motion: reduce) {
+  .manual-switch-track,
+  .manual-switch-knob {
+    transition: none;
+  }
+}
+.fixture-panel .panel-calibrate {
+  align-self: flex-start;
+  color: var(--accent);
+  padding-inline: 0.2em;
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .manual-input button,
+  .calibration .swatches button,
+  .cal-tabs button {
+    min-width: 44px;
+  }
+  /* 44 px tall, keeping its disclosure triangle (a flex summary loses it) */
+  .manual-finer summary {
+    min-height: 44px;
+    padding-block: 0.8em;
+    box-sizing: border-box;
+  }
+  .fixture-panel .panel-calibrate {
+    min-height: 44px;
+  }
 }
 
 /* Group editor */
@@ -1098,8 +2476,19 @@ table.rules td {
 .rule-form {
   margin-top: 0.8em;
 }
-.raw-steps { width: auto; }
-.raw-steps input { width: 4.5em; }
+.raw-steps-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 4px;
+}
+.raw-steps-scroll .raw-steps {
+  display: table;
+  width: auto;
+  max-width: none;
+  overflow: visible;
+}
+.raw-steps input[type="number"] { width: 4.5em; }
 .raw-steps th { font-weight: normal; font-size: 0.85em; }
 .raw-steps th, .raw-steps td { padding: 2px 8px; }
 .mode-mark { opacity: 0.6; }
@@ -1190,9 +2579,19 @@ table.rules td {
 .users-table tr.disabled {
   opacity: 0.5;
 }
-.users-table input[type="password"],
-.new-user input[type="password"] {
+.users-table input[type="password"] {
   width: 7em;
+}
+/* a password's field (a PIN's carries inputmode): its placeholder and a longer entry need more room */
+.users-table input[type="password"]:not([inputmode]) {
+  width: 10em;
+}
+/* « PIN (facultatif) » is 16 characters: at 16 px under a finger, 7em cut it off; the row wraps on a phone */
+.new-user input[type="password"] {
+  width: 10em;
+}
+.new-user {
+  flex-wrap: wrap;
 }
 .login .key-login {
   font-size: 1rem;
@@ -1291,6 +2690,11 @@ table.rules td {
   display: grid;
   gap: 0.15em;
 }
+/* the menu's errors and « Retirer du dashboard », on its panel: the lighter danger red (4.5:1) */
+.widget-menu .error,
+.widget-menu button.danger {
+  color: var(--danger-text);
+}
 /* the look on the stage plan: room for it */
 .widget-menu.wide {
   width: min(600px, calc(100vw - 16px));
@@ -1307,6 +2711,227 @@ table.rules td {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0.3em 0.6em;
+}
+/* « Visée » (T27): a section of its own in the zone's menu */
+.zone-menu .zone-aim-section {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.3em 0.7em 0.6em;
+  display: grid;
+  gap: 0.45em;
+  min-width: 0;
+}
+.zone-menu .zone-aim-section legend,
+.zone-menu .aim-point > span:first-child {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.zone-menu .aim-point {
+  display: grid;
+  gap: 0.2em;
+}
+.zone-menu .aim-point .row {
+  gap: 0.2em 1em;
+}
+/* « Dessiner une zone » (T27): the plan takes every pointer (no scroll, no selection), a crosshair for the mouse */
+.stage-plan svg.drawing {
+  cursor: crosshair;
+  user-select: none;
+  touch-action: none;
+}
+.stage-plan svg.drawing:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.stage-plan .draw-shape {
+  fill: color-mix(in srgb, var(--accent) 14%, transparent);
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+  vector-effect: non-scaling-stroke;
+}
+.stage-plan polyline.draw-shape {
+  fill: none;
+}
+.stage-plan .draw-corner {
+  fill: var(--accent);
+}
+/* the first corner of a polygon that can close: a ring to touch */
+.stage-plan .draw-corner.first {
+  fill: color-mix(in srgb, var(--accent) 22%, transparent);
+  stroke: var(--accent);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.stage-plan .draw-cursor line {
+  stroke: var(--draw-cursor);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.draw-panel .draw-tools {
+  gap: 0.25em;
+}
+/* the tool in use: filled and bold, not by its colour alone */
+.draw-panel .draw-tools button.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 22%, var(--panel));
+  color: var(--text);
+  font-weight: 700;
+}
+/* a button that cannot act yet (« Terminer » under three corners): plainly out of use */
+.draw-panel button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  border-style: dashed;
+}
+.draw-panel button.primary:disabled {
+  background: transparent;
+  color: var(--muted);
+}
+.draw-panel .draw-error {
+  flex-basis: 100%;
+  margin: 0.2em 0 0;
+}
+/* the shape waiting for its name, and its centre */
+.stage-plan .draw-centre {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.stage-plan svg.pending {
+  cursor: default;
+}
+/* « Point exact » beside « Viser » (decision Z3) */
+.stage-plan .exact-toggle.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 22%, var(--panel));
+  font-weight: 700;
+}
+/* a zone reached by the keyboard (decision U3) */
+.stage-plan .zone:focus {
+  outline: none;
+}
+.stage-plan .zone:focus-visible > polygon:not(.zone-halo):not(.no-aim) {
+  stroke: var(--accent);
+  stroke-width: 3;
+  stroke-dasharray: none;
+}
+/* a dark colour of its own: a light rim keeps the outline and the reticle visible */
+.stage-plan .zone-halo {
+  stroke: rgba(245, 247, 250, 0.55);
+  stroke-width: 4;
+  vector-effect: non-scaling-stroke;
+}
+.stage-plan .zone-aim.halo {
+  filter: drop-shadow(0 0 1.5px rgba(245, 247, 250, 0.9));
+}
+/* dragging zones: no text selected along the way, the finger moves the zone not the page */
+.stage-plan svg.moving-zones {
+  user-select: none;
+  touch-action: none;
+}
+/* an aiming zone's aiming point on the plan, in its colour */
+.stage-plan .zone-aim {
+  fill: none;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.zone-aim-badge {
+  color: var(--zone-color);
+  border: 1px solid color-mix(in srgb, var(--zone-color) 60%, transparent);
+}
+/* « Déplacer les zones » (lot Z4): a zone's corners and its aiming point, to drag */
+.stage-plan .zone-handle {
+  fill: var(--panel);
+  stroke: var(--accent);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  cursor: grab;
+  touch-action: none;
+}
+.stage-plan .zone-handle.aim {
+  fill: transparent;
+  stroke-dasharray: 3 2;
+  cursor: crosshair;
+}
+.stage-plan .zone-handle:focus {
+  outline: none;
+}
+.stage-plan .zone-handle:focus-visible {
+  stroke: var(--text);
+  stroke-width: 3;
+}
+.stage-plan .move-error {
+  margin: 0.3em 0;
+}
+/* the zone's form: its buttons stay in sight at the bottom of a long menu */
+.zone-menu .menu-actions {
+  position: sticky;
+  bottom: -0.8em;
+  background: var(--panel);
+  padding-block: 0.5em;
+  margin-bottom: -0.3em;
+  border-top: 1px solid var(--line);
+}
+.menu-backdrop {
+  display: none;
+}
+.stage-plan .touch-only {
+  display: none;
+}
+@media (pointer: coarse) {
+  /* a finger has no keyboard: the keys' help and the Alt hint are left out */
+  .stage-plan .keyboard-help,
+  .stage-plan .pointer-only {
+    display: none;
+  }
+  .stage-plan .touch-only {
+    display: inline;
+  }
+}
+@media (max-width: 600px) {
+  .menu-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 49;
+    background: rgba(0, 0, 0, 0.5);
+  }
+}
+@media (max-width: 600px), (pointer: coarse) {
+  /* the plan's modes and the grid: a finger's size */
+  .stage-plan > .row > label.row,
+  .stage-plan > .row select,
+  .stage-plan > .row button,
+  .stage-plan .exact-toggle {
+    min-height: 44px;
+  }
+  .stage-plan > .row > label.row input[type="checkbox"] {
+    flex: none;
+    width: 22px;
+    height: 22px;
+  }
+  .draw-panel button,
+  .zone-menu button,
+  .zone-menu select,
+  .zone-menu input[type="number"],
+  .zone-menu input:not([type]) {
+    min-height: 44px;
+  }
+  .zone-menu .swatch {
+    width: 44px;
+    height: 44px;
+  }
+  .zone-menu input[type="checkbox"],
+  .zone-menu input[type="radio"] {
+    width: 24px;
+    height: 24px;
+  }
+  .zone-menu label.row {
+    min-height: 44px;
+  }
 }
 /* while arranging the Live: the exclusive set a look button belongs to, under its name */
 .dgrid .look .set-mark {
@@ -1357,6 +2982,58 @@ table.rules td {
     border-radius: 0;
     min-height: 100%;
     padding: 0.4em 0.7em 1em;
+  }
+}
+/* The footer of an editor window (components/EditorActions.tsx) below 1000 px (the drawer's threshold, nav.ts; the window
+   is outside `.app`, so it cannot follow the `narrow` class): stuck to the bottom of the window, which is what scrolls, so
+   that « Enregistrer » and « Fermer » stay in reach of the thumb however long the editor is. It runs edge to edge over the
+   padding of its container (`--edge`, set by the container: the editor's own padding), keeps the notch's room, and
+   « Supprimer » goes to the far end, away from the main actions. An error or a warning takes a line of its own, about two
+   lines high, scrolling in place beyond. `scroll-padding-bottom` keeps the field that has the focus above the bar (two rows of buttons and a two-line error). */
+@media (max-width: 999px) {
+  .modal-backdrop:has(.editor-actions) {
+    /* not more than under half of a phone held sideways. The 12 px: a WebKit brings a focused field's text into view,
+       not its box, and the lower edge of a 44 px field would stay under the bar */
+    scroll-padding-bottom: calc(min(11rem + 12px, 45dvh) + env(safe-area-inset-bottom, 0px));
+    padding-bottom: 0; /* the bar ends at the bottom of the screen, not 3vh above it */
+  }
+  .modal .look-editor {
+    --edge: 1em;
+  }
+  .modal .editor-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    flex-wrap: wrap;
+    row-gap: 0.5em;
+    margin: 0.8em calc(-1 * var(--edge, 0px)) 0;
+    padding: 0.6em var(--edge, 0px) calc(0.6em + env(safe-area-inset-bottom, 0px));
+    background: var(--panel);
+    border-top: 1px solid var(--line);
+    box-shadow: 0 -6px 14px rgba(0, 0, 0, 0.25);
+  }
+  .modal .editor-actions .editor-actions-end {
+    flex: 1 1 auto;
+    justify-content: space-between;
+  }
+  .modal .editor-actions .danger {
+    margin-inline-start: auto;
+  }
+  .modal .editor-actions :is(.error, .warn) {
+    flex: 1 1 100%;
+    max-height: 3em; /* about two lines; a longer message scrolls in place, whole */
+    overflow-y: auto;
+  }
+}
+@media (max-width: 640px) {
+  .modal .look-editor {
+    --edge: 0.7em; /* the window's own padding: the editor's panel gives its edges up below */
+  }
+  .modal > .look-editor {
+    border: 0;
+    border-radius: 0;
+    background: none; /* no lighter strip down the sides of the window */
+    padding-inline: 0;
   }
 }
 /* the quick choice before a launch (components/PreviewBeforeLaunch.tsx): a card on a tablet, a sheet at the bottom of a phone, in reach of the thumb */
@@ -1437,6 +3114,405 @@ table.rules td {
 .widget-menu .row {
   flex-wrap: wrap;
 }
+/* universe and address side by side, each under its label, the button after them */
+.widget-menu .fixture-place {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.3em;
+}
+.widget-menu .fixture-place legend {
+  padding: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.widget-menu .fixture-place .row {
+  align-items: end;
+  gap: 0.5em;
+}
+.widget-menu .fixture-place label {
+  display: grid;
+  gap: 0.15em;
+}
+.widget-menu .fixture-place label span {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.widget-menu .fixture-place input {
+  width: 5.5em;
+}
+/* « Exporter le .qxf » in the fixture menu: the same quiet legend as the place */
+.widget-menu .fixture-qxf {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.widget-menu .fixture-qxf legend {
+  padding: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.qxf-export .row {
+  align-items: center;
+  gap: 0.5em;
+  flex-wrap: wrap;
+}
+.qxf-export ul {
+  margin: 0.2em 0 0;
+  padding-left: 1.2em;
+}
+.qxf-export > .hint {
+  display: block;
+}
+/* the report stays bounded: a long one scrolls inside (and the menu brings it into view) */
+.qxf-export .qxf-report {
+  max-height: min(14em, 35vh);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+}
+.qxf-export .qxf-report:not(:empty) {
+  margin-top: 0.4em;
+}
+@media (pointer: coarse) {
+  .qxf-export button,
+  .qxf-export label.inline {
+    min-height: 44px;
+  }
+  .qxf-export label.inline {
+    display: inline-flex;
+    align-items: center;
+  }
+}
+/* ---- Library page (T20b, pages/Library.tsx) ---- */
+.library-page {
+  display: grid;
+  /* a wide table or a long name scrolls inside its section, never widens the page */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.2em;
+}
+.library-page > section {
+  min-width: 0;
+}
+.library-table .model {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .library-page .chip {
+    white-space: normal;
+  }
+}
+.library-page h2 .count {
+  color: var(--muted);
+  font-weight: normal;
+}
+.library-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5em;
+  align-items: center;
+}
+.library-filters > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.library-filters .search {
+  flex: 1 1 16em;
+}
+.library-page .notice {
+  color: var(--on);
+}
+/* a wide table scrolls on its own: the page never scrolls sideways */
+.library-scroll {
+  overflow-x: auto;
+}
+.library-table {
+  width: 100%;
+}
+/* a row's model is its header for the screen readers, but reads as a cell, not as a column name */
+.library-table th[scope="row"] {
+  font-weight: normal;
+  font-size: inherit;
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--text);
+  /* the same line under it as the cells of its row */
+  border-bottom: 1px solid var(--line);
+  padding: 0.3em;
+}
+.library-table .model {
+  font-weight: 600;
+}
+.library-table tr.ignored .model {
+  color: var(--muted);
+}
+.library-table .file {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+/* the stem wraps where it must, « .qxf » stays whole */
+.library-table .file .stem {
+  overflow-wrap: anywhere;
+}
+.library-table .file .ext {
+  white-space: nowrap;
+}
+.library-table tr:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.library-page .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3em;
+  margin-top: 0.2em;
+}
+.library-page .chip {
+  display: inline-block;
+  padding: 0.05em 0.5em;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.library-page .chip.ok {
+  border-color: var(--on);
+  color: var(--on);
+}
+.library-page .chip.warn {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.library-page .chip.accent {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.library-page .folder-chip {
+  font-size: 0.85rem;
+}
+.library-page .folder-chip.venue {
+  color: var(--accent);
+}
+.fixture-definition-action {
+  display: block;
+  margin-top: 0.2rem;
+  padding-inline: 0.45rem;
+  text-align: start;
+  white-space: normal;
+}
+@media (pointer: coarse) {
+  .fixture-definition-action {
+    min-height: 44px;
+  }
+}
+.library-page .row-actions {
+  min-width: 2.4em;
+  color: var(--text);
+}
+/* the ⋯ column stays in view when a narrow screen scrolls the table sideways */
+.library-table th:last-child,
+.library-table td:last-child {
+  position: sticky;
+  right: 0;
+  background: var(--bg);
+}
+.library-table .elsewhere {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+/* chips wrap instead of widening the model column */
+.library-table .chip {
+  white-space: normal;
+}
+/* the message after an action, in view wherever the action was */
+.library-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(1em + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 60;
+  max-width: min(36em, calc(100vw - 2em));
+  margin: 0;
+  padding: 0.6em 1em;
+  border: 1px solid var(--on);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--on);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+.library-list.compact {
+  gap: 0.2em;
+  font-size: 0.85rem;
+  max-height: 14em;
+  overflow-y: auto;
+}
+.import .add-under {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.4em;
+  margin-left: 0.4em;
+}
+/* the manufacturer under the model: only on a phone, where its column goes */
+.library-table .maker {
+  display: none;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.library-duplicates {
+  display: grid;
+  gap: 0.6em;
+}
+.dup-card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.5em 0.9em;
+  background: var(--panel);
+}
+.dup-card h3 {
+  margin: 0.2em 0 0.4em;
+  font-size: 1rem;
+}
+.dup-card ul,
+.library-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.4em;
+}
+.dup-card li,
+.library-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5em;
+}
+.dup-card li .file {
+  color: var(--muted);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.dup-card li .chip {
+  white-space: normal;
+}
+.library-dialog fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0.4em 0;
+  display: grid;
+  gap: 0.3em;
+}
+.library-dialog .library-names {
+  display: grid;
+  gap: 0.4em;
+}
+.library-dialog .library-names input,
+.library-dialog select,
+.library-dialog .search {
+  width: 100%;
+}
+.library-dialog .mode-table caption {
+  text-align: left;
+  color: var(--muted);
+  padding-bottom: 0.2em;
+}
+.library-dialog .row {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.5em;
+  margin-top: 0.6em;
+}
+.library-menu > button {
+  text-align: left;
+}
+button.link-like {
+  font-size: 0.85rem;
+  font-weight: normal;
+  margin-left: 0.4em;
+}
+/* fingers: every control of the page at least 44 px high */
+@media (pointer: coarse) {
+  .library-page button,
+  .library-page select,
+  .library-page input[type="search"],
+  .library-page label.inline,
+  .library-dialog button,
+  .library-dialog select,
+  .library-dialog input,
+  .library-dialog label.inline,
+  .library-menu > button,
+  button.link-like {
+    min-height: 44px;
+  }
+  .library-page label.inline,
+  .library-dialog label.inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4em;
+  }
+  .library-page .row-actions {
+    min-width: 44px;
+  }
+}
+/* a phone: the filters one under the other, the type and modes columns go, the rest wraps */
+@media (max-width: 600px) {
+  .library-filters {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+  .library-filters select,
+  .library-filters .search {
+    width: 100%;
+  }
+  .library-table th:nth-child(2),
+  .library-table td:nth-child(2),
+  .library-table th:nth-child(3),
+  .library-table td:nth-child(3),
+  .library-table th:nth-child(4),
+  .library-table td:nth-child(4) {
+    display: none;
+  }
+  .library-table .maker {
+    display: block;
+  }
+}
+.widget-menu > p.error {
+  cursor: default;
+}
+/* fixtures sharing channels: a sentence per pair, wrapped (a .badge would keep it on one line) */
+.widget-menu .overlap-alert {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--danger);
+  border: 1px solid var(--danger);
+  border-radius: 6px;
+  padding: 0.4em 0.6em;
+  font-size: 0.85rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.widget-menu .overlap-alert ul {
+  margin: 0.2em 0 0;
+  padding-left: 1.2em;
+}
+.widget-menu .fixture-reset > .hint {
+  margin: 0.4em 0 0;
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .widget-menu .fixture-reset button {
+    min-height: 44px;
+  }
+}
+/* the delete, apart from the move: a slip of the finger must not reach it */
+.widget-menu .menu-danger {
+  border-top: 1px solid var(--line);
+  padding-top: 0.6em;
+  margin-top: 0.3em;
+}
 .widget-menu h3 {
   margin: 0.2em 0;
   font-size: 0.95rem;
@@ -1448,6 +3524,151 @@ table.rules td {
 .widget-menu .field span {
   color: var(--muted);
   font-size: 0.8rem;
+}
+/* A switch row of the fixture menu: label left, a ghost toggle right (the app's switches) */
+:is(.widget-menu, .qxf-corrections) .invert-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5em;
+}
+:is(.widget-menu, .qxf-corrections) .invert-row > button {
+  min-width: 2.2em;
+}
+/* Colour wheel editor (WheelEditor.tsx): one row per slot, its colour, its name, what it answers to */
+:is(.widget-menu, .qxf-corrections) .wheel-editor {
+  display: grid;
+  gap: 0.4em;
+}
+:is(.widget-menu, .qxf-corrections) .wheel-slots {
+  display: grid;
+  gap: 0.25em;
+}
+:is(.widget-menu, .qxf-corrections) .wheel-slots ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.25em;
+}
+/* one row per slot under a header naming the columns: the slot, its real colour, what it also answers to, left out */
+:is(.widget-menu, .qxf-corrections) .wheel-head,
+:is(.widget-menu, .qxf-corrections) .wheel-slots li {
+  display: grid;
+  grid-template-columns: minmax(5.5em, 1fr) minmax(3.6em, auto) minmax(3.2em, auto) auto;
+  align-items: center;
+  gap: 0.4em;
+}
+:is(.widget-menu, .qxf-corrections) .wheel-head {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+:is(.widget-menu, .qxf-corrections) .wheel-head span:last-child {
+  text-align: right;
+}
+:is(.widget-menu, .qxf-corrections) .wheel-real {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  flex-wrap: wrap;
+}
+:is(.widget-menu, .qxf-corrections) .wheel-real input[type="color"] {
+  width: 2em;
+  height: 1.8em;
+  padding: 0;
+  border: none;
+  background: none;
+}
+:is(.widget-menu, .qxf-corrections) .wheel-colorless {
+  grid-column: 1 / -1;
+}
+:is(.widget-menu, .qxf-corrections) .wheel-modified {
+  color: var(--warn);
+}
+:is(.widget-menu, .qxf-corrections) .wheel-slot-swatch.none {
+  background: repeating-linear-gradient(135deg, transparent 0 3px, var(--line) 3px 5px);
+}
+:is(.widget-menu, .qxf-corrections) .wheel-confirm {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4em;
+}
+/* fingers: every control of the editor is a 44 px target */
+@media (pointer: coarse) {
+  :is(.widget-menu, .qxf-corrections) .wheel-editor button,
+  :is(.widget-menu, .qxf-corrections) .wheel-editor select,
+  :is(.widget-menu, .qxf-corrections) .wheel-editor input,
+  :is(.widget-menu, .qxf-corrections) .wheel-add {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+/* Fadeable tracks (TracksEditor.tsx): one box per channel, grouped by kind */
+:is(.widget-menu, .qxf-corrections) .tracks-editor {
+  display: grid;
+  gap: 0.4em;
+}
+:is(.widget-menu, .qxf-corrections) .tracks-groups {
+  display: grid;
+  gap: 0.4em;
+}
+/* off, the boxes still work (the list is kept for later): told by a dashed frame and the hint above, never dimmed like a disabled control */
+:is(.widget-menu, .qxf-corrections) .tracks-groups.off fieldset {
+  border-style: dashed;
+}
+:is(.widget-menu, .qxf-corrections) .tracks-groups fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3em 0.8em;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+:is(.widget-menu, .qxf-corrections) .tracks-groups fieldset > .hint {
+  flex-basis: 100%;
+}
+:is(.widget-menu, .qxf-corrections) .tracks-channel {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+}
+:is(.widget-menu, .qxf-corrections) .tracks-channel input {
+  width: 16px;
+  height: 16px;
+}
+@media (pointer: coarse) {
+  :is(.widget-menu, .qxf-corrections) .tracks-editor button,
+  :is(.widget-menu, .qxf-corrections) .tracks-channel {
+    min-height: 44px;
+  }
+  :is(.widget-menu, .qxf-corrections) .tracks-channel input {
+    width: 22px;
+    height: 22px;
+  }
+}
+:is(.widget-menu, .qxf-corrections) .wheel-slots li.off .wheel-slot-name {
+  text-decoration: line-through;
+  opacity: 0.6;
+}
+:is(.widget-menu, .qxf-corrections) .wheel-slot-swatch {
+  display: inline-block;
+  width: 1.4em;
+  height: 1.4em;
+  margin-right: 0.35em;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  vertical-align: middle;
+}
+:is(.widget-menu, .qxf-corrections) .wheel-slot-name {
+  min-width: 0;
+  color: var(--text);
+  font-size: 1rem;
+}
+:is(.widget-menu, .qxf-corrections) .wheel-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.1em;
 }
 /* MIDI of a widget: one card per note or CC, its mode and threshold on one line */
 .widget-menu .midi ul {
@@ -1618,64 +3839,340 @@ header.top .role {
   white-space: nowrap;
 }
 button:disabled,
+button[aria-disabled="true"],
+select:disabled,
 .pad[aria-disabled="true"] {
   opacity: 0.45;
   cursor: not-allowed;
 }
-@media (max-width: 999px) {
-  .app {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto 1fr;
+/* Below 1000 px (a phone, a tablet in portrait) the side bar becomes a drawer from the left, opened by ☰ in a
+   one-line header (App.tsx, nav-drawer.ts). The threshold lives in nav.ts: the app puts `narrow` on its root. */
+.drawer-body {
+  display: contents;
+}
+.app.narrow {
+  grid-template-columns: minmax(0, 1fr);
+}
+.app.narrow .sidebar {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 81;
+  width: min(360px, 88vw);
+  height: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+  border-right: 1px solid var(--line);
+  padding: env(safe-area-inset-top, 0px) 0.6em 0 max(0.6em, env(safe-area-inset-left, 0px));
+  transform: translateX(-100%);
+  visibility: hidden;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+.app.narrow.drawer-open .sidebar {
+  transform: none;
+  visibility: visible;
+  box-shadow: 0 0 40px rgba(0, 0, 0, 0.5);
+}
+/* it slides only once someone has opened or closed it, never when the screen turns narrow, and never for someone
+   who asked for less motion */
+@media (prefers-reduced-motion: no-preference) {
+  .app.narrow.drawer-anim .sidebar {
+    transition: transform 0.2s ease, visibility 0s linear 0.2s;
   }
-  .sidebar {
-    position: sticky;
-    top: 0;
-    z-index: 3;
-    height: auto;
-    border-right: none;
-    border-bottom: 1px solid var(--line);
-    padding: 0.35em 0.5em;
+  .app.narrow.drawer-anim.drawer-open .sidebar {
+    transition-delay: 0s;
   }
-  .sidebar .brand,
-  .nav-title {
-    display: none;
+  .app.narrow.drawer-anim .drawer-backdrop {
+    transition: opacity 0.2s ease;
   }
-  /* a tablet shows every page, on two lines if need be: a strip cut at the edge hides some */
-  nav.pages {
-    display: flex;
-    flex-wrap: wrap;
+}
+.app.narrow .sidebar .brand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.4em 0 0.2em 0.4em;
+}
+/* the list and the foot scroll together: the foot never takes room from the pages */
+.app.narrow .drawer-body {
+  display: block;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.app.narrow nav.pages {
+  gap: 0.5em;
+}
+/* the groups as a grid of tiles: all the pages show at once, whatever the height */
+.app.narrow .nav-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(6.8em, 1fr));
+  gap: 0.3em;
+}
+.app.narrow .nav-title {
+  grid-column: 1 / -1;
+}
+.app.narrow nav.pages .tab {
+  min-height: 48px;
+  padding: 0.3em 0.4em;
+  font-size: 0.9rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+  border-color: var(--line);
+}
+.app.narrow nav.pages .tab.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.app.narrow .drawer-close,
+.app.narrow .menu-button,
+.app.narrow .live-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+.app.narrow .menu-button {
+  font-size: 1.5rem;
+  padding: 0;
+}
+.app.narrow .menu-button.account-direct {
+  font-size: 1rem;
+  padding: 0 0.8em;
+  white-space: nowrap;
+}
+.app.narrow .menu-button.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.app.narrow .live-button {
+  padding: 0 0.7em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.app.narrow .live-button.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.app.narrow .drawer-foot {
+  display: grid;
+  gap: 0.5em;
+  border-top: 1px solid var(--line);
+  margin-top: 0.8em;
+  padding: 0.6em 0.2em 0.8em;
+}
+.app.narrow .drawer-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  margin: 0;
+  gap: 0.1em 0.6em;
+  overflow-wrap: anywhere;
+}
+.app.narrow .drawer-actions {
+  display: flex;
+  gap: 0.5em;
+}
+.app.narrow .drawer-actions select,
+.app.narrow .drawer-actions button {
+  min-height: 44px;
+}
+.app.narrow .drawer-actions select {
+  height: 44px; /* WebKit's native menu ignores min-height */
+}
+.app.narrow .drawer-actions button {
+  flex: 1;
+}
+/* on the account page of a role without a drawer, the same foot sits in the page */
+.app.narrow main > .drawer-foot {
+  margin-top: 1.5em;
+}
+.app.narrow .drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(0, 0, 0, 0.55);
+  opacity: 0;
+  pointer-events: none;
+}
+.app.narrow.drawer-open .drawer-backdrop {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* one line: ☰, the page, the show and its badges, the link, ◉ Live */
+.app.narrow header.top {
+  gap: 0.4em;
+  flex-wrap: nowrap;
+  padding: env(safe-area-inset-top, 0px) max(0.5em, env(safe-area-inset-right, 0px)) 0 max(0.5em, env(safe-area-inset-left, 0px));
+  min-height: 48px;
+}
+.app.narrow header.top .page-title {
+  display: block;
+  font-weight: 600;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 0 100 auto; /* the page's name gives way first, before anything the header reports */
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* too little room to read it: not shown (not even a stub of a letter), still there for a screen reader */
+.app.narrow header.top .page-title.title-cut {
+  clip-path: inset(50%);
+}
+.app.narrow header.top .status {
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  /* never less than its parts: a few letters of the show, the lock (2 x 44), the gaps ... */
+  min-width: calc(var(--show-min) + 88px + 1em);
+}
+/* ... and the compact badge, when there is one */
+.app.narrow header.top .status:has(.status-compact) {
+  min-width: calc(var(--show-min) + 88px + 44px + 1.5em);
+}
+.app.narrow {
+  --show-min: 56px;
+}
+/* a 320 px window (a split view, an old phone): tighter gutters and gaps, a shorter show name, « ◉ » alone for the Live mark */
+@media (max-width: 360px) {
+  .app.narrow {
+    --show-min: 44px;
+  }
+  .app.narrow header.top {
     gap: 0.2em;
+    padding-inline: max(4px, env(safe-area-inset-left, 0px)) max(4px, env(safe-area-inset-right, 0px));
   }
-  .nav-group {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.2em;
+  .app.narrow header.top .live-button {
+    font-size: 0;
+    padding: 0;
   }
-  nav.pages .tab {
-    white-space: nowrap;
+  .app.narrow header.top .live-button::before {
+    content: "◉";
+    font-size: 1.2rem;
   }
-  header.top {
-    position: static;
+}
+.app.narrow header.top .status .badge,
+.app.narrow header.top .status .motion-lock {
+  flex-shrink: 0;
+}
+/* the lock is a `.bar` (padding for the Live's bars): none here, or the header grows by 24 px */
+.app.narrow header.top .status .motion-lock {
+  padding: 0;
+}
+/* the show's badge opens Files: a finger-sized target, kept apart from ☰ */
+.app.narrow header.top .status .show-name {
+  flex-shrink: 1;
+  min-width: var(--show-min); /* a few letters stay readable */
+  min-height: 44px;
+  max-width: 100%;
+  padding-inline: 0.8em;
+  margin-left: 0.4em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app.narrow header.top .right {
+  margin-left: 0;
+}
+/* on a touch screen the side bar's tabs and the header's session controls are finger-sized too (a tablet in landscape) */
+@media (pointer: coarse) {
+  nav.pages .tab,
+  header.top .right :is(button, select) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  /* WebKit's native menu ignores min-height: it needs the height itself */
+  header.top .right select {
+    height: 44px;
+  }
+}
+/* every button of the header's status (show, parked channels, Live AI) is a finger-sized target on a touch screen */
+@media (pointer: coarse) {
+  header.top .status button.badge {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+/* the lock in the narrow header: its level as a glyph, a finger-sized pill that always fits (its words stay for a screen reader) */
+.app.narrow header.top .motion-lock-main {
+  min-width: 44px;
+  justify-content: center;
+  padding-inline: 0.5em;
+}
+.app.narrow header.top .motion-lock-main::before {
+  content: attr(data-glyph);
+}
+.app.narrow header.top .motion-lock-main:not(.armed) :is(.motion-lock-state, .motion-lock-some) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* the state badges as one compact badge, and the list it opens */
+.status-compact {
+  min-width: 44px;
+  min-height: 44px;
+  white-space: nowrap;
+}
+.status-list {
+  list-style: none;
+  margin: 0 0 0.8em;
+  padding: 0;
+  display: grid;
+  gap: 0.8em;
+}
+.status-list p {
+  margin: 0.2em 0 0.4em;
+}
+@media (pointer: coarse) {
+  .status-list button,
+  .status-close {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+/* « ◉ Live » under the thumb on every page but the Live, over the page, clear of the home indicator */
+.app.narrow .live-fab {
+  position: fixed;
+  z-index: 45;
+  right: max(12px, env(safe-area-inset-right, 0px));
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  min-height: 48px;
+  min-width: 96px;
+  padding: 0 1.1em;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+}
+/* what the page scrolls into view (focus, anchors) stays clear of the button */
+html:has(.app.narrow.with-live-fab) {
+  scroll-padding-bottom: calc(5em + env(safe-area-inset-bottom, 0px));
+}
+/* room under the last line of a page, so the button never hides it */
+.app.narrow.with-live-fab main {
+  padding-bottom: calc(5.5em + env(safe-area-inset-bottom, 0px));
+}
+/* a phone on its side: a wider drawer (more tiles per row), a thinner header */
+@media (max-height: 500px) {
+  .app.narrow .sidebar {
+    width: min(560px, 80vw);
+  }
+  .app.narrow header.top {
+    min-height: 44px;
   }
 }
 @media (max-width: 600px) {
-  /* a phone keeps one line that scrolls; the faded edge says there is more */
-  nav.pages,
-  .nav-group {
-    flex-wrap: nowrap;
-  }
-  nav.pages {
-    overflow-x: auto;
-    scrollbar-width: none;
-    mask-image: linear-gradient(to right, #000 85%, transparent);
-  }
-  header.top {
-    flex-wrap: wrap;
-    padding: 0.4em 0.6em;
-  }
-  header.top .role {
-    max-width: 8em;
-  }
   main {
     padding: 0.6em;
   }
@@ -1703,6 +4200,102 @@ main table {
   select {
     max-width: 100%;
   }
+}
+
+/* Touch: the icon and row buttons of the Show, Songs and Notes pages (edit pencils, play, MIDI, storyboard, close,
+   save and cancel a note, recall a snapshot) are 44 px square at least. */
+@media (pointer: coarse) {
+  :is(.show, .songs, .notes) button.ghost,
+  .snapshot-actions button,
+  .note-editor button,
+  .note-group .note-text {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* Keep each item's controls and details together on a narrow screen. */
+@media (max-width: 600px) {
+  .stacked-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .stacked-table tbody {
+    display: block;
+  }
+  .stacked-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25em 0.5em;
+    padding: 0.45em 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .stacked-table td {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    /* the line under the item is the row's own: not one more under each value */
+    border-bottom: none;
+  }
+  .stacked-table td[data-label],
+  .cues.stacked-table td:first-child,
+  .look-list td:first-child,
+  .group-list .group-limits,
+  .snapshot-list td:last-child {
+    flex-basis: 100%;
+  }
+  .stacked-table td[data-label] {
+    display: grid;
+    grid-template-columns: minmax(0, 7em) minmax(0, 1fr);
+    align-items: center;
+    gap: 0.5em;
+  }
+  .stacked-table td[data-label]::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+  .stacked-table td.empty-field {
+    display: none;
+  }
+  table.sections.stacked-table input:not([type]) {
+    min-width: 0;
+  }
+  .stacked-table.sections:not(.cues) td:nth-child(2),
+  .stacked-table .section-heading > :is(input, select),
+  .look-heading > .look {
+    flex: 1;
+  }
+  .stacked-table .section-heading,
+  .stacked-table .section-heading > .row,
+  .look-heading {
+    flex-wrap: nowrap;
+  }
+  .stacked-table .section-heading > select,
+  .look-heading > .look {
+    min-width: 0;
+  }
+  table.listing.look-list .look-heading > .look,
+  .group-list td.nowrap {
+    white-space: normal;
+  }
+  table.listing.folder-list > tbody > tr:not(.group-row) > td:first-child {
+    padding-left: min(25%, calc(0.4em + var(--depth, 0) * 1.4em));
+  }
+  .group-list .group-limits:not(:has(.dca-limits)),
+  .group-list td:empty {
+    display: none;
+  }
+  .group-list .group-limits input {
+    width: 4em;
+  }
+}
+.snapshot-actions {
+  flex-wrap: wrap;
 }
 
 /* Roles and rights (components/RolesPanel.tsx). */
@@ -1781,9 +4374,6 @@ nav.jump a:hover {
   background: var(--wc);
   color: var(--wc-text);
   border: none;
-}
-.cell.tinted .fader input[type="range"] {
-  accent-color: var(--wc);
 }
 .cell.tinted .fader label,
 .cell.tinted .w-label {
@@ -1902,8 +4492,20 @@ html {
   overflow-y: hidden;
   padding-bottom: 0.4em;
 }
-@media (max-width: 999px) {
-  .dashboards {
+/* Without container queries (an older tablet browser), the viewport decides, as before. */
+@supports not (container-type: inline-size) {
+  @media (max-width: 999px) {
+    .dashboards {
+      --colmin: 56px;
+    }
+  }
+}
+/* Read against the room the grid really has (not the viewport): a 1180 px tablet leaves 960 px, under 12 × 84. */
+.dgrid-scroll {
+  container-type: inline-size;
+}
+@container (max-width: 1007px) {
+  .dgrid {
     --colmin: 56px; /* a tablet keeps a 12-column dashboard on screen */
   }
 }
@@ -1920,11 +4522,17 @@ html {
   user-select: none;
   touch-action: pan-x pan-y; /* the empty cells scroll; the widgets take the finger */
   min-height: calc(var(--row) * 8); /* room to drop, even on an empty dashboard */
+  /* the rows a held widget may leave empty under the others (EMPTY_ROWS_BELOW): shown, to drop there */
+  padding-bottom: calc(var(--row) * 8);
   background-image:
     linear-gradient(to right, color-mix(in srgb, var(--line) 85%, transparent) 1px, transparent 1px),
     linear-gradient(to bottom, color-mix(in srgb, var(--line) 85%, transparent) 1px, transparent 1px);
   background-size: calc(100% / var(--cols)) var(--row);
   border-radius: 6px;
+}
+/* a widget held: the grid keeps its height at rest (min-height set by the page), the rows under it no longer follow it */
+.dgrid.fine.editing.holding {
+  padding-bottom: 0;
 }
 .dgrid.fine.editing.free {
   background-image:
@@ -1941,6 +4549,13 @@ html {
 .dgrid.fine.editing > .cell {
   cursor: grab;
   touch-action: none;
+}
+/* No scroll anchoring while the grid is edited. Pressing a widget opens its panel above the grid and the widget then
+   follows the pointer: a WebKit that anchors (Playwright's on Linux) scrolls after it, a thousand pixels at once, far
+   from any edge. Turned off at the press (useEdgeAutoscroll) it is too late there: the anchor is already chosen */
+html:has(.dgrid.fine.editing),
+html:has(.dgrid.fine.editing) body {
+  overflow-anchor: none;
 }
 /* Edit mode on a tablet: a strip kept on the right of the grid, blank, scrolls both ways */
 .dgrid-scroll.editing {
@@ -2008,6 +4623,20 @@ button.toggle.on {
 }
 
 /* Dashboard editing: the dashboards themselves, and the palette to drag widgets from. */
+/* « Outils » folds the dashboard's name, settings and palette away (Dashboards.tsx, edit-tools.ts): hidden by the
+   attribute, never by an author display rule; open, its own block so its height includes the palette's margin */
+.edit-tools:not([hidden]) {
+  display: flow-root;
+}
+.dashboards .bar .tools-toggle {
+  white-space: nowrap;
+}
+.dashboards .bar .tools-toggle span {
+  display: inline-block;
+  width: 1em;
+  font-size: 1.2em;
+  line-height: 1;
+}
 .dash-manage {
   display: flex;
   flex-wrap: wrap;
@@ -2016,7 +4645,18 @@ button.toggle.on {
   padding: 0.4em 0;
 }
 .dash-manage label.inline input {
-  width: 14em;
+  width: 11em;
+}
+/* the dashboard's settings (Colonnes, Couleurs auto): in the bar on a computer, folded with the tools on a touch screen;
+   kept together on one line, so that one never sits alone */
+.dash-settings {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.4em;
+}
+.dash-settings label.inline input {
+  width: 4.5em;
 }
 .palette {
   display: grid;
@@ -2040,6 +4680,10 @@ button.toggle.on {
   font-size: 0.85rem;
   cursor: grab;
   border-left: 4px solid var(--wc, var(--line));
+  /* a finger held on a chip carries it (usePointerCarry): no text selection nor callout under it */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 .snapshot {
   font-weight: 600;
@@ -2131,6 +4775,187 @@ body.kiosk .app {
   border: 1px solid color-mix(in srgb, var(--text) 25%, transparent);
   vertical-align: baseline;
 }
+/* the looks, grouped by folder: an airy tree — switcher and grip in their columns, vertical guides
+  at every tab step (--step) of nesting, no line between the rows, a hover for the pointer */
+.group-row td {
+  padding: 0;
+}
+.group-row button {
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  padding: 0.45em 0.5em;
+  padding-left: calc(0.4em + var(--depth, 0) * 1.4em);
+  position: relative;
+  font-weight: 600;
+  transition: background 0.15s ease;
+}
+.group-row button:hover {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+/* the guides of each ancestor level, drawn with a repeating gradient at every step */
+.group-row .rails {
+  position: absolute;
+  left: 0.55em;
+  top: 0;
+  bottom: 0;
+  width: calc(var(--depth) * 1.4em);
+  background-image: repeating-linear-gradient(
+    to right,
+    transparent 0 calc(0.02em + 1px),
+    var(--line) calc(0.02em + 1px) calc(0.02em + 2px),
+    transparent calc(0.02em + 2px) 1.4em
+  );
+  pointer-events: none;
+}
+.group-row .fold {
+  display: inline-block;
+  width: 1.1em;
+  text-align: center;
+  color: var(--muted);
+  transition: color 0.15s ease;
+}
+.group-row button:hover .fold {
+  color: var(--text);
+}
+.group-row .count {
+  color: var(--muted);
+  font-weight: 400;
+}
+.group-row .grip::before,
+.folder-list .look-heading > .grip::before {
+  color: var(--muted);
+  font-size: 0.8rem;
+  opacity: 0;
+  pointer-events: none;
+}
+.group-row .grip::before,
+.folder-list .look-heading > .grip::before {
+  content: "⠿";
+}
+/* what a folder holds, without a label on every row: a whisper of accent behind the members, and
+  the branch of a nested look flowing through its rails, its own leg in accent */
+table.listing.folder-list tr.member td {
+  background: color-mix(in srgb, var(--accent) 3.5%, transparent);
+}
+.folder-list td:first-child > .spine {
+  position: absolute;
+  left: 0.55em;
+  top: -1px;
+  bottom: -1px;
+  width: calc(var(--depth) * 1.4em);
+  background-image:
+    linear-gradient(to right, transparent 0 calc(100% - 2px), color-mix(in srgb, var(--accent) 55%, transparent) calc(100% - 2px) 100%),
+    repeating-linear-gradient(to right, transparent 0 calc(0.02em + 1px), var(--line) calc(0.02em + 1px) calc(0.02em + 2px), transparent calc(0.02em + 2px) 1.4em);
+  pointer-events: none;
+}
+.group-row .grip {
+  position: absolute;
+  left: 0.2em;
+  top: 50%;
+  transform: translateY(-50%);
+  letter-spacing: -0.1em;
+}
+@media (hover: hover) and (pointer: fine) {
+  table.listing.folder-list tr:hover .grip {
+    opacity: 0.55;
+  }
+}
+/* the looks picked to move together (⌘/Ctrl or Maj), and the header a drag hovers; a rail marks the first picked cell, like a line chosen */
+table.listing tr.selected td {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+table.listing tr.selected td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+table.listing tr.dragging td {
+  opacity: 0.4;
+}
+/* the pointer of a drag: a poignée inside the list, and the ghost label of what is carried */
+table.listing.grabbing,
+table.listing.grabbing * {
+  cursor: grabbing !important;
+}
+.drag-ghost {
+  position: fixed;
+  z-index: 60;
+  top: -10em;
+  left: -10em;
+  pointer-events: none;
+  white-space: nowrap;
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  padding: 0.3em 0.8em;
+  font-size: 0.9rem;
+  transform: rotate(-1.5deg) scale(1.03);
+}
+.group-row.drop td {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  transition: box-shadow 0.12s ease, background 0.12s ease;
+}
+/* a member row taking the drop: one outline for the whole row, not one box per cell — the sides only
+  on the first and last cell */
+tr.drop-row td {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 0 2px 0 0 var(--accent), inset 0 -2px 0 0 var(--accent);
+  transition: box-shadow 0.12s ease, background 0.12s ease;
+}
+tr.drop-row td:first-child {
+  box-shadow: inset 2px 0 0 0 var(--accent), inset 0 2px 0 0 var(--accent), inset 0 -2px 0 0 var(--accent);
+}
+tr.drop-row td:last-child {
+  box-shadow: inset -2px 0 0 0 var(--accent), inset 0 2px 0 0 var(--accent), inset 0 -2px 0 0 var(--accent);
+}
+/* a row that would take the drop eases in as well, and the dragged lines dim gently */
+table.listing.folder-list td {
+  transition: background 0.15s ease, opacity 0.15s ease, box-shadow 0.12s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* no eased motion for the ones who ask for less */
+  table.listing.folder-list td,
+  .group-row button,
+  .group-row .fold,
+  .drag-ghost {
+    transition: none;
+  }
+}
+/* the tree breathes: no line between the rows, nested look rows indented as their header, the hover
+  shows where the hand stands (pointer only) */
+table.listing.folder-list td {
+  border-bottom-color: transparent;
+}
+table.listing.folder-list > tbody > tr:not(.group-row) > td:first-child {
+  position: relative;
+  padding-left: calc(0.4em + var(--depth, 0) * 1.4em);
+}
+@media (hover: hover) and (pointer: fine) {
+  table.listing.folder-list > tbody > tr:hover td {
+    background: color-mix(in srgb, var(--text) 5%, transparent);
+  }
+  /* the rows read as draggable, the buttons keep pointing at their own click */
+  table.listing.folder-list > tbody > tr {
+    cursor: grab;
+  }
+}
+/* the grouped list is a drag surface: the browser's own text selection would take the pointer over */
+table.listing.folder-list {
+  user-select: none;
+}
+/* « Nouveau dossier » of the look's menu: name and ✔ on one line (a .row of the menu wraps, and the ✔ carried to its own line under a full-width input) */
+.widget-menu .row.new-folder > input {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+.widget-menu .row.new-folder > button {
+  flex: none;
+  padding: 0.45em 0.7em;
+}
 
 /* M and F under a fader one column wide (56 px on a tablet): smaller, so neither is cut */
 .cell .fader .row {
@@ -2209,13 +5034,24 @@ ul.online {
   border-bottom: 1px solid var(--line);
 }
 .note-group .note-text {
+  align-self: start;
+  min-width: 0;
   margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  overflow-wrap: anywhere;
   cursor: text;
   color: var(--muted);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+.note-editor textarea {
+  width: 100%;
+  min-width: 0;
 }
 @media (max-width: 600px) {
   .note-group li {
@@ -2251,7 +5087,7 @@ ul.online {
   color: var(--warn);
 }
 
-/* Live: « ↶ Revenir » in the Panic's cell for a minute after a Panic (pages/Dashboards.tsx) */
+/* Live: « ↶ Revenir » in the Panic's cell for a minute after a Panic (widgets/Panic.tsx) */
 .panic-cell {
   display: flex;
   gap: 0.3em;
@@ -2532,9 +5368,15 @@ fieldset.checklist .checklist-search {
     padding: 0 0.35em;
   }
 }
-/* too narrow for all four: Tap, the BPM and « ↺ » first; widened, the microphone comes back */
+/* too narrow for all four: Tap, the BPM and « ↺ » first; widened, the microphone comes back. « ↺ », 44 px wide to a
+   finger, takes the microphone's room sooner (a Tap of 2 phone columns) */
 @container (max-width: 11em) {
   .tap-cell > .mic {
+    display: none;
+  }
+}
+@container (max-width: 14em) {
+  .tap-cell.with-midi > .mic {
     display: none;
   }
 }
@@ -2549,3 +5391,3061 @@ fieldset.checklist .checklist-search {
 
 /* An absent fixture on the stage plan: dimmed, but still selectable and draggable. */
 .stage-plan .fixture.absent { opacity: 0.45; }
+
+/* the channel fader's function picker (T12): a search, then the functions as buttons that wrap */
+.function-picker {
+  display: grid;
+  gap: 0.4em;
+  margin-block: 0.6em;
+}
+.function-picker h4 {
+  margin: 0;
+}
+.function-picker .status {
+  margin: 0;
+  font-weight: 600;
+}
+.function-picker .function-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3em;
+  max-height: 14em;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.function-picker .function-list button.chosen {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* T6, T32: the shared list picked by name with a search (SearchPicker: a fixture's DMX modes, a channel's working
+   modes, a look's target, a named position): one row per item, variants indented under theirs, the detail on the
+   right, room on the left for a thumbnail (T19) or a colour swatch */
+.search-picker {
+  display: grid;
+  gap: 0.4em;
+}
+.search-picker h4 {
+  margin: 0;
+}
+.search-picker .search-list {
+  display: grid;
+  gap: 0.2em;
+  max-height: 16em;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.search-picker .search-list button {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  width: 100%;
+  min-height: 44px;
+  text-align: start;
+}
+.search-picker .search-list li.variant button {
+  padding-inline-start: 2em;
+}
+.search-picker .search-list .thumb {
+  flex: none;
+  width: 0;
+}
+.search-picker .search-list .thumb:has(.swatch) {
+  width: 1em;
+}
+.search-picker .search-list .swatch {
+  display: block;
+  width: 1em;
+  height: 1em;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--text) 30%, transparent);
+}
+.search-picker .search-list .badge {
+  color: var(--warn);
+  font-weight: 600;
+}
+.search-picker .search-list .name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.search-picker .search-list .detail {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.search-picker .search-list button.chosen {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+/* Mode comparison while patching a new fixture, with the same picker as a mode change. */
+.fixture-definition {
+  display: block;
+  max-width: 100%;
+  margin: 0.4em 0;
+}
+/* Range images are decorative beside the range label. Reserve the slot while the image loads. */
+.range-artwork {
+  display: inline-flex;
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  border-radius: 3px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  overflow: hidden;
+}
+.range-artwork img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: repeating-conic-gradient(#b8b8b8 0 25%, #8f8f8f 0 50%) 0 0 / 8px 8px;
+}
+.function-list .range-artwork,
+.mode-preview-channels .range-artwork,
+.raw-range-trigger .range-artwork {
+  margin-inline-end: .4em;
+}
+.search-picker .search-list .thumb:has(.range-artwork) {
+  width: 1.5rem;
+}
+.range-ladder .range-artwork {
+  width: 1rem;
+  height: 1rem;
+}
+.range-ladder li:has(.range-artwork) .range-name {
+  flex: 1;
+}
+.raw-range-trigger {
+  display: block;
+  max-width: 14em;
+  margin-top: .2em;
+  font-size: .85em;
+}
+@media (pointer: coarse) {
+  .raw-range-trigger, .function-picker .function-list button { min-height: 44px; }
+}
+.fixture-mode-preview {
+  min-width: 0;
+  margin: 0.6em 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.fixture-mode-preview legend {
+  padding-inline: 0.25em;
+}
+.fixture-mode-preview .search-list .badge {
+  padding: 0;
+  white-space: normal;
+}
+.fixture-mode-preview .search-list .detail {
+  flex: 0 1 auto;
+  max-width: 52%;
+  text-align: end;
+  white-space: normal;
+}
+.fixture-mode-preview .mode-preview-scroll {
+  max-height: 22rem;
+  margin-top: 0.6em;
+  overflow: auto;
+}
+.fixture-mode-preview .mode-preview-channels {
+  display: table;
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: start;
+}
+.mode-preview-channels th,
+.mode-preview-channels td {
+  padding: 0.4em;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.mode-preview-channels thead th {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+}
+.mode-preview-channels th:first-child {
+  width: 3em;
+}
+.mode-preview-channels th:first-child,
+.mode-preview-channels .values {
+  font-variant-numeric: tabular-nums;
+}
+.mode-preview-channels th .hint {
+  display: block;
+  font-weight: normal;
+}
+.mode-preview-channels ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mode-preview-channels .values {
+  white-space: nowrap;
+}
+.fixture-mode-preview .mode-preview-error button {
+  min-height: 44px;
+}
+.dmx-mode .mode-plan,
+.fixture-place .mode-plan {
+  display: grid;
+  gap: 0.3em;
+  margin-top: 0.4em;
+  padding: 0.5em;
+  border: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
+  border-radius: 6px;
+}
+.dmx-mode .mode-plan ul {
+  margin: 0.2em 0;
+  padding-inline-start: 1.2em;
+}
+.mode-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4em;
+}
+.mode-actions button {
+  min-height: 44px;
+}
+
+/* T6: the ranges around a fader's value, on its left: the current one highlighted with its value, the
+   neighbours with their first value, high values on top as on the track */
+.fader .track-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.3em;
+  flex: 1;
+  min-height: 0;
+}
+.cell .fader > .track-row {
+  flex-shrink: 1;
+  max-width: 100%;
+}
+/* in a dashboard cell the column gives way first: the track keeps its width, the names shorten */
+.cell .fader .track-row .range-ladder {
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+.cell .fader .track-row .track {
+  flex: none;
+}
+.fixture-panel .panel-channels .fader .track-row {
+  flex: none;
+  height: 108px;
+}
+.range-ladder {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.1em;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.75rem;
+  max-width: 8.5em;
+  min-width: 0;
+}
+.range-ladder li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.4em;
+  color: var(--muted);
+}
+.range-ladder li.now {
+  color: var(--text);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: 3px;
+  padding-inline: 0.2em;
+}
+.range-ladder .range-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.range-ladder small {
+  font-variant-numeric: tabular-nums;
+}
+/* the function a value is in, under the value: one short line, cut by an ellipsis (the whole name is in its title) */
+.active-function {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  color: var(--muted);
+}
+.active-function[data-function="on"] {
+  color: var(--text);
+  font-weight: 600;
+}
+/* a console channel is 44 px wide: two lines at a size a finger-height console can read, the whole name in the title and the « why » panel */
+.ch .active-function {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 0.7rem;
+  line-height: 1.15;
+  text-align: center;
+}
+/* the mode's name shortens, its ▾ never goes (the whole text is in the title) */
+.fixture-panel .mode-button {
+  display: inline-flex;
+  align-items: center;
+  max-width: 14em;
+  min-height: 44px;
+  white-space: nowrap;
+}
+.fixture-panel .mode-button .mode-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+/* a channel's modes, opened under its button */
+.mode-menu {
+  width: min(22em, calc(100vw - 16px));
+}
+
+/* the theme picker of « create a look by intention » (T14): chips, then the known themes as buttons that wrap */
+.theme-picker {
+  display: grid;
+  gap: 0.4em;
+  flex-basis: 100%;
+}
+.theme-picker h4 {
+  margin: 0;
+}
+.theme-picker ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3em;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.theme-picker .theme-list {
+  max-height: 14em;
+  overflow-y: auto;
+}
+.theme-picker .theme-list button.chosen {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.theme-picker .theme-list button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+}
+.theme-picker .theme-swatches {
+  display: inline-flex;
+  gap: 2px;
+}
+.theme-picker .theme-swatches i {
+  width: 0.7em;
+  height: 0.7em;
+  border-radius: 50%;
+  border: 1px solid rgb(128 128 128 / 0.5);
+}
+.theme-picker .theme-family {
+  opacity: 0.65;
+}
+.theme-picker .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2em;
+  padding: 0.1em 0.2em 0.1em 0.6em;
+  border: 1px solid var(--accent);
+  border-radius: 1em;
+}
+.theme-picker .chip.free {
+  border-style: dashed;
+}
+.theme-picker .chip button {
+  border: 0;
+  background: none;
+  padding: 0;
+  min-width: 32px;
+  min-height: 32px;
+  cursor: pointer;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* the canvas editor (components/CanvasEditor.tsx, T13): one square per cell, grouped by fixture, wrapping */
+.canvas-editor-head {
+  flex-wrap: nowrap;
+}
+.canvas-editor-head h2 {
+  margin: 0.3em 0;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* a long canvas name wraps in the venue's list instead of widening the page */
+.canvas-row {
+  overflow-wrap: anywhere;
+}
+/* the help speaks of the keys and the mouse, or of the touch: the one the device has */
+.canvas-editor .only-coarse {
+  display: none;
+}
+@media (pointer: coarse) {
+  .canvas-editor .only-fine {
+    display: none;
+  }
+  .canvas-editor .only-coarse {
+    display: block;
+  }
+}
+.canvas-warning {
+  color: var(--warn);
+}
+.canvas-placing {
+  margin: 0.3em 0;
+}
+.canvas-editor .spacer {
+  flex: 1;
+}
+.canvas-meta {
+  flex-wrap: wrap;
+  align-items: flex-end;
+}
+.canvas-tools {
+  flex-wrap: wrap;
+  margin: 0.4em 0;
+}
+.canvas-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6em 0.5em;
+  padding: 0.6em;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  min-height: 4em;
+  max-height: 55vh;
+  overflow-y: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.canvas-block {
+  border-top: 3px solid var(--line);
+  padding-top: 0.15em;
+  min-width: 0;
+}
+.canvas-block-label {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--muted);
+  max-width: 24em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.canvas-block-cells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.canvas-strip.dragging {
+  touch-action: none; /* a pen carrying squares does not scroll the strip */
+  cursor: grabbing;
+}
+.canvas-strip.placing .canvas-cell {
+  cursor: copy;
+}
+.canvas-cell-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+}
+.canvas-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: clamp(6rem, 10vw, 7.5rem);
+  min-height: 5.2rem;
+  padding: 3px;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  background: #2a3040;
+  color: var(--text);
+  touch-action: manipulation;
+}
+.canvas-cell-index {
+  align-self: flex-start;
+  padding: 0.04rem 0.28rem;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.68);
+  color: #fff;
+  font-weight: 650;
+}
+.canvas-cell-target {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: stretch;
+  min-width: 0;
+  padding: 0.15rem 0.2rem;
+  border-radius: 3px;
+  background: var(--panel);
+  text-align: left;
+  line-height: 1.2;
+}
+.canvas-cell-owner {
+  display: flex;
+  gap: 0.15rem;
+  align-items: baseline;
+  color: var(--text);
+  font-weight: 650;
+}
+.canvas-cell-owner span, .canvas-cell-head, .canvas-cell-dmx {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.canvas-cell-head, .canvas-cell-dmx {
+  color: var(--muted);
+  font-size: 0.6875rem;
+}
+.canvas-cell-dmx {
+  margin-top: auto;
+}
+.canvas-feedback {
+  margin: 0.35em 0 0;
+  overflow-wrap: anywhere;
+}
+.canvas-drag-ghost {
+  max-width: min(28rem, 95vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.canvas-cell.empty {
+  background: repeating-linear-gradient(45deg, transparent 0 4px, var(--line) 4px 6px);
+}
+/* picked: a ring inside the square and a tick, so the focus outline around it still shows */
+.canvas-cell.picked {
+  box-shadow: inset 0 0 0 3px var(--accent), inset 0 0 0 5px rgba(0, 0, 0, 0.65);
+}
+.canvas-cell.picked::after {
+  content: "✓";
+  position: absolute;
+  top: 0;
+  right: 3px;
+  font-size: 0.7rem;
+  color: var(--accent);
+}
+.canvas-cell {
+  position: relative;
+}
+.canvas-cell:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+.canvas-cell.carried {
+  opacity: 0.35;
+}
+/* over the gap between two squares: showing it moves nothing */
+.canvas-gap {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 4px;
+  pointer-events: none;
+  border-radius: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 6px var(--accent);
+}
+.canvas-gap.after {
+  left: auto;
+  right: -4px;
+}
+.canvas-frame {
+  position: fixed;
+  z-index: 70;
+  border: 1px dashed var(--accent);
+  background: rgba(255, 180, 84, 0.12);
+  pointer-events: none;
+}
+.canvas-impact {
+  margin: 0.8em 0;
+  padding: 0.6em 0.9em;
+  border: 1px solid var(--warn);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.canvas-impact h3 {
+  margin: 0.2em 0 0.4em;
+}
+.canvas-impact ul {
+  padding-left: 1.1em;
+}
+.canvas-impact {
+  scroll-margin: 1em;
+}
+.canvas-impact-option {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 0.4em;
+  min-height: 2.75rem;
+}
+/* before above after, each as wide as the window at most: the squares shrink rather than run off a phone */
+.steps-compare {
+  display: grid;
+  gap: 0.4em;
+  margin: 0.3em 0;
+  max-width: 100%;
+}
+.mini-steps {
+  display: grid;
+  gap: 1px;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.mini-row {
+  display: flex;
+  gap: 1px;
+}
+.mini-row span {
+  flex: 0 1 9px;
+  min-width: 2px;
+  height: 9px;
+  background: #000;
+  border-radius: 1px;
+}
+.mini-row span.untouched {
+  background: transparent;
+  outline: 1px solid var(--line);
+}
+.canvas-add-summary {
+  width: fit-content;
+  max-width: 100%;
+  padding: 0.55em 0.75em;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  color: var(--accent);
+  cursor: pointer;
+  font-weight: 600;
+}
+.canvas-add-summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.canvas-add-cols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5em;
+}
+.canvas-add-list {
+  list-style: none;
+  padding: 0;
+  margin: 0.3em 0;
+  max-height: 14em;
+  overflow-y: auto;
+  min-width: min(14em, 100%);
+}
+.canvas-add-order {
+  margin: 0.3em 0;
+  padding-inline-start: 1.5em;
+  min-width: 0;
+  max-width: 100%;
+}
+.canvas-add-target {
+  margin-bottom: 0.5em;
+}
+.canvas-add-target select {
+  max-width: 100%;
+}
+.canvas-identify {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.4em;
+}
+.canvas-add-target .canvas-identify {
+  margin-inline-start: 0.35em;
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .canvas-add-list label {
+    min-height: 44px;
+  }
+  .canvas-add-summary, .canvas-identify button {
+    min-height: 44px;
+  }
+}
+.canvas-editor details {
+  margin: 0.6em 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .canvas-gap {
+    box-shadow: none;
+  }
+}
+
+/* the intentions of the Show page (T15): one line each, swatches, name, origin, uses, actions that wrap */
+.theme-picker .theme-origin {
+  font-size: 0.75em;
+  padding: 0 0.4em;
+  border: 1px solid var(--accent);
+  border-radius: 1em;
+}
+.intention-list {
+  display: grid;
+  gap: 0.3em;
+  margin: 0.5em 0 0;
+  padding: 0;
+  list-style: none;
+  max-height: 24em;
+  overflow-y: auto;
+}
+.intention-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3em 0.6em;
+  padding: 0.3em 0.4em;
+  border-bottom: 1px solid rgb(128 128 128 / 0.2);
+}
+.intention-list > li.hidden-intention {
+  opacity: 0.7;
+}
+.intention-list .intention-name {
+  flex: 1 1 10em;
+  min-width: 0;
+}
+.intention-list .intention-actions {
+  margin-left: auto;
+}
+.intention-swatches {
+  display: inline-flex;
+  gap: 2px;
+}
+.intention-swatches i {
+  width: 1em;
+  height: 1em;
+  border-radius: 50%;
+  border: 1px solid rgb(128 128 128 / 0.5);
+}
+.badge.origin-show {
+  border: 1px solid var(--accent);
+  color: var(--accent);
+}
+.intention-editor {
+  display: grid;
+  gap: 0.6em;
+  /* a fieldset (disabled while a save is under way): none of its own frame */
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.intention-editor label {
+  display: grid;
+  gap: 0.2em;
+}
+.intention-editor label.row {
+  display: flex;
+  align-items: center;
+}
+.intention-editor .intention-colors {
+  display: grid;
+  gap: 0.3em;
+  margin: 0 0 0.4em;
+  padding: 0;
+  list-style: none;
+}
+/* :where() keeps these mouse sizes at zero specificity: the touch rule for dialog buttons (44 px) must win without a fight */
+:where(.intention-editor .intention-colors) input[type="color"] {
+  width: 3em;
+  min-height: 32px;
+  padding: 0;
+}
+.intention-editor .intention-colors input.hex {
+  width: 7em;
+  font-family: ui-monospace, monospace;
+}
+:where(.intention-editor .intention-colors) button {
+  min-width: 32px;
+  min-height: 32px;
+}
+.intentions input[type="search"] {
+  flex: 1 1 16em;
+  min-width: 0;
+}
+.intention-uses summary {
+  cursor: pointer;
+  font-size: 0.85em;
+  opacity: 0.8;
+}
+.intention-uses ul {
+  margin: 0.2em 0 0;
+  padding-left: 1.2em;
+  font-size: 0.85em;
+}
+/* the place of a new intention: a radio beside its text, the text wrapping under itself */
+.intention-editor .intention-scope label {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4em;
+}
+.intention-editor .intention-scope input {
+  flex: none;
+  margin-top: 0.2em;
+}
+.intention-list .intention-copy-help {
+  flex-basis: 100%;
+}
+/* a phone: the list grows with the page (no box scrolling inside it), finger-sized controls */
+@media (max-width: 700px) {
+  /* 44 px tall, keeping its disclosure triangle (a flex summary loses it) */
+  .intention-uses summary {
+    min-height: 44px;
+    padding-block: 0.8em;
+    box-sizing: border-box;
+  }
+  .intentions-bar input[type="search"],
+  .intentions-bar button {
+    min-height: 44px;
+  }
+  .intention-list {
+    max-height: none;
+    overflow: visible;
+  }
+  .intention-editor .intention-colors button,
+  .intention-editor .intention-colors input[type="color"],
+  .intention-list .intention-actions button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+.intention-origins {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3em;
+  margin: 0.2em 0 0;
+  font-size: 0.85em;
+}
+.intention-origins ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3em;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.intention-origins .chip {
+  padding: 0.05em 0.5em;
+  border: 1px solid rgb(128 128 128 / 0.5);
+  border-radius: 1em;
+}
+.intention-origins .chip.origin-show {
+  border-color: var(--accent);
+}
+.intention-origins .chip.origin-unknown {
+  border-style: dashed;
+}
+/* T15b: a label several intentions bear, the song's intentions, former labels, the restore's choice */
+.intention-origins .chip.shared {
+  border-color: var(--warn);
+}
+.intention-origins .chip select {
+  margin-left: 0.3em;
+  font-size: inherit;
+}
+.intention-editor .intention-duplicate {
+  display: block;
+  padding: 0.3em 0.5em;
+  border-left: 3px solid var(--warn);
+}
+.intention-editor .intention-aliases ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3em;
+  margin: 0.2em 0;
+  padding: 0;
+  list-style: none;
+}
+.intention-editor .intention-aliases .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2em;
+  padding: 0.1em 0.2em 0.1em 0.6em;
+  border: 1px solid rgb(128 128 128 / 0.5);
+  border-radius: 1em;
+}
+.intention-editor .intention-aliases .chip button {
+  border: 0;
+  background: none;
+  min-width: 32px;
+  min-height: 32px;
+  cursor: pointer;
+}
+.song-editor .song-moods {
+  grid-column: 1 / -1;
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.song-editor .song-moods .theme-picker h4 {
+  margin: 0 0 0.2em;
+}
+.restore-twins fieldset {
+  display: grid;
+  gap: 0.4em;
+  margin: 0 0 0.8em;
+}
+.restore-twins label {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  min-height: 32px;
+}
+.restore-twins .intention-swatches {
+  display: inline-flex;
+  gap: 2px;
+}
+.restore-twins .intention-swatches i {
+  width: 0.9em;
+  height: 0.9em;
+  border-radius: 50%;
+  border: 1px solid rgb(128 128 128 / 0.5);
+}
+@media (pointer: coarse) {
+  /* under a finger the list is the page's own scroll: a bounded box would cut a row of chips in two, with no visible scrollbar on iOS */
+  .theme-picker .theme-list {
+    max-height: none;
+    overflow-y: visible;
+  }
+  .theme-picker .theme-list button,
+  .theme-picker .chip button,
+  .theme-picker input[type="search"],
+  .intention-editor .intention-aliases .chip button,
+  .intention-origins .chip select,
+  .restore-twins label {
+    min-height: 44px;
+  }
+  .theme-picker .chip button,
+  .intention-editor .intention-aliases .chip button {
+    min-width: 44px;
+  }
+}
+
+/* « Figer les lyres » (T26): a split button — the state (a press freezes or frees) and ▾ for the levels. Three states
+   readable without the colour: the words and 🔒 / 🔒🔒 say them; free is an outline, frozen is filled, all is filled
+   with an alert border. */
+.motion-lock {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  gap: 0;
+  min-width: 0;
+}
+/* one pill: the state on the left (rounded left edge only), ▾ on the right (rounded right edge only), touching */
+.motion-lock > button {
+  margin: 0;
+  border-radius: 999px;
+  padding: 0.25em 0.75em;
+  font-size: 0.8rem;
+  white-space: nowrap;
+  border: 1px solid var(--line);
+  background: none;
+  color: var(--text);
+  -webkit-tap-highlight-color: transparent;
+}
+/* the focus ring follows each half's rounded shape, inside the pill, instead of a square sticking out of it */
+.motion-lock > button:focus-visible {
+  outline-offset: -4px;
+}
+.motion-lock .motion-lock-main {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  min-width: 0;
+}
+.motion-lock .motion-lock-more {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-left: none;
+  padding: 0.25em 0.55em;
+}
+.motion-lock .lock-soft {
+  background: color-mix(in srgb, var(--layer-lock) 22%, var(--bg));
+  border-color: var(--layer-lock);
+}
+.motion-lock .lock-hard {
+  background: var(--layer-lock);
+  color: #111;
+  border: 2px solid var(--warn);
+  font-weight: 600;
+}
+.motion-lock .motion-lock-more.lock-hard {
+  border-left: none;
+}
+/* a press the role may not make: the state stays readable, the press says why */
+.motion-lock .motion-lock-main[aria-disabled="true"] {
+  opacity: 1;
+  cursor: help;
+}
+.motion-lock .motion-lock-main.armed {
+  outline: 3px dashed var(--warn);
+  outline-offset: 2px;
+}
+.motion-lock-some {
+  font-size: inherit;
+  opacity: 0.85;
+}
+/* a lock control's message (T26): at the bottom of the window, over the Live's sticky bar and a cell's overflow, never
+   over the header's buttons (sign out), inside the screen on a phone */
+.lock-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 90;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 0.6em 0.9em;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--warn);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.45);
+  color: var(--text);
+  font-size: 0.875rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* a success (a position saved, recomputed): said quietly, never in the lock's warning colour; on a phone at the top,
+   under the header, where it never covers a form's « Enregistrer » at the bottom; taps go through it */
+.lock-toast.neutral {
+  border-color: var(--line);
+  pointer-events: none;
+}
+@media (max-width: 600px) {
+  .lock-toast.neutral {
+    bottom: auto;
+    top: calc(env(safe-area-inset-top, 0px) + 64px);
+  }
+}
+.motion-lock-menu button {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  width: 100%;
+  min-height: 2.6em;
+  margin: 0.2em 0;
+  text-align: left;
+}
+.motion-lock-menu button.chosen {
+  border-color: var(--layer-lock);
+}
+.motion-lock-menu button.armed {
+  outline: 3px dashed var(--warn);
+  outline-offset: -4px;
+}
+.motion-lock-note {
+  display: block;
+  padding: 0 0.2em;
+  line-height: 1.35;
+}
+.motion-lock-menu .check {
+  width: 1em;
+  color: var(--layer-lock);
+}
+/* the dashboard widget fills its cell: the state big, ▾ at its side */
+.motion-lock.widget {
+  flex: 1;
+  width: 100%;
+}
+.motion-lock.widget > button {
+  font-size: 1rem;
+  border-radius: 8px;
+  /* the label and « 1 sur 4 » never touch the cell's edges */
+  padding-block: 0.4em;
+}
+.motion-lock.widget .motion-lock-main {
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  white-space: normal;
+}
+.motion-lock.widget .motion-lock-more {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  min-width: 2.75em;
+}
+.motion-lock-label {
+  font-size: 0.75em;
+  opacity: 0.85;
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .motion-lock > button {
+    min-height: 44px;
+  }
+  .motion-lock .motion-lock-more {
+    min-width: 44px;
+  }
+  .motion-lock-menu button {
+    min-height: 44px;
+  }
+}
+/* the pad under « Figer les lyres » (T26): the level said in words beside the title, a big 🔒🔒 on a pad turned off */
+.xy-lock-chip {
+  margin-right: 0.5em;
+  font-size: inherit;
+  color: var(--layer-lock);
+  font-weight: 600;
+}
+/* in a corner and faded: the dots (where the heads are) stay readable under it */
+.xy-lock-mark {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  font-size: 1rem;
+  opacity: 0.7;
+  pointer-events: none;
+}
+.xy-actions .xy-unfreeze {
+  border-color: var(--layer-lock);
+}
+.xy-actions .xy-unfreeze.armed {
+  outline: 3px dashed var(--warn);
+  outline-offset: -4px;
+}
+.xy-lock-why {
+  font-size: 0.75rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-self: center;
+}
+.invert-row .invert-label {
+  cursor: pointer;
+  user-select: none;
+}
+/* « Lyres de ce groupe » in the group editor: framed like the lists above it */
+fieldset.group-lock {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.4em 0.8em;
+}
+fieldset.group-lock legend {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+/* a moving head frozen (T26), in the patch list beside its inversions */
+.badge.lock {
+  margin-left: 0.45em;
+  background: color-mix(in srgb, var(--layer-lock) 22%, transparent);
+  box-shadow: inset 0 0 0 1px var(--layer-lock);
+  cursor: help;
+}
+.badge.lock[data-level="hard"] {
+  box-shadow: inset 0 0 0 2px var(--layer-lock);
+}
+/* « Mouvement : libre / figé / figé — tout » in a fixture's menu: three choices side by side */
+.lock-choice {
+  display: flex;
+  gap: 0.3em;
+  flex-wrap: wrap;
+}
+.lock-choice button {
+  flex: 1 1 auto;
+  /* a lock is a press someone makes in a hurry, on a tablet as on a desktop: 44 px everywhere, like the pad's buttons */
+  min-height: 44px;
+}
+.lock-choice button[aria-checked="true"] {
+  border-color: var(--layer-lock);
+  background: color-mix(in srgb, var(--layer-lock) 22%, var(--panel));
+}
+.lock-choice button.armed {
+  outline: 3px dashed var(--warn);
+  outline-offset: -4px;
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .look-no-move {
+    min-height: 44px;
+  }
+}
+.motion-lock .motion-lock-more {
+  font-size: 1rem;
+  line-height: 1;
+}
+.motion-lock-menu button[data-level="hard"] .check,
+.motion-lock-menu button[data-level="soft"] .check {
+  color: var(--layer-lock);
+}
+
+/* Target pad (T24): the stage from above, a Z fader beside it, the status line and « Engager » under them.
+   Colours are the motion layers' (the target's own when it has one); a state also has its text and its mark. */
+.target-pad {
+  --target-color: var(--layer-target);
+  display: flex;
+  flex-direction: column;
+  gap: 0.3em;
+  min-height: 0;
+}
+.target-pad.dragging,
+.target-pad-plan {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.target-pad-main {
+  display: flex;
+  flex: 1;
+  gap: 0.4em;
+  min-height: 0;
+}
+.target-pad-plan {
+  flex: 1;
+  min-width: 0;
+  min-height: 7em;
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  touch-action: none;
+  cursor: crosshair;
+}
+.target-pad-plan[aria-disabled="true"] {
+  cursor: default;
+}
+.target-pad-plan .tp-ground {
+  fill: var(--bg);
+}
+/* the strokes keep their width on screen whatever the drawing's scale */
+.target-pad-plan :is(.tp-zone, .tp-bounds, .tp-fixture, .tp-head circle, .tp-reticle circle, .tp-reticle line) {
+  vector-effect: non-scaling-stroke;
+}
+.target-pad-plan .tp-zone {
+  fill: color-mix(in srgb, var(--panel) 70%, transparent);
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.target-pad-plan .tp-zone.no-aim {
+  stroke: var(--danger);
+  stroke-dasharray: 5 4;
+}
+/* a zone's name: legible on the dark ground (a plain zone's a little quieter than an aiming one's) */
+.target-pad-plan .tp-zone-name {
+  fill: color-mix(in srgb, var(--text) 82%, var(--muted));
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+/* the aiming zones too small for their name on the plan: named under it, with their colour */
+.tp-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2em 0.8em;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+.tp-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+}
+.tp-legend i {
+  width: 0.7em;
+  height: 0.7em;
+  border-radius: 50%;
+  background: var(--zone-color);
+}
+/* an aiming zone (T27): its outline, its name and its aiming point in its colour; a tap in it goes to that point */
+.target-pad-plan .tp-zone.aim {
+  stroke: var(--zone-color);
+  stroke-width: 2;
+  fill: color-mix(in srgb, var(--zone-color) 10%, color-mix(in srgb, var(--panel) 70%, transparent));
+}
+.target-pad-plan .tp-zone-name.aim {
+  fill: var(--text);
+  font-weight: 600;
+}
+.target-pad-plan .tp-zone-aim {
+  stroke: var(--zone-color);
+  stroke-width: 2;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+.target-pad-plan .tp-zone-aim line {
+  vector-effect: non-scaling-stroke;
+}
+.target-pad-plan .tp-bounds {
+  fill: none;
+  stroke: var(--target-color);
+  stroke-opacity: 0.45;
+  stroke-dasharray: 2 4;
+}
+.target-pad-plan .tp-fixture {
+  fill: var(--line);
+  stroke: var(--muted);
+  stroke-opacity: 0.5;
+}
+.target-pad-plan .tp-head circle {
+  fill: var(--layer-color, var(--muted));
+  stroke: var(--bg);
+  stroke-width: 1.5;
+}
+.target-pad-plan .tp-head[data-state="follows"] { --layer-color: var(--target-color); }
+.target-pad-plan .tp-head[data-state="held"] { --layer-color: var(--layer-hold); }
+.target-pad-plan .tp-head[data-state="manual"] { --layer-color: var(--layer-manual); }
+.target-pad-plan .tp-head[data-state="frozen"] { --layer-color: var(--layer-lock); }
+.target-pad-plan .tp-head[data-state="released"],
+.target-pad-plan .tp-head[data-state="masked"] { --layer-color: var(--layer-look); }
+/* not following (idle, masked, released): a ring, the following ones are filled */
+.target-pad-plan .tp-head:not([data-state="follows"]):not([data-state="held"]):not([data-state="frozen"]) circle {
+  fill: var(--bg);
+  stroke: var(--layer-color, var(--muted));
+  stroke-width: 2;
+}
+.target-pad-plan .tp-head-mark {
+  fill: var(--bg);
+  font-weight: 700;
+  pointer-events: none;
+}
+/* a frozen head's padlock: drawn, so it keeps its shape at any size (an emoji does not) */
+.target-pad-plan .tp-head-lock {
+  pointer-events: none;
+}
+.target-pad-plan .tp-head-lock rect {
+  fill: var(--bg);
+  stroke: none;
+}
+.target-pad-plan .tp-head-lock path {
+  stroke: var(--bg);
+}
+.target-pad-plan .tp-reticle {
+  fill: none;
+  stroke: var(--target-color);
+  stroke-width: 2;
+  pointer-events: none;
+}
+.target-pad-plan .tp-reticle-dot {
+  fill: var(--target-color);
+  stroke: none;
+}
+.target-pad:not([data-engaged]) .tp-reticle {
+  stroke-dasharray: 4 3;
+}
+.target-pad-plan .tp-height {
+  fill: var(--text);
+  paint-order: stroke;
+  stroke: var(--bg);
+  pointer-events: none;
+}
+.target-pad-plan:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.target-pad .target-z {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 48px;
+  gap: 0.1em;
+}
+.target-pad .target-z .track {
+  flex: 1;
+  min-height: 48px;
+  --wc: var(--target-color);
+}
+.target-pad .target-z .value {
+  font-size: 12px;
+  white-space: nowrap;
+}
+/* the widget's words keep a legible size whatever the cell: 12 px for the position and the line, 14 px for the name */
+.target-pad-status {
+  display: grid;
+  gap: 0.1em;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.3;
+}
+.target-pad-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.6em;
+  align-items: baseline;
+  min-width: 0;
+}
+.target-pad-heading strong {
+  font-size: 14px;
+}
+.target-pad-heading small {
+  font-size: 12px;
+}
+.target-pad-where,
+.target-pad-line {
+  color: var(--muted);
+}
+/* the status line: two lines at most, then an ellipsis; a press shows it whole */
+.target-pad .target-pad-line {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.target-pad .target-pad-line.open {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: none;
+}
+.target-pad .target-pad-line:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.target-pad-actions {
+  display: flex;
+  gap: 0.4em;
+  flex-wrap: nowrap;
+}
+.target-pad-actions button {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0.35em 0.6em;
+}
+.target-pad-actions button[aria-pressed="true"] {
+  border-color: var(--target-color);
+  background: color-mix(in srgb, var(--target-color) 22%, var(--panel));
+}
+.cell .target-pad {
+  height: 100%;
+}
+.dgrid.fine .cell .target-pad-plan {
+  min-height: 60px;
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .target-pad-actions button {
+    min-height: 44px;
+  }
+  .target-pad .target-z {
+    min-width: 56px;
+  }
+  .target-pad .target-z .track {
+    width: 44px;
+  }
+}
+
+/* The venue's « Cibles » section (T24) */
+.targets-panel ul.target-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0.6em;
+  display: grid;
+  gap: 0.3em;
+}
+.targets-panel .target-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3em 0.6em;
+  padding: 0.35em 0.5em;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.targets-panel .target-swatch {
+  width: 0.9em;
+  height: 0.9em;
+  border-radius: 50%;
+  background: var(--target-color, var(--layer-target));
+  flex: 0 0 auto;
+}
+.targets-panel .target-row small {
+  color: var(--muted);
+}
+.targets-panel .target-row .grow {
+  flex: 1 1 auto;
+}
+.target-form {
+  display: grid;
+  gap: 0.6em;
+  padding: 0.6em;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  max-width: 52em;
+}
+.target-form fieldset {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin: 0;
+  padding: 0.4em 0.6em 0.6em;
+  min-width: 0;
+}
+.target-form .target-heads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2em 0.8em;
+}
+.target-form .target-heads label,
+.target-form .target-bounds label,
+.target-form .target-volume {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+}
+.target-form .target-bounds label {
+  flex-wrap: wrap;
+}
+/* one row per axis: its minimum and its maximum side by side */
+.target-form .target-bounds {
+  display: grid;
+  gap: 0.4em;
+}
+/* two columns of a fixed width, the label of a fixed width: a minimum's error, below it, never moves its maximum */
+.target-form .target-bounds-axis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 14em));
+  align-items: start;
+  gap: 0.4em 1em;
+}
+.target-form .target-bounds label > span {
+  flex: 0 0 4em;
+}
+.target-form .target-bounds input {
+  width: 6em;
+  min-width: 0;
+}
+.target-form .target-bounds .error {
+  flex-basis: 100%;
+}
+.target-form .warning {
+  margin: 0;
+  color: var(--warn, var(--danger));
+}
+.target-form .swatches .swatch {
+  min-height: 0;
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .targets-panel button,
+  .target-form input[type="checkbox"],
+  .target-form button,
+  .target-form select,
+  .target-form input {
+    min-height: 44px;
+  }
+  .target-form input[type="checkbox"] {
+    min-width: 24px;
+    min-height: 24px;
+    margin: 0;
+  }
+  .target-form .target-heads label,
+  .target-form .target-volume {
+    min-height: 44px;
+  }
+  /* round swatches, 44 px to the finger */
+  .target-form .swatches .swatch {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+  .targets-panel .target-delete {
+    min-width: 44px;
+  }
+}
+/* A target on the venue's plan: a reticle in its colour, its height written beside it */
+.plan-target {
+  fill: none;
+  stroke: var(--target-color, var(--layer-target));
+  stroke-width: 2;
+  pointer-events: none;
+}
+.plan-target .plan-target-dot {
+  fill: var(--target-color, var(--layer-target));
+  stroke: none;
+}
+.plan-target.idle {
+  stroke-dasharray: 4 3;
+}
+.plan-target-label {
+  fill: var(--target-color, var(--layer-target));
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 3px;
+  pointer-events: none;
+}
+/* The look editor's centre of the shape: the pan/tilt position or a target (T24) */
+.move-aim {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3em;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.move-aim legend {
+  padding: 0;
+  margin-bottom: 0.2em;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.move-aim-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3em;
+}
+.move-aim button[aria-checked="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 20%, var(--panel));
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .move-aim button {
+    min-height: 44px;
+  }
+}
+
+/* Looks by zone (T28): the zone buttons, the path's stops, its plan and its warnings; the Live's « Zones » widget */
+.path-zone-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35em;
+}
+.path-zone {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  min-height: 44px;
+  border-color: color-mix(in srgb, var(--zone-color) 65%, var(--line));
+}
+.path-zone .zone-chip-mark,
+.zones-widget .zone-chip-mark {
+  width: 0.8em;
+  height: 0.8em;
+  border-radius: 50%;
+  background: var(--zone-color);
+  flex: 0 0 auto;
+}
+.path-zone.on,
+.path-zone[aria-pressed="true"] {
+  border-color: var(--zone-color);
+  background: color-mix(in srgb, var(--zone-color) 24%, var(--panel));
+}
+.move-path {
+  flex-basis: 100%;
+}
+.move-path > .field {
+  max-width: 22em;
+}
+.path-editor {
+  display: grid;
+  gap: 0.6em;
+  min-width: 0;
+}
+.path-editor h4 {
+  margin: 0.3em 0 0;
+  font-size: 0.9rem;
+}
+.path-add,
+.path-point {
+  flex-wrap: wrap;
+  gap: 0.4em;
+  align-items: end;
+}
+.path-add button,
+.path-point button {
+  min-height: 44px;
+}
+.path-add button.on {
+  border-color: var(--accent);
+}
+.path-point .field input {
+  width: 6em;
+}
+.path-stops {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.3em;
+}
+.path-stop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.25em 0.4em;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.path-axes-editor {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.65rem;
+}
+.path-axes-editor > button { justify-self: start; }
+.path-axes-editor legend { padding-inline: 0.3rem; font-weight: 600; }
+.path-axes-editor .field { max-width: 26rem; }
+.path-axes-editor .field > select { width: 100%; }
+.path-stop-axes .path-stop-name { flex-basis: 5em; }
+.path-axes-editor .hint { margin: 0; }
+.path-axes-pad { max-width: 26rem; }
+.path-axes-pad .pad { min-height: 10rem; }
+.path-stop-edit[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+@media (pointer: coarse) {
+  .path-axes-editor :is(button, select), .path-add button, .path-stop .path-stop-edit { min-height: 44px; }
+}
+.path-stop.over {
+  border-color: var(--accent);
+  border-style: dashed;
+}
+.path-stop-grip {
+  cursor: grab;
+  color: var(--muted);
+  touch-action: none; /* a finger on the grip carries the stop; elsewhere on the row it scrolls the editor */
+}
+/* a stop carried (pointer events): no text selected on the way, the row it left dimmed */
+.path-stop:has(.path-stop-grip) {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.path-stop.carried {
+  opacity: 0.55;
+}
+/* the only hold a finger has on a stop: 44 px wherever a finger may be (a laptop with a touch screen too), as the zone chips */
+@media (pointer: coarse), (any-pointer: coarse) {
+  .path-stop-grip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+.path-stop-n {
+  min-width: 1.6em;
+  text-align: center;
+  font-weight: 600;
+}
+.path-stop-name {
+  flex: 1 1 10em;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.path-stop-cut {
+  color: var(--warn);
+}
+.path-stop input {
+  width: 5em;
+  min-height: 44px;
+}
+/* a stop's height and weight: their name above the field, on a phone too */
+.path-stop-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1em;
+}
+.path-stop-field small {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.path-stop-offplan {
+  font-size: 0.8rem;
+}
+/* the order and the travel: big enough for a finger */
+.path-settings select {
+  min-height: 44px;
+}
+.path-settings input[type="range"] {
+  min-height: 44px;
+  min-width: 10em;
+}
+.path-stagger {
+  flex-basis: 100%;
+  gap: 1em;
+}
+.path-stagger label {
+  min-height: 44px;
+  align-items: center;
+  gap: 0.4em;
+}
+.path-stagger input[type="checkbox"] {
+  width: 1.3em;
+  height: 1.3em;
+}
+.path-editor h4:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.zone-delete {
+  min-width: 44px;
+  min-height: 44px;
+}
+.path-stop button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0.3em;
+}
+.path-settings .move-aim button[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.path-plan {
+  margin: 0;
+  max-width: 28em;
+}
+.path-plan figcaption {
+  font-size: 0.85rem;
+  margin-bottom: 0.2em;
+}
+.path-plan svg {
+  width: 100%;
+  height: auto;
+  /* a far zone makes a tall drawing: never more than half the screen (the drawing shrinks, whole) */
+  max-height: 50vh;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  cursor: crosshair;
+}
+.path-plan-zone polygon {
+  fill: color-mix(in srgb, var(--zone-color) 22%, transparent);
+  stroke: var(--zone-color);
+  stroke-width: 1.5;
+}
+.path-plan-zone.no-aim polygon {
+  fill: color-mix(in srgb, var(--danger) 14%, transparent);
+  stroke: var(--danger);
+  stroke-dasharray: 5 3;
+}
+.path-plan-zone text,
+.path-plan-stop text {
+  font-size: 12px;
+  fill: var(--text);
+  pointer-events: none;
+}
+.path-plan-head {
+  fill: var(--muted);
+}
+.path-plan-trip {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+/* a trip through a stop with no place on the floor (a pan/tilt named position) */
+.path-plan-trip.skipped {
+  stroke-dasharray: 6 4;
+}
+.path-arrow-head {
+  fill: var(--accent);
+}
+.path-plan-stop circle {
+  fill: var(--panel);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.path-plan-stop text {
+  font-weight: 700;
+}
+.path-warnings {
+  border: 1px solid var(--warn);
+  border-radius: 8px;
+  padding: 0.5em 0.7em;
+  background: color-mix(in srgb, var(--warn) 10%, var(--panel));
+}
+.path-warnings ul {
+  margin: 0.3em 0 0;
+  padding-left: 1.2em;
+}
+.path-warnings.saved button {
+  margin-top: 0.5em;
+  min-height: 44px;
+}
+.zones-widget {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3em;
+  padding: 0.3em;
+  overflow: auto;
+}
+.zones-widget-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3em;
+}
+.zones-widget-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.zones-widget-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3em;
+}
+.zones-widget button {
+  min-height: 44px;
+  min-width: 44px;
+}
+.zones-widget-buttons button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  flex: 1 1 6em;
+  border-color: color-mix(in srgb, var(--zone-color) 65%, var(--line));
+}
+.zones-widget-name {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  text-align: left;
+}
+.zones-widget-count {
+  font-size: 0.75rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.zones-widget-buttons button[aria-pressed="mixed"] {
+  border-color: var(--zone-color);
+  border-style: dashed;
+}
+.zones-widget-buttons button[aria-pressed="true"] {
+  border-color: var(--zone-color);
+  background: color-mix(in srgb, var(--zone-color) 28%, var(--panel));
+  font-weight: 600;
+}
+
+/* Named positions (T32): the fixture panel's tools, the Show page's list, the Live's button */
+.position-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+  max-width: min(100%, 28em);
+  margin-top: 0.4em;
+}
+.position-tools .position-save-open {
+  align-self: flex-start;
+}
+.position-form {
+  display: grid;
+  gap: 0.5em;
+  padding: 0.6em;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  max-width: 40em;
+}
+.position-form fieldset {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin: 0;
+  padding: 0.4em 0.6em 0.6em;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2em 0.9em;
+}
+.position-form fieldset .hint {
+  flex-basis: 100%;
+}
+.position-form .choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+}
+.position-form .position-heads,
+.position-form .position-point {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3em 0.9em;
+}
+.position-form .position-point input {
+  width: 6em;
+  min-width: 0;
+}
+.position-form .swatches .swatch {
+  min-height: 0;
+}
+.positions-panel ul.position-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0.6em;
+  display: grid;
+  gap: 0.4em;
+}
+.positions-panel .position-row {
+  display: grid;
+  gap: 0.4em;
+  padding: 0.35em 0.5em;
+  border: 1px solid var(--line);
+  border-left: 6px solid var(--position-color, var(--line));
+  border-radius: 8px;
+}
+.positions-panel .position-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3em 0.6em;
+}
+.positions-panel .position-swatch {
+  width: 0.9em;
+  height: 0.9em;
+  border-radius: 50%;
+  background: var(--position-color, var(--muted));
+  flex: 0 0 auto;
+}
+.positions-panel .position-line small {
+  color: var(--muted);
+}
+.positions-panel .position-line .grow {
+  flex: 1 1 auto;
+}
+.positions-panel .position-stale .warning {
+  margin: 0;
+  color: var(--warn);
+}
+.positions-panel .position-stale .warning small {
+  color: var(--muted);
+}
+.positions-panel .position-pads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1em;
+}
+/* one square pad per head to adjust, as on the fixture panel (the pad's own « fill » would stretch it across the row) */
+.positions-panel .position-pads .xy {
+  flex: 0 1 18em;
+  max-width: min(100%, 18em);
+}
+.positions-panel .position-pads .xy .pad {
+  flex: none;
+  width: 100%;
+  aspect-ratio: 1;
+}
+.badge.stale {
+  background: color-mix(in srgb, var(--warn) 22%, transparent);
+  color: var(--warn);
+  border: 1px solid var(--warn);
+}
+.badge.recalled {
+  background: color-mix(in srgb, var(--on) 20%, transparent);
+  color: var(--text);
+  border: 1px solid var(--on);
+}
+.position-coverage {
+  margin: 0.2em 0;
+}
+.position-coverage.warning {
+  color: var(--warn);
+}
+/* the name and its state on one line when they fit, else two tight lines: a one-row cell keeps both in view */
+button.position-button {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  align-content: center;
+  justify-content: center;
+  gap: 0 0.4em;
+  line-height: 1.15;
+  padding-block: 0.15em;
+  overflow: hidden;
+}
+button.position-button .position-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.position-button .position-state {
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+/* lit: its state in bold and a little larger, readable on the colour on a phone */
+button.position-button.on .position-state {
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+button.position-button .position-no-right {
+  font-style: italic;
+}
+.positions-panel .position-choices {
+  display: grid;
+  gap: 0.4em;
+}
+.positions-panel .position-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2em 0.6em;
+}
+.positions-panel .position-choice .hint {
+  flex: 1 1 16em;
+}
+button.position-button.on {
+  background: var(--on);
+  color: #031a0c; /* 7.6:1 on --on (#062 gave 3:1) */
+  border-color: var(--on);
+  font-weight: 600;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--on) 40%, transparent), 0 0 18px color-mix(in srgb, var(--on) 45%, transparent);
+}
+/* « Enregistrer la position » under an XY pad: its short window (a name, the heads saved, the two buttons) */
+.pad-save-position form {
+  display: grid;
+  gap: 0.6em;
+}
+.pad-save-position h3 {
+  margin: 0;
+}
+.pad-save-position .hint {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .pad-save-position button,
+  .pad-save-position input,
+  .positions-panel button,
+  .position-tools button,
+  .position-form button,
+  .position-form select,
+  .position-form input {
+    min-height: 44px;
+  }
+  .position-form input[type="checkbox"],
+  .position-form input[type="radio"] {
+    min-width: 24px;
+    min-height: 24px;
+    margin: 0;
+  }
+  /* the whole label is the target of its box: 44 px tall, and wide enough even for a short name */
+  .position-form .choice {
+    min-height: 44px;
+    min-width: 44px;
+    padding-inline-end: 0.3em;
+  }
+  .position-form .swatches .swatch {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+  .positions-panel .position-delete {
+    min-width: 44px;
+  }
+}
+
+/* ---- colour presets (T41): buttons, Show section, Live widget, pickers ---- */
+.colour-favorites {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.colour-button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px 10px;
+  border: 1px solid var(--muted);
+  border-radius: 8px;
+  font-weight: 600;
+  max-width: 14em;
+  -webkit-tap-highlight-color: transparent;
+}
+/* pressed or hovered: the colour stays itself (never washed out), the press is felt by a slight shrink */
+.colour-button:hover {
+  border-color: var(--text);
+}
+.colour-button:active {
+  transform: scale(0.96);
+}
+/* the colour held there now: a double ring readable on every colour, and a check mark in the text (never the colour alone) */
+.colour-button.held {
+  box-shadow:
+    0 0 0 2px var(--bg),
+    0 0 0 4px var(--text);
+}
+/* a colour of the personal library: a dashed edge (its place is also said in its name for screen readers) */
+.colour-button.library {
+  border-style: dashed;
+}
+.colour-button-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.colour-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.colour-pick,
+.colour-group {
+  min-width: 44px;
+  min-height: 44px;
+}
+.colour-with-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.colour-with-presets .colour-pick {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0 6px;
+}
+.colour-menu {
+  /* above the toast: a colour applied while it is open is said without covering it */
+  z-index: 95;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: min(360px, calc(100vw - 16px));
+}
+.colour-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.colour-row {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-left: 6px solid var(--colour, var(--line));
+  border-radius: 6px;
+  background: var(--panel);
+}
+.colour-favorites-order .colour-row,
+.colour-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.colour-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--colour);
+  /* readable on the dark panel even for a very dark colour */
+  border: 1px solid var(--muted);
+  flex: none;
+}
+.colour-actions {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+  margin-left: auto;
+}
+.colour-hex {
+  color: var(--muted);
+  font-family: ui-monospace, monospace;
+}
+.colour-row .badge {
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding: 0 0.5em;
+  font-size: 0.8rem;
+}
+.colour-row .badge.origin-show {
+  color: var(--accent);
+}
+.colour-row .badge.origin-personal {
+  color: var(--layer-target);
+}
+.colour-row button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.colour-favorite.on {
+  color: var(--accent);
+}
+.colour-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+.colour-form-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+}
+.colour-form .colour-white {
+  width: 6em;
+}
+.colour-form .colour-input {
+  width: 64px;
+  height: 44px;
+  padding: 2px;
+}
+.colour-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.colour-scope label,
+.colour-fav-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+}
+.panel-colours .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.colours-widget {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+}
+/* every favourite shown: the buttons wrap and narrow (44 px at least), never hidden in an inner scroll */
+.colours-widget .colour-favorites {
+  gap: 4px;
+}
+.colours-widget .colour-button {
+  flex: 1 1 5.5em;
+  max-width: none;
+  padding: 2px 6px;
+}
+.colours-widget-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.colours-widget-title {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.colours-widget .colours-release,
+.colours-widget .colours-more,
+.colour-release {
+  min-height: 44px;
+  min-width: 44px;
+}
+.wheel-held {
+  display: block;
+  color: var(--accent);
+}
+/* to the finger: the group fader's dot, the look editor's star and the new colour's form */
+@media (pointer: coarse), (max-width: 600px) {
+  .cell .fader .row .colour-group,
+  .colour-with-presets .colour-pick {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  /* a fader one column wide: the dot on a line of its own under M and F, which keep their whole width (review 2, I-3) */
+  .cell .fader .row:has(.colour-group) {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .cell .fader .row .colour-group {
+    flex-basis: 100%;
+  }
+  .colour-form input:not([type="checkbox"]):not([type="radio"]),
+  .colour-form button {
+    min-height: 44px;
+  }
+  .colour-form input[type="checkbox"],
+  .colour-form input[type="radio"] {
+    width: 22px;
+    height: 22px;
+  }
+}
+/* the group fader's colour button sits with M and F: their size, a hue wheel for a dot */
+@media (pointer: fine) and (min-width: 601px) {
+  .cell .fader .row .colour-group {
+    min-height: 0;
+  }
+}
+.colour-group span {
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  border-radius: 50%;
+  color: transparent;
+  background: conic-gradient(#ff3b30, #ffcc00, #34c759, #00c7be, #007aff, #af52de, #ff3b30);
+  vertical-align: middle;
+}
+
+.plan-position-uncertainty {
+  fill: color-mix(in srgb, var(--accent) 7%, transparent);
+  stroke: var(--accent);
+  stroke-dasharray: 2 3;
+  stroke-opacity: 0.65;
+  stroke-width: 1.2;
+  vector-effect: non-scaling-stroke;
+}
+.plan-survey-ghost .plan-position-uncertainty {
+  stroke-opacity: 0.9;
+  stroke-width: 1.5;
+}
+.stage-plan .plan-unplaced .bar-outline {
+  stroke: var(--warn);
+  stroke-dasharray: 3 2;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.stage-aim-miss {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  margin-block: 0.35rem;
+  padding: 0;
+  list-style: none;
+}
+.stage-aim-miss li {
+  padding: 0.2rem 0.4rem;
+  border-inline-start: 2px solid var(--accent);
+}
+.xy-zone-chip .zone-chip-miss {
+  color: var(--accent);
+}
+.plan-previous-zone {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+  vector-effect: non-scaling-stroke;
+}
+
+/* Touch: every button of a dialog (role="dialog": editors, menus), and the MIDI and list actions, is a 44 x 44 px target (docs/specs/ui-dashboards.md, « Cibles tactiles »). */
+@media (pointer: coarse) {
+  .ch button.num { min-width: 44px; min-height: 44px; }
+  .channels { grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); }
+  .why .row button { min-height: 44px; min-width: 44px; }
+  .midi button, [role="dialog"] button, .osc td button, .users-table button, .users-table select { min-height: 44px; min-width: 44px; }
+  .users-table input:not([type="checkbox"]) { min-height: 44px; }
+  /* the fields of a dialog (text, number, colour, select, textarea) are as tall as its buttons; checkboxes and radios keep their own size */
+  [role="dialog"] :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea) { min-height: 44px; }
+}
+
+/* Phone: the OSC addresses and the users are one card each; the connection command wraps. */
+@media (max-width: 600px) {
+  .osc table, .osc tbody, .osc tr, .osc td, .users-table, .users-table tbody, .users-table tr, .users-table td { display: block; width: 100%; }
+  .osc tr, .users-table tr { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 0.5em; padding: 0.5em; }
+  .osc td, .users-table td { border: 0; padding: 0.2em; overflow-wrap: anywhere; }
+  .code-block pre { white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 0.9em; }
+  .code-block .copy { position: static; }
+  /* the rights matrix scrolls sideways: the right names and the area titles stay in view */
+  .roles-table tr:not(.area) td:first-child, .roles-table th:first-child { position: sticky; left: 0; background: var(--panel); z-index: 1; }
+  .roles-table .area-name { position: sticky; left: 0; }
+}
+
+.roles-scroll { display: none; }
+@media (max-width: 600px) { .roles-scroll { display: block; } }
+/* Live review: messages, empty widgets, edit mode and the finger (pages/Dashboards.tsx, widgets/) */
+/* what a command said, a removal that can be given back, the lists that could not be read: each on a line of its own
+   under the bar's buttons, so none pushes « Manette » or the others around */
+.bar .live-status,
+.bar .read-error {
+  flex: 1 1 100%;
+  order: 2;
+}
+/* empty, it is only a live region waiting: out of the flow, for the screen readers */
+.live-status:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.live-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5em;
+}
+.live-status > span {
+  flex: 1 1 12em;
+  overflow-wrap: anywhere;
+}
+.live-status .error {
+  cursor: default;
+}
+.live-status button {
+  min-height: 44px;
+  min-width: 44px;
+}
+.read-only-note {
+  color: var(--muted);
+  font-size: 0.85em;
+}
+/* a state said by more than an outline: a check before the name of a switch that is on */
+.bar button.ghost.on:not(.pin)::before {
+  content: "✓ " / ""; /* decoration: not part of the button's name */
+}
+.bar .exit-kiosk {
+  border-color: var(--accent);
+  min-height: 44px;
+}
+/* a widget with nothing to drive: its sentence wraps in the cell (the whole one is in its title), a list still being read is not an error */
+.missing {
+  padding: 0.1em 0.3em;
+  text-align: center;
+  line-height: 1.15;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 0.75rem;
+}
+.missing.pending {
+  border-color: var(--line);
+  color: var(--muted);
+}
+.widget-menu .no-target,
+.editor .no-target {
+  flex: 1 1 100%;
+}
+/* the editing grid is as wide as its columns, whatever its widgets would like (a 3D pad, the stage plan): it was
+   sized to their widest content, a scale of 2569 px for 1220 px shown */
+.dgrid-scroll.editing > .dgrid {
+  flex: 1 0 0;
+}
+.dgrid.fine.editing > .cell {
+  min-width: 0;
+  overflow: hidden;
+}
+/* a lock the role may not press: still readable, visibly not available */
+.motion-lock .motion-lock-main[aria-disabled="true"] {
+  opacity: 0.7;
+  border-style: dashed;
+}
+/* a phone: the edit tools pinned would leave 250 px for the grid, their end hidden: the pinned block scrolls in half the screen.
+   A phone is the query of web/src/media.ts (PHONE_QUERY), written again here: change both together */
+@media (max-width: 600px), (pointer: coarse) and (max-height: 500px) and (max-width: 950px) {
+  .dash-top.pinned.editing {
+    max-height: 45dvh;
+    overflow-y: auto;
+  }
+}
+/* to the finger, the grid of cells (a tablet's Live, any touch screen's edit mode, a phone held sideways included): taller
+   rows, so that a DCA (4 rows) holds a 100 px rail, its level, M, F and the colour dot as high as a finger, and its name */
+@media (pointer: coarse) {
+  .dashboards .dgrid.fine {
+    --row: 5.2em;
+  }
+}
+/* to the finger: a DCA's M, F and fader rail, a widget menu's choices and the edit panel's buttons */
+@media (pointer: coarse), (max-width: 600px) {
+  .cell .fader .row button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .cell .fader .row {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0; /* M and F side by side in a 88 px phone cell: 2 x 44, no room for a gap */
+    align-self: stretch; /* the whole width of the fader, not what its buttons ask for */
+  }
+  /* the rail keeps a length a finger can use: it is what the widget is for, and the buttons share what is left */
+  .cell .fader .track {
+    width: 44px;
+    min-height: 40px;
+    margin: 8px 0; /* the thumb overhangs the rail by 8 px at 0 and 100 % */
+    flex: 1 1 100px; /* 100 px where the cell has the room (4 rows on a tablet), less in a 3-row DCA: its name is never cut */
+  }
+  /* one column wide, M, F and the colour dot stack (132 px): the small print goes, the name and the level stay */
+  .cell .fader.narrow .value.dca small:not(.limits-inline) {
+    display: none;
+  }
+  /* the room a 3-row DCA lacks is taken from the gaps first, then from the rail */
+  .cell .fader.narrow {
+    gap: 0;
+  }
+  .song-nav button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .widget-menu button,
+  .widget-menu select,
+  .widget-menu input:not([type="checkbox"]):not([type="radio"]) {
+    min-height: 44px;
+  }
+  .widget-menu input[type="color"] {
+    min-width: 44px;
+  }
+  .widget-menu .swatch {
+    width: 44px;
+    height: 44px;
+  }
+  .widget-menu .swatches {
+    gap: 0.4em;
+  }
+  .widget-menu label.row,
+  .widget-menu label.inline {
+    min-height: 44px;
+    align-items: center;
+  }
+  .widget-menu input[type="checkbox"],
+  .widget-menu input[type="radio"] {
+    width: 24px;
+    height: 24px;
+  }
+  .dashboards .editor button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  /* the bar's buttons are as high as a finger, as wide as their words: it stays on one row on a tablet */
+  .dashboards .bar button {
+    min-height: 44px;
+  }
+  /* a sign only (⛶, and in edit mode ↶ ↷ 📌 ✔ ✕): as wide as a finger too */
+  .dashboards .bar button.icon {
+    min-width: 44px;
+  }
+}
+/* a phone, upright or sideways (PHONE_QUERY, web/src/media.ts): its own columns, 4 upright; they sit close, so that a DCA's
+   M and F (2 x 44 px) fit side by side in one column; they share the row with a basis under 44 for the last pixels, then fill it */
+@media (max-width: 600px), (pointer: coarse) and (max-height: 500px) and (max-width: 950px) {
+  .dashboards .dgrid:not(.fine) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    column-gap: 0.1em;
+  }
+  /* a widget takes as many columns as it is wide, up to the whole row (Dashboards.tsx gives --span4, --spanfew, --span8) */
+  .dashboards .dgrid:not(.fine) > .cell {
+    grid-column: var(--span4, span 1);
+  }
+  /* the page's side margin keeps clear of a notch or rounded corners (the safe areas of a phone held sideways) */
+  main {
+    padding-inline: max(0.6em, env(safe-area-inset-left, 0px)) max(0.6em, env(safe-area-inset-right, 0px));
+  }
+  /* under 4 x 88 px of grid (a 360 px phone), the grid takes back the page's side margin, up to all of it (0.6em) */
+  .dashboards .dgrid-scroll:has(> .dgrid:not(.fine)) {
+    margin-inline: max(-0.6em, min(0px, (100% - 352px - 0.3em) / 2)); /* 4 x 88 px and the 3 gaps */
+  }
+  /* the limits' line is always there, empty without limits, and the name keeps two lines: the rails of a row line up */
+  .dgrid:not(.fine) .cell .fader label.dca-label {
+    min-height: 2.4em;
+  }
+  .cell .fader .row button:not(.colour-group) {
+    flex: 1 1 40px;
+    min-width: 0;
+  }
+}
+/* a phone held sideways (landscape only: a short upright screen, 390 x 480, keeps its 4 columns): 8 columns from 760 px,
+   M and F side by side in each, 88 px at least (the grid scrolls sideways when a notch leaves less); a smaller phone gets
+   as many columns of 88 px as fit (6 at 568 px, 5 at 480 px): there a widget 4 or more wide takes the whole row, whatever
+   their number (--spanfew), a narrower one fits in it. The page's margin is 1em, more over a notch. */
+@media (pointer: coarse) and (max-height: 500px) and (max-width: 950px) and (orientation: landscape) {
+  .dashboards .dgrid:not(.fine) {
+    grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  }
+  .dashboards .dgrid:not(.fine) > .cell {
+    grid-column: var(--spanfew, span 1);
+  }
+  main {
+    padding-inline: max(1em, env(safe-area-inset-left, 0px)) max(1em, env(safe-area-inset-right, 0px));
+  }
+}
+@media (pointer: coarse) and (max-height: 500px) and (max-width: 950px) and (min-width: 760px) and (orientation: landscape) {
+  .dashboards .dgrid:not(.fine) {
+    grid-template-columns: repeat(8, minmax(88px, 1fr)); /* never under 88 px (a notch can take 44 px a side): .dgrid-scroll scrolls what is left */
+  }
+  .dashboards .dgrid:not(.fine) > .cell {
+    grid-column: var(--span8, span 1);
+  }
+}
+/* a tablet: the bar's controls sit a little closer, so that ⛶ and ✎ at 44 px still leave it one row at 820 px */
+@media (pointer: coarse) and (min-width: 601px) and (min-height: 501px), (pointer: coarse) and (min-width: 951px) {
+  .dashboards .bar {
+    gap: 0.35em;
+  }
+  .dashboards .bar button {
+    padding-inline: 0.6em;
+  }
+}
+/* a DCA's name: never cut in the middle of a line. One line ended by « … », or two when the cell keeps a rail of 40 px
+   with them: GroupFader.tsx measures the cell and sets « two-lines » (a phone's cells grow with their content: always two,
+   with the limits on their own line). The smoothing mark « ≈ » is beside the name, not in what is cut. The limits
+   (« 10–90 % ») have a line of their own, else (« limits-inline-only ») sit beside the level, else (« limits-quiet », a
+   tablet's narrowest DCA) are only in the rail's marks, the level's title and the fader's description: the level never
+   gives way to them. */
+.cell .fader label.dca-label {
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  gap: 0.2em;
+  max-width: 100%;
+  line-height: 1.2;
+}
+.cell .fader .dca-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.cell .fader.two-lines .dca-name,
+.dgrid:not(.fine) .cell .fader .dca-name {
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.cell .fader .level-line {
+  white-space: nowrap;
+}
+.cell .fader .limits-inline {
+  display: none;
+  white-space: nowrap;
+  font-weight: normal;
+  font-size: 0.7rem;
+  margin-left: 0.15em; /* with the wide default font of a Linux browser, « 100% 10–90 % ↕ » has to hold in a 102 px cell */
+}
+.cell .fader.limits-inline-only .limits {
+  display: none;
+}
+.cell .fader.limits-inline-only:not(.limits-quiet) .limits-inline {
+  display: inline;
+}
+.cell .fader.limits-quiet .limits {
+  display: none;
+}
+/* a DCA without limits keeps an empty line of limits for a phone's rails to line up; elsewhere it takes no room */
+.dgrid.fine .cell .fader .limits.empty {
+  display: none;
+}
+/* the « ↕ » of the reduced travel: a button that says it in words when pressed (a title never shows to a finger) */
+.cell .fader .scale-mark {
+  min-width: 0;
+  min-height: 0;
+  padding: 0 0.15em;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  cursor: help;
+}
+/* its target is the whole line of limits (as wide as the fader, never past the cell's sides onto a neighbour) and 24 px
+   high without changing the line: it grows upwards, over the level's text, never down onto M and F (a Mute or a Flash
+   taken by it, live, would be worse than no bubble) */
+.cell .fader .limits.has-scale {
+  position: relative;
+  align-self: stretch;
+  text-align: center;
+}
+.cell .fader .limits-inline.has-scale {
+  position: relative;
+}
+.cell .fader .scale-mark::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 24px;
+}
+/* hidden unless open: a browser without popovers (Safari before 17) never shows it in place */
+.scale-tip {
+  display: none;
+}
+.scale-tip:popover-open {
+  display: block;
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-width: min(18em, calc(100vw - 32px));
+  padding: 0.5em 0.7em;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 0.85rem;
+  line-height: 1.3;
+  box-shadow: 0 4px 16px #0008;
+}
+/* to the finger, the Tap's small buttons are 44 px wide too: the touch floor gives every button its height only, and a
+   narrow Tap's « ↺ » (its word hidden) shrank to 25 px */
+@media (pointer: coarse), (max-width: 600px) {
+  .tap-cell > .mic,
+  .tap-cell > .to-midi {
+    min-width: 44px;
+  }
+}
+/* Partial looks (docs/specs/ui-dashboards.md, « Looks partiels »): the template menu, the badge, the editor's notes, the raw grid */
+.new-look-split {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+}
+.new-look-split .new-look-more { padding-inline: 0.45em; margin-inline-start: -0.2em; }
+.new-look-menu {
+  position: absolute;
+  z-index: 30;
+  top: 100%;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 14em;
+  max-width: calc(100vw - 32px);
+  margin-top: 0.2em;
+  padding: 0.25em;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 35%);
+}
+.new-look-menu button { text-align: left; border: 0; background: transparent; padding: 0.5em 0.7em; font-weight: 500; }
+.new-look-menu button:hover, .new-look-menu button:focus-visible { background: color-mix(in srgb, var(--accent) 18%, var(--panel)); }
+.look-kind-pill {
+  display: inline-block;
+  padding: 0 0.5em;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  font-size: max(12px, 0.75em); /* never under 12 px, whatever the small text it sits in */
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
+  text-transform: lowercase;
+  color: var(--accent);
+  white-space: nowrap;
+}
+/* on a playing button (green) the accent is unreadable: the pill takes the button's own text colour */
+.look.on .look-kind-pill { color: currentColor; border-color: currentColor; }
+.partial-banner { margin: 0.4em 0 0.8em; }
+.partial-banner .move-start { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4em 1.2em; border: 1px solid var(--line); border-radius: 8px; padding: 0.4em 0.8em; }
+.partial-warnings {
+  margin: 0.6rem 0;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--warn);
+  border-radius: 8px;
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 8%, var(--panel));
+  overflow-wrap: anywhere;
+}
+.partial-warnings p { margin: 0.2em 0; }
+/* the dimmer-only option, its warning beside it (look.dimmerAlone) */
+.dimmer-alone { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4em 1.2em; margin: 0.6rem 0; border: 1px solid var(--line); border-radius: 8px; padding: 0.4em 0.8em; min-width: 0; }
+.dimmer-alone-warning { flex-basis: 100%; margin: 0; color: var(--warn); overflow-wrap: anywhere; }
+/* « Couleur par appareil »: a frame closed by default, its summary styled as the editor's sections */
+.fixture-colour { border: 1px solid var(--line); border-radius: 8px; margin: 0.6rem 0; padding: 0 0.8em; min-width: 0; }
+/* its own triangle beside the text: a summary on two lines never wraps under it */
+.fixture-colour > summary { display: flex; gap: 0.45em; align-items: baseline; list-style: none; cursor: pointer; padding-block: 0.65rem; font-size: 0.8rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.fixture-colour > summary::-webkit-details-marker { display: none; }
+.fixture-colour > summary::before { content: "▸"; flex: none; }
+.fixture-colour[open] > summary::before { content: "▾"; }
+.fixture-colour > .hint { margin: 0 0 0.5em; }
+.fixture-colour-scroll { position: relative; }
+.fixture-colour-list { max-height: min(60vh, 28em); overflow-y: auto; min-width: 0; }
+/* more fixtures below: the bottom of the list fades out */
+.fixture-colour-scroll.more::after { content: ""; position: absolute; inset: auto 0 0 0; height: 2.2em; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--panel)); }
+.fixture-colour-note { grid-column: 2; margin: 0; }
+/* a fixed name column, the name wrapping; one fixture per row, a line between them */
+.fixture-colour-row { display: grid; grid-template-columns: minmax(6em, 11em) minmax(0, 1fr); align-items: center; gap: 0.3em 0.8em; padding: 0.35em 0; border-top: 1px solid var(--line); }
+.fixture-colour-row:first-child { border-top: none; }
+.fixture-colour-name { overflow-wrap: anywhere; min-width: 0; }
+.fixture-colour-choice { flex-wrap: nowrap; }
+.fixture-colour-choice .choice-short { display: none; }
+.fixture-colour-reset { margin: 0.5em 0 0.7em; }
+@media (max-width: 480px) {
+  .fixture-colour-row { grid-template-columns: minmax(4.5em, 7em) minmax(0, 1fr); gap: 0.3em 0.5em; }
+  .fixture-colour-choice button { padding-inline: 0.45em; }
+  .fixture-colour-choice .choice-long { display: none; }
+  .fixture-colour-choice .choice-short { display: inline; }
+}
+@media (pointer: coarse) {
+  .fixture-colour-choice button, .fixture-colour-reset { min-height: 44px; }
+}
+/* the preview: a fixture turned off reads apart from the page (an outline and a ✕), one left to the others keeps its stripes */
+.preview .cell.choice-off,
+.preview-row .cell.choice-off,
+.legend-cell.choice-off { position: relative; outline: 1px dashed var(--muted); outline-offset: -2px; }
+.preview .cell.choice-off::after,
+.preview-row .cell.choice-off::after,
+.legend-cell.choice-off::after { content: "✕"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 0.7rem; line-height: 1; }
+.fixture-colour-legend { display: flex; flex-wrap: wrap; gap: 0.3em 1.2em; margin: 0.2em 0 0.8em; }
+.legend-cell { display: inline-block; width: 1.1em; height: 1.1em; vertical-align: middle; border-radius: 3px; background: #000; }
+.legend-cell.cell.free { background: repeating-linear-gradient(45deg, var(--panel), var(--panel) 3px, var(--line) 3px, var(--line) 6px); }
+.raw-fixtures { border: 1px solid var(--line); border-radius: 8px; margin: 0.5em 0; padding: 0.3em 0.8em 0.6em; min-width: 0; }
+.raw-fixture-list { display: flex; flex-wrap: wrap; gap: 0.2em 1.2em; max-height: 11em; overflow-y: auto; }
+.raw-fixture { display: inline-flex; align-items: center; gap: 0.4em; }
+.raw-percent { display: inline-flex; align-items: center; gap: 0.2em; margin-inline-end: 0.6em; }
+.raw-percent input[type="number"] { font-weight: 600; }
+.raw-byte { display: inline-flex; align-items: center; gap: 0.25em; }
+.raw-byte-label { font-size: max(12px, 0.7em); color: var(--muted); letter-spacing: 0.04em; }
+.raw-steps .raw-percent input[type="number"] { width: 4em; }
+.raw-column-fixtures { display: block; max-width: 14em; font-weight: normal; color: var(--muted); overflow-wrap: anywhere; }
+.raw-mixed { margin-inline-start: 0.3em; color: var(--warn); }
+.raw-missing, .raw-doses { list-style: none; margin: 0.2em 0; padding: 0; }
+@media (pointer: coarse) {
+  /* 44 px to the finger (decision of the user) */
+  .new-look-split button, .new-look-menu button, .raw-channels button, .raw-channels select, .raw-channels input[type="number"],
+  .raw-fixture, .partial-banner label.inline, .dimmer-alone label.inline { min-height: 44px; }
+  .raw-fixture, .raw-channels button { min-width: 44px; }
+  .raw-fixture input[type="checkbox"], .partial-banner input[type="radio"], .dimmer-alone input[type="radio"], .raw-channels input[type="checkbox"] { width: 22px; height: 22px; }
+  .new-look-split .new-look-more { min-width: 44px; }
+}
+/*
+ * iOS zooms the page when a field under 16 px takes the focus. Under a finger (the primary pointer, as for the autofocus),
+ * every text field is 16 px: a field-specific rule (0.85em on a range select, `inherit` on a chip, `font: inherit` in the
+ * notes) has more weight than a bare selector, so this one is !important: nothing but another !important beats it, and its
+ * selector weight no longer matters (:where adds none; the :not() adds that of its heaviest argument, `.login input`, which
+ * is why the sign-in screen is not hit). It sets the size of the field to 16 px whether it was smaller or bigger; the
+ * sign-in screen is left out, its fields are 1 to 1.6 rem on purpose.
+ */
+@media (pointer: coarse) {
+  :where(input, select, textarea):not([type="checkbox"], [type="radio"], [type="range"], .login input, .login select) {
+    font-size: max(1rem, 16px) !important;
+  }
+}
+
+/*
+ * The touch floor: under a finger every control is at least 44 px high, on every page, so that a page or an editor
+ * added later needs no rule of its own. :where() gives these rules no weight at all: any rule of a page or a component
+ * (a taller box, or a deliberate exception such as a swatch) still wins over them. Range sliders, colour wells and file
+ * pickers keep their own size, set where they are drawn (the « Attaque » slider below).
+ */
+@media (pointer: coarse) {
+  :where(button, select, textarea, summary, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="hidden"])) {
+    min-height: 44px;
+  }
+  /* a label that holds a box is the target: the whole label, text included, is 44 px high and toggles it */
+  :where(label:has(> input[type="checkbox"], > input[type="radio"]):not(:has(> :is(strong, small, a, em, b, i, code, abbr)))) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4em;
+    min-height: 44px;
+    min-width: 44px;
+  }
+  /* a label that mixes its text with inline elements (strong, small, a…) must keep flowing as text: a flex container would cut it
+     into one box per element and per run of text. It stays inline-block, padded up to 44 px. */
+  :where(label:has(> input[type="checkbox"], > input[type="radio"]):has(> :is(strong, small, a, em, b, i, code, abbr))) {
+    display: inline-block;
+    min-width: 44px;
+    padding-block: calc((44px - 1.4em) / 2);
+    padding-block: max(0px, calc((44px - 1lh) / 2));
+  }
+  /* a rights-matrix cell: the label covers the whole cell, edges and padding included, so a tap anywhere in it toggles the right;
+     the cell (and so the row) is at least 44 px each way */
+  .roles-table td.check {
+    position: relative;
+    min-width: 45px; /* the collapsed borders take a pixel off a cell: 45 leaves it 44 */
+    height: 45px;
+    padding: 0;
+  }
+  .roles-table td.check > label {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    min-height: 0;
+  }
+  /* the box of a 44 px label keeps its own size, centred (a label.check keeps its own flex-start: the box stays at the first line of a wrapping text): the label is the target, not the box (a grid label would stretch it) */
+  :where(label:not(.check) > input[type="checkbox"], label:not(.check) > input[type="radio"]) { align-self: center; }
+  .attack-slider { min-height: 44px; }
+  /* a field stacking its name over a box: `.field { min-width: 0 }` outweighs the floor above, and a short name in a
+     narrow font leaves the target under 44 px wide */
+  .field:has(> input[type="checkbox"], > input[type="radio"]) { min-width: 44px; }
+  /* WebKit (Safari on iPad, checked on the simulator) ignores min-height on a native select: it stays 29 px high. Without the native look
+     the box obeys it, and the arrow the native look drew is given back as a background image */
+  select:not([multiple]) {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-inline-end: 2em;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23888' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.7em center;
+    background-size: 0.8em auto;
+  }
+  /* the fixture and channel boxes of the channel tree sit bare in their row (no label to widen): the box itself is 44 px */
+  .channel-tree .fixture-row input[type="checkbox"],
+  .channel-tree .channel-row input[type="checkbox"] {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    margin: 0;
+  }
+}
+
+/* The error line of a menu does nothing when clicked (only the page-level .error closes on click): no pointer for it */
+.widget-menu .error {
+  cursor: default;
+}
+/* Phone: the plan's mode switches are 44 px high, so they get a gap a thumb can tell apart (« Orienter » next to « Dessiner une zone ») */
+@media (max-width: 600px), (pointer: coarse) {
+  .stage-plan > .row {
+    gap: 0.5em 1.2em;
+  }
+}
+
+/* « Aller au contenu »: out of sight until the keyboard reaches it, then at the top left over everything */
+.skip-link {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  z-index: 1000;
+  padding: 0.6em 1em;
+  background: var(--panel);
+  color: var(--text);
+  border: 2px solid var(--accent);
+  border-radius: 0 0 8px 0;
+  transform: translateY(-120%);
+}
+.skip-link:focus {
+  transform: none;
+}
+/* the page is a landmark the skip link moves the focus to: no ring around the whole page */
+main:focus {
+  outline: none;
+}
+
+/* « Tous » / « Aucun » of the fixture choice are buttons, not text: the ghost style (no border) is for icons and toggles */
+.raw-fixtures .fields > button.ghost {
+  border: 1px solid var(--line);
+  color: var(--text);
+}

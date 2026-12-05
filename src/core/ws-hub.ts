@@ -1,4 +1,5 @@
 // Adapted from wing-mcp-server (MIT, https://github.com/bawaaaaah/wing-mcp-server), src/core/ws-hub.ts.
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type PerMessageDeflateOptions, type RawData, type WebSocket } from "ws";
@@ -46,6 +47,25 @@ const LIMITS: Record<LiveChannel, { maxPayload: number; ratePerSecond: number; b
   control: { maxPayload: 1024 * 1024, ratePerSecond: 100, burst: 300 },
   stream: { maxPayload: 16 * 1024, ratePerSecond: 20, burst: 50 },
 };
+/**
+ * A lossy route's own rate (McpPlugin.liveLossyRoutes), per connection: a browser relaying MIDI sends far more than the
+ * pages' calls, and past this a message is dropped, the connection kept (until far past it: `lossyCeiling`).
+ */
+const LOSSY_LIMITS = { ratePerSecond: 400, burst: 800 };
+/** How far past a lossy route's rate a connection is no longer a sustained flow but a flood. */
+const LOSSY_CEILING_FACTOR = 10;
+
+/**
+ * The hard ceiling of a lossy route, past which the connection is closed: every message of it counts, dropped or not,
+ * since each one is received and decoded before any right is checked. Many times its rate, and never below many times
+ * the default one, so that a rate an administrator lowered only drops what a page sends.
+ */
+export function lossyCeiling(limits: RateLimits): RateLimits {
+  return {
+    ratePerSecond: Math.max(limits.ratePerSecond, LOSSY_LIMITS.ratePerSecond) * LOSSY_CEILING_FACTOR,
+    burst: Math.max(limits.burst, LOSSY_LIMITS.burst) * LOSSY_CEILING_FACTOR,
+  };
+}
 
 /**
  * A client that stops reading (a laptop lid closed on a dashboard tab, a stalled proxy) must not
@@ -157,6 +177,8 @@ export interface WsRestRequest {
   body?: unknown;
   /** The bearer credential the connection authenticated with — never sent back over the wire. */
   credential: string;
+  /** The connection's id (its « hello »): the route sees it through `wsConnectionOf`, never from the request itself. */
+  connectionId: string;
   remoteAddress: string | undefined;
   /** From the upgrade request, so a replayed request sees the same client as an HTTP one would. */
   headers: Record<string, string>;
@@ -169,12 +191,34 @@ export interface WsRestResponse {
   body: unknown;
 }
 
-interface TokenBucket {
-  tokens: number;
-  updatedAt: number;
+interface RateLimits {
+  ratePerSecond: number;
+  burst: number;
+}
+
+/** On a policy transition, accrue the elapsed interval at the lower rate and within both burst caps. */
+export class TokenBucket {
+  private tokens: number;
+
+  constructor(private limits: RateLimits, private updatedAt = performance.now()) {
+    this.tokens = limits.burst;
+  }
+
+  take(limits: RateLimits, now = performance.now()): boolean {
+    const elapsed = Math.max(0, now - this.updatedAt) / 1000;
+    const earned = elapsed * Math.min(this.limits.ratePerSecond, limits.ratePerSecond);
+    this.tokens = Math.min(this.limits.burst, limits.burst, this.tokens + earned);
+    this.limits = limits;
+    this.updatedAt = now;
+    if (this.tokens < 1) return false;
+    this.tokens--;
+    return true;
+  }
 }
 
 interface Connection {
+  /** Sent in « hello »; a request replayed from this connection carries it on its stream (`wsConnectionOf`), and its close is said to the plugins (`McpPlugin.liveConnectionClosed`). */
+  readonly id: string;
   readonly ws: WebSocket;
   readonly channel: LiveChannel;
   readonly codec: WsCodec;
@@ -185,6 +229,8 @@ interface Connection {
   /** topic id → the group it sits in */
   readonly subscriptions: Map<string, SubscriberGroup>;
   readonly bucket: TokenBucket;
+  /** Each plugin with lossy routes has an independent bucket on this connection, and its hard ceiling. */
+  readonly lossyBuckets: Map<McpPlugin, { rate: TokenBucket; ceiling: TokenBucket }>;
   readonly remoteAddress: string | undefined;
   readonly forwardedHeaders: Record<string, string>;
   inFlight: number;
@@ -225,11 +271,17 @@ export interface WsHubOptions {
   requestTimeoutMs?: number;
   heartbeatIntervalMs?: number;
   streamStallTimeoutMs?: number;
+  /** The clock of the lossy routes' limits, in milliseconds. */
+  now?: () => number;
 }
 
 export class WsHub {
   private readonly servers: Record<LiveChannel, WebSocketServer>;
   private readonly connections = new Set<Connection>();
+  /** The open connections by id: a reconnecting browser names its previous one. */
+  private readonly byId = new Map<string, Connection>();
+  /** The plugins' lossy routes (McpPlugin.liveLossyRoutes), by full path. */
+  private readonly lossyRoutes = new Map<string, { plugin: McpPlugin; route: string }>();
   private readonly topics = new Map<string, TopicEntry>();
   /** `${pluginId}:${eventType}` → the topics built from that event */
   private readonly topicsBySource = new Map<string, TopicEntry[]>();
@@ -255,6 +307,8 @@ export class WsHub {
       }
     }
 
+    // exact paths, whatever the method, on control connections only
+    for (const plugin of opts.plugins) for (const route of plugin.liveLossyRoutes?.() ?? []) this.lossyRoutes.set(`/api/plugins/${plugin.id}/${route}`, { plugin, route });
     this.unsubscribeBus = opts.eventBus.subscribe((event) => this.onBusEvent(event));
     this.heartbeatTimer = setInterval(() => this.heartbeat(), opts.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS);
     this.heartbeatTimer.unref?.();
@@ -375,8 +429,9 @@ export class WsHub {
     }
 
     const spec = WS_SUBPROTOCOLS[protocol];
+    const previous = url.searchParams.get("previous") ?? undefined;
     this.servers[spec.channel].handleUpgrade(req, socket, head, (ws) => {
-      this.onConnection(ws, spec, credential, req);
+      this.onConnection(ws, spec, credential, req, previous);
     });
   }
 
@@ -397,8 +452,14 @@ export class WsHub {
     }
   }
 
-  private onConnection(ws: WebSocket, spec: ProtocolSpec, credential: string, upgrade: IncomingMessage): void {
+  /**
+   * `previous`: the connection this browser had before (a reconnection). Taken only from the same credential on the same
+   * channel: that one is let go at once (what it relayed released now, not at the heartbeat's next round), and « hello »
+   * says so (`resumed`). Another credential's id is ignored: nobody closes someone else's connection.
+   */
+  private onConnection(ws: WebSocket, spec: ProtocolSpec, credential: string, upgrade: IncomingMessage, previous?: string): void {
     const conn: Connection = {
+      id: randomUUID(),
       ws,
       channel: spec.channel,
       codec: WS_CODECS[spec.codec],
@@ -406,14 +467,26 @@ export class WsHub {
       alive: true,
       congestedSince: undefined,
       subscriptions: new Map(),
-      bucket: { tokens: LIMITS[spec.channel].burst, updatedAt: Date.now() },
+      bucket: new TokenBucket(LIMITS[spec.channel]),
+      lossyBuckets: new Map(),
       remoteAddress: upgrade.socket.remoteAddress,
       forwardedHeaders: pickHeaders(upgrade, FORWARDED_HEADERS),
       inFlight: 0,
       gone: new AbortController(),
       connectedAt: Date.now(),
     };
+    const old = previous === undefined ? undefined : this.byId.get(previous);
+    const resumed = old !== undefined && old.credential === credential && old.channel === conn.channel;
     this.connections.add(conn);
+    this.byId.set(conn.id, conn);
+    if (resumed) {
+      this.dropConnection(old);
+      try {
+        old.ws.terminate();
+      } catch {
+        // already gone
+      }
+    }
 
     ws.on("error", (err) => {
       // Oversized frames and protocol violations land here; ws closes the socket itself.
@@ -436,17 +509,28 @@ export class WsHub {
       t: "hello",
       v: WS_PROTOCOL_VERSION,
       channel: conn.channel,
+      connection: conn.id,
+      ...(resumed ? { resumed: previous } : {}),
       topics: [...this.topics.values()].filter((entry) => entry.topic.channel === conn.channel).map((entry) => entry.id),
     });
   }
 
   private dropConnection(conn: Connection): void {
     if (!this.connections.delete(conn)) return;
+    this.byId.delete(conn.id);
     conn.gone.abort();
     for (const [topicId, group] of conn.subscriptions) {
       this.leaveGroup(topicId, group, conn);
     }
     conn.subscriptions.clear();
+    // the server shutting down closes every connection: nothing they relayed is let go (the show stops as it stands)
+    for (const plugin of this.closed ? [] : this.opts.plugins) {
+      try {
+        plugin.liveConnectionClosed?.(conn.id);
+      } catch (err) {
+        console.error(`[ws] ${plugin.id}: connection close handler failed:`, err);
+      }
+    }
   }
 
   private closeConnection(conn: Connection, code: number, reason: string): void {
@@ -458,23 +542,8 @@ export class WsHub {
     this.dropConnection(conn);
   }
 
-  private takeToken(conn: Connection): boolean {
-    const limits = LIMITS[conn.channel];
-    const now = Date.now();
-    const bucket = conn.bucket;
-    bucket.tokens = Math.min(limits.burst, bucket.tokens + ((now - bucket.updatedAt) / 1000) * limits.ratePerSecond);
-    bucket.updatedAt = now;
-    if (bucket.tokens < 1) return false;
-    bucket.tokens -= 1;
-    return true;
-  }
-
   private onMessage(conn: Connection, data: RawData, isBinary: boolean): void {
     if (!this.connections.has(conn)) return;
-    if (!this.takeToken(conn)) {
-      this.closeConnection(conn, WS_CLOSE.tooManyMessages, "too many messages");
-      return;
-    }
 
     let decoded: unknown;
     try {
@@ -486,12 +555,46 @@ export class WsHub {
 
     const parsed = ClientMessageSchema.safeParse(decoded);
     if (!parsed.success) {
+      if (!conn.bucket.take(LIMITS[conn.channel])) {
+        this.closeConnection(conn, WS_CLOSE.tooManyMessages, "too many messages");
+        return;
+      }
       const id = MessageId.safeParse((decoded as { id?: unknown } | null)?.id);
       this.sendError(conn, id.success ? id.data : undefined, "invalid-message", parsed.error.issues[0]?.message);
       return;
     }
 
     const message: ClientMessage = parsed.data;
+    // a lossy route (a sustained MIDI flow) has its own rate: past it the message is dropped and said, the connection kept
+    // (until far past it: lossyCeiling, unless the plugin lifts it); anything else spends the common one, and past it the connection is closed. Read
+    // once decoded (bounded by maxPayload)
+    const lossy = message.t === "req" && conn.channel === "control" ? this.lossyRoutes.get(message.path) : undefined;
+    if (lossy) {
+      const limits: ReturnType<NonNullable<McpPlugin["liveLossyLimits"]>> = lossy.plugin.liveLossyLimits?.() ?? LOSSY_LIMITS;
+      const now = this.opts.now?.() ?? performance.now();
+      const ceiling = lossyCeiling(limits);
+      let buckets = conn.lossyBuckets.get(lossy.plugin);
+      if (!buckets) {
+        buckets = { rate: new TokenBucket(limits, now), ceiling: new TokenBucket(ceiling, now) };
+        conn.lossyBuckets.set(lossy.plugin, buckets);
+      }
+      if (!limits.uncappedFlood && !buckets.ceiling.take(ceiling, now)) {
+        this.closeConnection(conn, WS_CLOSE.tooManyMessages, "too many messages");
+        return;
+      }
+      if (!buckets.rate.take(limits, now)) {
+        this.send(conn, { t: "res", id: message.id, status: 429, body: { error: "dropped: too many messages" } });
+        try {
+          lossy.plugin.liveRequestDropped?.(lossy.route, conn.id);
+        } catch (err) {
+          console.error(`[ws] ${lossy.plugin.id}: drop handler failed:`, err);
+        }
+        return;
+      }
+    } else if (!conn.bucket.take(LIMITS[conn.channel])) {
+      this.closeConnection(conn, WS_CLOSE.tooManyMessages, "too many messages");
+      return;
+    }
     switch (message.t) {
       case "sub":
         this.subscribe(conn, message.id, message.topic, message.params);
@@ -540,6 +643,7 @@ export class WsHub {
           query: message.query,
           body: message.body,
           credential: conn.credential,
+          connectionId: conn.id,
           remoteAddress: conn.remoteAddress,
           headers: conn.forwardedHeaders,
           signal,

@@ -21,7 +21,7 @@ Contrôleur lumière DMX (Art-Net / sACN) open source. On le pilote depuis une i
 - **Chants et setlist** : grille de conception, boutons et/ou timeline, feuille de conduite, planche.
 - **Dashboards** modulables FR/EN : glisser-déposer, redimensionnement par les coins, grille magnétique, couleurs, plein écran, sur ordinateur, tablette et téléphone ; console DMX par projecteur ; éditeurs d'effets, d'easing et de timing ; notes partout.
 - **Shows et sauvegardes** comme une console lumière : nouveau, dupliquer, réinitialiser, sauvegarde automatique quotidienne, **versions précédentes** et objets supprimés récupérables ; un objet encore utilisé ne se supprime pas par mégarde.
-- **Utilisateurs et rôles** (PIN, clés de sécurité, OAuth pour claude.ai), droits appliqués à l'interface comme au MCP, **journal d'activité** (qui a fait quoi, d'où).
+- **Utilisateurs et rôles** (PIN ou mot de passe, clés de sécurité, OAuth pour claude.ai), droits appliqués à l'interface comme au MCP, **journal d'activité** (qui a fait quoi, d'où).
 - **Données** en fichiers texte (git) et archives `.lightshow`, **CLI** `light` et **SDK** de scripts, **plugins**.
 
 ## Démarrer
@@ -29,7 +29,7 @@ Contrôleur lumière DMX (Art-Net / sACN) open source. On le pilote depuis une i
 npm run build && npm start        # http://localhost:8790 ; MCP sur /mcp
 npm run light -- token            # le jeton d'authentification (jamais écrit dans les journaux)
 ```
-On entre dans l'interface avec ce **jeton**, avec une **clé de sécurité** (YubiKey, passkey ; par `localhost` ou l'adresse publique HTTPS), ou avec le **PIN** d'un utilisateur choisi dans la liste. Les utilisateurs (nom, rôle, PIN, clés) se gèrent dans **Réglages**. Sur le Mac, l'app de barre de menus ouvre l'interface déjà connectée. Le port et l'interface d'écoute se règlent dans `data/machine/config.json` (`server.port`, `server.host`) : voir [install.md](docs/install.md#port-et-interface-réseau).
+On entre dans l'interface avec ce **jeton**, avec une **clé de sécurité** (YubiKey, passkey ; par `localhost` ou l'adresse publique HTTPS), ou avec le **PIN ou le mot de passe** d'un utilisateur choisi dans la liste. Les utilisateurs (nom, rôle, PIN ou mot de passe, clés) se gèrent dans **Réglages**. Sur le Mac, l'app de barre de menus ouvre l'interface déjà connectée. Le port et l'interface d'écoute se règlent dans `data/machine/config.json` (`server.port`, `server.host`) : voir [install.md](docs/install.md#port-et-interface-réseau).
 
 ## Connecter un client MCP
 La page **Connexion IA** de l'interface donne l'adresse, le jeton et la marche à suivre pour Claude Code, Claude Desktop, claude.ai, le stdio, MCP Inspector et `curl`. En bref :
@@ -74,7 +74,7 @@ Pour un client hors du réseau local (claude.ai, un téléphone, un régisseur �
 ```
 
 - `publicUrl` : l'adresse publique. Les liens de partage la reprennent, son origine peut ouvrir le WebSocket, OAuth (claude.ai) et les clés de sécurité s'y activent.
-- `trustProxy` : le nombre de proxys devant le serveur (`1` pour un Caddy ou un nginx). Sans lui, toutes les requêtes arrivent avec l'adresse du proxy : la limite des essais de PIN serait commune à tous, et un seul attaquant bloquerait tout le monde. Un nombre, jamais « tout » : sinon un client pourrait inventer son adresse.
+- `trustProxy` : le nombre de proxys devant le serveur (`1` pour un Caddy ou un nginx). Sans lui, toutes les requêtes arrivent avec l'adresse du proxy : la limite des essais de connexion serait commune à tous, et un seul attaquant bloquerait tout le monde. Un nombre, jamais « tout » : sinon un client pourrait inventer son adresse. Avec un nombre, le serveur croit le premier intermédiaire quel qu'il soit : si le port reste joignable sans passer par le proxy (`host` à `0.0.0.0`), un appareil du réseau peut annoncer une fausse adresse. Dans ce cas, donner plutôt la liste des adresses du proxy (`"trustProxy": ["127.0.0.1"]`, réseaux en notation CIDR admis, comme `"10.0.0.0/8"`) : seule une requête venue de l'une d'elles peut nommer son client. La limite des essais et la liaison d'un lien de téléchargement à son lecteur reposent sur cette adresse.
 - `host` : `127.0.0.1` quand le proxy tourne sur la même machine (seul le proxy joint alors le serveur) ; `0.0.0.0` pour garder aussi le réseau local (tablettes).
 - Redémarrer le serveur après la modification.
 
@@ -101,12 +101,28 @@ location / {
   proxy_read_timeout 1h;
   client_max_body_size 64m;
 }
+
+# Liens de téléchargement de l’interface : le chemin porte un jeton court, qui ne doit finir dans aucun journal
+location /api/plugins/light/public/download/ {
+  access_log off;
+  # une erreur (serveur arrêté…) écrirait l’adresse complète : seulement les erreurs graves ici (chemin à adapter)
+  error_log /var/log/nginx/error.log crit;
+  proxy_pass http://127.0.0.1:8790;
+  proxy_http_version 1.1;
+  proxy_set_header Host $host;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto $scheme;
+  # pas de fichier temporaire : son avertissement écrirait l’adresse complète dans le journal d’erreurs
+  proxy_buffering off;
+}
 ```
+
+Ces liens ne passent jamais par un journal du serveur lui-même. Un autre maillon (proxy, CDN, pare-feu applicatif) qui journalise les adresses complètes les y écrirait : y désactiver aussi le journal de ce chemin. Dans nginx, le journal d’erreurs écrit aussi l’adresse complète quand le serveur ne répond pas : le bloc ci-dessus ne garde pour ce chemin que les erreurs graves (`crit`). Adapter le chemin du fichier à celui du journal d’erreurs habituel. Ce bloc est le même que celui de la page **Connexion** de l’interface (`src/core/proxy-examples.ts`).
 
 Une fois exposé sur Internet :
 - le **jeton** donne la main sur toute la lumière : le garder secret. Pour le changer, retirer `server.authToken` du fichier puis redémarrer ;
-- préférer les **clés de sécurité** aux PIN pour qui entre par Internet : une clé ne se devine pas ;
-- les **PIN** sont limités à 5 essais faux par minute et par adresse (celle du client, avec `trustProxy`) : préférer tout de même des PIN de 8 chiffres ;
+- préférer les **clés de sécurité** aux PIN et mots de passe pour qui entre par Internet : une clé ne se devine pas ;
+- les essais de **PIN** et de **mot de passe** sont limités à 5 faux par minute et par adresse (celle du client, avec `trustProxy`) : préférer tout de même un mot de passe, ou un PIN de 8 chiffres ;
 - un **lien de partage** (Réglages, utilisateur + PIN) fait entrer avec ce rôle quiconque l'a. Changer le PIN annule le lien ;
 - les **clés de sécurité** sont liées à l'adresse : une clé enregistrée par `localhost` ne marche pas par l'adresse publique, et inversement. Enregistrer la clé depuis l'adresse où on s'en servira ;
 - un tunnel (`npx tunnelmole 8790`, ngrok, Cloudflare Tunnel) dépanne, mais son adresse change souvent : penser à mettre `publicUrl` à jour (et les clés sont à refaire).

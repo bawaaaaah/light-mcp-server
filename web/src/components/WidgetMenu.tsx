@@ -1,25 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState, type FocusEvent, type ReactElement, type RefObject } from "react";
 import { cmd } from "../api";
-import { useT } from "../App";
+import { useT } from "../i18n-context";
 import { slug, uniqueId } from "../util";
 import { actionOf, build, newMapping, type Action, type MappingDraft } from "./MappingEditor";
 import { isHex, SWATCHES } from "../color";
 import { useFloatingMenu } from "./menu";
 import { LookPeek } from "./LookPeek";
+import { RereadButton, RereadStill, useReread } from "./RereadButton";
 import { SmoothingField, type Smoothing } from "./SmoothingField";
-
-export type WidgetKind = "look" | "group-fader" | "panic" | "blackout" | "tap" | "section" | "song-nav" | "label" | "stop-all" | "xy" | "preview" | "channel-fader" | "snapshot" | "grand-master";
-export type ButtonMode = "trigger" | "latch" | "momentary" | "toggle";
-export interface MenuWidget {
-  id: string;
-  kind: WidgetKind;
-  target?: string;
-  label?: string;
-  mode?: ButtonMode;
-  color?: string;
-  confirm?: boolean;
-}
-interface Named {
+import { targetListOf, targetRequired, type ButtonMode, type TargetList, type Widget, type WidgetKind } from "../dashboard-layout";
+import type { Texts } from "../i18n";
+/** What the menu reads and changes of a widget: not its place on the grid. */
+type MenuWidget = Omit<Widget, "x" | "y" | "w" | "h">;
+/** Something of the show a widget can drive: its id and name. */
+export interface Named {
   id: string;
   name: string;
 }
@@ -47,6 +41,10 @@ function midiAction(w: MenuWidget): { action: Action; target: string } | undefin
       return { action: "tempo.tap", target: "" };
     case "stop-all":
       return { action: "look.stopall", target: "" };
+    case "motion-lock":
+      return { action: "freeze", target: w.target ?? "" };
+    case "position":
+      return w.target ? { action: "position", target: w.target } : undefined;
     default:
       return undefined;
   }
@@ -66,14 +64,14 @@ export interface ExclusiveSet {
 const NEW_SET = "+new";
 const MIXED = "+mixed";
 /** Puts looks in the set chosen in a SetSelect: none, one of the sets, or a new one (« Exclusif n »). */
-export const putInSet = (looks: string[], value: string) => cmd("look.exclusive", { looks, ...(value === NEW_SET ? { create: {} } : value ? { group: value } : {}) });
+export const putInSet = (looks: string[], value: string): Promise<unknown> => cmd("look.exclusive", { looks, ...(value === NEW_SET ? { create: {} } : value ? { group: value } : {}) });
 
 /**
  * Which exclusive set a look button belongs to (docs/specs/groups-masters.md, « Exclusif »): as
  * radio buttons, starting a look releases the others of its set only. `mixed`: several buttons
  * chosen, in different sets.
  */
-export function SetSelect({ value, sets, mixed = false, onPick }: { value: string; sets: ExclusiveSet[]; mixed?: boolean; onPick: (value: string) => void }) {
+export function SetSelect({ value, sets, mixed = false, onPick }: { value: string; sets: ExclusiveSet[]; mixed?: boolean; onPick: (value: string) => void }): ReactElement {
   const t = useT();
   return (
     <select aria-label={t.exclusiveSet} title={t.exclusiveSetHelp} value={mixed ? MIXED : value} onChange={(e) => e.target.value !== MIXED && onPick(e.target.value)}>
@@ -89,9 +87,130 @@ export function SetSelect({ value, sets, mixed = false, onPick }: { value: strin
   );
 }
 
-const inputText = (i: MappingDraft["input"]) => (i.port === "OS2L" ? `DJ (OS2L) n° ${i.number}` : `${i.type === "cc" ? "CC" : i.type === "programchange" ? "PC" : "note"} ${i.number} · ${i.channel}`);
+/** An input's type and number; a pitch bend has no number (the whole wheel of its channel). */
+const inputKey = (t: Texts, i: MappingDraft["input"], note: string) => (i.type === "pitchbend" ? t.pitchBend : `${i.type === "cc" ? "CC" : i.type === "programchange" ? "PC" : note} ${i.number}`);
+const inputText = (t: Texts, i: MappingDraft["input"]) => (i.port === "OS2L" ? `DJ (OS2L) n° ${i.number}` : `${inputKey(t, i, "note")} · ${i.channel}`);
 /** The input as the menu shows it, its channel beside it. */
-const inputName = (i: MappingDraft["input"]) => (i.port === "OS2L" ? `DJ (OS2L) n° ${i.number}` : `${i.type === "cc" ? "CC" : i.type === "programchange" ? "PC" : "Note"} ${i.number}`);
+const inputName = (t: Texts, i: MappingDraft["input"]) => (i.port === "OS2L" ? `DJ (OS2L) n° ${i.number}` : inputKey(t, i, "Note"));
+
+/** The show's lists a widget picks its target from, by `targetListOf`; null until the list is first read. */
+export type TargetLists = Record<TargetList, Named[] | null>;
+/** Where the page's lists stand while not read: a read under way, and why the last one failed (said by the page). */
+export type TargetReadStates = Partial<Record<TargetList, { reading: boolean; why?: string }>>;
+/** What a widget of `kind` picks its target from: none for a kind without a list, null while that list is not read yet. */
+const targetsOf = (kind: WidgetKind, lists: TargetLists): Named[] | null => {
+  const list = targetListOf(kind);
+  return list ? lists[list] : [];
+};
+
+/**
+ * What a widget drives, chosen in its menu and in the edit panel alike: the list of its kind (none: no choice), named
+ * for its kind; « — » (or « Toutes les lyres » to freeze them all) clears it, and a target no longer in the show is
+ * kept, said « introuvable » once its list is read (before that, shown as it is). Hidden when there is nothing to
+ * choose and nothing to say.
+ */
+export function TargetSelect({ kind, value, lists, readStates, field = false, next, onChange, onRetry }: {
+  kind: WidgetKind;
+  value: string | undefined;
+  lists: TargetLists;
+  readStates?: TargetReadStates;
+  field?: boolean;
+  /** The control after the picker: it gets the focus « Relire » had when the list read leaves nothing to choose. */
+  next?: RefObject<HTMLElement | null>;
+  onChange: (target: string | undefined) => void;
+  onRetry?: () => void;
+}): ReactElement | null {
+  const t = useT();
+  const whyId = useId();
+  const emptyId = useId();
+  const selectRef = useRef<HTMLSelectElement>(null);
+  /**
+   * « Relire » has the focus: once the list is read the button goes with its reason, and the focus it had goes to the
+   * picker rather than to the page. Only then: a read that comes while the focus is elsewhere moves nothing.
+   */
+  const againFocused = useRef(false);
+  const read = targetsOf(kind, lists);
+  const list = targetListOf(kind);
+  // its list not read: busy while a read is under way (a list of the page without a state is still on its first);
+  // failed, it says why under the field, where a finger and the keyboard reach it, with « Relire »
+  const state = list && !read ? readStates?.[list] : undefined;
+  const why = state?.why;
+  const busy = !read && (state ? state.reading : true);
+  useEffect(() => {
+    if (!read || !againFocused.current) return;
+    againFocused.current = false;
+    // the button is gone with its reason: the focus it had would fall to the page. Nothing to choose (an empty list,
+    // no target): the picker is gone (or greyed, saying why), the control after it gets the focus
+    const picker = selectRef.current;
+    (picker && !picker.disabled ? picker : next?.current)?.focus();
+  }, [read, next]);
+  const options = read ?? [];
+  const missing = Boolean(list && value && !options.some((x) => x.id === value));
+  // nothing to choose from, for a widget that needs a target: the field stays, empty, and says where to make one
+  const nothing = Boolean(read && list && !options.length && !missing && !why && targetRequired(kind));
+  if (!options.length && !missing && !why && !nothing) return null;
+  const name = kind === "look" ? t.assignLook : kind === "target" ? t.targets.aimTarget : t.assignTarget;
+  const select = (
+    // a list not read yet: nothing to choose, and « — » not chosen by mistake while it comes
+    <select ref={selectRef} aria-label={field ? undefined : name} disabled={!read || nothing} aria-busy={busy} aria-describedby={why ? whyId : nothing ? emptyId : undefined} value={value ?? ""} onChange={(e) => onChange(e.target.value || undefined)}>
+      <option value="">{kind === "motion-lock" ? t.motionLock.allHeads : "—"}</option>
+      {missing && <option value={value}>{read ? t.targetMissing.replace("{id}", () => value!) : value}</option>}
+      {options.map((x) => (
+        <option key={x.id} value={x.id}>
+          {x.name}
+        </option>
+      ))}
+    </select>
+  );
+  // « Relire » is never `disabled` while a read is under way: a disabled button would drop the focus to the page
+  const reason = why && (
+    <ReadWhy
+      id={whyId}
+      why={why}
+      busy={busy}
+      onRetry={onRetry}
+      onFocus={() => (againFocused.current = true)}
+      // the focus moved elsewhere; not when the window lost it (another app): the button keeps it there
+      onBlur={(e) => document.activeElement !== e.currentTarget && (againFocused.current = false)}
+    />
+  );
+  const empty = nothing && list && (
+    <small className="hint no-target" id={emptyId}>
+      {t.liveWidgets.noTarget[list]}
+    </small>
+  );
+  return field ? (
+    <>
+      <label className="field">
+        <span>{name}</span>
+        {select}
+      </label>
+      {reason}
+      {empty}
+    </>
+  ) : (
+    <>
+      {select}
+      {reason}
+      {empty}
+    </>
+  );
+}
+
+/**
+ * Why a picker's list could not be read, under it, with « Relire »: mounted only while it is not read, so what
+ * « Relire » said goes once it is (a later failure starts afresh).
+ */
+function ReadWhy({ id, why, busy, onRetry, onFocus, onBlur }: { id: string; why: string; busy: boolean; onRetry?: () => void; onFocus: () => void; onBlur: (e: FocusEvent<HTMLButtonElement>) => void }): ReactElement {
+  const reread = useReread(busy, () => onRetry?.());
+  return (
+    <small className="read-why">
+      <span id={id}>{why}</span>
+      {onRetry && <RereadButton reread={reread} onFocus={onFocus} onBlur={onBlur} />}
+      {onRetry && <RereadStill reread={reread} />}
+    </small>
+  );
+}
 
 /**
  * Right-click on a dashboard widget (live, no edit mode): what it drives (look, DCA, fader), its
@@ -102,10 +221,10 @@ const inputName = (i: MappingDraft["input"]) => (i.port === "OS2L" ? `DJ (OS2L) 
 export function WidgetMenu({
   widget,
   at,
-  looks,
-  groups,
-  faders,
-  snapshots = [],
+  lists,
+  smoothed,
+  readStates,
+  onRetry,
   exclusives,
   onGroupsChange,
   onChange,
@@ -115,10 +234,14 @@ export function WidgetMenu({
 }: {
   widget: MenuWidget;
   at: { x: number; y: number };
-  looks: Named[];
-  groups: Named[];
-  faders: Named[];
-  snapshots?: Named[];
+  /** The show's looks, groups, faders, snapshots, 3D targets (T24) and named positions (T32): a widget picks its own here. */
+  lists: TargetLists;
+  /** The page's groups and channel faders, as read (null: not read): a DCA's or a fader's smoothing is read there. */
+  smoothed: { groups: readonly SmoothedTarget[] | null; faders: readonly SmoothedTarget[] | null };
+  /** Where the lists not read yet stand: a read under way, and why the last one failed. */
+  readStates?: TargetReadStates;
+  /** Reads the lists again (« Relire » under a picker whose list failed). */
+  onRetry?: () => void;
   /** The show's exclusive sets, when this user may change them: a look button's set is chosen here. */
   exclusives?: ExclusiveSet[];
   /** A set changed: the groups to read again. */
@@ -128,10 +251,12 @@ export function WidgetMenu({
   onClose: () => void;
   /** Opens the full editor of what the widget drives — a look, a DCA, a channel fader — over the dashboard. */
   onAdvanced?: (kind: AdvancedKind, id: string) => void;
-}) {
+}): ReactElement {
   const t = useT();
+  // a long press opens this menu under the finger: the click that ends that press is eaten by its `holdTouch` (menu.ts)
   const { box, style } = useFloatingMenu(at, onClose);
   const [label, setLabel] = useState(widget.label ?? "");
+  const labelRef = useRef<HTMLInputElement>(null);
   const [mappings, setMappings] = useState<MappingDraft[]>([]);
   const [learning, setLearning] = useState(false);
   /** The look's preview played on the stage: the menu widens for it. */
@@ -146,7 +271,7 @@ export function WidgetMenu({
     const a = actionOf(m);
     return a.action === action.action && a.target === action.target;
   }) : [];
-  const targets: Named[] = widget.kind === "look" ? looks : widget.kind === "channel-fader" ? faders : widget.kind === "group-fader" || widget.kind === "xy" ? groups : widget.kind === "snapshot" ? snapshots : [];
+  const targets: Named[] = targetsOf(widget.kind, lists) ?? [];
   const learn = () => {
     if (!action) return;
     setLearning(true);
@@ -164,7 +289,10 @@ export function WidgetMenu({
   };
 
   return (
-    <div ref={box} className={wide ? "widget-menu wide" : "widget-menu"} role="dialog" aria-label={t.widgetSettings} style={style} onContextMenu={(e) => e.preventDefault()}>
+    <div ref={box} className={wide ? "widget-menu wide" : "widget-menu"} role="dialog" aria-label={t.widgetSettings}
+      style={style}
+      onContextMenu={(e) => e.preventDefault()}
+    >
       <h3>
         {t.widgetKinds[widget.kind]}
         {widget.label ? ` · ${widget.label}` : ""}
@@ -172,34 +300,42 @@ export function WidgetMenu({
       {widget.kind === "look" && widget.target && (
         <LookPeek key={widget.target} id={widget.target} onStage={setWide} />
       )}
-      {targets.length > 0 && (
-        <label className="field">
-          <span>{widget.kind === "look" ? t.assignLook : t.assignTarget}</span>
-          <select value={widget.target ?? ""} onChange={(e) => onChange({ target: e.target.value || undefined })}>
-            <option value="">—</option>
-            {targets.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
+      <TargetSelect field kind={widget.kind} value={widget.target} lists={lists} readStates={readStates} next={labelRef} onRetry={onRetry} onChange={(target) => onChange({ target })} />
       <label className="field">
         <span>{t.widgetLabel}</span>
-        <input value={label} placeholder={targets.find((x) => x.id === widget.target)?.name ?? ""} onChange={(e) => setLabel(e.target.value)} onBlur={() => label !== (widget.label ?? "") && onChange({ label: label || undefined })} />
+        <input ref={labelRef} value={label} placeholder={targets.find((x) => x.id === widget.target)?.name ?? ""} onChange={(e) => setLabel(e.target.value)} onBlur={() => label !== (widget.label ?? "") && onChange({ label: label || undefined })} />
       </label>
       {widget.kind === "grand-master" && <GrandMasterSmoothing onError={setError} />}
-      {(widget.kind === "group-fader" || widget.kind === "channel-fader") && widget.target && <TargetSmoothing key={widget.target} kind={widget.kind === "group-fader" ? "group" : "fader"} id={widget.target} onError={setError} />}
+      {(widget.kind === "group-fader" || widget.kind === "channel-fader") && widget.target && (
+        <TargetSmoothing
+          key={widget.target}
+          kind={widget.kind === "group-fader" ? "group" : "fader"}
+          id={widget.target}
+          list={widget.kind === "group-fader" ? smoothed.groups : smoothed.faders}
+          onError={setError}
+        />
+      )}
       {widget.kind !== "preview" && (
         <div className="field">
           <span>{t.widgetColor}</span>
           <div className="swatches" role="radiogroup" aria-label={t.widgetColor}>
-            <button className={`swatch none ${!widget.color ? "chosen" : ""}`} role="radio" aria-checked={!widget.color} title={t.noColor} aria-label={t.noColor} onClick={() => onChange({ color: undefined })} />
-            {widget.kind === "look" && (
-              <button className={`swatch auto ${widget.color === "auto" ? "chosen" : ""}`} role="radio" aria-checked={widget.color === "auto"} title={t.autoColorHelp} aria-label={t.autoColorHelp} onClick={() => onChange({ color: "auto" })}>
-                A
-              </button>
+            {widget.kind === "position" ? (
+              // a named position's button (T32): « auto » (its position's colour) by default, « none » to keep it neutral
+              <>
+                <button className={`swatch none ${widget.color === "none" ? "chosen" : ""}`} role="radio" aria-checked={widget.color === "none"} title={t.noColor} aria-label={t.noColor} onClick={() => onChange({ color: "none" })} />
+                <button className={`swatch auto ${!widget.color || widget.color === "auto" ? "chosen" : ""}`} role="radio" aria-checked={!widget.color || widget.color === "auto"} title={t.positions.autoColorHelp} aria-label={t.positions.autoColorHelp} onClick={() => onChange({ color: undefined })}>
+                  A
+                </button>
+              </>
+            ) : (
+              <>
+                <button className={`swatch none ${!widget.color ? "chosen" : ""}`} role="radio" aria-checked={!widget.color} title={t.noColor} aria-label={t.noColor} onClick={() => onChange({ color: undefined })} />
+                {widget.kind === "look" && (
+                  <button className={`swatch auto ${widget.color === "auto" ? "chosen" : ""}`} role="radio" aria-checked={widget.color === "auto"} title={t.autoColorHelp} aria-label={t.autoColorHelp} onClick={() => onChange({ color: "auto" })}>
+                    A
+                  </button>
+                )}
+              </>
             )}
             {SWATCHES.map(([name, hex]) => (
               <button key={hex} className={`swatch ${widget.color === hex ? "chosen" : ""}`} role="radio" aria-checked={widget.color === hex} title={t.swatchNames[name as keyof typeof t.swatchNames]} aria-label={t.swatchNames[name as keyof typeof t.swatchNames]} style={{ background: hex }} onClick={() => onChange({ color: hex })} />
@@ -249,21 +385,25 @@ export function WidgetMenu({
               return (
                 <li key={m.id} className="midi-input">
                   <div className="midi-head">
-                    <strong>{inputName(m.input)}</strong>
+                    <strong>{inputName(t, m.input)}</strong>
                     {m.input.port !== "OS2L" && (
                       <small>
                         {t.midiChannel} {m.input.channel}
                       </small>
                     )}
                     <span className="grow" />
-                    <button className="ghost" title={t.delete} aria-label={`${t.delete} · ${inputText(m.input)}`} onClick={() => void cmd("midi.mapping.delete", { id: m.id }).then(loadMappings)}>
+                    <button className="ghost" title={t.delete} aria-label={`${t.delete} · ${inputText(t, m.input)}`} onClick={() => void cmd("midi.mapping.delete", { id: m.id }).then(loadMappings)}>
                       ✕
                     </button>
                   </div>
                   {playable && (
                     <div className="midi-settings">
-                      {(action.action === "look" || action.action === "blackout" || ((m.input.type === "cc" || m.input.type === "programchange") && !levelCc)) && (
-                        <select aria-label={`${t.mode} · ${inputText(m.input)}`} title={t.midiModeHelp} value={m.mode} onChange={(e) => put({ mode: e.target.value as ButtonMode })}>
+                      {/* a note on « Figer les lyres » too: « Déclencher » switches, « Marche / arrêt » or « Momentané » are other ways to play it */}
+                      {/* a named position is recalled at each press (Déclencher): no mode to choose, said instead */}
+                      {action.action === "position" ? (
+                        <small className="hint">{t.positions.modeLockedHint}</small>
+                      ) : (action.action === "look" || action.action === "blackout" || action.action === "freeze" || ((m.input.type === "cc" || m.input.type === "programchange") && !levelCc)) && (
+                        <select aria-label={`${t.mode} · ${inputText(t, m.input)}`} title={t.midiModeHelp} value={m.mode} onChange={(e) => put({ mode: e.target.value as ButtonMode })}>
                           {(["latch", "momentary", "trigger", "toggle"] as const).map((mode) => (
                             <option key={mode} value={mode}>
                               {t.modes[mode]}
@@ -280,7 +420,7 @@ export function WidgetMenu({
                             min={0}
                             max={126}
                             step={1}
-                            aria-label={`${t.threshold} · ${inputText(m.input)}`}
+                            aria-label={`${t.threshold} · ${inputText(t, m.input)}`}
                             defaultValue={m.threshold ?? 0}
                             onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
                             onBlur={(e) => {
@@ -337,27 +477,57 @@ function GrandMasterSmoothing({ onError }: { onError: (e: string) => void }) {
   );
 }
 
-/** A DCA's or a channel fader's smoothing, saved at once on the object it drives. */
-function TargetSmoothing({ kind, id, onError }: { kind: "group" | "fader"; id: string; onError: (e: string) => void }) {
-  type Target = { id: string; smoothing?: Smoothing; master?: { level: number; mute: boolean; smoothing?: Smoothing } };
-  const [target, setTarget] = useState<Target | null>(null);
-  useEffect(() => void cmd<Target[]>(`${kind}.list`).then((l) => setTarget(l.find((x) => x.id === id) ?? null), (e: Error) => onError(e.message)), [kind, id, onError]);
+/** What a DCA's or a channel fader's smoothing is read from: the page's own list of groups or faders. */
+export interface SmoothedTarget {
+  id: string;
+  smoothing?: Smoothing;
+  master?: { level: number; mute: boolean; smoothing?: Smoothing };
+}
+const sameSmoothing = (a: Smoothing | undefined, b: Smoothing | undefined) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/**
+ * A DCA's or a channel fader's smoothing, saved at once on the object it drives. Read from the page's list (one source:
+ * the page reads it, « Relire » and every change read it again); that list unread, nothing is shown (the picker's
+ * reason says why). What is chosen is shown at once and kept until the list says the same, so a read already on its
+ * way when it was chosen does not undo it on screen.
+ */
+function TargetSmoothing({ kind, id, list, onError }: { kind: "group" | "fader"; id: string; list: readonly SmoothedTarget[] | null; onError: (e: string) => void }) {
+  const target = list?.find((x) => x.id === id);
+  const listed = kind === "group" ? target?.master?.smoothing : target?.smoothing;
+  const listedRef = useRef(listed);
+  listedRef.current = listed;
+  // `since`: what the list said when the write passed; any later change of it (ours, or a newer one made elsewhere) wins
+  const [chosen, setChosen] = useState<{ value: Smoothing | undefined; since?: Smoothing | undefined; saved: boolean } | null>(null);
+  useEffect(() => {
+    if (!chosen) return;
+    if (sameSmoothing(chosen.value, listed) || (chosen.saved && !sameSmoothing(chosen.since, listed))) setChosen(null);
+  }, [chosen, listed]);
   // a group without a master has no fader to smooth
   if (!target || (kind === "group" && !target.master)) return null;
   return (
     <SmoothingField
-      value={kind === "group" ? target.master!.smoothing : target.smoothing}
+      value={chosen ? chosen.value : listed}
       onChange={(smoothing) => {
-        const smoothed = (x: Target) => (kind === "group" ? { ...x, master: { ...x.master!, smoothing } } : { ...x, smoothing });
-        setTarget(smoothed(target));
+        const mine = { value: smoothing, saved: false };
+        setChosen(mine);
+        const smoothed = (x: SmoothedTarget) => (kind === "group" ? { ...x, master: { ...x.master!, smoothing } } : { ...x, smoothing });
         // read again first: the fader may have moved since the menu opened, its level is not ours to put back
-        void cmd<Target[]>(`${kind}.list`)
+        void cmd<SmoothedTarget[]>(`${kind}.list`)
           .then((l) => {
             const fresh = l.find((x) => x.id === id);
             if (!fresh) throw new Error(id);
             return cmd(`${kind}.put`, { [kind]: smoothed(fresh) });
           })
-          .catch((e: Error) => onError(e.message));
+          .then(
+            // saved: kept only until the list moves (to it, or to a newer value written elsewhere)
+            () => setChosen((c) => (c === mine ? { ...mine, saved: true, since: listedRef.current } : c)),
+            // refused: the menu says it was not saved; what was typed stays under the hand (not taken back mid-typing),
+            // and gives way at the list's next change like a saved one
+            (e: Error) => {
+              setChosen((c) => (c === mine ? { ...mine, saved: true, since: listedRef.current } : c));
+              onError(e.message);
+            },
+          );
       }}
     />
   );

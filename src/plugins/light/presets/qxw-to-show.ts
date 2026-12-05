@@ -19,6 +19,7 @@ import type { QxwFunction, QxwWorkspace } from "./qxw-import.js";
 import { analyzeSequence, cellsFor, stepColors, type Rgbw } from "./qxw-analyze.js";
 import type { FixtureDefinition } from "../venue/qxf-import.js";
 import { findDefinition, findMode } from "../venue/qxf-import.js";
+import { withFolder } from "../show/folders.js";
 import { slugify } from "../data/store.js";
 import type { Canvas, PatchedFixture } from "../venue/venue.js";
 import type { ChannelFader, Group, Look, LookChannels } from "../show/model.js";
@@ -155,7 +156,7 @@ export function qxwToShow(ws: QxwWorkspace, defs: FixtureDefinition[]): ImportPr
     else if (findMode(def, f.mode) !== mode) warnings.push(say(`« ${f.name} » : mode « ${f.mode} » absent de la définition, « ${mode.name} » retenu (même nombre de canaux)`, `“${f.name}”: mode “${f.mode}” not in the definition, “${mode.name}” used (same channel count)`));
     return { id, name: f.name, manufacturer: f.manufacturer, model: f.model, mode: mode?.name ?? f.mode, universe: f.universe + 1, address: f.address + 1, tags: [], notes: undefined } as PatchedFixture;
   });
-  converted.push(say(`${fixtures.length} fixtures patchées`, `${fixtures.length} fixtures patched`));
+  converted.push(say(`${fixtures.length} appareils patchés`, `${fixtures.length} fixtures patched`));
 
   // Canvas from the decoded cells, in workspace order (fixture order, then heads).
   const { cells } = cellsFor(ws, defs);
@@ -199,10 +200,10 @@ export function qxwToShow(ws: QxwWorkspace, defs: FixtureDefinition[]): ImportPr
         warnings.push(fn.steps.length ? say(`« ${fn.name} » : aucune valeur enregistrée (tout à 0 ?) — non importée`, `“${fn.name}”: no value recorded (all at 0?) — not imported`) : say(`« ${fn.name} » : séquence vide — non importée`, `“${fn.name}”: empty sequence — not imported`));
         continue;
       }
-      const id = uniqueId(fn.name || `seq-${fn.id}`, lookTaken);
-      lookIds.set(fn.id, id);
+      const lookId = uniqueId(fn.name || `seq-${fn.id}`, lookTaken);
+      lookIds.set(fn.id, lookId);
       looks.push({
-        id,
+        id: lookId,
         name: fn.name,
         canvas: "qlc",
         technique: { kind: "aucune" },
@@ -211,7 +212,7 @@ export function qxwToShow(ws: QxwWorkspace, defs: FixtureDefinition[]): ImportPr
         manualOnly: false,
         noCut: false,
         danger: false,
-        tags: ["machines", ...(fn.path ? [`dossier:${fn.path}`] : [])],
+        tags: withFolder(["machines"], fn.path),
         notes: `Importé de QLC+ (#${fn.id}) : ${channels.targets.length} canal(aux) hors couleur, ${channels.steps.length} pas.`,
       });
       continue;
@@ -228,7 +229,7 @@ export function qxwToShow(ws: QxwWorkspace, defs: FixtureDefinition[]): ImportPr
       manualOnly: false,
       noCut: false,
       danger: false,
-      tags: [`technique:${analysis.technique}`, `attaque:${analysis.attackLabel}`, ...(fn.path ? [`dossier:${fn.path}`] : [])],
+      tags: withFolder([`technique:${analysis.technique}`, `attaque:${analysis.attackLabel}`], fn.path),
       notes: `Importé de QLC+ (#${fn.id}). Technique reconnue : ${analysis.technique} (${analysis.confidence}). Couleurs : ${analysis.colors.slice(0, 6).join(" ")}`,
     });
     if (fn.speedModes && (fn.speedModes.duration === "PerStep" || fn.speedModes.fadeIn === "PerStep")) warnings.push(say(`« ${fn.name} » : timing par pas approximé par sa moyenne`, `“${fn.name}”: per-step timing approximated by its average`));
@@ -258,7 +259,7 @@ export function qxwToShow(ws: QxwWorkspace, defs: FixtureDefinition[]): ImportPr
       manualOnly: false,
       noCut: false,
       danger: false,
-      tags: [`technique:${technique.kind}`, `matrice:${m.algorithm}`, ...(fn.path ? [`dossier:${fn.path}`] : [])],
+      tags: withFolder([`technique:${technique.kind}`, `matrice:${m.algorithm}`], fn.path),
       notes: `Importé de QLC+ (#${fn.id}) : matrice « ${m.algorithm} » sur le groupe « ${fg.name} »${approx ? " — approximée" : ""}.`,
     });
     if (approx) warnings.push(say(`matrice « ${fn.name} » (${m.algorithm}) : approximée par la technique ${technique.kind}`, `matrix “${fn.name}” (${m.algorithm}): approximated by the ${technique.kind} technique`));
@@ -316,7 +317,7 @@ export function qxwToShow(ws: QxwWorkspace, defs: FixtureDefinition[]): ImportPr
       manualOnly: false,
       noCut: false,
       danger: false,
-      tags: [`technique:efx-${efx.algorithm.toLowerCase()}`, ...(fn.path ? [`dossier:${fn.path}`] : [])],
+      tags: withFolder([`technique:efx-${efx.algorithm.toLowerCase()}`], fn.path),
       notes: `Importé de QLC+ (EFX #${fn.id}) : ${efx.algorithm}, ${seconds} s par cycle, propagation ${efx.propagation}.`,
     });
   }
@@ -424,7 +425,7 @@ export function qxwToShow(ws: QxwWorkspace, defs: FixtureDefinition[]): ImportPr
       if (f) mappings.push({ ...mapping(uniqueId(`cc-${midi.controller}-${f}`, mapTaken), w.caption, input, "trigger", { command: "fader.level", args: { id: f } }), levelArg: "level", feedback: "cc" });
     }
   }
-  converted.push(say(`${mappings.length} mappings MIDI (${pinnedNotes.length} notes épinglées à l'identique)`, `${mappings.length} MIDI mappings (${pinnedNotes.length} notes pinned as they were)`));
+  converted.push(say(`${mappings.length} assignations MIDI (${pinnedNotes.length} notes épinglées à l'identique)`, `${mappings.length} MIDI mappings (${pinnedNotes.length} notes pinned as they were)`));
   if (tempoFromMidiClock) converted.push("tempo : horloge MIDI (molette QLC+ sur l'horloge de Live)");
   return { fixtures, canvas: canvas ?? efxCanvas, matrixCanvases: [...matrixCanvases.values()], looks, groups, faders, mappings, pinnedNotes, tempoFromMidiClock, report: { converted, warnings, missingDefinitions: [...missingDefinitions] } };
 }

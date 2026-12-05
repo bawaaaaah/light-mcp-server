@@ -1,10 +1,10 @@
 /**
- * HTTP gateway: health, PIN login and roles, WebSocket tickets, MCP over streamable HTTP, plugin
+ * HTTP gateway: health, PIN or password login and roles, WebSocket tickets, MCP over streamable HTTP, plugin
  * routes, the WebSocket hub (REST replayed over WS) and the web UI.
  *
- * Simplified from wing-mcp-server's McpGatewayServer (MIT): no OAuth or passkeys in v1 (roles +
- * PIN instead, docs/architecture.md); MCP session handling follows the same rules (one McpServer
- * per session, 404 for an unknown session so clients re-initialise).
+ * Simplified from wing-mcp-server's McpGatewayServer (MIT); sign-in is described in
+ * docs/architecture.md; MCP session handling follows the same rules (one McpServer per session, 404
+ * for an unknown session so clients re-initialise).
  */
 import crypto from "node:crypto";
 import { existsSync } from "node:fs";
@@ -16,10 +16,11 @@ import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import { signedInView, type AuthService, type UserSummary } from "./auth.js";
+import { SECRET_KINDS, type SecretKind } from "./input-limits.js";
 import { createPasskeyRouter, type PasskeyService } from "./passkeys.js";
 import type { OAuthIntegration } from "./oauth.js";
 import type { EventBus } from "./event-bus.js";
-import { bodyString } from "./http-body.js";
+import { bodyField, bodyString } from "./http-body.js";
 import { errorHandler, HttpError } from "./http-errors.js";
 import { inLang, langOf } from "./lang.js";
 import { createMcpServer } from "./mcp-server-factory.js";
@@ -44,7 +45,7 @@ export interface GatewayOptions {
   /** OAuth in front of /mcp (claude.ai connectors), when server.publicUrl is set. */
   oauth?: OAuthIntegration;
   /** Reverse proxies in front (server.trustProxy): the client's address comes from X-Forwarded-For. */
-  trustProxy?: number;
+  trustProxy?: number | string[];
   /** Built web UI (web/dist); served when present. */
   webRoot?: string;
   log?: (msg: string) => void;
@@ -95,9 +96,9 @@ export class Gateway {
     this.app.use(errorHandler());
   }
 
-  get address(): { port: number } | undefined {
+  get address(): { port: number; host: string } | undefined {
     const a = this.server?.address();
-    return a && typeof a === "object" ? { port: a.port } : undefined;
+    return a && typeof a === "object" ? { port: a.port, host: a.address } : undefined;
   }
 
   async start(): Promise<void> {
@@ -140,9 +141,13 @@ export class Gateway {
     const userJson = (u: UserSummary) => ({ ...u, keys: passkeys?.count(u.id) ?? 0 });
     app.post("/api/auth/login", express.json(), (req, res) => {
       const pin = bodyString(req.body, "pin");
-      if (!pin) throw new HttpError(400, say("pin requis", "PIN required"));
+      const password = bodyString(req.body, "password");
+      if (!pin === !password) throw new HttpError(400, say("pin ou password requis, un seul des deux", "pin or password required, one of the two"));
+      const named = bodyString(req.body, "user") ?? bodyString(req.body, "role");
+      if (password && !named) throw new HttpError(400, say("user requis avec un mot de passe", "user required with a password"));
       // req.ip: the client's own address behind a trusted proxy (server.trustProxy), else the socket's
-      const { token, role, user } = auth.login(pin, bodyString(req.body, "user") ?? bodyString(req.body, "role"), req.ip ?? req.socket.remoteAddress);
+      const client = req.ip ?? req.socket.remoteAddress;
+      const { token, role, user } = password ? auth.loginWithPassword(password, named!, client) : auth.login(pin!, named, client);
       res.json({ token, role: signedInView(role, user) });
     });
     app.get("/api/auth/login-users", (_req, res) => res.json({ users: auth.loginUsers(), keys: passkeys?.hasPasskeys() ?? false }));
@@ -162,13 +167,17 @@ export class Gateway {
       const credential = auth.bearerOf(req);
       res.json({ ...signedInView(auth.roleOf(credential)!, auth.userOf(credential)), kind: auth.authKind(req) });
     });
-    // one's own PIN (a signed-in user, not the master token)
-    app.put("/api/auth/me/pin", auth.requireAuth(), express.json(), (req, res, next) => {
-      const user = auth.userOf(auth.bearerOf(req));
-      if (!user) return next(new HttpError(400, say("entré avec le jeton : pas de compte à qui donner un PIN", "signed in with the token: no account to give a PIN to")));
-      const pin = bodyString(req.body, "pin");
-      auth.setPin(user.id, pin ? pin : null).then(() => res.status(204).end(), next);
-    });
+    // one's own PIN or password (a signed-in user, not the master token): PUT .../pin { pin, current },
+    // .../password { password, current }; an empty or absent new value removes it
+    const setOwn = (userId: string, kind: SecretKind, req: Request) =>
+      auth.setOwnSecret(userId, kind, bodyString(req.body, kind) || null, req.ip ?? req.socket.remoteAddress, bodyString(req.body, "current"));
+    for (const kind of SECRET_KINDS) {
+      app.put(`/api/auth/me/${kind}`, auth.requireAuth(), express.json(), (req, res, next) => {
+        const user = auth.userOf(auth.bearerOf(req));
+        if (!user) return next(new HttpError(400, say("entré avec le jeton : pas de compte à qui donner un PIN ou un mot de passe", "signed in with the token: no account to give a PIN or a password to")));
+        setOwn(user.id, kind, req).then(() => res.status(204).end(), next);
+      });
+    }
     app.post("/api/auth/ws-ticket", auth.requireAuth(), (req, res) => {
       res.json({ ticket: auth.issueStreamTicket(auth.bearerOf(req)!) });
     });
@@ -225,7 +234,7 @@ export class Gateway {
       wrap(async (req, res) => {
         const name = bodyString(req.body, "name")?.trim();
         if (!name) throw new HttpError(400, say("nom requis", "name required"));
-        res.status(201).json(userJson(await auth.addUser({ name, role: bodyString(req.body, "role") ?? "", pin: bodyString(req.body, "pin") || undefined })));
+        res.status(201).json(userJson(await auth.addUser({ name, role: bodyString(req.body, "role") ?? "", pin: bodyString(req.body, "pin") || undefined, password: bodyString(req.body, "password") || undefined })));
       }),
     );
     app.patch(
@@ -233,20 +242,24 @@ export class Gateway {
       admin,
       express.json(),
       wrap(async (req, res) => {
-        const disabled = req.body?.disabled;
+        const disabled = bodyField(req.body, "disabled");
         res.json(userJson(await auth.updateUser(String(req.params.id), { name: bodyString(req.body, "name"), role: bodyString(req.body, "role"), disabled: typeof disabled === "boolean" ? disabled : undefined })));
       }),
     );
-    app.put(
-      "/api/auth/users/:id/pin",
-      admin,
-      express.json(),
-      wrap(async (req, res) => {
-        const pin = bodyString(req.body, "pin");
-        await auth.setPin(String(req.params.id), pin ? pin : null);
-        res.status(204).end();
-      }),
-    );
+    for (const kind of SECRET_KINDS) {
+      app.put(
+        `/api/auth/users/:id/${kind}`,
+        admin,
+        express.json(),
+        wrap(async (req, res) => {
+          const id = String(req.params.id);
+          // another's secret is the administrator's to set; one's own asks the old one, by this route too
+          if (auth.userOf(auth.bearerOf(req))?.id === id) await setOwn(id, kind, req);
+          else await auth.setSecret(id, kind, bodyString(req.body, kind) || null);
+          res.status(204).end();
+        }),
+      );
+    }
     app.delete(
       "/api/auth/users/:id",
       admin,
@@ -280,6 +293,12 @@ export class Gateway {
 
   private mountPlugins(): void {
     for (const plugin of this.opts.plugins) {
+      // before the authenticated router, which would answer 401 to a link (no Authorization header)
+      if (plugin.registerPublicHttpRoutes) {
+        const open = express.Router();
+        plugin.registerPublicHttpRoutes(open);
+        this.app.use(`/api/plugins/${plugin.id}/public`, open);
+      }
       if (!plugin.registerHttpRoutes) continue;
       const router = express.Router();
       router.use(express.json({ limit: "16mb" }));

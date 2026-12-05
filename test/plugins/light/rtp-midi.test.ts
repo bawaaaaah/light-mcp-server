@@ -1,6 +1,6 @@
 import { expect } from "chai";
-import { createSocket } from "node:dgram";
-import { decodeControl, decodeRtpMidi, encodeControl, encodeRtpMidi } from "../../../src/plugins/light/midi/rtp/applemidi.js";
+import { createSocket, type Socket } from "node:dgram";
+import { decodeControl, decodeRtpMidi, encodeControl, encodeRtpMidi, rtpMidiBatches } from "../../../src/plugins/light/midi/rtp/applemidi.js";
 import { RtpMidiSession } from "../../../src/plugins/light/midi/rtp/session.js";
 
 describe("AppleMIDI codec", () => {
@@ -23,6 +23,24 @@ describe("AppleMIDI codec", () => {
     expect(decodeRtpMidi(encodeRtpMidi(long))).to.deep.equal(long);
   });
 
+  it("packetizes 1025 feedback CCs below the UDP budget and decodes every command in order", () => {
+    const messages = Array.from({ length: 1025 }, (_, index) => [0xb0 | (index >> 7), index % 128, (index * 5) % 128]);
+    const header = { sequence: 1, timestamp: 10, ssrc: 9 };
+    expect(() => encodeRtpMidi({ ...header, messages })).to.throw(RangeError);
+    const packets = Array.from(rtpMidiBatches(messages), (batch, index) => encodeRtpMidi({
+      ...header, sequence: (0xfffe + index) & 0xffff, messages: batch,
+    }));
+    expect(packets).to.have.length(4);
+    const decoded = packets.map((packet) => {
+      expect(packet.length).to.be.at.most(1200);
+      const decodedPacket = decodeRtpMidi(packet);
+      expect(decodedPacket).not.to.be.null;
+      return decodedPacket!;
+    });
+    expect(decoded.map((packet) => packet.sequence)).to.deep.equal([0xfffe, 0xffff, 0, 1]);
+    expect(decoded.flatMap((packet) => packet.messages)).to.deep.equal(messages);
+  });
+
   it("decodes running status and a program change", () => {
     // header: Z=0, len=7 → 0x90 36 100, delta 0, (running) 38 90, delta 0, 0xC0 5
     const payload = Buffer.from([0x08, 0x90, 36, 100, 0x00, 38, 90, 0x00, 0xc0]);
@@ -38,13 +56,13 @@ describe("AppleMIDI codec", () => {
 
 describe("RTP-MIDI session (loopback)", () => {
   it("invites, syncs clocks and carries MIDI both ways", async () => {
-    const a = new RtpMidiSession({ name: "A", port: 15004, host: "127.0.0.1" });
-    const b = new RtpMidiSession({ name: "B", port: 15006, host: "127.0.0.1" });
+    const a = new RtpMidiSession({ name: "A", port: 0, host: "127.0.0.1" });
+    const b = new RtpMidiSession({ name: "B", port: 0, host: "127.0.0.1" });
     await a.start();
-    await b.start();
+    const portB = await b.start(); // the control port the system really gave
     try {
       const synced = new Promise((res) => a.once("clockSync", res));
-      const peer = await a.invite("127.0.0.1", 15006);
+      const peer = await a.invite("127.0.0.1", portB);
       expect(peer.name).to.equal("B");
       await synced;
       const gotB = new Promise<number[]>((res) => b.once("midi", res));
@@ -61,14 +79,36 @@ describe("RTP-MIDI session (loopback)", () => {
 
   it("rejects when its port is taken instead of waiting forever", async () => {
     const squatter = createSocket("udp4");
-    await new Promise<void>((res) => squatter.bind(15104, "127.0.0.1", res));
-    const session = new RtpMidiSession({ name: "A", port: 15104, host: "127.0.0.1" });
+    await new Promise<void>((res) => squatter.bind(0, "127.0.0.1", res));
+    const taken = squatter.address().port; // a free port the system gave, now held by the squatter
+    const session = new RtpMidiSession({ name: "A", port: taken, host: "127.0.0.1" });
     try {
       let error: Error | undefined;
       await session.start().catch((err: Error) => (error = err));
       expect(error?.message).to.match(/EADDRINUSE/);
     } finally {
       squatter.close();
+    }
+  });
+});
+
+describe("RTP-MIDI session: socket errors", () => {
+  type Sockets = { control: Socket; data: Socket };
+
+  it("survives an error on either socket instead of stopping the process", async () => {
+    const session = new RtpMidiSession({ name: "A", port: 0, host: "127.0.0.1" });
+    await session.start();
+    const { control, data } = session as unknown as Sockets;
+    const warn = console.warn;
+    const said: unknown[][] = [];
+    console.warn = (...args: unknown[]) => void said.push(args);
+    try {
+      expect(() => control.emit("error", new Error("control down"))).not.to.throw();
+      expect(() => data.emit("error", new Error("data down"))).not.to.throw();
+      expect(said.map((a) => a.join(" ")).join()).to.contain("control down").and.contain("data down");
+    } finally {
+      console.warn = warn;
+      session.stop();
     }
   });
 });

@@ -2,7 +2,7 @@
  * Import commands: QLC+ workspace → venue + show. Dry run by default (returns the proposal
  * report); `apply: true` writes it. Files are read from <dataRoot>/imports only.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { CommandRegistry } from "./registry.js";
@@ -10,8 +10,10 @@ import type { ShowRuntime } from "../show/runtime.js";
 import type { Collection, FolderStore } from "../data/store.js";
 import { mappingInputKey, type Mapping, type MidiMapper } from "../midi/mapping.js";
 import { parseQxw } from "../presets/qxw-import.js";
-import { parseQxf } from "../venue/qxf-import.js";
-import { definitionFileName } from "../venue/definition-files.js";
+import { addDefinition } from "./library-commands.js";
+import { boundedBase64, boundedXml, checkSize, definitionConfirmation, type ReplaceDefinition } from "./library-edit-commands.js";
+import { declaredEncoding, encodeDefinition } from "../venue/definition-files.js";
+import { exportDefinition } from "../venue/definition-export.js";
 import { mergeImport } from "../presets/merge-import.js";
 
 /** Fingerprints of what the last import wrote, per collection and id (re-import « mode hybride »). */
@@ -31,31 +33,80 @@ export interface ImportServices {
   importsDir: string;
   /** Where .qxf fixture definitions are kept (data/fixtures). */
   fixturesDir: string;
+  /** « Remplacer » through the definition editor's plan (the library's `replaceFile`). */
+  replaceDefinition: ReplaceDefinition;
+  /** The key that signs the editor's review tokens (the server's installation credential). */
+  definitionReviewKey?: () => string | Promise<string>;
 }
+
+/** A definition given as text: in the encoding its prolog declares (ISO-8859-1, Windows-1252), else UTF-8. */
+const textBytes = (xml: string): Buffer => {
+  const declared = declaredEncoding(xml.slice(0, 200));
+  return declared ? encodeDefinition(xml, declared) : Buffer.from(xml, "utf8");
+};
 
 export function registerImportCommands(reg: CommandRegistry, s: ImportServices): void {
   reg.register({
     name: "fixture.definition.add",
     title: "Ajouter une définition de projecteur",
+    titleEn: "Add a fixture definition",
+    hints: "DI",
+    changes: ["definitions", "patch", "looks", "faders", "canvases", "motion"],
     description:
-      "Adds a QLC+ fixture definition (.qxf, as text) to data/fixtures, the library every import and patch reads; checked before it is written. An existing file of the same name is only replaced with replace: true.",
+      "Adds a QLC+ fixture definition (.qxf) to data/fixtures, the library every import and patch reads; checked before it is written. Give its text (xml) or, to keep it byte for byte (an ISO-8859-1 file), its bytes (base64): it is read as the library reads it and written as given. A file of the same name, or another file of the same model (manufacturer + model), with another content is refused (detail: exists, file, folder, sameModel) unless replace: true, which then targets the file the library uses for that model, where it lies (this venue's own folder or data/fixtures; sharedUnchanged: the shared file stays as it was for the other venues). A file holding another model that fixtures use — here or in another venue — is never overwritten. « Remplacer » is library.edit's save with these bytes (decision of 2026-12-02): the answer is its plan plus inUse. A definition in use (inUse: fixtures here, other venues, or venue settings tied to it) is previewed first with dryRun (fixtures and venues touched, DMX report, venue settings carried over or lost), a shared one needs everyone: true (« Modifier pour tous ») or copy: true (« Copie pour ce lieu »), and the confirmation sends back the same confirmations and the token. A definition nobody uses is replaced at once. Either way the replaced bytes become a version of the file's history (previous, for library.edit.restore; a shared file's is common to every venue). The same model already there, identical: nothing is written (unchanged).",
     right: "show:write",
     profiles: ["setup"],
-    schema: z.object({ name: z.string().min(1), xml: z.string().min(1), replace: z.boolean().default(false) }),
-    run: ({ name, xml, replace }) => {
-      const def = parseQxf(xml); // throws on anything that is not a definition
-      const file = definitionFileName(name);
-      const target = path.join(s.fixturesDir, file);
-      if (existsSync(target) && readFileSync(target, "utf8") !== xml && !replace) throw new Error(say(`${file} existe déjà (replace pour le remplacer)`, `${file} already exists (replace to replace it)`));
-      mkdirSync(s.fixturesDir, { recursive: true });
-      writeFileSync(target, xml);
-      s.runtime.venue.refreshDefinitions();
-      return { file, manufacturer: def.manufacturer, model: def.model, modes: def.modes.map((m) => m.name) };
+    schema: z
+      .object({
+        name: z.string().min(1),
+        xml: boundedXml.optional(),
+        base64: boundedBase64.optional().describe("the file's bytes, for a file that is not UTF-8"),
+        replace: z.boolean().default(false),
+        ...definitionConfirmation,
+      })
+      .refine((a) => (a.xml === undefined) !== (a.base64 === undefined), { error: () => say("donner xml ou base64", "give xml or base64") }),
+    dry: (a) => a.dryRun,
+    eventArgs: ({ token: _token, ...args }) => args, // the review token is a confirmation, not something to journal
+    // a file of that name, or another file of the same model, with another content: refused unless replace (T34, T40)
+    // « Remplacer » is the definition editor's save (decision of 2026-12-02): one plan, one token, one history
+    run: async ({ name, xml, base64, replace, ...check }, ctx) => {
+      const bytes = base64 !== undefined ? Buffer.from(base64, "base64") : textBytes(xml!);
+      checkSize(bytes.length);
+      const key = replace || check.dryRun ? await s.definitionReviewKey?.() : undefined;
+      const venue = s.runtime.venue;
+      return addDefinition(venue, s.fixturesDir, name, bytes, {
+        replace,
+        dryRun: check.dryRun,
+        bound: check.token !== undefined,
+        elsewhere: { dataRoot: path.dirname(s.fixturesDir), venue: path.basename(venue.store.root) },
+        replaceExisting: (target) => s.replaceDefinition(target, bytes, check, ctx, key),
+      });
     },
+  });
+  reg.register({
+    name: "fixture.definition.export",
+    title: "Exporter une définition de projecteur",
+    titleEn: "Export a fixture definition",
+    description:
+      "A fixture definition of the library as a QLC+ .qxf file, to use in QLC+ or on another machine: by its model (manufacturer + model, as venue.library lists them) or by a patched fixture's (fixture), not both. Returns file (the name QLC+ gives it, Manufacturer-Model.qxf), source (the library file), xml (the file's text; when its bytes are not valid UTF-8, read as Latin-1, and base64 holds the bytes to save). Without corrections, the library file byte for byte. corrections: true writes this venue's corrections where a .qxf has a place for them (a wheel slot's real colour, the heads deduced from the channel names as <Head>; applied lists only what the file, read again, really carries) — the model's, or with fixture its own over its model's — and lists in notExported what QLC+ cannot hold (fadeable tracks, a halo that follows or stays dark, slots never chosen or answering other colours, the wheel's change, a fixture's inversions).",
+    right: "dashboards:view",
+    readOnly: true,
+    profiles: ["setup"],
+    schema: z.object({
+      fixture: z.string().optional().describe("a patched fixture: its model's definition (and its own corrections)"),
+      manufacturer: z.string().optional(),
+      model: z.string().optional(),
+      corrections: z.boolean().default(false).describe("write this venue's corrections into the file where QLC+ has a place for them"),
+    })
+      .refine((a) => a.fixture === undefined || (a.manufacturer === undefined && a.model === undefined), { error: () => say("donner fixture, ou manufacturer et model, pas les deux", "give fixture, or manufacturer and model, not both") }),
+    run: (args) => exportDefinition(s.runtime.venue, args),
   });
   reg.register({
     name: "import.qxw",
     title: "Importer un workspace QLC+",
+    titleEn: "Import a QLC+ workspace",
+    hints: "DI",
+    changes: ["show"],
     description:
       "Converts a QLC+ workspace (.qxw) into the venue (patch, canvas) and the show (looks with exact steps tagged with the recognised technique, exclusive groups, masters, MIDI mappings with the same notes). Dry run unless apply is true. Give `file` (name inside data/imports) or `xml`.",
     right: "show:write",
@@ -78,7 +129,7 @@ export function registerImportCommands(reg: CommandRegistry, s: ImportServices):
       }
       const ws = parseQxw(text);
       s.runtime.venue.refreshDefinitions();
-      const p = qxwToShow(ws, s.runtime.venue.definitions);
+      const p = qxwToShow(ws, s.runtime.venue.definitionsThroughAliases()); // a merged model the workspace cites finds its target (T20b)
       const state = s.show.readManifest("import-state.json", ImportStateSchema, {});
       // An imported mapping never takes a MIDI input that one of the user's own mappings answers:
       // theirs wins, the imported one is left out and reported (before and after applying).
@@ -111,9 +162,9 @@ export function registerImportCommands(reg: CommandRegistry, s: ImportServices):
       if (otherWorkspace && !force) throw new Error(otherWorkspace);
       const venue = s.runtime.venue;
       // « mode hybride »: untouched objects are updated, hand edits kept, live state always kept
-      const merge = <T extends { id: string }>(name: string, raw: T[], col: { get(id: string): T | undefined; put(v: unknown): T; parse(v: unknown): T }) => {
+      const merge = <T extends { id: string } & Record<string, unknown>>(name: string, raw: T[], col: { get(id: string): T | undefined; put(v: unknown): T; parse(v: unknown): T }) => {
         const incoming = raw.map((x) => col.parse(x)); // same defaults as what is stored, so fingerprints compare
-        const m = mergeImport(name, incoming as unknown as ({ id: string } & Record<string, unknown>)[], (id) => col.get(id) as unknown as ({ id: string } & Record<string, unknown>) | undefined, state[name] ?? {}, replace);
+        const m = mergeImport(name, incoming, (id) => col.get(id), state[name] ?? {}, replace);
         for (const item of m.write) col.put(item);
         state[name] = { ...(state[name] ?? {}), ...m.fingerprints };
         return { added: m.added.length, updated: m.updated.length, unchanged: m.unchanged.length, kept: m.kept, toCheck: m.toCheck };
@@ -147,8 +198,11 @@ export function registerImportCommands(reg: CommandRegistry, s: ImportServices):
   reg.register({
     name: "look.rebuild",
     title: "Reconstruire en technique",
+    titleEn: "Rebuild as a technique",
+    hints: "I",
+    changes: ["looks"],
     description:
-      "Rebuilds imported looks (exact steps) into editable parametric techniques (plat, damier, palette, creux, masques) when the recognised technique allows it and the re-rendered result matches the original (fidelity ≥ minFidelity). Dry run unless save is true; the previous version is kept in the backups.",
+      "Rebuilds imported looks (exact steps) into editable parametric techniques (plat, damier, palette, creux, masques) when the recognised technique allows it and the re-rendered result matches the original (fidelity ≥ minFidelity). Looks with a path or raw channels synced to exact colour steps are skipped with a reason. Dry run unless save is true; the previous version is kept in the backups.",
     right: "show:write",
     profiles: ["design"],
     schema: z.object({ id: z.string().optional(), minFidelity: z.number().min(0).max(1).default(0.9), save: z.boolean().default(false) }),
@@ -156,6 +210,18 @@ export function registerImportCommands(reg: CommandRegistry, s: ImportServices):
       const looks = s.runtime.looks.list().filter((l) => l.technique.kind === "pas" && (!id || l.id === id));
       const results = looks.map((l) => {
         const recognised = (l.tags.find((t) => t.startsWith("technique:")) ?? "").slice("technique:".length);
+        if (l.move?.at?.path?.syncColorSteps || l.channels?.syncColorSteps) return {
+          id: l.id,
+          name: l.name,
+          recognised,
+          fidelity: 0,
+          mirror: false,
+          accepted: false,
+          reason: say(
+            "le parcours ou les canaux bruts sont synchronisés sur les pas exacts de ce look",
+            "the path or raw channels are synced to this look’s exact colour steps",
+          ),
+        };
         const steps = (l.technique as { steps: string[][] }).steps;
         const a = rebuild(steps, recognised, false);
         const b = rebuild(steps, recognised, true);

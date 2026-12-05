@@ -5,8 +5,8 @@
  * shown (search by name, type or address, or one group's): all, none, invert, a kind of channel
  * (intensity, colours, strobe, effects), or the same channel on every fixture that has it.
  */
-import { useMemo, useState } from "react";
-import { useT } from "../App";
+import { useMemo, useState, type ReactElement } from "react";
+import { useT } from "../i18n-context";
 import type { FixtureChannels } from "./FaderEditor";
 
 export interface PickedChannel {
@@ -25,7 +25,7 @@ const SWATCH: Record<string, string> = { red: "#e5484d", green: "#30a46c", blue:
 /** Quick picks, as QLC+'s « accès rapide »: which attributes each one ticks. */
 const KINDS: Record<string, string[]> = { intensity: ["intensity"], color: ["color"], strobe: ["strobe"], effects: ["effect", "speed", "colorWheel", "other"] };
 
-export function ChannelTree({ fixtures, groups, selected, onChange }: { fixtures: FixtureChannels[]; groups: GroupLike[]; selected: PickedChannel[]; onChange: (picked: PickedChannel[]) => void }) {
+export function ChannelTree({ fixtures, groups, selected, onChange }: { fixtures: FixtureChannels[]; groups: GroupLike[]; selected: PickedChannel[]; onChange: (picked: PickedChannel[]) => void }): ReactElement {
   const t = useT();
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState("");
@@ -75,7 +75,7 @@ export function ChannelTree({ fixtures, groups, selected, onChange }: { fixtures
       <div className="row tree-tools">
         <input type="search" placeholder={t.searchNameAddress} aria-label={t.searchNameAddress} value={query} onChange={(e) => setQuery(e.target.value)} />
         <select aria-label={t.byGroup} value={group} onChange={(e) => setGroup(e.target.value)}>
-          <option value="">{t.byGroup} : —</option>
+          <option value="">{t.byGroup}{t.colon} —</option>
           {groups.map((g) => (
             <option key={g.id} value={g.id}>
               {g.name}
@@ -105,7 +105,7 @@ export function ChannelTree({ fixtures, groups, selected, onChange }: { fixtures
         ))}
         {/* the same channel on every fixture shown that has it: « Strobe » on all the bars */}
         <select aria-label={t.sameChannel} value={sameName} onChange={(e) => setSameName(e.target.value)}>
-          <option value="">{t.sameChannel} : —</option>
+          <option value="">{t.sameChannel}{t.colon} —</option>
           {names.map((n) => (
             <option key={n} value={n}>
               {n} ({shown.filter((f) => f.channels.some((c) => c.name === n)).length})

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
 import { systemContext } from "../../../src/plugins/light/commands/registry.js";
+import { inLang } from "../../../src/core/lang.js";
 import { deltaE, loadKnowledge, proposeLook } from "../../../src/plugins/light/knowledge/knowledge.js";
 import { checkCadence } from "../../../src/plugins/light/commands/selftest-commands.js";
 
@@ -28,6 +29,16 @@ describe("colour knowledge and design", () => {
     const party = proposeLook(kb, { mood: ["fête"] });
     expect(party.timing.order).to.equal("random");
     expect(proposeLook(kb, { mood: ["inconnu"] }).unknownMoods).to.deep.equal(["inconnu"]);
+  });
+
+  it("explains with the mood's accented label and in the interface language", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "light-kb-"));
+    writeFileSync(join(dir, "k.json"), JSON.stringify({ moods: { fete: { label: "Fête", colors: ["#ff0000", "#00ff00"], energy: "survolte" } } }));
+    const own = loadKnowledge(join(dir, "k.json"));
+    expect(proposeLook(own, { mood: ["fete"] }).explanation[0]).to.contain("« Fête »").and.to.contain("énergie survoltée");
+    const en = await inLang("en", async () => proposeLook(own, { mood: ["fete"] }).explanation);
+    expect(en[0]).to.contain("“Fête”").and.to.contain("high energy");
+    expect(en.join(" ")).to.not.match(/énergie|survolt/);
   });
 
   it("merges a private knowledge base keyword by keyword", () => {
@@ -132,6 +143,14 @@ describe("colour knowledge and design", () => {
       await run("rule.delete", { where: "show", id: "show-dim" });
     });
 
+    it("serves the themes with their accented labels (T14)", async () => {
+      const mk = (await run("knowledge.get", {})) as { moods: Record<string, { label?: string }> };
+      expect(mk.moods.intimite!.label).to.equal("Intimité");
+      expect(mk.moods.fete!.label).to.equal("Fête");
+      expect(mk.moods.majeste!.label).to.equal("Majesté");
+      expect(Object.values(mk.moods).every((m) => !!m.label)).to.equal(true);
+    });
+
     it("proposes then saves a look from an intention", async () => {
       const dry = (await run("look.from_intent", { name: "Adoration", canvas: "mur", mood: ["adoration"] })) as { saved: boolean };
       expect(dry.saved).to.equal(false);
@@ -173,8 +192,10 @@ describe("colour knowledge and design", () => {
       expect(refused).to.match(/canal 501 demandé/);
       await run("venue.fixture.put", { fixture: { id: "partie", name: "Partie", manufacturer: "Test", model: "Bar 4", mode: "15 Channel", universe: 2, address: 1 } });
       await run("fader.put", { fader: { id: "f1", name: "F1", channels: [{ fixture: "partie", offset: 14 }] } });
-      const removed = (await run("venue.fixture.delete", { id: "partie" })) as { usedBy: string[] }; // removed from the patch afterwards
-      expect(removed.usedBy).to.deep.equal(["fader F1"]);
+      const stillUsed = await run("venue.fixture.delete", { id: "partie" }).then(() => "ok", (e: Error) => e.message);
+      expect(stillUsed).to.match(/encore utilisé : fader de canaux « F1 »/).and.match(/force: true/);
+      const removed = (await run("venue.fixture.delete", { id: "partie", force: true })) as { usedBy: string[] }; // removed from the patch afterwards
+      expect(removed.usedBy).to.deep.equal(["fader de canaux « F1 »"]);
       await run("midi.mapping.put", { mapping: { id: "m2", input: { type: "cc", channel: 1, number: 7 }, on: { command: "group.level", args: { id: "disparu" } }, levelArg: "level" } });
       const text = ((await run("show.lint")) as { issues: { where: string; message: string }[] }).issues.map((i) => `${i.where}: ${i.message}`).join(" | ");
       expect(text).to.match(/fader f1: projecteur inconnu partie/).and.match(/mapping m2: groupe inconnu disparu/);

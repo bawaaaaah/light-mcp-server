@@ -110,3 +110,20 @@ export function stripColumns(blocks: readonly Block[]): { template: string; widt
 export function blockEdges(count: number, starts: ReadonlySet<number> = new Set()): { first: boolean; last: boolean }[] {
   return Array.from({ length: count }, (_, i) => ({ first: i === 0 || starts.has(i), last: i === count - 1 || starts.has(i + 1) }));
 }
+
+/**
+ * The canvas a partial look (gobo, dimmer) should sit on: the one that drives the most of the ticked fixtures (the
+ * current one on a tie, then the first listed). The preview reads the canvas's cells: a canvas that drives none of the
+ * look's fixtures shows hatched bars and no head.
+ */
+export function canvasCovering(canvases: readonly { id: string; render?: readonly CanvasRender[] }[], fixtures: readonly string[], current: string): string {
+  if (!fixtures.length) return current;
+  const covered = (c: { render?: readonly CanvasRender[] }): number => {
+    const driven = new Set((c.render ?? []).flatMap((r) => r.targets.map((x) => x.fixture)));
+    return fixtures.filter((f) => driven.has(f)).length;
+  };
+  const best = Math.max(0, ...canvases.map(covered));
+  if (best === 0) return current;
+  const now = canvases.find((c) => c.id === current);
+  return now && covered(now) === best ? current : canvases.find((c) => covered(c) === best)!.id;
+}

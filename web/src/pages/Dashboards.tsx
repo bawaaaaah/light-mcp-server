@@ -1,134 +1,67 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, lazy, Suspense } from "react";
-import { ApiError, can, cmd, type Role } from "../api";
-import { useT } from "../App";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { ApiError, can, cmd, lightState, type Role } from "../api";
+import { useT } from "../i18n-context";
 import { useHoverPeek } from "../components/HoverPeek";
-import { warmPeek } from "../components/LookPeek";
 import { PreviewBeforeLaunch } from "../components/PreviewBeforeLaunch";
 import { useFreezeFast, usePreviewFirst } from "../hooks/usePreviewSettings";
-import { asksBeforeLaunch } from "../preview-first";
-import { useCommandEvents, useTopic } from "../hooks/useTopic";
+import { useDomainEvents, useTopic, useTopicRead, useTopicState } from "../hooks/useTopic";
 import { useStored } from "../hooks/useStored";
-import { XyPad } from "../components/XyPad";
-import { LiveStage } from "../components/StagePlan";
-import { putInSet, SetSelect, WidgetMenu, type ExclusiveSet } from "../components/WidgetMenu";
-import { Modal } from "../components/Modal";
+import { toolsOpen, toolsStartOpen } from "../edit-tools";
+import { focusOnTouch, isTouchPrimary } from "../touch";
+import type { ZoneChip } from "../components/XyPad";
+import type { PadFixture, PadZone } from "../components/TargetPad";
+import { useTargetNames } from "../hooks/useTargets";
+import { PROJECTION_CHANGES } from "../hooks/useZoneProjection";
+import { usePositions } from "../hooks/usePositions";
+import type { FixtureFunctions } from "../fader-functions";
+import { LiveGamepad } from "../components/LiveGamepad";
+import { LiveStagePanel } from "../components/LiveStagePanel";
+import { AdvancedEditors } from "../components/AdvancedEditors";
+import { ReadAlert } from "../components/ReadAlert";
+import { putInSet, WidgetMenu, type ExclusiveSet, type TargetLists, type TargetReadStates } from "../components/WidgetMenu";
 import type { LookDraft } from "../components/LookEditor";
-// the editor only when a look is opened from the Live: the Live page stays light to load
-const LookEditor = lazy(() => import("../components/LookEditor").then((m) => ({ default: m.LookEditor })));
-const GroupEditor = lazy(() => import("../components/GroupEditor").then((m) => ({ default: m.GroupEditor })));
-const FaderEditor = lazy(() => import("../components/FaderEditor").then((m) => ({ default: m.FaderEditor })));
+import type { KnowledgeIntentions } from "../intentions";
 import type { GroupDraft } from "../components/GroupEditor";
 import type { FaderDraft } from "../components/FaderEditor";
 import { GettingStarted } from "../components/GettingStarted";
 import { RecentlyDeleted, Versions } from "../components/Versions";
-import { isHex, SWATCHES, textOn } from "../color";
+import { textOn } from "../color";
 import { pick } from "../selection";
-import { microphone } from "../audio/microphone";
+import { quoted } from "../typography";
+import { useArm } from "../hooks/useArm";
+import { useKiosk } from "../hooks/useKiosk";
+import { useEdgeAutoscroll } from "../hooks/useEdgeAutoscroll";
+import { useSongs } from "../hooks/useSongs";
+import { added, clone, colorOf, CORNERS, dragged, dropCell, holdable, holdableOffTrack, EMPTY_ROWS_BELOW, minHeight, minimal, reach, restored, settle, SUB, type Dashboard, type Drag, type Handle, type Widget, type WidgetKind } from "../dashboard-layout";
+import { alertLines, cleared, dismissed, dropReads, failed, failuresTogether, latestRead, sentence, started, type ReadList, type ReadRetry, type ReadStates } from "../list-reads";
+import type { ChannelFader, Glide, Group, LightState, Look, Tempo, SongState, WidgetEnv } from "../widgets/env";
+import { WidgetView } from "../widgets/registry";
+import { ManyEditor, WidgetEditor } from "../widgets/WidgetEditor";
+import { Palette, type PaletteItem } from "../widgets/Palette";
+import { usePointerCarry } from "../hooks/usePointerCarry";
+import { holdTouch, useLongPresses, type TouchHold } from "../components/menu";
+import { launchNotes, SubLookWarnings, type LookLaunch } from "../components/SubLookStatus";
+import { askConfirm } from "../components/AskConfirm";
+import { PHONE_QUERY } from "../media";
 
-type Kind = "look" | "group-fader" | "panic" | "blackout" | "tap" | "section" | "song-nav" | "label" | "stop-all" | "xy" | "preview" | "channel-fader" | "snapshot" | "grand-master";
-interface Widget {
-  id: string;
-  kind: Kind;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  target?: string;
-  label?: string;
-  /** Look and Blackout buttons: trigger (always on), latch (on/off), momentary (on while pressed). */
-  mode?: ButtonMode;
-  /** "#rrggbb", or "auto" (a look button takes its look's colour); absent = neutral. */
-  color?: string;
-  /** Two presses to switch on (look, Blackout, snapshot). */
-  confirm?: boolean;
-}
-type ButtonMode = "trigger" | "latch" | "momentary" | "toggle";
-interface Dashboard {
-  id: string;
-  name: string;
-  columns: number;
-  widgets: Widget[];
-}
-interface Look {
-  id: string;
-  name: string;
-  /** The colour that sums the look up (look.list), for « auto » buttons. */
-  swatch?: string;
-  active: boolean;
-  danger: boolean;
-  manualOnly: boolean;
-  tags: string[];
-}
-interface Group {
-  id: string;
-  name: string;
-  exclusive?: boolean;
-  members?: { looks: string[] };
-  master?: { level: number; mute: boolean; smoothing?: unknown };
-  limits?: { min?: number; max?: number; mode?: "clamp" | "scale" };
-  effectiveLevel: number;
-}
-interface ChannelFader {
-  id: string;
-  name: string;
-  level: number;
-  channels: unknown[];
-  smoothing?: unknown;
-}
-interface Tempo {
-  bpm: number;
-  source: string;
-  clockMissing: boolean;
-  beats: number;
-  /** MIDI clock ticks arrive (Ableton plays), followed or not. */
-  clock?: boolean;
-}
-interface SongState {
-  song?: string;
-  section?: string;
-}
+/** How long the failed reads of one refresh wait for each other before they are said (ms). */
+const FAILURES_TOGETHER_MS = 150;
+/** What changes the target pads' plan and the zone chips: the fixtures, the zones (T24, T27). */
+const TARGET_STAGE_CHANGES = PROJECTION_CHANGES;
+/** How long « Annuler » stays offered after a widget is removed from the Live (ms). */
+const REMOVED_UNDO_MS = 10_000;
+/** How far a finger may slide and still have its lift followed by a click, as browsers allow a tap (px). */
+const TAP_SLOP_PX = 20;
 
-/** A grid cell is split in quarters, so a widget can sit between the lines of the magnetic grid. */
-const SUB = 4;
-/** How long an « À confirmer » button waits for its second press. */
-const CONFIRM_MS = 3000;
-type Handle = "move" | "nw" | "ne" | "sw" | "se";
-const CORNERS: Handle[] = ["nw", "ne", "sw", "se"];
-
-/** A widget dropped onto others pushes them down (in cascade), as in a classic dashboard editor. */
-function settle<T extends { id: string; x: number; y: number; w: number; h: number }>(widgets: T[], movedId: string): T[] {
-  const ws = widgets.map((w) => ({ ...w }));
-  const overlap = (a: T, b: T) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-  const queue = [movedId];
-  for (let guard = 0; queue.length && guard < 1000; guard++) {
-    const id = queue.shift();
-    const a = ws.find((w) => w.id === id);
-    if (!a) continue;
-    for (const b of ws) {
-      if (b.id !== a.id && overlap(a, b)) {
-        b.y = a.y + a.h;
-        queue.push(b.id);
-      }
-    }
-  }
-  return ws;
-}
-
-const KINDS: Kind[] = ["look", "group-fader", "grand-master", "section", "snapshot", "panic", "blackout", "tap", "stop-all", "song-nav", "label", "xy", "preview", "channel-fader"];
-/** What a palette chip drops: a kind of widget, possibly already bound (a look, a snapshot). */
-const DRAG_TYPE = "application/x-light-widget";
-const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
-const SIZE: Partial<Record<Kind, { w: number; h: number }>> = { "group-fader": { w: 1, h: 4 }, "grand-master": { w: 1, h: 4 }, "channel-fader": { w: 1, h: 4 }, xy: { w: 3, h: 4 }, preview: { w: 6, h: 4 } };
-
-export function DashboardsPage({ role }: { role: Role }) {
+export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role: Role; gamepadGeneration?: string; gamepadShow?: string }): ReactElement {
   const t = useT();
   /** A control whose command the role may not run is shown, greyed, rather than refused on use. */
   const may = (right: string) => can(role, right);
   const locked = (right: string) => (may(right) ? {} : { disabled: true, title: t.noRight });
-  // A phone gets 4 columns and the widgets in reading order (a 12-column layout would crush them).
-  const [narrow, setNarrow] = useState(() => window.matchMedia?.("(max-width: 600px)").matches ?? false);
+  // A phone, upright or sideways, gets its own columns and the widgets in reading order (a 12-column layout would crush them).
+  const [narrow, setNarrow] = useState(() => window.matchMedia?.(PHONE_QUERY).matches ?? false);
   useEffect(() => {
-    const mq = window.matchMedia?.("(max-width: 600px)");
+    const mq = window.matchMedia?.(PHONE_QUERY);
     if (!mq) return;
     const on = () => setNarrow(mq.matches);
     mq.addEventListener("change", on);
@@ -136,17 +69,44 @@ export function DashboardsPage({ role }: { role: Role }) {
   }, []);
   const editor = may("show:write");
   /** The dashboards this role sees (role.dashboards), all when it names none. */
-  const mine = (list: Dashboard[]) => (role.dashboards?.length ? list.filter((d) => role.dashboards!.includes(d.id)) : list);
+  const mine = (list: Dashboard[]) => (role.dashboards?.length ? list.filter((d) => role.dashboards!.includes(d.id)) : list).map(minimal);
   const [dashboards, setDashboards] = useState<Dashboard[]>([]);
   const [current, setCurrent] = useState(0);
   const [looks, setLooks] = useState<Look[]>([]);
+  // the intentions, to say a look's ambiance: tags by label (T15b)
+  const [knowledge, setKnowledge] = useState<KnowledgeIntentions | null>(null);
+  const readKnowledge = useCallback(() => void cmd<KnowledgeIntentions>("knowledge.get").then(setKnowledge).catch(() => undefined), []);
+  useEffect(readKnowledge, [readKnowledge]);
+  useDomainEvents(["intentions", "show"], readKnowledge);
   const [groups, setGroups] = useState<Group[]>([]);
   const [faders, setFaders] = useState<ChannelFader[]>([]);
+  /** The patch's channels and their named ranges: a channel fader on a channel cut into functions shows them beside its track (T6). */
+  const [fixtureChannels, setFixtureChannels] = useState<FixtureFunctions[]>([]);
+  const readChannels = useCallback(() => void cmd<FixtureFunctions[]>("venue.fixture.channels").then(setFixtureChannels, () => undefined), []);
+  useEffect(readChannels, [readChannels]);
+  useDomainEvents(["patch", "show"], readChannels);
   const [snapshots, setSnapshots] = useState<{ id: string; name: string }[]>([]);
-  const [edit, setEdit] = useState(false);
+  /** The show's 3D targets (T24), their names only: the menus (each pad reads its own target). */
+  const { names: targets, loaded: targetsLoaded } = useTargetNames();
+  /** The show's named positions (T32): their buttons, menus and colours. */
+  const { positions, loaded: positionsLoaded } = usePositions();
+  const positionColor = (id: string | undefined) => positions.find((x) => x.id === id)?.color;
+  /** Folders named ahead (show.folder.create): offered in the look editor like the Show page does. */
+  const [namedFolders, setNamedFolders] = useState<string[]>([]);
+  const [edit, setEditState] = useState(false);
+  /**
+   * Where the page was when edit mode was entered or left. WebKit (Safari, the iPad) sends the page back to the top when
+   * the grid's scroller changes its layout for editing (display: flex, styles.css): it is put back before the first
+   * paint. Leaving, what comes under the grid (« Pour commencer ») may come a moment later: until the page is tall
+   * enough again (a second at most), it is put back as it grows, unless the user meanwhile scrolls or presses something.
+   */
+  const scrollAtSwitch = useRef<number | null>(null);
+  const setEdit = (on: boolean) => {
+    scrollAtSwitch.current = window.scrollY;
+    setEditState(on);
+  };
   const [paletteSearch, setPaletteSearch] = useState("");
-  // Full screen to play: no side bar, no top bar, only the dashboards.
-  const [kiosk, setKiosk] = useState(false);
+  const { kiosk, toggleKiosk } = useKiosk();
   /** The show on the stage plan above the buttons, as it goes out (rehearsing without the kit): remembered by this browser. */
   const [stageShown, setStageShown] = useState<boolean>(() => {
     try {
@@ -166,7 +126,42 @@ export function DashboardsPage({ role }: { role: Role }) {
   // The bar always stays in view while the page scrolls; pinned, the stage (Live) or the edit tools
   // stay with it, both remembered by this browser.
   const [stagePinned, setStagePinned] = useStored("liveStagePinned", false);
-  const [toolsPinned, setToolsPinned] = useStored("dashboardToolsPinned", true);
+  const [toolsPinned, setToolsPinned] = useStored("dashboardToolsPinned", !narrow);
+  /**
+   * The edit tools (the dashboard's name, settings and palette) open or folded under « Outils »: the choice kept on this
+   * device, null until one is made; then a computer opens them, and a touch screen's window decides each time edit mode
+   * opens (edit-tools.ts), measured open.
+   */
+  const [toolsChoice, setToolsChoice] = useStored<boolean | null>("dashboardToolsOpen", null);
+  const [toolsAuto, setToolsAuto] = useState<boolean | null>(null);
+  const toolsRef = useRef<HTMLDivElement>(null);
+  /**
+   * A finger points here (tablet, phone): the tools may start folded, and the dashboard's settings fold with them. Read
+   * again as each edit starts (a tablet docked to a mouse meanwhile), never while editing: nothing moves mid-edit.
+   */
+  const [touch, setTouch] = useState(() => isTouchPrimary());
+  const editStarted = useRef(false);
+  /**
+   * The fingers down on the grid while editing, wherever they landed (an empty cell, the scroll strip, a widget), each
+   * until it lifts: « Outils » waits for them, as it waits for a held widget. A set by pointer, so a widget's press is
+   * never counted twice.
+   */
+  const gridFingers = useRef(new Set<number>());
+  const onGridFinger = (e: React.PointerEvent) => {
+    if (!edit || e.pointerType !== "touch") return;
+    const id = e.pointerId;
+    gridFingers.current.add(id);
+    const lifted = (u: PointerEvent) => {
+      if (u.pointerId !== id) return;
+      gridFingers.current.delete(id);
+      window.removeEventListener("pointerup", lifted, true);
+      window.removeEventListener("pointercancel", lifted, true);
+    };
+    window.addEventListener("pointerup", lifted, true);
+    window.addEventListener("pointercancel", lifted, true);
+  };
+  /** « Outils » just opened them: shown where they are when they scroll with the page (not pinned). */
+  const revealTools = useRef(false);
   /** The beams on the Live's stage, and a look's colours on hovering its button: both can be left out. */
   const [stageBeams, setStageBeams] = useStored("liveStageBeams", true);
   const [hoverPeekOn, setHoverPeekOn] = useStored("lookHoverPeek", true);
@@ -177,17 +172,6 @@ export function DashboardsPage({ role }: { role: Role }) {
   const [previewing, setPreviewing] = useState<{ id: string; name: string; fire: () => void } | null>(null);
   /** A mouse to hover with: a touch screen has no hover preview, nor its switch. */
   const [mouse] = useState(() => window.matchMedia?.("(hover: hover)").matches ?? true);
-  /** The stage folded in place: its row stays, to open it again where it was. */
-  const [stageFolded, setStageFolded] = useStored("liveStageFolded", false);
-  /** The pinned stage's height, dragged by its bottom edge (px); none: up to 42 % of the window. */
-  const [stageHeight, setStageHeight] = useStored<number | null>("liveStageHeight", null);
-  const [draggedHeight, setDraggedHeight] = useState<number | null>(null);
-  const stagePanel = useRef<HTMLElement>(null);
-  const resize = useRef<{ y0: number; h0: number } | null>(null);
-  /** Never so small it vanishes, never the whole window. */
-  const fitHeight = (h: number) => Math.round(Math.min(Math.max(h, 80), window.innerHeight * 0.75));
-  const pinnedHeight = stagePinned ? (draggedHeight ?? (stageHeight === null ? undefined : fitHeight(stageHeight))) : undefined;
-  const drawnHeight = () => stagePanel.current?.querySelector(".plan-scroll:not([hidden]) svg, .stage-3d canvas")?.getBoundingClientRect().height ?? 200;
   const pinned = edit ? toolsPinned : stageShown && stagePinned;
   // what stays in view (the bar, or all that is pinned) is left out when the page brings something
   // into view (keyboard focus, find in page), so nothing lands under it (--live-top)
@@ -203,55 +187,28 @@ export function DashboardsPage({ role }: { role: Role }) {
       root.style.removeProperty("--live-top");
     };
   }, [pinned]);
-  useEffect(() => {
-    document.body.classList.toggle("kiosk", kiosk);
-    const out = () => !document.fullscreenElement && setKiosk(false);
-    document.addEventListener("fullscreenchange", out);
-    return () => {
-      document.removeEventListener("fullscreenchange", out);
-      document.body.classList.remove("kiosk");
-    };
-  }, [kiosk]);
-  // a tablet left on the Live must not fall asleep mid-service: full screen keeps the screen awake
-  // (Screen Wake Lock, where the browser allows it: HTTPS or localhost)
-  useEffect(() => {
-    if (!kiosk) return;
-    type Sentinel = { release(): Promise<void> };
-    const nav = navigator as Navigator & { wakeLock?: { request(type: "screen"): Promise<Sentinel> } };
-    let lock: Sentinel | undefined;
-    let stop = false;
-    const take = () => {
-      if (stop || document.visibilityState !== "visible" || !nav.wakeLock) return;
-      void nav.wakeLock.request("screen").then(
-        (l) => (stop ? void l.release() : (lock = l)),
-        () => undefined,
-      );
-    };
-    take();
-    document.addEventListener("visibilitychange", take); // the browser drops the lock when the page hides: taken again on return
-    return () => {
-      stop = true;
-      document.removeEventListener("visibilitychange", take);
-      void lock?.release().catch(() => undefined);
-    };
-  }, [kiosk]);
-  const toggleKiosk = () => {
-    if (kiosk) {
-      if (document.fullscreenElement) void document.exitFullscreen?.();
-      setKiosk(false);
-    } else {
-      void document.documentElement.requestFullscreen?.().catch(() => undefined);
-      setKiosk(true);
-    }
-  };
   /** Layout undo / redo while editing (⌘Z, ⇧⌘Z); a whole drag is one step. */
   const past = useRef<Dashboard[]>([]);
   const future = useRef<Dashboard[]>([]);
   const dragging = useRef(false);
   /** The widgets selected while editing: one gets the full panel, several the panel for all of them. */
   const [selection, setSelection] = useState<string[]>([]);
-  const selected = selection.length === 1 ? selection[0]! : null;
   const setSelected = (id: string | null) => setSelection(id ? [id] : []);
+  /**
+   * How many fingers are down on widgets while editing (each until it lifts and its click has come, `holdTouch`). The
+   * panel of the selected widget stays as it was while there is one: put in above the grid at a press, it would push the
+   * grid down and come under a finger, and iOS would select its words or hand it the finger's click (its label focused).
+   */
+  const [fingers, setFingers] = useState(0);
+  const fingerDown = fingers > 0;
+  /**
+   * The presses of the fingers on widgets while editing, by pointer (a move or a selecting tap): the one a browser's own
+   * menu opens from is marked, and the dragging finger's drop far away ends its own at once (no click follows a move).
+   */
+  const [editHolds] = useState(() => new Map<number, TouchHold>());
+  /** The selection the panel shows: the selection itself, held as it was while a finger is down. */
+  const [panelSelection, setPanelSelection] = useState<string[]>(selection);
+  if (!fingerDown && panelSelection !== selection) setPanelSelection(selection);
   /** The last widget clicked: the corner a Shift+click frames from. */
   const anchor = useRef<string | undefined>(undefined);
   /** A tablet has no Ctrl nor Shift: each tap adds (add) or frames from the last one (frame). */
@@ -263,12 +220,14 @@ export function DashboardsPage({ role }: { role: Role }) {
   // a DCA's or a channel fader's whole editor, from the « Advanced » of a widget's menu
   const [editingGroup, setEditingGroup] = useState<GroupDraft | null>(null);
   const [editingFader, setEditingFader] = useState<FaderDraft | null>(null);
+  /** The widget whose menu opened an editor (« Avancé »): the menu is gone by then, so the focus goes back to the widget. */
+  const advancedFrom = useRef<string | null>(null);
   /**
    * A finger has no right button: a long press opens the same menu on a tablet. Not on what one
-   * holds or drags anyway (momentary buttons, faders, the XY pad); the click that ends it is eaten.
+   * holds or drags anyway (momentary buttons, faders, the XY pad); each finger on its own, the click that ends it eaten
+   * wherever it lands (useLongPresses, holdTouch: the menu opens under the finger).
    */
-  const press$ = useRef<{ timer: number; x: number; y: number; fired: boolean } | null>(null);
-  const LONG_PRESS_MS = 600;
+  const presses = useLongPresses();
 
   // ---- layout editing: drag to move, corners to resize, on a grid of quarter cells
   /** Magnetic grid: moves and sizes go by whole cells; off, by quarters. Remembered by this browser. */
@@ -289,99 +248,202 @@ export function DashboardsPage({ role }: { role: Role }) {
   };
   const step = snap ? 1 : 1 / SUB;
   const gridRef = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ id: string; mode: Handle; x0: number; y0: number; w0: number; h0: number; px: number; py: number; cw: number; rh: number } | null>(null);
+  const drag = useRef<Drag | null>(null);
+  /**
+   * The layout when the held widget was taken: what Escape (or a lost release) gives back, and the one step a drop
+   * leaves to undo. Nothing goes into the history before the drop: a drag called off leaves undo and redo as they were.
+   */
+  const dragBefore = useRef<Dashboard | null>(null);
+  /**
+   * Where the grid was on screen at the drag's first move: the page scrolling under a still pointer moves the widget
+   * too. Not at the press: choosing a widget opens its panel in the pinned tools, and the page follows them.
+   */
+  const gridAt = useRef<{ left: number; top: number } | null>(null);
+  /** A widget is held (moved or resized): near an edge, what holds the grid scrolls (edge-autoscroll.ts). */
+  const [holding, setHolding] = useState(false);
+  /**
+   * The grid's height while a widget is held, in rows: as at rest (the lowest widget and the 8 rows under it), fixed.
+   * The rows shown under the widgets would otherwise follow the held one down, and the page would scroll 8 rows past it.
+   */
+  const [heldRows, setHeldRows] = useState(0);
+  /** The pointer that pressed the held widget: the one the scroll follows. */
+  const heldPointer = useRef<number | undefined>(undefined);
+  useEdgeAutoscroll(gridRef, holding, { onCancel: () => cancelDrag(), pointerId: heldPointer.current });
+  /** The held pointer went farther than a tap's tolerance from where it pressed: no click will follow its lift. */
+  const dragFar = useRef(false);
   const startDrag = (e: React.PointerEvent, w: Widget, mode: Handle) => {
     const grid = gridRef.current;
     if (!edit || !grid || !dash || e.button !== 0) return;
+    if (e.pointerType === "touch") {
+      // every finger, a selecting tap (« ＋ Sélection ») too: the panel waits for them all to lift, and nothing is
+      // selected nor offered under them (holdTouch)
+      const id = e.pointerId;
+      setFingers((n) => n + 1);
+      const hold = holdTouch(id, () => {
+        setFingers((n) => Math.max(0, n - 1));
+        if (editHolds.get(id) === hold) editHolds.delete(id);
+      });
+      editHolds.set(id, hold);
+    }
     if (mode === "move" && (e.shiftKey || e.metaKey || e.ctrlKey || touchPick)) return; // a selecting click, not a move
     e.stopPropagation();
+    if (drag.current) return; // another pointer holds a widget: this one does not take it over
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
     const cw = grid.getBoundingClientRect().width / dash.columns;
     const rh = Number.parseFloat(getComputedStyle(grid).gridAutoRows) * SUB;
-    drag.current = { id: w.id, mode, x0: w.x, y0: w.y, w0: w.w, h0: w.h, px: e.clientX, py: e.clientY, cw, rh };
-    remember();
-    dragging.current = true;
+    drag.current = { id: w.id, mode, x0: w.x, y0: w.y, w0: w.w, h0: w.h, px: e.clientX, py: e.clientY, cw, rh, minH: minHeight(w.kind), ...reach(dash.widgets, w.id) };
+    dragBefore.current = clone(dash);
+    heldPointer.current = e.pointerId;
+    dragFar.current = false;
+    gridAt.current = null; // measured at the first move
+    setHeldRows(dash.widgets.reduce((m, c) => Math.max(m, c.y + c.h), 0) + EMPTY_ROWS_BELOW);
+    setHolding(true);
+    dragging.current = true; // no undo step while held: one at the drop, if the widget moved
     setSelected(w.id);
   };
+  /** Whether a pointer event is not the held pointer's (another finger on the grid moves nothing, ends nothing). */
+  const notHolder = (e: React.PointerEvent) => drag.current !== null && e.pointerId !== heldPointer.current;
   const moveDrag = (e: React.PointerEvent) => {
     const g = drag.current;
-    if (!g || !dash) return;
-    const q = (v: number) => Math.round(v / step) * step;
-    const dx = (e.clientX - g.px) / g.cw;
-    const dy = (e.clientY - g.py) / g.rh;
-    let { x0: x, y0: y, w0: w, h0: h } = g;
-    if (g.mode === "move") {
-      x = q(g.x0 + dx);
-      y = q(g.y0 + dy);
-    } else {
-      if (g.mode.includes("e")) w = q(g.w0 + dx);
-      if (g.mode.includes("s")) h = q(g.h0 + dy);
-      if (g.mode.includes("w")) {
-        x = Math.min(q(g.x0 + dx), g.x0 + g.w0 - step);
-        w = g.w0 + g.x0 - x;
-      }
-      if (g.mode.includes("n")) {
-        y = Math.min(q(g.y0 + dy), g.y0 + g.h0 - step);
-        h = g.h0 + g.y0 - y;
-      }
-    }
-    w = Math.max(step, Math.min(w, dash.columns));
-    h = Math.max(step, h);
-    x = Math.max(0, Math.min(x, dash.columns - w));
-    y = Math.max(0, y);
+    const grid = gridRef.current;
+    if (!g || !dash || !grid || notHolder(e)) return;
+    if (Math.hypot(e.clientX - g.px, e.clientY - g.py) > TAP_SLOP_PX) dragFar.current = true;
+    // read against the grid where it is now: scrolled since the press, the pointer stands over another cell
+    const at = grid.getBoundingClientRect();
+    const from = (gridAt.current ??= { left: at.left, top: at.top });
+    const { x, y, w, h } = dragged(g, e.clientX - (at.left - from.left), e.clientY - (at.top - from.top), step, dash.columns);
     const cur = dash.widgets.find((c) => c.id === g.id);
     if (cur && (cur.x !== x || cur.y !== y || cur.w !== w || cur.h !== h)) updateWidget(g.id, { x, y, w, h });
   };
-  const endDrag = () => {
+  const endDrag = (e: React.PointerEvent) => {
+    if (notHolder(e)) return;
     const g = drag.current;
+    const before = dragBefore.current;
     drag.current = null;
+    dragBefore.current = null;
+    setHolding(false);
     if (g) update((d) => ({ ...d, widgets: settle(d.widgets, g.id) }));
+    // the whole drag, one step to undo, kept at the drop: and only if the widget moved
+    const cur = g && dash?.widgets.find((c) => c.id === g.id);
+    if (g && before && cur && (cur.x !== g.x0 || cur.y !== g.y0 || cur.w !== g.w0 || cur.h !== g.h0)) {
+      past.current.push(before);
+      if (past.current.length > 100) past.current.shift();
+      future.current = [];
+    }
+    // dropped by the finger that held it, far from where it pressed: no click follows, the panel need not wait for one.
+    // A small slide (within a tap's tolerance) is followed by a click: the panel waits for it, or it would take it
+    if (g && e.type === "pointerup" && dragFar.current) editHolds.get(e.pointerId)?.end();
     dragging.current = false;
   };
-  const holdable = (w: Widget) => (w.kind === "look" || w.kind === "blackout" ? (w.mode ?? "latch") !== "momentary" : ["section", "label", "stop-all", "tap", "song-nav", "snapshot"].includes(w.kind));
+  /** Escape, a lost release or ⌘Z while a widget is held: it goes back where it was; undo and redo stay as they were. */
+  const cancelDrag = () => {
+    const before = dragBefore.current;
+    drag.current = null;
+    dragBefore.current = null;
+    setHolding(false);
+    dragging.current = false;
+    if (before) replaceCurrent(before);
+  };
   const [error, setError] = useState("");
-  const state = useTopic<{ blackout: boolean; panicUndo?: boolean; grandMaster?: number; grandMasterSmoothed?: boolean } | null>("light:state", null);
+  /** The widget removed by « Retirer du dashboard », and where: the removal is said, and the widget can be given back. */
+  const [removed, setRemoved] = useState<{ dashboard: string; widget: Widget } | null>(null);
+  /** The pointer is on the message, or the user put the focus on it: its time does not run down under the finger. */
+  const [messageHeld, setMessageHeld] = useState(false);
+  /** What a launch said (not an error), shown in the status line for a while. */
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    if (!note || messageHeld) return;
+    const timer = window.setTimeout(() => setNote(""), 8000);
+    return () => window.clearTimeout(timer);
+  }, [note, messageHeld]);
+  /** « Annuler » took the focus by itself: that is not the user holding the message. */
+  const focusGiven = useRef(false);
+  const undoButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!removed || messageHeld) return;
+    const timer = window.setTimeout(() => setRemoved(null), REMOVED_UNDO_MS);
+    return () => window.clearTimeout(timer);
+  }, [removed, messageHeld]);
+  const state = useTopicRead<LightState | null>("light:state", lightState, null);
   // the grand master as dragged, until the server says it (a fader must not jump back mid-gesture)
   const [gm, setGm] = useState<number | null>(null);
   useEffect(() => setGm(null), [state?.grandMaster]);
   const tempo = useTopic<Tempo | null>("light:tempo", null);
   // smoothed faders on their way: the level really sent, drawn as a ghost bar (groups-masters.md, « Lissage »)
   const glide = useTopic<Glide>("light:glide", { groups: {}, faders: {} });
-  const mic = useSyncExternalStore(microphone.subscribe, () => microphone.state);
-  // the tempo heard in the room: followed while the microphone is on, a manual tempo again after
-  const toggleMic = () => {
-    if (!mic.on) void microphone.start(({ bpm, beatAgoMs }) => void run("tempo.set", { bpm, source: "audio", ...(beatAgoMs !== undefined ? { beatAgoMs } : {}) }));
-    else {
-      microphone.stop();
-      if (tempo?.source === "audio") void run("tempo.set", { source: "manual" });
-    }
-  };
-  // the tempo typed by hand: the field keeps what is typed while it has the focus (the live tempo
-  // would overwrite it), then sets it — a manual tempo, the microphone off
-  const [bpmDraft, setBpmDraft] = useState<{ id: string; value: string; typed: boolean } | null>(null);
-  const bpmCancelled = useRef(false);
-  const setBpmByHand = (value: string) => {
-    const typed = bpmDraft?.typed && !bpmCancelled.current;
-    bpmCancelled.current = false;
-    setBpmDraft(null);
-    const bpm = Number(value.replace(",", "."));
-    if (!typed || !(bpm >= 20 && bpm <= 400)) return; // left untouched, or Escape: nothing sent
-    if (mic.on) microphone.stop();
-    void run("tempo.set", { bpm: Math.round(bpm * 10) / 10, source: "manual" });
-  };
-  const song = useTopic<SongState>("light:song", {});
+  const song = useTopicState<SongState>("light:song", "song.state", {});
+  const songsRead = useSongs();
+  const songs = songsRead.songs;
 
-  const refresh = useCallback(() => {
-    void cmd<Look[]>("look.list", { brief: true }).then(setLooks).catch(() => undefined);
-    void cmd<Group[]>("group.list").then(setGroups).catch(() => undefined);
-    void cmd<ChannelFader[]>("fader.list").then(setFaders).catch(() => undefined);
-    void cmd<{ id: string; name: string }[]>("snapshot.list").then(setSnapshots).catch(() => undefined);
+  // a late answer arriving after a newer read of the same list must not rewrite the widgets with a
+  // mid-glide snapshot (a thumb left at 20 % while the fader sits at 80 %): per list, only the last read wins
+  const reads = useRef({ looks: 0, groups: 0, faders: 0, snapshots: 0, folders: 0 });
+  /** The lists read at least once: before, a widget's target is not said « introuvable » (the list is only empty). */
+  const [listsRead, setListsRead] = useState({ looks: false, groups: false, faders: false, snapshots: false });
+  /**
+   * Each list's read under way, and its failure (twice) said until it is read: its own, not the page's other errors
+   * (list-reads.ts: `started`, `failed`, `cleared`, `dismissed`).
+   */
+  const [readStates, setReadStates] = useState<ReadStates>({});
+  /** The one way a read list is written: kept, and marked read. */
+  const [applyRead] = useState(() => {
+    const done = (list: ReadList) => setReadStates((s) => cleared(s, list));
+    const readOnce = (list: keyof typeof listsRead) => (setListsRead((r) => (r[list] ? r : { ...r, [list]: true })), done(list));
+    return {
+      folders: (s: { folders: string[] }) => (setNamedFolders(s.folders ?? []), done("folders")),
+      looks: (v: Look[]) => (setLooks(v), readOnce("looks")),
+      groups: (v: Group[]) => (setGroups(v), readOnce("groups")),
+      faders: (v: ChannelFader[]) => (setFaders(v), readOnce("faders")),
+      snapshots: (v: { id: string; name: string }[]) => (setSnapshots(v), readOnce("snapshots")),
+    };
+  });
+  /**
+   * A read that fails twice is said, per list (and the list stays as it was). The failures of one refresh come one by
+   * one: they are said together, once the others have had a moment to fail too, so the alert is announced once.
+   */
+  const [together] = useState(() => failuresTogether((batch) => setReadStates((s) => batch.reduce((next, [l, message]) => failed(next, l, message), s)), { delayMs: FAILURES_TOGETHER_MS }));
+  useEffect(() => () => together.cancel(), [together]);
+  const [retry] = useState<ReadRetry>(() => ({ failures: together }));
+  // the page leaving (a logout, another page): no read applied, retried or said after it, nor started by a late refresh
+  const gone = useRef(false);
+  useEffect(() => {
+    const counters = reads.current; // one object for the page's life, its counts change
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      dropReads(counters);
+    };
   }, []);
+  /** Reads one list: under way until it is read or said failed (a read overtaken by a newer one leaves it to that one). */
+  const [readList] = useState(() =>
+    function readOne<T>(list: ReadList, read: () => Promise<T>, apply: (v: T) => void): void {
+      if (gone.current) return;
+      setReadStates((s) => started(s, list));
+      latestRead(reads.current, list, read, apply, retry);
+    });
+  const readGroups = useCallback(() => readList("groups", () => cmd<Group[]>("group.list"), applyRead.groups), [applyRead, readList]);
+  const refresh = useCallback(() => {
+    readList("looks", () => cmd<Look[]>("look.list", { brief: true }), applyRead.looks);
+    readGroups();
+    readList("faders", () => cmd<ChannelFader[]>("fader.list"), applyRead.faders);
+    readList("snapshots", () => cmd<{ id: string; name: string }[]>("snapshot.list"), applyRead.snapshots);
+    readList("folders", () => cmd<{ folders: string[] }>("show.settings"), applyRead.folders);
+  }, [applyRead, readGroups, readList]);
   useEffect(() => {
     refresh();
     void cmd<Dashboard[]>("dashboard.list").then((l) => setDashboards(mine(l))).catch((e: Error) => setError(e.message));
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `mine` is a new closure on every render; the list is filtered once, when the page opens (the role does not change under it)
   }, [refresh]);
-  useCommandEvents(["look.", "group.", "fader.", "panic", "import.", "selftest.", "song.", "setlist.", "snapshot.", "show.autopresets"], refresh);
+  useDomainEvents(["looks", "playback", "canvases", "groups", "faders", "settings", "snapshots", "songs", "show"], refresh);
+  // an effective level read while the group still glided is stale (a fader left at 5 % kept showing
+  // the 43 % it had half-way there): the topic announces the gliders still running, so a group that
+  // leaves it has landed — read its effective level then, not once the last glide of the page ended
+  const glided = useRef<string[]>([]);
+  useEffect(() => {
+    const now = Object.keys(glide.groups);
+    if (glided.current.some((id) => !now.includes(id))) readGroups();
+    glided.current = now;
+  }, [glide.groups, readGroups]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
@@ -404,12 +466,33 @@ export function DashboardsPage({ role }: { role: Role }) {
   });
 
   // a rule may ask before a look is launched (onViolation: confirm): the question, then again with the yes
-  const run = (name: string, args: unknown = {}): Promise<unknown> =>
-    cmd(name, args).catch((e: ApiError | Error) => {
-      if (e instanceof ApiError && e.detail?.confirm && confirm(e.message)) return run(name, { ...(args as object), confirm: true });
-      setError(e.message);
-    });
+  const run = (name: string, args: unknown = {}): Promise<unknown> => {
+    return cmd(name, args).then(
+      // what the server says of a launch (a partial look that nothing lights, a conflict): information, not an error
+      (done) => (name === "look.go" && setNote(launchNotes(done as LookLaunch, t.subLooks).join(" · ")), done),
+      async (e: ApiError | Error) => {
+        if (e instanceof ApiError && e.detail?.confirm && (await askConfirm(t, e.message))) return run(name, { ...(args as object), confirm: true });
+        setError(e.message);
+      },
+    );
+  };
   const dash = dashboards[current];
+  // the target pads' plan (T24): the venue's fixtures and zones, read once for all of them, only when there is one; the
+  // XY pads' zone chips (T27, lot 4) read the same zones
+  const hasTargetPad = Boolean(dash?.widgets.some((w) => w.kind === "target" || w.kind === "xy" || w.kind === "zones"));
+  const [targetStage, setTargetStage] = useState<{ fixtures: PadFixture[]; zones: PadZone[] }>({ fixtures: [], zones: [] });
+  const hasTargetPadRef = useRef(hasTargetPad);
+  hasTargetPadRef.current = hasTargetPad;
+  // stable: useDomainEvents keeps the function it was first given
+  const readTargetStage = useCallback(() => {
+    if (!hasTargetPadRef.current) return;
+    void Promise.all([cmd<PadFixture[]>("venue.fixture.list"), cmd<PadZone[]>("stage.zone.list")]).then(([fixtures, zones]) => setTargetStage({ fixtures, zones }), () => undefined);
+  }, []);
+  useEffect(readTargetStage, [readTargetStage, hasTargetPad]);
+  // what changes the fixtures or the zones (the same as a head's projected zones, stage.zone.project)
+  useDomainEvents(TARGET_STAGE_CHANGES, readTargetStage);
+  /** The aiming zones, as chips under the group pads (T27, lot 4). */
+  const zoneChips = useMemo<ZoneChip[]>(() => targetStage.zones.flatMap((z) => (z.aim ? [{ id: z.id, name: z.name, color: z.aim.color }] : [])), [targetStage.zones]);
   const lookById = useMemo(() => new Map(looks.map((l) => [l.id, l])), [looks]);
   // a look deleted while its sheet is open: forget it, or a look put back under the same id would bring the sheet back
   useEffect(() => {
@@ -420,7 +503,7 @@ export function DashboardsPage({ role }: { role: Role }) {
   const setOf = (look: string | undefined) => sets.find((g) => look !== undefined && g.looks.includes(look));
   const groupById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
 
-  /** Keeps the layout as it is, before a change (undo); a drag remembers once, at its start. */
+  /** Keeps the layout as it is, before a change (undo); a drag remembers once, at its first change of geometry. */
   const remember = () => {
     if (!dash) return;
     past.current.push(clone(dash));
@@ -429,12 +512,14 @@ export function DashboardsPage({ role }: { role: Role }) {
   };
   const replaceCurrent = (next: Dashboard) => setDashboards((ds) => ds.map((d, i) => (i === current ? next : d)));
   const undo = () => {
+    if (drag.current) return cancelDrag(); // ⌘Z while a widget is held undoes that gesture, no earlier step
     const prev = past.current.pop();
     if (!prev || !dash) return;
     future.current.push(clone(dash));
     replaceCurrent(prev);
   };
   const redo = () => {
+    if (drag.current) return; // nothing to redo over a gesture under way
     const next = future.current.pop();
     if (!next || !dash) return;
     past.current.push(clone(dash));
@@ -444,7 +529,27 @@ export function DashboardsPage({ role }: { role: Role }) {
     if (edit && !dragging.current) remember();
     setDashboards((ds) => ds.map((d, i) => (i === current ? fn(d) : d)));
   };
-  const updateWidget = (id: string, patch: Partial<Widget>) => update((d) => ({ ...d, widgets: d.widgets.map((w) => (w.id === id ? { ...w, ...patch } : w)) }));
+  /**
+   * A change made from the panel: always a step of its own to undo. Made while a finger holds a widget, it goes into what
+   * that gesture would go back to as well: calling the gesture off then undoes only the gesture, and its drop, if the
+   * widget moved, is the next step to undo after this one.
+   */
+  const updateFromPanel = (fn: (d: Dashboard) => Dashboard) => {
+    const before = dragBefore.current;
+    if (!edit || !before) return update(fn);
+    past.current.push(before);
+    if (past.current.length > 100) past.current.shift();
+    future.current = [];
+    dragBefore.current = fn(before);
+    setDashboards((ds) => ds.map((d, i) => (i === current ? fn(d) : d)));
+  };
+  const updateWidget = (id: string, patch: Partial<Widget>) => {
+    // nothing changes (an arrow at its limit): no step to undo
+    const now = dash?.widgets.find((w) => w.id === id);
+    if (now && (Object.keys(patch) as (keyof Widget)[]).every((k) => now[k] === patch[k])) return;
+    updateWidgetNow(id, patch);
+  };
+  const updateWidgetNow = (id: string, patch: Partial<Widget>) => update((d) => ({ ...d, widgets: d.widgets.map((w) => (w.id === id ? { ...w, ...patch } : w)) }));
   /** A change from the right-click menu: applied and saved at once (no edit mode needed). */
   const persist = (fn: (d: Dashboard) => Dashboard) => {
     if (!dash) return;
@@ -463,24 +568,87 @@ export function DashboardsPage({ role }: { role: Role }) {
       })
       .catch((e: Error) => setError(e.message));
   /** A new widget: where it is dropped (what is under it goes down), or under the others. */
-  const addWidget = (kind: Kind, at?: { x: number; y: number }, target?: string) => {
+  const addWidget = (kind: WidgetKind, at?: { x: number; y: number }, target?: string) => {
     if (!dash) return;
-    const size = SIZE[kind] ?? { w: 2, h: 1 };
-    const y = at?.y ?? dash.widgets.reduce((m, w) => Math.max(m, w.y + w.h), 0);
-    const x = Math.max(0, Math.min(at?.x ?? 0, dash.columns - size.w));
     const id = `${kind}-${Date.now().toString(36)}`;
-    update((d) => ({ ...d, widgets: settle([...d.widgets, { id, kind, x, y, ...size, ...(target ? { target } : {}) }], id) }));
+    update((d) => ({ ...d, widgets: added(d, kind, id, at, target) }));
     setSelected(id);
   };
-  /** The grid cell under a drop, snapped. */
-  const dropAt = (e: React.DragEvent) => {
-    const grid = gridRef.current!;
+  /** The grid cell under a drop at (`x`, `y`) in client pixels, snapped. */
+  const dropAt = (grid: HTMLElement, x: number, y: number) => {
     const r = grid.getBoundingClientRect();
-    const cw = r.width / (dash?.columns ?? 12);
     const rh = Number.parseFloat(getComputedStyle(grid).gridAutoRows) * SUB;
-    const q = (v: number) => Math.max(0, Math.floor(v / step) * step);
-    return { x: q((e.clientX - r.left) / cw), y: q((e.clientY - r.top) / rh) };
+    return dropCell(x - r.left, y - r.top, r.width / (dash?.columns ?? 12), rh, step);
   };
+  // a palette chip carried onto the grid: near an edge the page scrolls, progressively (usePointerCarry); dropped only
+  // on the grid itself, not on what sticks over it once scrolled (the header, the pinned tools)
+  const chip = usePointerCarry<PaletteItem>(gridRef, {
+    drop: (x, y, item) => {
+      const grid = gridRef.current;
+      if (!grid || !edit || !grid.contains(document.elementFromPoint(x, y))) return;
+      addWidget(item.kind, dropAt(grid, x, y), item.target);
+    },
+  });
+  // ---- the edit tools, open or folded (« Outils »): measured open as edit mode opens, before the first paint, until a
+  // choice is kept; never again while editing (folded, they would measure smaller and open again)
+  const hasDash = dash !== undefined;
+  const showTools = toolsOpen(toolsChoice, toolsAuto ?? true);
+  useLayoutEffect(() => {
+    if (!edit) {
+      editStarted.current = false;
+      return setToolsAuto(null);
+    }
+    if (!editStarted.current) {
+      // the pointer read again as the edit starts, before the first paint: the settings' place and the measure follow it
+      editStarted.current = true;
+      const now = isTouchPrimary();
+      if (now !== touch) return setTouch(now);
+    }
+    if (toolsChoice !== null || toolsAuto !== null) return;
+    const bar = topRef.current?.querySelector<HTMLElement>(".bar");
+    const tools = toolsRef.current;
+    if (!bar || !tools) return; // the dashboard not read yet: measured once it is
+    // their heights, not where they sit: the page may be scrolled, and unpinned they scroll with it
+    setToolsAuto(toolsStartOpen(touch, bar.offsetHeight + tools.offsetHeight, window.innerHeight));
+  }, [edit, toolsChoice, toolsAuto, hasDash, touch]);
+  useLayoutEffect(() => {
+    const at = scrollAtSwitch.current;
+    // entering, the tools are first laid out open to be measured, then maybe folded: put back once they are settled
+    if (at === null || (edit && toolsChoice === null && toolsAuto === null)) return;
+    scrollAtSwitch.current = null;
+    if (window.scrollY === at) return;
+    window.scrollTo(window.scrollX, at);
+    if (window.scrollY >= at || typeof ResizeObserver === "undefined") return;
+    const inputs = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    const stop = () => {
+      grow.disconnect();
+      window.clearTimeout(deadline);
+      for (const type of inputs) window.removeEventListener(type, stop, true);
+    };
+    const grow = new ResizeObserver(() => {
+      window.scrollTo(window.scrollX, at);
+      if (window.scrollY >= at) stop();
+    });
+    grow.observe(document.documentElement);
+    const deadline = window.setTimeout(stop, 1000);
+    for (const type of inputs) window.addEventListener(type, stop, true);
+    // no cleanup: the tools settling right after (a state change) must not end it; it ends by itself within a second
+  }, [edit, toolsChoice, toolsAuto]);
+  /** Open or fold the tools, kept on this device; not while a widget or a chip is held: nothing moves under the finger. */
+  const toggleTools = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (holding || chip.carried || fingerDown || gridFingers.current.size > 0) return;
+    // Safari gives a tapped button no focus: folded, a focused « Nom » would drop it to the page; it stays on the toggle
+    focusOnTouch(e);
+    revealTools.current = !showTools;
+    setToolsChoice(!showTools);
+  };
+  // opened in a page scrolled down, unpinned tools would open above the window, out of sight: brought into view
+  useEffect(() => {
+    if (!revealTools.current || !showTools) return;
+    revealTools.current = false;
+    // their beginning, under what sticks at the top (scroll-padding-top): on a phone they are taller than the window
+    if (!toolsPinned) toolsRef.current?.scrollIntoView({ block: "start" });
+  }, [showTools, toolsPinned]);
   // ---- dashboards themselves: the current one is saved first, then the action applies
   const reloadDashboards = async (select?: string) => {
     const list = mine(await cmd<Dashboard[]>("dashboard.list"));
@@ -500,7 +668,7 @@ export function DashboardsPage({ role }: { role: Role }) {
     try {
       await cmd("dashboard.put", { dashboard: dash });
       if (action === "delete") {
-        if (dashboards.length < 2 || !confirm(`${t.deleteDashboardConfirm} « ${dash.name} »`)) return;
+        if (dashboards.length < 2 || !(await askConfirm(t, `${t.deleteDashboardConfirm} ${quoted(t, dash.name)}`, { danger: true, yes: t.delete }))) return;
         await cmd("dashboard.delete", { id: dash.id });
         return await reloadDashboards();
       }
@@ -514,328 +682,148 @@ export function DashboardsPage({ role }: { role: Role }) {
     }
   };
 
-  /**
-   * Press behaviour of a look or Blackout button (docs/specs/ui-dashboards.md): « Déclencher »
-   * always switches on, « Latch » toggles, « Momentané » is on while the button is held.
-   */
-  // « À confirmer » buttons: the first press arms the button for a few seconds, the second fires.
-  // Only switching on asks: stopping a look or leaving a Blackout is never delayed.
-  const [armed, setArmed] = useState<string | null>(null);
-  const armTimer = useRef(0);
+  // « À confirmer » buttons (widgets/press.tsx): one button armed at a time on the page; a second press sooner than
+  // CONFIRM_MIN_MS (a double click, a double tap, a held key) does not confirm
+  const { armed, press: armPress } = useArm<() => void>();
   const confirmed = (id: string | undefined, fire: () => void) => {
-    window.clearTimeout(armTimer.current);
-    if (!id || armed === id) {
-      setArmed(null);
-      fire();
-      return;
-    }
-    setArmed(id);
-    armTimer.current = window.setTimeout(() => setArmed(null), CONFIRM_MS);
+    if (!id) return fire();
+    armPress(id, fire)?.payload();
   };
-  const armedMark = (w: Widget) => armed === w.id && <small className="armed-mark">{t.pressAgain}</small>;
   // a look's colours in a tooltip, under the mouse; not while arranging the widgets
   const hoverPeek = useHoverPeek(!edit && hoverPeekOn);
-  const lookTitle = (w: Widget, l: Look) => [w.label ?? l.name, t.modes[w.mode ?? "latch"], ...(setOf(l.id) ? [`${t.exclusiveSet} : ${setOf(l.id)!.name}`] : []), ...l.tags].join(" · ");
-
-  const press = (mode: ButtonMode, active: boolean, on: () => void, off: () => void, confirm?: string) =>
-    mode === "momentary"
-      ? {
-          onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
-            if (edit) return;
-            e.currentTarget.setPointerCapture?.(e.pointerId); // released outside the button: still released
-            on();
-          },
-          onPointerUp: () => !edit && off(),
-          onPointerCancel: () => !edit && off(),
-          onKeyDown: (e: React.KeyboardEvent) => !edit && !e.repeat && (e.key === " " || e.key === "Enter") && on(),
-          onKeyUp: (e: React.KeyboardEvent) => !edit && (e.key === " " || e.key === "Enter") && off(),
-        }
-      : { onClick: () => ((mode === "latch" || mode === "toggle") && active ? off() : confirmed(confirm, on)) };
-
-  const render = (w: Widget) => {
-    switch (w.kind) {
-      case "label":
-        return <div className="w-label">{w.label ?? w.target}</div>;
-      case "panic":
-        return (
-          <div className="panic-cell">
-            <button className="panic fill" {...locked("commands:panic")} onClick={() => void run("panic")}>
-              {t.panic}
-            </button>
-            {/* a Panic pressed by mistake: what played just before comes back, for a minute */}
-            {state?.panicUndo && (
-              <button className="panic-undo" title={t.panicUndoHelp} {...locked("commands:panic")} onClick={() => void run("panic.undo")}>
-                ↶ {t.panicUndo}
-              </button>
-            )}
-          </div>
-        );
-      case "blackout":
-        return (
-          <button
-            className={`fill blackout ${state?.blackout ? "on" : ""} ${armed === w.id ? "armed" : ""}`}
-            title={t.modes[w.mode ?? "latch"]}
-            {...locked("commands:blackout")}
-            {...press(w.mode ?? "latch", Boolean(state?.blackout), () => void run("blackout", { on: true }), () => void run("blackout", { on: false }), w.confirm ? w.id : undefined)}
-          >
-            {state?.blackout ? t.blackoutOn : t.blackout}
-            {armedMark(w)}
-          </button>
-        );
-      case "stop-all":
-        return (
-          <button className="fill" {...locked("commands:trigger")} onClick={() => void run("look.stopall")}>
-            ■ {t.looks}
-          </button>
-        );
-      case "tap":
-        return (
-          <div className="fill tap-cell">
-            <button className="fill tap" {...locked("commands:tempo")} onClick={() => void run("tempo.tap")}>
-              {t.tap} <span className={`beat ${tempo && Math.floor(tempo.beats) % 2 === 0 ? "even" : ""}`} />
-              {tempo?.clockMissing && <small className="warn"> ⚠</small>}
-            </button>
-            <input
-              className="bpm"
-              inputMode="decimal"
-              aria-label={t.bpmByHand}
-              title={`${t.bpmByHandHelp} (${t.tempoSourceNames[(tempo?.source ?? "manual") as keyof typeof t.tempoSourceNames] ?? tempo?.source})`}
-              {...locked("commands:tempo")}
-              value={bpmDraft?.id === w.id ? bpmDraft.value : tempo ? tempo.bpm.toFixed(1) : ""}
-              onFocus={(e) => (setBpmDraft({ id: w.id, value: tempo ? tempo.bpm.toFixed(1) : "", typed: false }), e.target.select())}
-              onChange={(e) => setBpmDraft({ id: w.id, value: e.target.value, typed: true })}
-              onBlur={(e) => setBpmByHand(e.currentTarget.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
-                if (e.key === "Escape") ((bpmCancelled.current = true), e.currentTarget.blur());
-              }}
-            />
-            {/* Ableton plays but its clock is not followed (a tempo typed or tapped, the DJ): one press gives it the lead back */}
-            {tempo && tempo.source !== "midi" && tempo.clock && (
-              <button
-                className="to-midi"
-                {...locked("commands:tempo")}
-                title={t.backToMidiHelp}
-                aria-label={t.backToMidiHelp}
-                onClick={() => {
-                  if (mic.on) microphone.stop();
-                  void run("tempo.set", { source: "midi" });
-                }}
-              >
-                ↺<span className="word"> MIDI</span>
-              </button>
-            )}
-            <button
-              className={`mic ${mic.on ? (mic.following ? "on following" : "on") : ""}`}
-              {...locked("commands:tempo")}
-              aria-pressed={mic.on}
-              aria-label={t.micListen}
-              title={mic.on ? (mic.reading ? `${t.micHeard} ≈ ${mic.reading.bpm} BPM${mic.following ? "" : ` (${t.micUnsure})`}` : t.micListening) : mic.error ? t.micErrors[mic.error] : t.micHelp}
-              onClick={toggleMic}
-            >
-              🎤{mic.on && mic.reading && <small> {Math.round(mic.reading.bpm)}</small>}
-              {!mic.on && mic.error && <small className="warn"> ⚠</small>}
-            </button>
-          </div>
-        );
-      case "song-nav":
-        return (
-          <div className="fill row">
-            <button title={t.prevSong} {...locked("commands:trigger")} aria-label={t.prevSong} onClick={() => void run("song.prev")}>◀</button>
-            <span className="grow">{song.song ? `${song.song} · ${song.section ?? ""}` : "—"}</span>
-            <button title={t.nextSong} {...locked("commands:trigger")} aria-label={t.nextSong} onClick={() => void run("song.next")}>▶</button>
-          </div>
-        );
-      case "section": {
-        const [songId, sectionId] = (w.target ?? "").split(":");
-        const on = song.song === songId && song.section === sectionId;
-        return (
-          <button className={`fill look ${on ? "on" : ""}`} {...locked("commands:trigger")} onClick={() => void run("song.section.go", { song: songId, section: sectionId })}>
-            {w.label ?? sectionId}
-          </button>
-        );
-      }
-      case "look": {
-        const l = lookById.get(w.target ?? "");
-        if (!l) return <div className="fill missing">{w.target}</div>;
-        const go = () => void run("look.go", { id: l.id });
-        const asksFirst = asksBeforeLaunch({ on: previewFirst, mode: w.mode, playing: l.active });
-        return (
-          <button
-            className={`fill look ${l.active ? "on" : ""} ${l.danger ? "danger" : ""} ${armed === w.id ? "armed" : ""}`}
-            title={hoverPeek.shows(l.id) ? undefined : lookTitle(w, l) /* the whole name: a long one is cut on the button */}
-            {...hoverPeek.bind(l.id, lookTitle(w, l))}
-            {...locked("commands:trigger")}
-            onPointerDown={() => previewFirst && !edit && warmPeek(l.id)}
-            {...press(
-              w.mode ?? "latch",
-              l.active,
-              asksFirst ? () => setPreviewing({ id: l.id, name: w.label ?? l.name, fire: go }) : go,
-              () => void run("look.stop", { id: l.id }),
-              // the preview takes the place of the two presses of « À confirmer »: not asked twice
-              asksFirst ? undefined : w.confirm ? w.id : undefined,
-            )}
-          >
-            {l.manualOnly ? "✋ " : ""}
-            {w.label ?? l.name}
-            {/* toggle plays as a latch on the Live: no mark either */}
-            {w.mode && w.mode !== "latch" && w.mode !== "toggle" && <small className="mode-mark">{w.mode === "momentary" ? " ⇣" : " ▸"}</small>}
-            {/* while arranging: which set it is exclusive with */}
-            {edit && setOf(l.id) && <small className="set-mark">◉ {setOf(l.id)!.name}</small>}
-            {armedMark(w)}
-          </button>
-        );
-      }
-      case "snapshot": {
-        const snap = snapshots.find((x) => x.id === w.target);
-        if (!snap) return <div className="fill missing">{w.target}</div>;
-        return (
-          <button className={`fill snapshot ${armed === w.id ? "armed" : ""}`} title={t.snapshotButtonHelp} {...locked("commands:snapshot")} onClick={() => confirmed(w.confirm ? w.id : undefined, () => void run("snapshot.recall", { id: snap.id }))}>
-            ◉ {w.label ?? snap.name}
-            {armedMark(w)}
-          </button>
-        );
-      }
-      case "preview":
-        return (
-          <div className="fill preview-widget">
-            <LiveStage onError={setError} beamsShown={stageBeams} />
-          </div>
-        );
-      case "xy":
-        return <XyPad group={w.target || undefined} label={w.label} onError={setError} disabled={!may("commands:position")} />;
-      case "channel-fader": {
-        const f = faders.find((x) => x.id === w.target);
-        if (!f) return <div className="fill missing">{w.target}</div>;
-        return (
-          <div className="fader fill channel">
-            <div className="track">
-              <input
-                type="range"
-                min={0}
-                max={1000}
-                aria-label={`${t.channelFader} ${f.name}`}
-                disabled={!may("commands:level")}
-                value={Math.round(f.level * 1000)}
-                onChange={(e) => {
-                  const level = Number(e.target.value) / 1000;
-                  setFaders((fs) => fs.map((x) => (x.id === f.id ? { ...x, level } : x)));
-                  void run("fader.level", { id: f.id, level });
-                }}
-              />
-              <GhostBar level={glide.faders[f.id]} />
-            </div>
-            <span className="value">
-              {Math.round(f.level * 100)}%<Sent level={glide.faders[f.id]} />
-            </span>
-            <small className="limits">
-              {f.channels.length} {t.channelsShort}
-            </small>
-            <label>
-              {w.label ?? f.name}
-              <SmoothedMark on={Boolean(f.smoothing)} />
-            </label>
-          </div>
-        );
-      }
-      case "grand-master": {
-        const level = gm ?? state?.grandMaster ?? 1;
-        return (
-          <div className="fader fill grand-master">
-            <div className="track">
-              <input
-                type="range"
-                min={0}
-                max={1000}
-                aria-label={t.widgetKinds["grand-master"]}
-                disabled={!may("commands:level")}
-                value={Math.round(level * 1000)}
-                onChange={(e) => {
-                  const v = Number(e.target.value) / 1000;
-                  setGm(v);
-                  void run("grandmaster.set", { level: v });
-                }}
-              />
-              <GhostBar level={glide.gm} />
-            </div>
-            <span className="value">
-              {Math.round(level * 100)}%<Sent level={glide.gm} />
-            </span>
-            <label>
-              {w.label ?? t.widgetKinds["grand-master"]}
-              <SmoothedMark on={Boolean(state?.grandMasterSmoothed)} />
-            </label>
-          </div>
-        );
-      }
-      case "group-fader": {
-        const g = groupById.get(w.target ?? "");
-        if (!g) return <div className="fill missing">{w.target}</div>;
-        // stop mode: the fader is shown where the DCA really is (on the mark when pushed past it)
-        const shown = g.limits?.mode === "scale" ? (g.master?.level ?? 1) : Math.min(g.limits?.max ?? 1, Math.max(g.limits?.min ?? 0, g.master?.level ?? 1));
-        return (
-          <div className="fader fill">
-            <div className="track">
-            <input
-              type="range"
-              min={0}
-              max={1000}
-              aria-label={`DCA ${g.name}`}
-              disabled={!may("commands:level")}
-              value={Math.round(shown * 1000)}
-              onChange={(e) => {
-                let level = Number(e.target.value) / 1000;
-                // clamp mode: the fader stops at the DCA limits (position = level)
-                if (g.limits?.mode !== "scale") level = Math.min(g.limits?.max ?? 1, Math.max(g.limits?.min ?? 0, level));
-                setGroups((gs) => gs.map((x) => (x.id === g.id ? { ...x, master: { ...x.master, level, mute: x.master?.mute ?? false } } : x)));
-                void run("group.level", { id: g.id, level });
-              }}
-            />
-            {g.limits?.mode !== "scale" && g.limits?.max !== undefined && <span className="mark max" style={{ bottom: `${g.limits.max * 100}%` }} title={`max ${Math.round(g.limits.max * 100)} %`} />}
-            {g.limits?.mode !== "scale" && g.limits?.min !== undefined && <span className="mark min" style={{ bottom: `${g.limits.min * 100}%` }} title={`min ${Math.round(g.limits.min * 100)} %`} />}
-            <GhostBar level={glide.groups[g.id]} />
-            </div>
-            <span className="value">
-              {Math.round(shown * 100)}%<Sent level={glide.groups[g.id]} />
-              <small> ({Math.round(g.effectiveLevel * 100)}%)</small>
-            </span>
-            {g.limits && (g.limits.min !== undefined || g.limits.max !== undefined) && (
-              <small className="limits">
-                {Math.round((g.limits.min ?? 0) * 100)}–{Math.round((g.limits.max ?? 1) * 100)} %{g.limits.mode === "scale" ? " ↕" : ""}
-              </small>
-            )}
-            <div className="row">
-              <button className={g.master?.mute ? "mute on" : "mute"} title={t.muteHelp} aria-label={`${t.muteHelp} ${w.label ?? g.name}`} {...locked("commands:level")} onClick={() => void run("group.mute", { id: g.id, mute: !g.master?.mute })}>
-                M
-              </button>
-              <button title={t.flashHelp} aria-label={`${t.flashHelp} ${w.label ?? g.name}`} {...locked("commands:trigger")} onPointerDown={() => void run("group.flash", { id: g.id, on: true })} onPointerUp={() => void run("group.flash", { id: g.id, on: false })}>
-                F
-              </button>
-            </div>
-            <label>
-              {w.label ?? g.name}
-              <SmoothedMark on={Boolean(g.master?.smoothing)} />
-            </label>
-          </div>
-        );
-      }
-    }
+  /** What the widgets read and run: read once here for all of them. */
+  const env: WidgetEnv = {
+    edit,
+    may,
+    locked,
+    run,
+    onError: setError,
+    state,
+    tempo,
+    song,
+    songs,
+    listsRead,
+    glide,
+    gm,
+    setGm,
+    lookById,
+    groupById,
+    groupsRead: listsRead.groups,
+    setGroups,
+    faders,
+    setFaders,
+    snapshots,
+    fixtureChannels,
+    zoneChips,
+    targetStage,
+    stageBeams,
+    knowledge,
+    setOf,
+    hoverPeek,
+    previewFirst,
+    preview: setPreviewing,
+    armed,
+    confirmed,
   };
 
-  /** The colour a widget shows: its own, or its look's for « auto ». */
-  const colorOf = (w: Widget): string | undefined => (w.color === "auto" ? lookById.get(w.target ?? "")?.swatch : isHex(w.color) ? w.color : undefined);
   const tint = (w: Widget) => {
-    const c = colorOf(w);
+    const c = colorOf(w, (id) => lookById.get(id)?.swatch, positionColor);
     return c ? { className: " tinted", style: { "--wc": c, "--wc-text": textOn(c) } as React.CSSProperties } : { className: "", style: {} };
   };
-  const sel = dash?.widgets.find((w) => w.id === selected);
+  // the panel's widget, or its widgets: as selected, or as they were when a finger came down on the grid (fingerDown)
+  const panelOf = fingerDown ? panelSelection : selection;
+  const sel = panelOf.length === 1 ? dash?.widgets.find((w) => w.id === panelOf[0]) : undefined;
   // several selected: what they share is set for all of them at once (one step to undo)
-  const many = selection.length > 1 ? (dash?.widgets.filter((w) => selection.includes(w.id)) ?? []) : [];
-  const patchMany = (fn: (w: Widget) => Partial<Widget> | undefined) => update((d) => ({ ...d, widgets: d.widgets.map((w) => (selection.includes(w.id) ? { ...w, ...fn(w) } : w)) }));
-  const pressable = (w: Widget) => w.kind === "look" || w.kind === "blackout";
-  /** A held button is already deliberate: no second press for momentary ones. */
-  const confirmable = (w: Widget) => (pressable(w) && w.mode !== "momentary") || w.kind === "snapshot";
-  const shared = <K extends keyof Widget>(k: K, ws: Widget[], fallback?: Widget[K]) => (new Set(ws.map((w) => w[k] ?? fallback)).size === 1 ? (ws[0]![k] ?? fallback) : undefined);
+  const many = panelOf.length > 1 ? (dash?.widgets.filter((w) => panelOf.includes(w.id)) ?? []) : [];
+  /** What a widget can drive, per list; a list not read yet is null. */
+  const targetLists: TargetLists = {
+    looks: listsRead.looks ? looks : null,
+    groups: listsRead.groups ? groups : null,
+    faders: listsRead.faders ? faders : null,
+    snapshots: listsRead.snapshots ? snapshots : null,
+    sections: songs ? songs.flatMap((sg) => sg.sections.map((x) => ({ id: `${sg.id}:${x.id}`, name: t.liveWidgets.sectionOf.replace("{song}", () => sg.title).replace("{section}", () => x.name) }))) : null,
+    targets: targetsLoaded ? targets : null,
+    positions: positionsLoaded ? positions : null,
+  };
+  /** « Looks, Groupes illisibles : … . » */
+  const readFailed = (lists: readonly ReadList[], message: string) => t.readFailed.replace("{lists}", () => lists.map((l) => t.readLists[l]).join(", ")).replace("{message}", () => sentence(message));
+  const readStateOf = (list: ReadList) => {
+    const read = readStates[list];
+    return read && { reading: read.reading, why: read.failure && readFailed([list], read.failure.message) };
+  };
+  const listReadStates: TargetReadStates = {
+    looks: readStateOf("looks"),
+    groups: readStateOf("groups"),
+    faders: readStateOf("faders"),
+    snapshots: readStateOf("snapshots"),
+    sections: { reading: songsRead.reading, why: songsRead.failure && t.liveWidgets.songsUnreadable.replace("{message}", () => sentence(songsRead.failure!)) },
+  };
+  /** « Relire » under a picker: every list again, the songs too. */
+  const rereadAll = () => {
+    refresh();
+    songsRead.read();
+  };
+  const alert = alertLines(readStates);
+  /** The removal offered back only on the dashboard it was made on. */
+  const removedShown = Boolean(removed && dash && removed.dashboard === dash.id);
+  // the removal said: « Annuler » takes the focus (the menu that had it is gone), so it is one key away
+  useEffect(() => {
+    if (!removedShown) return;
+    focusGiven.current = true;
+    undoButton.current?.focus();
+    focusGiven.current = false;
+  }, [removedShown]);
+  /** Puts back the widget that was removed, and only it: what was changed since stays. The focus follows it. */
+  const undoRemove = () => {
+    const back = removed;
+    setRemoved(null);
+    setMessageHeld(false);
+    if (!back || !dash || dash.id !== back.dashboard) return;
+    persist((d) => restored(d, back.widget));
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-widget="${back.widget.id}"] button, [data-widget="${back.widget.id}"] input`)?.focus());
+  };
+  /** The bar's active tab (or its first button) gets the focus when what had it in the bar goes. */
+  const focusBar = () => {
+    const bar = topRef.current;
+    (bar?.querySelector<HTMLElement>(".bar .tab.active") ?? bar?.querySelector<HTMLElement>(".bar button"))?.focus();
+  };
+  /** The alert has the focus (its « Relire »): once the lists are read it goes, and the focus stays in the bar. */
+  const alertFocused = useRef(false);
+  const alertShown = alert.length > 0;
+  /** A read of a list the alert names is under way: its « Relire » waits for it. */
+  const alertBusy = alert.some((line) => line.lists.some((l) => readStates[l]?.reading));
+  useEffect(() => {
+    if (alertShown || !alertFocused.current) return;
+    alertFocused.current = false;
+    focusBar();
+  });
+  // on the widgets the panel shows (`panelOf`), not a selection a finger changed meanwhile
+  const patchMany = (fn: (w: Widget) => Partial<Widget> | undefined) => updateFromPanel((d) => ({ ...d, widgets: d.widgets.map((w) => (panelOf.includes(w.id) ? { ...w, ...fn(w) } : w)) }));
+  // the dashboard's settings: in the bar on a computer, where they have the room; folded with the tools on a touch screen,
+  // whose bar must keep one row on an iPad upright. Kept together, so that one never sits alone on a line.
+  const settings = dash && (
+    <span className="dash-settings">
+      <label className="inline" title={t.columnsHelp}>
+        {t.columns}
+        <input
+          type="number"
+          min={4}
+          max={64}
+          value={dash.columns}
+          onChange={(e) => {
+            const columns = Math.max(4, Math.min(64, Number(e.target.value) || 12));
+            update((d) => ({ ...d, columns }));
+          }}
+        />
+      </label>
+      <button
+        title={t.autoColorsHelp}
+        onClick={() => update((d) => ({ ...d, widgets: d.widgets.map((w) => (w.kind === "look" && !w.color ? { ...w, color: "auto" } : w)) }))}
+      >
+        {t.autoColors}
+      </button>
+    </span>
+  );
   return (
     <div className="dashboards">
       <div ref={topRef} className={`dash-top${pinned ? " pinned" : ""}${edit ? " editing" : ""}`}>
@@ -849,10 +837,15 @@ export function DashboardsPage({ role }: { role: Role }) {
         <span className="grow" />
         {edit ? (
           <>
-            <button title={`${t.undo} (⌘Z)`} aria-label={t.undo} disabled={!past.current.length} onClick={undo}>
+            {dash && (
+              <button className="tools-toggle" aria-expanded={showTools} aria-controls="dash-edit-tools" title={t.editToolsHelp} onClick={toggleTools}>
+                <span aria-hidden>{showTools ? "▾" : "▸"}</span> {t.editTools}
+              </button>
+            )}
+            <button className="icon" title={`${t.liveWidgets.undoLayout} (⌘Z)`} aria-label={t.liveWidgets.undoLayout} disabled={!past.current.length} onClick={undo}>
               ↶
             </button>
-            <button title={`${t.redo} (⇧⌘Z)`} aria-label={t.redo} disabled={!future.current.length} onClick={redo}>
+            <button className="icon" title={`${t.redo} (⇧⌘Z)`} aria-label={t.redo} disabled={!future.current.length} onClick={redo}>
               ↷
             </button>
             <button className={touchPick === "add" ? "toggle on" : "toggle"} aria-pressed={touchPick === "add"} title={t.pickAddHelp} onClick={() => setTouchPick(touchPick === "add" ? null : "add")}>
@@ -864,39 +857,26 @@ export function DashboardsPage({ role }: { role: Role }) {
             <button className={snap ? "toggle on" : "toggle"} aria-pressed={snap} title={t.snapHelp} onClick={toggleSnap}>
               {t.snapGrid}
             </button>
-            <label className="inline" title={t.columnsHelp}>
-              {t.columns}
-              <input
-                type="number"
-                min={4}
-                max={64}
-                value={dash?.columns ?? 12}
-                onChange={(e) => {
-                  const columns = Math.max(4, Math.min(64, Number(e.target.value) || 12));
-                  update((d) => ({ ...d, columns }));
-                }}
-              />
-            </label>
-            <button
-              title={t.autoColorsHelp}
-              onClick={() => update((d) => ({ ...d, widgets: d.widgets.map((w) => (w.kind === "look" && !w.color ? { ...w, color: "auto" } : w)) }))}
-            >
-              {t.autoColors}
-            </button>
-            <button className={toolsPinned ? "toggle pin on" : "toggle pin"} aria-pressed={toolsPinned} aria-label={t.pinTools} title={t.pinToolsHelp} onClick={() => setToolsPinned(!toolsPinned)}>
+            {!touch && settings}
+            <button className={toolsPinned ? "toggle pin icon on" : "toggle pin icon"} aria-pressed={toolsPinned} aria-label={t.pinTools} title={t.pinToolsHelp} onClick={() => setToolsPinned(!toolsPinned)}>
               📌
             </button>
-            <button className="primary" onClick={save}>
+            <button className="primary icon" title={t.liveWidgets.saveHelp} aria-label={t.liveWidgets.save} onClick={save}>
               ✔
             </button>
             <button
-              onClick={() => {
+              className="icon"
+              title={t.liveWidgets.leaveHelp}
+              aria-label={t.liveWidgets.leave}
+              onClick={() => void (async () => {
+                // changes made since the last save are lost: asked first
+                if (past.current.length && !(await askConfirm(t, t.liveWidgets.leaveConfirm))) return;
                 setEdit(false);
                 setSelected(null);
                 past.current = [];
                 future.current = [];
                 void cmd<Dashboard[]>("dashboard.list").then((l) => setDashboards(mine(l)));
-              }}
+              })()}
             >
               ✕
             </button>
@@ -924,13 +904,14 @@ export function DashboardsPage({ role }: { role: Role }) {
                 {stagePinned ? `📌 ${t.pinned}` : "📌"}
               </button>
             )}
-            <button className="ghost" title={t.fullScreenHelp} aria-label={t.fullScreen} aria-pressed={kiosk} onClick={toggleKiosk}>
-              {kiosk ? "⤡" : "⛶"}
+            <button className={kiosk ? "ghost exit-kiosk" : "ghost icon"} title={kiosk ? t.liveWidgets.fullScreenExitHelp : t.fullScreenHelp} aria-label={kiosk ? t.liveWidgets.fullScreenExit : t.fullScreen} onClick={toggleKiosk}>
+              {kiosk ? `⤡ ${t.liveWidgets.fullScreenExit}` : "⛶"}
             </button>
             {editor && (
               <button
-                className="ghost"
+                className="ghost icon"
                 title={t.editLayoutHelp}
+                aria-label={t.liveWidgets.editLayout}
                 onClick={() => {
                   refresh(); // the lists the editor offers (looks, groups, faders) are read afresh
                   setEdit(true);
@@ -941,14 +922,59 @@ export function DashboardsPage({ role }: { role: Role }) {
             )}
           </>
         )}
-        {error && (
-          <span className="error" onClick={() => setError("")}>
-            {error}
-          </span>
+        {!edit && !may("commands:trigger") && <span className="read-only-note">{t.liveWidgets.readOnly}</span>}
+        {/* what a command or a read said, and a removal that can be given back: on a line of its own, under the buttons,
+            read out as it comes, and closed by its ✕ */}
+        {/* always there, empty: a live region must exist before what it says */}
+        <div
+          className="live-status"
+          role="status"
+          onMouseEnter={() => setMessageHeld(true)}
+          onMouseLeave={() => setMessageHeld(false)}
+          onFocus={() => !focusGiven.current && setMessageHeld(true)}
+          onBlur={() => setMessageHeld(false)}
+        >
+          {(error || note || removedShown) && (
+            <>
+              {error ? <span className="error">{error}</span> : (
+                <>
+                  {note && <span>{note}</span>}
+                  {removedShown && <span>{t.liveWidgets.widgetRemoved}</span>}
+                </>
+              )}
+              {!error && removedShown && (
+                <button ref={undoButton} onClick={undoRemove}>
+                  {t.liveWidgets.undoRemove}
+                </button>
+              )}
+              <button className="ghost" aria-label={t.liveWidgets.closeMessage} title={t.liveWidgets.closeMessage} onClick={() => (error ? setError("") : (setNote(""), setRemoved(null)))}>
+                ✕
+              </button>
+            </>
+          )}
+        </div>
+        {/* the lists that could not be read: one alert, a line per message (a server away says it once for all), gone
+            once they are read; closed by ✕, it comes back only if the failure changes */}
+        {alertShown && (
+          <ReadAlert
+            lines={alert.map((line) => ({ key: line.lists.join(), text: readFailed(line.lists, line.message) }))}
+            busy={alertBusy}
+            onRetry={refresh}
+            onClose={() => {
+              // the focus stays in the bar, on its current tab, rather than falling to the page
+              focusBar(); // leaving the alert, the focus resets `alertFocused` (its blur)
+              setReadStates((s) => dismissed(s, alert.flatMap((line) => line.lists)));
+            }}
+            onFocus={() => (alertFocused.current = true)}
+            // the focus left the alert; not when the window lost it (another app)
+            onBlur={(e) => !e.currentTarget.contains(document.activeElement) && (alertFocused.current = false)}
+          />
         )}
+        {!edit && gamepadGeneration && gamepadShow && may("commands:position") && <LiveGamepad key={gamepadShow} role={role} generation={gamepadGeneration} show={gamepadShow} />}
       </section>
 
       {edit && dash && (
+        <div ref={toolsRef} id="dash-edit-tools" className="edit-tools" hidden={!showTools}>
         <section className="dash-manage">
           <label className="inline">
             {t.dashboardName}
@@ -962,214 +988,72 @@ export function DashboardsPage({ role }: { role: Role }) {
           <button className="ghost" disabled={dashboards.length < 2} onClick={() => void manage("delete")}>
             {t.delete}
           </button>
+          {touch && settings}
           <div className="dash-history">
             <Versions key={dash.id} collection="dashboards" id={dash.id} onRestored={() => void reloadDashboards(dash.id)} />
             <RecentlyDeleted collections={["dashboards"]} onRestored={() => void reloadDashboards(dash.id)} />
           </div>
         </section>
+        <Palette looks={looks} snapshots={snapshots} positions={positions} search={paletteSearch} onSearch={setPaletteSearch} onAdd={(kind, target) => addWidget(kind, undefined, target)} carry={(item) => chip.source(item, { hold: true })} />
+        </div>
       )}
-      {edit && dash && (
-        <section className="palette" aria-label={t.palette}>
-          <span className="hint">{t.paletteHelp}</span>
-          <div className="chips">
-            {KINDS.map((k) => (
-              <button key={k} className="chip" draggable onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ kind: k }))} onClick={() => addWidget(k)}>
-                {t.widgetKinds[k]}
-              </button>
-            ))}
-          </div>
-          <input className="search" placeholder={t.paletteSearch} aria-label={t.paletteSearch} value={paletteSearch} onChange={(e) => setPaletteSearch(e.target.value)} />
-          <div className="chips bound">
-            {[
-              ...looks.map((l) => ({ kind: "look" as Kind, id: l.id, name: l.name, color: l.swatch })),
-              ...snapshots.map((x) => ({ kind: "snapshot" as Kind, id: x.id, name: `◉ ${x.name}`, color: undefined })),
-            ]
-              .filter((c) => !paletteSearch || c.name.toLowerCase().includes(paletteSearch.toLowerCase()))
-              .slice(0, 60)
-              .map((c) => (
-                <button
-                  key={`${c.kind}:${c.id}`}
-                  className="chip"
-                  draggable
-                  style={c.color ? ({ "--wc": c.color } as React.CSSProperties) : undefined}
-                  onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ kind: c.kind, target: c.id }))}
-                  onClick={() => addWidget(c.kind, undefined, c.id)}
-                >
-                  {c.name}
-                </button>
-              ))}
-          </div>
-        </section>
+      {chip.carried && (
+        <div ref={chip.ghost} className="drag-ghost" aria-hidden>
+          {chip.carried.name}
+        </div>
       )}
 
       {edit && many.length > 1 && (
-        <section className="editor many" aria-label={`${many.length} ${t.widgetsSelected}`}>
-          <strong>
-            {many.length} {t.widgetsSelected}
-          </strong>
-          <div className="swatches" role="radiogroup" aria-label={t.widgetColor}>
-            <button className={`swatch none ${many.every((w) => !w.color) ? "chosen" : ""}`} role="radio" aria-checked={many.every((w) => !w.color)} title={t.noColor} aria-label={t.noColor} onClick={() => patchMany(() => ({ color: undefined }))} />
-            {many.some((w) => w.kind === "look") && (
-              <button className={`swatch auto ${shared("color", many) === "auto" ? "chosen" : ""}`} role="radio" aria-checked={shared("color", many) === "auto"} title={t.autoColorHelp} aria-label={t.autoColorHelp} onClick={() => patchMany((w) => (w.kind === "look" ? { color: "auto" } : undefined))}>
-                A
-              </button>
-            )}
-            {SWATCHES.map(([name, hex]) => (
-              <button key={hex} className={`swatch ${shared("color", many) === hex ? "chosen" : ""}`} role="radio" aria-checked={shared("color", many) === hex} title={t.swatchNames[name as keyof typeof t.swatchNames]} aria-label={t.swatchNames[name as keyof typeof t.swatchNames]} style={{ background: hex }} onClick={() => patchMany((w) => (w.kind === "preview" ? undefined : { color: hex }))} />
-            ))}
-            <input type="color" aria-label={t.customColor} title={t.customColor} value={isHex(shared("color", many)) ? shared("color", many) : "#ffffff"} onChange={(e) => patchMany((w) => (w.kind === "preview" ? undefined : { color: e.target.value }))} />
-          </div>
-          {many.some(pressable) && (
-            <select aria-label={t.mode} value={shared("mode", many.filter(pressable), "latch") ?? ""} onChange={(e) => e.target.value && patchMany((w) => (pressable(w) ? { mode: e.target.value as ButtonMode } : undefined))}>
-              {shared("mode", many.filter(pressable), "latch") === undefined && <option value="">{t.mixedModes}</option>}
-              {(["latch", "momentary", "trigger", "toggle"] as const).map((m) => (
-                <option key={m} value={m}>
-                  {t.modes[m]}
-                </option>
-              ))}
-            </select>
-          )}
-          {editor && many.some((w) => w.kind === "look" && w.target) && (() => {
-            const ids = [...new Set(many.filter((w) => w.kind === "look" && w.target).map((w) => w.target!))];
-            const of = ids.map((id) => setOf(id)?.id ?? "");
-            const same = of.every((v) => v === of[0]);
-            return <SetSelect value={same ? of[0]! : ""} mixed={!same} sets={sets} onPick={(v) => void putInSet(ids, v).then(refresh, (e: Error) => setError(e.message))} />;
-          })()}
-          {many.some(confirmable) && (
-            <label className="row" title={t.confirmPressHelp}>
-              <input type="checkbox" checked={many.filter(confirmable).every((w) => w.confirm)} onChange={(e) => patchMany((w) => (confirmable(w) ? { confirm: e.target.checked || undefined } : undefined))} /> {t.confirmPress}
-            </label>
-          )}
-          <button onClick={() => setSelection([])}>{t.deselect}</button>
-          <button
-            className="danger"
-            title={t.removeSelected}
-            aria-label={t.removeSelected}
-            onClick={() => {
-              update((d) => ({ ...d, widgets: d.widgets.filter((w) => !selection.includes(w.id)) }));
-              setSelection([]);
-            }}
-          >
-            ✕
-          </button>
-        </section>
+        <ManyEditor
+          many={many}
+          sets={editor ? sets : undefined}
+          setOf={setOf}
+          onPatch={patchMany}
+          onSetPick={(ids, v) => void putInSet(ids, v).then(refresh, (e: Error) => setError(e.message))}
+          onDeselect={() => setSelection([])}
+          onRemove={() => {
+            updateFromPanel((d) => ({ ...d, widgets: d.widgets.filter((w) => !panelOf.includes(w.id)) }));
+            setSelection((s) => s.filter((id) => !panelOf.includes(id))); // a widget a finger holds meanwhile stays selected
+          }}
+        />
       )}
       {edit && sel && (
-        <section className="editor">
-          <select value={sel.target ?? ""} onChange={(e) => updateWidget(sel.id, { target: e.target.value })}>
-            <option value="">—</option>
-            {sel.kind === "look" && looks.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-            {sel.kind === "channel-fader" && faders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-            {(sel.kind === "group-fader" || sel.kind === "xy") && groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-          </select>
-          <input placeholder={t.labelText} aria-label={t.labelText} value={sel.label ?? ""} onChange={(e) => updateWidget(sel.id, { label: e.target.value || undefined })} />
-          {(sel.kind === "look" || sel.kind === "blackout") && (
-            <select aria-label={t.mode} value={sel.mode ?? "latch"} onChange={(e) => updateWidget(sel.id, { mode: e.target.value as ButtonMode })}>
-              {(["latch", "momentary", "trigger", "toggle"] as const).map((m) => (
-                <option key={m} value={m}>
-                  {t.modes[m]}
-                </option>
-              ))}
-            </select>
-          )}
-          <button onClick={() => updateWidget(sel.id, { x: Math.max(0, sel.x - step) })}>←</button>
-          <button onClick={() => updateWidget(sel.id, { x: Math.min((dash?.columns ?? 12) - sel.w, sel.x + step) })}>→</button>
-          <button onClick={() => updateWidget(sel.id, { y: Math.max(0, sel.y - step) })}>↑</button>
-          <button onClick={() => updateWidget(sel.id, { y: sel.y + step })}>↓</button>
-          <button onClick={() => updateWidget(sel.id, { w: Math.max(step, sel.w - step) })}>⇠</button>
-          <button onClick={() => updateWidget(sel.id, { w: Math.min(dash?.columns ?? 12, sel.w + step) })}>⇢</button>
-          <button onClick={() => updateWidget(sel.id, { h: Math.max(step, sel.h - step) })}>⇡</button>
-          <button onClick={() => updateWidget(sel.id, { h: sel.h + step })}>⇣</button>
-          <span className="hint">
-            {sel.x},{sel.y} · {sel.w}×{sel.h}
-          </span>
-          <button
-            className="danger"
-            onClick={() => {
-              update((d) => ({ ...d, widgets: d.widgets.filter((w) => w.id !== sel.id) }));
-              setSelected(null);
-            }}
-          >
-            ✕
-          </button>
-        </section>
+        <WidgetEditor
+          w={sel}
+          columns={dash?.columns ?? 12}
+          step={step}
+          reach={reach(dash?.widgets ?? [], sel.id)}
+          lists={targetLists}
+          readStates={listReadStates}
+          onRetry={rereadAll}
+          onPatch={(patch) => {
+            if ((Object.keys(patch) as (keyof Widget)[]).every((k) => sel[k] === patch[k])) return; // nothing changes (an arrow at its limit): no step to undo
+            updateFromPanel((d) => ({ ...d, widgets: d.widgets.map((w) => (w.id === sel.id ? { ...w, ...patch } : w)) }));
+          }}
+          onRemove={() => {
+            updateFromPanel((d) => ({ ...d, widgets: d.widgets.filter((w) => w.id !== sel.id) }));
+            setSelection((s) => s.filter((id) => id !== sel.id));
+          }}
+        />
       )}
 
-      {stageShown && !edit && (
-        <section ref={stagePanel} className={pinnedHeight ? "live-stage-panel sized" : "live-stage-panel"} aria-label={t.liveStageToggle}>
-          <LiveStage
-            onError={setError}
-            views
-            beamsShown={stageBeams}
-            collapsed={stageFolded}
-            height={pinnedHeight}
-            controls={
-              <>
-                <button className="ghost" aria-expanded={!stageFolded} title={t.foldStageHelp} onClick={() => setStageFolded(!stageFolded)}>
-                  {stageFolded ? `▸ ${t.reveal}` : `▾ ${t.hide}`}
-                </button>
-                <button className={stageBeams ? "ghost on" : "ghost"} aria-pressed={stageBeams} title={t.stageBeamsHelp} onClick={() => setStageBeams(!stageBeams)}>
-                  {t.stageBeams}
-                </button>
-              </>
-            }
-          />
-          {/* pinned, its bottom edge sets its height: dragged, or the arrows; a double click gives it back its own */}
-          {stagePinned && !stageFolded && (
-            <div
-              className="stage-resize"
-              role="separator"
-              aria-orientation="horizontal"
-              aria-label={t.stageHeight}
-              title={t.stageHeightHelp}
-              tabIndex={0}
-              onPointerDown={(e) => {
-                if (e.button !== 0) return;
-                e.currentTarget.setPointerCapture(e.pointerId);
-                resize.current = { y0: e.clientY, h0: pinnedHeight ?? drawnHeight() };
-                setDraggedHeight(fitHeight(resize.current.h0));
-              }}
-              onPointerMove={(e) => resize.current && setDraggedHeight(fitHeight(resize.current.h0 + e.clientY - resize.current.y0))}
-              onPointerUp={() => {
-                if (!resize.current) return;
-                resize.current = null;
-                if (draggedHeight !== null) setStageHeight(draggedHeight);
-                setDraggedHeight(null);
-              }}
-              onPointerCancel={() => ((resize.current = null), setDraggedHeight(null))}
-              onDoubleClick={() => setStageHeight(null)}
-              onKeyDown={(e) => {
-                const step = e.key === "ArrowDown" ? 20 : e.key === "ArrowUp" ? -20 : 0;
-                if (!step) return;
-                e.preventDefault();
-                setStageHeight(fitHeight((pinnedHeight ?? drawnHeight()) + step));
-              }}
-            />
-          )}
-        </section>
-      )}
+      {stageShown && !edit && <LiveStagePanel pinned={stagePinned} beams={stageBeams} onBeams={setStageBeams} onError={setError} />}
       </div>
+      <SubLookWarnings looks={looks} />
       {dash && (
-        <div className={`dgrid-scroll${edit ? " editing" : ""}`}>
+        <div className={`dgrid-scroll${edit ? " editing" : ""}`} onPointerDownCapture={onGridFinger}>
         <div
           ref={gridRef}
-          className={narrow && !edit ? "dgrid" : `dgrid fine${edit ? " editing" : ""}${edit && !snap ? " free" : ""}`}
+          className={narrow && !edit ? "dgrid" : `dgrid fine${edit ? " editing" : ""}${edit && !snap ? " free" : ""}${edit && holding ? " holding" : ""}`}
           style={
             narrow && !edit
-              ? { gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gridAutoFlow: "row" }
-              : ({ "--cols": dash.columns, gridTemplateColumns: `repeat(${dash.columns * SUB}, minmax(calc(var(--colmin) / ${SUB}), 1fr))`, minWidth: `calc(${dash.columns} * var(--colmin))` } as React.CSSProperties)
+              ? undefined // the phone's columns are in styles.css: 4 upright, as many as fit sideways
+              : ({ "--cols": dash.columns, gridTemplateColumns: `repeat(${dash.columns * SUB}, minmax(calc(var(--colmin) / ${SUB}), 1fr))`, minWidth: `calc(${dash.columns} * var(--colmin))`, ...(edit && holding ? { minHeight: `calc(var(--row) * ${heldRows})` } : {}) } as React.CSSProperties)
           }
           onPointerMove={moveDrag}
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
-          onDragOver={(e) => edit && e.dataTransfer.types.includes(DRAG_TYPE) && e.preventDefault()}
-          onDrop={(e) => {
-            const raw = e.dataTransfer.getData(DRAG_TYPE);
-            if (!edit || !raw) return;
-            e.preventDefault();
-            const { kind, target } = JSON.parse(raw) as { kind: Kind; target?: string };
-            addWidget(kind, dropAt(e), target);
-          }}
+          onLostPointerCapture={endDrag} // the capture taken away (the system, a pen out of range): the drag is over
         >
           {(narrow && !edit ? [...dash.widgets].sort((a, b) => a.y - b.y || a.x - b.x) : dash.widgets).map((w) => (
             <div
@@ -1179,17 +1063,11 @@ export function DashboardsPage({ role }: { role: Role }) {
               style={{
                 ...tint(w).style,
                 ...(narrow && !edit
-                  ? { gridColumn: `span ${Math.min(Math.ceil(w.w), 4)}`, gridRow: `span ${Math.ceil(w.h)}` }
+                  ? ({ "--span4": `span ${Math.min(Math.ceil(w.w), 4)}`, "--spanfew": Math.ceil(w.w) >= 4 ? "1 / -1" : `span ${Math.ceil(w.w)}`, "--span8": `span ${Math.min(Math.ceil(w.w), 8)}`, gridRow: `span ${Math.ceil(w.h)}` } as React.CSSProperties) // the columns it takes: styles.css, by the phone's columns
                   : { gridColumn: `${Math.round(w.x * SUB) + 1} / span ${Math.round(w.w * SUB)}`, gridRow: `${Math.round(w.y * SUB) + 1} / span ${Math.round(w.h * SUB)}` }),
               }}
               onClickCapture={(e) => {
-                if (press$.current?.fired) {
-                  // the click that ends a long press only opened the menu
-                  press$.current = null;
-                  e.stopPropagation();
-                  e.preventDefault();
-                  return;
-                }
+                // (the click that ends a finger's long press never comes here: holdTouch eats it at the window)
                 if (!edit) return;
                 e.stopPropagation();
                 e.preventDefault();
@@ -1200,37 +1078,28 @@ export function DashboardsPage({ role }: { role: Role }) {
               onContextMenu={(e) => {
                 if (!editor) return;
                 e.preventDefault();
+                // a browser that opens the menu on a long press itself (Chrome): the finger's press opened it, its click is a ghost
+                if (!presses.browserMenu(e) && edit) {
+                  // in edit mode, the finger it names (or the only one down when it names none): never another finger's
+                  const id = (e.nativeEvent as Partial<PointerEvent>).pointerId;
+                  (typeof id === "number" ? editHolds.get(id) : editHolds.size === 1 ? [...editHolds.values()][0] : undefined)?.fired();
+                }
                 refresh();
                 setMenu({ id: w.id, x: e.clientX, y: e.clientY });
               }}
               onPointerDown={(e) => {
                 if (edit) return startDrag(e, w, "move");
-                if (!editor || e.pointerType !== "touch" || !holdable(w)) return;
-                const at = { x: e.clientX, y: e.clientY };
-                const timer = window.setTimeout(() => {
-                  if (!press$.current) return;
-                  press$.current.fired = true;
+                if (!editor || e.pointerType !== "touch" || !(holdable(w) || (holdableOffTrack(w) && !(e.target as Element).closest(".track, button, input")))) return;
+                presses.start(e, (at) => {
                   refresh();
                   setMenu({ id: w.id, ...at });
-                }, LONG_PRESS_MS);
-                press$.current = { timer, ...at, fired: false };
+                });
               }}
-              onPointerMove={(e) => {
-                const p = press$.current;
-                if (p && !p.fired && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 10) {
-                  window.clearTimeout(p.timer);
-                  press$.current = null;
-                }
-              }}
-              onPointerUp={() => {
-                const p = press$.current;
-                if (p && !p.fired) {
-                  window.clearTimeout(p.timer);
-                  press$.current = null;
-                }
-              }}
+              onPointerMove={presses.move}
+              onPointerUp={presses.end}
+              onPointerCancel={presses.end}
             >
-              {render(w)}
+              <WidgetView w={w} env={env} />
               {edit && CORNERS.map((c) => <span key={c} className={`handle ${c}`} aria-hidden onPointerDown={(e) => startDrag(e, w, c)} />)}
             </div>
           ))}
@@ -1262,19 +1131,22 @@ export function DashboardsPage({ role }: { role: Role }) {
           key={menu.id}
           widget={dash.widgets.find((w) => w.id === menu.id)!}
           at={menu}
-          looks={looks}
-          groups={groups}
-          faders={faders}
-          snapshots={snapshots}
+          lists={targetLists}
+          smoothed={{ groups: listsRead.groups ? groups : null, faders: listsRead.faders ? faders : null }}
+          readStates={listReadStates}
+          onRetry={rereadAll}
           exclusives={editor ? sets : undefined}
           onGroupsChange={refresh}
           onChange={(patch) => persist((d) => ({ ...d, widgets: d.widgets.map((w) => (w.id === menu.id ? { ...w, ...patch } : w)) }))}
           onRemove={() => {
+            const removedWidget = dash?.widgets.find((w) => w.id === menu.id);
+            if (dash && removedWidget) setRemoved({ dashboard: dash.id, widget: removedWidget });
             persist((d) => ({ ...d, widgets: d.widgets.filter((w) => w.id !== menu.id) }));
             setMenu(null);
           }}
           onClose={() => setMenu(null)}
           onAdvanced={(kind, id) => {
+            advancedFrom.current = menu.id; // the widget it was opened from: the focus comes back to it
             setMenu(null);
             const fail = (e: Error) => setError(e.message);
             if (kind === "look") void cmd<LookDraft>("look.get", { id }).then(setEditingLook, fail); // the list is brief: the editor needs the whole look
@@ -1283,79 +1155,22 @@ export function DashboardsPage({ role }: { role: Role }) {
           }}
         />
       )}
-      {editingGroup && (
-        <Modal label={editingGroup.name}>
-          <Suspense fallback={<p className="hint">…</p>}>
-            <GroupEditor
-              key={editingGroup.id}
-              initial={editingGroup}
-              existing={groups.map((g) => g.id)}
-              onClose={() => {
-                setEditingGroup(null);
-                refresh();
-              }}
-            />
-          </Suspense>
-        </Modal>
-      )}
-      {editingFader && (
-        <Modal label={editingFader.name}>
-          <Suspense fallback={<p className="hint">…</p>}>
-            <FaderEditor
-              key={editingFader.id}
-              initial={editingFader}
-              existing={faders.map((f) => f.id)}
-              onClose={() => {
-                setEditingFader(null);
-                refresh();
-              }}
-            />
-          </Suspense>
-        </Modal>
-      )}
-      {editingLook && (
-        <Modal label={editingLook.name}>
-          <Suspense fallback={<p className="hint">…</p>}>
-            <LookEditor
-              key={editingLook.id}
-              initial={editingLook}
-              existing={looks.map((l) => l.id)}
-              onClose={() => {
-                setEditingLook(null);
-                refresh();
-              }}
-            />
-          </Suspense>
-        </Modal>
-      )}
+      <AdvancedEditors
+        look={editingLook}
+        group={editingGroup}
+        fader={editingFader}
+        looks={looks}
+        groups={groups}
+        faders={faders}
+        namedFolders={namedFolders}
+        returnFocus={() => (advancedFrom.current ? document.querySelector<HTMLElement>(`[data-widget="${CSS.escape(advancedFrom.current)}"] :is(button:not(:disabled), input, select)`) : null)}
+        onClose={(kind) => {
+          if (kind === "look") setEditingLook(null);
+          else if (kind === "group") setEditingGroup(null);
+          else setEditingFader(null);
+          refresh();
+        }}
+      />
     </div>
   );
-}
-
-/** Levels of the smoothed faders still on their way (topic light:glide). */
-interface Glide {
-  groups: Record<string, number>;
-  faders: Record<string, number>;
-  gm?: number;
-}
-
-/** The level really sent by a smoothed fader on its way, over its track; nothing once arrived. */
-function GhostBar({ level }: { level: number | undefined }) {
-  if (level === undefined) return null;
-  return <span className="ghost-bar" aria-hidden style={{ height: `${level * 100}%` }} />;
-}
-
-/** « → 42 % »: the level sent, beside the level asked, while it glides. */
-function Sent({ level }: { level: number | undefined }) {
-  if (level === undefined) return null;
-  return <small className="sent"> → {Math.round(level * 100)}%</small>;
-}
-
-function SmoothedMark({ on }: { on: boolean }) {
-  const t = useT();
-  return on ? (
-    <small className="smoothed-mark" title={t.smoothedMark}>
-      {" "}≈
-    </small>
-  ) : null;
 }

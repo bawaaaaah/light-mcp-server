@@ -10,12 +10,19 @@ const fx: ResolvedFixture = {
   def,
   mode: def.modes[0]!,
   heads: new Map(),
+  accent: new Set(),
+  colourCeil: new Map(),
+  follow: true,
+  deducedHeads: false,
+  escapedColours: [],
   dimmers: [0],
   strobes: [1],
   panMax: 540,
   tiltMax: 270,
   shutterOpen: new Map(),
+  shutterClosed: new Map(),
   lampOnly: false,
+  levelDimmer: false,
 };
 const rule = (r: unknown) => RuleSchema.parse(r);
 

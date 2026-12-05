@@ -1,38 +1,11 @@
 import { expect } from "chai";
+import { createSocket, type Socket } from "node:dgram";
 import { decodeDmx, decodePollReply, encodeDmx, encodePollReply, portAddress } from "../../../src/plugins/light/output/artnet.js";
 import { OutputRouter } from "../../../src/plugins/light/output/output-router.js";
-import { NodeRegistry, artnetDestinations, coverage } from "../../../src/plugins/light/output/artnet-discovery.js";
-import { Ticker, type TickerClock } from "../../../src/plugins/light/engine/ticker.js";
-
-/** Manual clock: timers fire only when advance() passes their due time. */
-class FakeClock implements TickerClock {
-  t = 0;
-  private timers: { at: number; fn: () => void; id: number }[] = [];
-  private nextId = 1;
-  now(): number {
-    return this.t;
-  }
-  setTimeout(fn: () => void, ms: number): unknown {
-    const id = this.nextId++;
-    this.timers.push({ at: this.t + ms, fn, id });
-    return id;
-  }
-  clearTimeout(handle: unknown): void {
-    this.timers = this.timers.filter((x) => x.id !== handle);
-  }
-  advance(ms: number): void {
-    const end = this.t + ms;
-    for (;;) {
-      this.timers.sort((a, b) => a.at - b.at);
-      const next = this.timers[0];
-      if (!next || next.at > end) break;
-      this.timers.shift();
-      this.t = next.at;
-      next.fn();
-    }
-    this.t = end;
-  }
-}
+import { MISDIRECTED_GRACE_MS, NodeRegistry, artnetDestinations, coverage } from "../../../src/plugins/light/output/artnet-discovery.js";
+import { broadcastOf, isBroadcast, onSubnet, outOfSubnet } from "../../../src/plugins/light/output/subnet.js";
+import { FakeClock } from "./ticker-clock.js";
+import { Ticker } from "../../../src/plugins/light/engine/ticker.js";
 
 describe("Art-Net node registry", () => {
   const reply = (ip: string, swOut: number[]) => decodePollReply(encodePollReply({ ip, shortName: ip, longName: ip, swOut }))!;
@@ -100,6 +73,103 @@ describe("Art-Net destinations", () => {
   });
 });
 
+describe("a route aimed at a node that discovery has not seen", () => {
+  const node = (ip: string, swOut: number[], name = "node") => decodePollReply(encodePollReply({ ip, shortName: name, longName: name, swOut }))!;
+  const known = (...replies: ReturnType<typeof node>[]) => {
+    const registry = new NodeRegistry();
+    for (const r of replies) registry.seen(r, 0);
+    return registry.list();
+  };
+  const route = { universe: 1, artnet: { portAddress: 0, send: "nodes" as const, targets: ["192.0.2.30"] } };
+
+  it("reports the node that outputs the address when no target answers discovery", () => {
+    const c = coverage([route], known(node("198.51.100.7", [0], "lyre")));
+    expect(c.misdirected).to.deep.equal([{ universe: 1, portAddress: 0, targets: ["192.0.2.30"], nodes: [{ key: "198.51.100.7#1", ip: "198.51.100.7", shortName: "lyre" }] }]);
+  });
+
+  it("stays quiet when a target is seen, when no node outputs the address, or in another mode", () => {
+    expect(coverage([route], known(node("192.0.2.30", [0]))).misdirected).to.deep.equal([]);
+    expect(coverage([route], known(node("198.51.100.7", [5]))).misdirected).to.deep.equal([]);
+    expect(coverage([{ universe: 1, artnet: { portAddress: 0, send: "auto" as const } }], known(node("198.51.100.7", [0]))).misdirected).to.deep.equal([]);
+    expect(coverage([route], []).misdirected).to.deep.equal([]);
+  });
+
+  it("waits a few polls after discovery started before calling a target unseen: discovery may be slow", () => {
+    const nodes = known(node("198.51.100.7", [0], "lyre"));
+    const watch = (nowMs: number) => ({ nowMs, discoverySince: 1000 });
+    expect(coverage([route], nodes, watch(1000 + MISDIRECTED_GRACE_MS - 1)).misdirected).to.deep.equal([]);
+    expect(coverage([route], nodes, watch(1000 + MISDIRECTED_GRACE_MS)).misdirected).to.have.length(1);
+    // discovery not running: nothing to judge by
+    expect(coverage([route], nodes, { nowMs: 1e9 }).misdirected).to.deep.equal([]);
+  });
+
+  it("a target that never answers ArtPoll stays quiet until the delay after its route changed", () => {
+    const nodes = known(node("198.51.100.7", [0], "lyre"));
+    const changedAt = (u: number) => (u === 1 ? 50_000 : undefined);
+    expect(coverage([route], nodes, { nowMs: 55_000, discoverySince: 0, changedAt }).misdirected).to.deep.equal([]);
+    expect(coverage([route], nodes, { nowMs: 50_000 + MISDIRECTED_GRACE_MS, discoverySince: 0, changedAt }).misdirected.map((m) => m.targets)).to.deep.equal([["192.0.2.30"]]);
+  });
+
+  it("never calls a broadcast target unseen: the x.x.x.255 of a network, the limited broadcast, the interface's", () => {
+    const nodes = known(node("198.51.100.7", [0], "lyre"));
+    const aimed = (ip: string) => [{ universe: 1, artnet: { portAddress: 0, send: "nodes" as const, targets: [ip] } }];
+    expect(coverage(aimed("192.0.2.255"), nodes).misdirected).to.deep.equal([]);
+    expect(coverage(aimed("255.255.255.255"), nodes).misdirected).to.deep.equal([]);
+    const subnets = [{ address: "203.0.113.20", netmask: "255.255.255.128" }];
+    expect(coverage(aimed("203.0.113.127"), nodes, { nowMs: 1e6, discoverySince: 0, isBroadcast: (ip) => isBroadcast(ip, subnets) }).misdirected).to.deep.equal([]);
+    expect(coverage(aimed("203.0.113.126"), nodes, { nowMs: 1e6, discoverySince: 0, isBroadcast: (ip) => isBroadcast(ip, subnets) }).misdirected).to.have.length(1);
+  });
+
+  it("lists every node outputting the address, and stays quiet while the target itself is seen beside another one", () => {
+    const two = known(node("198.51.100.7", [0], "lyre"), node("198.51.100.8", [0], "barre"));
+    expect(coverage([route], two).misdirected[0]!.nodes.map((n) => n.ip)).to.deep.equal(["198.51.100.7", "198.51.100.8"]);
+    expect(coverage([route], known(node("192.0.2.30", [0], "cible"), node("198.51.100.7", [0], "lyre"))).misdirected).to.deep.equal([]);
+  });
+
+  it("the router waits after discovery starts and after a route changes, on its own monotonic clock", () => {
+    let now = 0;
+    const router = new OutputRouter({ routes: [route] }, undefined, () => now);
+    (router as unknown as { discoverySince: number }).discoverySince = 0; // as start() sets it, without a socket
+    router.registry.seen(node("198.51.100.7", [0], "lyre"), 0);
+    now = MISDIRECTED_GRACE_MS;
+    expect(router.coverage().misdirected).to.have.length(1);
+    router.setRoutes([{ universe: 1, artnet: { portAddress: 0, send: "nodes", targets: ["192.0.2.31"] } }]);
+    expect(router.coverage().misdirected).to.deep.equal([]); // just chosen: give it its polls
+    now += MISDIRECTED_GRACE_MS;
+    expect(router.coverage().misdirected.map((m) => m.targets)).to.deep.equal([["192.0.2.31"]]);
+  });
+});
+
+describe("local subnets", () => {
+  const subnets = [{ address: "192.0.2.10", netmask: "255.255.255.0" }, { address: "127.0.0.1", netmask: "255.0.0.0" }];
+
+  it("tells an address on one of the machine's subnets from one out of reach", () => {
+    expect(onSubnet("192.0.2.77", subnets)).to.equal(true);
+    expect(onSubnet("198.51.100.7", subnets)).to.equal(false);
+    expect(onSubnet("not an ip", subnets)).to.equal(false);
+  });
+
+  it("has no broadcast on a /31 or /32, and does not judge reach from a /32 interface", () => {
+    expect(broadcastOf({ address: "10.0.0.1", netmask: "255.255.255.254" })).to.equal(undefined);
+    expect(broadcastOf({ address: "10.0.0.1", netmask: "255.255.255.255" })).to.equal(undefined);
+    expect(isBroadcast("10.0.0.1", [{ address: "10.0.0.1", netmask: "255.255.255.255" }])).to.equal(false);
+    expect(outOfSubnet(["198.51.100.7"], [{ address: "10.0.0.1", netmask: "255.255.255.255" }])).to.deep.equal([]);
+    expect(outOfSubnet(["198.51.100.7"], [{ address: "10.0.0.1", netmask: "255.255.255.255" }, ...subnets])).to.deep.equal(["198.51.100.7"]);
+  });
+
+  it("never calls the limited broadcast or a local subnet's broadcast out of the subnet, but a remote network's one is", () => {
+    expect(outOfSubnet(["192.0.2.255", "255.255.255.255", "198.51.100.255", "198.51.100.7", "198.51.100.7"], subnets)).to.deep.equal(["198.51.100.255", "198.51.100.7"]);
+    // a local /23's broadcast; a .255 inside it is an ordinary host address of that subnet
+    const wide = [{ address: "203.0.112.10", netmask: "255.255.254.0" }];
+    expect(outOfSubnet(["203.0.113.255", "203.0.112.255", "198.51.100.255"], wide)).to.deep.equal(["198.51.100.255"]);
+  });
+
+  it("computes a subnet's broadcast address", () => {
+    expect(broadcastOf({ address: "203.0.113.20", netmask: "255.255.255.128" })).to.equal("203.0.113.127");
+    expect(broadcastOf({ address: "192.0.2.10", netmask: "255.255.255.0" })).to.equal("192.0.2.255");
+  });
+});
+
 describe("sharing the nodes with another console", () => {
   const dmx = (pa: number) => encodeDmx({ sequence: 1, physical: 0, portAddress: pa, data: new Uint8Array(512) });
 
@@ -119,7 +189,8 @@ describe("sharing the nodes with another console", () => {
     expect(router.foreignSources(1200)).to.deep.equal([]);
     const twin = encodeDmx({ sequence: 1, physical: 0, portAddress: 0, data: new Uint8Array(512) });
     router.received(twin, "127.0.0.1", 6454, 1100); // another instance on this computer, same port
-    expect(router.foreignSources(1200)).to.deep.include({ ip: "127.0.0.1", port: 6454, portAddresses: [0], lastSeen: 1100, local: true });
+    // seen 100 ms ago on the router's clock; lastSeen on the wall clock, not the router's monotonic one
+    expect(router.foreignSources(1200, 1_000_000)).to.deep.include({ ip: "127.0.0.1", port: 6454, portAddresses: [0], seenAgoMs: 100, lastSeen: 999_900, local: true });
     router.received(ours, "127.0.0.1", 6454, 4000); // the same bytes long after: not an echo any more
     expect(router.foreignSources(4000).map((f) => f.ip)).to.deep.equal(["127.0.0.1"]);
   });
@@ -196,4 +267,94 @@ describe("Ticker", () => {
     ticker.stop();
     expect(frames).to.deep.equal([0, 23, 50]);
   });
+});
+
+describe("the router's nodes and clock", () => {
+  const node = (ip: string, swOut: number[], name = "node") => decodePollReply(encodePollReply({ ip, shortName: name, longName: name, swOut }))!;
+  it("gives seenAgoMs and a wall-clock lastSeen, not the monotonic one", () => {
+    let now = 5_000;
+    const router = new OutputRouter({ routes: [] }, undefined, () => now);
+    router.registry.seen(node("192.0.2.20", [0], "a"), 4_000);
+    const [n] = router.nodes(now, 1_000_000);
+    expect(n).to.include({ seenAgoMs: 1000, lastSeen: 999_000 });
+    expect(n).to.not.have.property("firstSeen");
+    now += 500;
+    expect(router.nodes(now, 1_000_500)[0]).to.include({ seenAgoMs: 1500, lastSeen: 999_000 });
+  });
+
+  it("does not take a reordered route for a changed one, and forgets a removed universe's date", () => {
+    let now = 0;
+    const router = new OutputRouter({ routes: [{ universe: 1, artnet: { portAddress: 0, send: "nodes", targets: ["192.0.2.31"] } }] }, undefined, () => now);
+    const dates = () => (router as unknown as { artnetChangedAt: Map<number, number> }).artnetChangedAt;
+    now = 100;
+    router.setRoutes([{ universe: 1, artnet: { targets: ["192.0.2.31"], send: "nodes", portAddress: 0 } }]);
+    expect(dates().has(1)).to.equal(false); // same route, keys in another order
+    router.setRoutes([{ universe: 1, artnet: { portAddress: 1 } }]);
+    expect(dates().get(1)).to.equal(100);
+    router.setRoutes([]);
+    expect(dates().has(1)).to.equal(false);
+  });
+});
+
+describe("output sockets: errors never stop the process", () => {
+  const loopback = () => [{ address: "127.0.0.1", netmask: "255.0.0.0" }];
+  const sockets = (router: OutputRouter) => router as unknown as { artnet?: Socket; sacn?: Socket };
+  const quietly = async (fn: () => Promise<void>) => {
+    const warn = console.warn;
+    console.warn = () => undefined;
+    try {
+      await fn();
+    } finally {
+      console.warn = warn;
+    }
+  };
+
+  it("survives an error on the sACN socket", async () => {
+    const router = new OutputRouter({ bindAddress: "127.0.0.1", routes: [] }, undefined, undefined, loopback);
+    await router.start({ discovery: false });
+    await quietly(async () => {
+      try {
+        expect(() => sockets(router).sacn!.emit("error", new Error("sacn down"))).not.to.throw();
+        expect(router.stats.errors).to.equal(1);
+      } finally {
+        router.stop();
+      }
+    });
+  });
+
+  it("survives an error on the output-only socket taken when the Art-Net port is busy", async () => {
+    const squatter = createSocket("udp4");
+    await new Promise<void>((resolve) => squatter.bind(0, "127.0.0.1", resolve));
+    const router = new OutputRouter({ bindAddress: "127.0.0.1", artnetPort: squatter.address().port, routes: [] }, undefined, undefined, loopback);
+    await quietly(async () => {
+      try {
+        await router.start();
+        expect(router.stats.discovery).to.equal("unavailable");
+        const before = router.stats.errors;
+        expect(() => sockets(router).artnet!.emit("error", new Error("art-net down"))).not.to.throw();
+        expect(router.stats.errors).to.equal(before + 1);
+      } finally {
+        router.stop();
+        squatter.close();
+      }
+    });
+  });
+
+  for (const discovery of [true, false]) {
+    it(`rejects start when the bind address is not this machine's (discovery ${discovery})`, async () => {
+      // a documentation address (RFC 5737): the bind fails, nothing is sent
+      const router = new OutputRouter({ bindAddress: "192.0.2.1", artnetPort: 16454, routes: [] }, undefined, undefined, loopback);
+      await quietly(async () => {
+        let timer: NodeJS.Timeout | undefined;
+        const outcome = await Promise.race([
+          router.start({ discovery }).then(() => "started", (err: NodeJS.ErrnoException) => err.code),
+          new Promise((resolve) => void (timer = setTimeout(resolve, 1000, "hung"))),
+        ]);
+        clearTimeout(timer);
+        expect(outcome).to.equal("EADDRNOTAVAIL");
+        expect(sockets(router).artnet).to.equal(undefined);
+        expect(() => router.stop()).not.to.throw();
+      });
+    });
+  }
 });

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
-import { can, cmd, lightState, type Role } from "../api";
-import { useNav, useT } from "../App";
-import { useCommandEvents } from "../hooks/useTopic";
+import { useCallback, useEffect, useState, type ReactElement } from "react";
+import { ApiError, can, cmd, lightState, type Role } from "../api";
+import { useNav } from "../app-context";
+import { useT } from "../i18n-context";
+import { useDomainEvents } from "../hooks/useTopic";
 import { slug } from "../util";
 
 /** Widgets of the safety bar: a dashboard with only these is still to fill. */
@@ -14,7 +15,7 @@ type Dash = { id: string; name: string; widgets: { kind: string }[] };
  * or hidden for this show by the user. « Générer » fills the dashboard on screen, which then holds
  * only the safety bar (no dashboard is filled yet). A role that cannot write the show only reads that it is empty.
  */
-export function GettingStarted({ role, looks, dashboards, current, onDashboard }: { role: Role; looks: number; dashboards: Dash[]; current?: Dash; onDashboard: () => void }) {
+export function GettingStarted({ role, looks, dashboards, current, onDashboard }: { role: Role; looks: number; dashboards: Dash[]; current?: Dash; onDashboard: () => void }): ReactElement | null {
   const t = useT();
   const nav = useNav();
   const [fixtures, setFixtures] = useState<string[] | null>(null);
@@ -45,7 +46,7 @@ export function GettingStarted({ role, looks, dashboards, current, onDashboard }
       }
     }, () => undefined);
   }, [load]);
-  useCommandEvents(["venue.", "import.", "show."], load);
+  useDomainEvents(["patch", "canvases", "show"], load);
 
   if (fixtures === null || hidden) return null;
   // one dashboard with something to play is enough: a second one left empty on purpose is no reason to show the guide
@@ -58,7 +59,8 @@ export function GettingStarted({ role, looks, dashboards, current, onDashboard }
     setBusy(true);
     setError("");
     void p
-      .then(load, (e: Error) => setError(e.message))
+      // a canvas of that name with looks on its cells is edited, never rebuilt: said in the interface's words
+      .then(load, (e: Error) => setError(e instanceof ApiError && e.detail?.impact ? t.canvasEditor.exists : e.message))
       .finally(() => setBusy(false));
   };
   const hide = () => {
