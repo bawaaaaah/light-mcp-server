@@ -694,20 +694,33 @@ describe("server end to end", function () {
     };
   };
 
-  it("drops a Web MIDI flood past its rate, counted and said once a second, and keeps the connection", async () => {
+  it("drops a Web MIDI flood past its rate, counted and said at most once a second, and keeps the connection", async function () {
+    this.timeout(60_000);
     const token = await login("1234");
-    const link = await relayLink(token);
-    const before = ((await (await command(token, "midi.status", {})).json()) as { result: { webMidiDropped: number } }).result.webMidiDropped;
-    const statuses = await Promise.all(Array.from({ length: 1500 }, () => link.channel.request("POST", "/api/plugins/light/commands/midi.in", { port: "Web MIDI · Flood", bytes: [0xb0, 1, 1] })));
-    const dropped = statuses.filter((s) => s.status === 429).length;
-    expect(dropped).to.be.greaterThan(0); // the route is lossy: dropped, not refused, never the connection closed
-    expect(statuses.filter((s) => s.status !== 200 && s.status !== 429)).to.deep.equal([]);
-    await new Promise((r) => setTimeout(r, 1300));
-    expect(link.closedWith()).to.equal(undefined);
-    const after = ((await (await command(token, "midi.status", {})).json()) as { result: { webMidiDropped: number } }).result.webMidiDropped;
-    expect(after - before).to.equal(dropped);
-    expect(link.warnings).to.deep.equal([`${dropped} lot(s) Web MIDI jeté(s) : flux trop rapide`]); // once, for the whole second, in batches
-    link.ws.close();
+    const policy = ((await (await command(token, "midi.web.policy", {})).json()) as { result: Record<string, unknown> }).result;
+    // a rate no machine reads the flood slower than: at the default one, a slow machine earns back all it spends
+    expect((await command(running.masterToken, "midi.web.configure", { ratePerSecond: 1, burst: 10 })).status).to.equal(200);
+    try {
+      const link = await relayLink(token);
+      const before = ((await (await command(token, "midi.status", {})).json()) as { result: { webMidiDropped: number } }).result.webMidiDropped;
+      const started = Date.now();
+      const statuses = await Promise.all(Array.from({ length: 1500 }, () => link.channel.request("POST", "/api/plugins/light/commands/midi.in", { port: "Web MIDI · Flood", bytes: [0xb0, 1, 1] })));
+      const seconds = Math.ceil((Date.now() - started) / 1000);
+      const dropped = statuses.filter((s) => s.status === 429).length;
+      expect(dropped).to.be.greaterThan(0); // the route is lossy: dropped, not refused, never the connection closed
+      expect(statuses.filter((s) => s.status !== 200 && s.status !== 429)).to.deep.equal([]);
+      await new Promise((r) => setTimeout(r, 1300));
+      expect(link.closedWith()).to.equal(undefined);
+      const after = ((await (await command(token, "midi.status", {})).json()) as { result: { webMidiDropped: number } }).result.webMidiDropped;
+      expect(after - before).to.equal(dropped);
+      // in batches: one warning a second at most, which between them count every drop
+      expect(link.warnings.length).to.be.within(1, seconds + 1);
+      const said = link.warnings.map((w) => Number(/^(\d+) lot\(s\) Web MIDI jeté\(s\) : flux trop rapide$/.exec(w)?.[1]));
+      expect(said.reduce((sum, n) => sum + n, 0)).to.equal(dropped);
+      link.ws.close();
+    } finally {
+      expect((await command(running.masterToken, "midi.web.configure", policy)).status).to.equal(200);
+    }
   });
 
   it("8 faders moving for 10 s and a wheel pushed then let go amid them, relayed as the page does: one batch per window", async function () {

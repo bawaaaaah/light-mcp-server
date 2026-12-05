@@ -233,8 +233,8 @@ test.describe("the raw channels grid, after the interface review", () => {
     await editor.getByLabel("canal", { exact: true }).selectOption("Niveau A");
     await editor.getByRole("button", { name: "+ Ajouter le canal" }).click();
     await editor.getByRole("button", { name: /^Supprimer Niveaux · Niveau A/ }).click(); // an intensity column, but not the dimmer the template adds
-    await editor.getByRole("checkbox", { name: "Gobo Deux" }).check();
-    await expect(editor.getByLabel("pas 1 · Gobo Un · Dimmer", { exact: false }).first()).toBeVisible();
+    await expect(editor.getByLabel("pas 1 · Gobo Un · Dimmer", { exact: true })).toBeVisible();
+    await editor.getByRole("checkbox", { name: "Gobo Deux" }).check(); // its dimmer comes too: the two merge into one column
     await expect(editor.getByLabel("pas 1 · Dimmer (2 projecteurs)", { exact: true })).toBeVisible();
     await editor.getByRole("button", { name: "Fermer", exact: true }).click();
   });
