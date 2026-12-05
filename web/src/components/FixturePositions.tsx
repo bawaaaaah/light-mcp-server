@@ -47,9 +47,16 @@ export function FixturePositions({ fixture, canSave }: { fixture: Named; canSave
     ...(p.kind === "point" ? { detail: w.kindPoint } : {}),
     current: recalled === p.id,
   }));
+  /** The form was closed: the focus goes back to its button, once that is drawn again (a frame may come before). */
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (open || !refocus.current) return;
+    refocus.current = false;
+    opener.current?.focus();
+  }, [open]);
   const close = () => {
+    refocus.current = true;
     setOpen(false);
-    window.requestAnimationFrame(() => opener.current?.focus());
   };
   return (
     <div className="position-tools">

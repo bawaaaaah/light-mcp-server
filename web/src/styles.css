@@ -2992,7 +2992,9 @@ table.rules td {
    lines high, scrolling in place beyond. `scroll-padding-bottom` keeps the field that has the focus above the bar (two rows of buttons and a two-line error). */
 @media (max-width: 999px) {
   .modal-backdrop:has(.editor-actions) {
-    scroll-padding-bottom: calc(min(11rem, 45dvh) + env(safe-area-inset-bottom, 0px)); /* not more than under half of a phone held sideways */
+    /* not more than under half of a phone held sideways. The 12 px: a WebKit brings a focused field's text into view,
+       not its box, and the lower edge of a 44 px field would stay under the bar */
+    scroll-padding-bottom: calc(min(11rem + 12px, 45dvh) + env(safe-area-inset-bottom, 0px));
     padding-bottom: 0; /* the bar ends at the bottom of the screen, not 3vh above it */
   }
   .modal .look-editor {
@@ -4547,6 +4549,13 @@ html {
 .dgrid.fine.editing > .cell {
   cursor: grab;
   touch-action: none;
+}
+/* No scroll anchoring while the grid is edited. Pressing a widget opens its panel above the grid and the widget then
+   follows the pointer: a WebKit that anchors (Playwright's on Linux) scrolls after it, a thousand pixels at once, far
+   from any edge. Turned off at the press (useEdgeAutoscroll) it is too late there: the anchor is already chosen */
+html:has(.dgrid.fine.editing),
+html:has(.dgrid.fine.editing) body {
+  overflow-anchor: none;
 }
 /* Edit mode on a tablet: a strip kept on the right of the grid, blank, scrolls both ways */
 .dgrid-scroll.editing {
@@ -8134,7 +8143,7 @@ button.position-button.on {
   white-space: nowrap;
   font-weight: normal;
   font-size: 0.7rem;
-  margin-left: 0.2em;
+  margin-left: 0.15em; /* with the wide default font of a Linux browser, « 100% 10–90 % ↕ » has to hold in a 102 px cell */
 }
 .cell .fader.limits-inline-only .limits {
   display: none;
@@ -8379,6 +8388,9 @@ button.position-button.on {
   /* the box of a 44 px label keeps its own size, centred (a label.check keeps its own flex-start: the box stays at the first line of a wrapping text): the label is the target, not the box (a grid label would stretch it) */
   :where(label:not(.check) > input[type="checkbox"], label:not(.check) > input[type="radio"]) { align-self: center; }
   .attack-slider { min-height: 44px; }
+  /* a field stacking its name over a box: `.field { min-width: 0 }` outweighs the floor above, and a short name in a
+     narrow font leaves the target under 44 px wide */
+  .field:has(> input[type="checkbox"], > input[type="radio"]) { min-width: 44px; }
   /* WebKit (Safari on iPad, checked on the simulator) ignores min-height on a native select: it stays 29 px high. Without the native look
      the box obeys it, and the arrow the native look drew is given back as a background image */
   select:not([multiple]) {
