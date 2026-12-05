@@ -76,13 +76,24 @@ test("PIN or password: set in Settings, typed at sign-in, changed from one's acc
   await page.getByLabel("Nouveau mot de passe").fill("court");
   await page.getByRole("button", { name: "Enregistrer" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Mot de passe : 8 à 128 caractères" })).toBeVisible();
+  const old = page.getByLabel("Mot de passe actuel");
+  await expect(old).toHaveAttribute("type", "password");
+  await expect(old).toHaveAttribute("autocomplete", "current-password");
   await kind.selectOption("pin");
   await expect(page.getByText("L'enregistrer supprimera votre mot de passe.")).toBeVisible();
   const pin = page.getByLabel("Nouveau PIN");
   await expectPinField(pin);
   await pin.fill("8642");
+  await old.fill("valeur-fausse-de-test");
+  await page.getByRole("button", { name: "Enregistrer" }).click();
+  await expect(page.getByText("ancien PIN ou mot de passe incorrect")).toBeVisible();
+  await expect(page.locator(".role")).toHaveText(NAME); // a wrong old secret closes no session
+  await old.fill(PASSWORD);
   await page.getByRole("button", { name: "Enregistrer" }).click();
   await expect(page.getByText("PIN enregistré")).toBeVisible();
+  const oldPin = page.getByLabel("PIN actuel");
+  await expect(oldPin).toHaveValue("");
+  await expectPinField(oldPin);
   await signOut(page);
   const again = await pick(page, NAME);
   await expectPinField(again.field);
@@ -92,6 +103,7 @@ test("PIN or password: set in Settings, typed at sign-in, changed from one's acc
   await openPage(page, "Mon compte");
   await kind.selectOption("password");
   await page.getByLabel("Nouveau mot de passe").fill(PASSWORD);
+  await page.getByLabel("PIN actuel").fill("8642");
   await page.getByRole("button", { name: "Enregistrer" }).click();
   await expect(page.getByText("Mot de passe enregistré")).toBeVisible();
   await signOut(page);
@@ -105,4 +117,24 @@ test("a link never signs in with a password", async ({ page, request }) => {
   await expect(page.locator("form.token-login")).toBeVisible();
   await expect(page.locator("header.top")).toHaveCount(0);
   expect(page.url()).not.toContain(PASSWORD);
+});
+
+test("an administrator gives the old secret on their own row, not on another's", async ({ page, request }) => {
+  const made = await request.post("/api/auth/users", { headers: MASTER, data: { name: NAME, role: "admin", password: PASSWORD } });
+  expect(made.ok()).toBe(true);
+  await page.goto("/");
+  const { form, field } = await pick(page, NAME);
+  await field.fill(PASSWORD);
+  await form.locator("button[type=submit]").click();
+  await expect(page.locator(".role")).toHaveText(NAME);
+  await openPage(page, "Réglages");
+  const rows = page.locator(".users-table tr");
+  const mine = rows.filter({ hasText: NAME });
+  await expect(rows.getByLabel(/actuel/)).toHaveCount(1);
+  await mine.getByRole("button", { name: `Retirer le mot de passe ${NAME}` }).click();
+  await expect(page.locator(".users .error")).toContainText("ancien PIN ou mot de passe requis");
+  await mine.getByLabel(`Mot de passe actuel ${NAME}`).fill(PASSWORD);
+  await mine.getByRole("button", { name: `Retirer le mot de passe ${NAME}` }).click();
+  await expect(mine).toContainText("ni PIN ni mot de passe");
+  await expect(rows.getByLabel(/actuel/)).toHaveCount(0);
 });

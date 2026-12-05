@@ -29,6 +29,9 @@ print(light.call("selftest.run", cadence=True))
 ```
 `python3 sdk/python/light_client.py http://localhost:8790 <pin> [--cadence]` lance l'auto-test et rend un code de sortie utilisable dans un banc de test (0 = tout va bien).
 
+## Son PIN ou son mot de passe
+`changeOwnSecret(kind, valeur, actuel)` (Python : `change_own_secret`) pose le PIN ou le mot de passe du compte connecté, `kind` valant `"pin"` ou `"password"` ; `null` (`None`) le retire. `actuel`, le secret que le compte a déjà, est obligatoire dès qu'il en a un (400 sans lui, 403 s'il est faux, 429 après trop d'essais). Les sessions restent ouvertes. Ne pas écrire un secret dans le script.
+
 ## Erreurs
 `LightError` porte le statut HTTP : 400 arguments invalides, 401 jeton, PIN ou mot de passe refusé, 403 droit manquant, 404 commande inconnue, 422 la commande a échoué.
 

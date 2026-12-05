@@ -12,8 +12,10 @@ import type { HttpError } from "../src/core/http-errors.js";
 describe("changing one's own PIN", () => {
   let now = 0;
   let auth: AuthService;
+  let current: Map<string, string>;
   beforeEach(async () => {
     now = 1_000_000;
+    current = new Map([["regisseur", "1234"], ["benevole", "5678"]]);
     auth = new AuthService("master", undefined, () => now);
     await auth.setPin("regisseur", "1234");
     await auth.setPin("benevole", "5678");
@@ -22,7 +24,12 @@ describe("changing one's own PIN", () => {
   const status = async (promise: Promise<unknown>): Promise<number> => {
     try { await promise; return 204; } catch (error) { return (error as HttpError).status; }
   };
-  const change = (pin: string | null, user = "benevole", client = "a") => status(auth.setOwnSecret(user, "pin", pin, client));
+  /** Gives the account's current PIN, as the interface does. */
+  const change = async (pin: string | null, user = "benevole", client = "a"): Promise<number> => {
+    const answer = await status(auth.setOwnSecret(user, "pin", pin, client, current.get(user)));
+    if (answer === 204) pin === null ? current.delete(user) : current.set(user, pin);
+    return answer;
+  };
 
   it("stops a sweep after five tries, whether the PINs tried are free or taken", async () => {
     const seen: number[] = [];
@@ -62,7 +69,7 @@ describe("changing one's own PIN", () => {
       const { token } = auth.login("5678", "benevole");
       const seen: number[] = [];
       for (let i = 0; i < 6; i++) {
-        const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/auth/me/pin`, { method: "PUT", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ pin: "1234" }) });
+        const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/auth/me/pin`, { method: "PUT", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ pin: "1234", current: "5678" }) });
         seen.push(res.status);
       }
       expect(seen).to.deep.equal([409, 409, 409, 409, 409, 429]);

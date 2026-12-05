@@ -147,11 +147,11 @@ describe("PIN or password", () => {
     await auth.setPin("regisseur", "1234");
     await auth.setPassword("lecture", PASSWORD);
     await auth.setPin("benevole", "5678");
-    for (let i = 0; i < 6; i++) expect(await settled(auth.setOwnSecret("benevole", "password", "court77", "a"))).to.equal(400);
-    expect(await settled(auth.setOwnSecret("benevole", "password", PASSWORD, "a"))).to.equal(204); // someone else's: nothing shows
-    for (let i = 0; i < 4; i++) expect(await settled(auth.setOwnSecret("benevole", "pin", "1234", "a"))).to.equal(409);
-    expect(await settled(auth.setOwnSecret("benevole", "password", OTHER, "a"))).to.equal(429);
-    expect(await settled(auth.setOwnSecret("benevole", "pin", "2468", "b"))).to.equal(429);
+    for (let i = 0; i < 6; i++) expect(await settled(auth.setOwnSecret("benevole", "password", "court77", "a", "5678"))).to.equal(400);
+    expect(await settled(auth.setOwnSecret("benevole", "password", PASSWORD, "a", "5678"))).to.equal(204); // someone else's: nothing shows
+    for (let i = 0; i < 4; i++) expect(await settled(auth.setOwnSecret("benevole", "pin", "1234", "a", PASSWORD))).to.equal(409);
+    expect(await settled(auth.setOwnSecret("benevole", "password", OTHER, "a", PASSWORD))).to.equal(429);
+    expect(await settled(auth.setOwnSecret("benevole", "pin", "2468", "b", PASSWORD))).to.equal(429);
     expect(auth.loginWithPassword(PASSWORD, "benevole", "a").user.id).to.equal("benevole");
   });
 
@@ -189,8 +189,8 @@ describe("PIN or password", () => {
       const signedIn = await send("POST", "/api/auth/login", { password: PASSWORD, user: "regisseur" });
       expect(signedIn.status).to.equal(200);
       const { token } = JSON.parse(signedIn.text) as { token: string };
-      expect((await send("PUT", "/api/auth/me/password", { password: OTHER }, token)).status).to.equal(204);
-      expect((await send("PUT", "/api/auth/me/pin", { pin: "2468" }, token)).status).to.equal(204);
+      expect((await send("PUT", "/api/auth/me/password", { password: OTHER, current: PASSWORD }, token)).status).to.equal(204);
+      expect((await send("PUT", "/api/auth/me/pin", { pin: "2468", current: OTHER }, token)).status).to.equal(204);
       expect(auth.userById("regisseur")).to.include({ hasPin: true, hasPassword: false });
       const made = await send("POST", "/api/auth/users", { name: "Operator", role: "regisseur", password: PASSWORD });
       expect(made.status).to.equal(201);

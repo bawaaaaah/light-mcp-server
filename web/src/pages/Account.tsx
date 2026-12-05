@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
-import { api, can, keysUsableHere, registerKey, serverInfo, type KeyRow, type Role, type UserRow } from "../api";
+import { api, can, keysUsableHere, me as signedIn, registerKey, serverInfo, type KeyRow, type Role, type UserRow } from "../api";
 import { useT } from "../i18n-context";
 import { roleLabel } from "../i18n";
 import { PasskeyTable } from "../components/PasskeyTable";
@@ -19,8 +19,11 @@ export function AccountPage({ role }: { role: Role }): ReactElement {
   const [draft, setDraft] = useState<{ name: string; kind: SecretKind; secret: string }>({ name: "", kind: "pin", secret: "" });
   /** What the account signs in with, and the kind being set (the same until changed). */
   const [own, setOwn] = useState(me?.secret);
-  const [kind, setKind] = useState<SecretKind>(me?.secret ?? "pin");
+  const [chosen, setKind] = useState<SecretKind>();
+  const kind = chosen ?? own ?? "pin";
   const [secret, setSecret] = useState("");
+  /** The secret the account holds now, asked to change or remove it. */
+  const [current, setCurrent] = useState("");
   const [secretError, setSecretError] = useState("");
   const secretField = useRef<HTMLInputElement>(null);
   const [publicUrl, setPublicUrl] = useState<string | null>(null);
@@ -31,6 +34,10 @@ export function AccountPage({ role }: { role: Role }): ReactElement {
 
   const load = () => void api<KeyRow[]>("/api/auth/passkeys").then((all) => setKeys(all.filter((k) => k.userId === owner)), () => setKeys([]));
   useEffect(load, [owner]);
+  // an administrator may have set or removed the secret since the sign-in
+  useEffect(() => {
+    if (me) void signedIn().then((now) => now?.user && setOwn(now.user.secret), () => undefined);
+  }, [me?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     void serverInfo().then((s) => setPublicUrl(s.publicUrl), () => undefined);
   }, []);
@@ -52,8 +59,10 @@ export function AccountPage({ role }: { role: Role }): ReactElement {
       return;
     }
     act(
-      api(`/api/auth/me/${kind}`, "PUT", { [kind]: secret }).then(() => {
+      api(`/api/auth/me/${kind}`, "PUT", { [kind]: secret, current: own ? current : undefined }).then(() => {
         setSecret("");
+        setCurrent("");
+        setKind(kind);
         setOwn(kind);
       }),
       kind === "pin" ? t.pinSaved : t.passwordSaved,
@@ -128,6 +137,7 @@ export function AccountPage({ role }: { role: Role }): ReactElement {
           <p className="hint">{kind === "pin" ? t.myPinHelp : t.myPasswordHelp}</p>
           {own && own !== kind && <p className="warn">{kind === "pin" ? t.pinReplacesPassword : t.passwordReplacesPin}</p>}
           <div className="row">
+            {own && <SecretInput key={`current-${own}`} kind={own} use="current" aria-label={own === "pin" ? t.currentPin : t.currentPassword} placeholder={own === "pin" ? t.currentPin : t.currentPassword} value={current} onValue={setCurrent} />}
             <SecretKindSelect label={t.secretKind} value={kind} onValue={(next) => { setKind(next); setSecret(""); setSecretError(""); }} />
             <SecretInput key={kind} kind={kind} use="new" ref={secretField} aria-label={kind === "pin" ? t.newPin : t.newPassword} aria-invalid={secretError ? true : undefined} aria-describedby={secretError ? "account-secret-error" : undefined} placeholder={kind === "pin" ? t.newPin : t.newPassword} value={secret} onValue={(next) => { setSecret(next); setSecretError(""); }} />
             <button disabled={!secret} onClick={saveSecret}>

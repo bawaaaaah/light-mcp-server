@@ -103,6 +103,14 @@ export function verifySecret(secret: string, stored: string): boolean {
   return crypto.timingSafeEqual(expected, actual);
 }
 
+const isWellFormed = (kind: SecretKind, value: string): boolean => (kind === "pin" ? PIN_RE.test(value) : isPassword(value));
+
+/** Whether `value` is the user's secret of that kind. A badly written one is refused before any hashing. */
+function matchesSecret(user: User, kind: SecretKind, value: string): boolean {
+  const stored = user[`${kind}Hash`];
+  return Boolean(stored) && isWellFormed(kind, value) && verifySecret(kind === "password" ? normalizePassword(value) : value, stored!);
+}
+
 /**
  * Rights that come with another: whoever may change the show may propose a change to it; whoever may move the
  * moving heads by hand may freeze them (T26).
@@ -374,15 +382,17 @@ export class AuthService implements AuthMiddleware {
    * user; a password is typed with its user picked and need not be, so nothing about other accounts shows.
    */
   private newHash(kind: SecretKind, value: string, exceptUser: string): string {
-    if (kind === "password") {
-      if (!isPassword(value)) throw new HttpError(400, say(`mot de passe : ${PASSWORD_MIN} à ${PASSWORD_MAX} caractères`, `password: ${PASSWORD_MIN} to ${PASSWORD_MAX} characters`));
-      return hashSecret(normalizePassword(value));
-    }
-    if (!PIN_RE.test(value)) throw new HttpError(400, say("PIN : 4 à 8 chiffres", "PIN: 4 to 8 digits"));
+    this.checkFormat(kind, value);
+    if (kind === "password") return hashSecret(normalizePassword(value));
     if (this.state.users.some((u) => u.id !== exceptUser && u.pinHash && verifySecret(value, u.pinHash))) {
       throw new HttpError(409, say("ce PIN est déjà celui d'un autre utilisateur", "this PIN already belongs to another user"));
     }
     return hashSecret(value);
+  }
+
+  private checkFormat(kind: SecretKind, value: string): void {
+    if (isWellFormed(kind, value)) return;
+    throw new HttpError(400, kind === "password" ? say(`mot de passe : ${PASSWORD_MIN} à ${PASSWORD_MAX} caractères`, `password: ${PASSWORD_MIN} to ${PASSWORD_MAX} characters`) : say("PIN : 4 à 8 chiffres", "PIN: 4 to 8 digits"));
   }
 
   /** Gives a user a secret: the other kind goes, an account holding one at most. */
@@ -451,18 +461,44 @@ export class AuthService implements AuthMiddleware {
   }
 
   /**
-   * One's own PIN or password (PUT /api/auth/me/pin, /api/auth/me/password). A PIN being unique, each try at one tells
-   * whether another account has it: refused (409) when taken, accepted when free, which says as much. A password tells
-   * nothing of the others, but counts too: both kinds spend the same tries. So every well-formed try counts, by account
-   * and by address, in the sign-in's limiter under keys of its own (a success gives none back, and sign-ins stay open):
-   * past MAX_FAILED_TRIES, 429 until the window ends. Removing a secret and a badly written one tell nothing.
+   * One's own PIN or password (PUT /api/auth/me/pin, /api/auth/me/password; null removes it). An account that has a
+   * secret gives it as `current`, to change it or to remove it; one without (keys only) does not.
+   *
+   * What the answers say, and what a try costs. A badly written new value: 400, nothing is checked. No `current` where
+   * one is due: 400, which the sign-in list says already. A wrong one: 403 (not 401, the session stands), counted twice,
+   * as a failed sign-in of the address aimed at this account, and against the account whatever the address; past
+   * MAX_FAILED_TRIES in either, 429 before anything is compared. A right one gives back the sign-in failures of the
+   * address aimed at this account only.
+   * A PIN being unique, a new one tells whether another account has it (409): that is only reached once the old secret
+   * is proven, and every well-formed new value counts, by account and by address, in tries of their own that no success
+   * gives back (a password tells nothing of the others, but both kinds spend the same tries).
    */
-  async setOwnSecret(userId: string, kind: SecretKind, value: string | null, client = ""): Promise<void> {
-    if (value !== null && (kind === "pin" ? PIN_RE.test(value) : isPassword(value))) {
-      const keys = [`own-secret:account:${userId}`, `own-secret:address:${client}`];
-      for (const key of keys) this.checkTries(key);
+  async setOwnSecret(userId: string, kind: SecretKind, value: string | null, client = "", current?: string): Promise<void> {
+    this.checkInstallationLock();
+    const user = this.user(userId);
+    if (value !== null) this.checkFormat(kind, value);
+    const own = [`own-secret:account:${userId}`, `own-secret:address:${client}`];
+    const held = secretKindOf(this.summary(user));
+    if (held) {
+      if (!current) throw new HttpError(400, say("ancien PIN ou mot de passe requis", "current PIN or password required"));
+      const guesses = `own-current:account:${userId}`;
+      this.checkTries(client);
+      this.checkTries(guesses);
+      if (!matchesSecret(user, held, current)) {
+        this.countTry(client, user.id);
+        this.countTry(guesses);
+        throw new HttpError(403, say("ancien PIN ou mot de passe incorrect", "wrong current PIN or password"));
+      }
+      this.forgetTries(client, user.id);
+      // removing the kind the account does not hold would answer as done while the secret stays
+      if (value === null && held !== kind) {
+        throw new HttpError(409, held === "pin" ? say("ce compte a un PIN, pas un mot de passe", "this account has a PIN, not a password") : say("ce compte a un mot de passe, pas un PIN", "this account has a password, not a PIN"));
+      }
+    }
+    if (value !== null) {
+      for (const key of own) this.checkTries(key);
       // before the first await: requests arriving together do not all pass the check
-      for (const key of keys) this.countTry(key);
+      for (const key of own) this.countTry(key);
     }
     await this.setSecret(userId, kind, value);
   }
@@ -574,7 +610,7 @@ export class AuthService implements AuthMiddleware {
   loginWithPassword(password: string, userId: string, client = ""): { token: string; user: UserSummary; role: Role } {
     return this.signIn(client, userId, say("mot de passe incorrect", "wrong password"), () => {
       const user = this.state.users.find((u) => u.id === userId && !u.disabled);
-      return user?.passwordHash && isPassword(password) && verifySecret(normalizePassword(password), user.passwordHash) ? user : undefined;
+      return user && matchesSecret(user, "password", password) ? user : undefined;
     });
   }
 

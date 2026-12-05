@@ -12,10 +12,11 @@ export type { Look, SubLook, Palette, Group, ShowSettings } from "../plugins/lig
 export type { Song, Section, Setlist } from "../plugins/light/songs/songs.js";
 export type { Mapping } from "../plugins/light/midi/mapping.js";
 export type { PatchedFixture, Canvas } from "../plugins/light/venue/venue.js";
+import type { SecretKind } from "../core/input-limits.js";
 import { encodeInstallUpload, INSTALL_UPLOAD_TYPE } from "../plugins/light/data/install-wire.js";
 import type { InstallItem, InstallKind } from "../plugins/light/data/install-archive.js";
 import type { InstallPreview as InstallationPreview } from "../plugins/light/data/install-plan.js";
-export type { InstallItem, InstallKind, InstallationPreview };
+export type { InstallItem, InstallKind, InstallationPreview, SecretKind };
 
 export interface InstallationImportOptions {
   selected?: string[];
@@ -75,6 +76,17 @@ export class LightClient {
 
   private async request(path: string, init: RequestInit = {}): Promise<Response> {
     return fetch(`${this.url}${path}`, { ...init, headers: { authorization: `Bearer ${this.token}`, ...(init.headers ?? {}) } });
+  }
+
+  /**
+   * Sets (`null`: removes) the PIN or password of the signed-in user, an account holding one of the two. `current`:
+   * the one it holds now, required as soon as it holds one. Sessions stay open.
+   */
+  async changeOwnSecret(kind: SecretKind, value: string | null, current?: string): Promise<void> {
+    const res = await this.request(`/api/auth/me/${kind}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ [kind]: value ?? "", current }) });
+    if (res.ok) return;
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new LightError(res.status, body.error ?? res.statusText);
   }
 
   /** Runs a command (e.g. "look.go", { id }) and returns its result. */

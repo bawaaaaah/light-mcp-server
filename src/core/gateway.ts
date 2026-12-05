@@ -16,7 +16,7 @@ import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import { signedInView, type AuthService, type UserSummary } from "./auth.js";
-import { SECRET_KINDS } from "./input-limits.js";
+import { SECRET_KINDS, type SecretKind } from "./input-limits.js";
 import { createPasskeyRouter, type PasskeyService } from "./passkeys.js";
 import type { OAuthIntegration } from "./oauth.js";
 import type { EventBus } from "./event-bus.js";
@@ -167,12 +167,15 @@ export class Gateway {
       const credential = auth.bearerOf(req);
       res.json({ ...signedInView(auth.roleOf(credential)!, auth.userOf(credential)), kind: auth.authKind(req) });
     });
-    // one's own PIN or password (a signed-in user, not the master token): PUT .../pin { pin }, .../password { password }
+    // one's own PIN or password (a signed-in user, not the master token): PUT .../pin { pin, current },
+    // .../password { password, current }; an empty or absent new value removes it
+    const setOwn = (userId: string, kind: SecretKind, req: Request) =>
+      auth.setOwnSecret(userId, kind, bodyString(req.body, kind) || null, req.ip ?? req.socket.remoteAddress, bodyString(req.body, "current"));
     for (const kind of SECRET_KINDS) {
       app.put(`/api/auth/me/${kind}`, auth.requireAuth(), express.json(), (req, res, next) => {
         const user = auth.userOf(auth.bearerOf(req));
         if (!user) return next(new HttpError(400, say("entré avec le jeton : pas de compte à qui donner un PIN ou un mot de passe", "signed in with the token: no account to give a PIN or a password to")));
-        auth.setOwnSecret(user.id, kind, bodyString(req.body, kind) || null, req.ip ?? req.socket.remoteAddress).then(() => res.status(204).end(), next);
+        setOwn(user.id, kind, req).then(() => res.status(204).end(), next);
       });
     }
     app.post("/api/auth/ws-ticket", auth.requireAuth(), (req, res) => {
@@ -249,7 +252,10 @@ export class Gateway {
         admin,
         express.json(),
         wrap(async (req, res) => {
-          await auth.setSecret(String(req.params.id), kind, bodyString(req.body, kind) || null);
+          const id = String(req.params.id);
+          // another's secret is the administrator's to set; one's own asks the old one, by this route too
+          if (auth.userOf(auth.bearerOf(req))?.id === id) await setOwn(id, kind, req);
+          else await auth.setSecret(id, kind, bodyString(req.body, kind) || null);
           res.status(204).end();
         }),
       );

@@ -4,12 +4,33 @@
  * it writes. Scripts in any language (Python included) can be written against it.
  */
 import { z } from "zod";
+import type { SecretKind } from "../../../core/input-limits.js";
 import { InstallOptionsSchema } from "../data/install-plan.js";
 import { oscAddress } from "../osc/server.js";
 import { INSTALL_UPLOAD_TYPE } from "../data/install-wire.js";
 import { allowsOrigin, type CommandDef } from "./registry.js";
 
 const ERROR = { type: "object", properties: { ok: { type: "boolean", enum: [false] }, error: { type: "string" }, detail: {} }, required: ["error"] };
+
+/** PUT /api/auth/me/{kind}: the signed-in user's own secret, the one held now required. */
+function ownSecret(kind: SecretKind): Record<string, unknown> {
+  const pin = kind === "pin";
+  const secret = { type: "string", format: "password", writeOnly: true };
+  return { put: {
+    operationId: pin ? "changeOwnPin" : "changeOwnPassword",
+    summary: `Poser ou retirer (valeur vide) son ${pin ? "PIN" : "mot de passe"} ; il remplace ${pin ? "le mot de passe" : "le PIN"}. current : le secret actuel, obligatoire si le compte en a un`,
+    tags: ["auth"],
+    requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: [kind], properties: { [kind]: secret, current: secret } } } } },
+    responses: {
+      "204": { description: "enregistré ; les sessions restent ouvertes" },
+      "400": { description: "valeur mal formée, secret actuel manquant, ou jeton maître (pas de compte)" },
+      "401": { description: "jeton manquant ou invalide" },
+      "403": { description: "secret actuel incorrect" },
+      ...(pin ? { "409": { description: "PIN déjà pris" } } : {}),
+      "429": { description: "trop d'essais" },
+    },
+  } };
+}
 
 export function openApiDocument(commands: CommandDef[], version: string): Record<string, unknown> {
   const binary = { type: "string", format: "binary" };
@@ -24,6 +45,8 @@ export function openApiDocument(commands: CommandDef[], version: string): Record
         responses: { "200": { description: "jeton et rôle", content: { "application/json": { schema: { type: "object", properties: { token: { type: "string" }, role: { type: "object" } } } } } }, "401": { description: "PIN ou mot de passe incorrect" }, "429": { description: "trop d'essais" } },
       },
     },
+    "/api/auth/me/pin": ownSecret("pin"),
+    "/api/auth/me/password": ownSecret("password"),
     "/api/plugins/light/state": { get: { operationId: "state", summary: "État : blackout, veille, univers, autres consoles", tags: ["light"], responses: { "200": { description: "état" }, "401": { description: "jeton manquant ou invalide" } } } },
     "/api/plugins/light/archive": {
       get: { operationId: "archiveDownload", summary: "Sauvegarde .lightshow du show (et du lieu, sauf venue=0)", tags: ["light"], parameters: [{ name: "venue", in: "query", schema: { type: "string", enum: ["0", "1"] } }], responses: { "200": { description: "Archive .lightshow (ZIP)", content: { "application/octet-stream": { schema: binary } } }, "403": { description: "droit requis : show:write" } } },

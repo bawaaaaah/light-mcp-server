@@ -51,6 +51,14 @@ class LightClient:
     def _get(self, path: str) -> Any:
         return _request(self.url + path, token=self.token, timeout=self.timeout)
 
+    def change_own_secret(self, kind: str, value: str | None, current: str | None = None) -> None:
+        """Pose (``None`` : retire) son PIN ou son mot de passe (``kind`` : "pin" ou "password"). ``current`` :
+        celui que le compte a déjà, obligatoire dès qu'il en a un. Les sessions restent ouvertes."""
+        body = {kind: value or ""}
+        if current is not None:
+            body["current"] = current
+        _request(f"{self.url}/api/auth/me/{kind}", data=body, token=self.token, timeout=self.timeout, method="PUT")
+
     def call(self, command: str, args: dict | None = None, **kwargs: Any) -> Any:
         """Lance une commande : ``call("look.go", id="joie")`` ou ``call("dmx.set", {...})``."""
         payload = {**(args or {}), **kwargs}
@@ -107,12 +115,12 @@ class LightClient:
             raise LightError(err.code, str(info.get("error", err.reason)), info.get("detail")) from None
 
 
-def _request(url: str, data: Any = None, token: str | None = None, timeout: float = 30.0, what: str = "") -> Any:
+def _request(url: str, data: Any = None, token: str | None = None, timeout: float = 30.0, what: str = "", method: str | None = None) -> Any:
     headers = {"content-type": "application/json"}
     if token:
         headers["authorization"] = f"Bearer {token}"
     body = json.dumps(data).encode() if data is not None else None
-    req = urllib.request.Request(url, data=body, headers=headers, method="POST" if body is not None else "GET")
+    req = urllib.request.Request(url, data=body, headers=headers, method=method or ("POST" if body is not None else "GET"))
     try:
         with urllib.request.urlopen(req, timeout=timeout) as res:
             return json.loads(res.read() or b"{}")

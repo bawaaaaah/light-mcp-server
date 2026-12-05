@@ -76,6 +76,40 @@ describe("SDK (TypeScript and Python) and OpenAPI", function () {
     expect(out).to.equal("lecture");
   });
 
+  it("changes one's own PIN or password, the one held now given", async () => {
+    const user = await running.auth.addUser({ name: "SDK own", role: "lecture", pin: "2468" });
+    const light = await LightClient.login(url, "2468");
+    const refused = await light.changeOwnSecret("pin", "3579").catch((e: unknown) => e);
+    expect((refused as LightError).status).to.equal(400);
+    const wrong = await light.changeOwnSecret("pin", "3579", "0000").catch((e: unknown) => e);
+    expect((wrong as LightError).status).to.equal(403);
+    await light.changeOwnSecret("password", "valeur-de-test-sdk", "2468");
+    expect(running.auth.userById(user.id)).to.include({ hasPin: false, hasPassword: true });
+    await light.changeOwnSecret("password", null, "valeur-de-test-sdk");
+    expect(running.auth.userById(user.id)).to.include({ hasPin: false, hasPassword: false });
+    if (spawnSync("python3", ["--version"]).status !== 0) return;
+    await running.auth.setPin(user.id, "2468");
+    const script = fileURLToPath(new URL("../../sdk/python", import.meta.url));
+    const code = `import sys; sys.path.insert(0, sys.argv[1]); from light_client import LightClient, LightError
+light = LightClient.login(sys.argv[2], "2468")
+try:
+    light.change_own_secret("pin", "3579", "0000")
+except LightError as err:
+    print(err.status)
+light.change_own_secret("pin", "3579", "2468")
+light.change_own_secret("pin", None, "3579")
+print("done")`;
+    const out = await new Promise<string>((resolve) => {
+      const p = spawn("python3", ["-B", "-c", code, script, url]);
+      let text = "";
+      p.stdout.on("data", (d: Buffer) => (text += d.toString()));
+      p.stderr.on("data", (d: Buffer) => (text += d.toString()));
+      p.on("close", () => resolve(text.trim()));
+    });
+    expect(out).to.equal("403\ndone");
+    expect(running.auth.userById(user.id)).to.include({ hasPin: false, hasPassword: false });
+  });
+
   it("has the running server make a password set by the CLI", async () => {
     const main = fileURLToPath(new URL("../../src/cli/main.ts", import.meta.url));
     const env = { ...process.env, LIGHT_CONFIG_PATH: join(dir, "config.json"), LIGHT_DATA_ROOT: join(dir, "data"), LIGHT_URL: url };
@@ -92,7 +126,7 @@ describe("SDK (TypeScript and Python) and OpenAPI", function () {
     const light = await LightClient.login(url, "1234");
     const res = await fetch(`${url}/api/plugins/light/openapi.json`, { headers: { authorization: `Bearer ${(light as unknown as { token: string }).token}` } });
     type Responses = Record<string, { description?: string; content?: Record<string, unknown> }>;
-    const doc = (await res.json()) as { openapi: string; paths: Record<string, { get?: { responses?: Responses }; post?: { "x-right"?: string; requestBody?: unknown; responses?: Responses } }> };
+    const doc = (await res.json()) as { openapi: string; paths: Record<string, { get?: { responses?: Responses }; put?: { requestBody?: unknown; responses?: Responses }; post?: { "x-right"?: string; requestBody?: unknown; responses?: Responses } }> };
     expect(doc.openapi).to.equal("3.0.3");
     const commands = await light.commands();
     for (const c of commands) expect(doc.paths[`/api/plugins/light/commands/${c.name}`]?.post?.["x-right"], c.name).to.equal(c.right);
@@ -102,6 +136,13 @@ describe("SDK (TypeScript and Python) and OpenAPI", function () {
       const body = route?.requestBody as { content: Record<string, unknown> };
       expect(body.content).to.have.property(operation === "export" ? "application/json" : "application/vnd.light.install-import");
       expect(doc.paths["/api/plugins/light/commands/install." + operation]?.post).to.have.property("description").that.does.not.include("OSC");
+    }
+    for (const kind of ["pin", "password"]) {
+      const route = doc.paths[`/api/auth/me/${kind}`]?.put;
+      const body = route?.requestBody as { content: Record<string, { schema: { properties: Record<string, unknown>; required: string[] } }> };
+      expect(Object.keys(body.content["application/json"].schema.properties)).to.deep.equal([kind, "current"]);
+      expect(body.content["application/json"].schema.required).to.deep.equal([kind]);
+      expect(Object.keys(route?.responses ?? {})).to.include.members(["204", "400", "403", "409", "429"].filter((code) => kind === "pin" || code !== "409"));
     }
     // our own extensions are served as opaque binary files (WebKit renames a .lightshow typed as application/zip)
     const binary = { "application/octet-stream": { schema: { type: "string", format: "binary" } } };

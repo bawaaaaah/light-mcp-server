@@ -29,6 +29,8 @@ export function UsersPanel({ role }: { role: Role }): ReactElement {
   /** What is typed in each user's row, and the kind chosen there (the account's own until changed). */
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [kinds, setKinds] = useState<Record<string, SecretKind>>({});
+  /** The secret held now, asked on one's own row only. */
+  const [current, setCurrent] = useState("");
   const [draft, setDraft] = useState<{ name: string; role: string; kind: SecretKind; secret: string }>({ name: "", role: "benevole", kind: "pin", secret: "" });
   const [share, setShare] = useState({ user: "", pin: "" });
   /** The QR code shows on request: it carries the PIN, like the link. */
@@ -68,19 +70,27 @@ export function UsersPanel({ role }: { role: Role }): ReactElement {
     const kind = kinds[u.id] ?? own ?? "pin";
     const value = typed[u.id] ?? "";
     const clear = () => setTyped((all) => ({ ...all, [u.id]: "" }));
+    const held = u.id === role.user?.id ? own : undefined;
+    const proof = held ? { current } : {};
+    const done = () => {
+      clear();
+      if (held) setCurrent("");
+    };
+    const currentLabel = held === "password" ? t.currentPassword : t.currentPin;
     const field = `${kind === "pin" ? "PIN" : t.passwordWord} ${u.name}`;
     const save = `${kind === "pin" ? t.savePin : t.savePassword} ${u.name}`;
     const remove = own === "password" ? t.removePassword : t.removePin;
     return (
       <div className="row">
         <span className="hint">{own === "pin" ? "PIN ✔" : own === "password" ? `${t.passwordWord} ✔` : t.noPin}</span>
+        {held && <SecretInput key={`current-${held}`} kind={held} use="current" placeholder={currentLabel} aria-label={`${currentLabel} ${u.name}`} value={current} onValue={setCurrent} />}
         <SecretKindSelect label={`${t.secretKind} ${u.name}`} value={kind} onValue={(next) => { setKinds({ ...kinds, [u.id]: next }); clear(); }} />
         <SecretInput kind={kind} use="new" placeholder={kind === "pin" ? "PIN" : t.passwordWord} aria-label={field} value={value} onValue={(next) => setTyped({ ...typed, [u.id]: next })} />
-        <button disabled={!value} aria-label={save} title={kind === "pin" ? t.savePin : t.savePassword} onClick={() => act(api(`/api/auth/users/${u.id}/${kind}`, "PUT", { [kind]: value }).then(clear), kind === "pin" ? t.pinSaved : t.passwordSaved)}>
+        <button disabled={!value} aria-label={save} title={kind === "pin" ? t.savePin : t.savePassword} onClick={() => act(api(`/api/auth/users/${u.id}/${kind}`, "PUT", { [kind]: value, ...proof }).then(done), kind === "pin" ? t.pinSaved : t.passwordSaved)}>
           ✔
         </button>
         {own && (
-          <button className="ghost" title={remove} aria-label={`${remove} ${u.name}`} onClick={() => act(api(`/api/auth/users/${u.id}/${own}`, "PUT", { [own]: "" }))}>
+          <button className="ghost" title={remove} aria-label={`${remove} ${u.name}`} onClick={() => act(api(`/api/auth/users/${u.id}/${own}`, "PUT", { [own]: "", ...proof }).then(done))}>
             ✕
           </button>
         )}
