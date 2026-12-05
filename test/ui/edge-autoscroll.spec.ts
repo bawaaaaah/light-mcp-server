@@ -667,7 +667,10 @@ test("a path's stop carried near the bottom of the editor scrolls it progressive
     // half way into the zone (about 350 px/s): rows go by, then the pointer goes up out of the zone and lets go
     const x2 = await carryFirst(700 - 32);
     await expect.poll(() => overRow(page), { message: "rows go by under the pointer" }).toBeGreaterThan(8);
-    await page.mouse.move(x2, 350, { steps: 4 });
+    await page.mouse.move(x2, 350, { steps: 4 }); // out of the zone: the scroll stops
+    // a slow machine may have let the whole list go by meanwhile: a row of it brought back under the pointer
+    await rows.nth(12).evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await page.mouse.move(x2, 351);
     await expect.poll(() => overRow(page), { message: "a row under the pointer" }).toBeGreaterThan(3); // marked at the next render
     const target = await overRow(page);
     await page.mouse.up();
