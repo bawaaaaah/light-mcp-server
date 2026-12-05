@@ -7,7 +7,7 @@
  * n-1-k), so colour radiates from the centre, like the user's own generator.
  */
 import { z } from "zod";
-import type { Color } from "../venue/venue.js";
+import { AUTO_WHITE, mapRgbwWhole, type Color } from "../venue/frame-merge.js";
 import { say } from "../../../core/lang.js";
 
 export type CellState = Color | null; // null: cell not driven by this technique
@@ -44,7 +44,7 @@ export const TechniqueSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("flamme"), colors: z.array(z.string()).min(1), steps: z.number().int().min(2).default(9) }),
   z.object({ kind: z.literal("flash"), color: z.string().default("#ffffff"), steps: z.number().int().min(1).default(4) }),
   /**
-   * Waveform effect (grandMA-like phaser on colour level): each cell's level follows a waveform;
+   * Waveform effect (high-end-console-like phaser on colour level): each cell's level follows a waveform;
    * `spread` = phase spread across the canvas in cycles, `blocks` groups cells, `wings` mirrors the
    * phase from the centre. `resolution` frames per cycle — the player's cadence sets the speed
    * (e.g. every 1/4 beat × 16 frames = one cycle per 4 beats).
@@ -58,7 +58,7 @@ export const TechniqueSchema = z.discriminatedUnion("kind", [
     blocks: z.number().int().min(1).default(1),
     wings: z.boolean().default(false),
     reverse: z.boolean().default(false),
-    /** The blocks take their phase in a shuffled order rather than along the canvas (grandMA « shuffle »). */
+    /** The blocks take their phase in a shuffled order rather than along the canvas (high-end console « shuffle »). */
     shuffle: z.boolean().optional(),
     resolution: z.number().int().min(2).max(64).default(16),
   }),
@@ -78,10 +78,22 @@ export function hexToColor(hex: string): Color {
   return c;
 }
 
+/** Move the common RGB part to W, preserving any white value the author supplied (including +w0). */
+export function extractWhite(color: Color): Color {
+  const { red = 0, green = 0, blue = 0, white } = color;
+  const common = Math.min(red, green, blue);
+  if (white !== undefined || common <= 0) return color;
+  return { ...color, red: red - common, green: green - common, blue: blue - common, white: common };
+}
+
 export const OFF: Color = { red: 0, green: 0, blue: 0, white: 0 };
 
 export function scaleColor(c: Color, k: number): Color {
-  return Object.fromEntries(Object.entries(c).map(([key, v]) => [key, (v ?? 0) * k])) as Color;
+  return mapRgbwWhole(c, (color) => {
+    const out: Color = Object.fromEntries(Object.entries(color).map(([key, v]) => [key, (v ?? 0) * k]));
+    if (k > 0 && color[AUTO_WHITE]) out[AUTO_WHITE] = color[AUTO_WHITE];
+    return out;
+  });
 }
 
 /** Deterministic pseudo-random (mulberry32) so a technique renders the same steps every time. */
@@ -191,7 +203,7 @@ export function generateSteps(t: Technique, cells: number, mirror: boolean): Ste
       return Array.from({ length: t.steps }, (_, step) => {
         const phase = step / t.steps;
         return out(
-          Array.from({ length: span }, (_, k) => {
+          Array.from({ length: span }, (_cell, k) => {
             const c = cols[(k + step) % cols.length]!;
             const level = 1 - t.depth * (0.5 + 0.5 * Math.cos(2 * Math.PI * (phase + k / Math.max(1, span))));
             return scaleColor(c, level);
@@ -244,7 +256,7 @@ export function generateSteps(t: Technique, cells: number, mirror: boolean): Ste
       const ranks = Math.max(1, t.wings ? Math.ceil(groups / 2) : groups);
       const order = t.shuffle ? shuffled(ranks, seedOf(t.colors.join()) + ranks) : undefined;
       return Array.from({ length: t.resolution }, (_, frame) =>
-        Array.from({ length: cells }, (_, k) => {
+        Array.from({ length: cells }, (_cell, k) => {
           let g = Math.floor(k / t.blocks);
           if (t.wings) g = Math.min(g, groups - 1 - g);
           const offset = ((order ? order[g]! : g) / ranks) * t.spread;

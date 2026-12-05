@@ -3,7 +3,12 @@
  * colours, colour lists, numbers, booleans, enums, line lists (masks) and letter maps. The server
  * stays the single source of truth: a new technique parameter shows up without UI code.
  */
-import { useT } from "../App";
+import type { ReactElement } from "react";
+import { useT } from "../i18n-context";
+import { splitColorToken } from "../color";
+import { plain } from "../util";
+import { useColourPresets } from "../hooks/useColourPresets";
+import { ColourPresetPicker } from "./ColourFavorites";
 
 export interface JsonSchema {
   type?: string;
@@ -26,15 +31,25 @@ type Values = Record<string, unknown>;
 const COLOR_KEYS = new Set(["color", "base", "flash"]);
 const FALLBACK_COLORS = ["#ff0000", "#0000ff", "#00ff00", "#ffffff", "#ff8000", "#ff00ff"];
 
-/** "#ff960f+w40" → { hex: "#ff960f", suffix: "+w40" } */
-const splitColor = (v: string) => {
-  const m = /^(#[0-9a-f]{6})(.*)$/i.exec(v);
-  return m ? { hex: m[1]!.toLowerCase(), suffix: m[2]! } : { hex: "#ffffff", suffix: "" };
-};
-
-export function ColorInput({ value, onChange, title }: { value: string; onChange: (v: string) => void; title?: string }) {
-  const { hex, suffix } = splitColor(value);
+export function ColorInput({ value, onChange, title }: { value: string; onChange: (v: string) => void; title?: string }): ReactElement {
+  const { hex, suffix } = splitColorToken(value) ?? { hex: "#ffffff", suffix: "" };
   return <input type="color" className="swatch" title={title ?? value} value={hex} onChange={(e) => onChange(e.target.value + suffix)} />;
+}
+
+/**
+ * A colour field with the saved colours beside it (T41): a ★ opens the favourites and every saved colour; the one
+ * picked replaces the colour (copied: the look keeps its own colour), its white part (« +w40 ») kept. Without any saved
+ * colour, the field alone.
+ */
+export function PresetColorInput({ value, onChange, field }: { value: string; onChange: (v: string) => void; field: string }): ReactElement {
+  const t = useT();
+  const { presets } = useColourPresets();
+  return (
+    <span className="colour-with-presets">
+      <ColorInput value={value} onChange={onChange} />
+      {presets.length > 0 && <ColourPresetPicker title={t.colours.pickFor.replace("{field}", () => field)} onPick={(p) => onChange(p.color)} />}
+    </span>
+  );
 }
 
 const isColorList = (key: string, s: JsonSchema) => key === "colors" && s.type === "array";
@@ -65,7 +80,7 @@ export function defaultsFor(schema: JsonSchema, previous: Values, cells: number)
   return out;
 }
 
-export function SchemaFields({ schema, values, onChange, skip = [] }: { schema: JsonSchema; values: Values; onChange: (v: Values) => void; skip?: string[] }) {
+export function SchemaFields({ schema, values, onChange, skip = [] }: { schema: JsonSchema; values: Values; onChange: (v: Values) => void; skip?: string[] }): ReactElement {
   const t = useT();
   const set = (key: string, v: unknown) => onChange({ ...values, [key]: v });
   const label = (key: string) => (t.fields as Record<string, string>)[key] ?? key;
@@ -76,7 +91,7 @@ export function SchemaFields({ schema, values, onChange, skip = [] }: { schema: 
         if (s.const !== undefined || skip.includes(key)) return null;
         const v = values[key];
         let field: React.ReactNode;
-        if (COLOR_KEYS.has(key)) field = <ColorInput value={String(v ?? "#ffffff")} onChange={(x) => set(key, x)} />;
+        if (COLOR_KEYS.has(key)) field = <PresetColorInput field={label(key)} value={plain(v, "#ffffff")} onChange={(x) => set(key, x)} />;
         else if (isColorList(key, s)) {
           const list = (v as string[] | undefined) ?? [];
           const max = s.maxItems ?? 20;
@@ -84,7 +99,7 @@ export function SchemaFields({ schema, values, onChange, skip = [] }: { schema: 
           field = (
             <span className="colors">
               {list.map((c, i) => (
-                <ColorInput key={i} value={c} onChange={(x) => set(key, list.map((y, j) => (j === i ? x : y)))} />
+                <PresetColorInput key={i} field={`${label(key)} ${i + 1}`} value={c} onChange={(x) => set(key, list.map((y, j) => (j === i ? x : y)))} />
               ))}
               {list.length < max && (
                 <button className="ghost" onClick={() => set(key, [...list, FALLBACK_COLORS[list.length % FALLBACK_COLORS.length]])}>
@@ -129,7 +144,7 @@ export function SchemaFields({ schema, values, onChange, skip = [] }: { schema: 
           );
         } else if (s.enum)
           field = (
-            <select value={String(v ?? s.default ?? "")} onChange={(e) => set(key, e.target.value)}>
+            <select value={plain(v, plain(s.default))} onChange={(e) => set(key, e.target.value)}>
               {s.enum.map((o) => (
                 <option key={o}>{o}</option>
               ))}

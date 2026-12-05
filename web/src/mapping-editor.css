@@ -1,0 +1,21 @@
+/* The MIDI mapping editor's own rules, apart from styles.css (shared, edited elsewhere). */
+
+/* a value shown but not to be typed (a wheel to a level has no threshold): reads as fixed, not as an empty field */
+.mapping-editor input[readonly] {
+  color: var(--muted);
+  background: transparent;
+  border-style: dashed;
+  cursor: default;
+}
+
+.position-midi {
+  flex-wrap: wrap;
+  gap: 0.5em;
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .position-response select,
+  .position-response input,
+  .position-midi button {
+    min-height: 44px;
+  }
+}

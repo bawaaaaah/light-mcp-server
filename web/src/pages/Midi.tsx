@@ -1,10 +1,19 @@
-import { useEffect, useState } from "react";
+import { matchesMidiPort } from "../../../src/plugins/light/midi/input-port.js";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
 import { cmd } from "../api";
-import { useT } from "../App";
+import { useT } from "../i18n-context";
 import { control } from "../ws";
+import { plain } from "../util";
 import { useTopic } from "../hooks/useTopic";
-import { MappingEditor, newMapping, type MappingDraft } from "../components/MappingEditor";
+import { MappingEditor, newMapping, type LearntInput, type MappingDraft } from "../components/MappingEditor";
+import { withInputType, type MidiType } from "../mappingActions";
 import { Modal } from "../components/Modal";
+import { quoted } from "../typography";
+import { useColourPresets } from "../hooks/useColourPresets";
+import { describeMonitor, type MonitorEntry } from "../midi-monitor";
+import { relayOver } from "../web-midi-relay";
+import { MidiBatcher } from "../midi-coalesce";
+import { useWebMidiPolicy, webMidiPolicy } from "../web-midi-policy";
 
 interface Status {
   localAvailable: boolean;
@@ -18,32 +27,23 @@ interface Status {
   profile: string;
   profiles: string[];
   profileConfig?: { inputs: string[]; feedbackOutput?: string; clockOutput?: string; rtp: { enabled: boolean; port: number; name: string; advertise?: boolean; connect?: string[] } };
+  /** What a wheel holding an action does when its input goes, by kind of input (commands/midi-commands.ts PortLossSchema). */
+  portLoss?: Record<PortKind, "release" | "keep">;
 }
-interface Mapping {
-  id: string;
-  label: string;
-  input: { type: string; channel: number; number: number; port?: string };
-  mode: string;
-  on: { command: string; args: Record<string, unknown> };
-}
-
-type HeardInput = Mapping["input"];
+type PortKind = "local" | "rtp" | "web";
+const PORT_KINDS: readonly PortKind[] = ["local", "rtp", "web"];
+/** A mapping as midi.mapping.list gives it: the stored mapping, every default filled in (midi/mapping.ts MappingSchema). */
+type Mapping = MappingDraft;
+/** An input heard by midi.learn. */
+type HeardInput = LearntInput;
 
 /** The mappings a heard input plays — the same rule as the server's mapper (port by substring, the DJ's port only its own). */
 function playedBy(m: Mapping, heard: HeardInput): boolean {
   if (m.input.type !== heard.type || m.input.channel !== heard.channel) return false;
-  if (m.input.type !== "pitchbend" && m.input.number !== heard.number) return false;
-  if (m.input.port && heard.port && !heard.port.toLowerCase().includes(m.input.port.toLowerCase())) return false;
-  return heard.port !== "OS2L" || m.input.port?.toLowerCase() === "os2l";
+  if (heard.type !== "pitchbend" && m.input.number !== heard.number) return false; // a pitch bend has no number: the server mapper ignores it
+  return matchesMidiPort(m.input, heard.port);
 }
 
-interface MonitorEntry {
-  port: string;
-  msg: Record<string, unknown>;
-  matched?: { id: string; label: string; mode: string }[];
-  calls: { command: string; target: string; ok: boolean; error?: string }[];
-  ms: number;
-}
 interface RtpSession {
   name: string;
   host: string;
@@ -80,7 +80,6 @@ function RtpPanel({ status, onChange }: { status: Status; onChange: () => void }
     look();
     const timer = setInterval(look, 10_000);
     return () => clearInterval(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const act = (key: string, name: string, args: unknown) => {
     setBusy(key);
@@ -98,7 +97,7 @@ function RtpPanel({ status, onChange }: { status: Status; onChange: () => void }
       <p>
         {status.rtp.enabled ? (
           <>
-            {t.rtpOurs} « {status.profileConfig?.rtp.name} » · port {status.rtp.port}
+            {t.rtpOurs} {quoted(t, status.profileConfig?.rtp.name ?? "")} · port {status.rtp.port}
             {status.rtp.wanted !== undefined && <small className="hint"> · {t.rtpMoved.replace("{wanted}", String(status.rtp.wanted))}</small>}
           </>
         ) : (
@@ -157,46 +156,184 @@ function RtpPanel({ status, onChange }: { status: Status; onChange: () => void }
   );
 }
 
-/** Web MIDI: a controller plugged into this browser's device relays its messages to the server. */
-function useWebMidi(enabled: boolean): { inputs: string[]; error: string } {
+/** A Web MIDI input's name on the server: the same in every browser (what midi.learn gives, one line in the status). */
+const webMidiPort = (name: string) => `Web MIDI · ${name}`;
+
+/** Web MIDI on or off, kept for this browser: the relay stops while the MIDI page is closed and starts again on its return. */
+const WEB_MIDI_KEY = "webMidiOn";
+const readWebMidi = (): boolean => {
+  try {
+    return localStorage.getItem(WEB_MIDI_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+const keepWebMidi = (on: boolean): void => {
+  try {
+    localStorage.setItem(WEB_MIDI_KEY, on ? "1" : "0");
+  } catch {
+    // not kept: off again at the next visit
+  }
+};
+
+/** Held by the one tab of this browser that relays its Web MIDI: the others wait for it (the same devices, twice). */
+const WEB_MIDI_LOCK = "light-web-midi-relay";
+/** The previous relay's end (its last flush answered, its inputs said gone): the next one binds its inputs after it. */
+let previousRelay: Promise<void> = Promise.resolve();
+
+/** The hub's channel as `useSyncExternalStore` reads it: one subscription for every render. */
+const subscribeLink = (fn: () => void) => control.onStatus(fn);
+const linkState = () => control.state;
+const WEB_MIDI_FORBIDDEN_PAUSE_MS = 1000;
+
+/**
+ * Web MIDI: the controllers plugged into this browser's device relay their messages to the server, over the live control
+ * connection (`relayOver`), every input of the page in one batch per configurable window (`MidiBatcher`). One tab per browser
+ * relays (a Web Lock): another waits, and says so.
+ */
+function useWebMidi(enabled: boolean, showSession: string | undefined): { inputs: string[]; error: string; waiting: boolean; paused: boolean; stopped: boolean } {
   const t = useT();
+  const currentSession = useRef(showSession);
+  useLayoutEffect(() => { currentSession.current = showSession; }, [showSession]);
   const [inputs, setInputs] = useState<string[]>([]);
+  /** A refusal said: cleared once a message is accepted again; shown beside the inputs, never instead of them. */
   const [error, setError] = useState("");
+  const [waiting, setWaiting] = useState(false);
+  /** A right missing: the relay stopped (more would only be refused), until Web MIDI is switched on again. */
+  const [forbidden, setForbidden] = useState(false);
+  // the link as the hub's channel says it: « reconnecting » only once it was up (not on the first connection)
+  const link = useSyncExternalStore(subscribeLink, linkState);
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || forbidden) return;
+    setError(""); // switched on (again): what was said before, a refusal included, is no longer news
     const nav = navigator as Navigator & { requestMIDIAccess?: () => Promise<MIDIAccess> };
     if (!nav.requestMIDIAccess) {
       setError(t.webMidiUnavailable);
       return;
     }
+    let stopped = false;
+    let stoppedOnForbidden = false;
+    let pauseUntil = 0;
     let access: MIDIAccess | undefined;
+    // what answers once this relay has stopped (its inputs said gone on the way out) changes nothing said: the next one says its own
+    const outcome = {
+      ok: () => void (stopped || stoppedOnForbidden || performance.now() < pauseUntil || setError("")),
+      refused: (why: string) => void (stopped || stoppedOnForbidden || performance.now() < pauseUntil || setError(`${t.webMidiRefused}${t.colon} ${why}`)),
+      forbidden: () => {
+        if (stopped || stoppedOnForbidden) return;
+        if (webMidiPolicy.get()?.stopOnForbidden === false) {
+          const now = performance.now();
+          if (now < pauseUntil) return;
+          pauseUntil = now + WEB_MIDI_FORBIDDEN_PAUSE_MS;
+          batcher.discardPending();
+          setError(t.webMidiForbiddenContinuing);
+          return;
+        }
+        stoppedOnForbidden = true;
+        batcher.stop();
+        setError(t.webMidiForbidden); // the right is said there: the server's own words would say it twice
+        setForbidden(true);
+      },
+    };
+    /** The inputs relayed: one gone is said to the server, which releases what its wheels held (midi.web.closed). */
+    let relayed: string[] = [];
+    /** The whole page's inputs in one request per window (midi-coalesce.ts); a batch dropped (429) is given back to it. */
+    const batcher = new MidiBatcher(
+      (batch, done) => relayOver(control, "midi.in", batch, { ...outcome, dropped: done.dropped, settled: done.settled }),
+      (fn, ms) => setTimeout(fn, ms),
+      (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+      webMidiPolicy.get()?.batchWindowMs,
+      undefined,
+      true, // keep any CC detents until the server can match them to relative axes
+    );
+    const offPolicy = webMidiPolicy.subscribe(() => {
+      const policy = webMidiPolicy.get();
+      if (policy) batcher.setWindowMs(policy.batchWindowMs);
+    });
+    /** Inputs unplugged: what waits goes first (a rest included), then nothing of theirs again, then their « closed ». */
+    const closed = (names: string[]) => {
+      if (!names.length) return;
+      batcher.flush();
+      for (const name of names) {
+        batcher.forgetPort(webMidiPort(name));
+        relayOver(control, "midi.web.closed", { port: webMidiPort(name) }, outcome);
+      }
+    };
     const bind = () => {
       if (!access) return;
       const names: string[] = [];
       access.inputs.forEach((input) => {
-        names.push(input.name ?? input.id);
+        if (input.state === "disconnected") return;
+        const name = input.name ?? input.id;
+        names.push(name);
         input.onmidimessage = (e) => {
+          if (performance.now() < pauseUntil) return;
           const data = e.data;
           if (!data || data.length === 0 || data[0] === 0xf8 || data[0] === 0xfe) return; // clock/active sensing stay local
-          void cmd("midi.in", { port: `Web MIDI · ${input.name ?? input.id}`, bytes: Array.from(data).slice(0, 3) }).catch(() => undefined);
+          batcher.push(webMidiPort(name), Array.from(data).slice(0, 3), currentSession.current);
         };
       });
+      closed(relayed.filter((n) => !names.includes(n)));
+      relayed = names;
       setInputs(names);
     };
-    void nav
-      .requestMIDIAccess()
-      .then((a) => {
-        access = a;
-        a.onstatechange = bind;
-        bind();
-      })
-      .catch((e: Error) => setError(e.message));
+    /** Ends the relay (its promise holds the lock, when there is one). */
+    let release: () => void = () => undefined;
+    /** Web MIDI refused (no device access): the lock is given back, and not asked for again. */
+    let failed = false;
+    const relay = () =>
+      new Promise<void>((done) => {
+        release = done;
+        if (stopped) return done();
+        setWaiting(false);
+        void nav
+          .requestMIDIAccess!()
+          .then((a) => {
+            if (stopped) return;
+            access = a;
+            a.onstatechange = bind;
+            bind();
+          })
+          .catch((e: Error) => {
+            failed = true;
+            setError(e.message);
+            done();
+          });
+      });
+    const locks = (navigator as Navigator & { locks?: LockManager }).locks;
+    // after the previous relay's end: its « closed » must reach the server before this one's first message
+    void previousRelay.then(() => {
+      if (stopped) return;
+      if (locks) {
+        // another tab relaying: this one waits (the lock comes to it when that tab closes or stops)
+        void locks.request(WEB_MIDI_LOCK, { ifAvailable: true }, async (lock) => (lock ? relay() : setWaiting(true))).then(() => {
+          if (!stopped && !access && !failed) void locks.request(WEB_MIDI_LOCK, relay);
+        });
+      } else void relay();
+    });
     return () => {
+      stopped = true;
+      offPolicy();
+      setWaiting(false);
       access?.inputs.forEach((input) => (input.onmidimessage = null));
       if (access) access.onstatechange = null;
+      // relayed no more (Web MIDI off, the page left): what waits goes, and what the server drops of it goes again (a
+      // rest the « keep » setting would leave held), a few windows at most; then the relay stops (a late 429 sends
+      // nothing again), then the inputs are said gone
+      const gone = relayed;
+      // the inputs said gone once the last flush is answered; the next relay waits for their « closed » to be answered too
+      previousRelay = batcher.finish().then(() =>
+        Promise.all(gone.map((name) => new Promise<void>((done) => relayOver(control, "midi.web.closed", { port: webMidiPort(name) }, { ...outcome, settled: done, dropped: done })))).then(() => undefined),
+      );
+      release();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `t` only words the error: a language change must not close and reopen the MIDI access
+  }, [enabled, forbidden]);
+  // a right refused: tried again the next time it is switched on
+  useEffect(() => {
+    if (!enabled) setForbidden(false); // switched off: a right refused before may be there next time
   }, [enabled]);
-  return { inputs, error };
+  return { inputs, error, waiting, paused: enabled && !waiting && !forbidden && link === "reconnecting", stopped: enabled && forbidden };
 }
 
 interface AbleSetStatus {
@@ -210,8 +347,11 @@ interface AbleSetStatus {
   lastMatch?: { song: string; section: string; found: boolean };
 }
 
-export function MidiPage() {
+export function MidiPage({ showSession }: { showSession?: string }): ReactElement {
   const t = useT();
+  // the colour presets a mapping may name (T41): one deleted since is marked
+  const { presets: colourPresets, loaded: colourLoaded } = useColourPresets();
+  const colourIds = new Set(colourPresets.map((p) => p.id));
   const tempo = useTopic<{ bpm: number; source: string; clock?: boolean } | null>("light:tempo", null);
   // the Link session heard, while Link leads
   const [link, setLink] = useState<{ listening: boolean; peers: number; bpm?: number; phase?: boolean } | null>(null);
@@ -231,7 +371,14 @@ export function MidiPage() {
   const [listening, setListening] = useState(false);
   const [monitor, setMonitor] = useState<string[]>([]);
   const [now, setNow] = useState(Date.now());
-  const [webMidi, setWebMidi] = useState(false);
+  const [webMidi, setWebMidiState] = useState(readWebMidi);
+  const setWebMidi = (on: boolean) => {
+    keepWebMidi(on);
+    setWebMidiState(on);
+  };
+  const portLossHelpId = useId();
+  /** A port-loss choice on its way to the server: the lists wait for its answer. */
+  const [portLossBusy, setPortLossBusy] = useState(false);
   const [editing, setEditing] = useState<MappingDraft | null>(null);
   const [error, setError] = useState("");
   // AbleSet followed over OSC: its state every two seconds while this page is open
@@ -244,13 +391,15 @@ export function MidiPage() {
   }, []);
   const configureAbleSet = (patch: Partial<Pick<AbleSetStatus, "enabled" | "host">>) =>
     void cmd<AbleSetStatus>("ableset.configure", patch).then(setAbleset, (e: Error) => setError(e.message));
-  // by channel, then notes, CCs and program changes, each in number order (not « note 29, note 3, note 30 »)
-  const TYPE_ORDER: Record<string, number> = { note: 0, cc: 1, programchange: 2 };
+  // by channel, then notes, CCs, program changes and pitch bends, each in number order (not « note 29, note 3, note 30 »)
+  /** « note 50 », « PC 3 », « pitch bend » (the channel's wheel: no number). */
+  const inputName = (i: { type: MidiType; number: number }) => (i.type === "pitchbend" ? t.midiTypes.pitchbend : `${i.type === "programchange" ? "PC" : i.type} ${i.number}`);
+  const TYPE_ORDER: Record<MidiType, number> = { note: 0, cc: 1, programchange: 2, pitchbend: 3 };
   const needle = mappingSearch.trim().toLowerCase();
   const shownMappings = [...mappings]
-    .sort((a, b) => a.input.channel - b.input.channel || (TYPE_ORDER[a.input.type] ?? 9) - (TYPE_ORDER[b.input.type] ?? 9) || a.input.number - b.input.number || a.id.localeCompare(b.id))
+    .sort((a, b) => a.input.channel - b.input.channel || TYPE_ORDER[a.input.type] - TYPE_ORDER[b.input.type] || a.input.number - b.input.number || a.id.localeCompare(b.id))
     .filter((m) => !heard || playedBy(m, heard))
-    .filter((m) => !needle || [`${m.input.type} ${m.input.number}`, m.label, m.on.command, String(m.on.args.id ?? "")].some((x) => x.toLowerCase().includes(needle)));
+    .filter((m) => !needle || [`${m.input.type} ${m.input.number}`, inputName(m.input), m.label, m.on.command, plain(m.on.args.id)].some((x) => x.toLowerCase().includes(needle)));
   const loadMappings = () => void cmd<Mapping[]>("midi.mapping.list").then(setMappings).catch(() => undefined);
   const listen = () => {
     setListening(true);
@@ -259,7 +408,7 @@ export function MidiPage() {
       .then((r) => setHeard(r.input), (e: Error) => setError(e.message))
       .finally(() => setListening(false));
   };
-  const heardText = (i: HeardInput) => (i.port === "OS2L" ? `DJ (OS2L) n° ${i.number}` : `${i.type === "programchange" ? "PC" : i.type} ${i.number} · ch${i.channel}${i.port ? ` · ${i.port}` : ""}`);
+  const heardText = (i: HeardInput) => (i.port === "OS2L" ? `DJ (OS2L) n° ${i.number}` : `${inputName(i)} · ch${i.channel}${i.port ? ` · ${i.port}` : ""}`);
   /** Watch or stop watching a port in the active profile (patterns match by substring). */
   const saveProfile = (patch: Partial<NonNullable<Status["profileConfig"]>>) => {
     if (!status?.profileConfig) return;
@@ -271,16 +420,9 @@ export function MidiPage() {
     const inputs = status?.profileConfig?.inputs ?? [];
     saveProfile({ inputs: on ? [...inputs, name] : inputs.filter((p) => !name.toLowerCase().includes(p.toLowerCase())) });
   };
-  const web = useWebMidi(webMidi);
+  const webPolicy = useWebMidiPolicy();
+  const web = useWebMidi(webMidi && webPolicy !== undefined && showSession !== undefined, showSession);
   /** A message and what it did: the mappings it matched, each command, and the time it took when long. */
-  const describe = (e: MonitorEntry) => {
-    const raw = `${e.port} · ${Object.values(e.msg).join(" ")}`;
-    if (!e.matched?.length) return `${raw} · ${t.monitorUnmapped}`;
-    const who = e.matched.map((x) => `${x.label || x.id} (${t.modesShort[x.mode as keyof typeof t.modesShort] ?? x.mode})`).join(", ");
-    const did = e.calls.length ? e.calls.map((c) => `${c.command}${c.target ? ` ${c.target}` : ""} ${c.ok ? "✓" : `✗ ${c.error ?? ""}`}`).join(", ") : t.monitorNothing;
-    return `${raw} → ${who} : ${did}${e.ms >= 20 ? ` · ${Math.round(e.ms)} ms` : ""}`;
-  };
-
   useEffect(() => {
     const load = () => void cmd<Status>("midi.status").then(setStatus).catch(() => undefined);
     load();
@@ -291,13 +433,14 @@ export function MidiPage() {
     }, 2000);
     const off = control.subscribe("light:midi", (d) => {
       const e = d as { monitor?: MonitorEntry; error?: string; warning?: string };
-      const line = e.monitor ? describe(e.monitor) : (e.error ?? e.warning);
+      const line = e.monitor ? describeMonitor(e.monitor, t) : (e.error ?? e.warning);
       if (line) setMonitor((m) => [line, ...m].slice(0, 40));
     });
     return () => {
       clearInterval(timer);
       off();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- subscribes once; `describe` only words the monitor lines, and a new closure each render must not re-subscribe or restart the polling
   }, []);
 
   return (
@@ -311,19 +454,29 @@ export function MidiPage() {
             ))}
           </select>
         </label>
-        {status && !status.localAvailable && <span className="warn">{t.localMidiMissing} : {status.localError}</span>}
-        {status?.rtp.enabled && !status.rtp.error && <span className="hint">RTP-MIDI :{status.rtp.port} {status.rtp.peers.join(", ")}</span>}
-        {status?.rtp.error && <span className="warn">{t.rtpUnavailable} : {status.rtp.error}</span>}
+        {status && !status.localAvailable && <span className="warn">{t.localMidiMissing}{t.colon} {status.localError}</span>}
+        {status?.rtp.enabled && !status.rtp.error && <span className="hint">RTP-MIDI{t.colon}{status.rtp.port} {status.rtp.peers.join(", ")}</span>}
+        {status?.rtp.error && <span className="warn">{t.rtpUnavailable}{t.colon} {status.rtp.error}</span>}
         {status?.node && (
           <span className={status.node.max > 50 ? "warn" : "hint"} title={t.nodeDelay}>
-            {t.nodeDelay} : {status.node.p99} ms
-            {status.node.worst && ` · ${t.nodeWorst} : ${Math.round(status.node.worst.ms)} ms (${new Date(status.node.worst.at).toLocaleTimeString().slice(0, 5)})`}
+            {t.nodeDelay}{t.colon} {status.node.p99} ms
+            {status.node.worst && ` · ${t.nodeWorst}${t.colon} ${Math.round(status.node.worst.ms)} ms (${new Date(status.node.worst.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })})`}
           </span>
         )}
-        <label className="row">
-          <input type="checkbox" checked={webMidi} onChange={(e) => setWebMidi(e.target.checked)} /> {t.webMidi}
+        <label className="row check">
+          <input type="checkbox" checked={webMidi} onChange={(e) => setWebMidi(e.target.checked)} />
+          <span>{t.webMidi}</span>
         </label>
-        {webMidi && <span className="hint">{web.error || web.inputs.join(", ") || "—"}</span>}
+        {webMidi && (
+          <span className="hint" role="status">
+            {web.stopped ? t.webMidiStopped : web.waiting ? t.webMidiWaiting : web.paused ? t.webMidiPaused : web.inputs.join(", ") || "—"}
+          </span>
+        )}
+        {webMidi && web.error && (
+          <span className="warn" role="alert">
+            {web.error}
+          </span>
+        )}
         {status?.profileConfig && (
           <label>
             {t.feedbackOut}{" "}
@@ -353,7 +506,7 @@ export function MidiPage() {
             </select>{" "}
             <small className="hint">
               {tempo.bpm.toFixed(1)} BPM{tempo.clock ? ` · ${t.clockArriving}` : ""}
-              {tempo.source === "link" && link && ` · Link : ${link.peers} ${t.linkPeers}${link.phase ? `, ${t.linkPhase}` : ""}${link.listening ? "" : ` (${t.linkDeaf})`}`}
+              {tempo.source === "link" && link && ` · Link${t.colon} ${link.peers} ${t.linkPeers}${link.phase ? `, ${t.linkPhase}` : ""}${link.listening ? "" : ` (${t.linkDeaf})`}`}
             </small>
           </label>
         )}
@@ -369,6 +522,34 @@ export function MidiPage() {
               {status.rtp.enabled && <option value="rtp">RTP-MIDI</option>}
             </select>
           </label>
+        )}
+        {/* a wheel holding an action when its input goes: released (by default) or kept, by kind of input */}
+        {status?.portLoss && (
+          <fieldset className="row" aria-describedby={portLossHelpId} aria-busy={portLossBusy}>
+            <legend>{t.portLoss.title}</legend>
+            {PORT_KINDS.map((kind) => (
+              <label key={kind}>
+                {t.portLoss.kinds[kind]}{" "}
+                <select
+                  value={status.portLoss![kind]}
+                  disabled={portLossBusy}
+                  onChange={(e) => {
+                    setPortLossBusy(true);
+                    void cmd("midi.portloss.set", { [kind]: e.target.value })
+                      .then(() => cmd<Status>("midi.status").then(setStatus))
+                      .catch((err: Error) => setError(err.message))
+                      .finally(() => setPortLossBusy(false));
+                  }}
+                >
+                  <option value="release">{t.portLoss.release}</option>
+                  <option value="keep">{t.portLoss.keep}</option>
+                </select>
+              </label>
+            ))}
+            <small className="hint" id={portLossHelpId}>
+              {t.portLoss.help}
+            </small>
+          </fieldset>
         )}
         {error && (
           <span className="error" onClick={() => setError("")}>
@@ -395,7 +576,7 @@ export function MidiPage() {
           </div>
           {ableset.enabled && ableset.lastMatch && !ableset.lastMatch.found && (
             <p className="warn">
-              ⚠ {t.ablesetUnmatched} : « {ableset.lastMatch.song} » · « {ableset.lastMatch.section} »
+              ⚠ {t.ablesetUnmatched}{t.colon} {quoted(t, ableset.lastMatch.song)} · {quoted(t, ableset.lastMatch.section)}
             </p>
           )}
         </section>
@@ -410,9 +591,11 @@ export function MidiPage() {
               const active = i.lastMessageAt !== undefined && now - i.lastMessageAt < 3000;
               return (
                 <li key={i.name}>
-                  <input type="checkbox" aria-label={`${t.watch} ${i.name}`} checked={i.watched} disabled={!status.profileConfig} onChange={(e) => toggleWatch(i.name, e.target.checked)} />{" "}
-                  <span className={active ? "dot ok" : i.open ? "dot idle" : "dot ko"} /> {i.name}{" "}
-                  <small>{i.watched ? `${t.watched}, ${active ? t.active : t.silent}` : ""}</small>
+                  <label>
+                    <input type="checkbox" aria-label={`${t.watch} ${i.name}`} checked={i.watched} disabled={!status.profileConfig} onChange={(e) => toggleWatch(i.name, e.target.checked)} />{" "}
+                    <span className={active ? "dot ok" : i.open ? "dot idle" : "dot ko"} /> {i.name}{" "}
+                    <small>{i.watched ? `${t.watched}, ${active ? t.active : t.silent}` : ""}</small>
+                  </label>
                 </li>
               );
             })}
@@ -454,7 +637,7 @@ export function MidiPage() {
           {heard && (
             <p className="heard">
               <span className="chip">
-                {t.heardInput} : <strong>{heardText(heard)}</strong>{" "}
+                {t.heardInput}{t.colon} <strong>{heardText(heard)}</strong>{" "}
                 <button className="ghost" aria-label={t.clearHeard} title={t.clearHeard} onClick={() => setHeard(null)}>
                   ✕
                 </button>
@@ -463,7 +646,12 @@ export function MidiPage() {
                 <>
                   {" "}
                   <span className="hint">{t.heardUnmapped}</span>{" "}
-                  <button className="ghost" onClick={() => setEditing({ ...newMapping(), input: { type: heard.type as MappingDraft["input"]["type"], channel: heard.channel, number: heard.number, port: heard.port === "OS2L" ? "OS2L" : undefined }, feedback: heard.port === "OS2L" ? "none" : heard.type === "cc" ? "cc" : "note" })}>
+                  <button className="ghost" onClick={() => {
+                      const draft: MappingDraft = { ...newMapping(), input: { type: heard.type, channel: heard.channel, number: heard.number, port: heard.port === "OS2L" ? "OS2L" : undefined }, feedback: heard.port === "OS2L" ? "none" : heard.type === "cc" ? "cc" : "note" };
+                      // a wheel: its rest threshold, no feedback
+                      setEditing(heard.type === "pitchbend" ? withInputType(draft, "pitchbend", "look") : draft);
+                    }}
+                  >
                     + {t.mapHeard}
                   </button>
                 </>
@@ -481,14 +669,18 @@ export function MidiPage() {
                       </>
                     ) : (
                       <>
-                        {m.input.type} {m.input.number} <small>ch{m.input.channel}</small>
+                        {inputName(m.input)} <small>ch{m.input.channel}</small>
                       </>
                     )}
                   </td>
                   <td>{t.modes[m.mode as keyof typeof t.modes] ?? m.mode}</td>
-                  <td>{m.label || `${m.on.command} ${String(m.on.args.id ?? "")}`}</td>
                   <td>
-                    <button className="ghost" aria-label={`${t.edit} ${m.label || m.id}`} onClick={() => setEditing(m as unknown as MappingDraft)}>
+                    {m.label || `${m.on.command} ${plain(m.on.args.id)}`}
+                    {/* a colour preset deleted since (T41): the mapping applies nothing, said here as show.lint says it */}
+                    {m.on.command === "colour.apply" && colourLoaded && typeof m.on.args.id === "string" && !colourIds.has(m.on.args.id) && <small className="warn"> ⚠ {t.colours.deletedMark}</small>}
+                  </td>
+                  <td>
+                    <button className="ghost" aria-label={`${t.edit} ${m.label || m.id}`} onClick={() => setEditing(m)}>
                       ✎
                     </button>
                   </td>

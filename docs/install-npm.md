@@ -31,6 +31,7 @@ mkdir -p ~/lumiere && cd ~/lumiere
 npm init -y
 npm install @bawaaaaah/light-mcp-server
 npx light pin regisseur 1234        # un PIN par rôle : admin, regisseur, benevole, lecture
+npx light password admin            # ou un mot de passe à la place du PIN, demandé sans écho
 npx light serve                     # ou : npx light serve --standby (QLC+ garde la main)
 ```
 

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { cmd } from "../api";
-import { useT } from "../App";
+import { useT } from "../i18n-context";
 
 interface Route {
   address: string;
@@ -9,12 +9,17 @@ interface Route {
   description: string;
 }
 
+/** What `copied` holds after the whole table was copied (an address holds itself). */
+const TABLE = "\u0000table";
+
 /** OSC explorer (docs/specs/midi.md): every address with its parameters, searchable, one-click copy. */
-export function OscPage() {
+export function OscPage(): ReactElement {
   const t = useT();
   const [routes, setRoutes] = useState<Route[]>([]);
   const [query, setQuery] = useState("");
   const [copied, setCopied] = useState("");
+  const reset = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(reset.current), []);
   useEffect(() => {
     void cmd<Route[]>("osc.table").then(setRoutes).catch(() => undefined);
   }, []);
@@ -22,21 +27,23 @@ export function OscPage() {
     const q = query.toLowerCase();
     return routes.filter((r) => !q || r.address.includes(q) || r.description.toLowerCase().includes(q));
   }, [routes, query]);
-  const copy = (text: string) => {
+  const copy = (text: string, key = text) => {
     void navigator.clipboard?.writeText(text).then(() => {
-      setCopied(text);
-      setTimeout(() => setCopied(""), 1200);
+      setCopied(key);
+      clearTimeout(reset.current); // an earlier copy's timer must not clear this one's mark
+      reset.current = setTimeout(() => setCopied(""), 1200);
     });
   };
   const exportTable = () => {
     const md = [t.oscTableHeader, "|---|---|---|", ...routes.map((r) => `| \`${r.address}\` | ${r.params.join(" ")} | ${r.description} |`)].join("\n");
-    copy(md);
+    copy(md, TABLE);
   };
   return (
     <div className="osc">
       <section className="bar">
         <input className="search" type="search" aria-label={t.search} placeholder={t.search} value={query} onChange={(e) => setQuery(e.target.value)} />
         <button onClick={exportTable}>{t.copyTable}</button>
+        <span role="status" className="hint">{copied === TABLE ? `✔ ${t.tableCopied}` : ""}</span>
         <span className="hint">{t.oscHelp}</span>
       </section>
       {routes.length > 0 && shown.length === 0 && <p className="hint">{t.noMatch}</p>}

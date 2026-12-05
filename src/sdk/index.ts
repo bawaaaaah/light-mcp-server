@@ -8,10 +8,25 @@
  *   await light.call("look.go", { id: "joie" });
  *   const stop = light.subscribe("light:state", (s) => console.log(s));
  */
-export type { Look, Palette, Group, ShowSettings } from "../plugins/light/show/model.js";
+export type { Look, SubLook, Palette, Group, ShowSettings } from "../plugins/light/show/model.js";
 export type { Song, Section, Setlist } from "../plugins/light/songs/songs.js";
 export type { Mapping } from "../plugins/light/midi/mapping.js";
 export type { PatchedFixture, Canvas } from "../plugins/light/venue/venue.js";
+import type { SecretKind } from "../core/input-limits.js";
+import { encodeInstallUpload, INSTALL_UPLOAD_TYPE } from "../plugins/light/data/install-wire.js";
+import type { InstallItem, InstallKind } from "../plugins/light/data/install-archive.js";
+import type { InstallPreview as InstallationPreview } from "../plugins/light/data/install-plan.js";
+export type { InstallItem, InstallKind, InstallationPreview, SecretKind };
+
+export interface InstallationImportOptions {
+  selected?: string[];
+  mode?: "merge" | "replace";
+  replaceKinds?: InstallKind[];
+  copies?: string[];
+  importSecrets?: boolean;
+  password?: string;
+  dryRun?: boolean;
+}
 
 export class LightError extends Error {
   constructor(
@@ -34,7 +49,7 @@ export class LightClient {
   private readonly handlers = new Map<string, Set<(data: unknown) => void>>();
   private closed = false;
 
-  /** `token`: from a PIN login, or the master token (`light token`). */
+  /** `token`: from a PIN or password login, or the master token (`light token`). */
   constructor(
     readonly url: string,
     private readonly token: string,
@@ -42,9 +57,18 @@ export class LightClient {
     this.url = url.replace(/\/$/, "");
   }
 
-  /** Logs in with a role's PIN. */
-  static async login(url: string, pin: string): Promise<LightClient & { role: Role }> {
-    const res = await fetch(`${url.replace(/\/$/, "")}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin }) });
+  /** Logs in with a PIN: it names its user by itself. */
+  static login(url: string, pin: string): Promise<LightClient & { role: Role }> {
+    return LightClient.signIn(url, { pin });
+  }
+
+  /** Logs in with a user's password: the user (its id) must be named. */
+  static loginWithPassword(url: string, user: string, password: string): Promise<LightClient & { role: Role }> {
+    return LightClient.signIn(url, { user, password });
+  }
+
+  private static async signIn(url: string, credentials: { pin: string } | { user: string; password: string }): Promise<LightClient & { role: Role }> {
+    const res = await fetch(`${url.replace(/\/$/, "")}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(credentials) });
     const body = (await res.json().catch(() => ({}))) as { token?: string; role?: Role; error?: string };
     if (!res.ok || !body.token) throw new LightError(res.status, body.error ?? "connexion refusée");
     return Object.assign(new LightClient(url, body.token), { role: body.role! });
@@ -52,6 +76,17 @@ export class LightClient {
 
   private async request(path: string, init: RequestInit = {}): Promise<Response> {
     return fetch(`${this.url}${path}`, { ...init, headers: { authorization: `Bearer ${this.token}`, ...(init.headers ?? {}) } });
+  }
+
+  /**
+   * Sets (`null`: removes) the PIN or password of the signed-in user, an account holding one of the two. `current`:
+   * the one it holds now, required as soon as it holds one. Sessions stay open.
+   */
+  async changeOwnSecret(kind: SecretKind, value: string | null, current?: string): Promise<void> {
+    const res = await this.request(`/api/auth/me/${kind}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ [kind]: value ?? "", current }) });
+    if (res.ok) return;
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new LightError(res.status, body.error ?? res.statusText);
   }
 
   /** Runs a command (e.g. "look.go", { id }) and returns its result. */
@@ -90,10 +125,36 @@ export class LightClient {
    */
   async restoreArchive(bytes: Uint8Array, opts: { fixtures?: "missing" | "replace" | "none"; dryRun?: boolean } = {}): Promise<unknown> {
     const query = new URLSearchParams({ fixtures: opts.fixtures ?? "missing", ...(opts.dryRun ? { dryRun: "1" } : {}) });
-    const res = await this.request(`/api/plugins/light/archive?${query}`, { method: "POST", headers: { "content-type": "application/zip" }, body: bytes });
+    const res = await this.request(`/api/plugins/light/archive?${query.toString()}`, { method: "POST", headers: { "content-type": "application/zip" }, body: bytes });
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     if (!res.ok) throw new LightError(res.status, body.error ?? res.statusText);
     return body;
+  }
+
+  async installationInventory(): Promise<InstallItem[]> {
+    return (await this.call<{ items: InstallItem[] }>("install.inventory")).items;
+  }
+
+  async exportInstallation(selected: string[], password?: string): Promise<Uint8Array> {
+    const res = await this.request("/api/plugins/light/install/export", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ selected, password }),
+    });
+    if (!res.ok) await this.installationResponse(res);
+    return new Uint8Array(await res.arrayBuffer());
+  }
+
+  async importInstallation(bytes: Uint8Array, { dryRun = true, password, ...options }: InstallationImportOptions = {}): Promise<InstallationPreview> {
+    const res = await this.request(`/api/plugins/light/install/${dryRun ? "preview" : "apply"}`, {
+      method: "POST", body: encodeInstallUpload(bytes, { ...options, password }),
+      headers: { "content-type": INSTALL_UPLOAD_TYPE },
+    });
+    return this.installationResponse(res);
+  }
+
+  private async installationResponse(res: Response): Promise<InstallationPreview> {
+    if (res.ok) return ((await res.json()) as { result: InstallationPreview }).result;
+    const body = await res.json().catch(() => ({})) as { error?: string; detail?: unknown };
+    throw new LightError(res.status, body.error ?? res.statusText, body.detail);
   }
 
   /**

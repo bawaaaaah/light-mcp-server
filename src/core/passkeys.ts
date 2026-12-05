@@ -26,7 +26,7 @@ const CHALLENGES_MAX_SIZE = 1000;
 const PASSKEY_NAME_MAX_LENGTH = 64;
 const RP_NAME = "Light MCP";
 
-const storedPasskeySchema = z.object({
+export const storedPasskeySchema = z.object({
   id: z.string(),
   userId: z.string(),
   publicKey: z.string(),
@@ -37,7 +37,7 @@ const storedPasskeySchema = z.object({
   createdAt: z.string(),
   lastUsedAt: z.string().optional(),
 });
-type StoredPasskey = z.infer<typeof storedPasskeySchema>;
+export type StoredPasskey = z.infer<typeof storedPasskeySchema>;
 
 export interface PasskeySummary {
   id: string;
@@ -70,9 +70,10 @@ function summarize(p: StoredPasskey): PasskeySummary {
  * Hardware keys (YubiKey) and platform passkeys for the web UI and the OAuth approval page. A key is
  * registered for a user; signing in with it opens a session of that user (`AuthService.openSession`),
  * never the master token. WebAuthn needs a secure context bound to a hostname: localhost (the stage
- * Mac) or the public HTTPS address behind the reverse proxy — not a LAN IP, where the PIN stays.
+ * Mac) or the public HTTPS address behind the reverse proxy — not a LAN IP, where the PIN or password stays.
  */
 export class PasskeyService {
+  private installing = false;
   private readonly passkeys: StoredPasskey[];
   private readonly challenges = new Map<string, { purpose: "register" | "login"; userId?: string; expiresAt: number }>();
 
@@ -87,6 +88,28 @@ export class PasskeyService {
       if (parsed.success) this.passkeys.push(parsed.data);
       else console.error("Ignoring a malformed persisted passkey:", parsed.error.message);
     }
+  }
+
+  lockInstallation(): () => void {
+    this.checkInstallationLock();
+    this.installing = true;
+    return () => { this.installing = false; };
+  }
+
+  private checkInstallationLock(): void {
+    if (this.installing) throw new HttpError(409, say("Import des clés d’accès en cours", "Passkey import in progress"));
+  }
+
+  installationCredentials(): StoredPasskey[] {
+    return structuredClone(this.passkeys);
+  }
+
+  loadInstallationCredentials(credentials: readonly StoredPasskey[]): void {
+    this.passkeys.length = 0;
+    for (const credential of credentials) {
+      this.passkeys.push(structuredClone(credential));
+    }
+    this.challenges.clear();
   }
 
   /**
@@ -140,6 +163,7 @@ export class PasskeyService {
   }
 
   async register(rp: RelyingParty, userId: string, response: RegistrationResponseJSON, name: string): Promise<PasskeySummary> {
+    this.checkInstallationLock();
     if (!response || typeof response !== "object") throw new PasskeyError("réponse de la clé absente");
     let verification;
     try {
@@ -166,6 +190,7 @@ export class PasskeyService {
       rpId: rp.id,
       createdAt: new Date().toISOString(),
     };
+    this.checkInstallationLock();
     this.passkeys.push(passkey);
     await this.persist();
     return summarize(passkey);
@@ -181,6 +206,7 @@ export class PasskeyService {
 
   /** Verifies a login assertion and returns the passkey it was made with (its counter bumped). */
   async authenticate(rp: RelyingParty, response: AuthenticationResponseJSON): Promise<PasskeySummary> {
+    this.checkInstallationLock();
     if (!response || typeof response !== "object") throw new PasskeyError("réponse de la clé absente");
     const passkey = this.passkeys.find((p) => p.id === response.id);
     if (!passkey) throw new PasskeyError(say("clé inconnue", "unknown key"));
@@ -198,6 +224,8 @@ export class PasskeyService {
       throw new PasskeyError(err instanceof Error ? err.message : String(err));
     }
     if (!verification.verified) throw new PasskeyError("la clé n'a pas pu être vérifiée");
+    this.checkInstallationLock();
+    if (!this.passkeys.includes(passkey)) throw new PasskeyError(say("Clé d’accès modifiée", "Passkey changed"));
     passkey.counter = verification.authenticationInfo.newCounter;
     passkey.lastUsedAt = new Date().toISOString();
     await this.persist();
@@ -205,6 +233,7 @@ export class PasskeyService {
   }
 
   async remove(id: string): Promise<PasskeySummary | undefined> {
+    this.checkInstallationLock();
     const index = this.passkeys.findIndex((p) => p.id === id);
     if (index === -1) return undefined;
     const [removed] = this.passkeys.splice(index, 1);
@@ -214,6 +243,7 @@ export class PasskeyService {
 
   /** A deleted user takes their keys along. */
   async removeUser(userId: string): Promise<void> {
+    this.checkInstallationLock();
     const kept = this.passkeys.filter((p) => p.userId !== userId);
     if (kept.length === this.passkeys.length) return;
     this.passkeys.splice(0, this.passkeys.length, ...kept);

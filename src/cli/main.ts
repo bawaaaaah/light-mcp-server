@@ -10,18 +10,26 @@ import { ConfigStore } from "../core/config-store.js";
 import { bootstrap } from "../index.js";
 import { configPath as resolveConfigPath, dataRoot } from "../core/paths.js";
 import { getEnvBool } from "../core/env.js";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { runInstallation } from "./install.js";
 import { connect, CliError, localServerUrl, reachable, type Caller } from "./client.js";
-import { applyRestore, packArchive, readArchive, restoreBackupDir, type FolderDiff, type RestorePreview } from "../plugins/light/data/archive.js";
-import { definitionDirsFor, FixturePolicySchema, type FixturePolicy, type FixtureSummary } from "../plugins/light/data/archive-fixtures.js";
+import { attachmentName } from "./download-name.js";
+import { readPassword, writeSecret } from "./secret.js";
+import type { SecretKind } from "../core/input-limits.js";
+import { applyRestore, readArchive, restoreBackupDir, type FolderDiff, type RestorePreview } from "../plugins/light/data/archive.js";
+import { FixturePolicySchema, type FixturePolicy, type FixtureSummary } from "../plugins/light/data/archive-fixtures.js";
 
 const USAGE = `light <commande>
   serve [--port 8790] [--host 0.0.0.0] [--stdio] [--no-http] [--standby | --live]
                                   lance le serveur (--standby : n'envoie rien, QLC+ tient les nodes)
   token [--new]                   jeton maître (clients MCP, scripts) ; --new : le renouveler, sans l'afficher
-  pin <utilisateur> <pin>         PIN d'un utilisateur (un nom de rôle crée l'utilisateur de ce rôle)
+  pin <utilisateur> <pin>         PIN d'un utilisateur, à la place de son mot de passe (un nom de rôle
+                                  crée l'utilisateur de ce rôle)
+  password <utilisateur> [--password-file <fichier>]
+                                  mot de passe, à la place du PIN : demandé sans écho, ou lu sur l'entrée
+                                  standard ou dans le fichier — jamais en argument
   roles                           liste des rôles
-  users                           liste des utilisateurs (rôle, PIN)
+  users                           liste des utilisateurs (rôle, PIN ou mot de passe)
   check                           vérifie le show (lint) ; code de sortie 1 en cas d'erreur
   selftest [--cadence]            auto-test (mappings, exclusivité, latence, cadence)
   import qxw <fichier> [--apply] [--replace] [--force]
@@ -34,6 +42,10 @@ const USAGE = `light <commande>
   export mid [--song id]          fichier MIDI d'un chant (notes des looks, Program Change des programmes)
   export programs [--shell f]     un clip Ableton .alc par programme de règles (Program Change au lancement)
   export ableton [--shell f]      MIDI Effect Rack depuis la coquille (data/private/)
+  export qxf <fabricant> <modèle> | --fixture id [--corrections] [--out f] [--force]
+                                  définition .qxf de la bibliothèque (QLC+) ; --corrections : avec celles de ce lieu ;
+                                  --out : le fichier (un dossier, ou un nom finissant par / créé au besoin : sous le
+                                  nom QLC+ Fabricant-Modèle.qxf), sinon la sortie ; un fichier existant : --force
   export liveset --setlist id --als f --track nom
                                   pose la setlist dans une copie du Live Set (Live fermé)
   osc-table                       adresses OSC
@@ -46,11 +58,15 @@ const USAGE = `light <commande>
   show venue set <lieu> [--show id]  fait jouer un show sur un lieu existant (partagé avec ses autres shows)
   show venue detach [--show id]   donne au show sa propre copie du lieu qu'il partage
   venue list                      lieux de la machine et shows qui les utilisent
+  venue delete <lieu>             supprime un lieu sans show (corbeille data/backups/deleted-venues)
   venue positions <lieu> [--apply]  reprend les positions d'un autre lieu (aperçu sans --apply)
-  backup list|create [libellé]|restore <fichier> [--check] [--fixtures missing|replace|none]
+  backup list|create [libellé]|restore <fichier> [--check] [--fixtures missing|replace|none] [--keep-machine <ids>]
                                   sauvegardes .lightshow gardées dans data/backups
+  install export <fichier.lightinstall> [--select <clé>...] [--secrets] [--password-file <fichier>]
+  install import <fichier.lightinstall> [--apply] [--replace --category <type>...] [--select <clé>...]
+                                  export et restauration de l’installation complète ; import en aperçu par défaut
   pack [fichier] [--no-venue]     sauvegarde .lightshow
-  unpack <fichier> [--check] [--fixtures missing|replace|none]
+  unpack <fichier> [--check] [--fixtures missing|replace|none] [--keep-machine <ids>]
                                   restaure une sauvegarde (avec copie de l'existant) ; --check : différences seulement ;
                                   définitions .qxf de l'archive : missing (défaut) ajoute les absentes, replace remplace aussi les différentes, none n'y touche pas
   standby on|off                  sortie en veille / reprendre la main
@@ -69,6 +85,19 @@ async function machine(): Promise<{ store: ConfigStore; auth: AuthService; token
   await store.load();
   const token = await resolveAuthToken(store);
   return { store, auth: new AuthService(token, store), token };
+}
+
+/** `light pin`, `light password`: a refusal is said in a line, never with what was typed. */
+async function storeSecret(user: string, kind: SecretKind, read: () => Promise<string>): Promise<void> {
+  try {
+    const value = await read();
+    if (!value) throw new CliError(kind === "pin" ? "PIN vide" : "mot de passe vide");
+    await writeSecret(await machine(), user, kind, value);
+    console.log(`${kind === "pin" ? "PIN" : "Mot de passe"} de « ${user} » enregistré.`);
+  } catch (err) {
+    console.error((err as Error).message);
+    process.exit(1);
+  }
 }
 
 const [command, ...rest] = process.argv.slice(2);
@@ -91,12 +120,12 @@ switch (command) {
       await running.stop();
       process.exit(0);
     };
-    process.on("SIGINT", shutdown);
-    process.on("SIGTERM", shutdown);
+    process.on("SIGINT", () => void shutdown());
+    process.on("SIGTERM", () => void shutdown());
     // Windows has no SIGTERM: its tray app (windows/) asks for a clean stop by closing our stdin, which
     // also happens when the app dies. Not with --stdio, whose stdin carries MCP.
     if (getEnvBool("LIGHT_STOP_ON_STDIN_CLOSE", false) && !values.stdio) {
-      process.stdin.on("end", shutdown).on("close", shutdown).on("error", shutdown).resume();
+      process.stdin.on("end", () => void shutdown()).on("close", () => void shutdown()).on("error", () => void shutdown()).resume();
     }
     break;
   }
@@ -117,7 +146,7 @@ switch (command) {
         await store.setServerAuthToken(newMasterToken());
         console.log("Jeton maître renouvelé (non affiché ; « light token » pour le lire) : le serveur le prendra à son démarrage.");
       }
-      console.log("À mettre à jour : les clients qui ont le jeton en dur (scripts, clients MCP par jeton) et les onglets ouverts avec lui ; le menu de la barre le relit tout seul. Les sessions par PIN, les clés et les connexions OAuth restent valides.");
+      console.log("À mettre à jour : les clients qui ont le jeton en dur (scripts, clients MCP par jeton) et les onglets ouverts avec lui ; le menu de la barre le relit tout seul. Les sessions par PIN ou mot de passe, les clés et les connexions OAuth restent valides.");
       break;
     }
     console.log((await machine()).token);
@@ -129,12 +158,21 @@ switch (command) {
       console.error("usage : light pin <utilisateur> <pin>");
       process.exit(1);
     }
-    await (await machine()).auth.setPin(role, pin);
-    console.log(`PIN de « ${role} » enregistré.`);
+    await storeSecret(role, "pin", () => Promise.resolve(pin));
+    break;
+  }
+  case "password": {
+    const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { "password-file": { type: "string" } } });
+    const [user, extra] = positionals;
+    if (!user || extra !== undefined) {
+      console.error("usage : light password <utilisateur> [--password-file <fichier>] (le mot de passe ne se passe pas en argument)");
+      process.exit(1);
+    }
+    await storeSecret(user, "password", () => readPassword(values["password-file"]));
     break;
   }
   case "users": {
-    for (const u of (await machine()).auth.users()) console.log(`${u.id.padEnd(20)} ${u.name.padEnd(24)} ${u.roleName.padEnd(24)} PIN ${u.hasPin ? "défini" : "—"}${u.disabled ? "  (désactivé)" : ""}`);
+    for (const u of (await machine()).auth.users()) console.log(`${u.id.padEnd(20)} ${u.name.padEnd(24)} ${u.roleName.padEnd(24)} ${u.hasPassword ? "mot de passe défini" : `PIN ${u.hasPin ? "défini" : "—"}`}${u.disabled ? "  (désactivé)" : ""}`);
     break;
   }
   case "roles": {
@@ -182,24 +220,34 @@ async function runCommand(name: string, argv: string[]): Promise<number> {
       "with-venue": { type: "boolean", default: false },
       limit: { type: "string" },
       fixtures: { type: "string" },
+      "keep-machine": { type: "string" },
+      fixture: { type: "string" },
+      corrections: { type: "boolean", default: false },
+      out: { type: "string" },
+      select: { type: "string", multiple: true },
+      category: { type: "string", multiple: true },
+      copy: { type: "string", multiple: true },
+      secrets: { type: "boolean", default: false },
+      "password-file": { type: "string" },
     },
   });
-  const caller = await connect({ configPath, dataRoot: DATA_ROOT, url: values.url, offline: values.offline, token: async () => (await machine()).token });
+  const caller = await connect({ configPath, dataRoot: DATA_ROOT, url: values.url, offline: values.offline, installation: name === "install" ? positionals[0] : undefined, token: async () => (await machine()).token });
   if (caller.mode === "offline") console.error("(serveur injoignable : données ouvertes directement)");
   const json = (v: unknown) => console.log(JSON.stringify(v, null, 2));
   try {
     switch (name) {
       case "check": {
         const lint = await caller.call<{ ok: boolean; issues: { level: string; where: string; message: string }[] }>("show.lint");
-        for (const i of lint.issues) console.log(`${i.level === "erreur" ? "✖" : "⚠"} ${i.where} : ${i.message}`);
+        for (const i of lint.issues) console.log(`${i.level === "erreur" ? "✖" : i.level === "info" ? "ℹ" : "⚠"} ${i.where} : ${i.message}`);
         console.log(lint.ok ? "✔ show valide" : "✖ erreurs à corriger");
         return lint.ok ? 0 : 1;
       }
       case "selftest": {
-        type R = { total: number; passed: number; failed: { label: string; mapping: string; reason: string }[]; exclusivity: { group: string; ok: boolean; detail?: string }[]; latencyMs: { p50: number; max: number }; cadence?: { bpm: number; looks: { look: string; ok: boolean; measuredMs?: number; expectedMs: number; detail?: string }[] } };
+        type R = { total: number; passed: number; failed: { label: string; mapping: string; reason: string }[]; untested?: { label: string; mapping: string; reason: string }[]; exclusivity: { group: string; ok: boolean; detail?: string }[]; latencyMs: { p50: number; max: number }; cadence?: { bpm: number; looks: { look: string; ok: boolean; measuredMs?: number; expectedMs: number; detail?: string }[] } };
         const r = await caller.call<R>("selftest.run", { cadence: values.cadence });
         console.log(`Mappings : ${r.passed}/${r.total} · latence ${r.latencyMs.p50} ms (max ${r.latencyMs.max} ms)`);
         for (const f of r.failed) console.log(`  ✖ ${f.label || f.mapping} : ${f.reason}`);
+        for (const u of r.untested ?? []) console.log(`  – ${u.label || u.mapping} : ${u.reason}`);
         for (const e of r.exclusivity) console.log(`  ${e.ok ? "✔" : "✖"} exclusivité ${e.group}${e.detail ? ` : ${e.detail}` : ""}`);
         if (r.cadence) {
           console.log(`Cadence à ${r.cadence.bpm} BPM :`);
@@ -223,10 +271,29 @@ async function runCommand(name: string, argv: string[]): Promise<number> {
         else if (kind === "programs") json(await caller.call("export.ableton.programs", values.shell ? { shell: values.shell } : {}));
         else if (kind === "board") console.log(await caller.call<string>("export.board", values.song ? { song: values.song } : {}));
         else if (kind === "ableton") json(await caller.call("export.ableton.rack", values.shell ? { shell: values.shell } : {}));
-        else if (kind === "liveset") {
+        else if (kind === "qxf") {
+          const [, manufacturer, model] = positionals;
+          const usage = "usage : light export qxf <fabricant> <modèle> | --fixture id [--corrections] [--out fichier|dossier/] [--force]";
+          if (values.fixture ? manufacturer !== undefined || model !== undefined : !manufacturer || !model) throw new CliError(usage);
+          type R = { file: string; xml: string; base64?: string; applied: { message: string }[]; notExported: { message: string }[] };
+          const r = await caller.call<R>("fixture.definition.export", { ...(values.fixture ? { fixture: values.fixture } : { manufacturer, model }), corrections: values.corrections });
+          const bytes = r.base64 ? Buffer.from(r.base64, "base64") : Buffer.from(r.xml, "utf8");
+          if (!values.out) process.stdout.write(bytes);
+          else {
+            // a folder (existing, or named with a trailing slash: created) gets the file under QLC+'s name
+            const folder = /[/\\]$/.test(values.out) || (existsSync(values.out) && statSync(values.out).isDirectory());
+            if (folder) mkdirSync(values.out, { recursive: true });
+            const target = folder ? path.join(values.out, path.basename(r.file)) : values.out;
+            if (existsSync(target) && !values.force) throw new CliError(`${target} existe déjà (--force : l'écraser)`);
+            writeFileSync(target, bytes);
+            console.error(`écrit : ${target}`);
+          }
+          for (const n of r.applied) console.error(`écrit dans le fichier : ${n.message}`);
+          for (const n of r.notExported) console.error(`non exporté : ${n.message}`);
+        } else if (kind === "liveset") {
           if (!values.setlist || !values.als || !values.track) throw new CliError("usage : light export liveset --setlist <id> --als <fichier> --track <piste>");
           json(await caller.call("export.liveset", { setlist: values.setlist, als: values.als, track: values.track }));
-        } else throw new CliError("usage : light export cuesheet | notes | board | mid | programs | ableton | liveset");
+        } else throw new CliError("usage : light export cuesheet | notes | board | mid | programs | ableton | qxf | liveset");
         return 0;
       }
       case "osc-table":
@@ -252,24 +319,30 @@ async function runCommand(name: string, argv: string[]): Promise<number> {
       }
       case "venue": {
         const [action, arg] = positionals;
-        if (action === "list") for (const v of await caller.call<{ id: string; fixtures: number; shows: string[]; shared: boolean; active: boolean }[]>("venue.list")) console.log(`${v.active ? "▶" : " "} ${v.id.padEnd(40)} ${String(v.fixtures).padStart(3)} projecteurs  ${v.shared ? "partagé : " : ""}${v.shows.join(", ")}`);
-        else if (action === "positions" && arg) json(await caller.call("venue.positions.import", { from: arg, apply: values.apply }));
-        else throw new CliError("usage : light venue list|positions <lieu-source> [--apply]");
+        if (action === "list") {
+          const venues = await caller.call<{ id: string; fixtures: number; shows: string[]; shared: boolean; active: boolean; warning?: string }[]>("venue.list");
+          for (const v of venues) console.log(`${v.active ? "▶" : " "} ${v.id.padEnd(40)} ${String(v.fixtures).padStart(3)} projecteurs  ${v.shared ? "partagé : " : ""}${v.shows.join(", ")}`);
+          if (venues[0]?.warning) console.error(`attention : ${venues[0].warning}`);
+        } else if (action === "positions" && arg) json(await caller.call("venue.positions.import", { from: arg, apply: values.apply }));
+        else if (action === "delete" && arg) json(await caller.call("venue.delete", { id: arg }));
+        else throw new CliError("usage : light venue list|positions <lieu-source> [--apply]|delete <lieu>");
         return 0;
       }
       case "backup": {
         const [action, arg] = positionals;
         if (action === "list") for (const b of await caller.call<{ file: string; size: number; show?: string }[]>("backup.list")) console.log(`${b.file}  ${Math.round(b.size / 1024)} Kio`);
         else if (action === "create") json(await caller.call("backup.create", arg ? { label: arg } : {}));
-        else if (action === "restore" && arg) json(await caller.call("backup.restore", { file: arg, ...(values.fixtures ? { fixtures: values.fixtures } : {}), ...(values.check ? { dryRun: true } : {}) }));
+        else if (action === "restore" && arg) json(await caller.call("backup.restore", { file: arg, ...(values.fixtures ? { fixtures: values.fixtures } : {}), ...(values.check ? { dryRun: true } : {}), ...(values["keep-machine"] ? { keepMachine: values["keep-machine"].split(",").filter(Boolean) } : {}) }));
         else throw new CliError("usage : light backup list|create [libellé]|restore <fichier>");
         return 0;
       }
+      case "install":
+        return await runInstallation(caller, positionals, values);
       case "pack":
         return await pack(caller, positionals[0], !values["no-venue"]);
       case "unpack":
         if (!positionals[0]) throw new CliError("usage : light unpack <fichier.lightshow>");
-        return await unpack(caller, positionals[0], values.check, values.fixtures);
+        return await unpack(caller, positionals[0], values.check, values.fixtures, (values["keep-machine"] ?? "").split(",").filter(Boolean));
       case "commands": {
         const list = caller.plugin ? caller.plugin.commands.list() : ((await (await caller.http!("/commands")).json()) as { name: string; title: string; readOnly?: boolean }[]);
         for (const c of list) console.log(`${c.name.padEnd(28)} ${c.readOnly ? "lecture" : "écriture"}  ${c.title}`);
@@ -285,10 +358,11 @@ async function runCommand(name: string, argv: string[]): Promise<number> {
         return 0;
       }
       case "call": {
-        const [command, args] = positionals;
-        if (!command) throw new CliError("usage : light call <commande> [json] [--check]");
+        const [commandName, args] = positionals;
+        if (!commandName) throw new CliError("usage : light call <commande> [json] [--check]");
+        const payload: unknown = args ? JSON.parse(args) : {};
         // --check: what the write would change (show.diff), nothing written
-        json(values.check ? await caller.call("show.diff", { command, args: args ? JSON.parse(args) : {} }) : await caller.call(command, args ? JSON.parse(args) : {}));
+        json(values.check ? await caller.call("show.diff", { command: commandName, args: payload }) : await caller.call(commandName, payload));
         return 0;
       }
       default:
@@ -307,10 +381,10 @@ async function pack(caller: Caller, file: string | undefined, withVenue: boolean
     const res = await caller.http(`/archive${withVenue ? "" : "?venue=0"}`);
     if (!res.ok) throw new CliError(`archive : ${res.statusText}`);
     bytes = new Uint8Array(await res.arrayBuffer());
-    name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "show.lightshow";
+    name = attachmentName(res.headers.get("content-disposition"), "show.lightshow");
   } else {
     const p = caller.plugin!;
-    bytes = packArchive({ show: { id: path.basename(p.runtime.store.root), dir: p.runtime.store.root }, venue: withVenue ? { id: path.basename(p.venue.store.root), dir: p.venue.store.root } : undefined, definitionDirs: definitionDirsFor(DATA_ROOT, path.basename(p.venue.store.root)) });
+    bytes = p.exportArchive(withVenue);
     name = `${path.basename(p.runtime.store.root)}.lightshow`;
   }
   const out = file ?? name;
@@ -336,7 +410,7 @@ function printFixtures(f: FixtureSummary): void {
   for (const x of f.rejected) console.log(`  ! ${x} ignoré : nom non admis (fixtures/<nom>.qxf seulement)`);
 }
 
-async function unpack(caller: Caller, file: string, check = false, fixtures = "missing"): Promise<number> {
+async function unpack(caller: Caller, file: string, check = false, fixtures = "missing", keepMachine: string[] = []): Promise<number> {
   const policyParsed = FixturePolicySchema.safeParse(fixtures);
   if (!policyParsed.success) throw new CliError("--fixtures : missing, replace ou none");
   const policy: FixturePolicy = policyParsed.data;
@@ -352,13 +426,21 @@ async function unpack(caller: Caller, file: string, check = false, fixtures = "m
       diff = caller.plugin!.previewArchive(new Uint8Array(bytes), policy);
     }
     printDiff("Show", diff.show);
+    const i = diff.intentions; // an older server's preview has none
+    if (i && i.added + i.changed + i.removed) console.log(`Intentions du show : ${i.added} ajoutée(s), ${i.changed} modifiée(s), ${i.removed} supprimée(s)`);
+    const known = diff.intentionsKnown ?? []; // an older server's preview has none
+    // an older server sent the keys alone
+    const named = known.map((k: { id?: string; label?: string } | string) => (typeof k === "string" ? k : k.label || k.id || "?"));
+    if (named.length) console.log(`Intentions déjà dans la bibliothèque de cette machine, non recopiées dans le show : ${named.join(", ")}`);
+    // made apart on two machines (T15b): restored, a second intention of that label, unless --keep-machine
+    for (const tw of diff.intentionTwins ?? []) console.log(`Intention « ${tw.label} » (${tw.id}) : cette machine en a une du même libellé (${tw.machine.id}) ; restaurée, il y en aura deux. Garder celle de cette machine : --keep-machine ${tw.id}`);
     printDiff("Lieu", diff.venue);
     printFixtures(diff.fixtures);
     console.error("(rien n'a été écrit : relancer sans --check pour restaurer)");
     return 0;
   }
   if (caller.http) {
-    const res = await caller.http(`/archive?fixtures=${policy}`, { method: "POST", body: bytes });
+    const res = await caller.http(`/archive?fixtures=${policy}${keepMachine.length ? `&keepMachine=${encodeURIComponent(keepMachine.join(","))}` : ""}`, { method: "POST", body: bytes });
     const body = (await res.json()) as { error?: string };
     if (!res.ok) throw new CliError(`restauration : ${body.error ?? res.statusText}`);
     console.log(JSON.stringify(body, null, 2));
@@ -367,7 +449,7 @@ async function unpack(caller: Caller, file: string, check = false, fixtures = "m
   const p = caller.plugin!;
   const content = readArchive(new Uint8Array(bytes));
   const backups = restoreBackupDir(DATA_ROOT);
-  const r = applyRestore(content, p.restoreTargets(), policy, backups);
+  const r = applyRestore(content, p.restoreTargets(), policy, backups, keepMachine);
   console.log(`✔ restauré (${r.files.show} fichiers de show, ${r.files.venue} de lieu) ; copie de l'existant : ${path.relative(DATA_ROOT, backups)}`);
   printFixtures(r.fixtures);
   return 0;

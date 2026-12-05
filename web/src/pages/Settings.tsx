@@ -1,10 +1,18 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { can, cmd, type Role } from "../api";
-import { useT } from "../App";
+import { useT } from "../i18n-context";
 import { UsersPanel } from "../components/UsersPanel";
+import { WebMidiRelayPanel } from "../components/WebMidiRelayPanel";
+import { TapTempoPanel } from "../components/TapTempoPanel";
 import { RolesPanel } from "../components/RolesPanel";
 import { ActivityPanel, OnlinePanel } from "../components/ActivityPanel";
 import { jumpTo } from "../util";
+import { broadcastTest } from "../broadcast";
+import { MAX_ARTNET_PORT_ADDRESS } from "../../../src/core/input-limits.js";
+import { fill } from "../intentions";
+import { isFrench } from "../typography";
+import { askConfirm } from "../components/AskConfirm";
+import { OutputNetwork, type OutputNetworkState } from "../components/OutputNetwork";
 
 interface Node {
   key: string;
@@ -43,12 +51,25 @@ interface UsbPort {
 }
 interface Output {
   standby: boolean;
+  unavailable?: { bindAddress: string; error: string };
+  network?: OutputNetworkState;
   foreignSources: { ip: string; portAddresses: number[]; local?: boolean }[];
   merging: { ip: string; shortName: string; portAddresses: number[] }[];
   stats: { framesSent: number; packetsSent: number; errors: number; discovery: string; discoveryError?: string };
   config: { routes: Route[] };
   destinations?: Destinations[];
-  coverage?: { unheard: { universe: number; portAddress: number }[]; unfed: { key: string; ip: string; shortName: string; portAddress: number }[] };
+  coverage?: {
+    unheard: { universe: number; portAddress: number }[];
+    unfed: { key: string; ip: string; shortName: string; portAddress: number }[];
+    misdirected?: { universe: number; portAddress: number; targets: string[]; nodes: { key: string; ip: string; shortName: string }[] }[];
+  };
+  sendHealth?: { windowSeconds: number; hosts: { host: string; sends: number; errors: number; failing: boolean }[] };
+  /** The Art-Net broadcast address of the bound interface. */
+  broadcast?: string;
+  /** The broadcast addresses of this machine's subnets, 255.255.255.255 first (src/plugins/light/output/subnet.ts). */
+  localBroadcasts?: string[];
+  /** Node and target IPs on none of this machine's subnets: unreachable without a router. */
+  outOfSubnet?: string[];
   universes?: number;
   usb?: { available: boolean; error?: string; devices: { path: string; kind: UsbKind; open: boolean; framesSent: number; error?: string }[] };
 }
@@ -73,6 +94,68 @@ function nodesByIp(nodes: Node[], chosen: string[]): { ip: string; name: string;
   return [...out.values()];
 }
 
+/** A route that reaches nobody: its sends fail (Art-Net or sACN unicast), or it aims at an address no node answers from (Art-Net). */
+export interface ReachProblem {
+  universe: number;
+  protocol: "artnet" | "sacn";
+  /** The Art-Net port-address, or the sACN universe. */
+  address: number;
+  failing?: { hosts: string[]; sends: number; errors: number; seconds: number; broadcast: boolean };
+  /** The targets discovery does not see, and the nodes that output the address from elsewhere. */
+  misdirected?: { targets: string[]; nodes: string[] };
+  /** Art-Net: the route already goes to the whole network, so « broadcast » is no way out. */
+  broadcasting: boolean;
+  /** Art-Net: the nodes that output this port-address and are not failing, where the route can be pointed; those out of this machine's subnets last. */
+  nodes: { ip: string; name: string; outOfSubnet: boolean }[];
+}
+
+/** The routes whose sends fail (output.sendHealth) or that aim at a node not seen (coverage.misdirected), by universe and protocol. */
+export function reachProblems(output: Pick<Output, "config" | "destinations" | "coverage" | "sendHealth" | "broadcast" | "localBroadcasts" | "outOfSubnet">, nodes: Node[]): ReachProblem[] {
+  const failingHosts = new Map((output.sendHealth?.hosts ?? []).filter((h) => h.failing).map((h) => [h.host, h]));
+  const away = new Set(output.outOfSubnet ?? []);
+  const isBroadcast = broadcastTest(output);
+  const failing = (hosts: string[]) =>
+    hosts.length
+      ? { failing: { hosts, sends: hosts.reduce((a, h) => a + failingHosts.get(h)!.sends, 0), errors: hosts.reduce((a, h) => a + failingHosts.get(h)!.errors, 0), seconds: output.sendHealth!.windowSeconds, broadcast: hosts.every(isBroadcast) } }
+      : {};
+  const out: ReachProblem[] = [];
+  for (const r of output.config.routes) {
+    const sending = output.destinations?.find((d) => d.universe === r.universe);
+    if (r.artnet) {
+      const hosts = sending?.artnet?.filter((h) => failingHosts.has(h)) ?? [];
+      const mis = output.coverage?.misdirected?.find((m) => m.universe === r.universe);
+      if (hosts.length || mis) {
+        const found = new Map<string, string>();
+        for (const n of mis?.nodes ?? []) found.set(n.ip, n.shortName);
+        if (!mis) for (const n of nodes) if (!failingHosts.has(n.ip) && nodePorts(n).some((p) => !p.sacn && p.portAddress === r.artnet!.portAddress)) found.set(n.ip, n.shortName);
+        out.push({
+          universe: r.universe,
+          protocol: "artnet",
+          address: r.artnet.portAddress,
+          ...failing(hosts),
+          ...(mis ? { misdirected: { targets: mis.targets, nodes: mis.nodes.map((n) => n.ip) } } : {}),
+          broadcasting: artnetSendOf(r.artnet) === "broadcast" || Boolean(sending?.artnet?.some(isBroadcast)),
+          nodes: [...found].map(([ip, name]) => ({ ip, name, outOfSubnet: away.has(ip) })).sort((a, b) => Number(a.outOfSubnet) - Number(b.outOfSubnet)),
+        });
+      }
+    }
+    // sACN unicast: a node that does not answer fails the same way (multicast is never « failing »)
+    const sacnHosts = r.sacn?.unicast?.length ? (sending?.sacn?.filter((h) => failingHosts.has(h)) ?? []) : [];
+    if (r.sacn && sacnHosts.length) out.push({ universe: r.universe, protocol: "sacn", address: r.sacn.universe, ...failing(sacnHosts), broadcasting: false, nodes: [] });
+  }
+  return out;
+}
+
+/** Why a route reaches nobody, in words (the hosts, their counts, the likely cause). */
+function reachReasons(p: ReachProblem, t: ReturnType<typeof useT>): { failing: string; counters: string; misdirected: string } {
+  const f = p.failing;
+  // the reasons are stable from one poll to the next (they sit in a live region); the counters change at each one and stay out of it
+  const failing = f ? (f.broadcast ? t.sendRefused : f.hosts.length > 1 ? t.sendFailingMany : t.sendFailing).replace("{hosts}", () => f.hosts.join(", ")) : "";
+  const misdirected = p.misdirected ? t.sendMisdirected.replace("{targets}", () => p.misdirected!.targets.join(", ")).replace("{nodes}", () => p.misdirected!.nodes.join(", ")) : "";
+  const counters = f ? t.sendCounters.replace("{sends}", String(f.sends)).replace("{errors}", String(f.errors)).replace("{seconds}", String(f.seconds)) : "";
+  return { failing, counters, misdirected };
+}
+
 /** What a route sends, in words. */
 function describeRoute(route: Route, t: ReturnType<typeof useT>): string {
   return [route.artnet && `Art-Net ${route.artnet.portAddress} (${t.artnetSends[artnetSendOf(route.artnet)]})`, route.sacn && `sACN ${route.sacn.universe}${route.sacn.unicast?.length ? ` (${t.sacnSends.unicast})` : ""}`, route.usb && `DMX USB ${route.usb.path} (${t.usbKinds[route.usb.kind]})`].filter(Boolean).join(" · ");
@@ -93,6 +176,8 @@ function SendingNow({ hosts }: { hosts?: string[] }) {
 function RouteRow({ route, editable, ports, nodes, sending, onSave }: { route: Route; editable: boolean; ports: UsbPort[]; nodes: Node[]; sending?: Destinations; onSave: (change: RouteChange) => void }) {
   const t = useT();
   const initial = () => ({
+    // the box and the typed address are two things: emptying the field must not switch the output off
+    artnetOn: Boolean(route.artnet),
     artnet: route.artnet ? String(route.artnet.portAddress) : "",
     send: route.artnet ? artnetSendOf(route.artnet) : ("auto" as ArtnetSend),
     targets: route.artnet?.targets ?? [],
@@ -104,10 +189,11 @@ function RouteRow({ route, editable, ports, nodes, sending, onSave }: { route: R
   type State = ReturnType<typeof initial>;
   const [state, setState] = useState(initial);
   const key = JSON.stringify([route.artnet, route.sacn, route.usb]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `initial` is a new closure on every render; `key` (the route's content) is what says when to reset the form
   useEffect(() => setState(initial()), [key]);
   // what Save sends; also what tells a change
   const change = (s: State): RouteChange => ({
-    artnet: s.artnet === "" ? null : { portAddress: Number(s.artnet), send: s.send, targets: s.targets },
+    artnet: !s.artnetOn ? null : { portAddress: Number(s.artnet), send: s.send, targets: s.targets },
     sacn: s.sacn === "" ? null : { universe: Number(s.sacn), unicast: s.unicast ? s.sacnTargets : [] },
     usb: s.usb,
   });
@@ -120,24 +206,27 @@ function RouteRow({ route, editable, ports, nodes, sending, onSave }: { route: R
         {!route.artnet && !route.sacn && !route.usb && <small className="hint">{t.routeNone}</small>}
       </li>
     );
-  const address = Number(state.artnet);
   const toggle = (list: string[], ip: string, on: boolean) => (on ? [...new Set([...list, ip])] : list.filter((x) => x !== ip));
   // « auto » lists the nodes it sends to, « nodes » every node to tick; « broadcast » goes to all of them
-  const artnetNodes = nodesByIp(nodes, state.send === "nodes" ? state.targets : []).filter((n) => state.send === "nodes" || n.ports.some((p) => !p.sacn && p.portAddress === address));
   const sacnNodes = nodesByIp(nodes, state.sacnTargets).filter((n) => !n.seen || n.ports.some((p) => p.sacn));
   // the interface of the route stays listed while unplugged
   const choices = route.usb && !ports.some((p) => p.path === route.usb!.path) ? [...ports, { path: route.usb.path, ftdi: false, unplugged: true }] : ports;
+  const invalidArtnet = state.artnetOn && (state.artnet === "" || !Number.isInteger(Number(state.artnet)) || Number(state.artnet) < 0 || Number(state.artnet) > MAX_ARTNET_PORT_ADDRESS);
+  // the address being typed; none while it is invalid (Number("") is 0, which would preview the nodes of address 0)
+  const address = invalidArtnet ? null : Number(state.artnet);
+  const artnetNodes = nodesByIp(nodes, state.send === "nodes" ? state.targets : []).filter((n) => state.send === "nodes" || (address !== null && n.ports.some((p) => !p.sacn && p.portAddress === address)));
   const firstPort = (ports.find((p) => p.ftdi) ?? ports[0])?.path;
   return (
     <li className="row route">
       <strong className="nowrap">{label}</strong> →
       <span className="out">
         <label>
-          <input type="checkbox" checked={state.artnet !== ""} onChange={(e) => setState({ ...state, artnet: e.target.checked ? String(route.artnet?.portAddress ?? route.universe - 1) : "" })} /> Art-Net
+          <input type="checkbox" checked={state.artnetOn} onChange={(e) => setState({ ...state, artnetOn: e.target.checked, artnet: e.target.checked && state.artnet === "" ? String(route.artnet?.portAddress ?? route.universe - 1) : state.artnet })} /> Art-Net
         </label>
-        {state.artnet !== "" && (
+        {state.artnetOn && (
           <>
-            <input type="number" min={0} max={32767} aria-label={`${label} · Art-Net`} value={state.artnet} onChange={(e) => setState({ ...state, artnet: e.target.value })} />
+            <input type="number" min={0} max={MAX_ARTNET_PORT_ADDRESS} aria-invalid={invalidArtnet} aria-describedby={invalidArtnet ? `artnet-error-${route.universe}` : undefined} aria-label={`${label} · Art-Net`} value={state.artnet} onChange={(e) => setState({ ...state, artnet: e.target.value })} />
+            {invalidArtnet && <span className="error" id={`artnet-error-${route.universe}`}>{fill(t.artnetAddressError, { max: MAX_ARTNET_PORT_ADDRESS.toLocaleString(isFrench(t) ? "fr-FR" : "en-US") })}</span>}
             <span className="send-choice" role="radiogroup" aria-label={`${label} · ${t.artnetSend}`}>
               {(["auto", "broadcast", "nodes"] as const).map((m) => (
                 <label key={m}>
@@ -146,11 +235,11 @@ function RouteRow({ route, editable, ports, nodes, sending, onSave }: { route: R
               ))}
             </span>
             <small className="hint send-help">{t.artnetSendHelp[state.send]}</small>
-            {state.send !== "broadcast" && (
+            {state.send !== "broadcast" && (state.send === "nodes" || address !== null) && (
               <ul className="send-nodes">
                 {artnetNodes.length === 0 && <li className="hint">{state.send === "nodes" ? t.noNodes : route.artnet?.broadcast === false ? t.artnetNoOutputQuiet : t.artnetNoOutput}</li>}
                 {artnetNodes.map((n) => {
-                  const outputs = n.ports.some((p) => !p.sacn && p.portAddress === address);
+                  const outputs = address !== null && n.ports.some((p) => !p.sacn && p.portAddress === address);
                   const live = sending?.artnet?.includes(n.ip);
                   const name = (
                     <>
@@ -167,7 +256,7 @@ function RouteRow({ route, editable, ports, nodes, sending, onSave }: { route: R
                       ) : (
                         name
                       )}
-                      {outputs ? <small className="hint"> · {t.outputsAddress} {address}</small> : n.seen && <small className="hint"> · {t.otherAddresses} {[...new Set(n.ports.filter((p) => !p.sacn).map((p) => p.portAddress))].join(", ") || "—"}</small>}
+                      {outputs ? <small className="hint"> · {t.outputsAddress} {address}</small> : address !== null && n.seen && <small className="hint"> · {t.otherAddresses} {[...new Set(n.ports.filter((p) => !p.sacn).map((p) => p.portAddress))].join(", ") || "—"}</small>}
                       {!n.seen && <small className="warn"> · {t.nodeUnseen}</small>}
                     </li>
                   );
@@ -232,7 +321,7 @@ function RouteRow({ route, editable, ports, nodes, sending, onSave }: { route: R
         )}
       </span>
       {changed && (
-        <button className="primary" onClick={() => onSave(change(state))}>
+        <button className="primary" disabled={invalidArtnet} onClick={() => onSave(change(state))}>
           {t.save}
         </button>
       )}
@@ -240,7 +329,7 @@ function RouteRow({ route, editable, ports, nodes, sending, onSave }: { route: R
   );
 }
 
-export function SettingsPage({ role }: { role: Role }) {
+export function SettingsPage({ role }: { role: Role }): ReactElement {
   const t = useT();
   const [nodes, setNodes] = useState<Node[]>([]);
   const [output, setOutput] = useState<Output | null>(null);
@@ -249,6 +338,8 @@ export function SettingsPage({ role }: { role: Role }) {
   const [added, setAdded] = useState<number[]>([]);
   const [ports, setPorts] = useState<UsbPort[]>([]);
   const routing = can(role, "commands:output");
+  const admin = can(role, "auth:admin");
+  const showSettings = can(role, "show:write");
 
   const load = useCallback(() => {
     void cmd<Node[]>("nodes.list").then(setNodes).catch(() => undefined);
@@ -257,14 +348,18 @@ export function SettingsPage({ role }: { role: Role }) {
   }, []);
   const loadPorts = useCallback(() => void cmd<{ ports: UsbPort[] }>("output.usb.list").then((r) => setPorts(r.ports)).catch(() => undefined), []);
   useEffect(() => {
+    if (!showSettings) return;
     load();
     loadPorts();
     const timer = setInterval(load, 3000);
     return () => clearInterval(timer);
-  }, [load, loadPorts]);
+  }, [load, loadPorts, showSettings]);
   // the light moves at once: asked first, unless nothing is sent (standby)
-  const route = (universe: number, change: RouteChange) => {
-    if (!output?.standby && !confirm(t.routeConfirm)) return;
+  const route = (universe: number, change: RouteChange, question = t.routeConfirm): void => {
+    if (output?.standby) return send(universe, change); // nothing is sent on standby: nothing to ask
+    void askConfirm(t, question).then((yes) => (yes ? send(universe, change) : undefined));
+  };
+  const send = (universe: number, change: RouteChange) => {
     setError("");
     const { artnet, sacn, usb } = change;
     void cmd("output.route", {
@@ -283,29 +378,37 @@ export function SettingsPage({ role }: { role: Role }) {
   return (
     <div className="settings">
       <nav className="jump" aria-label={t.onThisPage}>
-        <a href="#settings-output" onClick={(e) => jumpTo(e, "settings-output")}>{t.output}</a>
+        {showSettings && <a href="#settings-output" onClick={(e) => jumpTo(e, "settings-output")}>{t.output}</a>}
+        {admin && <a href="#settings-web-midi" onClick={(e) => jumpTo(e, "settings-web-midi")}>{t.webMidiRelay.title}</a>}
+        {admin && <a href="#settings-tap-tempo" onClick={(e) => jumpTo(e, "settings-tap-tempo")}>{t.tapTempo.title}</a>}
         <a href="#settings-users" onClick={(e) => jumpTo(e, "settings-users")}>{t.users}</a>
-        {can(role, "auth:admin") && <a href="#settings-roles" onClick={(e) => jumpTo(e, "settings-roles")}>{t.roles}</a>}
-        <a href="#settings-activity" onClick={(e) => jumpTo(e, "settings-activity")}>{t.activity}</a>
+        {admin && <a href="#settings-roles" onClick={(e) => jumpTo(e, "settings-roles")}>{t.roles}</a>}
+        {showSettings && <a href="#settings-activity" onClick={(e) => jumpTo(e, "settings-activity")}>{t.activity}</a>}
       </nav>
-      <div className="cols" id="settings-output">
+      {showSettings && <div className="cols" id="settings-output">
         <section>
           <h2>{t.output}</h2>
+          {output?.unavailable && (
+            <div className="output-cut" role="alert">
+              <p className="error">⚠ {t.outputNetwork.failed(output.unavailable.bindAddress)} <small>({output.unavailable.error})</small></p>
+              <p>{t.outputNetwork.fix}</p>
+            </div>
+          )}
           {output && (
             <div className="row standby-bar">
               {output.standby ? (
-                <button className="primary" onClick={() => confirm(t.takeOverConfirm) && void cmd("output.standby", { on: false }).then(() => cmd<Output>("output.status").then(setOutput))}>
+                <button className="primary" onClick={() => void askConfirm(t, t.takeOverConfirm).then((yes) => (yes ? cmd("output.standby", { on: false }).then(() => cmd<Output>("output.status").then(setOutput)) : undefined))}>
                   ▶ {t.takeOver}
                 </button>
               ) : (
-                <button onClick={() => confirm(t.standbyConfirm) && void cmd("output.standby", { on: true }).then(() => cmd<Output>("output.status").then(setOutput))}>⏸ {t.goStandby}</button>
+                <button onClick={() => void askConfirm(t, t.standbyConfirm).then((yes) => (yes ? cmd("output.standby", { on: true }).then(() => cmd<Output>("output.status").then(setOutput)) : undefined))}>⏸ {t.goStandby}</button>
               )}
               {output.standby && <span className="badge standby">{t.standby}</span>}
             </div>
           )}
           {output?.foreignSources.map((f) => (
             <p key={f.ip} className={output.standby ? "hint" : "error"}>
-              {output.standby ? t.otherHolds : `⚠ ${t.otherSource} :`} {f.ip}
+              {output.standby ? t.otherHolds : `⚠ ${t.otherSource}${t.colon}`} {f.ip}
               {f.local ? ` (${t.thisMachine})` : ""} (Art-Net {f.portAddresses.join(", ")})
             </p>
           ))}
@@ -320,6 +423,7 @@ export function SettingsPage({ role }: { role: Role }) {
               {output.stats.discoveryError && <small className="warn"> ({output.stats.discoveryError})</small>}
             </p>
           )}
+          {output?.network && <OutputNetwork network={output.network} cut={Boolean(output.unavailable)} editable={routing} onSaved={load} />}
           <h2>{t.routes}</h2>
           {routing && <p className="hint">{t.routeHelp}</p>}
           {error && <p className="error">{error}</p>}
@@ -354,7 +458,7 @@ export function SettingsPage({ role }: { role: Role }) {
           )}
           {output?.coverage?.unheard.map((u) => (
             <p key={u.universe} className="warn">
-              ⚠ {t.universe} {u.universe} → Art-Net {u.portAddress} : {t.unheard}
+              ⚠ {t.universe} {u.universe} → Art-Net {u.portAddress}{t.colon} {t.unheard}
               {routing &&
                 output.coverage!.unfed.map((p) => (
                   <button key={p.key + p.portAddress} onClick={() => route(u.universe, { artnet: { portAddress: p.portAddress } })}>
@@ -363,6 +467,49 @@ export function SettingsPage({ role }: { role: Role }) {
                 ))}
             </p>
           ))}
+          {output &&
+            reachProblems(output, nodes).map((p) => {
+              // broadcast first, the way out that needs no address; then the nodes found, those out of reach marked
+              const offerBroadcast = routing && p.protocol === "artnet" && !p.broadcasting;
+              const retarget = routing && p.protocol === "artnet" ? p.nodes : [];
+              const reasons = reachReasons(p, t);
+              return (
+                <div key={`reach-${p.protocol}-${p.universe}`} className="warn reach" role="status">
+                  <p>
+                    ⚠ {t.universe} {p.universe} → {p.protocol === "artnet" ? "Art-Net" : "sACN"} {p.address}
+                    {t.colon} {reasons.failing}
+                    {/* the counters right after the failure they count, before the misdirection */}
+                    {reasons.counters && (
+                      <>
+                        {" "}
+                        <small aria-live="off">{reasons.counters}</small>
+                      </>
+                    )}
+                    {reasons.failing && reasons.misdirected ? " ; " : ""}
+                    {reasons.misdirected}
+                  </p>
+                  {(offerBroadcast || retarget.length > 0) && (
+                    <div className="row reach-actions">
+                      {offerBroadcast && (
+                        <button className="primary" onClick={() => route(p.universe, { artnet: { portAddress: p.address, send: "broadcast" } }, t.broadcastConfirm)}>
+                          {t.goBroadcast}
+                        </button>
+                      )}
+                      {retarget.map((n, i) => (
+                        <button
+                          key={n.ip}
+                          className={!offerBroadcast && i === 0 && !n.outOfSubnet ? "primary" : undefined}
+                          title={n.outOfSubnet ? t.outOfSubnet : undefined}
+                          onClick={() => route(p.universe, { artnet: { portAddress: p.address, send: "nodes", targets: [n.ip] } }, t.retargetConfirm.replace("{ip}", n.ip))}
+                        >
+                          {t.retargetTo} {n.name || n.ip} ({n.ip}){n.outOfSubnet ? ` ⚠ ${t.outOfSubnet}` : ""}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           <h2>{t.nodes}</h2>
           {nodes.length === 0 && <p className="hint">{t.noNodes}</p>}
           <ul className="nodes">
@@ -391,7 +538,7 @@ export function SettingsPage({ role }: { role: Role }) {
           {os2l?.enabled && (
             <div className="os2l">
               <p>
-                {t.os2lAddress} : <code>{(os2l.addresses.length ? os2l.addresses : ["—"]).map((a) => `${a}:${os2l.port ?? "—"}`).join(" · ")}</code>
+                {t.os2lAddress}{t.colon} <code>{(os2l.addresses.length ? os2l.addresses : ["—"]).map((a) => `${a}:${os2l.port ?? "—"}`).join(" · ")}</code>
               </p>
               {os2l.clients.length === 0 && <p className="hint">{t.os2lNone}</p>}
               <ul>
@@ -409,19 +556,23 @@ export function SettingsPage({ role }: { role: Role }) {
             </div>
           )}
         </section>
-      </div>
+      </div>}
+      {admin && <WebMidiRelayPanel />}
+      {admin && <TapTempoPanel />}
       <section id="settings-users">
         <UsersPanel role={role} />
       </section>
-      {can(role, "auth:admin") && (
+      {admin && (
         <section id="settings-roles">
           <RolesPanel />
         </section>
       )}
-      <section id="settings-activity">
-        <OnlinePanel />
-        <ActivityPanel />
-      </section>
+      {showSettings && (
+        <section id="settings-activity">
+          <OnlinePanel />
+          <ActivityPanel />
+        </section>
+      )}
     </div>
   );
 }

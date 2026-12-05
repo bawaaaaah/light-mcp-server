@@ -37,6 +37,8 @@ jobs:
       - run: npm ci
       - name: Typecheck (server and web)
         run: npm run typecheck && npx tsc --noEmit -p web
+      - name: Lint
+        run: npm run lint
       - name: Tests
         run: npm test
       - name: Build
@@ -61,7 +63,7 @@ jobs:
           retention-days: 7
 
   ui:
-    name: Browser tests (Playwright)
+    name: Browser tests (Playwright, ${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
     # Chromium and its system libraries come ready in Playwright's image: installing them with
     # `playwright install --with-deps` hung on apt for 8, then 20 minutes on 2026-10-22. The tag
@@ -69,7 +71,13 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.64.0-noble
       options: --user 1001
-    timeout-minutes: 20
+    # The suite runs on one worker (its tests share a server) and takes about 50 minutes in one piece: it is cut by
+    # spec file into shards, each with its own server. The first one holds app.spec.ts alone, about 20 minutes.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -85,10 +93,10 @@ jobs:
             echo "::error::@playwright/test changed, update the image tag of this job"
             exit 1
           fi
-      - run: npm run test:ui
+      - run: npm run test:ui -- --shard=${{ matrix.shard }}/4
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-results
+          name: playwright-results-${{ matrix.shard }}
           path: test-results/
           retention-days: 7

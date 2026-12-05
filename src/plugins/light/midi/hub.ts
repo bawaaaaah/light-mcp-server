@@ -16,6 +16,8 @@
  */
 import { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
+import { say } from "../../../core/lang.js";
+import type { CcScope } from "./relative-cc.js";
 import { parseMidi, type MidiMessage } from "./parse.js";
 import { RtpMidiSession } from "./rtp/session.js";
 import { advertise, browse, localHost, type FoundService } from "../../../core/mdns.js";
@@ -25,6 +27,9 @@ export type MidiSource = "local" | "rtp" | "web" | "os2l";
 export interface HubMessage {
   source: MidiSource;
   port: string;
+  /** Who relays it: a browser's connection, for Web MIDI (its port name stays the same in every browser). */
+  client?: string;
+  ccScope?: CcScope;
   bytes: number[];
   msg: MidiMessage;
   ts: number;
@@ -88,11 +93,15 @@ export interface PortStatus {
   lastMessageAt?: number;
 }
 
+/** Why local MIDI is off when the host passed no native layer; worded per request by `status()`. */
+const LOCAL_DISABLED = "MIDI local désactivé";
+
 export class MidiHub extends EventEmitter {
   private native: NativeMidi | undefined;
   readonly localError: string | undefined;
   private readonly openInputs = new Map<string, NativeInput>();
   private feedbackPort: { name: string; out: NativeOutput } | undefined;
+  private feedbackRevision = 0;
   private clockPort: { name: string; out: NativeOutput } | undefined;
   private knownInputs: string[] = [];
   private knownOutputs: string[] = [];
@@ -114,7 +123,7 @@ export class MidiHub extends EventEmitter {
   ) {
     super();
     if (options.native === null) {
-      this.localError = "MIDI local désactivé";
+      this.localError = LOCAL_DISABLED;
     } else if (options.native) {
       this.native = options.native;
     } else {
@@ -143,12 +152,15 @@ export class MidiHub extends EventEmitter {
     this.feedbackPort = undefined;
     release(this.clockPort?.out);
     this.clockPort = undefined;
-    void this.stopRtp();
+    void this.stopRtp(false); // the server stopping: nothing let go, the show stops as it stands
   }
 
-  private async stopRtp(): Promise<void> {
+  /** `said`: its peers said gone (a session replaced); not when the server stops. */
+  private async stopRtp(said = true): Promise<void> {
     if (this.joinTimer) clearInterval(this.joinTimer);
     this.joinTimer = undefined;
+    // the session's peers go with it (a profile with another session): said as when one leaves
+    if (said) for (const peer of this.rtp?.listPeers() ?? []) this.emit("inputClosed", `RTP · ${peer.name}`, "rtp");
     this.rtp?.stop();
     this.rtp = undefined;
     this.rtpPort = undefined;
@@ -162,10 +174,12 @@ export class MidiHub extends EventEmitter {
     const session = (r: HubConfig["rtp"]) => JSON.stringify({ ...r, connect: undefined });
     const rtpChanged = session(config.rtp) !== session(this.config.rtp);
     this.config = config;
+    this.feedbackRevision++;
     for (const [name, input] of this.openInputs) {
       if (!this.isWatched(name)) {
         release(input);
         this.openInputs.delete(name);
+        this.emit("inputClosed", name, "local");
       }
     }
     release(this.feedbackPort?.out);
@@ -192,17 +206,24 @@ export class MidiHub extends EventEmitter {
         const peer = session.listPeers().find((p) => p.ssrc === ssrc);
         this.dispatch("rtp", `RTP · ${peer?.name ?? "session"}`, bytes);
       });
-      session.on("peer", () => this.emit("ports"));
-      session.on("peerLeft", () => this.emit("ports"));
+      session.on("peer", () => {
+        this.feedbackRevision++;
+        this.emit("ports");
+      });
+      session.on("peerLeft", (peer?: { name?: string }) => {
+        this.feedbackRevision++;
+        this.emit("inputClosed", `RTP · ${peer?.name ?? "session"}`, "rtp");
+        this.emit("ports");
+      });
       try {
-        await session.start();
+        this.rtpPort = await session.start();
       } catch (err) {
         this.rtpError = `port ${port} : ${(err as Error).message}`;
-        if ((err as NodeJS.ErrnoException).code === "EADDRINUSE") continue;
+        // a system port (0) was already retried by the session itself: fixed ports 2, 4, 6... would be a wrong guess
+        if (wanted !== 0 && (err as NodeJS.ErrnoException).code === "EADDRINUSE") continue;
         break;
       }
       this.rtp = session;
-      this.rtpPort = port;
       this.rtpError = undefined;
       break;
     }
@@ -272,6 +293,11 @@ export class MidiHub extends EventEmitter {
     return this.config.inputs.some((w) => name.toLowerCase().includes(w.toLowerCase()));
   }
 
+  /** An input gone that the hub cannot see go by itself (a browser's Web MIDI): said as for its own ports. */
+  closeInput(port: string, source: MidiSource, client?: string): void {
+    this.emit("inputClosed", port, source, client);
+  }
+
   /** Re-lists ports, opens newly visible watched inputs, notifies on changes. */
   scan(): void {
     if (!this.native) return;
@@ -291,6 +317,7 @@ export class MidiHub extends EventEmitter {
       if (!inputs.includes(name)) {
         release(input);
         this.openInputs.delete(name);
+        this.emit("inputClosed", name, "local");
       }
     }
     inputs.forEach((name, index) => {
@@ -301,7 +328,14 @@ export class MidiHub extends EventEmitter {
       input.openPort(index);
       this.openInputs.set(name, input);
     });
-    if (!this.feedbackPort) this.feedbackPort = this.openOutput(outputs, this.config.feedbackOutput, "retour MIDI");
+    if (this.feedbackPort && !outputs.includes(this.feedbackPort.name)) {
+      release(this.feedbackPort.out);
+      this.feedbackPort = undefined;
+    }
+    if (!this.feedbackPort) {
+      this.feedbackPort = this.openOutput(outputs, this.config.feedbackOutput, "retour MIDI");
+      if (this.feedbackPort) this.feedbackRevision++;
+    }
     if (!this.clockPort) this.clockPort = this.openOutput(outputs, this.config.clockOutput, "horloge MIDI");
     if (changed) this.emit("ports", { appeared });
   }
@@ -336,10 +370,16 @@ export class MidiHub extends EventEmitter {
   }
 
   /** Entry point for every source, including Web MIDI relayed by browsers. */
-  dispatch(source: MidiSource, port: string, bytes: number[]): void {
+  dispatch(source: MidiSource, port: string, bytes: number[], client?: string, ccScope?: CcScope): void {
     const ts = performance.now();
     this.activity.set(port, Date.now());
-    this.emit("message", { source, port, bytes, msg: parseMidi(bytes), ts } satisfies HubMessage);
+    this.emit("message", { source, port, bytes, msg: parseMidi(bytes), ts, ...(client ? { client } : {}), ...(ccScope ? { ccScope } : {}) } satisfies HubMessage);
+  }
+
+  /** Changes when a feedback destination is reopened, reconfigured or has a new RTP peer. */
+  get feedbackGeneration(): number | undefined {
+    const ready = this.config.feedbackOutput === "rtp" ? this.rtp?.listPeers().length : this.feedbackPort;
+    return ready ? this.feedbackRevision : undefined;
   }
 
   sendFeedback(messages: number[][]): void {
@@ -381,7 +421,7 @@ export class MidiHub extends EventEmitter {
     }
     return {
       localAvailable: this.localAvailable,
-      localError: this.localError,
+      localError: this.localError === LOCAL_DISABLED ? say(LOCAL_DISABLED, "local MIDI disabled") : this.localError,
       inputs,
       outputs: this.knownOutputs,
       feedback: this.feedbackPort?.name ?? (this.config.feedbackOutput === "rtp" ? "rtp" : undefined),

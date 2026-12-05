@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,6 +46,58 @@ describe("CLI light (offline)", function () {
     expect(light("token").out.trim()).to.equal(second);
   });
 
+  it("sets a password from a file or standard input, never from the command line", () => {
+    const file = join(dir, "password.txt");
+    writeFileSync(file, "mot-de-passe-de-test\n");
+    expect(light("pin", "regisseur", "1234").code).to.equal(0);
+    const refused = light("password", "regisseur", "mot-de-passe-de-test");
+    expect(refused.code).to.not.equal(0);
+    expect(refused.out + refused.err).to.not.include("mot-de-passe-de-test");
+    expect(light("users").out).to.match(/regisseur.*PIN défini/);
+    const set = light("password", "regisseur", "--password-file", file);
+    expect(set.code, set.err).to.equal(0);
+    const piped = spawnSync(process.execPath, ["--import", "tsx", main, "password", "benevole"], { env, encoding: "utf8", input: "autre-valeur-de-test\n" });
+    expect(piped.status, piped.stderr).to.equal(0);
+    const users = light("users").out;
+    expect(users).to.match(/regisseur.*mot de passe défini/).and.match(/benevole.*mot de passe défini/);
+    const saved = readFileSync(join(dir, "config.json"), "utf8");
+    expect(saved + set.out + piped.stdout).to.not.include("mot-de-passe-de-test").and.not.include("autre-valeur-de-test");
+    writeFileSync(file, "court\n");
+    const short = light("password", "regisseur", "--password-file", file);
+    expect(short.code).to.not.equal(0);
+    expect(short.err).to.match(/8 à 128 caractères/);
+  });
+
+  it("exports an installation offline and previews or applies a selected setting", () => {
+    const archive = join(dir, "machine.lightinstall");
+    const exported = light("install", "export", archive, "--offline", "--select", "settings/universes.json");
+    expect(exported.code, exported.err).to.equal(0);
+    if (process.platform !== "win32") {
+      expect(statSync(archive).mode & 0o777).to.equal(0o600);
+    }
+    const configFile = join(dir, "config.json");
+    const target = JSON.parse(readFileSync(configFile, "utf8")) as { plugins: { light: { universes?: number } } };
+    target.plugins.light.universes = 8;
+    writeFileSync(configFile, JSON.stringify(target));
+
+    // An explicit destination must never silently select this local installation when unreachable.
+    for (const flags of [[], ["--url", "http://localhost:9"]]) {
+      const unavailable = light("install", "import", archive, "--apply", ...flags);
+      expect(unavailable.code).not.to.equal(0);
+      expect(unavailable.err).to.include("injoignable");
+      expect((JSON.parse(readFileSync(configFile, "utf8")) as typeof target).plugins.light.universes).to.equal(8);
+    }
+    const preview = light("install", "import", archive, "--offline");
+    expect(preview.code, preview.err).to.equal(0);
+    expect((JSON.parse(preview.out) as { rows: unknown }).rows).to.deep.include({
+      key: "settings/universes.json", target: "settings/universes.json", status: "different", selected: true,
+    });
+    expect((JSON.parse(readFileSync(configFile, "utf8")) as typeof target).plugins.light.universes).to.equal(8);
+    const applied = light("install", "import", archive, "--offline", "--apply");
+    expect(applied.code, applied.err).to.equal(0);
+    expect((JSON.parse(readFileSync(configFile, "utf8")) as typeof target).plugins.light.universes).to.equal(4);
+  });
+
   it("lists the recent activity, the CLI's own commands included", () => {
     expect(light("call", "show.settings.set", "{}").code).to.equal(0);
     const r = light("activity", "--limit", "5");
@@ -60,6 +112,39 @@ describe("CLI light (offline)", function () {
     expect(JSON.parse(check.out)).to.include({ valid: true, new: true, id: "parvis" });
     expect(JSON.parse(light("call", "stage.zone.list").out)).to.deep.equal([]); // nothing written
     expect(light("call", "show.reset", "{}", "--check").code).to.not.equal(0); // no proposal for that one: said, not run
+  });
+
+  it("exports a library definition as a .qxf: to stdout, to a file, into a folder; non-UTF-8 bytes as they are", () => {
+    const wheel = readFileSync(new URL("../fixtures/wheel-spot.qxf", import.meta.url));
+    writeFileSync(join(dir, "data", "fixtures", "wheel-spot.qxf"), wheel);
+    const latin = Buffer.from(wheel.toString("utf8").replace("Wheel Spot", "Latin Spot").replace("light-mcp-server tests", "Café"), "latin1");
+    writeFileSync(join(dir, "data", "fixtures", "latin-spot.qxf"), latin);
+    // stdout: the file byte for byte
+    const out = spawnSync(process.execPath, ["--import", "tsx", main, "export", "qxf", "Test", "Wheel Spot"], { env });
+    expect(out.status).to.equal(0);
+    expect(out.stdout.equals(wheel)).to.equal(true);
+    // --out file, then refused over an existing file without --force
+    const file = join(dir, "spot.qxf");
+    expect(light("export", "qxf", "Test", "Wheel Spot", "--out", file).code).to.equal(0);
+    expect(readFileSync(file).equals(wheel)).to.equal(true);
+    const again = light("export", "qxf", "Test", "Wheel Spot", "--out", file);
+    expect(again.code).to.equal(1);
+    expect(again.err).to.match(/existe déjà/);
+    expect(light("export", "qxf", "Test", "Wheel Spot", "--out", file, "--force").code).to.equal(0);
+    // a folder named with a trailing slash: created, the file under QLC+'s name; the Latin-1 bytes kept (base64)
+    const folder = join(dir, "qxf-out") + "/";
+    const r = light("export", "qxf", "Test", "Latin Spot", "--out", folder);
+    expect(r.code).to.equal(0);
+    expect(r.err).to.include(join(dir, "qxf-out", "Test-Latin-Spot.qxf"));
+    expect(readFileSync(join(dir, "qxf-out", "Test-Latin-Spot.qxf")).equals(latin)).to.equal(true);
+    // what the corrections wrote is said; a fixture together with a model is refused
+    expect(light("call", "venue.fixture.put", JSON.stringify({ fixture: { id: "cli-spot", name: "Spot CLI", manufacturer: "Test", model: "Wheel Spot", mode: "Standard", universe: 1, address: 200 } })).code).to.equal(0);
+    expect(light("call", "venue.wheel.put", JSON.stringify({ id: "cli-spot", scope: "model", wheel: { slots: { "20": { color: "#ff6600" } } } })).code).to.equal(0);
+    const corrected = light("export", "qxf", "--fixture", "cli-spot", "--corrections", "--out", join(dir, "qxf-out"));
+    expect(corrected.code).to.equal(0);
+    expect(corrected.err).to.match(/écrit dans le fichier : .*#ff6600/);
+    expect(readFileSync(join(dir, "qxf-out", "Test-Wheel-Spot.qxf"), "utf8")).to.include('Res1="#ff6600">Orange');
+    expect(light("export", "qxf", "Test", "Wheel Spot", "--fixture", "cli-spot").code).to.equal(1);
   });
 
   it("packs a .lightshow and reports errors with a non-zero exit code", () => {

@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConfigStore } from "../src/core/config-store.js";
 import { AuthService } from "../src/core/auth.js";
-import { HttpError } from "../src/core/http-errors.js";
+import type { HttpError } from "../src/core/http-errors.js";
 import { localBaseUrl, resolveListen } from "../src/core/env.js";
-import { hashPin } from "../src/core/auth.js";
+import { hashSecret } from "../src/core/auth.js";
 import { PasskeyService } from "../src/core/passkeys.js";
 
 const status = (fn: () => unknown): number | undefined => {
@@ -30,8 +30,8 @@ describe("PIN login", () => {
 
   it("lists only the users that have a PIN, without their rights", () => {
     expect(auth.loginUsers()).to.deep.equal([
-      { id: "regisseur", name: "Régisseur" },
-      { id: "benevole", name: "Bénévole" },
+      { id: "regisseur", name: "Régisseur", secret: "pin" },
+      { id: "benevole", name: "Bénévole", secret: "pin" },
     ]);
   });
 
@@ -49,11 +49,11 @@ describe("PIN login", () => {
     expect(auth.login("1234", undefined, "client-a").role.id).to.equal("regisseur");
   });
 
-  it("forgets the wrong PINs of an address once it gets one right", () => {
-    for (let i = 0; i < 4; i++) expect(status(() => auth.login("0000", undefined, "a"))).to.equal(401);
-    auth.login("1234", undefined, "a");
-    for (let i = 0; i < 4; i++) expect(status(() => auth.login("0000", undefined, "a"))).to.equal(401);
-    expect(auth.login("1234", undefined, "a").role.id).to.equal("regisseur");
+  it("forgets the wrong PINs aimed at an account once that account gets one right", () => {
+    for (let i = 0; i < 4; i++) expect(status(() => auth.login("0000", "regisseur", "a"))).to.equal(401);
+    auth.login("1234", "regisseur", "a");
+    for (let i = 0; i < 4; i++) expect(status(() => auth.login("0000", "regisseur", "a"))).to.equal(401);
+    expect(auth.login("1234", "regisseur", "a").role.id).to.equal("regisseur");
   });
 });
 
@@ -66,13 +66,23 @@ describe("named users", () => {
     return s;
   };
 
+  it("permits authenticated reads with an empty role and refuses a missing or invalid session", async () => {
+    const auth = new AuthService("master", await store({ roles: [{ id: "empty", name: "Empty", rights: [] }] }));
+    const user = await auth.addUser({ name: "Operator", role: "empty", pin: "4321" });
+    const { token } = auth.login("4321", user.id);
+    expect(auth.can(token, "authenticated")).to.equal(true);
+    expect(auth.can(token, "auth:admin")).to.equal(false);
+    expect(auth.can(undefined, "authenticated")).to.equal(false);
+    expect(auth.can("unknown", "authenticated")).to.equal(false);
+  });
+
   it("turns the PINs of the roles (before users) into one user per role, same PIN", async () => {
     const roles = [
       { id: "admin", name: "Administrateur du lieu", rights: ["*"] },
-      { id: "regisseur", name: "Régisseur", rights: ["commands:*"], pinHash: hashPin("1234") },
+      { id: "regisseur", name: "Régisseur", rights: ["commands:*"], pinHash: hashSecret("1234") },
     ];
     const auth = new AuthService("master", await store({ roles }));
-    expect(auth.users()).to.deep.equal([{ id: "regisseur", name: "Régisseur", role: "regisseur", roleName: "Régisseur", hasPin: true, disabled: false }]);
+    expect(auth.users()).to.deep.equal([{ id: "regisseur", name: "Régisseur", role: "regisseur", roleName: "Régisseur", hasPin: true, hasPassword: false, disabled: false }]);
     expect(auth.roles().every((r) => !("pinHash" in r))).to.equal(true);
     const { token, user } = auth.login("1234");
     expect(user.id).to.equal("regisseur");

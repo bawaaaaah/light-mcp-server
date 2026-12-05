@@ -2,13 +2,20 @@
  * Group editor (docs/specs/groups-masters.md): name, members (fixtures, looks, sub-groups), DCA
  * (master) on or off, exclusive, looks dosed or excluded by the DCA. Saved with `group.put`.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from "react";
+import { useDraftGuard } from "../hooks/useDraftGuard";
+import { sameDraft, unordered } from "../draft-guard";
 import { cmd } from "../api";
-import { useT } from "../App";
+import { useT } from "../i18n-context";
 import { slug, uniqueId } from "../util";
+import { useUnmountSignal } from "./AskConfirm";
 import { confirmDelete } from "./confirmDelete";
 import { SmoothingField, type Smoothing } from "./SmoothingField";
-import { Versions } from "./Versions";
+import { EditorActions } from "./EditorActions";
+import { LockChoice } from "./MotionLockButton";
+import { useMotionHeads } from "../hooks/useMotionHeads";
+import { useMotionLock } from "../hooks/useMotionLock";
+import { groupLevels, stricter } from "../motionLock";
 
 export interface GroupDraft {
   id: string;
@@ -40,7 +47,7 @@ export const byAddress = (list: Patched[]): Named[] =>
 
 export const newGroup = (): GroupDraft => ({ id: "", name: "", members: { fixtures: [], looks: [], groups: [] }, master: { level: 1, mute: false }, exclusive: false, presets: { included: [], excluded: [] } });
 
-export function Checklist({ title, items, selected, onChange }: { title: string; items: Named[]; selected: string[]; onChange: (ids: string[]) => void }) {
+export function Checklist({ title, items, selected, onChange }: { title: string; items: Named[]; selected: string[]; onChange: (ids: string[]) => void }): ReactElement {
   const t = useT();
   // a long list (a whole patch) is searched by name or address: « barre », « U1 · 04 », « 118 »
   const [query, setQuery] = useState("");
@@ -66,8 +73,10 @@ export function Checklist({ title, items, selected, onChange }: { title: string;
   );
 }
 
-export function GroupEditor({ initial, existing, onClose }: { initial: GroupDraft; existing: string[]; onClose: () => void }) {
+export function GroupEditor({ initial, existing, onClose }: { initial: GroupDraft; existing: string[]; onClose: () => void }): ReactElement {
   const t = useT();
+  const signal = useUnmountSignal();
+  const dosesId = useId();
   const [g, setG] = useState<GroupDraft>(initial);
   const [fixtures, setFixtures] = useState<Named[]>([]);
   const [looks, setLooks] = useState<Named[]>([]);
@@ -75,6 +84,8 @@ export function GroupEditor({ initial, existing, onClose }: { initial: GroupDraf
   // the channel faders this DCA doses (each fader says it: its « dca »)
   const [faders, setFaders] = useState<(Named & { dca?: string })[]>([]);
   const [dosed, setDosed] = useState<string[]>([]);
+  /** The faders this DCA dosed when the editor opened: ticking or unticking one is a change to ask about. */
+  const dosedAtOpen = useRef<string[]>([]);
   const [error, setError] = useState("");
   const isNew = !initial.id;
   const id = isNew ? uniqueId(slug(g.name, "groupe"), existing) : g.id;
@@ -83,19 +94,33 @@ export function GroupEditor({ initial, existing, onClose }: { initial: GroupDraf
     void cmd<Patched[]>("venue.fixture.list").then((list) => setFixtures(byAddress(list)));
     void cmd<(Named & { dca?: string })[]>("fader.list").then((list) => {
       setFaders(list);
-      setDosed(initial.id ? list.filter((f) => f.dca === initial.id).map((f) => f.id) : []);
+      const atOpen = initial.id ? list.filter((f) => f.dca === initial.id).map((f) => f.id) : [];
+      dosedAtOpen.current = atOpen;
+      setDosed(atOpen);
     });
     void cmd<Named[]>("look.list", { brief: true }).then(setLooks);
     void cmd<Named[]>("group.list").then((list) => setGroups(list.filter((x) => x.id !== initial.id)));
   }, [initial.id]);
 
+  // the order of the ticks means nothing: the lists are compared sorted
+  const comparable = (d: GroupDraft) => ({
+    ...d,
+    members: { fixtures: unordered(d.members.fixtures), looks: unordered(d.members.looks), groups: unordered(d.members.groups) },
+    presets: { included: unordered(d.presets.included), excluded: unordered(d.presets.excluded) },
+  });
+  const { requestClose, saving, track } = useDraftGuard({
+    // the faders dosed as a save would write them: none without a DCA
+    changed: () => !sameDraft(comparable(g), comparable(initial)) || !sameDraft(unordered(g.master ? dosed : []), unordered(initial.master ? dosedAtOpen.current : [])),
+    message: t.draftGuard.group,
+    close: onClose,
+  });
   const members = (k: keyof GroupDraft["members"], ids: string[]) => setG({ ...g, members: { ...g.members, [k]: ids } });
   const save = () => {
     if (!g.name.trim()) return setError(t.nameRequired);
     // the faders ticked now dosed by this DCA, the ones unticked no longer (without a DCA, by none)
     const wanted = (f: { id: string }) => Boolean(g.master) && dosed.includes(f.id);
     const changed = faders.filter((f) => wanted(f) !== (f.dca === id));
-    void cmd("group.put", { group: { ...g, id } })
+    return cmd("group.put", { group: { ...g, id } })
       .then(() => Promise.all(changed.map((f) => cmd("fader.put", { fader: { ...f, dca: wanted(f) ? id : undefined } }))))
       .then(onClose)
       .catch((e: Error) => setError(e.message));
@@ -108,11 +133,11 @@ export function GroupEditor({ initial, existing, onClose }: { initial: GroupDraf
         <label className="field">
           <span>{t.name}</span>
           <input value={g.name} onChange={(e) => setG({ ...g, name: e.target.value })} />
-          {isNew && g.name && <small>id : {id}</small>}
+          {isNew && g.name && <small>id{t.colon} {id}</small>}
         </label>
         <label className="field">
           <span>DCA</span>
-          <input type="checkbox" checked={Boolean(g.master)} onChange={(e) => setG({ ...g, master: e.target.checked ? { level: 1, mute: false } : undefined })} />
+          <input type="checkbox" checked={Boolean(g.master)} aria-describedby={g.master ? dosesId : undefined} onChange={(e) => setG({ ...g, master: e.target.checked ? { level: 1, mute: false } : undefined })} />
         </label>
         {g.master && (
           <label className="field" title={t.playbackHelp}>
@@ -126,6 +151,13 @@ export function GroupEditor({ initial, existing, onClose }: { initial: GroupDraf
           <input type="checkbox" checked={g.exclusive} onChange={(e) => setG({ ...g, exclusive: e.target.checked })} />
         </label>
       </div>
+      {g.master && (
+        <ul id={dosesId} className="hint dca-doses">
+          {t.dcaDosesHelp.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
       <p className="hint">{t.groupHelp}</p>
       <div className="checklists">
         <Checklist title={t.fixturesMembers} items={fixtures} selected={g.members.fixtures} onChange={(ids) => members("fixtures", ids)} />
@@ -139,31 +171,55 @@ export function GroupEditor({ initial, existing, onClose }: { initial: GroupDraf
           </>
         )}
       </div>
+      {!isNew && <GroupLock group={initial.id} edited={JSON.stringify(g.members) !== JSON.stringify(initial.members)} onError={setError} />}
       <textarea placeholder={t.notes} value={g.notes ?? ""} onChange={(e) => setG({ ...g, notes: e.target.value || undefined })} />
-      <div className="row actions">
-        <button className="primary" onClick={save}>
-          {t.save}
-        </button>
-        <button className="ghost" onClick={onClose}>
-          {t.close}
-        </button>
-        {!isNew && (
-          <button
-            className="ghost danger"
-            onClick={() => {
-              void confirmDelete("group", initial.id, initial.name, t).then((done) => done && onClose(), (e: Error) => setError(e.message));
-            }}
-          >
-            {t.delete}
-          </button>
-        )}
-        {error && (
-          <span className="error" onClick={() => setError("")}>
-            {error}
-          </span>
-        )}
-      </div>
-      {!isNew && <Versions collection="groups" id={initial.id} onRestored={onClose} />}
+      <EditorActions
+        onSave={() => void track(Promise.resolve(save()))}
+        saveDisabled={saving}
+        onClose={requestClose}
+        closeDisabled={saving}
+        onDelete={isNew ? undefined : () => void confirmDelete("group", initial.id, initial.name, t, undefined, {}, undefined, signal()).then((done) => done && onClose(), (e: Error) => setError(e.message))}
+        error={error}
+        onDismissError={() => setError("")}
+        versions={isNew ? undefined : { collection: "groups", id: initial.id, onRestored: onClose }}
+      />
     </section>
+  );
+}
+
+/**
+ * « Figer les lyres de ce groupe » / « Défiger » (T26): the saved group's moving heads, frozen as the group is now
+ * (the server expands it into its heads at the freeze). Nothing shown for a group without a moving head.
+ */
+function GroupLock({ group, edited, onError }: { group: string; edited: boolean; onError: (message: string) => void }): ReactElement | null {
+  const t = useT();
+  const view = useMotionLock();
+  const { heads, loaded } = useMotionHeads({ group });
+  if (!view || !loaded || heads.length === 0) return null;
+  const own = heads.map((h) => view.lock.heads[h.id] ?? "off");
+  const levels = groupLevels(own);
+  // what holds the heads now: their own lock or the one on every head, the stricter (U3: the state shown is the real one)
+  const effective = own.map((level) => stricter(level, view.lock.level));
+  const shown = groupLevels(effective);
+  const frozen = effective.filter((level) => level !== "off").length;
+  const globalHolds = view.lock.level !== "off" && own.some((level) => stricter(level, view.lock.level) !== level);
+  return (
+    <fieldset className="group-lock" data-testid="group-lock">
+      <legend>{t.motionLock.group}</legend>
+      <LockChoice
+        label={t.motionLock.group}
+        names={{ off: t.motionLock.groupUnfreeze, soft: t.motionLock.groupFreeze, hard: t.motionLock.groupFreezeHard }}
+        levels={levels}
+        checked={shown.base === shown.top ? shown.base : null}
+        target={{ group }}
+        globalHolds={t.motionLock.stillGlobalMany.replace("{names}", () => t.motionLock.group)}
+        onError={onError}
+      />
+      <small className="hint" role="status">
+        {t.motionLock.groupState.replace("{n}", String(frozen)).replace("{total}", String(heads.length))}
+        {globalHolds ? ` · ${t.motionLock.groupGlobal}` : ""}
+        {edited ? ` · ${t.motionLock.groupSaveFirst}` : ""}
+      </small>
+    </fieldset>
   );
 }

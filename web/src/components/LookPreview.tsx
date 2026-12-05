@@ -3,7 +3,7 @@
  * same generator as the show); the timing is replayed here: cadence at the current tempo, attack
  * as a cross-fade, loop / ping-pong / random order. The same frame can light the stage plan.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import type { Flashes } from "../preview-rate";
 import { blockEdges } from "../canvas-blocks";
 
@@ -14,6 +14,12 @@ export interface Preview {
   steps: (string | null)[][];
   /** How often the look flashes (docs/specs/rules-limits.md); an older server does not send it. */
   flashes?: Flashes;
+  /** A look with a move: the moving heads it places (T32, the coverage of a named position). */
+  heads?: string[];
+  /** Following a named position that is a point: the heads that cannot aim at it now, with why (T32). */
+  unreachable?: { fixture: string; error: string }[];
+  /** A look along a path (T28): each stop for each head, and what to know before playing it. */
+  path?: { stops: { name: string; gone?: string; heads: { id: string; pan?: number; tilt?: number; error?: string }[] }[]; warnings: { kind: string; message: string; stops: number[]; heads: string[]; zone?: string }[] };
 }
 interface Timing {
   every: { beats?: number; seconds?: number };
@@ -83,20 +89,20 @@ export function usePreviewFrame(preview: Preview | null, timing: Timing, bpm: nu
 }
 
 /** A strip cell's classes: free (nothing painted), where a fixture starts, and the ends of its block (glued cells, rounded at the ends). */
-const cellClass = (color: string | null | undefined, i: number, starts: ReadonlySet<number> | undefined, e: { first: boolean; last: boolean }) =>
-  `${color ? "cell" : "cell free"}${starts?.has(i) ? " block-start" : ""}${e.first ? " block-first" : ""}${e.last ? " block-last" : ""}`;
+const cellClass = (color: string | null | undefined, i: number, starts: ReadonlySet<number> | undefined, e: { first: boolean; last: boolean }, mark?: string) =>
+  `${color ? "cell" : "cell free"}${mark === "off" ? " choice-off" : ""}${starts?.has(i) ? " block-start" : ""}${e.first ? " block-first" : ""}${e.last ? " block-last" : ""}`;
 
 /**
  * The preview strip. A line canvas sits on the steps' grid (`order`: the cell shown at each place;
  * `starts`: places where a new fixture begins, a separator before); a grid canvas keeps its rows.
  * `plain`: on its own, as wide as its box (a button's menu on the Live), its `columns` given or one per cell.
  */
-export function LookPreview({ preview, frame, label, order, starts, plain = false, columns }: { preview: Preview; frame: (string | null)[]; label: string; order?: number[]; starts?: ReadonlySet<number>; plain?: boolean; columns?: string }) {
+export function LookPreview({ preview, frame, label, order, starts, plain = false, columns, marks = [] }: { preview: Preview; frame: (string | null)[]; label: string; order?: number[]; starts?: ReadonlySet<number>; plain?: boolean; columns?: string; marks?: readonly (string | undefined)[] }): ReactElement {
   if (preview.topology === "grid" && preview.columns) {
     return (
       <div className="preview" style={{ gridTemplateColumns: `repeat(${preview.columns}, 1fr)` }} aria-label={label}>
         {Array.from({ length: preview.cells }, (_, k) => (
-          <span key={k} className={frame[k] ? "cell" : "cell free"} style={{ background: frame[k] ?? undefined }} />
+          <span key={k} className={`${frame[k] ? "cell" : "cell free"}${marks[k] === "off" ? " choice-off" : ""}`} style={{ background: frame[k] ?? undefined }} />
         ))}
       </div>
     );
@@ -107,7 +113,7 @@ export function LookPreview({ preview, frame, label, order, starts, plain = fals
     return (
       <div className="preview plain" style={{ gridTemplateColumns: columns ?? `repeat(${preview.cells}, minmax(0, 1fr))` }} aria-label={label}>
         {shown.map((k, i) => (
-          <span key={k} className={cellClass(frame[k], i, starts, edges[i]!)} style={{ background: frame[k] ?? undefined }} />
+          <span key={k} className={cellClass(frame[k], i, starts, edges[i]!, marks[k])} style={{ background: frame[k] ?? undefined }} />
         ))}
       </div>
     );
@@ -115,7 +121,7 @@ export function LookPreview({ preview, frame, label, order, starts, plain = fals
     <div className="step-row preview-row" aria-label={label}>
       <small />
       {shown.map((k, i) => (
-        <span key={k} className={cellClass(frame[k], i, starts, edges[i]!)} style={{ background: frame[k] ?? undefined }} />
+        <span key={k} className={cellClass(frame[k], i, starts, edges[i]!, marks[k])} style={{ background: frame[k] ?? undefined }} />
       ))}
     </div>
   );

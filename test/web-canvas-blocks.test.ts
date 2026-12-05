@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { canvasBlocks, fixtureColors, stageOrder, stripColumns, blockEdges } from "../web/src/canvas-blocks.js";
+import { canvasBlocks, canvasCovering, fixtureColors, stageOrder, stripColumns, blockEdges } from "../web/src/canvas-blocks.js";
 
 const fixtures = [
   { id: "b1", name: "B1 · barre (gauche)", color: "#22c55e" },
@@ -76,5 +76,26 @@ describe("look strips: which cells open or close a block", () => {
     const edges = blockEdges(1, new Set());
     expect(edges.map((e) => e.first)).to.deep.equal([true]);
     expect(edges.map((e) => e.last)).to.deep.equal([true]);
+  });
+});
+
+describe("look editor: the canvas that covers the ticked fixtures", () => {
+  const drives = (...ids: string[]) => ({ render: ids.map((fixture, k) => ({ from: k, to: k, targets: [{ fixture, head: -1 }] })) });
+  const canvases = [{ id: "first", ...drives("x") }, { id: "pair", ...drives("a", "b") }, { id: "all", ...drives("a", "b", "c") }];
+
+  it("keeps the current canvas when it drives everything ticked, or as much as any other", () => {
+    expect(canvasCovering(canvases, ["a", "b"], "all")).to.equal("all");
+    expect(canvasCovering(canvases, ["a", "b"], "pair")).to.equal("pair"); // a tie: no change
+  });
+  it("moves to the first canvas that drives the most", () => {
+    expect(canvasCovering(canvases, ["a", "b"], "first")).to.equal("pair");
+    expect(canvasCovering(canvases, ["a", "c"], "first")).to.equal("all");
+  });
+  it("takes the canvas covering the most when none covers everything", () => {
+    expect(canvasCovering(canvases, ["a", "b", "z"], "first")).to.equal("pair"); // z is driven nowhere
+  });
+  it("leaves the canvas alone with nothing ticked, or when no canvas drives any ticked fixture", () => {
+    expect(canvasCovering(canvases, [], "first")).to.equal("first");
+    expect(canvasCovering(canvases, ["z"], "first")).to.equal("first");
   });
 });

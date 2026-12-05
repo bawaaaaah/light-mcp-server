@@ -1,7 +1,13 @@
-import { useEffect, useState } from "react";
+import "../lieu.css";
+import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { can, cmd, downloadBackup, type Role } from "../api";
-import { useT } from "../App";
+import { useT } from "../i18n-context";
 import { ArchiveButtons } from "../components/ArchiveButtons";
+import { askConfirm } from "../components/AskConfirm";
+import { PageMessage, note, type PageNote } from "../components/PageMessage";
+import { Installation } from "../components/Installation";
+import { IntentionsManager } from "../components/IntentionsManager";
+import { quoted } from "../typography";
 
 interface ShowRow {
   id: string;
@@ -25,7 +31,7 @@ const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyl
  * sous »), rename, delete, reset, and .lightshow backups kept on the server. Opening a show switches
  * every screen (the app reloads when the open show changes).
  */
-export function FilesPage({ role }: { role: Role }) {
+export function FilesPage({ role }: { role: Role }): ReactElement {
   const t = useT();
   const [shows, setShows] = useState<ShowRow[]>([]);
   const [backups, setBackups] = useState<BackupRow[]>([]);
@@ -33,8 +39,11 @@ export function FilesPage({ role }: { role: Role }) {
   const [draft, setDraft] = useState<{ name: string; from: string; venue: VenueChoice }>({ name: "", from: "", venue: "current" });
   const [label, setLabel] = useState("");
   const [withVenue, setWithVenue] = useState(false);
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
+  /** What the page says after an action: a failure, or what was done (shown in view, over the page). */
+  const [message, setMessage] = useState<PageNote | null>(null);
+  const setError = useCallback((text: string) => setMessage(note("error", text)), []);
+  const setDone = useCallback((text: string) => setMessage(note("info", text)), []);
+  const closeMessage = useCallback(() => setMessage(null), []);
   const write = can(role, "show:write");
   const admin = can(role, "show:admin");
 
@@ -42,12 +51,11 @@ export function FilesPage({ role }: { role: Role }) {
     void cmd<ShowRow[]>("show.list").then(setShows).catch((e: Error) => setError(e.message));
     void cmd<BackupRow[]>("backup.list").then(setBackups).catch(() => undefined);
   };
-  useEffect(load, []);
+  useEffect(load, [setError]);
   const act = (p: Promise<unknown>, done?: string) =>
     void p.then(
       () => {
-        setError("");
-        setMessage(done ?? "");
+        setDone(done ?? "");
         load();
       },
       (e: Error) => setError(e.message),
@@ -56,12 +64,7 @@ export function FilesPage({ role }: { role: Role }) {
 
   return (
     <div className="files">
-      {message && <p className="hint">✔ {message}</p>}
-      {error && (
-        <p className="error" onClick={() => setError("")}>
-          {error}
-        </p>
-      )}
+      <PageMessage message={message} onClose={closeMessage} />
       <section>
         <h2>{t.openShow}</h2>
         <p className="current-show">
@@ -97,7 +100,7 @@ export function FilesPage({ role }: { role: Role }) {
                     <button onClick={() => setDraft({ name: `${s.name} (${t.copySuffix})`, from: s.id, venue: "current" })}>{t.duplicate}</button>
                   )}
                   {admin && !s.active && (
-                    <button className="ghost" onClick={() => confirm(`${t.deleteShowConfirm} « ${s.name} »`) && act(cmd("show.delete", { id: s.id }), t.deleted)}>
+                    <button className="ghost" onClick={() => void askConfirm(t, `${t.deleteShowConfirm} ${quoted(t, s.name)}`, { danger: true, yes: t.delete }).then((yes) => yes && act(cmd("show.delete", { id: s.id }), t.deleted))}>
                       {t.delete}
                     </button>
                   )}
@@ -144,6 +147,9 @@ export function FilesPage({ role }: { role: Role }) {
         </section>
       )}
 
+      {/* the personal intention library: this machine's, whatever show is open (T15) */}
+      {write && <IntentionsManager library onError={setError} />}
+
       <section>
         <h2>{t.backups}</h2>
         {write && (
@@ -154,7 +160,7 @@ export function FilesPage({ role }: { role: Role }) {
         )}
         <p className="hint">{t.archiveFileHelp}</p>
         <p className="hint">{t.autoBackupsHelp}</p>
-        <ArchiveButtons onError={setError} onRestored={() => location.reload()} />
+        <ArchiveButtons onError={setError} onInfo={setDone} onRestored={() => location.reload()} />
         {backups.length === 0 && <p className="hint">{t.noBackups}</p>}
         <table className="backups">
           <tbody>
@@ -168,9 +174,9 @@ export function FilesPage({ role }: { role: Role }) {
                 <td className="hint">{Math.max(1, Math.round(b.size / 1024))} {t.kib}</td>
                 <td className="row">
                   {write && (
-                    <button onClick={() => confirm(`${t.restoreBackupConfirm}\n\n${b.file}`) && act(cmd("backup.restore", { file: b.file }), t.restored)}>{t.restore}</button>
+                    <button aria-label={`${t.lieu.restoreThisBackup} ${b.file}`} onClick={() => void askConfirm(t, `${t.restoreBackupConfirm}\n\n${b.file}`, { yes: t.restore }).then((yes) => yes && act(cmd("backup.restore", { file: b.file }), t.restored))}>{t.lieu.restoreThisBackup}</button>
                   )}
-                  <button className="ghost" onClick={() => void downloadBackup(b.file).catch((e: Error) => setError(e.message))}>
+                  <button className="ghost" aria-label={`${t.download} ${b.file}`} title={t.download} onClick={() => void downloadBackup(b.file).catch((e: Error) => setError(e.message))}>
                     ⤓
                   </button>
                 </td>
@@ -180,6 +186,8 @@ export function FilesPage({ role }: { role: Role }) {
         </table>
       </section>
 
+      {can(role, "auth:admin") && <Installation />}
+
       {admin && (
         <section className="danger-zone">
           <h2>{t.resetShow}</h2>
@@ -188,7 +196,7 @@ export function FilesPage({ role }: { role: Role }) {
             <label className="inline">
               <input type="checkbox" checked={withVenue} onChange={(e) => setWithVenue(e.target.checked)} /> {t.resetVenueToo}
             </label>
-            <button className="danger" onClick={() => confirm(withVenue ? t.resetConfirmVenue : t.resetConfirm) && act(cmd("show.reset", { venue: withVenue }), t.resetDone)}>
+            <button className="danger" onClick={() => void askConfirm(t, withVenue ? t.resetConfirmVenue : t.resetConfirm, { danger: true, yes: t.resetShow }).then((yes) => yes && act(cmd("show.reset", { venue: withVenue }), t.resetDone))}>
               {t.resetShow}
             </button>
           </div>

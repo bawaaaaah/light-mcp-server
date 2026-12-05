@@ -7,6 +7,7 @@
  */
 import { z } from "zod";
 import type { CommandEvent, Origin } from "./commands/registry.js";
+import type { Domain } from "./commands/domains.js";
 
 export interface ActivityEntry {
   /** First and last time of the burst. */
@@ -19,6 +20,10 @@ export interface ActivityEntry {
   who?: string;
   /** The object acted on (its id), when the arguments name one. */
   target?: string;
+  /** How people read that object, when its id says nothing (an intention's label, T15b): kept as it was then. */
+  targetLabel?: string;
+  /** The collection a history.restore / history.undo acted on. */
+  collection?: string;
   ok: boolean;
   error?: string;
 }
@@ -40,15 +45,23 @@ const EntrySchema = z.object({
   origin: z.enum(["ui", "midi", "osc", "os2l", "ableset", "mcp", "timeline", "cli", "system"]),
   who: z.string().optional(),
   target: z.string().optional(),
+  targetLabel: z.string().optional(),
+  /** The collection a history.restore / history.undo acted on: its line is undone in that collection. */
+  collection: z.string().optional(),
   ok: z.boolean(),
   error: z.string().optional(),
 });
 
-/** The object a command acts on: an `id`, or the id of the object it carries (look.put { look }…). */
-export function targetOf(args: unknown): string | undefined {
+const TARGET_KEYS = ["id", "look", "group", "fader", "dashboard", "song", "setlist", "mapping", "snapshot", "fixture", "intention"];
+/**
+ * The object a command acts on: an `id`, or the id of the object it carries (look.put { look }…). A `canvas`
+ * is the object only for the canvas commands (venue.canvas.put { canvas }): elsewhere it is the canvas a
+ * look is made for (look.from_intent, show.autopresets), not what the command changes.
+ */
+export function targetOf(args: unknown, command = ""): string | undefined {
   if (!args || typeof args !== "object") return undefined;
   const a = args as Record<string, unknown>;
-  for (const key of ["id", "look", "group", "fader", "dashboard", "song", "setlist", "mapping", "snapshot", "fixture"]) {
+  for (const key of command.startsWith("venue.canvas.") ? [...TARGET_KEYS, "canvas"] : TARGET_KEYS) {
     const v = a[key];
     if (typeof v === "string" && v) return v;
     if (v && typeof v === "object" && typeof (v as { id?: unknown }).id === "string") return (v as { id: string }).id;
@@ -56,17 +69,22 @@ export function targetOf(args: unknown): string | undefined {
   return undefined;
 }
 
-/** The collections whose changes history.undo takes back, by command prefix (look.put → looks). */
-const UNDOABLE = { look: "looks", group: "groups", fader: "faders", dashboard: "dashboards" } as const;
+/** The collections whose changes history.undo takes back, by command prefix (look.put → looks, venue.canvas.edit → canvases). */
+const UNDOABLE = { look: "looks", group: "groups", fader: "faders", dashboard: "dashboards", "venue.canvas": "canvases" } as const;
 export type UndoableCollection = (typeof UNDOABLE)[keyof typeof UNDOABLE];
+/** The collections history.undo takes (its schema): the same as the activity log offers. */
+export const UNDOABLE_COLLECTIONS = Object.values(UNDOABLE) as [UndoableCollection, ...UndoableCollection[]];
 
 /**
  * What history.undo would take back for an activity line: a design change that worked, on a named
- * look, group, channel fader or dashboard (`designWrite` tells a design command from a live one:
+ * look, group, channel fader, dashboard or canvas (`designWrite` tells a design command from a live one:
  * a fader moved is state, not a change to undo).
  */
 export function undoOf(e: ActivityEntry, designWrite: (name: string) => boolean): { collection: UndoableCollection; id: string } | undefined {
-  const collection = UNDOABLE[e.name.split(".")[0] as keyof typeof UNDOABLE];
+  // a canvas put back by a version or an undo writes no line of its own (the others go through their put command, whose line is undone)
+  const restored = (e.name === "history.restore" || e.name === "history.undo") && e.collection === "canvases";
+  const prefix = restored || e.name.startsWith("venue.canvas.") ? "venue.canvas" : e.name.split(".")[0];
+  const collection = UNDOABLE[prefix as keyof typeof UNDOABLE];
   return collection && e.ok && e.target && designWrite(e.name) ? { collection, id: e.target } : undefined;
 }
 
@@ -78,29 +96,32 @@ export const ARGS_BROADCAST_MAX = 2048;
  * which object and whether it worked; the arguments only when short; never who ran it (the
  * activity log, with its right, says that).
  */
-export function commandNotice(e: CommandEvent): { name: string; origin: Origin; ok: boolean; at: number; error?: string; target?: string; args?: unknown } {
-  const target = targetOf(e.args);
+export function commandNotice(e: CommandEvent): { name: string; origin: Origin; ok: boolean; at: number; error?: string; target?: string; args?: unknown; changes?: readonly Domain[] } {
+  const target = targetOf(e.args, e.name);
   const short = JSON.stringify(e.args ?? {}).length <= ARGS_BROADCAST_MAX;
-  return { name: e.name, origin: e.origin, ok: e.ok, at: e.at, ...(e.error ? { error: e.error } : {}), ...(target ? { target } : {}), ...(short ? { args: e.args } : {}) };
+  return { name: e.name, origin: e.origin, ok: e.ok, at: e.at, ...(e.error ? { error: e.error } : {}), ...(target ? { target } : {}), ...(short ? { args: e.args } : {}), ...(e.changes ? { changes: e.changes } : {}) };
 }
 
 export class ActivityLog {
   private readonly entries: ActivityEntry[] = [];
   private changed = false;
 
-  record(e: CommandEvent, title: string): void {
-    const target = targetOf(e.args);
-    for (let i = this.entries.length - 1; i >= Math.max(0, this.entries.length - BURST_LOOKBACK); i--) {
+  record(e: CommandEvent, title: string, targetLabel?: string): void {
+    const target = targetOf(e.args, e.name);
+    const of = e.name.startsWith("history.") ? (e.args as { collection?: unknown } | undefined)?.collection : undefined;
+    const collection = typeof of === "string" ? of : undefined;
+    // a restore or an undo is a line of its own: each one names the version it replaced, by its time
+    for (let i = this.entries.length - 1; !e.name.startsWith("history.") && i >= Math.max(0, this.entries.length - BURST_LOOKBACK); i--) {
       const x = this.entries[i]!;
       if (e.at - x.until > BURST_MS) break;
-      if (x.name === e.name && x.who === e.who && x.origin === e.origin && x.target === target && x.ok === e.ok) {
+      if (x.name === e.name && x.who === e.who && x.origin === e.origin && x.target === target && x.collection === collection && x.ok === e.ok) {
         x.until = e.at;
         x.count++;
         this.changed = true;
         return;
       }
     }
-    this.entries.push({ at: e.at, until: e.at, count: 1, name: e.name, title, origin: e.origin, ...(e.who ? { who: e.who } : {}), ...(target ? { target } : {}), ok: e.ok, ...(e.error ? { error: e.error } : {}) });
+    this.entries.push({ at: e.at, until: e.at, count: 1, name: e.name, title, origin: e.origin, ...(e.who ? { who: e.who } : {}), ...(target ? { target } : {}), ...(targetLabel && targetLabel !== target ? { targetLabel } : {}), ...(collection ? { collection } : {}), ok: e.ok, ...(e.error ? { error: e.error } : {}) });
     if (this.entries.length > ACTIVITY_MAX) this.entries.splice(0, this.entries.length - ACTIVITY_MAX);
     this.changed = true;
   }

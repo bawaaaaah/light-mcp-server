@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { api, cmd } from "../api";
-import { useT } from "../App";
-import { useCommandEvents } from "../hooks/useTopic";
+import { canvasPass, canvasQuestion } from "./Versions";
+import { useT } from "../i18n-context";
+import { useDomainEvents } from "../hooks/useTopic";
+import { quoted, beforeMark } from "../typography";
+import { askConfirm } from "./AskConfirm";
 
 interface Entry {
   at: number;
@@ -12,6 +15,8 @@ interface Entry {
   origin: "ui" | "midi" | "osc" | "os2l" | "ableset" | "mcp" | "timeline" | "cli" | "system";
   who?: string;
   target?: string;
+  /** An intention acted on, by its label (T15b: its id is generated). */
+  targetLabel?: string;
   ok: boolean;
   error?: string;
   /** A design change history.undo can take back. */
@@ -27,7 +32,7 @@ interface Client {
 }
 
 /** Who has the interface open right now (one line per open page), read every 5 s. */
-export function OnlinePanel() {
+export function OnlinePanel(): ReactElement {
   const t = useT();
   const [clients, setClients] = useState<Client[] | null>(null);
   useEffect(() => {
@@ -69,7 +74,7 @@ const time = (ms: number) => new Date(ms).toLocaleString(undefined, { weekday: "
  * channel fader or dashboard can be undone from its line (history.undo), after saying what was
  * changed on that object since, and by whom.
  */
-export function ActivityPanel() {
+export function ActivityPanel(): ReactElement {
   const t = useT();
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [who, setWho] = useState("");
@@ -84,13 +89,23 @@ export function ActivityPanel() {
   useEffect(() => () => void (timer.current !== null && window.clearTimeout(timer.current)), []);
   const shown = entries?.filter((e) => (!who || (e.who ?? "—") === who) && (!origin || e.origin === origin) && (!failedOnly || !e.ok));
   const undo = (e: Entry) => {
-    const since = (entries ?? []).filter((x) => x.target === e.target && x.undo && x.at > e.until).reverse();
-    const question = [`« ${e.target} » : ${t.undoQuestion} (${time(e.at)}) ?`, ...(since.length ? [`\n${t.undoAlso}`, ...since.map((x) => `• ${time(x.at)} · ${x.who ?? "—"} · ${x.title}`)] : [])].join("\n");
-    if (!confirm(question)) return;
-    setError("");
-    void cmd("history.undo", { ...e.undo, at: e.at, until: e.until }).then(load, (err: Error) => setError(err.message));
+    const since = (entries ?? []).filter((x) => x.target === e.target && x.undo?.collection === e.undo?.collection && x.at > e.until).reverse();
+    const question = [`${quoted(t, e.target ?? "")}${t.colon} ${t.undoQuestion} (${time(e.at)})${beforeMark(t)}?`, ...(since.length ? [`\n${t.undoAlso}`, ...since.map((x) => `• ${time(x.at)} · ${x.who ?? "—"} · ${x.title}`)] : [])].join("\n");
+    const args = { ...e.undo, at: e.at, until: e.until };
+    void askConfirm(t, question).then((yes) => {
+      if (!yes) return;
+      setError("");
+      return cmd("history.undo", args)
+      // a canvas put back is checked like any canvas put: the refusal is said, and passed on a yes (shared, or force when looks are left out of line)
+      .catch((err: unknown) => {
+        const forced = canvasQuestion(t, err);
+        if (forced === undefined) throw err;
+        return askConfirm(t, forced).then((again) => (again ? cmd("history.undo", { ...args, ...canvasPass(err) }) : undefined));
+      })
+      .then(load, (err: Error) => setError(err.message));
+    });
   };
-  useCommandEvents([""], () => {
+  useDomainEvents("any", () => {
     if (timer.current !== null) return;
     timer.current = window.setTimeout(() => {
       timer.current = null;
@@ -141,7 +156,7 @@ export function ActivityPanel() {
                   <td className="hint">{t.origins[e.origin]}</td>
                   <td>
                     {e.title}
-                    {e.target && <small className="hint"> · {e.target}</small>}
+                    {(e.targetLabel ?? e.target) && <small className="hint" title={e.targetLabel ? e.target : undefined}> · {e.targetLabel ?? e.target}</small>}
                   </td>
                   <td title={e.error}>{e.ok ? "✔" : `✖ ${e.error ?? ""}`}</td>
                   <td>

@@ -33,13 +33,31 @@ class LightClient:
 
     @classmethod
     def login(cls, url: str, pin: str) -> "LightClient":
-        body = _request(url.rstrip("/") + "/api/auth/login", data={"pin": pin})
+        """Connexion par PIN : il désigne son utilisateur à lui seul."""
+        return cls._sign_in(url, {"pin": pin})
+
+    @classmethod
+    def login_with_password(cls, url: str, user: str, password: str) -> "LightClient":
+        """Connexion par mot de passe : l'utilisateur (son identifiant) est à nommer."""
+        return cls._sign_in(url, {"user": user, "password": password})
+
+    @classmethod
+    def _sign_in(cls, url: str, credentials: dict) -> "LightClient":
+        body = _request(url.rstrip("/") + "/api/auth/login", data=credentials)
         client = cls(url, body["token"])
         client.role = body.get("role")
         return client
 
     def _get(self, path: str) -> Any:
         return _request(self.url + path, token=self.token, timeout=self.timeout)
+
+    def change_own_secret(self, kind: str, value: str | None, current: str | None = None) -> None:
+        """Pose (``None`` : retire) son PIN ou son mot de passe (``kind`` : "pin" ou "password"). ``current`` :
+        celui que le compte a déjà, obligatoire dès qu'il en a un. Les sessions restent ouvertes."""
+        body = {kind: value or ""}
+        if current is not None:
+            body["current"] = current
+        _request(f"{self.url}/api/auth/me/{kind}", data=body, token=self.token, timeout=self.timeout, method="PUT")
 
     def call(self, command: str, args: dict | None = None, **kwargs: Any) -> Any:
         """Lance une commande : ``call("look.go", id="joie")`` ou ``call("dmx.set", {...})``."""
@@ -61,13 +79,48 @@ class LightClient:
         except urllib.error.HTTPError as err:
             raise LightError(err.code, err.reason) from None
 
+    def installation_inventory(self) -> list[dict]:
+        return self.call("install.inventory")["items"]
 
-def _request(url: str, data: Any = None, token: str | None = None, timeout: float = 30.0, what: str = "") -> Any:
+    def export_installation(self, selected: list[str], password: str | None = None) -> bytes:
+        body: dict[str, Any] = {"selected": selected}
+        if password is not None:
+            body["password"] = password
+        return self._install_request("export", json.dumps(body).encode(), {"content-type": "application/json"})
+
+    def import_installation(
+        self, archive: bytes, *, options: dict | None = None, password: str | None = None, dry_run: bool = True,
+    ) -> dict:
+        fields = dict(options or {})
+        if password is not None:
+            fields["password"] = password
+        metadata = json.dumps(fields).encode("utf-8")
+        payload = len(metadata).to_bytes(4, "big") + metadata + archive
+        headers = {"content-type": "application/vnd.light.install-import"}
+        return json.loads(self._install_request("preview" if dry_run else "apply", payload, headers))["result"]
+
+    def _install_request(self, action: str, data: bytes, headers: dict[str, str]) -> bytes:
+        req = urllib.request.Request(
+            f"{self.url}/api/plugins/light/install/{action}", data=data,
+            headers={**headers, "authorization": f"Bearer {self.token}"}, method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as res:
+                return res.read()
+        except urllib.error.HTTPError as err:
+            try:
+                info = json.loads(err.read() or b"{}")
+            except ValueError:
+                info = {}
+            raise LightError(err.code, str(info.get("error", err.reason)), info.get("detail")) from None
+
+
+def _request(url: str, data: Any = None, token: str | None = None, timeout: float = 30.0, what: str = "", method: str | None = None) -> Any:
     headers = {"content-type": "application/json"}
     if token:
         headers["authorization"] = f"Bearer {token}"
     body = json.dumps(data).encode() if data is not None else None
-    req = urllib.request.Request(url, data=body, headers=headers, method="POST" if body is not None else "GET")
+    req = urllib.request.Request(url, data=body, headers=headers, method=method or ("POST" if body is not None else "GET"))
     try:
         with urllib.request.urlopen(req, timeout=timeout) as res:
             return json.loads(res.read() or b"{}")
@@ -91,6 +144,8 @@ if __name__ == "__main__":
     print(f"Mappings : {result['passed']}/{result['total']} · latence {result['latencyMs']['p50']} ms (max {result['latencyMs']['max']} ms)")
     for f in result["failed"]:
         print(f"  ✖ {f['label'] or f['mapping']} : {f['reason']}")
+    for u in result.get("untested", []):
+        print(f"  – {u['label'] or u['mapping']} : {u['reason']}")
     for e in result["exclusivity"]:
         print(f"  {'✔' if e['ok'] else '✖'} exclusivité {e['group']}")
     for c in (result.get("cadence") or {}).get("looks", []):

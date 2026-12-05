@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { useT } from "../App";
+import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useT } from "../i18n-context";
 import { LookPeek } from "./LookPeek";
 import { armGhostGuard } from "../ghost-guard";
 import { guardPassed, SHEET_GUARD_MS } from "../preview-first";
@@ -11,7 +11,7 @@ import { Modal } from "./Modal";
  * stray press starts nothing. Launch stays available while the preview loads, or if it cannot: a broken
  * preview must not make a look impossible to start. The caller closes the sheet and starts the look.
  */
-export function PreviewBeforeLaunch({ lookId, name, danger, manualOnly, onCancel, onLaunch }: { lookId: string; name: string; danger?: boolean; manualOnly?: boolean; onCancel: () => void; onLaunch: () => void }) {
+export function PreviewBeforeLaunch({ lookId, name, danger, manualOnly, onCancel, onLaunch }: { lookId: string; name: string; danger?: boolean; manualOnly?: boolean; onCancel: () => void; onLaunch: () => void }): ReactElement {
   const t = useT();
   const openedAt = useRef(performance.now());
   // Launch is greyed during the guard, so that a press ignored is a press seen to be
@@ -31,7 +31,7 @@ export function PreviewBeforeLaunch({ lookId, name, danger, manualOnly, onCancel
     };
   }, []);
   return (
-    <Modal label={`${t.previewBeforeLaunch} : ${name}`} className="sheet" onClose={onCancel}>
+    <Modal label={`${t.previewBeforeLaunch}${t.colon} ${name}`} className="sheet" onClose={onCancel}>
       <h3 className="sheet-name">
         {manualOnly && <span className="mark">✋</span>}
         {name}

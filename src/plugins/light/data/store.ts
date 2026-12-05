@@ -59,6 +59,8 @@ export interface ChangeEvent {
   collection: string;
   id: string;
   kind: "put" | "delete";
+  /** Set when a write updates precisely one field of an existing object. */
+  field?: string;
 }
 
 /** Delay before a live value (fader level) reaches the disk: one write after the last move. */
@@ -71,9 +73,15 @@ export class Collection<T extends { id: string }> {
   constructor(
     private readonly store: FolderStore,
     readonly name: string,
+    /** Its schema, given at its first opening (FolderStore.collection). */
     private readonly schema: ZodType<T, unknown>,
   ) {
     this.reload();
+  }
+
+  /** Whether it was opened with this very schema (the reopening guard of FolderStore.collection). */
+  hasSchema(schema: ZodType<unknown, unknown>): boolean {
+    return this.schema === schema;
   }
 
   /** A value as this collection would store it (defaults filled in), or the schema's error: nothing written. */
@@ -83,9 +91,9 @@ export class Collection<T extends { id: string }> {
 
   /** Re-reads every object from disk (after an archive was restored). */
   reload(): void {
+    this.store.assertAvailable();
     // the disk wins (archive restored, file edited): pending live values are dropped
-    for (const timer of this.pendingLive.values()) clearTimeout(timer);
-    this.pendingLive.clear();
+    this.cancelPendingLive();
     this.items.clear();
     const { store, name, schema } = this;
     const dir = join(store.root, name);
@@ -118,6 +126,7 @@ export class Collection<T extends { id: string }> {
   }
 
   put(value: unknown): T {
+    this.store.assertAvailable();
     const item = this.schema.parse(value);
     if (!ID_RE.test(item.id)) throw new Error(say(`identifiant invalide : « ${item.id} » (a-z, 0-9, - et _)`, `invalid id: “${item.id}” (a-z, 0-9, - and _)`));
     const dir = join(this.store.root, this.name);
@@ -143,6 +152,7 @@ export class Collection<T extends { id: string }> {
    * once, written once after the moves stop, without a backup — it is state, not show design.
    */
   putLive(value: unknown): T {
+    this.store.assertAvailable();
     const item = this.schema.parse(value);
     if (!this.items.has(item.id)) return this.put(item);
     this.items.set(item.id, item);
@@ -154,8 +164,47 @@ export class Collection<T extends { id: string }> {
     return item;
   }
 
+  cancelPendingLive(): void {
+    for (const timer of this.pendingLive.values()) clearTimeout(timer);
+    this.pendingLive.clear();
+  }
+
+  /** Whether this item has a live value newer than its persisted copy. */
+  hasPendingLive(id: string): boolean {
+    return this.pendingLive.has(id);
+  }
+
+  /** The last saved copy while a new live value is waiting to be written. */
+  getPersisted(id: string): T | undefined {
+    if (!this.hasPendingLive(id)) return this.get(id);
+    if (!ID_RE.test(id)) return undefined;
+    try {
+      return this.store.readManifest(`${this.name}/${id}.json`, this.schema.optional(), undefined);
+    } catch {
+      return undefined; // a missing or unreadable copy supplies no persisted value
+    }
+  }
+
+  /** Adopt a fully validated transaction member already on disk. The caller publishes the
+   * store notification once every member and playback snapshot are visible. */
+  adoptPersisted(item: T): void {
+    this.store.assertAvailable();
+    clearTimeout(this.pendingLive.get(item.id));
+    this.pendingLive.delete(item.id);
+    this.items.set(item.id, item);
+  }
+
+  /** A committed batch removed the file; observers see one notification after publication. */
+  adoptRemoval(id: string): void {
+    this.store.assertAvailable();
+    clearTimeout(this.pendingLive.get(id));
+    this.pendingLive.delete(id);
+    this.items.delete(id);
+  }
+
   /** Writes the pending live values now (shutdown, archive, tests). */
   flushLive(id?: string): void {
+    if (this.store.quarantined) return;
     for (const key of id ? [id] : [...this.pendingLive.keys()]) {
       clearTimeout(this.pendingLive.get(key));
       this.pendingLive.delete(key);
@@ -181,8 +230,9 @@ export class Collection<T extends { id: string }> {
       .historyLatest(this.name)
       .filter((e) => !this.items.has(e.id))
       .map((e) => {
-        const last = this.store.readHistory(e.stamp, `${this.name}/${e.id}.json`) as { name?: unknown; title?: unknown } | undefined;
-        const name = typeof last?.name === "string" ? last.name : typeof last?.title === "string" ? last.title : undefined;
+        const last = this.store.readHistory(e.stamp, `${this.name}/${e.id}.json`) as { name?: unknown; title?: unknown; label?: unknown } | undefined;
+        // a look's name, a song's title, an intention's label
+        const name = typeof last?.name === "string" ? last.name : typeof last?.title === "string" ? last.title : typeof last?.label === "string" && last.label ? last.label : undefined;
         return { ...e, ...(name ? { name } : {}) };
       });
   }
@@ -192,14 +242,24 @@ export class Collection<T extends { id: string }> {
     return this.store.readHistory(stamp, `${this.name}/${id}.json`);
   }
 
-  delete(id: string): boolean {
-    if (!this.items.delete(id)) return false;
+  delete(id: string, verify?: () => void, field?: string): boolean {
+    this.store.assertAvailable();
+    if (!this.items.has(id)) return false;
     const path = join(this.store.root, this.name, `${id}.json`);
-    if (existsSync(path)) {
-      this.store.backup(`${this.name}/${id}.json`, path);
-      rmSync(path);
+    if (verify || existsSync(path)) {
+      verify?.();
+      const relative = `${this.name}/${id}.json`;
+      const stamp = this.store.backup(relative, path);
+      try {
+        verify?.();
+        rmSync(path);
+      } catch (error) {
+        if (stamp) this.store.discardBackup(stamp, relative);
+        throw error;
+      }
     }
-    this.store.emit({ collection: this.name, id, kind: "delete" });
+    this.items.delete(id);
+    this.store.emit({ collection: this.name, id, kind: "delete", ...(field ? { field } : {}) });
     return true;
   }
 }
@@ -216,25 +276,45 @@ export class FolderStore {
     mkdirSync(rootDir, { recursive: true });
   }
 
+  private unavailable?: string;
+
+  quarantine(reason: string): void {
+    this.unavailable = reason;
+    for (const collection of this.collections.values()) collection.cancelPendingLive();
+  }
+
+  get quarantineReason(): string | undefined { return this.unavailable; }
+
+  get quarantined(): boolean { return this.unavailable !== undefined; }
+
+  assertAvailable(): void {
+    if (this.unavailable) throw new Error(this.unavailable);
+  }
+
   get root(): string {
     return this.rootDir;
   }
 
   /** Points the store at another folder (another show or venue) and reads it. */
   retarget(root: string, backupRoot?: string): void {
+    this.assertAvailable();
     this.flushLive();
     this.rootDir = root;
     this.backupRoot = backupRoot;
     mkdirSync(root, { recursive: true });
-    this.loadErrors.length = 0;
     this.reloadAll();
   }
 
   collection<T extends { id: string }>(name: string, schema: ZodType<T, unknown>): Collection<T> {
+    this.assertAvailable();
     const existing = this.collections.get(name);
-    if (existing) return existing as unknown as Collection<T>;
+    if (existing) {
+      // one schema per collection name: the same schema object, so its T is the caller's
+      if (!existing.hasSchema(schema)) throw new Error(`collection ${name} reopened with another schema than its first one`);
+      return existing as Collection<T>;
+    }
     const c = new Collection<T>(this, name, schema);
-    this.collections.set(name, c as unknown as Collection<{ id: string }>);
+    this.collections.set(name, c);
     return c;
   }
 
@@ -243,8 +323,10 @@ export class FolderStore {
     for (const c of this.collections.values()) c.flushLive();
   }
 
-  /** Re-reads every collection from disk and notifies listeners. */
+  /** Re-reads every collection from disk and notifies listeners; the load errors are those of this read only. */
   reloadAll(): void {
+    this.assertAvailable();
+    this.loadErrors.length = 0;
     for (const c of this.collections.values()) c.reload();
     this.emit({ collection: "*", id: "*", kind: "put" });
   }
@@ -256,6 +338,7 @@ export class FolderStore {
   }
 
   writeManifest(file: string, value: unknown): void {
+    this.assertAvailable();
     const path = join(this.root, file);
     const text = stableStringify(value);
     if (existsSync(path) && readFileSync(path, "utf8") === text) return;
@@ -269,6 +352,14 @@ export class FolderStore {
 
   emit(e: ChangeEvent): void {
     for (const l of this.listeners) l(e);
+  }
+
+  /** A committed batch is already visible to all observers. A faulty subscriber cannot veto it. */
+  notifyCommittedBatch(): void {
+    for (const listener of this.listeners) {
+      try { listener({ collection: "*", id: "*", kind: "put" }); }
+      catch (error) { console.warn("Committed store notification failed", error); }
+    }
   }
 
   /** The history entries holding a copy of this file, newest first, with when the copy was made. */
@@ -304,16 +395,33 @@ export class FolderStore {
 
   /** One copy from the history; undefined when the entry or the file is not there. */
   readHistory(stamp: string, relative: string): unknown {
-    if (!this.backupRoot || historyTime(stamp) === undefined || !/^[\w-]+$/.test(stamp)) return undefined;
-    const file = join(this.backupRoot, stamp, relative);
-    return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined;
+    const bytes = this.readHistoryBytes(stamp, relative);
+    return bytes ? JSON.parse(bytes.toString("utf8")) : undefined;
   }
 
-  backup(relative: string, path: string): void {
+  /** The original bytes of a saved file (a QXF may use a single-byte encoding). */
+  readHistoryBytes(stamp: string, relative: string): Buffer | undefined {
+    if (!this.backupRoot || historyTime(stamp) === undefined || !/^[\w-]+$/.test(stamp)) return undefined;
+    const file = join(this.backupRoot, stamp, relative);
+    return existsSync(file) ? readFileSync(file) : undefined;
+  }
+
+  /** Discard just the copy created for a write that never published its target. */
+  discardBackup(stamp: string, relative: string): void {
+    this.assertAvailable();
+    if (this.backupRoot && historyTime(stamp) !== undefined && /^[\w-]+$/.test(stamp)) {
+      rmSync(join(this.backupRoot, stamp, relative), { force: true });
+    }
+  }
+
+  backup(relative: string, path: string, at = new Date(), bytes?: Buffer): string | undefined {
+    this.assertAvailable();
     if (!this.backupRoot) return;
-    const stamp = `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomBytes(3).toString("hex")}`;
+    const stamp = `${at.toISOString().replace(/[:.]/g, "-")}-${randomBytes(3).toString("hex")}`;
     const target = join(this.backupRoot, stamp, relative);
     mkdirSync(join(target, ".."), { recursive: true });
-    copyFileSync(path, target);
+    if (bytes) writeFileSync(target, bytes);
+    else copyFileSync(path, target);
+    return stamp;
   }
 }

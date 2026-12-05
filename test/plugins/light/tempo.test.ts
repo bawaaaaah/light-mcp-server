@@ -113,4 +113,119 @@ describe("tempo clock", () => {
     ticks(2);
     expect(tempo.state()).to.deep.include({ source: "manual", clock: true, bpm: 90 }); // seen, not followed
   });
+
+  it("peek reads the MIDI clock as state does, moving nothing (a preview reads it, look.frames)", () => {
+    // two clocks fed alike, at a manual 90 BPM under a 120 BPM MIDI clock: one is only peeked at while it plays
+    const [a, b] = [setup(), setup()];
+    for (const c of [a, b]) {
+      c.tempo.setBpm(90);
+      c.tempo.setSource("midi");
+      c.tempo.handleMidi({ type: "start" });
+    }
+    a.ticks(4);
+    b.ticks(4);
+    const peeked = a.tempo.peek();
+    expect(peeked.bpm).to.be.closeTo(120, 0.5);
+    expect(peeked.beats).to.be.closeTo(b.tempo.peek().beats, 1e-9);
+    // the clock goes missing: the peeked one free-runs as the other, at the manual tempo it never followed
+    a.wait(2000);
+    b.wait(2000);
+    const [sa, sb] = [a.tempo.state(), b.tempo.state()];
+    expect(sa.bpm).to.equal(sb.bpm);
+    expect(sa.bpm).to.equal(90);
+    expect(sa.beats).to.be.closeTo(sb.beats, 1e-9);
+  });
+});
+
+describe("tap tempo bounds", () => {
+  for (const gap of [0, 10, 149]) {
+    it(`ignores taps ${gap} ms apart (past 400 BPM): the tempo and its source stay`, () => {
+      const { tempo, wait } = setup();
+      tempo.tap();
+      wait(gap);
+      expect(tempo.tap()).to.equal(null);
+      expect(tempo.state()).to.deep.include({ bpm: 120, source: "manual" });
+    });
+  }
+
+  it("does not count a refused tap: the next one is timed from the taps before it", () => {
+    const { tempo, wait } = setup();
+    tempo.tap();
+    wait(10);
+    tempo.tap();
+    wait(490);
+    expect(tempo.tap()).to.equal(120);
+  });
+
+  it("takes taps 150 ms apart: 400 BPM, the limit", () => {
+    const { tempo, wait } = setup();
+    tempo.tap();
+    wait(150);
+    expect(tempo.tap()).to.equal(400);
+  });
+});
+
+describe("tap tempo with its bounds lifted", () => {
+  function unbounded() {
+    let now = 0;
+    let lifted = true;
+    const tempo = new TempoClock(() => now, () => lifted);
+    const wait = (ms: number) => void (now += ms);
+    const tapAfter = (ms: number) => (wait(ms), tempo.tap());
+    return { tempo, wait, tapAfter, lift: (on: boolean) => void (lifted = on) };
+  }
+
+  it("takes taps past 400 and under 20 BPM", () => {
+    const fast = unbounded();
+    fast.tempo.tap();
+    expect(fast.tapAfter(100)).to.equal(600);
+    const slow = unbounded();
+    slow.tempo.tap();
+    expect(slow.tapAfter(5000)).to.equal(12);
+    expect(slow.tapAfter(5000)).to.equal(12);
+    expect(slow.tapAfter(5000)).to.equal(12);
+  });
+
+  it("stops at 10..1000 BPM: never an infinite, null or negative tempo, the count staying finite", () => {
+    const { tempo, tapAfter } = unbounded();
+    tempo.tap();
+    for (const gap of [0, 1, 58]) expect(tapAfter(gap)).to.equal(null);
+    expect(tempo.state()).to.deep.include({ bpm: 120, source: "manual" });
+    const edge = unbounded();
+    edge.tempo.tap();
+    expect(edge.tapAfter(60)).to.equal(1000);
+    const slowest = unbounded();
+    slowest.tempo.tap();
+    expect(slowest.tapAfter(6000)).to.equal(10);
+    const late = unbounded();
+    late.tempo.tap();
+    expect(late.tapAfter(6001)).to.equal(null); // a new series
+    expect(late.tapAfter(500)).to.equal(120);
+    for (const t of [tempo, edge.tempo, late.tempo]) expect(Number.isFinite(t.state().beats)).to.equal(true);
+  });
+
+  it("starts a new series after a pause of twice the taps' own spacing, two seconds at least", () => {
+    const { tempo, tapAfter } = unbounded();
+    tempo.tap();
+    tapAfter(500);
+    expect(tapAfter(2001)).to.equal(null);
+    expect(tapAfter(500)).to.equal(120);
+  });
+
+  it("goes back to 20..400 as soon as it is set again, the tempo left as it is", () => {
+    const { tempo, tapAfter, lift } = unbounded();
+    tempo.tap();
+    tapAfter(100);
+    lift(false);
+    expect(tapAfter(100)).to.equal(null);
+    expect(tempo.state().bpm).to.equal(600);
+  });
+
+  it("lifts the tap only: a tempo set or followed keeps to 20..400", () => {
+    const { tempo } = unbounded();
+    for (const bpm of [19, 401]) {
+      expect(() => tempo.setBpm(bpm)).to.throw(RangeError);
+      expect(() => tempo.follow(bpm)).to.throw(RangeError);
+    }
+  });
 });

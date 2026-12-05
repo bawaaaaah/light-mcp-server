@@ -1,7 +1,7 @@
-import { writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures.js";
+import { assertRunDir, writeNewFile } from "../setup/temp-root.js";
 
 /** A 16-bit mono WAV of clicks at `bpm`: the room the fake microphone hears, in a loop. */
 function clickTrack(bpm: number, seconds: number, rate = 44100): Buffer {
@@ -32,8 +32,15 @@ function clickTrack(bpm: number, seconds: number, rate = 44100): Buffer {
 }
 
 // a whole number of beats, so the loop does not stumble
-const room = join(tmpdir(), "light-ui-room-128bpm.wav");
-writeFileSync(room, clickTrack(128, (60 / 128) * 32));
+// In the run directory of the Playwright config, under a name nobody else has (random, the pid is not enough: it can be
+// recycled), created exclusively and removed only if this run created it: nothing existing is truncated or deleted.
+const room = join(assertRunDir(process.env.UI_RUN_DIR ?? "", "ui"), `room-128bpm-${randomBytes(6).toString("hex")}.wav`);
+let removeRoom: (() => void) | undefined;
+// written when the tests run, not when the file is loaded: the runner loads it too, to list the tests
+test.beforeAll(() => {
+  removeRoom = writeNewFile(room, clickTrack(128, (60 / 128) * 32));
+});
+test.afterAll(() => removeRoom?.());
 test.use({ launchOptions: { args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${room}`] } });
 
 test("the Tap widget listens to the room and follows its tempo", async ({ page }) => {

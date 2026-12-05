@@ -1,6 +1,7 @@
 // Adapted from wing-mcp-server (MIT, https://github.com/bawaaaaah/wing-mcp-server), src/core/config-store.ts.
 import crypto from "node:crypto";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { z } from "zod";
 
@@ -94,6 +95,28 @@ export class ConfigFileUnreadableError extends Error {
   }
 }
 
+/** An IPv4 or IPv6 address, or a network in CIDR notation (`10.0.0.0/8`): one entry of `server.trustProxy`. */
+function isProxyAddress(entry: unknown): entry is string {
+  if (typeof entry !== "string") return false;
+  const [address, prefix, ...rest] = entry.split("/");
+  const family = net.isIP(address ?? "");
+  if (!family || rest.length) return false;
+  if (prefix === undefined) return true;
+  const bits = Number(prefix);
+  // at least one bit: a /0 network is « everyone », and proxy-addr refuses it at the gateway's start
+  return /^\d{1,3}$/.test(prefix) && bits >= 1 && bits <= (family === 4 ? 32 : 128);
+}
+
+/**
+ * `server.trustProxy` as the config file and an installation archive may hold it: a count of proxies (1 to 10), one
+ * proxy address, or a list of addresses and CIDR networks (1 to 16). Shared by ConfigStore and the installation import.
+ */
+export const TrustProxySchema = z.union([
+  z.number().int().min(1).max(10),
+  z.string().refine(isProxyAddress),
+  z.array(z.string().refine(isProxyAddress)).min(1).max(16),
+]);
+
 function defaultConfig(): PersistedConfigFile {
   return { version: 1, server: {}, plugins: {} };
 }
@@ -159,7 +182,6 @@ export class ConfigStore {
   private async restrictExistingFileMode(): Promise<void> {
     try {
       const stats = await fs.promises.stat(this.filePath);
-      // eslint-disable-next-line no-bitwise -- the permission bits of a file mode
       if ((stats.mode & 0o777) !== SECRET_FILE_MODE) {
         await fs.promises.chmod(this.filePath, SECRET_FILE_MODE);
       }
@@ -203,10 +225,14 @@ export class ConfigStore {
    * a proxy every request comes from its address, so the PIN limit would be one bucket for all;
    * with it, the client's address is read from X-Forwarded-For, that many hops back. A number only:
    * trusting the whole chain would let a client forge its address and skip the limit.
+   * Or the proxies' own addresses (`["127.0.0.1", "10.0.0.0/8"]`): only a request coming from one of them may name its
+   * client; a peer that reaches the port directly keeps its own address (a count trusts any first hop). Anything else
+   * (an invalid entry, `true`) is ignored as a whole.
    */
-  getServerTrustProxy(): number | undefined {
-    const n = this.data.server.trustProxy;
-    return typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 10 ? n : undefined;
+  getServerTrustProxy(): number | string[] | undefined {
+    const parsed = TrustProxySchema.safeParse(this.data.server.trustProxy);
+    if (!parsed.success) return undefined;
+    return typeof parsed.data === "number" ? parsed.data : typeof parsed.data === "string" ? [parsed.data] : [...parsed.data];
   }
 
   // Survives restarts so a remote OAuth client (e.g. claude.ai's connector) that already completed
@@ -292,8 +318,42 @@ export class ConfigStore {
   }
 
   async setPluginConfig(id: string, config: unknown): Promise<void> {
+    const previous = this.data.plugins[id];
     this.data.plugins[id] = config;
-    await this.persist();
+    await this.persist(() => {
+      if (this.data.plugins[id] === config) this.data.plugins[id] = previous;
+    });
+  }
+
+  installationServerConfig(): PersistedConfigFile["server"] {
+    return structuredClone(this.data.server);
+  }
+
+  /** Persist the selected server blocks and the installed plugin settings in one file write. */
+  async saveInstallation(server: Partial<PersistedConfigFile["server"]>, pluginId: string, plugin?: () => unknown): Promise<void> {
+    const result = this.writeQueue.then(async () => {
+      const previousServer = this.data.server;
+      const previousPlugin = this.data.plugins[pluginId];
+      const installedPlugin = plugin?.();
+      this.data.server = { ...previousServer, ...server };
+      if (plugin) this.data.plugins[pluginId] = installedPlugin;
+      try {
+        await this.writeNow();
+      } catch (error) {
+        // Ordinary setters may have updated the rest of the file during the write.
+        for (const key of Object.keys(server) as (keyof PersistedConfigFile["server"])[]) {
+          if (this.data.server[key] === server[key]) {
+            Object.assign(this.data.server, { [key]: previousServer[key] });
+          }
+        }
+        if (plugin && this.data.plugins[pluginId] === installedPlugin) {
+          this.data.plugins[pluginId] = previousPlugin;
+        }
+        throw error;
+      }
+    });
+    this.writeQueue = result.catch(() => undefined);
+    await result;
   }
 
   scoped(id: string): ScopedConfigStore {
@@ -303,8 +363,11 @@ export class ConfigStore {
     };
   }
 
-  private persist(): Promise<void> {
-    const result = this.writeQueue.then(() => this.writeNow());
+  private persist(rollback?: () => void): Promise<void> {
+    const result = this.writeQueue.then(() => this.writeNow()).catch((error: unknown) => {
+      rollback?.();
+      throw error;
+    });
     // Keep the queue alive even if this write fails, so later writes aren't
     // permanently blocked behind a rejected promise.
     this.writeQueue = result.catch(() => undefined);
