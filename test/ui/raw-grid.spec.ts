@@ -346,7 +346,9 @@ test.describe("the raw channels grid, after the interface review", () => {
     await openPage(page, "Show");
     await page.getByRole("button", { name: "Modifier RG Valeurs différentes" }).click();
     const editor = page.locator(".look-editor");
-    await editor.getByRole("checkbox", { name: "Une valeur par projecteur" }).uncheck(); // one column again, the values still differ
+    const perFixture = editor.getByRole("checkbox", { name: "Une valeur par projecteur" });
+    await expect(perFixture).toBeChecked(); // the values differ: split from the start
+    await perFixture.uncheck(); // one column again, the values still differ
     const header = editor.locator(".raw-steps thead th").nth(1);
     await expect(header).toContainText("Dimmer (2 projecteurs)");
     await expect(header.locator(".raw-mixed")).toHaveText("≠");

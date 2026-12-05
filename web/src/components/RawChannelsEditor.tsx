@@ -8,7 +8,7 @@
  * the look stores one target per fixture and offset. A channel without named functions (a dimmer, a zoom) is typed in
  * per cent, one with functions (a wheel) by the name of its slot; the byte stays visible and editable beside either.
  */
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
 import { rangeAt, type NamedRange } from "../fader-functions";
 import { ActiveFunction } from "./ActiveFunction";
 import { RangeThumbnail } from "./GoboArtwork";
@@ -103,7 +103,8 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
   const [splitAll, setSplitAll] = useState(false);
   const [splitKeys, setSplitKeys] = useState<ReadonlySet<string>>(new Set());
   const opened = useRef(false);
-  useEffect(() => {
+  // before the grid is painted: drawn merged first, its « one value per fixture » box would show unticked for a moment
+  useLayoutEffect(() => {
     if (opened.current || !all.length) return; // the definitions are read after the editor opens
     opened.current = true;
     if (value) setSplitKeys(splitKeysOf(value.targets, all, value.steps));
