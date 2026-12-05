@@ -79,6 +79,7 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, read
   const body = useRef<HTMLDivElement>(null);
   const errorBox = useRef<HTMLParagraphElement>(null);
   const reviewTitle = useRef<HTMLHeadingElement>(null);
+  const focusReview = useRef(false);
   const previewButton = useRef<HTMLButtonElement>(null);
   const privateFile = source.kind === "library" && source.action === "edit";
   const sharedFile = privateFile && opened?.folder === "shared";
@@ -111,6 +112,13 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, read
     );
     return () => { disposed = true; };
   }, [source, attempt, initialMode, showSession]);
+
+  // Once the new report is on the page: a frame asked for before React has drawn it finds no title.
+  useEffect(() => {
+    if (!review || !focusReview.current) return;
+    focusReview.current = false;
+    reviewTitle.current?.focus({ preventScroll: true });
+  }, [review]);
 
   const sourceChanged = useCallback(() => {
     setStale("source");
@@ -194,7 +202,7 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, read
     setStale(undefined);
     setChoosing(false);
     body.current?.scrollTo(0, 0);
-    window.requestAnimationFrame(() => reviewTitle.current?.focus({ preventScroll: true }));
+    focusReview.current = true;
   };
   // A shared file restores in place, for everyone, like the save it undoes.
   const preview = (change: Change) => void run(() => requestReview(change.kind === "restore" && sharedFile ? { ...change, args: { ...change.args, everyone: true } } : change));
