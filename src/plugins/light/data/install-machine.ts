@@ -11,7 +11,8 @@ import { installDigest, type InstallItem } from "./install-archive.js";
 
 export interface InstallMachine {
   snapshot(): { items: InstallItem[]; files: ReadonlyMap<string, Uint8Array> };
-  prepare(files: ReadonlyMap<string, Uint8Array>, removed: readonly string[]): {
+  /** `secretsHidden`: for a caller that sees no secret entry; nothing it is told then depends on one. */
+  prepare(files: ReadonlyMap<string, Uint8Array>, removed: readonly string[], secretsHidden?: boolean): {
     warnings: string[];
     /** Holds an output reservation across file reload and any compensating rollback. */
     withOutputReservation?<T>(work: () => Promise<T>): Promise<T>;
@@ -133,7 +134,7 @@ export class InstallationMachine implements InstallMachine {
     return { items, files };
   }
 
-  prepare(files: ReadonlyMap<string, Uint8Array>, removed: readonly string[]): ReturnType<InstallMachine["prepare"]> {
+  prepare(files: ReadonlyMap<string, Uint8Array>, removed: readonly string[], secretsHidden = false): ReturnType<InstallMachine["prepare"]> {
     const isMachinePath = /^(?:settings|users|roles|secrets)\//;
     if (!Array.from(files.keys()).some((key) => isMachinePath.test(key)) &&
         !removed.some((key) => isMachinePath.test(key))) {
@@ -226,7 +227,7 @@ export class InstallationMachine implements InstallMachine {
       if (!roles.has(role.id)) roles.set(role.id, structuredClone(role));
     }
     for (const previousUser of previous.auth.users) {
-      if (!users.has(previousUser.id) && (hashes.get(previousUser.id) || passkeys.get(previousUser.id)?.length)) {
+      if (!secretsHidden && !users.has(previousUser.id) && (hashes.get(previousUser.id) || passkeys.get(previousUser.id)?.length)) {
         throw new Error(say(
           `Sélectionne aussi le PIN ou le mot de passe et les clés d’accès de ${previousUser.name} pour retirer ce compte.`,
           `Select the PIN or password and passkeys for ${previousUser.name} too before removing this account.`,

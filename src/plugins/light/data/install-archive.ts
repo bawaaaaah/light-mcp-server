@@ -100,6 +100,21 @@ export const foldedInstallPath = (name: string): string => name.normalize("NFC")
 
 export const isInstallMachineKind = (kind: InstallKind): boolean => ["setting", "user", "role", "secret"].includes(kind);
 
+const isSecretKey = (key: string): boolean => installOwner(key)?.kind === "secret";
+
+/** Secret entries left out, and every dependency naming one (an item's key is also its path for them). */
+export function withoutSecretItems(items: readonly InstallItem[]): InstallItem[] {
+  return items.filter((item) => item.kind !== "secret").map((item) => ({ ...item, dependencies: item.dependencies.filter((key) => !isSecretKey(key)) }));
+}
+
+/** An archive as read by a caller who sees no secret entry: none of its secrets, nor that it holds or encrypts any. */
+export function withoutSecretContent({ manifest, files }: InstallContent): InstallContent {
+  return { manifest: { ...manifest, encrypted: false, items: withoutSecretItems(manifest.items) }, files: new Map(Array.from(files).filter(([name]) => !isSecretKey(name))) };
+}
+
+/** The keys of a selection that name no secret entry. */
+export const withoutSecretKeys = (keys: readonly string[]): string[] => keys.filter((key) => !isSecretKey(key));
+
 export function validateInstallTrash(item: InstallItem, read: (name: string) => Uint8Array): void {
   const note = item.key + "/meta.json";
   if (!/^[\w-]+$/.test(item.key.split("/").at(-1) ?? "") || !item.paths.includes(note) || item.paths.length !== 2) {
