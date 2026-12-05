@@ -85,11 +85,10 @@ for (const [device, viewport] of [["desktop", { width: 1280, height: 900 }], ["p
         await expect(brush).toHaveAttribute("title", blue);
 
         if (device === "desktop") {
-          const from = (await cells.nth(6).boundingBox())!;
-          const to = (await cells.nth(7).boundingBox())!;
-          await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+          // hover waits for a square to hold still: boxes measured beforehand can be stale by the time of the press
+          await cells.nth(6).hover();
           await page.mouse.down();
-          await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2);
+          await cells.nth(7).hover();
           await page.mouse.up();
         } else {
           await activate(cells.nth(6));
