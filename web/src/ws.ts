@@ -20,3 +20,8 @@ const browser: ChannelDeps = {
 
 export const control = new Channel("control", "json", browser);
 export const stream = new Channel("stream", "msgpack", browser);
+
+// The command events stay followed for as long as the link lives. A page subscribing them anew reads its lists while the
+// hub may not have taken the subscription yet: a change made in between would be neither read nor heard, and the list
+// would stay stale until the next one.
+control.subscribe("light:command", () => undefined);

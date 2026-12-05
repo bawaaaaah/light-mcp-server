@@ -496,7 +496,6 @@ test("a save in progress greys « Fermer »; Escape meanwhile waits for it and t
 });
 
 test("after a refused cleanup, « Fermer » leaves unasked only while the draft is the one given up", async ({ page }) => {
-  test.slow(); // sign-in, two nested editors and their cleanup: over 30 s on a loaded machine
   await signedInOnShow(page);
   await withLook(page, async () => {
     const parent = await withMovementChild(page, "Garde enfant tenace", "garde-enfant-tenace");
