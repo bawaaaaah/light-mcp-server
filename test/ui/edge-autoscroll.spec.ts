@@ -52,18 +52,19 @@ async function editLayout(page: Page): Promise<void> {
 
 const scrollY = (page: Page) => page.evaluate(() => window.scrollY);
 /** Resolves, with where the page is, once it has not scrolled for 20 frames in a row: a running scroll never settles. */
-const settled = (page: Page) =>
-  page.evaluate(() => new Promise<number>((done) => {
-    let last = window.scrollY;
+const settled = (page: Page, selector?: string) =>
+  page.evaluate((sel) => new Promise<number>((done) => {
+    const now = () => (sel ? document.querySelector(sel)!.scrollTop : window.scrollY);
+    let last = now();
     let still = 0;
     const f = () => {
-      if (window.scrollY === last) still++;
-      else [still, last] = [0, window.scrollY];
+      if (now() === last) still++;
+      else [still, last] = [0, now()];
       if (still >= 20) done(last);
       else requestAnimationFrame(f);
     };
     requestAnimationFrame(f);
-  }));
+  }), selector);
 /** How fast the page (or the element `selector` names) scrolls now (px/s), measured frame by frame in the page over `ms`. */
 const speedOver = (page: Page, ms: number, selector?: string) =>
   page.evaluate(([span, sel]) => new Promise<number>((done) => {
@@ -746,6 +747,7 @@ touchTest("a finger carries a palette chip after a long press (a swipe from it s
       await touch("touchEnd", nx, ny - 150);
       await expect.poll(() => backdropTop(page), { message: "the editor scrolled under the swipe" }).toBeGreaterThan(top + 30);
       expect(await stopNames(page)).toEqual(names);
+      await settled(page, ".modal-backdrop"); // the swipe may glide on: boxes measured meanwhile would be stale
       // the third stop's grip carried onto the first row
       await rows.nth(1).evaluate((el) => el.scrollIntoView({ block: "center" }));
       const grip = (await rows.nth(2).locator(".path-stop-grip").boundingBox())!;
