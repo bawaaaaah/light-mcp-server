@@ -68,3 +68,25 @@ export async function openEditTools(page: Page): Promise<void> {
     return still;
   }).toBe(true);
 }
+
+/** Points of a fixture's drawing tried in turn, as fractions of its box. */
+const CENTRE_FIRST = [[0.5, 0.5], [0.85, 0.85], [0.15, 0.15]] as const;
+/** Off the centre only, where a head's beam arrow starts and takes the click. */
+export const OFF_CENTRE = [[0.85, 0.85], [0.15, 0.85], [0.85, 0.15], [0.15, 0.15]] as const;
+
+/**
+ * Opens the fixture panel by a click on a fixture's drawing on a stage plan. The box is measured again at each try:
+ * right after a page opens or a window is resized, the plan may not be drawn at its final size yet.
+ */
+export async function openFixturePanel(page: Page, body: Locator, spots: readonly (readonly [number, number])[] = CENTRE_FIRST): Promise<void> {
+  const panel = page.locator(".fixture-panel");
+  let tries = 0;
+  await expect(async () => {
+    if (!(await panel.isVisible())) {
+      const [fx, fy] = spots[tries++ % spots.length]!;
+      const box = (await body.boundingBox())!;
+      await body.click({ position: { x: box.width * fx, y: box.height * fy }, timeout: 1500 });
+    }
+    await expect(panel).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
+}

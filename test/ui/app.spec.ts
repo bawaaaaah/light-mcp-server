@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { request as pwRequest, type APIRequestContext, type Download, type Locator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
 import { expect, test as base } from "./fixtures.js";
-import { afterResize, openEditTools, openPage } from "./nav.js";
+import { afterResize, OFF_CENTRE, openEditTools, openFixturePanel, openPage } from "./nav.js";
 import { command as runCommand } from "./command.js";
 import { discardDraft, onceDialog, onDialog, pressYes } from "./dialogs.js";
 
@@ -5038,11 +5038,7 @@ test("venue plan: the panel sets a channel's working mode by name, reads the one
     await openPage(page, "Lieu");
     await page.evaluate('document.querySelector(".stage-plan")?.scrollIntoView({ block: "center" })');
     const body = page.locator('.stage-plan g.fixture[data-fixture="mode-par"]').first();
-    const box = (await body.boundingBox())!;
-    for (const [fx, fy] of [[0.5, 0.5], [0.85, 0.85], [0.15, 0.15]]) {
-      await body.click({ position: { x: box.width * fx!, y: box.height * fy! }, timeout: 1500 }).catch(() => undefined);
-      if (await page.locator(".fixture-panel").isVisible()) break;
-    }
+    await openFixturePanel(page, body);
     const panel = page.locator(".fixture-panel");
     // the mode going out now, read on the output: nothing asked yet, « No function »
     const button = panel.getByRole("button", { name: /^Program : / });
@@ -5122,11 +5118,7 @@ test("search picker: the arrows go from the search to the rows, Escape first emp
     await openPage(page, "Lieu");
     await page.evaluate('document.querySelector(".stage-plan")?.scrollIntoView({ block: "center" })');
     const body = page.locator('.stage-plan g.fixture[data-fixture="mode-par"]').first();
-    const box = (await body.boundingBox())!;
-    for (const [fx, fy] of [[0.5, 0.5], [0.85, 0.85], [0.15, 0.15]]) {
-      await body.click({ position: { x: box.width * fx!, y: box.height * fy! }, timeout: 1500 }).catch(() => undefined);
-      if (await page.locator(".fixture-panel").isVisible()) break;
-    }
+    await openFixturePanel(page, body);
     const button = page.locator(".fixture-panel").getByRole("button", { name: /^Program : / });
     await button.click();
     const list = page.getByRole("dialog", { name: /^Program — / });
@@ -5567,11 +5559,7 @@ test("a colour channel cut into functions says its ceiling in the DMX console, t
     await page.setViewportSize({ width: 390, height: 800 });
     await page.evaluate('document.querySelector(".stage-plan")?.scrollIntoView({ block: "center" })');
     const body = page.locator('.stage-plan g.fixture[data-fixture="cap-red"]').first();
-    const box = (await body.boundingBox())!;
-    for (const [fx, fy] of [[0.5, 0.5], [0.85, 0.85], [0.15, 0.15]]) {
-      await body.click({ position: { x: box.width * fx!, y: box.height * fy! }, timeout: 1500 }).catch(() => undefined);
-      if (await page.locator(".fixture-panel").isVisible()) break;
-    }
+    await openFixturePanel(page, body);
     const badge = page.locator(".fixture-panel .channel-ceiling");
     await expect(badge).toHaveCount(1);
     await expect(badge).toHaveText("looks : 127 max");
@@ -8071,11 +8059,7 @@ test("manual calibration: opened from the fixture's panel, frozen hard, touch an
     await openPage(page, "Lieu");
     await page.evaluate('document.querySelector(".stage-plan")?.scrollIntoView({ block: "center" })');
     const body = page.locator('.stage-plan g.fixture[data-fixture="spot"]').first();
-    const at = (await body.boundingBox())!;
-    for (const [fx, fy] of [[0.5, 0.5], [0.85, 0.85], [0.15, 0.15]]) {
-      await body.click({ position: { x: at.width * fx!, y: at.height * fy! }, timeout: 1500 }).catch(() => undefined);
-      if (await page.locator(".fixture-panel").isVisible()) break;
-    }
+    await openFixturePanel(page, body);
     await page.locator(".fixture-panel").getByRole("button", { name: "Calibration manuelle" }).click();
     // the assistant opens on its manual tab, on this head
     const assistant = page.locator("details.calibration-box").filter({ has: page.locator("summary", { hasText: "Calibrer les lyres" }) });
@@ -9314,11 +9298,7 @@ test("venue plan: the selected fixture's pad keeps sending after its first gestu
     await openPage(page, "Lieu");
     await page.evaluate('document.querySelector(".stage-plan")?.scrollIntoView({ block: "center" })');
     const body = page.locator('.stage-plan g.fixture[data-fixture="spot"] > g').first();
-    const box = (await body.boundingBox())!;
-    for (const [fx, fy] of [[0.85, 0.85], [0.15, 0.85], [0.85, 0.15], [0.15, 0.15]]) {
-      await body.click({ position: { x: box.width * fx!, y: box.height * fy! }, timeout: 1500 }).catch(() => undefined);
-      if (await page.locator(".fixture-panel").isVisible()) break;
-    }
+    await openFixturePanel(page, body, OFF_CENTRE);
     const pad = page.locator(".fixture-panel .xy .pad");
     await pad.scrollIntoViewIfNeeded();
     const p = (await pad.boundingBox())!;
@@ -9727,13 +9707,8 @@ test("venue plan: the selected fixture's panel creates a channel fader at the fi
     await openPage(page, "Lieu");
     const body = page.locator('.stage-plan g.fixture[data-fixture="spot"] > g').first();
     await body.scrollIntoViewIfNeeded();
-    const box = (await body.boundingBox())!;
     // inside the body but off its centre: the beam arrow an earlier test's orientation left starts there
-    const spots = [[0.85, 0.85], [0.15, 0.85], [0.85, 0.15], [0.15, 0.15]].map(([fx, fy]) => ({ x: box.width * fx!, y: box.height * fy! }));
-    for (const position of spots) {
-      await body.click({ position, timeout: 1500 }).catch(() => undefined);
-      if (await page.locator(".fixture-panel").isVisible()) break;
-    }
+    await openFixturePanel(page, body, OFF_CENTRE);
     const panel = page.locator(".fixture-panel");
     await expect(panel).toBeVisible();
     await expect(panel.getByRole("slider", { name: "Fader de canaux Pan", exact: true })).toHaveCount(0); // pan and tilt move by the pad
@@ -10603,11 +10578,7 @@ test("a pad's arrow moves the head, not the fixture the plan is turning (Oriente
     await page.getByLabel("Orienter").check();
     const body = page.locator('.stage-plan g.fixture[data-fixture="spot"] > g').first();
     await body.scrollIntoViewIfNeeded();
-    const box = (await body.boundingBox())!;
-    for (const [fx, fy] of [[0.85, 0.85], [0.15, 0.85], [0.85, 0.15], [0.15, 0.15]]) {
-      await body.click({ position: { x: box.width * fx!, y: box.height * fy! }, timeout: 1500 }).catch(() => undefined);
-      if (await page.locator(".fixture-panel").isVisible()) break;
-    }
+    await openFixturePanel(page, body, OFF_CENTRE);
     const pad = page.locator(".fixture-panel .xy .pad");
     await expect(pad).toBeVisible();
     const before = await yaw();
@@ -11757,11 +11728,7 @@ test("motion fixture panel: set, clear and return to rest, with 44 px controls o
   try {
     await openPage(page, "Lieu");
     const body = page.locator('.stage-plan g.fixture[data-fixture="spot"] > g').first();
-    const bodyBox = (await body.boundingBox())!;
-    for (const [fx, fy] of [[0.85, 0.85], [0.15, 0.85], [0.85, 0.15], [0.15, 0.15]]) {
-      await body.click({ position: { x: bodyBox.width * fx!, y: bodyBox.height * fy! }, timeout: 1500 }).catch(() => undefined);
-      if (await page.locator(".fixture-panel").isVisible()) break;
-    }
+    await openFixturePanel(page, body, OFF_CENTRE);
     const panel = page.locator(".fixture-panel");
     const pad = panel.locator(".xy .pad");
     await pad.scrollIntoViewIfNeeded();
@@ -12917,11 +12884,7 @@ async function placedSpot(page: Page): Promise<{ done: () => Promise<void>; move
 async function spotPanel(page: Page): Promise<Locator> {
   await openPage(page, "Lieu");
   const body = page.locator('.stage-plan g.fixture[data-fixture="spot"] > g').first();
-  const bodyBox = (await body.boundingBox())!;
-  for (const [fx, fy] of [[0.85, 0.85], [0.15, 0.85], [0.85, 0.15], [0.15, 0.15]]) {
-    await body.click({ position: { x: bodyBox.width * fx!, y: bodyBox.height * fy! }, timeout: 1500 }).catch(() => undefined);
-    if (await page.locator(".fixture-panel").isVisible()) break;
-  }
+  await openFixturePanel(page, body, OFF_CENTRE);
   const panel = page.locator(".fixture-panel");
   await expect(panel).toBeVisible();
   return panel;
@@ -14588,11 +14551,7 @@ test("venue plan: the panel names the look holding a channel higher as typed", a
     await openPage(page, "Lieu");
     await page.evaluate('document.querySelector(".stage-plan")?.scrollIntoView({ block: "center" })');
     const body = page.locator('.stage-plan g.fixture[data-fixture="mode-par"]').first();
-    const box = (await body.boundingBox())!;
-    for (const [fx, fy] of [[0.5, 0.5], [0.85, 0.85], [0.15, 0.15]]) {
-      await body.click({ position: { x: box.width * fx!, y: box.height * fy! }, timeout: 1500 }).catch(() => undefined);
-      if (await page.locator(".fixture-panel").isVisible()) break;
-    }
+    await openFixturePanel(page, body);
     const panel = page.locator(".fixture-panel");
     await api(page, "look.go", { id: "odd-hold" });
     await panel.getByRole("button", { name: /^Program : / }).click();
