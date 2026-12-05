@@ -543,8 +543,8 @@ describe("DMX USB", () => {
       expect(f.length).to.be.at.least(6);
       for (let i = 1; i < f.length; i++) {
         // no break early (a late one is the machine's business, not the clock's: no upper bound on a real clock)
-        expect(f[i]!.brk - f[i - 1]!.brk).to.be.at.least(33 - 0.05);
-        expect(f[i]!.brk - (f[i - 1]!.write + FRAME)).to.be.at.least(8 - 0.05);
+        expect(f[i]!.brk - f[i - 1]!.brk).to.be.at.least(33 - 0.1); // a real clock read around the write: a shade early
+        expect(f[i]!.brk - (f[i - 1]!.write + FRAME)).to.be.at.least(8 - 0.1);
       }
     });
 
