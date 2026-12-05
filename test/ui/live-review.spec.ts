@@ -678,6 +678,9 @@ test("S1b: right after the finger that opened a menu lifts, one click is swallow
   };
   const finish = async () => {
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    // the lift was already made by hand: this real one may click what the menu put under the finger, a select with some
+    // fonts, which keeps Escape for itself
+    await page.evaluate("document.activeElement?.blur()");
     if (await menu.count()) await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
   };

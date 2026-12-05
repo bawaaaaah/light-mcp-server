@@ -667,8 +667,8 @@ test("a path's stop carried near the bottom of the editor scrolls it progressive
     const x2 = await carryFirst(700 - 32);
     await expect.poll(() => overRow(page), { message: "rows go by under the pointer" }).toBeGreaterThan(8);
     await page.mouse.move(x2, 350, { steps: 4 });
+    await expect.poll(() => overRow(page), { message: "a row under the pointer" }).toBeGreaterThan(3); // marked at the next render
     const target = await overRow(page);
-    expect(target, "a row under the pointer").toBeGreaterThan(3);
     await page.mouse.up();
     const after = await stopNames(page);
     expect(after.indexOf(names[0]!), "the first stop moved to the row it was let go on").toBe(target);

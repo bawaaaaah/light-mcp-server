@@ -386,6 +386,7 @@ test("a 320 px window with states: the header stays one line, nothing scrolls si
   await states(true);
   try {
     const page = await open("iPhone 15", "regisseur", "1234", { width: 320, height: 568 });
+    await expect(page.locator("header .status-compact")).toBeVisible(); // the states have reached the page
     for (const where of ["Live", "Connexion IA"]) {
       if (where !== "Live") await openPage(page, where);
       const parts = await shown(page, "header.top .status > button, header.top .status .motion-lock > button, header.top .status > .status-compact");

@@ -430,8 +430,12 @@ test("Escape and back in the movement look's editor close it alone: the parent e
       // from the page (a press on the backdrop): only the window on top takes the key, not the one under it
       if (way === "Escape from the page") {
         await expect(child.locator(":focus")).toHaveCount(1); // the child took the focus as it opened
-        await page.mouse.click(3, 3);
-        await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(true);
+        // pressed again if need be: the editor may still move the focus into itself a moment after it opened
+        await expect(async () => {
+          await page.mouse.click(3, 3);
+          await page.waitForTimeout(100);
+          expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+        }).toPass({ timeout: 5000 });
       }
       if (way === "back") await page.goBack();
       else await page.keyboard.press("Escape");
