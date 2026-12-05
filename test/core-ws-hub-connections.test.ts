@@ -32,7 +32,7 @@ describe("WebSocket hub: live connections", () => {
   const auth = { consumeStreamTicket: (ticket: string) => ticket.split(":")[0], isValidCredential: () => true } as unknown as AuthMiddleware;
   const dropped: string[] = [];
   const handled: unknown[] = [];
-  let limits = { ratePerSecond: 400, burst: 800 };
+  let limits: { ratePerSecond: number; burst: number; uncappedFlood?: boolean } = { ratePerSecond: 400, burst: 800 };
   /** The hub's clock: real unless a test holds it still. */
   let frozen: number | undefined;
   const plugin = {
@@ -206,6 +206,18 @@ describe("WebSocket hub: live connections", () => {
     const tab = await open("token-a");
     expect(await closeCodeAfter(tab.ws, midi, 9000)).to.equal(4429);
     expect(dropped).to.have.length(8000 - limits.burst); // up to the ceiling's reserve, then nothing more is served
+  });
+
+  it("with the ceiling lifted a flood is only dropped, on an open connection too, until it is set again", async () => {
+    frozen = performance.now();
+    const tab = await open("token-a");
+    expect(await flood(tab.ws, 1, 0)).to.deep.equal([200]);
+    limits = { ratePerSecond: 400, burst: 800, uncappedFlood: true };
+    expect(await closeCodeAfter(tab.ws, midi, 9000)).to.equal(undefined); // the ceiling's reserve is 8000
+    await until(() => dropped.length === 9000 - (limits.burst - 1));
+    expect(tab.ws.readyState).to.equal(WebSocket.OPEN);
+    limits = { ratePerSecond: 400, burst: 800 };
+    expect(await closeCodeAfter(tab.ws, midi, 9000)).to.equal(4429);
   });
 
   it("the ceiling stays far above a lowered rate: a page sending more than an administrator allows is only dropped", async () => {

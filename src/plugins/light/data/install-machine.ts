@@ -21,7 +21,7 @@ export interface InstallMachine {
   };
 }
 
-const pluginSettings = ["universes", "output", "discovery", "midi", "osc", "os2l", "ableset"] as const;
+const pluginSettings = ["universes", "output", "discovery", "midi", "osc", "os2l", "ableset", "tempo"] as const;
 const serverSettings = ["publicUrl", "port", "host", "trustProxy", "security", "transports", "tools"] as const;
 const serverSchema = z.strictObject({
   publicUrl: z.url().optional(),
@@ -276,7 +276,7 @@ export class InstallationMachine implements InstallMachine {
         next.light.output.bindAddress !== previous.light.output.bindAddress ||
         next.light.output.artnetPort !== previous.light.output.artnetPort ||
         serverSettings.some((field) => JSON.stringify(next.server[field]) !== JSON.stringify(previous.server[field])) ||
-        (["discovery", "midi", "osc", "os2l", "ableset"] as const).some((field) => JSON.stringify(next.light[field]) !== JSON.stringify(previous.light[field]))) {
+        (["discovery", "midi", "osc", "os2l", "ableset", "tempo"] as const).some((field) => JSON.stringify(next.light[field]) !== JSON.stringify(previous.light[field]))) {
       warnings.push(say("Un redémarrage est nécessaire pour appliquer certains réglages.", "Restart required to apply some settings."));
     }
     const touched = [...removed, ...files.keys()];

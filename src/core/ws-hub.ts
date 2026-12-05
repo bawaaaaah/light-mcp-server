@@ -566,11 +566,11 @@ export class WsHub {
 
     const message: ClientMessage = parsed.data;
     // a lossy route (a sustained MIDI flow) has its own rate: past it the message is dropped and said, the connection kept
-    // (until far past it: lossyCeiling); anything else spends the common one, and past it the connection is closed. Read
+    // (until far past it: lossyCeiling, unless the plugin lifts it); anything else spends the common one, and past it the connection is closed. Read
     // once decoded (bounded by maxPayload)
     const lossy = message.t === "req" && conn.channel === "control" ? this.lossyRoutes.get(message.path) : undefined;
     if (lossy) {
-      const limits = lossy.plugin.liveLossyLimits?.() ?? LOSSY_LIMITS;
+      const limits: ReturnType<NonNullable<McpPlugin["liveLossyLimits"]>> = lossy.plugin.liveLossyLimits?.() ?? LOSSY_LIMITS;
       const now = this.opts.now?.() ?? performance.now();
       const ceiling = lossyCeiling(limits);
       let buckets = conn.lossyBuckets.get(lossy.plugin);
@@ -578,7 +578,7 @@ export class WsHub {
         buckets = { rate: new TokenBucket(limits, now), ceiling: new TokenBucket(ceiling, now) };
         conn.lossyBuckets.set(lossy.plugin, buckets);
       }
-      if (!buckets.ceiling.take(ceiling, now)) {
+      if (!limits.uncappedFlood && !buckets.ceiling.take(ceiling, now)) {
         this.closeConnection(conn, WS_CLOSE.tooManyMessages, "too many messages");
         return;
       }

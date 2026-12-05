@@ -34,6 +34,19 @@ describe("installation machine settings", () => {
     return { config, auth, token, cell, installation };
   }
 
+  it("carries the tap tempo setting as a setting of its own", async () => {
+    const source = await machine("tempo-source");
+    const target = await machine("tempo-target");
+    source.cell.put({ ...source.cell.persisted(), tempo: { unboundedTap: true } });
+    const bytes = source.installation.snapshot().files.get("settings/tempo.json");
+    assert.ok(bytes);
+    await target.installation.prepare(new Map([["settings/tempo.json", bytes]]), []).apply();
+    assert.deepEqual(target.cell.persisted().tempo, { unboundedTap: true });
+    // removing it puts the default back
+    await target.installation.prepare(new Map(), ["settings/tempo.json"]).apply();
+    assert.deepEqual(target.cell.persisted().tempo, { unboundedTap: false });
+  });
+
   it("separates PINs from users, imports them independently, and rolls back a machine update", async () => {
     const source = await machine("source");
     const target = await machine("target");

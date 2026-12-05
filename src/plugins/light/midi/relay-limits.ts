@@ -17,6 +17,8 @@ export const DEFAULT_WEB_MIDI_RELAY = {
   ratePerSecond: 400,
   burst: 800,
   stopOnForbidden: true,
+  /** Lifts the ceiling that closes a connection flooding far past its rate (core/ws-hub.ts `lossyCeiling`). */
+  uncappedFlood: false,
 };
 
 export type WebMidiRelayPolicy = typeof DEFAULT_WEB_MIDI_RELAY;

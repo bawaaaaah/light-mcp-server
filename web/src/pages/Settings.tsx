@@ -3,6 +3,7 @@ import { can, cmd, type Role } from "../api";
 import { useT } from "../i18n-context";
 import { UsersPanel } from "../components/UsersPanel";
 import { WebMidiRelayPanel } from "../components/WebMidiRelayPanel";
+import { TapTempoPanel } from "../components/TapTempoPanel";
 import { RolesPanel } from "../components/RolesPanel";
 import { ActivityPanel, OnlinePanel } from "../components/ActivityPanel";
 import { jumpTo } from "../util";
@@ -379,6 +380,7 @@ export function SettingsPage({ role }: { role: Role }): ReactElement {
       <nav className="jump" aria-label={t.onThisPage}>
         {showSettings && <a href="#settings-output" onClick={(e) => jumpTo(e, "settings-output")}>{t.output}</a>}
         {admin && <a href="#settings-web-midi" onClick={(e) => jumpTo(e, "settings-web-midi")}>{t.webMidiRelay.title}</a>}
+        {admin && <a href="#settings-tap-tempo" onClick={(e) => jumpTo(e, "settings-tap-tempo")}>{t.tapTempo.title}</a>}
         <a href="#settings-users" onClick={(e) => jumpTo(e, "settings-users")}>{t.users}</a>
         {admin && <a href="#settings-roles" onClick={(e) => jumpTo(e, "settings-roles")}>{t.roles}</a>}
         {showSettings && <a href="#settings-activity" onClick={(e) => jumpTo(e, "settings-activity")}>{t.activity}</a>}
@@ -556,6 +558,7 @@ export function SettingsPage({ role }: { role: Role }): ReactElement {
         </section>
       </div>}
       {admin && <WebMidiRelayPanel />}
+      {admin && <TapTempoPanel />}
       <section id="settings-users">
         <UsersPanel role={role} />
       </section>

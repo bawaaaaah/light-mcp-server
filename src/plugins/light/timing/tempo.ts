@@ -34,7 +34,17 @@ const TAP_WINDOW = 4;
 const TAP_RESET_MS = 2000;
 /** A heard beat's phase is caught up over this many beats, never by a jump. */
 const CATCH_UP_BEATS = 2;
-const inRange = (bpm: number): boolean => bpm >= 20 && bpm <= 400;
+
+/** The tempo that can be set or followed, and the one a tap keeps to unless the machine lifts its bounds. */
+export const TEMPO_BOUNDS = { min: 20, max: 400 } as const;
+/**
+ * What a tap with its bounds lifted still keeps to, and so the widest tempo there is. Above: a step of one beat lasts
+ * 60 ms, more than two output frames at 44 Hz, and the MIDI clock out (24 a beat, 0.4 a millisecond) stays far from its
+ * stall rule and from what a DIN cable carries; two taps under 60 ms apart are a bounce. Below: the arrival frame of
+ * `strictBounds` (ten minutes ahead) still lies past a glide of 64 beats.
+ */
+export const UNBOUNDED_TAP_BOUNDS = { min: 10, max: 1000 } as const;
+const inRange = (bpm: number, bounds: { min: number; max: number } = TEMPO_BOUNDS): boolean => bpm >= bounds.min && bpm <= bounds.max;
 
 export class TempoClock {
   private source: TempoSource = "manual";
@@ -49,7 +59,11 @@ export class TempoClock {
   /** audio: a slightly faster or slower pace until `untilMs`, catching up the music's beats. */
   private nudge: { untilMs: number; bpm: number } | undefined;
 
-  constructor(private readonly now: () => number = () => performance.now()) {
+  /** `tapUnbounded`: the machine's setting, read at each tap. */
+  constructor(
+    private readonly now: () => number = () => performance.now(),
+    private readonly tapUnbounded: () => boolean = () => false,
+  ) {
     this.anchor.atMs = now();
   }
 
@@ -66,13 +80,17 @@ export class TempoClock {
     if (this.source === "midi") this.source = "manual";
   }
 
-  /** The tempo of the last taps; null while it cannot be told: one tap only, or a tap putting it past 20..400 BPM (a bounce), the tempo then left as it is. */
+  /**
+   * The tempo of the last taps; null while it cannot be told: one tap only, or a tap putting it past the tap's bounds
+   * (20..400 BPM, a bounce; 10..1000 with them lifted), the tempo then left as it is.
+   */
   tap(): number | null {
     const t = this.now();
-    if (this.taps.length && t - this.taps[this.taps.length - 1]! > TAP_RESET_MS) this.taps = [];
+    const unbounded = this.tapUnbounded();
+    if (this.taps.length && t - this.taps[this.taps.length - 1]! > this.tapResetMs(unbounded)) this.taps = [];
     const taps = [...this.taps, t].slice(-(TAP_WINDOW + 1));
     const bpm = taps.length < 2 ? undefined : (60000 * (taps.length - 1)) / (t - taps[0]!);
-    if (bpm !== undefined && !inRange(bpm)) return null; // not counted: the next tap is timed from those before
+    if (bpm !== undefined && !inRange(bpm, unbounded ? UNBOUNDED_TAP_BOUNDS : TEMPO_BOUNDS)) return null; // not counted: the next tap is timed from those before
     this.taps = taps;
     if (bpm === undefined) return null;
     this.reanchor();
@@ -80,6 +98,16 @@ export class TempoClock {
     this.source = "tap";
     this.anchor = { atMs: t, beats: Math.ceil(this.anchor.beats) }; // a tap lands on a beat
     return this.manualBpm;
+  }
+
+  /**
+   * The pause after which a tap starts a new series. With the bounds lifted, a slow tempo needs longer than two
+   * seconds: the slowest beat after a first tap, then twice the series' own spacing.
+   */
+  private tapResetMs(unbounded: boolean): number {
+    if (!unbounded) return TAP_RESET_MS;
+    if (this.taps.length < 2) return 60000 / UNBOUNDED_TAP_BOUNDS.min;
+    return Math.max(TAP_RESET_MS, (2 * (this.taps[this.taps.length - 1]! - this.taps[0]!)) / (this.taps.length - 1));
   }
 
   /**

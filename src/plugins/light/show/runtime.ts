@@ -50,6 +50,7 @@ import type { Bounds, Point3, TargetHold } from "../venue/target-aim.js";
 import { hardenLock, lockOf, lockState, type HeadFlips, type MotionLockState } from "./motion-lock.js";
 import { MotionController, type GoneKind, type MotionExplanation, type MotionRun } from "./motion-controller.js";
 import { exitProgress, faderByte, faderTravel, played, seedOf, type TempoSource } from "./runtime-pure.js";
+import { TEMPO_BOUNDS, UNBOUNDED_TAP_BOUNDS } from "../timing/tempo.js";
 import { say } from "../../../core/lang.js";
 import { ANSWERING_ORIGINS, CommandError } from "../commands/registry.js";
 
@@ -61,6 +62,9 @@ export const PANIC_UNDO_MS = 60_000;
 
 /** strictBounds: the frame the heads' speed is first measured from lies one output frame (44 Hz) before the first sample. */
 const STRICT_FRAME_MS = 23;
+/** strictBounds: the first seconds of a launch are played, a frame this often — closer past the tempo this spacing was set for, so that no more beats pass between two frames. */
+const STRICT_WINDOW_MS = 4000;
+const STRICT_STEP_MS = 200;
 /** strictBounds: how far ahead the arrival frame is played — past the longest fade and the longest glide (64 beats at a slow tempo). */
 const STRICT_ARRIVAL_MS = 600_000;
 
@@ -2259,6 +2263,11 @@ export class ShowRuntime {
     });
   }
 
+  /** The tempo now, read without moving the clock. */
+  tempoBpm(): number {
+    return (this.tempo.peek?.() ?? this.tempo.state()).bpm ?? FALLBACK_BPM;
+  }
+
   /**
    * What would bound a look on its launch, among the rules that refuse or ask rather than clamp
    * (`onViolation`): its first four seconds are played in memory, with what plays now, and compared
@@ -2306,11 +2315,15 @@ export class ShowRuntime {
         this.venue.toDmx(sent, before, new Map(wheels), { now: t0, merge: this.settings.looksMerge });
         eachFixture(before, (r, buf) => (applySpeeds(speedRules, r, buf, t0 - STRICT_FRAME_MS, speeds, zoneById), []));
       }
-      for (let k = 0; k < 20; k++) {
+      // capped at the widest tempo there is: a MIDI clock arriving in a burst reads as hundreds of thousands of BPM for
+      // a tick, and the check would hold the engine for as many frames
+      const step = STRICT_STEP_MS * Math.min(1, TEMPO_BOUNDS.max / Math.min(bpm ?? 120, UNBOUNDED_TAP_BOUNDS.max));
+      for (let k = 0; k * step < STRICT_WINDOW_MS - 1e-6; k++) {
+        const at = k * step;
         const sampled = blank();
-        this.compose(sampled, t0 + k * 200, b0 + (k * 0.2 * (bpm ?? 120)) / 60, wheels, run);
+        this.compose(sampled, t0 + at, b0 + ((at / 1000) * (bpm ?? 120)) / 60, wheels, run);
         this.motion.ownCourse(run); // the frames after the first follow the layer's own course
-        eachFixture(sampled, (r, buf) => [...applyRules(strict, r, buf, zoneById), ...(speedRules.length ? applySpeeds(speedRules, r, buf, t0 + k * 200, speeds, zoneById) : [])]);
+        eachFixture(sampled, (r, buf) => [...applyRules(strict, r, buf, zoneById), ...(speedRules.length ? applySpeeds(speedRules, r, buf, t0 + at, speeds, zoneById) : [])]);
       }
       // and where everything lands: one frame once every fade and every glide is over, so that a long glide towards
       // a forbidden position is bounded too (not its speed: no time is measured across that leap)

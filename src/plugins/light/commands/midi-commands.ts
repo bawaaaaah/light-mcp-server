@@ -54,8 +54,15 @@ const WebMidiRelayFields = z.strictObject({
   ratePerSecond: relayInteger(WEB_MIDI_RELAY_BOUNDS.ratePerSecond),
   burst: relayInteger(WEB_MIDI_RELAY_BOUNDS.burst),
   stopOnForbidden: z.boolean(),
+  uncappedFlood: z.boolean(),
 });
-export const WebMidiRelaySchema = WebMidiRelayFields.prefault(DEFAULT_WEB_MIDI_RELAY);
+// the default belongs to the stored form only: on the command's partial one it would lower the flag at every other change
+export const WebMidiRelaySchema = WebMidiRelayFields.extend({ uncappedFlood: z.boolean().default(false) }).prefault(DEFAULT_WEB_MIDI_RELAY);
+
+/** The machine's tap tempo setting (light-config.ts). */
+export interface TempoPolicy {
+  unboundedTap: boolean;
+}
 
 export interface MidiServices {
   /** The last MIDI messages and what each did. */
@@ -71,6 +78,8 @@ export interface MidiServices {
   selectProfile: (name: string) => Promise<void>;
   saveProfile: (name: string, profile: MidiProfile) => Promise<void>;
   portLoss: () => PortLoss;
+  tempoPolicy: () => TempoPolicy;
+  setTempoPolicy: (policy: TempoPolicy) => Promise<TempoPolicy>;
   webMidiRelay: () => WebMidiRelayPolicy;
   setWebMidiRelay: (patch: Partial<WebMidiRelayPolicy>) => Promise<WebMidiRelayPolicy>;
   /** Web MIDI requests (batches) dropped past their rate since the server started. */
@@ -117,7 +126,7 @@ export function registerMidiCommands(reg: CommandRegistry, s: MidiServices): voi
     name: "midi.web.configure",
     title: "Configurer le relais Web MIDI",
     titleEn: "Configure Web MIDI relay",
-    description: "Updates machine-wide browser MIDI batching, per-connection rate and burst, and whether to stop relaying on HTTP 403.",
+    description: "Updates machine-wide browser MIDI batching, per-connection rate and burst, and whether to stop relaying on HTTP 403. uncappedFlood (off by default) lifts the ceiling past which a flooding connection is closed: excess batches are then only dropped.",
     right: "auth:admin",
     origins: ANSWERING_ORIGINS,
     changes: ["machine"],
@@ -457,11 +466,38 @@ export function registerMidiCommands(reg: CommandRegistry, s: MidiServices): voi
     titleEn: "Tap tempo",
     hints: "",
     changes: ["playback"],
-    description: "Tap tempo: call on each beat; returns the BPM once two taps are in. A tap putting it past 20..400 BPM (a bounce) is not counted: null, the tempo left as it is.",
+    description: "Tap tempo: call on each beat; returns the BPM once two taps are in. A tap putting it past 20..400 BPM (a bounce) is not counted: null, the tempo left as it is. An administrator may widen the tap to 10..1000 BPM (tempo.configure).",
     right: "commands:tempo",
     profiles: ["live"],
     schema: z.object({}),
     run: () => ({ bpm: s.tempo.tap() }),
+  });
+
+  reg.register({
+    name: "tempo.policy",
+    title: "Réglage du tap tempo",
+    titleEn: "Tap tempo setting",
+    description: "Reads the machine's tap tempo setting: unboundedTap, whether the tap goes past 20..400 BPM.",
+    right: "authenticated",
+    origins: ANSWERING_ORIGINS,
+    readOnly: true,
+    schema: z.object({}),
+    run: () => s.tempoPolicy(),
+  });
+
+  reg.register({
+    name: "tempo.configure",
+    title: "Configurer le tap tempo",
+    titleEn: "Configure the tap tempo",
+    description:
+      "Machine setting, off by default: unboundedTap lets the tap tempo go from 10 to 1000 BPM instead of 20..400. Only the tap: a tempo set or followed keeps to 20..400. The rules of the output still apply; the show check's flash warning follows a tempo past 400.",
+    right: "auth:admin",
+    origins: ANSWERING_ORIGINS,
+    changes: ["machine"],
+    hints: "I",
+    profiles: ["setup"],
+    schema: z.object({ unboundedTap: z.boolean() }),
+    run: (policy) => s.setTempoPolicy(policy),
   });
 
   reg.register({

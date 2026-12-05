@@ -405,6 +405,19 @@ describe("pitch bend through the plugin", () => {
     expect(journal[0]).to.deep.include({ port, source: "web", msg: { type: "release", cause: "mapping" } });
   });
 
+  it("keeps the ceiling of the lossy relay unless an administrator lifts it, a stored config without the setting included", async () => {
+    let stored: unknown = { discovery: false, output: { routes: [] }, osc: { enabled: false }, os2l: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } }, webMidiRelay: { batchWindowMs: 15, ratePerSecond: 400, burst: 800, stopOnForbidden: true } } };
+    const config = { get: () => stored, set: async (v: unknown) => void (stored = v) };
+    const start = () => new LightPlugin({ eventBus: new EventBus(), config, dataRoot: join(mkdtempSync(join(tmpdir(), "light-uncapped-")), "data"), midiNative: null } as never);
+    const plugin = start();
+    expect(plugin.liveLossyLimits()).to.include({ uncappedFlood: false });
+    await plugin.commands.invoke("midi.web.configure", { uncappedFlood: true }, systemContext("ui"));
+    expect(plugin.liveLossyLimits()).to.include({ uncappedFlood: true, ratePerSecond: 400 });
+    // changing another field leaves it as it is
+    expect(await plugin.commands.invoke("midi.web.configure", { ratePerSecond: 500 }, systemContext("ui"))).to.include({ uncappedFlood: true, ratePerSecond: 500 });
+    expect(start().liveLossyLimits()).to.include({ uncappedFlood: true, ratePerSecond: 500 });
+  });
+
   it("restores port loss and the admin relay policy from machine config", async function () {
     this.timeout(10_000);
     let stored: unknown = { discovery: false, output: { routes: [] }, osc: { enabled: false }, os2l: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } };
@@ -415,7 +428,7 @@ describe("pitch bend through the plugin", () => {
       return (name: string, args: unknown = {}, ctx = systemContext("ui")) => plugin.commands.invoke(name, args, ctx);
     };
     const run = start();
-    const defaults = { batchWindowMs: 15, ratePerSecond: 400, burst: 800, stopOnForbidden: true };
+    const defaults = { batchWindowMs: 15, ratePerSecond: 400, burst: 800, stopOnForbidden: true, uncappedFlood: false };
     expect(await run("midi.status")).to.have.deep.property("webMidiRelay", defaults);
     expect(await run("midi.web.policy", {}, { origin: "ui", can: (right) => right === "authenticated" })).to.deep.equal(defaults);
     const next = { ...defaults, batchWindowMs: 30, stopOnForbidden: false };

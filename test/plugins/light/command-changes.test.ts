@@ -127,7 +127,7 @@ describe("what a command changes, measured (T45)", () => {
       playback: JSON.stringify([plugin.runtime.activeLooks(), await run("song.state"), ((await run("tempo.get")) as { bpm: number }).bpm]),
       motion: (await read("position.list")) + JSON.stringify(state.motionLock),
       output: JSON.stringify([state.blackout, state.parked, plugin.engine.parked(1)]),
-      machine: JSON.stringify([plugin.router.getConfig(), ((await run("midi.status")) as { webMidiRelay: unknown }).webMidiRelay]),
+      machine: JSON.stringify([plugin.router.getConfig(), ((await run("midi.status")) as { webMidiRelay: unknown }).webMidiRelay, await plugin.commands.invoke("tempo.policy", {}, systemContext("ui"))]),
     };
   };
 
@@ -135,7 +135,7 @@ describe("what a command changes, measured (T45)", () => {
   const measure = async (name: string, args: unknown = {}): Promise<Domain[]> => {
     const before = await observe();
     const reloadsBefore = reloads;
-    if (name === "midi.web.configure") await plugin.commands.invoke(name, args, systemContext("ui"));
+    if (name === "midi.web.configure" || name === "tempo.configure") await plugin.commands.invoke(name, args, systemContext("ui"));
     else await run(name, args);
     const after = await observe();
     const changed = (Object.keys(after) as Domain[]).filter((d) => after[d] !== before[d]);
@@ -357,6 +357,7 @@ describe("what a command changes, measured (T45)", () => {
     ["song.follow", { on: false }],
     ["tempo.set", { bpm: 98 }],
     ["tempo.tap", {}],
+    ["tempo.configure", { unboundedTap: true }],
     ["export.mid", { song: "chant", inline: true }],
     ["export.download", { kind: "midi", args: { song: "chant" } }],
     ["midi.mapping.put", () => ({ mapping: { id: "n1", input: { type: "note", channel: 1, number: 40 }, on: { command: "look.go", args: { id: ids.look0 } } } })],
@@ -451,7 +452,7 @@ describe("what a command changes, measured (T45)", () => {
         await setup?.();
         const given = typeof args === "function" ? await (args as () => unknown)() : args;
         const changed = await measure(name, given);
-        if (name === "midi.web.configure") expect(changed, name).to.deep.equal(["machine"]);
+        if (name === "midi.web.configure" || name === "tempo.configure") expect(changed, name).to.deep.equal(["machine"]);
         if (name === "venue.fixture.move") expect(changed, name).to.include("patch");
         if (name === "position.nudge") {
           expect(changed, name).to.deep.equal(["motion"]);

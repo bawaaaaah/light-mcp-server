@@ -7,6 +7,7 @@
 import { z } from "zod";
 import { projectedGobo } from "../venue/gobo-projection.js";
 import type { GoboImageKey } from "../venue/gobo-image.js";
+import { UNBOUNDED_TAP_BOUNDS } from "../timing/tempo.js";
 import type { Zone } from "../venue/stage.js";
 import type { LiveBeam, Venue } from "../venue/venue.js";
 
@@ -19,7 +20,7 @@ export const LookFramesWindowSchema = z
     from: z.number().min(0).max(86_400).default(0).describe("seconds after the launch of the first frame"),
     span: z.number().min(0).max(30).default(4).describe("seconds the window lasts"),
     step: z.number().min(0.02).max(5).default(0.1).describe("seconds between two frames"),
-    bpm: z.number().min(20).max(400).optional().describe("the tempo to time the frames at (the reply's `bpm`, kept until the start again); the clock's when absent"),
+    bpm: z.number().min(UNBOUNDED_TAP_BOUNDS.min).max(UNBOUNDED_TAP_BOUNDS.max).optional().describe("the tempo to time the frames at (the reply's `bpm`, kept until the start again); the clock's when absent"),
     at: z.number().min(0).max(86_400).optional().describe("mode live: the seconds since the launch the viewer is at (the launch is put that long ago); `from` when absent"),
   })
   .refine((w) => Math.floor(w.span / w.step + 1e-9) + 1 <= LOOK_FRAMES_MAX, { message: `at most ${LOOK_FRAMES_MAX} frames: a longer step or a shorter span` });

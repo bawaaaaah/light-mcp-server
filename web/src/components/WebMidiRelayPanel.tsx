@@ -7,7 +7,9 @@ import { useWebMidiPolicy, webMidiPolicy } from "../web-midi-policy";
 
 const fields = ["batchWindowMs", "ratePerSecond", "burst"] as const;
 type NumberField = (typeof fields)[number];
-type Draft = Partial<Record<NumberField, string>> & { stopOnForbidden?: boolean };
+const toggles = ["stopOnForbidden", "uncappedFlood"] as const;
+type Toggle = (typeof toggles)[number];
+type Draft = Partial<Record<NumberField, string>> & Partial<Record<Toggle, boolean>>;
 
 export function WebMidiRelayPanel(): ReactElement {
   const t = useT();
@@ -35,7 +37,10 @@ export function WebMidiRelayPanel(): ReactElement {
       const value = draft[field];
       if (value !== undefined && Number(value) !== policy[field]) patch[field] = Number(value);
     }
-    if (draft.stopOnForbidden !== undefined && draft.stopOnForbidden !== policy.stopOnForbidden) patch.stopOnForbidden = draft.stopOnForbidden;
+    for (const field of toggles) {
+      const value = draft[field];
+      if (value !== undefined && value !== policy[field]) patch[field] = value;
+    }
   }
   const changed = Object.keys(patch).length > 0;
 
@@ -71,10 +76,13 @@ export function WebMidiRelayPanel(): ReactElement {
               </div>
             ))}
           </div>
-          <p><label>
-            <input type="checkbox" disabled={busy} checked={draft.stopOnForbidden ?? policy.stopOnForbidden}
-              onChange={(e) => change("stopOnForbidden", e.target.checked === policy.stopOnForbidden ? undefined : e.target.checked)} /> {t.webMidiRelay.stopOnForbidden}
-          </label></p>
+          {toggles.map((field) => (
+            <p key={field}><label>
+              <input type="checkbox" disabled={busy} checked={draft[field] ?? policy[field]} aria-describedby={field === "uncappedFlood" ? "relay-uncapped-help" : undefined}
+                onChange={(e) => change(field, e.target.checked === policy[field] ? undefined : e.target.checked)} /> {t.webMidiRelay[field]}
+            </label></p>
+          ))}
+          <p id="relay-uncapped-help" className="hint">{t.webMidiRelay.uncappedFloodHelp}</p>
           <div className="row">
             <button className="primary" type="submit" disabled={busy || !changed}>{t.save}</button>
             {saved && <span role="status">{t.webMidiRelay.saved}</span>}

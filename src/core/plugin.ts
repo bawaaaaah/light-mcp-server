@@ -92,8 +92,11 @@ export interface McpPlugin {
    * ws-hub.ts `lossyCeiling`). Read once at startup.
    */
   liveLossyRoutes?(): readonly string[];
-  /** Read for each request, including on existing connections. Defaults to 400 requests/s with a burst of 800. */
-  liveLossyLimits?(): { ratePerSecond: number; burst: number };
+  /**
+   * Read for each request, including on existing connections. Defaults to 400 requests/s with a burst of 800.
+   * `uncappedFlood`: a flood is only dropped, however far past the rate, never closing the connection.
+   */
+  liveLossyLimits?(): { ratePerSecond: number; burst: number; uncappedFlood?: boolean };
   /** A request to a lossy route dropped (its rate exceeded), for the plugin to count and show. */
   liveRequestDropped?(route: string, connectionId: string): void;
 }

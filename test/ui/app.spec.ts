@@ -8718,6 +8718,9 @@ test("Web MIDI: an administrator saves the relay policy and an open browser appl
     await expect(rate).toHaveValue("400");
     await expect(burst).toHaveValue("800");
     await expect(stop).toBeChecked();
+    const uncapped = panel.getByRole("checkbox", { name: /Lever le plafond/ });
+    await expect(uncapped).not.toBeChecked();
+    await uncapped.check();
     await panel.screenshot({ path: "test-results/web-midi-admin-desktop.png" });
     await admin.setViewportSize({ width: 390, height: 844 });
     await expect(panel).toBeVisible();
@@ -8735,7 +8738,7 @@ test("Web MIDI: an administrator saves the relay policy and an open browser appl
     await expect(panel.getByRole("status")).toHaveText("Réglage enregistré");
     await read;
     expect(await api(admin, "midi.status")).toMatchObject({
-      webMidiRelay: { batchWindowMs: 40, ratePerSecond: 501, burst: 901, stopOnForbidden: false },
+      webMidiRelay: { batchWindowMs: 40, ratePerSecond: 501, burst: 901, stopOnForbidden: false, uncappedFlood: true },
     });
     await playWebMidi(page, [[0x90, 40, 100], [0x90, 41, 100], [0xb0, 7, 100]]);
     await expect(alert).toContainText("Le relais reprend après une courte pause.");
@@ -8750,7 +8753,7 @@ test("Web MIDI: an administrator saves the relay policy and an open browser appl
     await expect(alert).toHaveCount(0);
     await relay.uncheck();
   } finally {
-    await api(admin, "midi.web.configure", { batchWindowMs: 15, ratePerSecond: 400, burst: 800, stopOnForbidden: true });
+    await api(admin, "midi.web.configure", { batchWindowMs: 15, ratePerSecond: 400, burst: 800, stopOnForbidden: true, uncappedFlood: false });
     await admin.close();
   }
 });

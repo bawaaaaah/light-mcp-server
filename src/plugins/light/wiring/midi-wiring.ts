@@ -60,6 +60,8 @@ export interface MidiWiringDeps {
   /** The MIDI profiles and the active one. */
   config: ConfigSection<"midi">;
   configureWebMidi: ConfigCell["configureWebMidi"];
+  /** The tap tempo's machine setting. */
+  tempoConfig: ConfigSection<"tempo">;
   /** Test seam: no native MIDI. */
   midiNative?: null;
   publish: (type: string, payload: unknown) => void;
@@ -136,6 +138,12 @@ export class MidiWiring {
         config.put({ ...midi, profiles: { ...midi.profiles, [name]: profile } });
         if (name === config.get().active) await this.changeProfile();
         await config.save();
+      },
+      tempoPolicy: () => deps.tempoConfig.get(),
+      setTempoPolicy: async (policy) => {
+        deps.tempoConfig.put(policy);
+        await deps.tempoConfig.save();
+        return policy;
       },
       webMidiRelay: () => config.get().webMidiRelay,
       setWebMidiRelay: deps.configureWebMidi,

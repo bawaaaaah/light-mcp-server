@@ -5,6 +5,7 @@
 import { z } from "zod";
 import type { CommandRegistry } from "./registry.js";
 import type { IntentionStores } from "./design-commands.js";
+import { TEMPO_BOUNDS } from "../timing/tempo.js";
 import type { ShowRuntime } from "../show/runtime.js";
 import type { Collection } from "../data/store.js";
 import { mappingInputKey, type Mapping } from "../midi/mapping.js";
@@ -444,8 +445,10 @@ export function registerShowLint(reg: CommandRegistry, { runtime, songs, mapping
         }
         if (blind.size) warn(say(`règle ${rule.id}`, `rule ${rule.id}`), say(`Hz max sans effet sur ${[...blind].join(", ")} : leur définition ne donne pas les fréquences du strobe ; les borner par une valeur max`, `Hz max has no effect on ${[...blind].join(", ")}: their definition gives no strobe frequencies; bound them with a max value`));
       }
-      // photosensitive safety (WCAG 2.3.1): a look timed in beats flashes fastest on the show's fastest song
-      const bpm = Math.max(120, ...songs.list().map((x) => x.bpm ?? 0));
+      // photosensitive safety (WCAG 2.3.1): a look timed in beats flashes fastest on the show's fastest song, or on a
+      // tempo tapped past what a song can hold
+      const tapped = runtime.tempoBpm();
+      const bpm = Math.max(120, ...songs.list().map((x) => x.bpm ?? 0), tapped > TEMPO_BOUNDS.max ? Math.round(tapped) : 0);
       for (const l of runtime.looks.list()) {
         let steps;
         try {

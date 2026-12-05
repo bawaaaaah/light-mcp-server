@@ -66,6 +66,8 @@ export const LightConfigSchema = z.object({
       advertise: z.boolean().default(true),
     })
     .prefault({}),
+  /** The tap tempo: `unboundedTap` lifts its 20..400 BPM bounds (timing/tempo.ts `UNBOUNDED_TAP_BOUNDS`). */
+  tempo: z.object({ unboundedTap: z.boolean().default(false) }).prefault({}),
   /** AbleSet (setlist for Ableton Live) followed over OSC: off until the desk turns it on. */
   ableset: z.object({ enabled: z.boolean().default(false), host: z.string().default("127.0.0.1"), port: z.number().int().min(1).max(65535).default(39051) }).prefault({}),
 });
