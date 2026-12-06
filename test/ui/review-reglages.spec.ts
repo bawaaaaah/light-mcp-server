@@ -165,12 +165,13 @@ test("midi: deleting a mapping asks first and keeps it when declined", async ({ 
     await openPage(page, "MIDI");
     const edit = page.getByRole("button", { name: /Suppression test/ }).first();
     await edit.click();
-    const dialog = page.getByRole("dialog");
+    const dialog = page.getByRole("dialog", { name: /^Modifier/ }); // the editor, not the question over it
     const questions: string[] = [];
     onceDialog(page, (d) => { questions.push(d.message()); return d.dismiss(); });
     await dialog.getByRole("button", { name: "Supprimer" }).click();
     await expect.poll(() => questions.length).toBe(1);
     expect(questions[0]).toBe("Supprimer « Suppression test » ?");
+    await expect(page.locator(".ask-confirm")).toHaveCount(0); // heard is not yet answered: the next watcher waits for a new one
     expect(((await api(page, "midi.mapping.list")) as { id: string }[]).some((m) => m.id === "del-ask")).toBe(true);
     onceDialog(page, (d) => d.accept());
     await dialog.getByRole("button", { name: "Supprimer" }).click();
