@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { request as pwRequest, type APIRequestContext, type Download, type Locator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
+import { request as pwRequest, type APIRequestContext, type Download, type Locator, type Page, type Request, type Route, type WebSocketRoute } from "@playwright/test";
 import { expect, pauseClock, test as base } from "./fixtures.js";
 import { afterResize, OFF_CENTRE, openEditTools, openFixturePanel, openPage } from "./nav.js";
 import { command as runCommand } from "./command.js";
@@ -7298,34 +7298,28 @@ test("manual calibration: a late answer of the output state does not undo the st
   const spot = await calSetup(page);
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
-  let requested = 0;
+  const pending = new Set<Request>();
   let held = 0;
-  let delivered = 0;
-  let received = 0; // the answers the browser has received
   try {
     await asDesk(page, "output.standby", { on: false });
-    await openPage(page, "Lieu"); // the page's own read of /state is made before the route exists: only the panel's is held
-    // every read answers « live » (stale by construction: the standby comes right after) and is held back
+    await expect(page.locator("header.top .dot.ok")).toBeVisible(); // the panel reads over HTTP only with the control link up
+    // Calibration mounts inside the closed details on entering Lieu. Hold its read and the venue's own read.
     await page.route("**/api/plugins/light/state", async (route) => {
-      requested++;
+      pending.add(route.request());
       const answer = await route.fetch();
       const body = (await answer.json()) as Record<string, unknown>;
       held++;
       await gate;
-      await route.fulfill({ response: answer, json: { ...body, standby: false } }); // a failure surfaces: the test fails
-      delivered++;
+      await route.fulfill({ response: answer, json: { ...body, standby: false } });
     });
-    page.on("response", (r) => {
-      if (r.url().endsWith("/api/plugins/light/state")) received++;
-    });
+    page.on("requestfinished", (request) => pending.delete(request));
     const box = await calOpenManual(page, { confirm: false, aim: false });
-    await expect.poll(() => requested).toBeGreaterThanOrEqual(1);
-    await expect.poll(() => held).toBe(requested); // the panel's read is out, and held
+    await expect.poll(() => held).toBeGreaterThanOrEqual(1);
+    await expect.poll(() => pending.size - held).toBe(0); // every intercepted read has its live answer
     await asDesk(page, "output.standby", { on: true }); // the event comes first
     await expect(box.getByTestId("cal-output")).toContainText("Sortie en veille");
     release(); // the stale « live » answers arrive after it
-    await expect.poll(() => delivered).toBe(requested);
-    await expect.poll(() => received).toBe(requested); // the browser has them
+    await expect.poll(() => pending.size).toBe(0); // the browser has finished receiving those same answers
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))); // rendered
     // read once, without waiting: a later event could put the right text back and hide the stale write
     expect(await box.getByTestId("cal-output").innerText()).toContain("Sortie en veille");
