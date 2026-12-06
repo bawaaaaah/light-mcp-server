@@ -3,7 +3,7 @@ import { expect, test } from "./fixtures.js";
 import { openPage } from "./nav.js";
 import type { QxfDraft } from "../../src/plugins/light/venue/qxf-draft.js";
 import { command } from "./command.js";
-import { onceDialog } from "./dialogs.js";
+import { dismissQuestion, onceDialog } from "./dialogs.js";
 
 const manufacturer = "Test Migration";
 const model = "Wash report";
@@ -200,9 +200,8 @@ test("maps a renamed mode and keeps the draft when the restoration source change
   await editor.getByRole("button", { name: "Revenir au brouillon" }).click();
   await expect(notes).toHaveValue("Brouillon local");
   await expect(undo).toBeDisabled();
-  onceDialog(page, async (dialog) => { await dialog.dismiss(); });
   await reload.click();
-  await expect(page.locator(".ask-confirm")).toHaveCount(0);
+  await dismissQuestion(page);
   await expect(notes).toHaveValue("Brouillon local");
   onceDialog(page, async (dialog) => { await dialog.accept(); });
   await reload.click();

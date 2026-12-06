@@ -6,7 +6,7 @@ import { parseQxf } from "../../src/plugins/light/venue/qxf-import.js";
 import type { WheelOverrides } from "../../src/plugins/light/venue/overrides.js";
 import type { QxfDraft } from "../../src/plugins/light/venue/qxf-draft.js";
 import { command as rawCommand, trackLibrary, type LibraryScenario } from "./command.js";
-import { onceDialog } from "./dialogs.js";
+import { dismissQuestion, onceDialog } from "./dialogs.js";
 
 const manufacturer = "Test Editor";
 const movingModel = "Lyre 16 bits";
@@ -412,9 +412,8 @@ test("keeps legacy layout for a note edit and reopens a concurrently changed sou
   await expect(notes).toHaveValue("Mon brouillon local");
   await expect(preview).toBeDisabled();
   const reload = editor.getByRole("button", { name: "Rouvrir la définition" });
-  onceDialog(page, (dialog) => void dialog.dismiss());
   await reload.click();
-  await expect(page.locator(".ask-confirm")).toHaveCount(0);
+  await dismissQuestion(page);
   await expect(notes).toHaveValue("Mon brouillon local");
   onceDialog(page, (dialog) => void dialog.accept());
   await reload.click();
@@ -596,9 +595,8 @@ test("offers to reopen a changed simulation source and preserves the local draft
   await page.keyboard.press("Enter");
 
   await editor.getByRole("tab", { name: "Identité" }).click();
-  onceDialog(page, (dialog) => void dialog.dismiss());
   await reopen.click();
-  await expect(page.locator(".ask-confirm")).toHaveCount(0);
+  await dismissQuestion(page);
   await expect(notes).toHaveValue("Brouillon à conserver");
   onceDialog(page, (dialog) => void dialog.accept());
   await reopen.click();

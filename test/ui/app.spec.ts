@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { request as pwRequest, type APIRequestContext, type Download, type Locator, type Page, type Route, type WebSocketRoute } from "@playwright/test";
-import { expect, test as base } from "./fixtures.js";
+import { expect, pauseClock, test as base } from "./fixtures.js";
 import { afterResize, OFF_CENTRE, openEditTools, openFixturePanel, openPage } from "./nav.js";
 import { command as runCommand } from "./command.js";
-import { discardDraft, onceDialog, onDialog, pressYes } from "./dialogs.js";
+import { discardDraft, dismissQuestion, onDialog, onceDialog, pressYes } from "./dialogs.js";
 
 /** The UI test server's port, as playwright.config.ts starts it (UI_PORT, 8799 by default). */
 const PORT = Number(process.env.UI_PORT ?? 8799);
@@ -177,7 +177,7 @@ async function leaveEdit(page: Page): Promise<void> {
     // with nothing changed no question comes: the watcher is stopped once the mode is left, not left waiting for a later question
     await expect(page.getByRole("button", { name: "Quitter sans enregistrer" })).toHaveCount(0);
   } finally {
-    cancel();
+    await cancel();
   }
 }
 
@@ -875,7 +875,9 @@ const strip = (sheet: Locator) => sheet.locator(".preview.plain .cell").evaluate
 
 /** A probe under the Launch button of the open sheet, counting the presses that reach it (the sheet is above it, then gone). */
 async function probeUnderLaunch(page: Page, panic = false): Promise<{ x: number; y: number }> {
-  const box = (await page.getByRole("dialog", { name: /Aperçu avant lancement/ }).getByRole("button", { name: "Lancer" }).boundingBox())!;
+  const sheet = page.getByRole("dialog", { name: /Aperçu avant lancement/ });
+  await expect(sheet.locator(".look-peek")).toBeVisible(); // loading the preview moves the launch button
+  const box = (await sheet.getByRole("button", { name: "Lancer" }).boundingBox())!;
   // as a string, like the other scripts of this file: the server's typecheck has no DOM types
   await page.evaluate(`(() => {
     const b = ${JSON.stringify(box)};
@@ -900,20 +902,24 @@ test("preview before launch: the second tap of a double tap on Lancer does not r
   const ctx = await browser.newContext({ hasTouch: true, viewport: { width: 820, height: 1180 }, baseURL: `http://127.0.0.1:${PORT}`, locale: "fr-FR" });
   const page = await ctx.newPage();
   const errors = watchErrors(page);
+  await page.clock.install();
   await login(page);
   await api(page, "look.stopall");
+  await pauseClock(page);
   await page.locator(".dgrid .cell button", { hasText: "masks" }).first().tap();
   await expect(page.getByRole("dialog", { name: "Aperçu avant lancement : masks" })).toBeVisible();
-  await page.waitForTimeout(450);
+  await page.clock.runFor(450);
+  await expect(page.getByRole("dialog", { name: "Aperçu avant lancement : masks" }).getByRole("button", { name: "Lancer", exact: true })).toBeEnabled();
   const at = await probeUnderLaunch(page);
   await page.touchscreen.tap(at.x, at.y); // Lancer
-  await page.waitForTimeout(80);
+  await expect(page.getByRole("dialog", { name: /Aperçu avant lancement/ })).toHaveCount(0);
+  await page.clock.runFor(80);
   await page.touchscreen.tap(at.x, at.y); // the second tap, on the spot the sheet has just left
-  await page.waitForTimeout(300);
+  await page.clock.runFor(300);
   expect(await probed(page)).toBe(0); // swallowed
   const state = (await api(page, "look.list", { brief: true })) as { id: string; active: boolean }[];
   expect(state.find((l) => l.id === "masks")?.active).toBe(true); // and the look went on
-  await page.waitForTimeout(500); // the guard is over: a press at the same spot passes
+  await page.clock.runFor(500); // the guard is over: a press at the same spot passes
   await page.touchscreen.tap(at.x, at.y);
   await expect.poll(() => probed(page)).toBe(1);
   await api(page, "look.stopall");
@@ -925,14 +931,18 @@ test("preview before launch: Panic is never swallowed after the sheet closes", a
   const ctx = await browser.newContext({ hasTouch: true, viewport: { width: 820, height: 1180 }, baseURL: `http://127.0.0.1:${PORT}`, locale: "fr-FR" });
   const page = await ctx.newPage();
   const errors = watchErrors(page);
+  await page.clock.install();
   await login(page);
   await api(page, "look.stopall");
+  await pauseClock(page);
   await page.locator(".dgrid .cell button", { hasText: "masks" }).first().tap();
   await expect(page.getByRole("dialog", { name: "Aperçu avant lancement : masks" })).toBeVisible();
-  await page.waitForTimeout(450);
+  await page.clock.runFor(450);
+  await expect(page.getByRole("dialog", { name: "Aperçu avant lancement : masks" }).getByRole("button", { name: "Lancer", exact: true })).toBeEnabled();
   const at = await probeUnderLaunch(page, true); // the same probe, in a Panic cell
   await page.touchscreen.tap(at.x, at.y); // Lancer
-  await page.waitForTimeout(80);
+  await expect(page.getByRole("dialog", { name: /Aperçu avant lancement/ })).toHaveCount(0);
+  await page.clock.runFor(80);
   await page.touchscreen.tap(at.x, at.y); // at once, on Panic
   await expect.poll(() => probed(page)).toBe(1);
   await api(page, "look.stopall");
@@ -963,9 +973,11 @@ test("preview before launch: a press that starts in the sheet and ends on the ba
 
 test("preview before launch: a press on the backdrop during the guard sends the focus to the page, and Tab and Escape still belong to the sheet", async ({ page }) => {
   const errors = watchErrors(page);
+  await page.clock.install();
   await login(page);
   await page.getByRole("button", { name: "Voir avant de lancer" }).click();
   await api(page, "look.stopall");
+  await pauseClock(page);
   await page.locator(".dgrid .cell button", { hasText: "hole" }).first().click();
   const sheet = page.getByRole("dialog", { name: "Aperçu avant lancement : hole" });
   await expect(sheet).toBeVisible();
@@ -1198,10 +1210,9 @@ test("a rule that asks first: pressing a look it would bound asks, and plays on 
   await api(page, "rule.put", { rule: { id: "demande", name: "Rouge demandé", level: "show", target: { color: "red" }, max: 128, onViolation: "confirm" } });
   try {
     const active = async () => ((await api(page, "look.list")) as { id: string; active: boolean }[]).find((l) => l.id === "hole")!.active;
-    let asked = "";
-    onceDialog(page, (d) => ((asked = d.message()), void d.dismiss()));
     await page.locator(".dgrid button.look", { hasText: "hole" }).first().click();
-    await expect.poll(() => asked).toContain("Rouge demandé");
+    const asked = await dismissQuestion(page);
+    expect(asked).toContain("Rouge demandé");
     expect(await active()).toBe(false); // « Annuler »: not launched
     onceDialog(page, (d) => void d.accept());
     await page.locator(".dgrid button.look", { hasText: "hole" }).first().click();
@@ -3111,10 +3122,9 @@ test("venue: a canvas is deleted from its list after asking, and gone from venue
     const row = page.locator("li", { has: del });
     await expect(row).toHaveCount(1);
     // the question names the canvas; dismissed, it stays
-    let asked = "";
-    onceDialog(page, (d) => ((asked = d.message()), void d.dismiss()));
     await del.click();
-    await expect.poll(() => asked).toContain("Canevas test");
+    const asked = await dismissQuestion(page);
+    expect(asked).toContain("Canevas test");
     expect(await listed()).toBe(true);
     await expect(row).toHaveCount(1);
     // accepted: gone from the page and from the venue
@@ -4334,10 +4344,9 @@ test("venue: a shared venue says so, asks before deleting a fixture, and detache
   await call("venue.fixture.put", { fixture: { id: spareId, name: "Spare", manufacturer: "Test", model: "Bar 4", mode: "15 Channel", universe: 2, address: 400 } });
   restore("spare", (d) => d.call("venue.fixture.delete", { id: spareId, force: true }));
   const del = page.locator("#venue-patch tr", { hasText: "Spare" }).getByRole("button", { name: "Supprimer Spare" });
-  let asked = "";
-  onceDialog(page, (d) => ((asked = d.message()), void d.dismiss()));
   await del.click();
-  await expect.poll(() => asked).toContain("Show partagé"); // asked after show.references answered
+  const asked = await dismissQuestion(page);
+  expect(asked).toContain("Show partagé"); // asked after show.references answered
   expect(asked).toContain("Installé pour ce show");
   await expect(page.locator("#venue-patch tr", { hasText: "Spare" })).toHaveCount(1); // dismissed: kept
   onceDialog(page, (d) => void d.accept());
@@ -4423,10 +4432,9 @@ test("venue: a fixture is deleted from its menu or the ✕ through the same conf
   try {
     // from the menu: dismissed, the fixture stays; accepted, it goes, forced after the informed yes
     await page.locator("tr", { hasText: "menu-del" }).click({ button: "right" });
-    let asked = "";
-    onceDialog(page, (d) => ((asked = d.message()), void d.dismiss()));
     await page.getByRole("dialog", { name: "Réglages de l'appareil" }).getByRole("button", { name: "Supprimer", exact: true }).click();
-    await expect.poll(() => asked).toContain("fader de canaux « Fader suppression »");
+    let asked = await dismissQuestion(page);
+    expect(asked).toContain("fader de canaux « Fader suppression »");
     expect(asked).toContain("encore utilisé");
     await expect(page.locator("tr", { hasText: "menu-del" })).toHaveCount(1);
     await expect(page.getByRole("dialog", { name: "Réglages de l'appareil" })).toHaveCount(1); // cancelled: the menu stays
@@ -4465,14 +4473,13 @@ test("venue: a fixture delete refused because another show cannot be read is off
   const menu = page.getByRole("dialog", { name: "Réglages de l'appareil" });
   try {
     await page.locator("tr", { hasText: "unchecked-del" }).click({ button: "right" });
-    const asked: string[] = [];
     // first yes (the usual question), then a no to the second: nothing forced, the fixture stays
-    onceDialog(page, (d) => (asked.push(d.message()), void d.accept().then(() => onceDialog(page, (d2) => (asked.push(d2.message()), void d2.dismiss())))));
+    onceDialog(page, (d) => d.accept());
     await menu.getByRole("button", { name: "Supprimer", exact: true }).click();
-    await expect.poll(() => asked.length).toBe(2);
-    expect(asked[1]).toContain("« abime » sont illisibles");
-    expect(asked[1]).toContain("n'ont pas pu être vérifiés");
-    expect(asked[1]).not.toContain("force: true"); // the AI's wording stays out of the question
+    await expect(page.locator(".ask-confirm")).toContainText("« abime » sont illisibles");
+    const warning = await dismissQuestion(page);
+    expect(warning).toContain("n'ont pas pu être vérifiés");
+    expect(warning).not.toContain("force: true"); // the AI's wording stays out of the question
     await expect(page.locator("tr", { hasText: "unchecked-del" })).toHaveCount(1);
     expect(sent).toEqual([{ id: "unchecked-del", force: false }]);
     // yes twice: forced
@@ -4957,10 +4964,9 @@ test("venue: the fixture menu changes the DMX mode with its plan, carries channe
     await section.getByRole("button", { name: /^Pixel 9/ }).click();
     const lossy = section.getByRole("region", { name: "Passer en « Pixel »" });
     await expect(lossy.getByRole("alert")).toContainText("Program");
-    let asked = "";
-    onceDialog(page, (d) => ((asked = d.message()), void d.dismiss()));
     await lossy.getByRole("button", { name: "Appliquer" }).click();
-    await expect.poll(() => asked).toContain("Programme");
+    const asked = await dismissQuestion(page);
+    expect(asked).toContain("Programme");
     expect(asked).toContain("Perdu :");
     expect(await mode()).toBe("6 Channel"); // dismissed: nothing written
     onceDialog(page, (d) => void d.accept());
@@ -5206,10 +5212,9 @@ test("show page: undoing a mode change edited since names what was edited and as
     const undo = row.getByRole("button", { name: "↶ Défaire" });
     await expect(undo).toBeVisible();
     await expect(row).toBeVisible();
-    let asked = "";
-    onceDialog(page, (d) => ((asked = d.message()), void d.dismiss()));
     await undo.click();
-    await expect.poll(() => asked).toContain("appareil « Par retouché »");
+    const asked = await dismissQuestion(page);
+    expect(asked).toContain("appareil « Par retouché »");
     expect(await mode()).toBe("8 Channel"); // dismissed: nothing undone
     onceDialog(page, (d) => void d.accept());
     await undo.click();
@@ -5801,14 +5806,12 @@ test("venue: the fixture menu confirms reset for the exact fixture and reports t
     await page.getByRole("row").filter({ hasText: "Tête reset menu" }).press("Shift+F10");
     await expect(reset).toHaveClass(/danger/);
     await expect(menu).toContainText("pas pendant un chant");
-    let asked = "";
-    onceDialog(page, (d) => ((asked = d.message()), void d.dismiss()));
     await reset.click();
-    await expect.poll(() => asked).toContain("Tête reset menu");
+    const asked = await dismissQuestion(page);
+    expect(asked).toContain("Tête reset menu");
     expect(asked).toContain("Control : Reset all (200–255)");
     expect(asked).toContain("Reset pan/tilt (150–199)");
     expect(calls).toEqual([]);
-    await expect(page.locator(".ask-confirm")).toHaveCount(0); // answered no: the window is gone
     onceDialog(page, (d) => void d.accept());
     await reset.click();
     await expect(menu.getByRole("status").filter({ hasText: "Réinitialisation partielle (simulation)" })).toBeVisible();
@@ -8187,13 +8190,8 @@ test("group editor: nested DCAs multiply", async ({ page }) => {
   await page.screenshot({ path: "test-results/groups.png", fullPage: true });
   // a sub-group still in use: the question says where, and « no » keeps it
   await page.getByRole("button", { name: "Modifier LED bar public" }).click();
-  let question = "";
-  onceDialog(page, (d) => {
-    question = d.message();
-    void d.dismiss();
-  });
   await page.locator(".group-editor").getByRole("button", { name: "Supprimer" }).click();
-  await expect.poll(() => question).toContain("groupe « Ambiance » (sous-groupe)");
+  expect(await dismissQuestion(page)).toContain("groupe « Ambiance » (sous-groupe)");
   expect(((await api(page, "group.list")) as { id: string }[]).some((g) => g.id === "led-bar-public")).toBe(true);
   await page.locator(".group-editor").getByRole("button", { name: "Fermer", exact: true }).click();
   // edit then delete
@@ -10155,19 +10153,22 @@ test("preview before launch: Escape closes the sheet and launches nothing", asyn
 
 test("preview before launch: a double tap is blocked by the 400 ms guard and leaves the sheet open", async ({ page }) => {
   const errors = watchErrors(page);
+  await page.clock.install();
   await login(page);
   await page.getByRole("button", { name: "Voir avant de lancer" }).click();
   await api(page, "look.stopall");
+  await pauseClock(page);
   const button = page.locator(".dgrid .cell button", { hasText: "hole" }).first();
   await button.click();
   const sheet = page.getByRole("dialog", { name: "Aperçu avant lancement : hole" });
   await expect(sheet).toBeVisible();
+  await expect(sheet.locator(".look-peek")).toBeVisible();
   const box = (await sheet.getByRole("button", { name: "Lancer" }).boundingBox())!;
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
-  await page.waitForTimeout(80);
+  await page.clock.runFor(80);
   await page.mouse.click(x, y);
-  await page.waitForTimeout(100);
+  await page.clock.runFor(100);
   const active = async () => ((await api(page, "look.list", { brief: true })) as { id: string; active: boolean }[]).find((l) => l.id === "hole")!.active;
   expect(await active()).toBe(false);
   await expect(sheet).toBeVisible();
@@ -10208,35 +10209,31 @@ test("preview before launch: Blackout opens no sheet", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("preview before launch: a « À confirmer » look opens the sheet on the first press and never arms", async ({ page }) => {
+test("preview before launch: a « À confirmer » look opens the sheet on the first press and never arms", async ({ page, desk, restore }) => {
   const errors = watchErrors(page);
   await login(page);
   await page.getByRole("button", { name: "Voir avant de lancer" }).click();
   await api(page, "look.stopall");
   const cell = page.locator(".dgrid .cell", { has: page.locator("button", { hasText: "hole" }) }).first();
   const button = cell.locator("button");
+  const tab = await page.locator(".dash-top .tab.active").evaluate((el) => [...el.parentElement!.querySelectorAll(".tab")].indexOf(el));
+  const original = ((await desk.call("dashboard.list")) as TestDashboard[])[tab];
+  expect(original).toBeDefined();
+  restore("widget confirmation restored", (d) => d.call("dashboard.put", { dashboard: original }));
   await button.click({ button: "right" });
   await page.getByRole("dialog", { name: "Réglages du widget" }).getByLabel("À confirmer (deux appuis)").check();
-  try {
-    await page.keyboard.press("Escape");
-    await button.click();
-    const sheet = page.getByRole("dialog", { name: "Aperçu avant lancement : hole" });
-    await expect(sheet).toBeVisible();
-    await expect(button).not.toContainText("Appuyer encore");
-    await page.keyboard.press("Escape");
-    await api(page, "look.stopall");
-    // back to a plain button
-    await button.click({ button: "right" });
-    await page.getByRole("dialog", { name: "Réglages du widget" }).getByLabel("À confirmer (deux appuis)").uncheck();
-    await page.keyboard.press("Escape");
-    await expect.poll(async () => JSON.stringify(await api(page, "dashboard.list"))).not.toContain('"confirm"');
-  } finally {
-    await page.keyboard.press("Escape").catch(() => undefined);
-    await button.click({ button: "right" }).catch(() => undefined);
-    await page.getByRole("dialog", { name: "Réglages du widget" }).getByLabel("À confirmer (deux appuis)").uncheck().catch(() => undefined);
-    await page.keyboard.press("Escape").catch(() => undefined);
-    await expect.poll(async () => JSON.stringify(await api(page, "dashboard.list"))).not.toContain('"confirm"').catch(() => undefined);
-  }
+  await page.keyboard.press("Escape");
+  await button.click();
+  const sheet = page.getByRole("dialog", { name: "Aperçu avant lancement : hole" });
+  await expect(sheet).toBeVisible();
+  await expect(button).not.toContainText("Appuyer encore");
+  await page.keyboard.press("Escape");
+  await api(page, "look.stopall");
+  // back to a plain button
+  await button.click({ button: "right" });
+  await page.getByRole("dialog", { name: "Réglages du widget" }).getByLabel("À confirmer (deux appuis)").uncheck();
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => JSON.stringify(await api(page, "dashboard.list"))).not.toContain('"confirm"');
   expect(errors).toEqual([]);
 });
 
@@ -10294,6 +10291,7 @@ test("preview before launch: deleting the look while the sheet is open closes it
 
 test("preview before launch: freezing a flashing look shows the frozen note", async ({ page }) => {
   const errors = watchErrors(page);
+  await page.clock.install();
   await login(page);
   await api(page, "look.stopall");
   const canvas = ((await api(page, "venue.canvas.list")) as { id: string }[])[0]!.id;
@@ -10316,15 +10314,19 @@ test("preview before launch: freezing a flashing look shows the frozen note", as
     const flashBtn = page.locator(".dgrid .cell button", { hasText: "Flash" }).first();
     await expect(flashBtn).toBeVisible();
     // freeze off by default: no frozen note
+    await pauseClock(page);
     await flashBtn.click();
     const sheetOff = page.getByRole("dialog", { name: "Aperçu avant lancement : Flash" });
     await expect(sheetOff).toBeVisible();
     await expect(sheetOff.getByText("Aperçu figé : flashs rapides")).toHaveCount(0);
     // not frozen: the strip really flashes (several different colours in a third of a second)
+    await expect(sheetOff.locator(".preview.plain .cell").first()).toBeVisible();
+    await page.clock.runFor(16);
+    await expect(sheetOff.locator(".preview.plain .cell:not(.free)").first()).toHaveCSS("background-color", "rgb(255, 255, 255)");
     const seen = new Set<string>();
     for (let k = 0; k < 8; k++) {
       seen.add(await strip(sheetOff));
-      await page.waitForTimeout(50);
+      await page.clock.runFor(50);
     }
     expect(seen.size).toBeGreaterThan(1);
     await page.keyboard.press("Escape");
@@ -10336,11 +10338,11 @@ test("preview before launch: freezing a flashing look shows the frozen note", as
     await expect(sheetOn).toBeVisible();
     await expect(sheetOn.getByText("Aperçu figé : flashs rapides")).toBeVisible();
     // frozen: the same colours, whatever the time
-    await page.waitForTimeout(150); // the first render draws nothing yet; then the first step, and no other
+    await expect(sheetOn.locator(".preview.plain .cell:not(.free)").first()).toHaveCSS("background-color", "rgb(255, 255, 255)");
     const frozen = new Set<string>();
     for (let k = 0; k < 8; k++) {
       frozen.add(await strip(sheetOn));
-      await page.waitForTimeout(50);
+      await page.clock.runFor(50);
     }
     expect(frozen.size).toBe(1);
     await page.keyboard.press("Escape");
@@ -11699,22 +11701,17 @@ test("motion pad: selectors, a sub-group, mixed keyboard offsets and strongest-o
   expect(errors).toEqual([]);
 });
 
-test("motion pad: a pad without the position right has no active action", async ({ page }) => {
+test("motion pad: a pad without the position right has no active action", async ({ page, restore }) => {
   const errors = watchErrors(page);
   await login(page);
+  restore("release the pad", (desk) => desk.call("position.home", {}));
   await api(page, "position.set", { fixtures: ["spot"], pan: 0.8, tilt: 0.7 });
-  try {
-    await page.getByRole("button", { name: "Quitter" }).click();
-    await login(page, "5678");
-    const xy = page.locator(".xy").first();
-    await expect(xy.locator(".pad")).toHaveAttribute("aria-disabled", "true");
-    await expect(xy.getByRole("button", { name: "Rendre la main", exact: true })).toBeDisabled();
-    await expect(xy.getByRole("button", { name: "Retour au repos", exact: true })).toBeDisabled();
-  } finally {
-    await page.getByRole("button", { name: "Quitter" }).click();
-    await login(page);
-    await api(page, "position.home", {}).catch(() => undefined);
-  }
+  await page.getByRole("button", { name: "Quitter" }).click();
+  await login(page, "5678");
+  const xy = page.locator(".xy").first();
+  await expect(xy.locator(".pad")).toHaveAttribute("aria-disabled", "true");
+  await expect(xy.getByRole("button", { name: "Rendre la main", exact: true })).toBeDisabled();
+  await expect(xy.getByRole("button", { name: "Retour au repos", exact: true })).toBeDisabled();
   expect(errors).toEqual([]);
 });
 
@@ -13036,13 +13033,8 @@ test("named positions: the Show page lists them, a stale one offers recompute, a
     expect(renamed.values.spot!.pan).toBeCloseTo(0.3, 1);
     // used by a widget: deleting asks first, naming the use
     await api(page, "dashboard.put", { dashboard: { ...dash, widgets: [...dash.widgets, { id: "t32-w", kind: "position", target: "t32-douche", x: 0, y: 40, w: 2, h: 1 }] } });
-    let question = "";
-    onceDialog(page, (d) => {
-      question = d.message();
-      void d.dismiss();
-    });
     await douche.getByRole("button", { name: "Supprimer Douche bis T32" }).click();
-    await expect.poll(() => question).toContain("dashboard « Principal »");
+    expect(await dismissQuestion(page)).toContain("dashboard « Principal »");
     expect((await listedPositions(page)).some((p) => p.id === "t32-douche")).toBe(true);
     onceDialog(page, (d) => void d.accept());
     await douche.getByRole("button", { name: "Supprimer Douche bis T32" }).click();
@@ -13878,6 +13870,7 @@ test.describe("Show, Songs and Notes review", () => {
       });
       await recall.click();
       await expect.poll(() => asked).toMatch(/Rappeler «\s*Instantané test\s*».*état courant sera remplacé/s);
+      await expect(page.locator(".ask-confirm")).toHaveCount(0);
     };
     await confirmRecall(false);
     expect(recalls).toBe(0);

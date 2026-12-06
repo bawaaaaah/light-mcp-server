@@ -1,4 +1,4 @@
-import { onceDialog } from "./dialogs.js";
+import { dismissQuestion, onceDialog } from "./dialogs.js";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { command } from "./command.js";
@@ -262,10 +262,8 @@ test("I7, m5: leaving the edit mode with changes asks first; its buttons have na
     await page.locator(".dgrid .cell").first().click();
     await expect(page.getByRole("button", { name: "Déplacer à gauche" })).toBeVisible();
     await page.getByRole("button", { name: "Déplacer vers le bas" }).click();
-    const asked: string[] = [];
-    onceDialog(page, (d) => (asked.push(d.message()), d.dismiss()));
     await page.getByRole("button", { name: "Quitter sans enregistrer" }).click();
-    await expect.poll(() => asked.length).toBe(1);
+    await dismissQuestion(page);
     await expect(page.getByRole("button", { name: "Enregistrer", exact: true })).toBeVisible(); // still editing
     onceDialog(page, (d) => d.accept());
     await page.getByRole("button", { name: "Quitter sans enregistrer" }).click();
@@ -499,6 +497,8 @@ test("R2: in a long-press menu, a click on a label reaches its checkbox, with th
   await expect(box).toBeChecked();
   await menu.getByText("À confirmer (deux appuis)").click();
   await expect(box).not.toBeChecked();
+  // the box answers at once, the save follows: the phone must not read the dashboard before it
+  await expect.poll(async () => JSON.stringify(await desk(page, "dashboard.list"))).not.toContain('"confirm"');
   const { ctx, page: phone } = await touchPage(browser, 390, 844);
   await login(phone);
   await hold(ctx, phone, await centre(phone, ".dgrid .cell button.look"), 900);

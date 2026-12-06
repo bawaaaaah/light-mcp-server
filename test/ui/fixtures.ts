@@ -1,4 +1,4 @@
-import { expect, test as base, type Browser, type BrowserContext, type Dialog } from "@playwright/test";
+import { expect, test as base, type Browser, type BrowserContext, type Dialog, type Page } from "@playwright/test";
 
 /** What `watchNativeDialogs` gives back: the dialogs seen so far (« type: message »), and how to stop watching. */
 export interface NativeDialogWatch {
@@ -93,5 +93,10 @@ export const test = base.extend<{ nativeDialogs: string[] }, { dialogWatch: Nati
     { auto: true },
   ],
 });
+
+/** Freeze an installed clock before the gesture. Its target stays ahead even if the worker is descheduled. */
+export async function pauseClock(page: Page): Promise<void> {
+  await page.clock.pauseAt(new Date(Date.now() + test.info().timeout));
+}
 
 export { expect };

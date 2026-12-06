@@ -1,6 +1,6 @@
 import type { Locator, Page, WebSocketRoute } from "@playwright/test";
-import { expect, test } from "./fixtures.js";
-import { onceDialog } from "./dialogs.js";
+import { expect, pauseClock, test } from "./fixtures.js";
+import { dismissQuestion, onceDialog } from "./dialogs.js";
 import { openPage } from "./nav.js";
 
 test.beforeEach(async ({ page }) => {
@@ -73,6 +73,7 @@ test("OSC copy: an earlier copy's timer does not clear the table's mark", async 
   await openPage(page, "OSC");
   const status = page.locator(".osc").getByRole("status");
   const first = page.locator(".osc td button").first();
+  await pauseClock(page);
   await first.click(); // an address: its mark goes at 1.2 s
   await expect(first).toHaveText("✔"); // the first copy worked: there is a timer to outlive
   await page.clock.runFor(700);
@@ -166,12 +167,8 @@ test("midi: deleting a mapping asks first and keeps it when declined", async ({ 
     const edit = page.getByRole("button", { name: /Suppression test/ }).first();
     await edit.click();
     const dialog = page.getByRole("dialog", { name: /^Modifier/ }); // the editor, not the question over it
-    const questions: string[] = [];
-    onceDialog(page, (d) => { questions.push(d.message()); return d.dismiss(); });
     await dialog.getByRole("button", { name: "Supprimer" }).click();
-    await expect.poll(() => questions.length).toBe(1);
-    expect(questions[0]).toBe("Supprimer « Suppression test » ?");
-    await expect(page.locator(".ask-confirm")).toHaveCount(0); // heard is not yet answered: the next watcher waits for a new one
+    expect(await dismissQuestion(page)).toBe("Supprimer « Suppression test » ?");
     expect(((await api(page, "midi.mapping.list")) as { id: string }[]).some((m) => m.id === "del-ask")).toBe(true);
     onceDialog(page, (d) => d.accept());
     await dialog.getByRole("button", { name: "Supprimer" }).click();
@@ -361,7 +358,6 @@ test("console: the 512 channel view keeps its 44 px numbers apart on a tablet", 
     expect(gap.overlap).toBeLessThanOrEqual(0);
     expect(gap.overflow).toBeLessThanOrEqual(0);
   } finally {
-    await page.getByRole("radio", { name: "Canaux patchés" }).click(); // the choice is remembered
     await context.close();
   }
 });
@@ -392,11 +388,8 @@ test("midi: the delete question is typeset in English too", async ({ browser }) 
     await page.keyboard.press("Escape");
     await openPage(page, "MIDI");
     await page.getByRole("button", { name: /Review mapping/ }).click();
-    const questions: string[] = [];
-    onceDialog(page, (d) => { questions.push(d.message()); return d.dismiss(); });
-    await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
-    await expect.poll(() => questions.length).toBe(1);
-    expect(questions[0]).toBe("Delete “Review mapping”?");
+    await page.getByRole("dialog", { name: "Edit · Review mapping" }).getByRole("button", { name: "Delete" }).click();
+    expect(await dismissQuestion(page)).toBe("Delete “Review mapping”?");
   } finally {
     await api(page, "midi.mapping.delete", { id: "del-en" });
     await context.close();

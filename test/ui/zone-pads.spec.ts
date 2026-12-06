@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
-import { openPage } from "./nav.js";
+import { openFixturePanel, openPage } from "./nav.js";
 
 /**
  * T27, lots 4 and 5 (docs/specs/venue-fixtures-stage.md, « Zones » ; docs/specs/ui-dashboards.md): the aiming zones on
@@ -304,11 +304,7 @@ async function openSpotPanel(page: Page): Promise<Locator> {
   await openPage(page, "Lieu");
   await page.evaluate('document.querySelector(".stage-plan")?.scrollIntoView({ block: "center" })');
   const body = page.locator('.stage-plan g.fixture[data-fixture="spot"]').first();
-  const box = (await body.boundingBox())!;
-  for (const [fx, fy] of [[0.5, 0.5], [0.85, 0.85], [0.15, 0.15]]) {
-    await body.click({ position: { x: box.width * fx!, y: box.height * fy! }, timeout: 1500 }).catch(() => undefined);
-    if (await page.locator(".fixture-panel").isVisible()) break;
-  }
+  await openFixturePanel(page, body);
   const panel = page.locator(".fixture-panel");
   await expect(panel).toBeVisible();
   return panel;
