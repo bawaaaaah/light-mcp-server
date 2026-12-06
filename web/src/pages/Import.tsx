@@ -161,8 +161,6 @@ export function ImportPage(): ReactElement {
     ].filter(Boolean);
     setAdded((rows) => rows.map((a) => (a.retry === f ? { file: f.name, ok: true, detail: parts.join(" ; ") } : a)));
     setReplacing(null);
-    // the window gone, the keyboard goes back to the line it was about (never left on the page's body)
-    requestAnimationFrame(() => document.querySelector<HTMLElement>(`.added-definitions li[data-file="${CSS.escape(f.name)}"]`)?.focus());
     loadLibrary();
     if (xml) void propose(xml);
   };
@@ -457,6 +455,9 @@ function ReplaceDialog({ file, name = file.name, onClose, onDone }: { file: File
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const previewTitle = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (review) previewTitle.current?.focus();
+  }, [review]);
   const work = (task: () => Promise<void>) => {
     setBusy(true);
     setError("");
@@ -483,7 +484,6 @@ function ReplaceDialog({ file, name = file.name, onClose, onDone }: { file: File
     setChoosing(undefined);
     setReview({ args, applied: reviewed.options, plan: reviewed.plan });
     setOptions(reviewed.options);
-    requestAnimationFrame(() => previewTitle.current?.focus());
   };
   const request = (args: Args, applied: MigrationOptions = {}) => work(() => showPlan(args, applied));
   useEffect(() => {
@@ -518,7 +518,8 @@ function ReplaceDialog({ file, name = file.name, onClose, onDone }: { file: File
   } : undefined;
   const title = l.importReplaceTitle.replace("{file}", () => name);
   return (
-    <Modal label={title} className="narrow library-dialog" onClose={onClose}>
+    <Modal label={title} className="narrow library-dialog" onClose={onClose}
+      returnFocus={() => document.querySelector<HTMLElement>(`.added-definitions li[data-file="${CSS.escape(file.name)}"]`)}>
       <h3>{title}</h3>
       {busy && !review && !choosing && <p role="status">{t.loading}</p>}
       {choosing && <SharedSaveChoice busy={busy} title={l.importChoiceTitle} help={l.importChoiceHelp}

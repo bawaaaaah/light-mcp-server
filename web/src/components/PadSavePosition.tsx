@@ -8,7 +8,7 @@
  * none held: refused, said. A point position is never replaced by pan/tilt. A new position is « what is seen ». Saving asks
  * `show:write`: without it the button is greyed with the reason (a Live cell) or not drawn at all (the caller decides).
  */
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactElement } from "react";
 import { ApiError, cmd } from "../api";
 import { useT } from "../i18n-context";
 import type { MotionHead } from "../hooks/useMotionHeads";
@@ -83,16 +83,20 @@ function SaveWindow({ scope, whenIdle, onClose }: { scope: PadSaveScope; whenIdl
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement | null>(null);
+  const [selection, selectName] = useReducer((request: number) => request + 1, 0);
+  useLayoutEffect(() => {
+    if (selection) {
+      input.current?.focus();
+      input.current?.select();
+    }
+  }, [selection]);
   /** The free name is offered once the positions are read, never over what was typed. */
   const offered = useRef(false);
   useEffect(() => {
     if (!loaded || offered.current) return;
     offered.current = true;
     setName(nextPositionName(positions, w.padDefaultName));
-    window.requestAnimationFrame(() => {
-      input.current?.focus();
-      input.current?.select();
-    });
+    selectName();
   }, [loaded, positions, w.padDefaultName]);
   const names = scope.heads.map((h) => h.name).join(", ");
   const group = scope.group;
@@ -102,19 +106,13 @@ function SaveWindow({ scope, whenIdle, onClose }: { scope: PadSaveScope; whenIdl
     : scope.heads.length === 1
       ? w.padHeadsOne.replace("{name}", () => quoted(t, scope.heads[0]!.name))
       : w.padHeadsAll.replace("{names}", () => names);
-  /** Back to the name, all of it selected: typed over at once. */
-  const toName = () =>
-    window.requestAnimationFrame(() => {
-      input.current?.focus();
-      input.current?.select();
-    });
   /** The name is what is wrong (empty, taken by a point, no head held to replace, or declined): said on the field too. */
   const [nameWrong, setNameWrong] = useState(false);
   /** A problem with the name: said, the field marked invalid, the name selected to be typed over. */
   const wrongName = (message: string): void => {
     setProblem(message);
     setNameWrong(true);
-    toName();
+    selectName();
   };
   /** The window's name: its group, else its heads (their count beyond three). */
   const title = w.padSaveTitle.replace("{name}", () => (groupName ? quoted(t, groupName) : scope.heads.length > 3 ? w.padHeadsCount.replace("{n}", String(scope.heads.length)) : names));
@@ -183,7 +181,12 @@ function SaveWindow({ scope, whenIdle, onClose }: { scope: PadSaveScope; whenIdl
         <h3>{w.padSave}</h3>
         <label className="field">
           <span>{t.name}</span>
-          <input ref={input} value={name} aria-required="true" aria-invalid={nameWrong || undefined} onChange={(e) => (setName(e.target.value), setProblem(""), setNameWrong(false))} />
+          <input ref={input} value={name} aria-required="true" aria-invalid={nameWrong || undefined} onChange={(e) => {
+            offered.current = true;
+            setName(e.target.value);
+            setProblem("");
+            setNameWrong(false);
+          }} />
         </label>
         <p className="hint" data-testid="pad-save-heads">{who}</p>
         <small className="hint">{w.captureHelp}</small>
