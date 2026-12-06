@@ -1,7 +1,7 @@
 /** What followTopic listens through: `control` of ws.ts in a page. */
 export interface TopicStateDeps {
   control: {
-    subscribe: (topic: string, handler: (data: unknown) => void) => () => void;
+    subscribe: (topic: string, handler: (data: unknown) => void, params?: unknown, afterSubscribe?: () => void) => () => void;
     onStatus: (fn: (up: boolean) => void) => () => void;
   };
 }
@@ -13,7 +13,7 @@ export interface TopicHooks {
 }
 
 /**
- * Follows a control topic and seeds it by `read` (a command, a route), at the start and whenever the live link comes up
+ * Follows a control topic and seeds it by `read` (a command, a route), at the start, on link-up and once a subscription added to a live link is acknowledged
  * (the hub does not replay a topic's last value). Reads are numbered as they start, like command-store.ts's `started`:
  * an answer is used only if it is the latest read and no event came since it started, so an older read never writes
  * after a newer one or after the topic. A read that failed is not retried here (`failed` hears it, unless an event or
@@ -39,7 +39,7 @@ export function followTopic<T>(deps: TopicStateDeps, topic: string, read: () => 
   const off = deps.control.subscribe(topic, (data) => {
     heard++;
     set(data as T);
-  });
+  }, undefined, start);
   const offStatus = deps.control.onStatus((up) => {
     if (up) start();
     else {

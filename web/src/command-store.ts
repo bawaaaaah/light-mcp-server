@@ -11,7 +11,7 @@ import { changesAny, type Domain } from "../../src/plugins/light/commands/domain
 export interface CommandStoreDeps<H = unknown> {
   cmd: <T>(name: string, args?: unknown) => Promise<T>;
   control: {
-    subscribe: (topic: string, handler: (data: unknown) => void) => () => void;
+    subscribe: (topic: string, handler: (data: unknown) => void, params?: unknown, afterSubscribe?: () => void) => () => void;
     onStatus: (fn: (up: boolean) => void) => () => void;
   };
   setTimer: (fn: () => void, ms: number) => H;
@@ -126,8 +126,8 @@ export function createCommandStore<State, Answer, H = unknown>(options: CommandS
         const e = data as { name: string; ok: boolean; changes?: readonly Domain[] };
         if (!e.ok || onCommand?.(e.name)) return;
         if (!ignore.has(e.name) && changesAny(e.changes, domains)) refresh();
-      }),
-      ...topics.map((topic) => deps.control.subscribe(topic, () => refresh())),
+      }, undefined, refresh),
+      ...topics.map((topic) => deps.control.subscribe(topic, refresh, undefined, refresh)),
       deps.control.onStatus((up) => up && refresh()),
     ];
     stop = () => {

@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { followTopic } from "../web/src/topic-state.js";
 import { Channel, type ChannelDeps, type SocketLike } from "../web/src/ws-channel.js";
 
 class FakeSocket implements SocketLike {
@@ -74,6 +75,30 @@ describe("web live link (ws-channel): one socket per connection, whatever the or
     expect(status).to.deep.equal([]);
     sockets[0]!.hear({ t: "ack", id: sub.id, topic: "light:command" });
     expect(status).to.deep.equal([true]);
+  });
+
+  it("reads a newly followed topic again after its own ack, ignoring a previous subscription's ack", async () => {
+    const { channel, tickets, sockets } = harness();
+    void channel.connect();
+    tickets[0]!.resolve("ticket");
+    await settle();
+    const socket = sockets[0]!;
+    socket.hear({ t: "hello" });
+    let song = "first";
+    const seen: string[] = [];
+    const follow = () => followTopic({ control: channel }, "light:song", async () => song, (value) => seen.push(value));
+    const stop = follow();
+    stop();
+    follow();
+    await settle();
+    song = "second"; // changed after the read, before the hub took the new subscription
+    const [old, current] = socket.sent.filter((m) => m.t === "sub");
+    socket.hear({ t: "ack", topic: "light:song", id: old!.id });
+    await settle();
+    expect(seen).to.deep.equal(["first"]);
+    socket.hear({ t: "ack", topic: "light:song", id: current!.id });
+    await settle();
+    expect(seen).to.deep.equal(["first", "second"]);
   });
 
   it("opens no socket for a ticket that lands after close()", async () => {

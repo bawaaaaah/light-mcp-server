@@ -116,6 +116,10 @@ class MotionHeadsStore {
   }
 
   private start(): void {
+    const refresh = () => {
+      this.reloadScopes();
+      this.pump();
+    };
     this.stopTopic = control.subscribe("light:motion", (data) => {
       this.motionSequence += 1;
       const report = (data as { heads: HeadMotionEntry[] }).heads;
@@ -128,7 +132,7 @@ class MotionHeadsStore {
       // The topic has no `manual`: read it back instead of leaving a stale position after a release.
       this.enqueueAggregate();
       this.pump();
-    });
+    }, undefined, refresh);
     this.stopCommands = control.subscribe("light:command", (data) => {
       const event = data as { name: string; ok: boolean; target?: string };
       if (!event.ok) return;
@@ -160,12 +164,8 @@ class MotionHeadsStore {
         this.reloadScopes();
       } else return;
       this.pump();
-    });
-    this.stopStatus = control.onStatus((up) => {
-      if (!up) return;
-      this.reloadScopes();
-      this.pump();
-    });
+    }, undefined, refresh);
+    this.stopStatus = control.onStatus((up) => up && refresh());
   }
 
   private reloadScopes(): void {
