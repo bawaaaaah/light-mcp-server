@@ -489,29 +489,29 @@ test("R4, R11: a flash is let go on a lost focus, in the edit mode, and when the
 });
 
 test("R2: in a long-press menu, a click on a label reaches its checkbox, with the mouse and after a touch opened it", async ({ page, browser }) => {
-  await login(page);
-  await page.locator(".dgrid .cell button.look", { hasText: "masks" }).first().click({ button: "right" });
-  const menu = page.getByRole("dialog", { name: "Réglages du widget" });
-  const box = menu.getByRole("checkbox", { name: /À confirmer/ });
-  await menu.getByText("À confirmer (deux appuis)").click();
-  await expect(box).toBeChecked();
-  await menu.getByText("À confirmer (deux appuis)").click();
-  await expect(box).not.toBeChecked();
-  // the box answers at once, the save follows: the phone must not read the dashboard before it
-  await expect.poll(async () => JSON.stringify(await desk(page, "dashboard.list"))).not.toContain('"confirm"');
-  const { ctx, page: phone } = await touchPage(browser, 390, 844);
-  await login(phone);
-  await hold(ctx, phone, await centre(phone, ".dgrid .cell button.look"), 900);
-  const touched = phone.getByRole("dialog", { name: "Réglages du widget" });
-  await expect(touched).toBeVisible();
-  await phone.waitForTimeout(500);
-  const label = touched.getByText("À confirmer (deux appuis)");
-  await label.scrollIntoViewIfNeeded();
-  const at = (await label.boundingBox())!;
-  await phone.touchscreen.tap(at.x + 4, at.y + at.height / 2);
-  await expect(touched.getByRole("checkbox", { name: /À confirmer/ })).toBeChecked();
-  await touched.getByRole("checkbox", { name: /À confirmer/ }).uncheck(); // the dashboard is put back as it was
-  await ctx.close();
+  await withDashboards(page, async () => {
+    await login(page);
+    await page.locator(".dgrid .cell button.look", { hasText: "masks" }).first().click({ button: "right" });
+    const menu = page.getByRole("dialog", { name: "Réglages du widget" });
+    const box = menu.getByRole("checkbox", { name: /À confirmer/ });
+    await menu.getByText("À confirmer (deux appuis)").click();
+    await expect(box).toBeChecked();
+    await menu.getByText("À confirmer (deux appuis)").click();
+    await expect(box).not.toBeChecked();
+    const { ctx, page: phone } = await touchPage(browser, 390, 844);
+    await login(phone);
+    await hold(ctx, phone, await centre(phone, ".dgrid .cell button.look"), 900);
+    const touched = phone.getByRole("dialog", { name: "Réglages du widget" });
+    await expect(touched).toBeVisible();
+    await phone.waitForTimeout(500);
+    const label = touched.getByText("À confirmer (deux appuis)");
+    await label.scrollIntoViewIfNeeded();
+    const at = (await label.boundingBox())!;
+    await phone.touchscreen.tap(at.x + 4, at.y + at.height / 2);
+    await expect(touched.getByRole("checkbox", { name: /À confirmer/ })).toBeChecked();
+    await touched.getByRole("checkbox", { name: /À confirmer/ }).uncheck(); // the dashboard is put back as it was
+    await ctx.close();
+  });
 });
 
 test("R10: after a long press opened a menu, the next press on Panic goes through", async ({ browser }) => {
@@ -630,101 +630,106 @@ test("R-minor: the section picker says why when the songs cannot be read, and th
 
 // ---- third round (mutation-held)
 
-test("S1: the finger that opened a menu, slid ~30 px (the browser cancels it), leaves nothing armed: « Fermer » closes at once; a quick tap and Enter after a lift work", async ({ browser }) => {
-  const { ctx, page } = await touchPage(browser, 390, 844);
-  await login(page);
-  const menu = page.getByRole("dialog", { name: "Réglages du widget" });
-  const cdp = await ctx.newCDPSession(page);
-  const look = await centre(page, ".dgrid .cell button.look");
-  // slid: held until the menu opens, then 30 px down in steps before the lift
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [look] });
-  await page.waitForTimeout(800);
-  for (let i = 1; i <= 6; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: look.x, y: look.y + i * 5 }] });
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  await expect(menu).toBeVisible();
-  const close = menu.getByRole("button", { name: "Fermer" });
-  await close.scrollIntoViewIfNeeded();
-  const at = (await close.boundingBox())!;
-  await page.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2);
-  await expect(menu).toHaveCount(0); // the first real press is not swallowed
-  // lifted without a slide, a real tap at once after (inside the ghost window), on a label
-  await page.evaluate("window.scrollTo(0, 0)");
-  await hold(ctx, page, await centre(page, ".dgrid .cell button.look"), 800);
-  const label = menu.getByText("À confirmer (deux appuis)");
-  await label.scrollIntoViewIfNeeded();
-  const l = (await label.boundingBox())!;
-  await page.touchscreen.tap(l.x + 4, l.y + l.height / 2);
-  const box = menu.getByRole("checkbox", { name: /À confirmer/ });
-  await expect(box).toBeChecked();
-  await box.uncheck();
-  // Enter on a focused button, right after the lift: a key is never the ghost
-  await close.focus();
-  await page.keyboard.press("Enter");
-  await expect(menu).toHaveCount(0);
-  await ctx.close();
+test("S1: the finger that opened a menu, slid ~30 px (the browser cancels it), leaves nothing armed: « Fermer » closes at once; a quick tap and Enter after a lift work", async ({ page: deskPage, browser }) => {
+  // the menu's checkbox is saved on the dashboard, and the context closes without waiting for it: put back from outside
+  await withDashboards(deskPage, async () => {
+    const { ctx, page } = await touchPage(browser, 390, 844);
+    await login(page);
+    const menu = page.getByRole("dialog", { name: "Réglages du widget" });
+    const cdp = await ctx.newCDPSession(page);
+    const look = await centre(page, ".dgrid .cell button.look");
+    // slid: held until the menu opens, then 30 px down in steps before the lift
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [look] });
+    await page.waitForTimeout(800);
+    for (let i = 1; i <= 6; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: look.x, y: look.y + i * 5 }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect(menu).toBeVisible();
+    const close = menu.getByRole("button", { name: "Fermer" });
+    await close.scrollIntoViewIfNeeded();
+    const at = (await close.boundingBox())!;
+    await page.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2);
+    await expect(menu).toHaveCount(0); // the first real press is not swallowed
+    // lifted without a slide, a real tap at once after (inside the ghost window), on a label
+    await page.evaluate("window.scrollTo(0, 0)");
+    await hold(ctx, page, await centre(page, ".dgrid .cell button.look"), 800);
+    const label = menu.getByText("À confirmer (deux appuis)");
+    await label.scrollIntoViewIfNeeded();
+    const l = (await label.boundingBox())!;
+    await page.touchscreen.tap(l.x + 4, l.y + l.height / 2);
+    const box = menu.getByRole("checkbox", { name: /À confirmer/ });
+    await expect(box).toBeChecked();
+    await box.uncheck();
+    // Enter on a focused button, right after the lift: a key is never the ghost
+    await close.focus();
+    await page.keyboard.press("Enter");
+    await expect(menu).toHaveCount(0);
+    await ctx.close();
+  });
 });
 
-test("S1b: right after the finger that opened a menu lifts, one click is swallowed; a click later, one that follows a new press, and a key are not", async ({ browser }) => {
-  const { ctx, page } = await touchPage(browser, 390, 844);
-  await login(page);
-  const menu = page.getByRole("dialog", { name: "Réglages du widget" });
-  const cdp = await ctx.newCDPSession(page);
-  const box = menu.getByRole("checkbox", { name: /À confirmer/ });
-  /** The finger holds a look until its menu is open, and stays down: the lift is made by hand, when the case wants it. */
-  const open = async () => {
-    await page.evaluate("window.scrollTo(0, 0)");
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [await centre(page, ".dgrid .cell button.look")] });
-    await expect(menu).toBeVisible();
-  };
-  const finish = async () => {
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    // the lift was already made by hand: this real one may click what the menu put under the finger, a select with some
-    // fonts, which keeps Escape for itself
-    await page.evaluate("document.activeElement?.blur()");
-    if (await menu.count()) await page.keyboard.press("Escape");
+test("S1b: right after the finger that opened a menu lifts, one click is swallowed; a click later, one that follows a new press, and a key are not", async ({ page: deskPage, browser }) => {
+  await withDashboards(deskPage, async () => {
+    const { ctx, page } = await touchPage(browser, 390, 844);
+    await login(page);
+    const menu = page.getByRole("dialog", { name: "Réglages du widget" });
+    const cdp = await ctx.newCDPSession(page);
+    const box = menu.getByRole("checkbox", { name: /À confirmer/ });
+    /** The finger holds a look until its menu is open, and stays down: the lift is made by hand, when the case wants it. */
+    const open = async () => {
+      await page.evaluate("window.scrollTo(0, 0)");
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [await centre(page, ".dgrid .cell button.look")] });
+      await expect(menu).toBeVisible();
+    };
+    const finish = async () => {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      // the lift was already made by hand: this real one may click what the menu put under the finger, a select with some
+      // fonts, which keeps Escape for itself
+      await page.evaluate("document.activeElement?.blur()");
+      if (await menu.count()) await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+    };
+    // the lift made by hand names the finger really down (another finger's lift leaves the press alone); the press made by
+    // hand is another finger's
+    await page.evaluate("window.addEventListener('pointerdown', (e) => { if (e.isTrusted) window.__down = e.pointerId; }, true)");
+    const lift = () => page.evaluate("window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch', pointerId: window.__down }))");
+    const press = () => page.evaluate("window.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', pointerId: window.__down + 100 }))");
+    /** A click with a finger's detail and no press of its own, as a <label> hands one to its checkbox. */
+    const click = () => page.evaluate(`[...document.querySelectorAll(".widget-menu label")].find((l) => l.textContent.includes("À confirmer")).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }))`);
+    // each case starts from whatever the box holds (the dashboard keeps it): « toggled » is the other one
+    // swallowed once, right after the lift, then it counts again
+    await open();
+    let was = await box.isChecked();
+    await lift();
+    await click();
+    await expect(box).toBeChecked({ checked: was });
+    await click();
+    await expect(box).toBeChecked({ checked: !was });
+    await finish();
+    // later than the ghost window: it counts
+    await open();
+    was = await box.isChecked();
+    await lift();
+    await page.waitForTimeout(600);
+    await click();
+    await expect(box).toBeChecked({ checked: !was });
+    await finish();
+    // a new press comes first: it counts at once
+    await open();
+    was = await box.isChecked();
+    await lift();
+    await press();
+    await click();
+    await expect(box).toBeChecked({ checked: !was });
+    await finish();
+    // a key (Enter on a focused button) is never the ghost
+    await open();
+    await lift();
+    await menu.getByRole("button", { name: "Fermer" }).focus();
+    await page.keyboard.press("Enter");
     await expect(menu).toHaveCount(0);
-  };
-  // the lift made by hand names the finger really down (another finger's lift leaves the press alone); the press made by
-  // hand is another finger's
-  await page.evaluate("window.addEventListener('pointerdown', (e) => { if (e.isTrusted) window.__down = e.pointerId; }, true)");
-  const lift = () => page.evaluate("window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch', pointerId: window.__down }))");
-  const press = () => page.evaluate("window.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', pointerId: window.__down + 100 }))");
-  /** A click with a finger's detail and no press of its own, as a <label> hands one to its checkbox. */
-  const click = () => page.evaluate(`[...document.querySelectorAll(".widget-menu label")].find((l) => l.textContent.includes("À confirmer")).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }))`);
-  // each case starts from whatever the box holds (the dashboard keeps it): « toggled » is the other one
-  // swallowed once, right after the lift, then it counts again
-  await open();
-  let was = await box.isChecked();
-  await lift();
-  await click();
-  await expect(box).toBeChecked({ checked: was });
-  await click();
-  await expect(box).toBeChecked({ checked: !was });
-  await finish();
-  // later than the ghost window: it counts
-  await open();
-  was = await box.isChecked();
-  await lift();
-  await page.waitForTimeout(600);
-  await click();
-  await expect(box).toBeChecked({ checked: !was });
-  await finish();
-  // a new press comes first: it counts at once
-  await open();
-  was = await box.isChecked();
-  await lift();
-  await press();
-  await click();
-  await expect(box).toBeChecked({ checked: !was });
-  await finish();
-  // a key (Enter on a focused button) is never the ghost
-  await open();
-  await lift();
-  await menu.getByRole("button", { name: "Fermer" }).focus();
-  await page.keyboard.press("Enter");
-  await expect(menu).toHaveCount(0);
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  await ctx.close();
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await ctx.close();
+  });
 });
 
 test("S2: Escape that a menu or a field uses does not also leave the full screen the browser refused", async ({ page }) => {
