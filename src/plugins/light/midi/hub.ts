@@ -29,6 +29,8 @@ export interface HubMessage {
   port: string;
   /** Who relays it: a browser's connection, for Web MIDI (its port name stays the same in every browser). */
   client?: string;
+  /** RTP-MIDI: the sending peer (two peers may share a name, so a port label). */
+  peer?: number;
   ccScope?: CcScope;
   bytes: number[];
   msg: MidiMessage;
@@ -204,7 +206,7 @@ export class MidiHub extends EventEmitter {
       const session = new RtpMidiSession({ name, port });
       session.on("midi", (bytes: number[], ssrc: number) => {
         const peer = session.listPeers().find((p) => p.ssrc === ssrc);
-        this.dispatch("rtp", `RTP · ${peer?.name ?? "session"}`, bytes);
+        this.dispatch("rtp", `RTP · ${peer?.name ?? "session"}`, bytes, undefined, undefined, ssrc);
       });
       session.on("peer", () => {
         this.feedbackRevision++;
@@ -370,10 +372,10 @@ export class MidiHub extends EventEmitter {
   }
 
   /** Entry point for every source, including Web MIDI relayed by browsers. */
-  dispatch(source: MidiSource, port: string, bytes: number[], client?: string, ccScope?: CcScope): void {
+  dispatch(source: MidiSource, port: string, bytes: number[], client?: string, ccScope?: CcScope, peer?: number): void {
     const ts = performance.now();
     this.activity.set(port, Date.now());
-    this.emit("message", { source, port, bytes, msg: parseMidi(bytes), ts, ...(client ? { client } : {}), ...(ccScope ? { ccScope } : {}) } satisfies HubMessage);
+    this.emit("message", { source, port, bytes, msg: parseMidi(bytes), ts, ...(client ? { client } : {}), ...(ccScope ? { ccScope } : {}), ...(peer === undefined ? {} : { peer }) } satisfies HubMessage);
   }
 
   /** Changes when a feedback destination is reopened, reconfigured or has a new RTP peer. */

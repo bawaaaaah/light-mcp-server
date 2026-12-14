@@ -5,13 +5,13 @@
  * trap where nothing follows the tempo and nothing says so (docs/specs/midi.md).
  *
  * Two clocks, never mixed up:
- * - `beats` drives the looks' cadence: monotonic, it follows the clock ticks while the DAW plays,
- *   free-runs at the last known tempo when the clock stops or is missing (looks never freeze
+ * - `beats` drives the looks' cadence: monotonic, it follows the clock ticks as they arrive,
+ *   free-runs at the last known tempo after a Stop or when the clock is missing (looks never freeze
  *   between songs), and ignores position jumps (a scrub must not hold a look on its first step);
  * - `position` is the song position (SPP + ticks) while the DAW plays, for following sections.
  */
 import type { MidiMessage } from "../midi/parse.js";
-import { MidiClockFollower } from "./midi-clock.js";
+import { MidiClockFollower, TEMPO_BOUNDS } from "./midi-clock.js";
 
 export type TempoSource = "manual" | "tap" | "midi" | "audio" | "os2l" | "link";
 
@@ -36,7 +36,7 @@ const TAP_RESET_MS = 2000;
 const CATCH_UP_BEATS = 2;
 
 /** The tempo that can be set or followed, and the one a tap keeps to unless the machine lifts its bounds. */
-export const TEMPO_BOUNDS = { min: 20, max: 400 } as const;
+export { TEMPO_BOUNDS };
 /**
  * What a tap with its bounds lifted still keeps to, and so the widest tempo there is. Above: a step of one beat lasts
  * 60 ms, more than two output frames at 44 Hz, and the MIDI clock out (24 a beat, 0.4 a millisecond) stays far from its
@@ -53,9 +53,11 @@ export class TempoClock {
   private readonly follower = new MidiClockFollower();
   /** free-running phase anchor for manual/tap, and the last followed point for MIDI */
   private anchor = { atMs: 0, beats: 0 };
-  /** MIDI: beats played at the last followed point (undefined while not running). */
+  /** MIDI: ticks counted at the last followed point (undefined while free-running). */
   private lastPlayed: number | undefined;
   private lastMidiBpm: number | undefined;
+  /** The input whose clock is followed, while it keeps ticking. */
+  private clockFrom: string | undefined;
   /** audio: a slightly faster or slower pace until `untilMs`, catching up the music's beats. */
   private nudge: { untilMs: number; bpm: number } | undefined;
 
@@ -135,8 +137,21 @@ export class TempoClock {
     return this.follower.state(this.now()).receiving;
   }
 
-  handleMidi(msg: MidiMessage): void {
-    this.follower.handle(msg, this.now());
+  /**
+   * One clock at a time: a DAW syncing two watched inputs would count every beat twice. While it ticks, another
+   * input can neither stop it nor move a running song; a Start or a Continue takes the lead over, so that a
+   * device only ticking never keeps the DAW out.
+   */
+  handleMidi(msg: MidiMessage, input = ""): void {
+    const t = this.now();
+    const takes = msg.type === "start" || msg.type === "continue";
+    if (!takes && this.clockFrom !== undefined && this.clockFrom !== input) {
+      const led = this.follower.state(t);
+      // a position while nothing runs disturbs nothing, and comes before the Continue that takes over
+      if (led.receiving && !(msg.type === "songposition" && !led.running)) return;
+    }
+    if (takes || msg.type === "clock") this.clockFrom = input;
+    this.follower.handle(msg, t);
   }
 
   private reanchor(): void {
@@ -163,16 +178,21 @@ export class TempoClock {
       const bpm = s.bpm ?? this.lastMidiBpm ?? this.manualBpm;
       const freeRun = this.anchor.beats + ((t - this.anchor.atMs) / 60000) * bpm;
       let followed: number;
-      if (s.running) {
-        // Follow the ticks played (SPP jumps do not move them); a start continues from the free-run.
+      if (s.following) {
+        // Follow the ticks (SPP jumps do not move them); a start continues from the free-run.
         followed = this.lastPlayed === undefined ? freeRun : this.anchor.beats + (s.played - this.lastPlayed);
         if (commit) {
           this.lastPlayed = s.played;
           this.anchor = { atMs: t, beats: followed };
         }
       } else {
-        if (commit) this.lastPlayed = undefined; // stopped or missing: free-run from the last followed point
         followed = freeRun;
+        // stopped or missing: free-run frame by frame. From an old point, each change of the measured tempo
+        // would be applied to all the time since, and the count would leap forward and back.
+        if (commit) {
+          this.lastPlayed = undefined;
+          this.anchor = { atMs: t, beats: followed };
+        }
       }
       return { bpm, source: "midi", receiving: s.receiving, running: s.running, beats: followed, position: s.running ? s.beats : null, clockMissing: !s.receiving, clock: s.receiving };
     }

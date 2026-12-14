@@ -244,7 +244,7 @@ Un seul endroit décide, pour chaque lyre, **axe par axe** (pan et tilt ont chac
 - `Duration = { mode: "fixed", seconds } | { mode: "musical", beats }`, en fractions (`1/4`) ou en mesures. Le mode se choisit **par élément** et se bascule à tout moment.
 - En mode musical, un changement de BPM recalcule les durées à la volée **sans saut de phase**.
 - **Horloge** :
-  - sources : manuel, tap, **MIDI clock** (PLL, lissage, détection d'arrêt, SPP), **micro** (v1, ci-dessous), **DJ** (OS2L, [MIDI](midi.md)) ; la source se choisit dans la page MIDI (« Le tempo suit »), et l'état du tempo dit si une horloge MIDI arrive même quand elle n'est pas suivie (`clock`) : le widget Tap montre alors « ↺ MIDI », qui rend la main à Ableton d'un appui (après un tempo tapé ou un Tap, rien ne permettait de revenir à l'horloge depuis l'interface) ;
+  - sources : manuel, tap, **MIDI clock** (tempo lu sur des tops réguliers, détection d'arrêt, SPP ; [MIDI](midi.md)), **micro** (v1, ci-dessous), **DJ** (OS2L, [MIDI](midi.md)) ; la source se choisit dans la page MIDI (« Le tempo suit »), et l'état du tempo dit si une horloge MIDI arrive même quand elle n'est pas suivie (`clock`) : le widget Tap montre alors « ↺ MIDI », qui rend la main à Ableton d'un appui (après un tempo tapé ou un Tap, rien ne permettait de revenir à l'horloge depuis l'interface) ;
   - **Tap** : la moyenne des quatre derniers écarts, une nouvelle série après 2 s sans tap, 20 à 400 BPM. **Bornes levées** (`tempo.unboundedTap`, [MIDI](midi.md#mapping), désactivé par défaut) : 10 à 1 000 BPM, une nouvelle série après 6 s derrière un premier tap puis après deux fois l'écart moyen de la série (2 s au moins) ; un tap parasite suivi d'une reprise dans les 6 s donne un tempo lent, corrigé par les taps suivants. Ces bornes techniques (`UNBOUNDED_TAP_BOUNDS`) : à 1 000 BPM un pas d'un temps dure 60 ms (plus de deux trames à 44 Hz) et l'horloge MIDI de sortie envoie 0,4 message par milliseconde, loin de sa règle de reprise et du débit d'un câble DIN ; à 10 BPM l'image d'arrivée du contrôle au lancement (10 min) reste au-delà d'un glissement de 64 temps. Le tempo n'étant pas persisté, un redémarrage revient à 120.
   - multiplicateur ×½ ou ×2, signature (4/4 par défaut) ;
   - phase de temps et de mesure partagée par tous les effets ;
@@ -256,7 +256,7 @@ Un seul endroit décide, pour chaque lyre, **axe par axe** (pan et tilt ont chac
 ## Tests
 - Fusion HTP/LTP et priorités, cascade des groupes, flash qui ignore les masters, masque de règles en dernier.
 - Attaque, cadence et ordres (aléatoire pondéré avec graine fixe), pas 0.
-- Recalcul au changement de BPM sans saut de phase, PLL de la clock, tempo jamais persisté.
+- Recalcul au changement de BPM sans saut de phase, tempo de la clock, tempo jamais persisté.
 - Détection de conflits.
 - Couche Mouvement : module pur (`motion.test.ts`), puis dans le moteur (`motion-runtime.test.ts`, une trame toutes les 20 ms comme T2) : aucun saut au lancement, à l'arrêt, à l'enchaîné, à la relance à 25 / 50 / 75 %, au relâchement du manuel, au Panic ; scènes à pan/tilt bruts ; 16 bits ; axes inversés et échangés ; aller-retour `readPosition` sur toutes les valeurs ; `strictBounds` sans effet ; octets hors pan/tilt identiques à la référence (`motion-baseline.test.ts`).
 - Performance : 16 univers à 44 Hz, avec la gigue mesurée.

@@ -106,6 +106,152 @@ describe("tempo clock", () => {
     expect(tempo.state()).to.deep.include({ bpm: 90, source: "manual" });
   });
 
+  /** Ticks at 169 BPM on their due times, those of `blockedMs` handled together once it ends. */
+  function stalled(blockedMs: number) {
+    let now = 0;
+    const tempo = new TempoClock(() => now);
+    tempo.setSource("midi");
+    tempo.handleMidi({ type: "start" });
+    const interval = 60000 / (169 * 24);
+    const from = 100 * interval;
+    const seen: number[] = [];
+    let free = 0;
+    for (let i = 0; i < 300; i++) {
+      const due = i * interval;
+      now = Math.max(due >= from && due < from + blockedMs ? from + blockedMs : due, free);
+      free = now + 0.05;
+      tempo.handleMidi({ type: "clock" });
+      if (i >= 48) seen.push(tempo.state().bpm);
+    }
+    return seen;
+  }
+
+  it("keeps the tempo through late ticks handled in one batch", () => {
+    for (const blockedMs of [30, 60, 100, 200, 300, 450]) {
+      const seen = stalled(blockedMs);
+      expect(Math.min(...seen), `${blockedMs} ms`).to.be.greaterThan(167);
+      expect(Math.max(...seen), `${blockedMs} ms`).to.be.lessThan(171);
+    }
+  });
+
+  it("never reads an impossible tempo after a stall long enough to lose the clock", () => {
+    for (const blockedMs of [600, 1500, 3000]) {
+      const seen = stalled(blockedMs);
+      expect(Math.min(...seen), `${blockedMs} ms`).to.be.greaterThan(150);
+      expect(Math.max(...seen), `${blockedMs} ms`).to.be.lessThan(200);
+    }
+  });
+
+  it("follows a tempo change within a few beats", () => {
+    const { tempo, ticks } = setup();
+    tempo.setSource("midi");
+    ticks(4, 120);
+    ticks(4, 140);
+    expect(tempo.state().bpm).to.be.closeTo(140, 0.5);
+  });
+
+  it("never moves the count back while the clock ticks without a transport", () => {
+    const { tempo, wait } = setup();
+    tempo.setSource("midi");
+    wait(600_000);
+    let last = tempo.state().beats;
+    for (let i = 0; i < 200; i++) {
+      wait(i % 2 ? 19 : 23); // jitter, no Start: free-run at the measured tempo
+      tempo.handleMidi({ type: "clock" });
+      const beats = tempo.state().beats;
+      expect(beats - last).to.be.within(0, 0.1);
+      last = beats;
+    }
+  });
+
+  it("counts the ticks when the clock runs without a Start (the server joins a DAW already playing)", () => {
+    const { tempo, ticks } = setup();
+    tempo.setSource("midi");
+    ticks(1);
+    const from = tempo.state().beats;
+    for (let beat = 0; beat < 8; beat++) {
+      ticks(1, beat % 2 ? 118 : 122);
+      tempo.state();
+    }
+    expect(tempo.state().beats - from).to.be.closeTo(8, 1e-6);
+    expect(tempo.state().position).to.equal(null);
+  });
+
+  it("lets a Start or a Continue take over from a device that only ticks, or one just stopped", () => {
+    let now = 0;
+    const tempo = new TempoClock(() => now);
+    tempo.setSource("midi");
+    const run = (input: string, ticks: number) => {
+      for (let i = 0; i < ticks; i++) {
+        now += 60000 / (120 * 24);
+        tempo.handleMidi({ type: "clock" }, input);
+      }
+    };
+    run("synth", 48);
+    tempo.handleMidi({ type: "songposition", sixteenths: 64 }, "daw");
+    tempo.handleMidi({ type: "continue" }, "daw");
+    run("daw", 24);
+    expect(tempo.state().position).to.be.closeTo(17, 1e-6);
+    tempo.handleMidi({ type: "stop" }, "daw");
+    now += 300;
+    tempo.handleMidi({ type: "start" }, "other");
+    run("other", 24);
+    expect(tempo.state().position).to.be.closeTo(1, 1e-6);
+  });
+
+  it("stays steady when every beat holds a stall", () => {
+    let now = 0;
+    const tempo = new TempoClock(() => now); // 120 until something is read: the clock is at 140
+    tempo.setSource("midi");
+    const interval = 60000 / (140 * 24);
+    const seen: number[] = [];
+    let free = 0;
+    for (let i = 0; i < 24 * 24; i++) {
+      const due = i * interval;
+      const from = (Math.floor(i / 24) * 24 + 6) * interval;
+      now = Math.max(due >= from && due < from + 150 ? from + 150 : due, free);
+      free = now + 0.05;
+      tempo.handleMidi({ type: "clock" });
+      if (i >= 8 * 24) seen.push(tempo.state().bpm);
+    }
+    expect(Math.min(...seen)).to.be.greaterThan(135);
+    expect(Math.max(...seen)).to.be.lessThan(145);
+  });
+
+  it("follows one clock only when two inputs send it", () => {
+    let now = 0;
+    const tempo = new TempoClock(() => now);
+    tempo.setSource("midi");
+    tempo.handleMidi({ type: "start" }, "a");
+    for (let i = 0; i < 96; i++) {
+      now += 60000 / (120 * 24);
+      tempo.handleMidi({ type: "clock" }, "a");
+      tempo.handleMidi({ type: "clock" }, "b");
+    }
+    const s = tempo.state();
+    expect(s.bpm).to.be.closeTo(120, 0.5);
+    expect(s.position).to.be.closeTo(4, 1e-6);
+  });
+
+  it("takes the transport from the input whose clock it follows, another one's only once it is silent", () => {
+    let now = 0;
+    const tempo = new TempoClock(() => now);
+    tempo.setSource("midi");
+    tempo.handleMidi({ type: "start" }, "a");
+    for (let i = 0; i < 48; i++) {
+      now += 60000 / (120 * 24);
+      tempo.handleMidi({ type: "clock" }, "a");
+    }
+    tempo.handleMidi({ type: "songposition", sixteenths: 64 }, "b");
+    tempo.handleMidi({ type: "stop" }, "b");
+    expect(tempo.state()).to.include({ running: true });
+    expect(tempo.state().position).to.be.closeTo(2, 1e-6);
+    now += 600; // "a" is gone: "b" takes over
+    tempo.handleMidi({ type: "start" }, "b");
+    tempo.handleMidi({ type: "clock" }, "b");
+    expect(tempo.state().position).to.be.closeTo(1 / 24, 1e-6);
+  });
+
   it("says when a MIDI clock arrives even while it is not followed (Ableton plays, a tempo was set by hand)", () => {
     const { tempo, ticks } = setup();
     tempo.setBpm(90);

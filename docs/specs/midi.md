@@ -108,7 +108,10 @@ Une note qui « ne marche pas » se lit, au lieu de se deviner (l'utilisateur so
 - La page MIDI contient un **testeur de feedback** : allumer chaque LED et tester les couleurs.
 
 ## Horloge et position
-- **MIDI clock** en entrée (24 ppqn), avec un asservissement logiciel (PLL), un lissage réglable et la détection d'arrêt. Start, Stop, Continue.
+- **MIDI clock** en entrée (24 ppqn), avec détection d'arrêt. Start, Stop, Continue.
+  - **Tempo** : droite ajustée sur les tops du dernier temps. Le serveur date les tops quand il les traite : après un blocage ou un à-coup du réseau, ils arrivent en rafale. Tant qu'un top s'écarte de plus de 10 ms de la droite (blocage, changement de tempo), le **dernier tempo est gardé** ; un changement de tempo est donc pris en un temps. Au bout de 4 temps sans jamais être régulier, le tempo est lu sur les 4 derniers temps. Hors de 20..400 BPM, elle est ignorée.
+  - **Une seule horloge à la fois** : si deux entrées envoient des tops (deux pairs RTP de même nom compris), seule la première est suivie, tant qu'elle émet (sinon tout compterait double) ; les Stop et les positions des autres sont alors ignorés, mais un Start ou un Continue prend la main (un appareil qui n'envoie que des tops ne bloque jamais le DAW).
+  - **Compteur de temps des looks** : il compte les tops reçus, même sans Start (serveur relancé pendant qu'Ableton joue). Après un Stop ou sans horloge, il avance d'une trame à l'autre au dernier tempo, sans reculer. Limite connue : après une coupure du réseau de plus de 500 ms, des tops retenus puis livrés sur plusieurs trames peuvent être comptés en plus.
 - **Song Position Pointer** : recalage de la position. Le serveur **rétablit la section courante** d'après la timeline du chant, ce qui permet une reprise en *scrub* au milieu d'une section.
 - **Alerte « horloge attendue mais absente »** : sans le réglage Sync d'Ableton, rien ne suit le tempo et rien ne le signale. On rend donc ce cas visible.
 
@@ -179,7 +182,7 @@ Une note qui « ne marche pas » se lit, au lieu de se deviner (l'utilisateur so
 ## Tests
 - Chaque mode avec des séquences de messages : note on à 0, rejeu pendant l'appui, aftertouch, note off orpheline, duplication.
 - Retour sur port distinct et détection de boucle.
-- Clock, PLL et SPP avec une horloge simulée.
+- Clock et SPP avec une horloge simulée (blocages, rafales, deux entrées).
 - Registre : épinglage, réservation, collision bloquante.
 - `.adg` généré : gunzip, XML valide, relecture des **noms de chaînes** et des key zones, et tout le reste identique à la coquille.
 - **Auto-test** (`light selftest`, `selftest.run`) : balayage des mappings, relecture du DMX, cadence, exclusivité. Seuls sont rejoués les mappings dont le test sait **remettre l'effet en état** : `look.go`, `look.stop`, `group.level`, `blackout`, à l'appui comme au relâchement. Les autres (faders de canaux, grand master, flash tenu, positions, instantanés, veille, verrou des lyres…) sont listés **non testés**, avec la commande en cause, et ne sont pas exécutés (2026-12-04).

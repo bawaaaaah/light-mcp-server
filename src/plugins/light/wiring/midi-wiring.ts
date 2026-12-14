@@ -318,7 +318,7 @@ export class MidiWiring {
   private onMessage(m: HubMessage): void {
     const { engine, runtime, mapper, tempo, publish } = this.deps;
     const started = performance.now();
-    tempo.handleMidi(m.msg);
+    tempo.handleMidi(m.msg, `${m.port}\u0000${m.peer ?? m.client ?? ""}`);
     const t = m.msg.type;
     // a transport restart on this port rearms its wheels (mapper.handle answers it with nothing to do); the tempo is above
     if (t === "start" || t === "continue" || t === "songposition") mapper.handle(m.msg, m.port, m.client);
