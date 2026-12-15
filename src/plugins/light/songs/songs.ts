@@ -5,6 +5,7 @@
  * or is scrubbed, the section under the playhead is re-established (no reliance on a one-shot note).
  */
 import { z } from "zod";
+import { say } from "../../../core/lang.js";
 
 export const SectionSchema = z.object({
   id: z.string(),
@@ -103,16 +104,16 @@ export function cueSheet(songs: Song[], lookName: (id: string) => string | undef
   const lines: string[] = [];
   for (const song of songs) {
     lines.push(`## ${song.title}${song.key ? ` — ${song.key}` : ""} · ${song.bpm} BPM${song.mood.length ? ` · ${song.mood.join(", ")}` : ""}`, "");
-    lines.push("| Mesure | Section | Repère | Look | Note | Idée |", "|--:|---|---|---|---|---|");
+    lines.push(say("| Mesure | Section | Repère | Look | Note | Idée |", "| Bar | Section | Cue | Look | Note | Idea |"), "|--:|---|---|---|---|---|");
     for (const p of placeSections(song)) {
       const s = p.section;
       lines.push(`| ${p.startBeat / song.beatsPerBar + 1} | ${s.name} | ${s.cue ?? ""} | ${s.look ? (lookName(s.look) ?? s.look) : ""} | ${s.look ? (noteOf(s.look) ?? "") : ""} | ${s.idea ?? ""} |`);
     }
     if (song.cues.length) {
-      lines.push("", "Actions :");
+      lines.push("", say("Actions :", "Actions:"));
       for (const c of [...song.cues].sort((a, b) => cueBeat(song, a) - cueBeat(song, b))) {
         const what = c.label ?? `${c.command} ${Object.entries(c.args).map(([k, v]) => `${k}=${String(v)}`).join(" ")}`.trim();
-        lines.push(`- mesure ${c.atBar + 1}.${c.beat + 1} : ${what}`);
+        lines.push(`- ${say("mesure", "bar")} ${c.atBar + 1}.${c.beat + 1}${say(" : ", ": ")}${what}`);
       }
     }
     if (song.notes) lines.push("", `> ${song.notes}`);

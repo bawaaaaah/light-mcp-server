@@ -1,5 +1,5 @@
 /**
- * The nginx example, written once: the README quotes `NGINX_LOCATIONS` word for word (a test checks it) and the
+ * The nginx example, written once: the remote-access page (docs/remote-access.md) quotes `NGINX_LOCATIONS` word for word (a test checks it) and the
  * Connect page shows it inside a `server` block. Pure text, no I/O, so the web interface imports it (T43).
  */
 

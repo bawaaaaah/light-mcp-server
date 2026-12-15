@@ -151,7 +151,7 @@ export default tseslint.config(
       "import-x/no-extraneous-dependencies": [
         "error",
         {
-          devDependencies: ["**/*.test.ts", "**/*.spec.ts", "test/**", "**/vite.config.ts", "playwright.config.ts"],
+          devDependencies: ["**/*.test.ts", "**/*.spec.ts", "test/**", "scripts/**", "**/vite.config.ts", "playwright.config.ts"],
           optionalDependencies: false,
           peerDependencies: false,
         },

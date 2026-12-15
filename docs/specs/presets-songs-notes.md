@@ -138,3 +138,5 @@ Chant {
 - Timeline suivie par une clock simulée et SPP.
 - Grille : section hors famille signalée.
 - Import d'un `.qxw` d'exemple neutre, reconstruction reconnue sur les techniques connues, mode hybride.
+
+- **Langue des exports** (décision du 2026-12-15) : la feuille de conduite (`export.cuesheet`), la planche (`export.board`) et la cadence d'un pas suivent la langue de la requête (`say(fr, en)`, en-tête `x-light-lang: en`) ; le français reste le défaut. Les libellés de la base de connaissances ne sont pas traduits.

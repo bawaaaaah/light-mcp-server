@@ -302,3 +302,13 @@ describe("songs", () => {
     after(async () => plugin.stop());
   });
 });
+
+describe("cue sheet and board follow the request language", () => {
+  it("answers in English inside an English request, French otherwise", async () => {
+    const { inLang } = await import("../../../src/core/lang.js");
+    const { cueSheet } = await import("../../../src/plugins/light/songs/songs.js");
+    const one = { id: "s", title: "S", bpm: 100, beatsPerBar: 4, mood: [], sections: [{ id: "a", name: "A", bars: 4 }], cues: [], tags: [] } as never;
+    expect(cueSheet([one], () => undefined, () => undefined)).to.include("| Mesure | Section | Repère |");
+    expect(inLang("en", () => cueSheet([one], () => undefined, () => undefined))).to.include("| Bar | Section | Cue |");
+  });
+});

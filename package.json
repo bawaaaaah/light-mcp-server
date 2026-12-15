@@ -62,7 +62,8 @@
   "scripts": {
     "test": "mocha 'test/**/*.test.ts' --recursive --timeout 20000",
     "lint": "eslint . --max-warnings 0",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p test/ui/tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p test/ui/tsconfig.json && tsc --noEmit -p scripts/tsconfig.json",
+    "docs:screenshots": "tsx scripts/docs-screenshots/main.ts",
     "proto:midi": "tsx prototypes/p1-midi-monitor.ts",
     "proto:tick": "tsx prototypes/p2-tick-bench.ts",
     "proto:adg": "tsx prototypes/p3-adg-rack.ts",
