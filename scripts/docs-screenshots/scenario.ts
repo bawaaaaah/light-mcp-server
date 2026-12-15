@@ -589,9 +589,9 @@ export async function playConversation({ s, node }: Context): Promise<Conversati
     const zone = await write<{ id: string }>(b, "light_stage_zone_put", { zone: { id: "stage", name: "Stage", type: "stage", polygon: [[-5, 0], [5, 0], [5, 6], [-5, 6]] } }, () => "zone “Stage”, 10 × 6 m");
     const all = await s.call<(Fixture & { position?: { x: number; y: number; z: number } })[]>("light_venue_fixture_list");
     const idsOf = (role: string): string[] => all.filter((f) => f.role === role).map((f) => f.id);
-    const placements = [{ role: "front", edge: "front" }, { role: "floor", edge: "middle" }, { role: "back", edge: "back", height: 5 }];
+    const placements = [{ role: "front", name: "Front washes", edge: "front" }, { role: "floor", name: "Floor bars", edge: "middle" }, { role: "back", name: "Back spots", edge: "back", height: 5 }];
     const placedRows: ToolRow[] = [];
-    for (const p of placements) placedRows.push((await write(b, "light_venue_fixture_arrange", { fixtures: idsOf(p.role), zone: "stage", edge: p.edge, ...(p.height ? { height: p.height } : {}) }, () => `${p.role} fixtures along the ${p.edge}`)).row);
+    for (const p of placements) placedRows.push((await write(b, "light_venue_fixture_arrange", { fixtures: idsOf(p.role), zone: "stage", edge: p.edge, ...(p.height ? { height: p.height } : {}) }, () => `${p.name}: ${p.edge === "middle" ? "across the middle" : `along the ${p.edge}`}`)).row);
     const after = await s.call<(Fixture & { position?: { x: number; y: number; z: number } })[]>("light_venue_fixture_list");
     for (const f of after) if (!f.position) throw new Error(`${f.name} has no position after the arrangement`);
     const front = after.filter((f) => f.role === "front").map((f) => f.position!.x);
