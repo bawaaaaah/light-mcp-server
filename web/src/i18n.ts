@@ -721,7 +721,7 @@ const fr = {
     conflict: "Réglages en conflit", warnings: "Conflits de sous-looks", preview: "Aperçu du parent seul · {n} sous-look(s)", skipped: "Sous-look {id} sauté : {reason}",
   },
   chain: {
-    title: "Ensuite", help: "Après un nombre de cycles ou un temps, un autre look prend la place de celui-ci. Sans look suivant, il boucle jusqu'à son arrêt.",
+    set: "défini", title: "Ensuite", help: "Après un nombre de cycles ou un temps, un autre look prend la place de celui-ci. Sans look suivant, il boucle jusqu'à son arrêt.",
     next: "Look suivant", none: "Aucun (il boucle)", missing: "Look introuvable ({id})", after: "Après", unit: "Unité",
     cycles: "cycles", beats: "temps", seconds: "secondes", minutes: "minutes",
     count: "Compter", countAuto: "Automatique", countSteps: "Les pas de couleur", countMove: "Le mouvement",
@@ -3763,7 +3763,7 @@ const en: typeof fr = {
     conflict: "Conflicting settings", warnings: "Sub-look conflicts", preview: "Parent-only preview · {n} sub-look(s)", skipped: "Skipped sub-look {id}: {reason}",
   },
   chain: {
-    title: "Then", help: "After a number of cycles or a time, another look takes this one's place. With no next look, it loops until it is stopped.",
+    set: "set", title: "Then", help: "After a number of cycles or a time, another look takes this one's place. With no next look, it loops until it is stopped.",
     next: "Next look", none: "None (it loops)", missing: "Look not found ({id})", after: "After", unit: "Unit",
     cycles: "cycles", beats: "beats", seconds: "seconds", minutes: "minutes",
     count: "Count", countAuto: "Automatic", countSteps: "The colour steps", countMove: "The move",

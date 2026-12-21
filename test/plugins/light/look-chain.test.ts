@@ -192,6 +192,12 @@ describe("look hand-over (T59)", () => {
       expect((await lint("a")).map((i) => [i.level, i.message])).to.deep.equal([["erreur", "look suivant introuvable : b"], ["attention", "l'enchaînement bascule en 0.20 s, moins de 0.5 s"]]);
     });
 
+    it("warns of a next look that is manual only, which an automatic launch cannot hand over to", async () => {
+      await put(look("b", { manualOnly: true }));
+      await put(look("a", { then: { look: "b", after: { seconds: 20 } } }));
+      expect((await lint("a")).map((i) => i.message)).to.deep.equal(["s'enchaîne sur le look « b » en manuel seulement : le passage échoue si « a » est lancé automatiquement"]);
+    });
+
     it("warns that a look held as a sub-look ignores its hand-over", async () => {
       await put(look("next"));
       await put(look("child", { then: { look: "next", after: { seconds: 20 } } }));

@@ -1466,7 +1466,9 @@ export class ShowRuntime {
         // a next look that cannot be built must not take the place of this one: in an exclusive group, launching it would release this look first
         const next = this.looks.get(then.look);
         if (next && !this.active.has(next.id)) this.build(next);
-        const caller = { ...a.caller, chained: true };
+        // the caller is the one that holds the look now: a look begun by an automatic caller and pinned by hand hands over as a hand
+        const holders = this.playback.owners.rootCallers(a.look.id);
+        const caller = { ...(holders.find((c) => !automaticLaunch(c)) ?? holders[0] ?? a.caller), chained: true };
         const groups = this.playback.owners.playbackGroups(a.look.id);
         const direct = this.playback.owners.direct.has(a.look.id) || !groups.length;
         this.launchRoot(then.look, caller, direct ? undefined : groups[0]);

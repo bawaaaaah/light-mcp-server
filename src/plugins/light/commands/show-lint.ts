@@ -90,6 +90,7 @@ export function registerShowLint(reg: CommandRegistry, { runtime, songs, mapping
           if (l.then.look === l.id) err(`look ${l.id}`, chainIssueMessage({ kind: "self", look: l.id }));
           else if (!next) err(`look ${l.id}`, chainIssueMessage({ kind: "missing", look: l.id, target: l.then.look }));
           else if (!l.danger && next.danger) warn(`look ${l.id}`, say(`s'enchaîne sur le look « ${next.name} » marqué dangereux`, `hands over to look “${next.name}” marked dangerous`));
+          if (next && next.manualOnly && !l.manualOnly) warn(`look ${l.id}`, say(`s'enchaîne sur le look « ${next.name} » en manuel seulement : le passage échoue si « ${l.name} » est lancé automatiquement`, `hands over to manual-only look “${next.name}”: the hand-over fails when “${l.name}” is launched automatically`));
           if (looks.some((p) => p.subLooks?.some((link) => link.look === l.id))) warn(`look ${l.id}`, say("tenu comme sous-look par un autre look : son enchaînement est ignoré quand il est tenu", "held as a sub-look by another look: its hand-over is ignored while held"));
           const canvas = runtime.venue.canvases.get(l.canvas);
           let stepCount: number | undefined;

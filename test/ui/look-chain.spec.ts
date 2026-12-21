@@ -59,6 +59,11 @@ for (const [device, viewport] of [["desktop", { width: 1400, height: 960 }], ["p
         await again.getByRole("spinbutton", { name: "Après", exact: true }).fill("0.2");
         await expect(again.getByRole("status")).toContainText("moins de 0.5 s");
         await again.getByRole("spinbutton", { name: "Après", exact: true }).fill("90");
+        // seconds and minutes are one time written twice: changing the unit keeps it
+        await again.getByRole("combobox", { name: "Unité", exact: true }).selectOption("minutes");
+        await expect(again.getByRole("spinbutton", { name: "Après", exact: true })).toHaveValue("1.5");
+        await again.getByRole("combobox", { name: "Unité", exact: true }).selectOption("seconds");
+        await expect(again.getByRole("spinbutton", { name: "Après", exact: true })).toHaveValue("90");
         await page.getByRole("dialog", { name: first.name }).getByRole("button", { name: "Enregistrer", exact: true }).click();
         expect((await desk<{ then: Chain }>(page, "look.get", { id: first.id })).then).toEqual({ look: next.id, after: { seconds: 90 } });
 

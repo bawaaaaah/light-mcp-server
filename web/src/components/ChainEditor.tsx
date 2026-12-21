@@ -50,16 +50,22 @@ export function ChainEditor({ id, then, move, stepCount, timing, bpm, onChange }
   const known = then ? candidates.some((c) => c.id === then.look) : true;
   const hasMove = move !== undefined;
   const seconds = then ? chainDelaySeconds({ id, then, timing: { every: timing.every, order: timing.order as ChainLook["timing"]["order"] }, move }, stepCount, bpm) : undefined;
+  // the stored time is in seconds: the unit says how it is read, and a count in cycles or beats says its own
+  const shown: Unit = !then ? unit : "seconds" in then.after && (unit === "seconds" || unit === "minutes") ? unit : unitOf(then.after);
   const set = (patch: { look?: string; unit?: Unit; amount?: number; count?: Count }) => {
-    const nextUnit = patch.unit ?? unit;
+    const nextUnit = patch.unit ?? shown;
     const target = patch.look ?? then?.look;
     if (!target) return;
-    const amount = patch.amount ?? (then && patch.unit === undefined ? amountOf(then.after, unit) : nextUnit === "cycles" ? 4 : nextUnit === "beats" ? 16 : nextUnit === "minutes" ? 1 : 30);
+    const timed = (u: Unit) => u === "seconds" || u === "minutes";
+    // seconds and minutes are the same time written twice: changing from one to the other keeps it
+    const kept = then && patch.unit !== undefined && "seconds" in then.after && timed(nextUnit) ? then.after.seconds / (nextUnit === "minutes" ? 60 : 1) : undefined;
+    const fallback = nextUnit === "cycles" ? 4 : nextUnit === "beats" ? 16 : nextUnit === "minutes" ? 1 : 30;
+    const amount = patch.amount ?? kept ?? (then && patch.unit === undefined ? amountOf(then.after, shown) : fallback);
     onChange({ look: target, after: afterOf(nextUnit, amount, nextUnit === "cycles" ? patch.count ?? count : "auto") });
   };
   return (
     <details className="chain-editor" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>{t.title}{then && <span className="sub-look-count">1</span>}</summary>
+      <summary>{t.title}{then && <span className="sub-look-count" role="img" aria-label={t.set}>1</span>}</summary>
       {open && <>
       <p className="hint">{t.help}</p>
       <label className="field">
@@ -72,14 +78,14 @@ export function ChainEditor({ id, then, move, stepCount, timing, bpm, onChange }
       </label>
       {then && (
         <div className="chain-settings" role="group" aria-label={t.title}>
-          <NumberField key={unit} label={t.after} value={amountOf(then.after, unit)} min={limits[unit].min} max={limits[unit].max} onChange={(amount) => set({ amount })} />
+          <NumberField key={shown} label={t.after} value={amountOf(then.after, shown)} min={limits[shown].min} max={limits[shown].max} onChange={(amount) => set({ amount })} />
           <label className="field">
             <span>{t.unit}</span>
-            <select value={unit} onChange={(e) => { const next = e.target.value as Unit; setUnit(next); set({ unit: next }); }}>
+            <select value={shown} onChange={(e) => { const next = e.target.value as Unit; setUnit(next); set({ unit: next }); }}>
               <option value="cycles">{t.cycles}</option><option value="beats">{t.beats}</option><option value="seconds">{t.seconds}</option><option value="minutes">{t.minutes}</option>
             </select>
           </label>
-          {unit === "cycles" && (
+          {shown === "cycles" && (
             <label className="field">
               <span>{t.count}</span>
               <select value={count} onChange={(e) => set({ count: e.target.value as Count })}>
@@ -87,7 +93,7 @@ export function ChainEditor({ id, then, move, stepCount, timing, bpm, onChange }
               </select>
             </label>
           )}
-          {count === "move" && !hasMove && unit === "cycles" && <p className="warn" role="status">{t.noMove}</p>}
+          {count === "move" && !hasMove && shown === "cycles" && <p className="warn" role="status">{t.noMove}</p>}
           {seconds !== undefined && seconds < MIN_CHAIN_SECONDS && <p className="warn" role="status"><span aria-hidden="true">⚠ </span>{t.quick.replace("{n}", String(MIN_CHAIN_SECONDS))}</p>}
           {seconds !== undefined && seconds >= MIN_CHAIN_SECONDS && <p className="hint">{t.duration.replace("{s}", seconds >= 100 ? String(Math.round(seconds)) : seconds.toFixed(1))}</p>}
         </div>

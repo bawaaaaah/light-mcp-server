@@ -178,6 +178,16 @@ describe("look hand-over at play time (T59)", () => {
     expect(show.activeLooks()).to.deep.equal(["b"]);
   });
 
+  it("hands over as a hand when an automatic launch was then pinned by hand", () => {
+    const { show, sequence, solid, play } = t;
+    solid("b", { manualOnly: true });
+    sequence("a", { then: { look: "b", after: { seconds: 1 } } });
+    show.go("a", { auto: true });
+    show.go("a"); // the same look pinned by hand
+    play(1.5);
+    expect(show.activeLooks()).to.deep.equal(["b"]);
+  });
+
   it("does nothing when the look is stopped, or replaced by hand, before the time", () => {
     const { show, sequence, solid, play } = t;
     solid("b");
