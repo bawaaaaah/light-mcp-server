@@ -178,14 +178,35 @@ describe("look hand-over at play time (T59)", () => {
     expect(show.activeLooks()).to.deep.equal(["b"]);
   });
 
-  it("hands over as a hand when an automatic launch was then pinned by hand", () => {
+  it("hands over as a hand when a hand's fader holds the look and an automatic launch pinned it last", () => {
     const { show, sequence, solid, play } = t;
     solid("b", { manualOnly: true });
     sequence("a", { then: { look: "b", after: { seconds: 1 } } });
+    show.groups.put({ id: "fader", name: "Fader", playback: true, master: { level: 1 }, presets: { included: ["a"] } });
+    show.syncPlayback("fader", { origin: "ui" });
     show.go("a", { auto: true });
-    show.go("a"); // the same look pinned by hand
     play(1.5);
     expect(show.activeLooks()).to.deep.equal(["b"]);
+  });
+
+  it("brings back, with a snapshot, the look a fader holds by a hand-over, and the fader still ends it", () => {
+    const { show, sequence, solid, play } = t;
+    solid("b");
+    sequence("a", { then: { look: "b", after: { seconds: 1 } } });
+    const fader = (level: number) => {
+      show.groups.put({ id: "fader", name: "Fader", playback: true, master: { level }, presets: { included: ["a"] } });
+      show.syncPlayback("fader");
+    };
+    fader(1);
+    play(1.5);
+    const roots = show.captureRoots();
+    show.stopAll();
+    expect(show.activeLooks()).to.deep.equal([]);
+    show.restoreRoots(roots);
+    expect(show.activeLooks()).to.deep.equal(["b"]);
+    fader(0);
+    play(2);
+    expect(show.activeLooks()).to.deep.equal([]);
   });
 
   it("does nothing when the look is stopped, or replaced by hand, before the time", () => {

@@ -825,7 +825,12 @@ export class ShowRuntime {
         if (hold) {
           for (const group of hold.groups) {
             const g = this.groups.get(group);
-            if (g?.playback && g.presets.included.includes(id) && !g.master?.mute && (g.master?.level ?? 0) > 0) record(this.launchRoot(id, recallCaller(caller, guard?.playbacks?.[group]), group));
+            // a look the fader holds by a hand-over (T59) is not in its list: the look it doses hands over to it
+            const dosed = g?.presets.included.includes(id) ? id : g?.presets.included.find((d) => { const first = this.looks.get(d); return first !== undefined && chainFollowers(first, (other) => this.looks.get(other)).includes(id); });
+            if (g?.playback && dosed !== undefined && !g.master?.mute && (g.master?.level ?? 0) > 0) {
+              record(this.launchRoot(id, recallCaller(caller, guard?.playbacks?.[group]), group));
+              if (dosed !== id) this.passPlayback(group, dosed, id);
+            }
           }
         }
         if (hold ? hold.direct : !(legacyMasters && this.playback.owners.isRoot(id))) record(this.go(id, recallCaller(caller, guard?.direct)));
@@ -1468,7 +1473,7 @@ export class ShowRuntime {
         if (next && !this.active.has(next.id)) this.build(next);
         // the caller is the one that holds the look now: a look begun by an automatic caller and pinned by hand hands over as a hand
         const holders = this.playback.owners.rootCallers(a.look.id);
-        const caller = { ...(holders.find((c) => !automaticLaunch(c)) ?? holders[0] ?? a.caller), chained: true };
+        const caller = { ...(holders.find((c) => !automaticLaunch(c) && !c.safeOnly) ?? holders.find((c) => !automaticLaunch(c)) ?? holders[0] ?? a.caller), chained: true };
         const groups = this.playback.owners.playbackGroups(a.look.id);
         const direct = this.playback.owners.direct.has(a.look.id) || !groups.length;
         this.launchRoot(then.look, caller, direct ? undefined : groups[0]);
