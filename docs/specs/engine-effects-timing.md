@@ -170,6 +170,17 @@ Un seul endroit décide, pour chaque lyre, **axe par axe** (pan et tilt ont chac
 - Chaque lien règle séparément l’entrée et la sortie. Le parent peut transmettre ses temps, donner une durée en secondes ou laisser le sous-look utiliser ses propres réglages. Il peut multiplier le tempo musical du parent ou fixer un BPM. Les fondus gardent leur durée en secondes.
 - Le dernier parent lancé impose ses réglages tant qu’il tient le sous-look. Si plusieurs parents actifs demandent des réglages différents, un avertissement nomme le sous-look et le parent qui l’emporte. Quand un autre parent reprend la main, la phase du sous-look est conservée.
 
+### Enchaînement de looks (T59, décisions du 2026-12-21)
+
+- Un look peut porter `then: { look, after }` : au bout de `after`, le look suivant **prend la place** du look courant (séquentiel, à ne pas confondre avec un sous-look, simultané). Sans `then`, le look boucle comme avant.
+- `after` : un **nombre de cycles** (`cycles`, avec `of: "steps"` pour la suite de pas de couleur ou `"move"` pour le mouvement, au choix de chaque look ; sans choix : les pas s'il y en a plusieurs, sinon le mouvement), ou une **valeur fixe** : secondes (l'éditeur accepte les minutes) ou temps musicaux. Les cycles et les temps musicaux suivent le tempo ; les secondes non.
+- Le passage lance le look suivant par le lancement ordinaire (fondus du look suivant et de la sortie du courant, groupes exclusifs, sous-looks) au début de la trame (`render`), jamais dans un échantillonnage hors sortie. Une échéance par trame et par look ; un maillon qui ne peut pas se lancer (cible supprimée, règle) laisse le look courant boucler et est signalé une fois.
+- Le compteur ne repart qu'après un **arrêt puis un nouveau lancement** ; relancer un look déjà actif ne le remet pas à zéro. Le rappel d'un instantané ou la reprise après plantage relancent le look **à zéro** (la progression n'est pas enregistrée).
+- Les cycles A → B → A sont **permis** (aller-retour voulu) ; un look ne se chaîne pas lui-même. Aucune durée minimale, mais un **avertissement** sous 0,5 s (éditeur, « Vérifier le show »).
+- **Règles** : le contrôle `reject` / `confirm` se fait **une fois**, au lancement du look initial, chaîne comprise ; aucun contrôle ni confirmation aux passages suivants. Le masque de règles de la sortie reste actif à chaque trame.
+- Éditeur : bloc « Ensuite » (look suivant ; cycles, temps, secondes ou minutes ; compter les pas ou le mouvement ; avertissement sous 0,5 s). Les boutons de look affichent « ⇢ suivant ». Un passage de main publie l'événement `look.handover` (origine système, domaine `playback`) : les écrans relisent ce qui joue.
+- Un look **tenu par un parent** (sous-look) ignore son `then`. Changer `then` pendant que le look joue ne le relance pas. `show.references` lie le look à sa cible (suppression refusée tant qu'un look la chaîne).
+
 ### Canaux bruts (machines, lampes, v1)
 - Un look peut porter des **canaux bruts** (`channels`) : des canaux hors canevas (fumée, hazer, ventilateur, lampe sans couleur), donnés par projecteur + décalage depuis son adresse, donc **même sans définition**, avec une valeur DMX (0-255) par pas.
 - Ils avancent avec l'horloge du look (`every`) : dans l'ordre des couleurs quand le nombre de pas est le même, sinon en boucle. Sans piste T5 cochée, **un canal de machine tient sa valeur** pendant les fondus du look. Les décalages de gradateur et de couleur suivent son poids (section suivante).

@@ -12,6 +12,8 @@ export interface LaunchCaller {
   checkRules?: boolean;
   /** live.adjust restricts every descendant to non-dangerous, manually eligible looks. */
   safeOnly?: boolean;
+  /** A hand-over (T59): its rules were checked, chain included, with the launch that began the chain. */
+  chained?: boolean;
 }
 
 export const automaticLaunch = (caller: LaunchCaller): boolean =>

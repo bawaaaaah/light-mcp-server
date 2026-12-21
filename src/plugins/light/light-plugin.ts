@@ -373,6 +373,8 @@ export class LightPlugin implements McpPlugin {
     // the personal intentions a show uses go into its backups (T15): a change there is a change of the backup
     this.backups = new AutoBackup(this.files);
     this.runtime.assertExclusiveDefinitionPublication = () => this.commands.assertExclusiveCommand();
+    // a hand-over between looks (T59) runs no command: say it as a command of the system, so the screens read what plays again
+    this.runtime.onHandOver = (_from, to) => this.publish("command", { name: "look.handover", origin: "system", ok: true, at: Date.now(), target: to, changes: ["playback"] });
     this.runtime.onDefinitionRecoveryRequired = reason => {
       this.commands.suspend(reason);
       personal.quarantine(reason);

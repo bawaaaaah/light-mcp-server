@@ -33,7 +33,8 @@ function canonical(value: unknown): string {
 
 /** What a look plays, without what only names or files it (name, tags — its folder —, notes): renaming or filing a look changes nothing on stage. */
 export function played(look: Look): string {
-  const { name: _name, tags: _tags, notes: _notes, ...rest } = look;
+  // the hand-over (T59) is read at each frame: changing it never restarts the look
+  const { name: _name, tags: _tags, notes: _notes, then: _then, ...rest } = look;
   return canonical(rest);
 }
 

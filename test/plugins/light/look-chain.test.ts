@@ -1,0 +1,170 @@
+import { expect } from "chai";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { EventBus } from "../../../src/core/event-bus.js";
+import { CommandError, systemContext } from "../../../src/plugins/light/commands/registry.js";
+import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
+import { ChainSchema, LookSchema } from "../../../src/plugins/light/show/model.js";
+import { chainClock, chainDelaySeconds, chainWriteIssue, cycleSeconds, stepCycleUnits, type ChainLook } from "../../../src/plugins/light/show/look-chain.js";
+import { usesOf, type ShowParts } from "../../../src/plugins/light/show/references.js";
+
+const timing = (order: ChainLook["timing"]["order"] = "loop", every: ChainLook["timing"]["every"] = { beats: 1 }) => ({ every, attack: 0, order, weights: undefined }) as ChainLook["timing"];
+const chained = (then: ChainLook["then"], extra: Partial<ChainLook> = {}): ChainLook => ({ id: "a", timing: timing(), then, ...extra });
+const circle = { every: { beats: 4 } } as NonNullable<ChainLook["move"]>;
+
+describe("look hand-over (T59)", () => {
+  describe("schema", () => {
+    const base = { id: "a", name: "A", canvas: "base", technique: { kind: "aucune" } };
+
+    it("adds no field to a look that does not hand over", () => {
+      expect(LookSchema.parse(base)).not.to.have.property("then");
+    });
+
+    it("accepts cycles (of the steps or of the move), seconds and beats", () => {
+      for (const after of [{ cycles: 4 }, { cycles: 0.5, of: "steps" }, { cycles: 2, of: "move" }, { seconds: 90 }, { beats: 32 }]) {
+        expect(ChainSchema.parse({ look: "b", after })).to.deep.equal({ look: "b", after });
+      }
+    });
+
+    it("refuses an empty target, a missing or doubled condition, a zero count and unknown keys", () => {
+      for (const bad of [
+        { look: "", after: { seconds: 1 } },
+        { look: "b" },
+        { look: "b", after: {} },
+        { look: "b", after: { seconds: 1, beats: 2 } },
+        { look: "b", after: { cycles: 0 } },
+        { look: "b", after: { seconds: 0 } },
+        { look: "b", after: { cycles: 2, of: "colours" } },
+        { look: "b", after: { seconds: 1 }, extra: true },
+      ]) expect(ChainSchema.safeParse(bad).success, JSON.stringify(bad)).to.equal(false);
+    });
+  });
+
+  describe("clock and delay", () => {
+    it("counts the steps when there are several, the move when there is one step and a move", () => {
+      expect(chainClock(chained({ look: "b", after: { cycles: 2 } }, { move: circle }), 4)).to.equal("steps");
+      expect(chainClock(chained({ look: "b", after: { cycles: 2 } }, { move: circle }), 1)).to.equal("move");
+      expect(chainClock(chained({ look: "b", after: { cycles: 2 } }), 1)).to.equal("steps");
+      expect(chainClock(chained({ look: "b", after: { cycles: 2 } }, { move: { ...circle, enabled: false } }), 1)).to.equal("steps");
+    });
+
+    it("obeys an explicit choice, and says when the move it counts is missing", () => {
+      expect(chainClock(chained({ look: "b", after: { cycles: 2, of: "move" } }, { move: circle }), 4)).to.equal("move");
+      expect(chainClock(chained({ look: "b", after: { cycles: 2, of: "steps" } }, { move: circle }), 1)).to.equal("steps");
+      expect(chainClock(chained({ look: "b", after: { cycles: 2, of: "move" } }), 4)).to.equal(undefined);
+    });
+
+    it("measures a ping-pong there and back, and the other orders by their steps", () => {
+      expect(stepCycleUnits("loop", 4)).to.equal(4);
+      expect(stepCycleUnits("pingpong", 4)).to.equal(6);
+      expect(stepCycleUnits("pingpong", 1)).to.equal(1);
+      expect(stepCycleUnits("pingpong", 2)).to.equal(2);
+      expect(stepCycleUnits("random", 5)).to.equal(5);
+      expect(stepCycleUnits("weighted", 0)).to.equal(1);
+    });
+
+    it("turns cycles, beats and seconds into seconds at the tempo", () => {
+      const steps = chained({ look: "b", after: { cycles: 2 } }, { timing: timing("loop", { beats: 1 }) });
+      expect(chainDelaySeconds(steps, 4, 120)).to.equal(4); // 2 cycles × 4 steps × 0.5 s
+      expect(chainDelaySeconds(steps, 4, 60)).to.equal(8);
+      expect(chainDelaySeconds(chained({ look: "b", after: { cycles: 1 } }, { timing: timing("loop", { seconds: 0.25 }) }), 4, 90)).to.equal(1); // seconds ignore the tempo
+      expect(chainDelaySeconds(chained({ look: "b", after: { cycles: 3, of: "move" } }, { move: { every: { beats: 4 } } as NonNullable<ChainLook["move"]> }), 4, 120)).to.equal(6);
+      expect(chainDelaySeconds(chained({ look: "b", after: { beats: 32 } }), 4, 120)).to.equal(16);
+      expect(chainDelaySeconds(chained({ look: "b", after: { seconds: 20 } }), 4, 120)).to.equal(20);
+      expect(chainDelaySeconds(chained({ look: "b", after: { cycles: 2, of: "move" } }), 4, 120)).to.equal(undefined);
+      expect(chainDelaySeconds({ id: "a", timing: timing() }, 4, 120)).to.equal(undefined);
+      expect(cycleSeconds(chained(undefined, { timing: timing("pingpong", { beats: 2 }) }), 4, "steps", 120)).to.equal(6);
+    });
+  });
+
+  describe("write rules", () => {
+    const known = (...ids: string[]) => (id: string) => ids.includes(id);
+
+    it("lets a look hand over to an existing look, and to a look that hands back (A → B → A)", () => {
+      expect(chainWriteIssue(known("a", "b"), chained({ look: "b", after: { cycles: 1 } }))).to.equal(undefined);
+      expect(chainWriteIssue(known("a", "b"), { id: "b", timing: timing(), then: { look: "a", after: { cycles: 1 } } })).to.equal(undefined);
+      expect(chainWriteIssue(known(), { id: "a", timing: timing() })).to.equal(undefined);
+    });
+
+    it("refuses itself, an unknown look and a move that is not there", () => {
+      expect(chainWriteIssue(known("a"), chained({ look: "a", after: { cycles: 1 } }))).to.deep.equal({ kind: "self", look: "a" });
+      expect(chainWriteIssue(known("a"), chained({ look: "b", after: { cycles: 1 } }))).to.deep.equal({ kind: "missing", look: "a", target: "b" });
+      expect(chainWriteIssue(known("a", "b"), chained({ look: "b", after: { cycles: 1, of: "move" } }))).to.deep.equal({ kind: "no-move", look: "a" });
+    });
+
+    it("keeps a look editable whose next look was deleted since, until it names another", () => {
+      const stored = { then: { look: "gone", after: { cycles: 1 } } } as const;
+      expect(chainWriteIssue(known("a"), chained({ look: "gone", after: { cycles: 8 } }), stored)).to.equal(undefined);
+      expect(chainWriteIssue(known("a"), chained({ look: "other", after: { cycles: 8 } }), stored)).to.have.property("kind", "missing");
+    });
+  });
+
+  describe("references", () => {
+    it("says which looks hand over to a look, and not the look itself", () => {
+      const show: ShowParts = {
+        groups: [], faders: [], mappings: [], dashboards: [], snapshots: [], songs: [],
+        looks: [
+          { id: "a", name: "Montée", canvas: "base", then: { look: "b" } },
+          { id: "b", name: "Boucle", canvas: "base", then: { look: "a" } },
+          { id: "c", name: "Autre", canvas: "base" },
+        ],
+      };
+      expect(usesOf("look", "b", show)).to.deep.equal(["look « Montée » (enchaînement)"]);
+      expect(usesOf("look", "c", show)).to.deep.equal([]);
+    });
+  });
+
+  describe("show commands", () => {
+    let root: string;
+    let plugin: LightPlugin;
+    const run = (name: string, args: unknown = {}) => plugin.commands.invoke(name, args, systemContext());
+    const look = (id: string, extra: Record<string, unknown> = {}) => ({ id, name: id, canvas: "base", technique: { kind: "aucune" }, ...extra });
+    const put = (item: ReturnType<typeof look>) => run("look.put", { look: item });
+    const refusal = (request: Promise<unknown>) => request.then(() => { throw new Error("Expected refusal"); }, (error: unknown) => error);
+    const lint = async (id: string) => ((await run("show.lint")) as { issues: { level: string; where: string; message: string }[] }).issues.filter((issue) => issue.where === `look ${id}`);
+
+    beforeEach(() => {
+      root = mkdtempSync(join(tmpdir(), "light-look-chain-"));
+      const cfg = { discovery: false, output: { routes: [] }, osc: { enabled: false } };
+      plugin = new LightPlugin({ eventBus: new EventBus(), config: { get: () => cfg, set: async () => undefined }, dataRoot: root, midiNative: null });
+      plugin.runtime.venue.canvases.put({ id: "base", name: "Base", cells: 1, render: [] });
+    });
+    afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+    it("stores the hand-over, lists it, and refuses what the rules refuse", async () => {
+      expect(await refusal(put(look("a", { then: { look: "b", after: { cycles: 4 } } })))).to.be.instanceOf(CommandError).and.have.property("detail").that.deep.equals({ kind: "missing", look: "a", target: "b" });
+      await put(look("b"));
+      expect(await refusal(put(look("b", { then: { look: "b", after: { cycles: 4 } } })))).to.have.property("detail").that.deep.equals({ kind: "self", look: "b" });
+      expect(await refusal(put(look("a", { then: { look: "b", after: { cycles: 4, of: "move" } } })))).to.have.property("detail").that.deep.equals({ kind: "no-move", look: "a" });
+      await put(look("a", { then: { look: "b", after: { cycles: 4 } } }));
+      expect(await run("look.get", { id: "a" })).to.have.property("then").that.deep.equals({ look: "b", after: { cycles: 4 } });
+    });
+
+    it("lets two looks hand over to each other, and refuses to delete a look another hands over to", async () => {
+      await put(look("b"));
+      await put(look("a", { then: { look: "b", after: { cycles: 2 } } }));
+      await put(look("b", { then: { look: "a", after: { seconds: 30 } } }));
+      expect(await run("show.references", { kind: "look", id: "b" })).to.deep.equal({ uses: ["look « a » (enchaînement)"] });
+      expect(await refusal(run("look.delete", { id: "b" }))).to.have.property("message").that.contains("look « a » (enchaînement)");
+    });
+
+    it("reports in « Vérifier le show » a next look gone by force, a dangerous next look and a hand-over under half a second", async () => {
+      await put(look("b", { danger: true }));
+      await put(look("a", { then: { look: "b", after: { seconds: 0.2 } } }));
+      expect((await lint("a")).map((i) => [i.level, i.message])).to.deep.equal([
+        ["attention", "s'enchaîne sur le look « b » marqué dangereux"],
+        ["attention", "l'enchaînement bascule en 0.20 s, moins de 0.5 s"],
+      ]);
+      await run("look.delete", { id: "b", force: true });
+      expect((await lint("a")).map((i) => [i.level, i.message])).to.deep.equal([["erreur", "look suivant introuvable : b"], ["attention", "l'enchaînement bascule en 0.20 s, moins de 0.5 s"]]);
+    });
+
+    it("warns that a look held as a sub-look ignores its hand-over", async () => {
+      await put(look("next"));
+      await put(look("child", { then: { look: "next", after: { seconds: 20 } } }));
+      await put(look("parent", { subLooks: [{ look: "child" }] }));
+      expect((await lint("child")).map((i) => i.message)).to.include("tenu comme sous-look par un autre look : son enchaînement est ignoré quand il est tenu");
+    });
+  });
+});

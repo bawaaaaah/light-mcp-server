@@ -720,6 +720,16 @@ const fr = {
     invalid: "Corriger la durée ou le tempo du sous-look avant d’enregistrer.", count: "Sous-looks liés : {n}", heldBy: "Tenu par {names}", parentOf: "Sous-look de {names}",
     conflict: "Réglages en conflit", warnings: "Conflits de sous-looks", preview: "Aperçu du parent seul · {n} sous-look(s)", skipped: "Sous-look {id} sauté : {reason}",
   },
+  chain: {
+    title: "Ensuite", help: "Après un nombre de cycles ou un temps, un autre look prend la place de celui-ci. Sans look suivant, il boucle jusqu'à son arrêt.",
+    next: "Look suivant", none: "Aucun (il boucle)", missing: "Look introuvable ({id})", after: "Après", unit: "Unité",
+    cycles: "cycles", beats: "temps", seconds: "secondes", minutes: "minutes",
+    count: "Compter", countAuto: "Automatique", countSteps: "Les pas de couleur", countMove: "Le mouvement",
+    noMove: "Ce look n'a pas de mouvement à compter : choisir les pas de couleur ou ajouter un mouvement.",
+    quick: "Le passage se fait en moins de {n} s : presque aucune transition.", duration: "Soit environ {s} s au tempo actuel.",
+    invalid: "Corriger la valeur de l'enchaînement avant d'enregistrer.", mark: "⇢ {name}", markTitle: "Passe à « {name} » après {after}",
+    afterCycles: "{n} cycle(s)", afterBeats: "{n} temps", afterSeconds: "{n} s", afterMinutes: "{n} min",
+  },
   partial: {
     menu: "Autres modèles de look", menuTitle: "Nouveau look à partir d'un modèle",
     templates: { colour: "Look couleur", gobo: "Gobo / optique seul", dimmer: "Gradateur seul", move: "Déplacement seul" },
@@ -3751,6 +3761,16 @@ const en: typeof fr = {
     tempo: "Tempo", showTempo: "Show tempo", parentTempo: "Parent tempo ×", fixedTempo: "Fixed BPM", multiplier: "Multiplier (×)", bpm: "BPM",
     invalid: "Correct the sub-look duration or tempo before saving.", count: "Linked sub-looks: {n}", heldBy: "Held by {names}", parentOf: "Sub-look of {names}",
     conflict: "Conflicting settings", warnings: "Sub-look conflicts", preview: "Parent-only preview · {n} sub-look(s)", skipped: "Skipped sub-look {id}: {reason}",
+  },
+  chain: {
+    title: "Then", help: "After a number of cycles or a time, another look takes this one's place. With no next look, it loops until it is stopped.",
+    next: "Next look", none: "None (it loops)", missing: "Look not found ({id})", after: "After", unit: "Unit",
+    cycles: "cycles", beats: "beats", seconds: "seconds", minutes: "minutes",
+    count: "Count", countAuto: "Automatic", countSteps: "The colour steps", countMove: "The move",
+    noMove: "This look has no move to count: choose the colour steps or add a move.",
+    quick: "The hand-over comes in under {n} s: almost no transition.", duration: "About {s} s at the current tempo.",
+    invalid: "Correct the hand-over value before saving.", mark: "⇢ {name}", markTitle: "Hands over to “{name}” after {after}",
+    afterCycles: "{n} cycle(s)", afterBeats: "{n} beat(s)", afterSeconds: "{n} s", afterMinutes: "{n} min",
   },
   partial: {
     menu: "Other look templates", menuTitle: "New look from a template",

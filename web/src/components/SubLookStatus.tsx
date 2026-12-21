@@ -1,9 +1,12 @@
 import type { ReactElement } from "react";
 import { useT } from "../i18n-context";
 import type { PartialKind } from "../../../src/plugins/light/show/partial-look";
+import type { Chain } from "../../../src/plugins/light/show/model";
 
 export interface LookLinkStatus {
   subLooks?: string[];
+  /** The look that takes this one's place after a number of cycles or a time (T59). */
+  then?: Chain;
   heldBy?: string[];
   warnings?: string[];
   /** A partial look (look.list): gobo, dimmer, move or a mix: its badge. */
@@ -48,7 +51,7 @@ export function SubLookMarks({ look, nameOf, compact = false, helpKey }: { look:
   const latest = names?.at(-1);
   const count = look.subLooks?.length ?? 0;
   const conflict = Boolean(look.warnings?.length);
-  if (!latest && !count && !conflict && !look.partialKind) return null;
+  if (!latest && !count && !conflict && !look.partialKind && !look.then) return null;
   const dark = Boolean(look.partialKind) && look.lit === false;
   return (
     <span className="sub-look-marks">
@@ -56,6 +59,7 @@ export function SubLookMarks({ look, nameOf, compact = false, helpKey }: { look:
       {helpKey && <KindHelp look={look} helpKey={helpKey} />}
       {latest && <small className="sub-look-held" title={t.heldBy.replace("{names}", () => names?.join(", ") ?? "")}><span aria-hidden="true">↳</span> <span className="sr-only">{t.heldBy.replace("{names}", () => latest)}</span><span aria-hidden="true">{latest}</span></small>}
       {count > 0 && <small title={t.count.replace("{n}", String(count))} aria-label={t.count.replace("{n}", String(count))}><span aria-hidden="true">⤷ {count}</span></small>}
+      {look.then && <ChainMark then={look.then} name={nameOf(look.then.look)} />}
       {conflict && <small className="sub-look-conflict" title={look.warnings?.join("\n")}><span aria-hidden="true">⚠</span> <span className={compact ? "sr-only" : undefined}>{t.conflict}</span></small>}
     </span>
   );
@@ -72,4 +76,15 @@ export function SubLookWarnings({ looks }: { looks: readonly LookLinkStatus[] })
       <ul>{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
     </section>
   );
+}
+
+/** What a look hands over to, and when: « ⇢ Boucle », the whole sentence on hover and for a screen reader. */
+export function ChainMark({ then, name }: { then: Chain; name: string }): ReactElement {
+  const t = useT().chain;
+  const { after } = then;
+  const when = "cycles" in after ? t.afterCycles.replace("{n}", String(after.cycles))
+    : "beats" in after ? t.afterBeats.replace("{n}", String(after.beats))
+      : after.seconds >= 60 && after.seconds % 60 === 0 ? t.afterMinutes.replace("{n}", String(after.seconds / 60)) : t.afterSeconds.replace("{n}", String(after.seconds));
+  const sentence = t.markTitle.replace("{name}", () => name).replace("{after}", () => when);
+  return <small className="look-chain-mark" title={sentence} aria-label={sentence}><span aria-hidden="true">{t.mark.replace("{name}", () => name)}</span></small>;
 }

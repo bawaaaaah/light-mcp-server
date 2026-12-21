@@ -13,6 +13,8 @@ import { LOOK_FRAMES_GAP_MS, LookFramesWindowSchema, readLookFrame, windowTimes 
 import { checkRawSteps, colorStepSyncIssue, LookSchema, PaletteSchema, type Look } from "../show/model.js";
 import { partialSummary, rawClassOf, writesSummary, type RawClass } from "../show/partial-look.js";
 import { subLookExclusiveWriteIssue, subLookIssueMessage, subLookWriteIssue } from "../show/sub-looks.js";
+import { chainWriteIssue } from "../show/look-chain.js";
+import { chainIssueMessage } from "../show/look-chain-messages.js";
 import { swatchOf } from "../show/swatch.js";
 import { folderOf, isReservedFolder, withFolder } from "../show/folders.js";
 import { INTENTION_REFS_HELP } from "../knowledge/intentions.js";
@@ -133,6 +135,9 @@ export function registerLookCommands(common: ShowCommandScope): LookCommands {
       const issue = subLookWriteIssue(graph, look, restoreMissing) ?? subLookExclusiveWriteIssue(graph, show.groups.list(), look);
       if (issue) throw new CommandError("invalid", subLookIssueMessage(issue), issue);
     }
+    // a hand-over to another look (T59): it names a look that exists, not itself, and counts a move it has
+    const chainIssue = chainWriteIssue((id) => show.looks.get(id) !== undefined, look, stored);
+    if (chainIssue) throw new CommandError("invalid", chainIssueMessage(chainIssue), chainIssue);
     // a move following a target (T24) names one that exists; a look already following a target deleted since (with
     // force) stays editable, « Vérifier le show » says it
     const at = look.move?.at?.target;

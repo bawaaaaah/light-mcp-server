@@ -49,6 +49,7 @@ import type { HeadNow } from "./position-presets.js";
 import type { Bounds, Point3, TargetHold } from "../venue/target-aim.js";
 import { hardenLock, lockOf, lockState, type HeadFlips, type MotionLockState } from "./motion-lock.js";
 import { MotionController, type GoneKind, type MotionExplanation, type MotionRun } from "./motion-controller.js";
+import { chainDue, chainFollowers, type ChainClocks } from "./look-chain.js";
 import { exitProgress, faderByte, faderTravel, played, seedOf, type TempoSource } from "./runtime-pure.js";
 import { TEMPO_BOUNDS, UNBOUNDED_TAP_BOUNDS } from "../timing/tempo.js";
 import { say } from "../../../core/lang.js";
@@ -77,6 +78,10 @@ interface ActiveLook {
   wasHeld: boolean;
   caller: LaunchCaller;
   blockedLinks: Set<string>;
+  /** The clocks when this look was installed: its hand-over (T59) counts from there. */
+  chainFrom: ChainClocks;
+  /** Why its hand-over could not happen: it is not tried again until the look is edited or launched anew. */
+  chainFailed?: string | undefined;
 }
 
 export type { LaunchCaller } from "./playback-owners.js";
@@ -461,7 +466,10 @@ export class ShowRuntime {
         }
         const playing = this.active.get(e.id);
         const fresh = playing && this.looks.get(e.id);
-        if (playing && fresh && played(fresh) === played(playing.look)) playing.look = fresh;
+        if (playing && fresh && played(fresh) === played(playing.look)) {
+          playing.look = fresh;
+          playing.chainFailed = undefined; // its hand-over may have changed: try it again
+        }
         else if (playing) this.restart(e.id);
       }
       if (e.collection === "palettes") {
@@ -475,6 +483,8 @@ export class ShowRuntime {
   /** Synchronous live changes may be made directly by MIDI, snapshots or show switches. */
   onAuditionInvalidated?: () => void;
   onDefinitionRecoveryRequired?: (reason: string) => void;
+  /** A look handed over to another on its own (T59): no command ran, the screens must read what plays again. */
+  onHandOver?: (from: string, to: string) => void;
 
   /** The journal is unresolved. Keep the last committed in-memory scene and prevent further
    * disk/DMX activity until an exclusive startup has verified and recovered every member. */
@@ -864,7 +874,10 @@ export class ShowRuntime {
   private launchRoot(id: string, caller: LaunchCaller, playbackGroup?: string): LookLaunch {
     this.onAuditionInvalidated?.();
     const look = this.launchable(id, caller);
-    if (caller.checkRules || look.subLooks?.length) this.checkLaunchRules(id, caller);
+    // the rules are checked once, with the launch that begins a chain: the looks it hands over to are checked now, not when they come (T59)
+    for (const checked of caller.chained ? [] : [look, ...chainFollowers(look, (other) => this.looks.get(other)).map((other) => this.looks.get(other)!)]) {
+      if (caller.checkRules || checked.subLooks?.length) this.checkLaunchRules(checked.id, caller);
+    }
     const walk = this.walk(caller);
     walk.root = { id, playbackGroup };
     const started = this.launch(look, walk, []);
@@ -954,7 +967,7 @@ export class ShowRuntime {
       player.retime(now, beats, settings.tempo, settings.entryFade);
       const rank = from > 0 && again ? this.launchOrder.get(again.player) : undefined;
       const order = ++this.launches;
-      a = { look, player, settings, order: this.recalling?.get(id)?.order ?? order, priority: order, wasHeld: Boolean(link), caller: walk.caller, blockedLinks: new Set() };
+      a = { look, player, settings, order: this.recalling?.get(id)?.order ?? order, priority: order, wasHeld: Boolean(link), caller: walk.caller, blockedLinks: new Set(), chainFrom: this.chainClocks(look, player, now, beats) };
       this.launchOrder.set(player, this.recalledRanks?.get(id) ?? order);
       this.active.set(id, a);
       this.playback.parked.delete(id);
@@ -1406,10 +1419,37 @@ export class ShowRuntime {
     player.retime(walk.now, walk.beats, settings.tempo, settings.entryFade);
     const rank = ++this.launches;
     this.launchOrder.set(player, rank);
-    const next = { ...previous, look, player, settings, order: rank, priority: Math.max(rank, ...owners.map((h) => h.priority + 0.125)) };
+    const next = { ...previous, look, player, settings, order: rank, priority: Math.max(rank, ...owners.map((h) => h.priority + 0.125)), chainFrom: this.chainClocks(look, player, walk.now, walk.beats), chainFailed: undefined };
     this.active.delete(id);
     this.active.set(id, next);
     return next;
+  }
+
+  /** The clocks a look's hand-over counts from. */
+  private chainClocks(look: Look, player: LookPlayer, now: number, beats: number): ChainClocks {
+    return { ms: now, beats, steps: player.position(now, beats), move: look.move ? player.position(now, beats, look.move.every) : 0 };
+  }
+
+  /**
+   * Hands over the looks that have played long enough (T59), on a real frame only: the next look takes the place as a
+   * direct launch would, under the caller that began the chain and without checking the rules again. One hop per look and
+   * frame. A look a parent holds is the parent's to end. A hand-over that cannot happen leaves the look playing.
+   */
+  private advanceChains(now: number, beats: number): void {
+    for (const a of [...this.active.values()]) {
+      const then = a.look.then;
+      if (!then || a.chainFailed !== undefined || this.active.get(a.look.id) !== a || this.heldBy(a.look.id).length) continue;
+      const at = this.chainClocks(a.look, a.player, now, beats);
+      if (!chainDue(a.look, a.player.steps.length, a.chainFrom, at)) continue;
+      try {
+        this.launchRoot(then.look, { ...a.caller, chained: true });
+        // not in the next look's exclusive group: it leaves on its own exit fade
+        if (this.active.get(a.look.id) === a) this.stop(a.look.id);
+        this.onHandOver?.(a.look.id, then.look);
+      } catch (error) {
+        a.chainFailed = say(`enchaînement de « ${a.look.name} » impossible : ${(error as Error).message}`, `hand-over from “${a.look.name}” failed: ${(error as Error).message}`);
+      }
+    }
   }
 
   private restart(lookId: string): void {
@@ -2242,6 +2282,7 @@ export class ShowRuntime {
     this.motion.withHeads(() => {
       const tempo = this.tempo.state();
       const now = this.now();
+      this.advanceChains(now, tempo.beats);
       // the motion lock (T26): where the locked heads are frozen, and show.json written right after the frame
       this.motion.frozen.beginFrame(now, tempo.bpm);
       // manual colours whose fade back to the looks is over go, on a real frame only (strictBounds samples ahead, I1)
@@ -2257,7 +2298,7 @@ export class ShowRuntime {
       }
       // Rules mask: last stage of the show's output.
       this.lastClamps = this.mask(buffers, rules, this.holdSince);
-      this.lastErrors = errors;
+      this.lastErrors = errors.concat(Array.from(this.active.values(), (a) => a.chainFailed).filter((message) => message !== undefined));
       // what the heads were really sent (the guard reads it again after the console and its own limits)
       this.motion.noteSent(buffers);
     });
