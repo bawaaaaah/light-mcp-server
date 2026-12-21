@@ -95,6 +95,15 @@ export class PlaybackOwners {
     return Object.fromEntries(Array.from(this.playbacks, ([id, groups]) => [id, { groups: Array.from(groups.keys()), direct: this.direct.has(id) }]));
   }
 
+  /** The playback faders that keep this look running. */
+  playbackGroups(look: string): string[] {
+    return Array.from(this.playbacks.get(look)?.keys() ?? []);
+  }
+
+  holdsPlayback(look: string, group: string): boolean {
+    return this.playbacks.get(look)?.has(group) ?? false;
+  }
+
   releasePlayback(look: string, group: string): boolean {
     const groups = this.playbacks.get(look);
     if (!groups?.delete(group)) return false;

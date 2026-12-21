@@ -636,11 +636,32 @@ export class ShowRuntime {
    * Playback fader: its DCA above 0 (and not muted) starts the looks it doses, at 0 stops them —
    * only those it started, a look launched by a button stays (like a QLC+ « Playback » slider).
    */
+  /** What a playback fader started and a hand-over replaced: group → the look it doses → the look playing in its place now (T59). */
+  private readonly playbackPassed = new Map<string, Map<string, string>>();
+
+  private passPlayback(group: string, from: string, to: string): void {
+    const passed = this.playbackPassed.get(group) ?? new Map<string, string>();
+    const dosed = Array.from(passed).find(([, current]) => current === from)?.[0] ?? from;
+    passed.set(dosed, to);
+    this.playbackPassed.set(group, passed);
+  }
+
+  /** The look a fader's dosed look has become by hand-overs, as long as the fader still holds it. */
+  private playbackCurrent(group: string, id: string): string {
+    const current = this.playbackPassed.get(group)?.get(id);
+    if (current === undefined) return id;
+    if (this.playback.owners.holdsPlayback(current, group)) return current;
+    this.playbackPassed.get(group)?.delete(id);
+    return id;
+  }
+
   syncPlayback(groupId: string, caller: LaunchCaller = {}): void {
     const g = this.groups.get(groupId);
     if (!g?.playback) return;
     const up = (g.master?.level ?? 0) > 0 && !g.master?.mute;
-    for (const id of g.presets.included) {
+    for (const dosed of g.presets.included) {
+      const id = this.playbackCurrent(groupId, dosed);
+      if (!up) this.playbackPassed.get(groupId)?.delete(dosed);
       if (up && !this.playback.owners.direct.has(id) && this.looks.has(id)) {
         if (this.playback.owners.needsPlayback(id, groupId, caller)) this.launchRoot(id, caller, groupId);
       } else if (!up && this.playback.owners.releasePlayback(id, groupId)) {
@@ -1442,7 +1463,16 @@ export class ShowRuntime {
       const at = this.chainClocks(a.look, a.player, now, beats);
       if (!chainDue(a.look, a.player.steps.length, a.chainFrom, at)) continue;
       try {
-        this.launchRoot(then.look, { ...a.caller, chained: true });
+        // a next look that cannot be built must not take the place of this one: in an exclusive group, launching it would release this look first
+        const next = this.looks.get(then.look);
+        if (next && !this.active.has(next.id)) this.build(next);
+        const caller = { ...a.caller, chained: true };
+        const groups = this.playback.owners.playbackGroups(a.look.id);
+        const direct = this.playback.owners.direct.has(a.look.id) || !groups.length;
+        this.launchRoot(then.look, caller, direct ? undefined : groups[0]);
+        // the playback faders that held this look hold the next one, and a fader going down releases it
+        for (const group of direct ? groups : groups.slice(1)) this.playback.owners.holdPlayback(then.look, group, caller);
+        for (const group of groups) this.passPlayback(group, a.look.id, then.look);
         // not in the next look's exclusive group: it leaves on its own exit fade
         if (this.active.get(a.look.id) === a) this.stop(a.look.id);
         this.onHandOver?.(a.look.id, then.look);

@@ -11,7 +11,11 @@ import type { Chain, Look } from "./model.js";
 export const MIN_CHAIN_SECONDS = 0.5;
 
 export type ChainClock = "steps" | "move";
-export type ChainLook = Pick<Look, "id" | "then"> & { timing: Pick<Look["timing"], "every" | "order"> } & { move?: Pick<NonNullable<Look["move"]>, "every" | "enabled"> | undefined };
+export type ChainLook = Pick<Look, "id" | "then"> & { timing: Pick<Look["timing"], "every" | "order"> } & {
+  move?: (Pick<NonNullable<Look["move"]>, "every" | "enabled"> & { at?: { path?: ChainPath | undefined } | undefined }) | undefined;
+};
+/** What a path says about its cycle: a stop is reached every `move.every`, or every step when the path follows the colour. */
+export type ChainPath = { stops: readonly unknown[]; order?: ChainLook["timing"]["order"] | undefined; syncColorSteps?: boolean | undefined };
 
 /** The move of a look, unless it is switched off. */
 function activeMove(look: ChainLook) {
@@ -25,14 +29,23 @@ function activeMove(look: ChainLook) {
 export function chainClock(look: ChainLook, stepCount: number): ChainClock | undefined {
   const after = look.then?.after;
   const chosen = after && "cycles" in after ? after.of : undefined;
-  if (chosen === "move") return activeMove(look) ? "move" : undefined;
+  // a path that follows the colour steps moves on their clock: its cycle is the steps' one
+  const move = activeMove(look);
+  const follows = move?.at?.path?.syncColorSteps === true;
+  if (chosen === "move") return move ? (follows ? "steps" : "move") : undefined;
   if (chosen === "steps") return "steps";
-  if (stepCount > 1 || !activeMove(look)) return "steps";
-  return "move";
+  if (stepCount > 1 || !move) return "steps";
+  return follows ? "steps" : "move";
+}
+
+/** Units of the move's `every` in one move cycle: a path walks one stop per `every`, so a cycle is its whole tour; any other shape, one `every`. */
+export function moveCycleUnits(look: ChainLook): number {
+  const path = activeMove(look)?.at?.path;
+  return path && !path.syncColorSteps ? stepCycleUnits(path.order, path.stops.length) : 1;
 }
 
 /** Units of `every` in one cycle of the steps: a loop is `n`, a ping-pong goes there and back, a random order has no real tour. */
-export function stepCycleUnits(order: ChainLook["timing"]["order"], stepCount: number): number {
+export function stepCycleUnits(order: ChainLook["timing"]["order"] | undefined, stepCount: number): number {
   const n = Math.max(1, stepCount);
   return order === "pingpong" ? Math.max(1, 2 * n - 2) : n;
 }
@@ -43,7 +56,7 @@ function everySeconds(every: Every, bpm: number): number {
 
 /** Seconds of one cycle on `clock` at `bpm` (beats-based cadences follow it). */
 export function cycleSeconds(look: ChainLook, stepCount: number, clock: ChainClock, bpm: number): number {
-  if (clock === "move") return everySeconds(look.move?.every ?? { beats: 4 }, bpm);
+  if (clock === "move") return moveCycleUnits(look) * everySeconds(look.move?.every ?? { beats: 4 }, bpm);
   return stepCycleUnits(look.timing.order, stepCount) * everySeconds(look.timing.every, bpm);
 }
 
@@ -76,7 +89,7 @@ export function chainDue(look: ChainLook, stepCount: number, origin: ChainClocks
   if ("seconds" in after) return (now.ms - origin.ms) / 1000 >= after.seconds;
   if ("beats" in after) return now.beats - origin.beats >= after.beats;
   const clock = chainClock(look, stepCount);
-  if (clock === "move") return now.move - origin.move >= after.cycles;
+  if (clock === "move") return now.move - origin.move >= after.cycles * moveCycleUnits(look);
   if (clock === "steps") return now.steps - origin.steps >= after.cycles * stepCycleUnits(look.timing.order, stepCount);
   return false;
 }

@@ -6,7 +6,7 @@ import { EventBus } from "../../../src/core/event-bus.js";
 import { CommandError, systemContext } from "../../../src/plugins/light/commands/registry.js";
 import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
 import { ChainSchema, LookSchema } from "../../../src/plugins/light/show/model.js";
-import { chainClock, chainDelaySeconds, chainWriteIssue, cycleSeconds, stepCycleUnits, type ChainLook } from "../../../src/plugins/light/show/look-chain.js";
+import { chainClock, chainDelaySeconds, moveCycleUnits, chainWriteIssue, cycleSeconds, stepCycleUnits, type ChainLook } from "../../../src/plugins/light/show/look-chain.js";
 import { usesOf, type ShowParts } from "../../../src/plugins/light/show/references.js";
 
 const timing = (order: ChainLook["timing"]["order"] = "loop", every: ChainLook["timing"]["every"] = { beats: 1 }) => ({ every, attack: 0, order, weights: undefined }) as ChainLook["timing"];
@@ -62,6 +62,20 @@ describe("look hand-over (T59)", () => {
       expect(stepCycleUnits("pingpong", 2)).to.equal(2);
       expect(stepCycleUnits("random", 5)).to.equal(5);
       expect(stepCycleUnits("weighted", 0)).to.equal(1);
+    });
+
+    it("counts a path's cycle as its whole tour, and a path that follows the colour on the steps' clock", () => {
+      const stops = [{}, {}, {}, {}];
+      const path = (extra: object = {}) => ({ every: { seconds: 1 }, at: { path: { stops, order: "loop" as const, ...extra } } }) as NonNullable<ChainLook["move"]>;
+      const climb = (move: ChainLook["move"]) => chained({ look: "b", after: { cycles: 1, of: "move" } }, { move });
+      expect(moveCycleUnits(climb(path()))).to.equal(4);
+      expect(chainDelaySeconds(climb(path()), 1, 120)).to.equal(4); // four stops of one second, not one stop
+      expect(chainDelaySeconds(climb(path({ order: "pingpong" })), 1, 120)).to.equal(6);
+      expect(moveCycleUnits(climb({ every: { seconds: 1 } } as NonNullable<ChainLook["move"]>))).to.equal(1); // a shape: one every
+      // following the colour, the heads move on the steps' clock: the move's own every is not the one that runs
+      const synced = climb(path({ syncColorSteps: true }));
+      expect(chainClock(synced, 4)).to.equal("steps");
+      expect(chainDelaySeconds({ ...synced, timing: timing("loop", { seconds: 0.5 }) }, 4, 120)).to.equal(2);
     });
 
     it("turns cycles, beats and seconds into seconds at the tempo", () => {
@@ -139,6 +153,24 @@ describe("look hand-over (T59)", () => {
       expect(await refusal(put(look("a", { then: { look: "b", after: { cycles: 4, of: "move" } } })))).to.have.property("detail").that.deep.equals({ kind: "no-move", look: "a" });
       await put(look("a", { then: { look: "b", after: { cycles: 4 } } }));
       expect(await run("look.get", { id: "a" })).to.have.property("then").that.deep.equals({ look: "b", after: { cycles: 4 } });
+    });
+
+    it("brings the controllers' LEDs and the DJ software up to date when a look hands over", async () => {
+      await put(look("b"));
+      await put(look("a", { then: { look: "b", after: { seconds: 0.5 } } }));
+      let leds = 0;
+      let os2l = 0;
+      const internals = plugin as unknown as { syncMidiFeedback: () => void; sync: { syncOs2lFeedback: () => void } };
+      internals.syncMidiFeedback = () => { leds++; };
+      internals.sync.syncOs2lFeedback = () => { os2l++; };
+      plugin.runtime.go("a");
+      const frame = () => plugin.runtime.render([new Uint8Array(512)], () => undefined);
+      frame();
+      expect([leds, os2l]).to.deep.equal([0, 0]);
+      await new Promise((resolve) => setTimeout(resolve, 700)); // the plugin's own clock: no injection here
+      frame();
+      expect(plugin.runtime.activeLooks()).to.deep.equal(["b"]);
+      expect([leds, os2l]).to.deep.equal([1, 1]);
     });
 
     it("lets two looks hand over to each other, and refuses to delete a look another hands over to", async () => {

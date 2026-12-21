@@ -134,6 +134,50 @@ describe("look hand-over at play time (T59)", () => {
     expect(show.activeLooks()).to.deep.equal(["b"]);
   });
 
+  it("keeps the look playing, in an exclusive group too, when the next one cannot be built", () => {
+    const { show, sequence, solid, play } = t;
+    solid("b", { palette: "ghost" });
+    sequence("a", { then: { look: "b", after: { seconds: 1 } } });
+    show.groups.put({ id: "radio", name: "Radio", exclusive: true, members: { looks: ["a", "b"] } });
+    show.go("a");
+    play(1.5);
+    expect(show.activeLooks()).to.deep.equal(["a"]);
+    expect(show.lastErrors.join(" ")).to.contain("enchaînement de « a » impossible");
+  });
+
+  it("gives the next look to the playback fader that held the look, and lets the fader end it", () => {
+    const { show, sequence, solid, play } = t;
+    solid("b");
+    sequence("a", { then: { look: "b", after: { seconds: 1 } } });
+    const fader = (level: number) => {
+      show.groups.put({ id: "fader", name: "Fader", playback: true, master: { level }, presets: { included: ["a"] } });
+      show.syncPlayback("fader");
+    };
+    fader(1);
+    play(1.5);
+    expect(show.activeLooks()).to.deep.equal(["b"]);
+    fader(1); // the fader touched again does not start the look it dosed over the one that took its place
+    expect(show.activeLooks()).to.deep.equal(["b"]);
+    fader(0);
+    play(2);
+    expect(show.activeLooks()).to.deep.equal([]);
+    fader(1); // and up again, it starts its own look
+    expect(show.activeLooks()).to.deep.equal(["a"]);
+  });
+
+  it("keeps a look the hand-over reached by hand when the fader that held the first goes down", () => {
+    const { show, sequence, solid, play } = t;
+    solid("b");
+    sequence("a", { then: { look: "b", after: { seconds: 1 } } });
+    show.groups.put({ id: "fader", name: "Fader", playback: true, master: { level: 1 }, presets: { included: ["a"] } });
+    show.syncPlayback("fader");
+    show.go("a"); // pinned by hand as well
+    play(1.5);
+    show.groups.put({ id: "fader", name: "Fader", playback: true, master: { level: 0 }, presets: { included: ["a"] } });
+    show.syncPlayback("fader");
+    expect(show.activeLooks()).to.deep.equal(["b"]);
+  });
+
   it("does nothing when the look is stopped, or replaced by hand, before the time", () => {
     const { show, sequence, solid, play } = t;
     solid("b");

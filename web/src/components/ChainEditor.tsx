@@ -30,7 +30,7 @@ export function ChainEditor({ id, then, move, stepCount, timing, bpm, onChange }
   id: string;
   then: Chain | undefined;
   /** The look's move, if it has one that moves the heads: its cycle is what « cycles » can count. */
-  move?: { every: Every } | undefined;
+  move?: NonNullable<ChainLook["move"]> | undefined;
   /** The steps the look plays, to tell how long a cycle of them lasts. */
   stepCount: number;
   timing: { every: Every; order: string };
