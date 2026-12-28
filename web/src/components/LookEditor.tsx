@@ -420,6 +420,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   const signal = useUnmountSignal();
   const [look, setLook] = useState<LookDraft>(initial);
   const subLookSection = useRef<HTMLDetailsElement>(null);
+  const chainSection = useRef<HTMLDetailsElement>(null);
   const [movementChild, setMovementChild] = useState<LookDraft | null>(null);
   /**
    * The movement looks created from « Nouveau look de mouvement » since the last save (D10): the child editor saves its
@@ -479,7 +480,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
     (tagsText !== null && !sameDraft(withoutFolderTag(tagsTyped(knowledge, splitList(tagsText), look.tags)), withoutFolderTag(look.tags))) ||
     (weightsField.current !== null && !sameDraft(readWeights(weightsField.current.value), look.timing.weights)) ||
     fadeTyping.current?.() === true ||
-    Boolean(subLookSection.current?.querySelector("input:invalid"));
+    Boolean(subLookSection.current?.querySelector("input:invalid") ?? chainSection.current?.querySelector("input:invalid"));
   const { requestClose, saving, track } = useDraftGuard({
     changed: () => !restored && !(refusedDraft.current && sameDraft(look, refusedDraft.current)) && (typedPending() || !sameDraft(look, baseline.current)),
     message: t.draftGuard.look,
@@ -507,11 +508,11 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   const errorEl = useRef<HTMLSpanElement | null>(null);
   useEffect(() => {
     const el = errorEl.current;
-    if (!el || !((error && error !== t.subLooks.invalid) || previewError)) return;
+    if (!el || !((error && error !== t.subLooks.invalid && error !== t.chain.invalid) || previewError)) return;
     // in the footer stuck to the bottom of the window the error is in view already: scrolling would jump the whole window
     if (el.closest(".editor-actions") && getComputedStyle(el.closest(".editor-actions")!).position === "sticky") return;
     el.scrollIntoView({ block: "nearest" });
-  }, [error, previewError, t.subLooks.invalid]);
+  }, [error, previewError, t.subLooks.invalid, t.chain.invalid]);
   /** The folder as typed: the tags get it at once, but it is read back normalised only by the server (typing « Mon dossier » or « A/B » must keep its space or slash). */
   const [folderText, setFolderText] = useState(() => folderOf(initial.tags) ?? "");
   /** The installed moving heads, by name: whether a move makes sense, and the coverage of a named position said by name. */
@@ -807,12 +808,14 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   const save = async (andPlay = false) => {
     if (restored) return;
     if (!look.name.trim()) return setError(t.nameRequired);
-    const invalidSubLook = subLookSection.current?.querySelector<HTMLInputElement>("input:invalid");
-    if (invalidSubLook && subLookSection.current) {
-      subLookSection.current.open = true;
-      setError(t.subLooks.invalid);
-      invalidSubLook.focus();
-      invalidSubLook.reportValidity();
+    // a number that does not read in a folded section is never saved as the value before it
+    for (const [section, message] of [[subLookSection.current, t.subLooks.invalid], [chainSection.current, t.chain.invalid]] as const) {
+      const field = section?.querySelector<HTMLInputElement>("input:invalid");
+      if (!section || !field) continue;
+      section.open = true;
+      setError(message);
+      field.focus();
+      field.reportValidity();
       return;
     }
     const fadeField = invalidFade.current;
@@ -907,7 +910,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
         </div>
       ) : null}
       {!movementShortcut && <SubLookEditor id={draft.id} links={look.subLooks ?? []} bpm={tempo?.bpm ?? 120} section={subLookSection} onChange={(links) => set({ subLooks: links.length ? links : undefined })} onNewMovement={() => setMovementChild(newPartialLook(look.canvas, "move"))} />}
-      {!movementShortcut && <ChainEditor id={draft.id} then={look.then} move={look.move && look.move.enabled !== false ? look.move : undefined} stepCount={preview?.steps.length ?? 1} timing={look.timing} bpm={tempo?.bpm ?? 120} onChange={(then) => set({ then })} />}
+      {!movementShortcut && <ChainEditor id={draft.id} section={chainSection} then={look.then} move={look.move && look.move.enabled !== false ? look.move : undefined} stepCount={preview?.steps.length ?? 1} timing={look.timing} bpm={tempo?.bpm ?? 120} onChange={(then) => set({ then })} />}
       {preview && (
         <div className="cells-view">
           <div className="row cells-tools">

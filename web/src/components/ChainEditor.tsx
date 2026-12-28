@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactElement } from "react";
+import { useEffect, useMemo, useState, type ReactElement, type RefObject } from "react";
 import type { Chain, ChainAfter } from "../../../src/plugins/light/show/model";
 import type { Every } from "../../../src/plugins/light/engine/player";
 import { chainDelaySeconds, MIN_CHAIN_SECONDS, type ChainLook } from "../../../src/plugins/light/show/look-chain";
@@ -13,7 +13,7 @@ type Candidate = { id: string; name: string };
 
 const unitOf = (after: ChainAfter): Unit => ("cycles" in after ? "cycles" : "beats" in after ? "beats" : after.seconds >= 60 && after.seconds % 60 === 0 ? "minutes" : "seconds");
 const amountOf = (after: ChainAfter, unit: Unit): number => ("cycles" in after ? after.cycles : "beats" in after ? after.beats : unit === "minutes" ? after.seconds / 60 : after.seconds);
-const limits: Record<Unit, { min: number; max: number }> = { cycles: { min: 0.25, max: 100_000 }, beats: { min: 0.25, max: 100_000 }, seconds: { min: 0.1, max: 86_400 }, minutes: { min: 0.1, max: 1_440 } };
+const limits: Record<Unit, { min: number; max: number }> = { cycles: { min: 0.25, max: 100_000 }, beats: { min: 0.25, max: 100_000 }, seconds: { min: 0.1, max: 86_400 }, minutes: { min: 0.1 / 60, max: 1_440 } };
 
 /** What the form says, as the look stores it (docs/specs/engine-effects-timing.md, « Enchaînement de looks »). */
 function afterOf(unit: Unit, amount: number, count: Count): ChainAfter {
@@ -26,8 +26,10 @@ function afterOf(unit: Unit, amount: number, count: Count): ChainAfter {
  * The « Ensuite » block of the look editor (T59): the look that takes this one's place after a number of cycles, beats,
  * seconds or minutes. Without one the look loops until it is stopped, as before.
  */
-export function ChainEditor({ id, then, move, stepCount, timing, bpm, onChange }: {
+export function ChainEditor({ id, section, then, move, stepCount, timing, bpm, onChange }: {
   id: string;
+  /** The editor refuses to save while a number in it does not read. */
+  section: RefObject<HTMLDetailsElement | null>;
   then: Chain | undefined;
   /** The look's move, if it has one that moves the heads: its cycle is what « cycles » can count. */
   move?: NonNullable<ChainLook["move"]> | undefined;
@@ -64,7 +66,7 @@ export function ChainEditor({ id, then, move, stepCount, timing, bpm, onChange }
     onChange({ look: target, after: afterOf(nextUnit, amount, nextUnit === "cycles" ? patch.count ?? count : "auto") });
   };
   return (
-    <details className="chain-editor" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details ref={section} className="chain-editor" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>{t.title}{then && <span className="sub-look-count" role="img" aria-label={t.set}>1</span>}</summary>
       {open && <>
       <p className="hint">{t.help}</p>
