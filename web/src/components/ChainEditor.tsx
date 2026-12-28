@@ -44,6 +44,8 @@ export function ChainEditor({ id, section, then, move, stepCount, timing, bpm, o
   const [loaded, setLoaded] = useState(false);
   const [unit, setUnit] = useState<Unit>(then ? unitOf(then.after) : "cycles");
   const [open, setOpen] = useState(Boolean(then));
+  // built at its first opening, then kept: folded away, a number that does not read still stops the save
+  const [built, setBuilt] = useState(open);
   const read = useMemo(() => () => void cmd<Candidate[]>("look.list", { brief: true }).then((looks) => { setCandidates(looks); setLoaded(true); }, () => undefined), []);
   useEffect(read, [read]);
   useDomainEvents(["looks"], read);
@@ -66,9 +68,9 @@ export function ChainEditor({ id, section, then, move, stepCount, timing, bpm, o
     onChange({ look: target, after: afterOf(nextUnit, amount, nextUnit === "cycles" ? patch.count ?? count : "auto") });
   };
   return (
-    <details ref={section} className="chain-editor" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details ref={section} className="chain-editor" open={open} onToggle={(e) => { setOpen(e.currentTarget.open); if (e.currentTarget.open) setBuilt(true); }}>
       <summary>{t.title}{then && <span className="sub-look-count" role="img" aria-label={t.set}>1</span>}</summary>
-      {open && <>
+      {built && <>
       <p className="hint">{t.help}</p>
       <label className="field">
         <span>{t.next}</span>

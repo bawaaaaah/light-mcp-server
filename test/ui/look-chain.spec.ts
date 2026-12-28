@@ -61,6 +61,7 @@ for (const [device, viewport] of [["desktop", { width: 1400, height: 960 }], ["p
         // a value that does not read is not saved as the one before it: said, the editor stays open, folded section included
         await again.getByRole("spinbutton", { name: "Après", exact: true }).fill("0");
         const editor = page.getByRole("dialog", { name: first.name });
+        await again.locator("summary").click(); // folded away, it still counts
         await editor.getByRole("button", { name: "Enregistrer", exact: true }).click();
         await expect(editor.getByText("Corriger la valeur de l'enchaînement avant d'enregistrer.")).toBeVisible();
         await expect(again.getByRole("spinbutton", { name: "Après", exact: true })).toBeFocused();
