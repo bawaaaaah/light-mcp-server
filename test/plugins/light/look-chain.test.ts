@@ -198,6 +198,27 @@ describe("look hand-over (T59)", () => {
       expect((await lint("a")).map((i) => i.message)).to.deep.equal(["s'enchaîne sur le look « b » en manuel seulement : le passage échoue si « a » est lancé automatiquement"]);
     });
 
+    it("stops with look.stop the look that took the place of the stopped one, as a momentary button let go", async () => {
+      await put(look("b"));
+      await put(look("a", { then: { look: "b", after: { seconds: 0.2 } } }));
+      await run("look.go", { id: "a" });
+      const frame = () => plugin.runtime.render([new Uint8Array(512)], () => undefined);
+      frame();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      frame();
+      expect(plugin.runtime.activeLooks()).to.deep.equal(["b"]);
+      expect(await run("look.stop", { id: "a" })).to.deep.equal({ stopped: true });
+      frame();
+      expect(plugin.runtime.activeLooks()).to.deep.equal([]);
+    });
+
+    it("warns that a look dosed by a playback fader ignores its hand-over", async () => {
+      await put(look("next"));
+      await put(look("dosed", { then: { look: "next", after: { seconds: 20 } } }));
+      plugin.runtime.groups.put({ id: "pb", name: "Montée", playback: true, presets: { included: ["dosed"] } });
+      expect((await lint("dosed")).map((i) => i.message)).to.deep.equal(["dosé par le fader « Montée » : son enchaînement est ignoré tant que le fader le tient"]);
+    });
+
     it("warns that a look held as a sub-look ignores its hand-over", async () => {
       await put(look("next"));
       await put(look("child", { then: { look: "next", after: { seconds: 20 } } }));

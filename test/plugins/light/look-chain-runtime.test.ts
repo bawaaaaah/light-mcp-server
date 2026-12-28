@@ -145,68 +145,124 @@ describe("look hand-over at play time (T59)", () => {
     expect(show.lastErrors.join(" ")).to.contain("enchaînement de « a » impossible");
   });
 
-  it("gives the next look to the playback fader that held the look, and lets the fader end it", () => {
-    const { show, sequence, solid, play } = t;
-    solid("b");
-    sequence("a", { then: { look: "b", after: { seconds: 1 } } });
-    const fader = (level: number) => {
-      show.groups.put({ id: "fader", name: "Fader", playback: true, master: { level }, presets: { included: ["a"] } });
-      show.syncPlayback("fader");
-    };
+  /** A playback fader dosing `a`, moved to `level`. */
+  const fader = (level: number, caller = {}) => {
+    t.show.groups.put({ id: "fader", name: "Fader", playback: true, master: { level }, presets: { included: ["a"] } });
+    t.show.syncPlayback("fader", caller);
+  };
+  const climb = (then: LookInput["then"] = { look: "b", after: { seconds: 1 } }) => {
+    t.solid("b");
+    t.sequence("a", { then });
+  };
+
+  it("leaves a look a playback fader holds where it is, even pinned by hand too, and hands over once the fader lets go", () => {
+    const { show, play } = t;
+    climb();
     fader(1);
-    play(1.5);
+    show.go("a");
+    play(3);
+    expect(show.activeLooks()).to.deep.equal(["a"]);
+    fader(0.5); // nudged: nothing starts beside it
+    expect(show.activeLooks()).to.deep.equal(["a"]);
+    fader(0);
+    play(0.2); // already due: at once
     expect(show.activeLooks()).to.deep.equal(["b"]);
-    fader(1); // the fader touched again does not start the look it dosed over the one that took its place
-    expect(show.activeLooks()).to.deep.equal(["b"]);
+    fader(1); // and up again, the fader starts its own look, which stays
+    play(3);
+    expect(show.activeLooks().sort()).to.deep.equal(["a", "b"]);
+  });
+
+  it("starts and ends with its fader a look that has a hand-over, without handing over", () => {
+    const { show, play } = t;
+    climb();
+    fader(1);
+    play(3);
+    expect(show.activeLooks()).to.deep.equal(["a"]);
     fader(0);
     play(2);
     expect(show.activeLooks()).to.deep.equal([]);
-    fader(1); // and up again, it starts its own look
+  });
+
+  it("stops, with the look that began the chain, the one that took its place", () => {
+    const { show, sequence, solid, play } = t;
+    solid("c");
+    sequence("b", { then: { look: "c", after: { seconds: 1 } } });
+    sequence("a", { then: { look: "b", after: { seconds: 1 } } });
+    show.go("a");
+    play(2.5);
+    expect(show.activeLooks()).to.deep.equal(["c"]);
+    expect(show.release("b")).to.equal(true); // any look of the chain it went through
+    play(2);
+    expect(show.activeLooks()).to.deep.equal([]);
+    show.go("a");
+    play(2.5);
+    expect(show.release("a")).to.equal(true);
+    play(2);
+    expect(show.activeLooks()).to.deep.equal([]);
+  });
+
+  it("does not stop, for an earlier look of the chain, a look asked for by itself before or since", () => {
+    const { show, play } = t;
+    climb();
+    show.go("b");
+    show.go("a");
+    play(2);
+    expect(show.release("a")).to.equal(false);
+    expect(show.activeLooks()).to.deep.equal(["b"]);
+    show.stop("b");
+    play(2);
+    show.go("a");
+    play(2);
+    show.go("b"); // taken over by hand
+    expect(show.release("a")).to.equal(false);
+    expect(show.activeLooks()).to.deep.equal(["b"]);
+  });
+
+  it("keeps the look that hands over when the next one holds it as a sub-look", () => {
+    const { show, sequence, solid, play } = t;
+    solid("b", { subLooks: [{ look: "a" }] });
+    sequence("a", { then: { look: "b", after: { seconds: 1 } } });
+    show.go("a");
+    play(3);
+    expect(show.activeLooks().sort()).to.deep.equal(["a", "b"]);
+    expect(show.release("a")).to.equal(true); // the button that began it: the successor goes, and its sub-look with it
+    play(2);
+    expect(show.activeLooks()).to.deep.equal([]);
+  });
+
+  it("leaves alone a look that names itself (a file written by hand)", () => {
+    const { show, sequence, play } = t;
+    sequence("a");
+    show.looks.put({ ...show.looks.get("a")!, then: { look: "a", after: { seconds: 1 } } });
+    show.go("a");
+    play(3);
     expect(show.activeLooks()).to.deep.equal(["a"]);
   });
 
-  it("keeps a look the hand-over reached by hand when the fader that held the first goes down", () => {
-    const { show, sequence, solid, play } = t;
-    solid("b");
-    sequence("a", { then: { look: "b", after: { seconds: 1 } } });
-    show.groups.put({ id: "fader", name: "Fader", playback: true, master: { level: 1 }, presets: { included: ["a"] } });
-    show.syncPlayback("fader");
-    show.go("a"); // pinned by hand as well
-    play(1.5);
-    show.groups.put({ id: "fader", name: "Fader", playback: true, master: { level: 0 }, presets: { included: ["a"] } });
-    show.syncPlayback("fader");
-    expect(show.activeLooks()).to.deep.equal(["b"]);
-  });
-
-  it("hands over as a hand when a hand's fader holds the look and an automatic launch pinned it last", () => {
-    const { show, sequence, solid, play } = t;
-    solid("b", { manualOnly: true });
-    sequence("a", { then: { look: "b", after: { seconds: 1 } } });
-    show.groups.put({ id: "fader", name: "Fader", playback: true, master: { level: 1 }, presets: { included: ["a"] } });
-    show.syncPlayback("fader", { origin: "ui" });
+  it("recalls a look launched automatically with that restriction, so it never hands over to a manual-only one", () => {
+    const { show, solid, play } = t;
+    climb({ look: "b", after: { seconds: 5 } });
     show.go("a", { auto: true });
-    play(1.5);
-    expect(show.activeLooks()).to.deep.equal(["b"]);
-  });
-
-  it("brings back, with a snapshot, the look a fader holds by a hand-over, and the fader still ends it", () => {
-    const { show, sequence, solid, play } = t;
-    solid("b");
-    sequence("a", { then: { look: "b", after: { seconds: 1 } } });
-    const fader = (level: number) => {
-      show.groups.put({ id: "fader", name: "Fader", playback: true, master: { level }, presets: { included: ["a"] } });
-      show.syncPlayback("fader");
-    };
-    fader(1);
-    play(1.5);
+    play(1);
     const roots = show.captureRoots();
     show.stopAll();
-    expect(show.activeLooks()).to.deep.equal([]);
-    show.restoreRoots(roots);
+    solid("b", { manualOnly: true });
+    show.restoreRoots(roots, { origin: "ui" });
+    play(7);
+    expect(show.activeLooks()).to.deep.equal(["a"]);
+    expect(show.lastErrors.join(" ")).to.contain("manuel seulement");
+  });
+
+  it("hands over by the path of a move: one cycle is the whole tour", () => {
+    const { show, look, solid, play } = t;
+    solid("b");
+    const stop = (pan: number) => ({ axes: { common: { pan, tilt: 0.5 } } });
+    look("a", { move: { shape: "fixe", every: { seconds: 1 }, at: { path: { stops: [stop(0.2), stop(0.5), stop(0.8)] } } }, then: { look: "b", after: { cycles: 1 } } });
+    show.go("a");
+    play(2.8);
+    expect(show.activeLooks()).to.deep.equal(["a"]);
+    play(0.4);
     expect(show.activeLooks()).to.deep.equal(["b"]);
-    fader(0);
-    play(2);
-    expect(show.activeLooks()).to.deep.equal([]);
   });
 
   it("does nothing when the look is stopped, or replaced by hand, before the time", () => {
@@ -294,7 +350,7 @@ describe("look hand-over at play time (T59)", () => {
     expect(show.activeLooks()).to.deep.equal(["b"]);
   });
 
-  it("keeps playing when the next look cannot start, says why once, and tries again only after an edit", () => {
+  it("keeps playing when the next look cannot start, says why while it plays, and tries again only after an edit", () => {
     const { show, sequence, solid, play } = t;
     solid("b", { manualOnly: true });
     sequence("a", { then: { look: "b", after: { seconds: 1 } } });
@@ -342,6 +398,27 @@ describe("look hand-over at play time (T59)", () => {
       limit(t);
       expect(() => show.go("a", { checkRules: true })).to.throw();
       expect(show.activeLooks()).to.deep.equal([]);
+    });
+
+    it("names the look of the chain it refuses", () => {
+      const { show, sequence, solid } = t;
+      solid("b", { canvas: "two" });
+      sequence("a", { then: { look: "b", after: { seconds: 1 } } });
+      limit(t);
+      expect(() => show.go("a", { checkRules: true })).to.throw("« b »");
+    });
+
+    it("checks, when it comes, a next look chosen while the first was playing", () => {
+      const { show, sequence, solid, play } = t;
+      solid("b");
+      solid("c", { canvas: "two" });
+      sequence("a", { then: { look: "b", after: { seconds: 2 } } });
+      limit(t);
+      show.go("a", { checkRules: true });
+      sequence("a", { then: { look: "c", after: { seconds: 2 } } });
+      play(3);
+      expect(show.activeLooks()).to.deep.equal(["a"]);
+      expect(show.lastErrors.join(" ")).to.contain("Max red");
     });
 
     it("does not check the next looks again when they come", () => {

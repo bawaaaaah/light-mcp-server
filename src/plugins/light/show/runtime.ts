@@ -636,40 +636,22 @@ export class ShowRuntime {
    * Playback fader: its DCA above 0 (and not muted) starts the looks it doses, at 0 stops them —
    * only those it started, a look launched by a button stays (like a QLC+ « Playback » slider).
    */
-  /** What a playback fader started and a hand-over replaced: group → the look it doses → the look playing in its place now (T59). */
-  private readonly playbackPassed = new Map<string, Map<string, string>>();
-
-  private passPlayback(group: string, from: string, to: string): void {
-    const passed = this.playbackPassed.get(group) ?? new Map<string, string>();
-    const dosed = Array.from(passed).find(([, current]) => current === from)?.[0] ?? from;
-    passed.set(dosed, to);
-    this.playbackPassed.set(group, passed);
-  }
-
-  /** The look a fader's dosed look has become by hand-overs, as long as the fader still holds it. */
-  private playbackCurrent(group: string, id: string): string {
-    const current = this.playbackPassed.get(group)?.get(id);
-    if (current === undefined) return id;
-    if (this.playback.owners.holdsPlayback(current, group)) return current;
-    this.playbackPassed.get(group)?.delete(id);
-    return id;
-  }
-
   syncPlayback(groupId: string, caller: LaunchCaller = {}): void {
     const g = this.groups.get(groupId);
     if (!g?.playback) return;
     const up = (g.master?.level ?? 0) > 0 && !g.master?.mute;
-    for (const dosed of g.presets.included) {
-      const id = this.playbackCurrent(groupId, dosed);
-      if (!up) this.playbackPassed.get(groupId)?.delete(dosed);
+    for (const id of g.presets.included) {
       if (up && !this.playback.owners.direct.has(id) && this.looks.has(id)) {
         if (this.playback.owners.needsPlayback(id, groupId, caller)) this.launchRoot(id, caller, groupId);
-      } else if (!up && this.playback.owners.releasePlayback(id, groupId)) {
-        const a = this.active.get(id);
-        if (!this.playback.owners.isRoot(id) && !this.heldBy(id).length) this.stop(id);
-        else if (a) this.refreshHeld(a, this.walk(caller), [id]);
-      }
+      } else if (!up && this.playback.owners.releasePlayback(id, groupId)) this.settle(id, caller);
     }
+  }
+
+  /** After a root hold was dropped: the look stops if nothing else holds it, else plays on as its remaining holders say. */
+  private settle(id: string, caller: LaunchCaller): void {
+    const a = this.active.get(id);
+    if (!this.playback.owners.isRoot(id) && !this.heldBy(id).length) this.stop(id);
+    else if (a) this.refreshHeld(a, this.walk(caller), [id]);
   }
 
   /** The state just before the last Panic, kept a minute: a Panic pressed by mistake is undone. */
@@ -789,7 +771,9 @@ export class ShowRuntime {
     const lookOrder = [...this.active.values()].sort((a, b) => (this.launchOrder.get(a.player) ?? a.order) - (this.launchOrder.get(b.player) ?? b.order)).map((a) => a.look.id);
     const playbackHolds = this.playback.owners.playbackHolds();
     const guards = looks.flatMap((id) => {
-      const guard = this.active.get(id)?.look.subLooks?.length ? this.playback.owners.savedGuards(id) : undefined;
+      const look = this.active.get(id)?.look;
+      // a restriction is kept where a recall would otherwise drop it: on the links a look holds, and on the looks it hands over to
+      const guard = look?.subLooks?.length || look?.then ? this.playback.owners.savedGuards(id) : undefined;
       return guard ? [[id, guard] as const] : [];
     });
     return { looks, subLookHolds, lookOrder, ...(guards.length ? { lookGuards: Object.fromEntries(guards) } : {}), ...(this.groups.list().some((g) => g.playback) ? { playbackHolds } : {}) };
@@ -825,12 +809,7 @@ export class ShowRuntime {
         if (hold) {
           for (const group of hold.groups) {
             const g = this.groups.get(group);
-            // a look the fader holds by a hand-over (T59) is not in its list: the look it doses hands over to it
-            const dosed = g?.presets.included.includes(id) ? id : g?.presets.included.find((d) => { const first = this.looks.get(d); return first !== undefined && chainFollowers(first, (other) => this.looks.get(other)).includes(id); });
-            if (g?.playback && dosed !== undefined && !g.master?.mute && (g.master?.level ?? 0) > 0) {
-              record(this.launchRoot(id, recallCaller(caller, guard?.playbacks?.[group]), group));
-              if (dosed !== id) this.passPlayback(group, dosed, id);
-            }
+            if (g?.playback && g.presets.included.includes(id) && !g.master?.mute && (g.master?.level ?? 0) > 0) record(this.launchRoot(id, recallCaller(caller, guard?.playbacks?.[group]), group));
           }
         }
         if (hold ? hold.direct : !(legacyMasters && this.playback.owners.isRoot(id))) record(this.go(id, recallCaller(caller, guard?.direct)));
@@ -900,11 +879,19 @@ export class ShowRuntime {
   private launchRoot(id: string, caller: LaunchCaller, playbackGroup?: string): LookLaunch {
     this.onAuditionInvalidated?.();
     const look = this.launchable(id, caller);
-    // the rules are checked once, with the launch that begins a chain: the looks it hands over to are checked now, not when they come (T59)
-    for (const checked of caller.chained ? [] : [look, ...chainFollowers(look, (other) => this.looks.get(other)).map((other) => this.looks.get(other)!)]) {
-      if (caller.checkRules || checked.subLooks?.length) this.checkLaunchRules(checked.id, caller);
+    // the rules are checked once, with the launch that begins a chain: the looks it hands over to are checked now, not when
+    // they come — one that was not in the chain then (« Ensuite » changed while playing) is checked when it comes (T59)
+    let chain = caller.chain;
+    if (!chain?.checked.has(id)) {
+      const followers = chainFollowers(look, (other) => this.looks.get(other)).flatMap((other) => this.looks.get(other) ?? []);
+      // nobody is there to answer for a look that comes on its own: the confirmation given at the start does not cover it
+      const asking = chain ? { ...caller, confirm: false } : caller;
+      for (const checked of [look, ...followers]) {
+        if (caller.checkRules || checked.subLooks?.length) this.checkLaunchRules(checked.id, asking, undefined, checked === look ? undefined : checked.name);
+      }
+      if (chain || followers.length) chain = { from: chain?.from ?? [], checked: new Set([...(chain?.checked ?? []), id, ...followers.map((f) => f.id)]) };
     }
-    const walk = this.walk(caller);
+    const walk = this.walk(chain ? { ...caller, chain } : caller);
     walk.root = { id, playbackGroup };
     const started = this.launch(look, walk, []);
     this.retryBlocked(walk, [id]);
@@ -918,16 +905,16 @@ export class ShowRuntime {
     return result;
   }
 
-  private checkLaunchRules(id: string, caller: LaunchCaller, check?: LaunchCheck): void {
+  private checkLaunchRules(id: string, caller: LaunchCaller, check?: LaunchCheck, follower?: string): void {
     const bounds = this.launchBounds(id, caller, check);
     const named = (list: typeof bounds) => list.map((b) => `${b.rule.name || b.rule.id} (${Array.from(new Set(b.clamps.map((c) => c.fixture))).join(", ")})`).join(" ; ");
     const rejected = bounds.filter((b) => b.rule.onViolation === "reject");
-    if (rejected.length) throw new CommandError("failed", say(`look refusé : la règle ${named(rejected)} le bornerait`, `look refused: rule ${named(rejected)} would bound it`), { rules: rejected.map((b) => b.rule.id) });
+    if (rejected.length) throw new CommandError("failed", say(`look refusé : la règle ${named(rejected)} ${follower ? `bornerait « ${follower} », qui le suit` : "le bornerait"}`, `look refused: rule ${named(rejected)} would bound ${follower ? `“${follower}”, which follows it` : "it"}`), { rules: rejected.map((b) => b.rule.id) });
     const asking = bounds.filter((b) => b.rule.onViolation === "confirm");
     if (asking.length && !caller.confirm) {
       const canAnswer = caller.origin !== undefined && ANSWERING_ORIGINS.includes(caller.origin);
       throw new CommandError("failed", canAnswer
-        ? say(`la règle ${named(asking)} bornerait ce look : le lancer quand même ?`, `rule ${named(asking)} would bound this look: launch it anyway?`)
+        ? say(`la règle ${named(asking)} bornerait ${follower ? `« ${follower} », qui suit ce look` : "ce look"} : le lancer quand même ?`, `rule ${named(asking)} would bound ${follower ? `“${follower}”, which follows this look` : "this look"}: launch it anyway?`)
         : say(`look non lancé : la règle ${named(asking)} demande une confirmation`, `look not launched: rule ${named(asking)} asks for a confirmation`),
       { confirm: canAnswer, rules: asking.map((b) => b.rule.id) });
     }
@@ -1277,6 +1264,23 @@ export class ShowRuntime {
   }
 
   /**
+   * `look.stop`: the look, or else the ones that took its place — letting go of the button that began a chain ends what
+   * plays in its stead (T59). A look asked for by itself since is no longer anyone's successor.
+   */
+  release(lookId: string): boolean {
+    // a look left playing only as the sub-look of its successor goes with it
+    if (this.playback.owners.isRoot(lookId) && this.stop(lookId)) return true;
+    let released = false;
+    for (const [id, caller] of Array.from(this.playback.owners.direct)) {
+      if (!caller.chain?.from.includes(lookId)) continue;
+      this.playback.owners.releaseDirect(id);
+      this.settle(id, caller);
+      released = true;
+    }
+    return released || this.stop(lookId);
+  }
+
+  /**
    * An active look that is released or stopped leaves: over its exit fade, or at once without one. A look that was
    * itself coming in through a crossfade leaves from the weight it had, and the looks that were leaving under it keep
    * leaving on the same sheet: nothing jumps.
@@ -1458,31 +1462,32 @@ export class ShowRuntime {
 
   /**
    * Hands over the looks that have played long enough (T59), on a real frame only: the next look takes the place as a
-   * direct launch would, under the caller that began the chain and without checking the rules again. One hop per look and
-   * frame. A look a parent holds is the parent's to end. A hand-over that cannot happen leaves the look playing.
+   * direct launch would, under the caller that holds this one by hand or by command. One hop per look and frame. A look a
+   * parent or a playback fader holds is theirs to end: its count still runs, and it hands over once they let go. A
+   * hand-over that cannot happen leaves the look playing.
    */
   private advanceChains(now: number, beats: number): void {
     for (const a of [...this.active.values()]) {
       const then = a.look.then;
-      if (!then || a.chainFailed !== undefined || this.active.get(a.look.id) !== a || this.heldBy(a.look.id).length) continue;
+      const id = a.look.id;
+      if (!then || then.look === id || a.chainFailed !== undefined || this.active.get(id) !== a) continue;
+      if (this.heldBy(id).length || this.playback.owners.playbackGroups(id).length) continue;
       const at = this.chainClocks(a.look, a.player, now, beats);
       if (!chainDue(a.look, a.player.steps.length, a.chainFrom, at)) continue;
       try {
         // a next look that cannot be built must not take the place of this one: in an exclusive group, launching it would release this look first
         const next = this.looks.get(then.look);
         if (next && !this.active.has(next.id)) this.build(next);
-        // the caller is the one that holds the look now: a look begun by an automatic caller and pinned by hand hands over as a hand
-        const holders = this.playback.owners.rootCallers(a.look.id);
-        const caller = { ...(holders.find((c) => !automaticLaunch(c) && !c.safeOnly) ?? holders.find((c) => !automaticLaunch(c)) ?? holders[0] ?? a.caller), chained: true };
-        const groups = this.playback.owners.playbackGroups(a.look.id);
-        const direct = this.playback.owners.direct.has(a.look.id) || !groups.length;
-        this.launchRoot(then.look, caller, direct ? undefined : groups[0]);
-        // the playback faders that held this look hold the next one, and a fader going down releases it
-        for (const group of direct ? groups : groups.slice(1)) this.playback.owners.holdPlayback(then.look, group, caller);
-        for (const group of groups) this.passPlayback(group, a.look.id, then.look);
-        // not in the next look's exclusive group: it leaves on its own exit fade
-        if (this.active.get(a.look.id) === a) this.stop(a.look.id);
-        this.onHandOver?.(a.look.id, then.look);
+        const held = this.playback.owners.direct.get(id) ?? a.caller;
+        const chain = { from: [...(held.chain?.from ?? []), id], checked: held.chain?.checked ?? new Set([id]) };
+        const caller = { ...held, chain };
+        this.launchRoot(then.look, caller);
+        // not in the next look's exclusive group: it leaves on its own exit fade, unless the next look holds it as a sub-look
+        if (this.active.get(id) === a) {
+          this.playback.owners.releaseDirect(id);
+          this.settle(id, caller);
+        }
+        this.onHandOver?.(id, then.look);
       } catch (error) {
         a.chainFailed = say(`enchaînement de « ${a.look.name} » impossible : ${(error as Error).message}`, `hand-over from “${a.look.name}” failed: ${(error as Error).message}`);
       }

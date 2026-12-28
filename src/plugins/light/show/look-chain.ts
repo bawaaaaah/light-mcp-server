@@ -95,10 +95,10 @@ export function chainDue(look: ChainLook, stepCount: number, origin: ChainClocks
 }
 
 /** The looks a chain goes through after `first`, in order, up to a look already seen (a ping-pong ends there) or a missing one. */
-export function chainFollowers(first: Pick<Look, "id" | "then">, get: (id: string) => Pick<Look, "id" | "then"> | undefined, limit = 16): string[] {
+export function chainFollowers(first: Pick<Look, "id" | "then">, get: (id: string) => Pick<Look, "id" | "then"> | undefined): string[] {
   const seen = new Set([first.id]);
   const out: string[] = [];
-  for (let next = first.then?.look; next !== undefined && out.length < limit && !seen.has(next);) {
+  for (let next = first.then?.look; next !== undefined && !seen.has(next);) {
     const look = get(next);
     if (!look) break;
     seen.add(next);
