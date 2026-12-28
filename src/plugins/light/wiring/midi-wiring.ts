@@ -284,7 +284,7 @@ export class MidiWiring {
     const out: number[][] = [];
     for (const m of mapper.list()) {
       const target = argText(m.on.args.id);
-      if (m.on.command === "look.go") out.push(...mapper.syncState(m.id, runtime.isActive(target)));
+      if (m.on.command === "look.go") out.push(...mapper.syncState(m.id, runtime.isPlayingFor(target)));
       else if (m.on.command === "motion.freeze") out.push(...mapper.syncState(m.id, frozenFor(runtime, m.on.args)));
       else if (m.on.command === "group.level") {
         const g = runtime.groups.get(target);

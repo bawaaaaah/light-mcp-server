@@ -912,7 +912,8 @@ export class ShowRuntime {
     if (rejected.length) throw new CommandError("failed", say(`look refusé : la règle ${named(rejected)} ${follower ? `bornerait « ${follower} », qui le suit` : "le bornerait"}`, `look refused: rule ${named(rejected)} would bound ${follower ? `“${follower}”, which follows it` : "it"}`), { rules: rejected.map((b) => b.rule.id) });
     const asking = bounds.filter((b) => b.rule.onViolation === "confirm");
     if (asking.length && !caller.confirm) {
-      const canAnswer = caller.origin !== undefined && ANSWERING_ORIGINS.includes(caller.origin);
+      // a hand-over comes on its own: nobody is there to be asked
+      const canAnswer = !caller.chain && caller.origin !== undefined && ANSWERING_ORIGINS.includes(caller.origin);
       throw new CommandError("failed", canAnswer
         ? say(`la règle ${named(asking)} bornerait ${follower ? `« ${follower} », qui suit ce look` : "ce look"} : le lancer quand même ?`, `rule ${named(asking)} would bound ${follower ? `“${follower}”, which follows this look` : "this look"}: launch it anyway?`)
         : say(`look non lancé : la règle ${named(asking)} demande une confirmation`, `look not launched: rule ${named(asking)} asks for a confirmation`),
@@ -1263,21 +1264,28 @@ export class ShowRuntime {
     return true;
   }
 
+  /** The looks playing in this one's place through its hand-overs: the direct holds that came from it (T59). */
+  private successors(lookId: string): [string, LaunchCaller][] {
+    return Array.from(this.playback.owners.direct).filter(([id, caller]) => id !== lookId && caller.chain?.from.includes(lookId));
+  }
+
+  /** Whether the button that starts this look still has something playing: the look, or what took its place (T59). */
+  isPlayingFor(lookId: string): boolean {
+    return this.active.has(lookId) || this.successors(lookId).length > 0;
+  }
+
   /**
-   * `look.stop`: the look, or else the ones that took its place — letting go of the button that began a chain ends what
-   * plays in its stead (T59). A look asked for by itself since is no longer anyone's successor.
+   * `look.stop`: the look, and whatever took its place — letting go of the button that began a chain ends what plays in
+   * its stead, even when the look was started again meanwhile (T59). A look asked for by itself is no one's successor.
    */
   release(lookId: string): boolean {
-    // a look left playing only as the sub-look of its successor goes with it
-    if (this.playback.owners.isRoot(lookId) && this.stop(lookId)) return true;
     let released = false;
-    for (const [id, caller] of Array.from(this.playback.owners.direct)) {
-      if (!caller.chain?.from.includes(lookId)) continue;
+    for (const [id, caller] of this.successors(lookId)) {
       this.playback.owners.releaseDirect(id);
       this.settle(id, caller);
       released = true;
     }
-    return released || this.stop(lookId);
+    return this.stop(lookId) || released;
   }
 
   /**

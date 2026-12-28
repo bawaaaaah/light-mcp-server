@@ -211,7 +211,7 @@ export class ExternalSync {
    */
   syncOs2lFeedback(): void {
     for (const b of this.os2lButtons.values()) {
-      const on = this.deps.runtime.isActive(b.look);
+      const on = this.deps.runtime.isPlayingFor(b.look);
       if (on === b.on) continue;
       b.on = on;
       this.os2l.feedback(b.name, on, b.page);

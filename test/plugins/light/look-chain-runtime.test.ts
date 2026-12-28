@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { z } from "zod";
+import { LiveSnapshotSchema } from "../../../src/plugins/light/data/live-snapshot.js";
 import { FolderStore } from "../../../src/plugins/light/data/store.js";
 import type { LookSchema } from "../../../src/plugins/light/show/model.js";
 import { ShowRuntime } from "../../../src/plugins/light/show/runtime.js";
@@ -199,6 +200,40 @@ describe("look hand-over at play time (T59)", () => {
     expect(show.release("a")).to.equal(true);
     play(2);
     expect(show.activeLooks()).to.deep.equal([]);
+  });
+
+  it("stops the successor too when the first look was started again meanwhile", () => {
+    const { show, play } = t;
+    climb();
+    show.go("a");
+    play(2);
+    show.go("a");
+    expect(show.release("a")).to.equal(true);
+    play(2);
+    expect(show.activeLooks()).to.deep.equal([]);
+  });
+
+  it("hands over as a hand a look launched automatically then by hand", () => {
+    const { show, solid, play } = t;
+    climb();
+    solid("b", { manualOnly: true });
+    show.go("a", { auto: true });
+    show.go("a", { origin: "ui" });
+    play(2);
+    expect(show.activeLooks()).to.deep.equal(["b"]);
+  });
+
+  it("keeps the automatic restriction in the live file read after a crash", () => {
+    const { show, solid, play } = t;
+    climb({ look: "b", after: { seconds: 5 } });
+    show.go("a", { auto: true });
+    play(1);
+    const wire = LiveSnapshotSchema.parse(JSON.parse(JSON.stringify({ at: 0, show: "s", ...show.captureRoots() })));
+    show.stopAll();
+    solid("b", { manualOnly: true });
+    show.restoreRoots(wire, { origin: "system" });
+    play(7);
+    expect(show.activeLooks()).to.deep.equal(["a"]);
   });
 
   it("does not stop, for an earlier look of the chain, a look asked for by itself before or since", () => {

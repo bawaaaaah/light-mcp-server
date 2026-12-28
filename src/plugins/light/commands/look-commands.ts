@@ -325,7 +325,7 @@ export function registerLookCommands(common: ShowCommandScope): LookCommands {
       return dark ? { ...launched, notes: [say(`« ${look.name} » n'éclaire pas seul : lancez un look couleur`, `“${look.name}” does not light on its own: launch a colour look`)] } : launched;
     },
   });
-  reg.register({ name: "look.stop", title: "Arrêter un look", titleEn: "Stop a look", hints: "I", changes: ["playback"], description: "Stops a look.", right: "commands:trigger", profiles: ["design", "live"], schema: idSchema, run: ({ id: i }) => ({ stopped: show.release(i) }) });
+  reg.register({ name: "look.stop", title: "Arrêter un look", titleEn: "Stop a look", hints: "I", changes: ["playback"], description: "Stops a look, and the ones that took its place through its hand-overs (« then »).", right: "commands:trigger", profiles: ["design", "live"], schema: idSchema, run: ({ id: i }) => ({ stopped: show.release(i) }) });
   reg.register({ name: "look.stopall", title: "Tout arrêter", titleEn: "Stop everything", hints: "I", changes: ["playback"], description: "Stops every playing look.", right: "commands:trigger", profiles: ["live"], schema: z.object({}), run: () => ({ stopped: show.stopAll() }) });
   return { checkLook, sameTags };
 }

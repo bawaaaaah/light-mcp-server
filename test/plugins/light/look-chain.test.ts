@@ -12,6 +12,8 @@ import { usesOf, type ShowParts } from "../../../src/plugins/light/show/referenc
 const timing = (order: ChainLook["timing"]["order"] = "loop", every: ChainLook["timing"]["every"] = { beats: 1 }) => ({ every, attack: 0, order, weights: undefined }) as ChainLook["timing"];
 const chained = (then: ChainLook["then"], extra: Partial<ChainLook> = {}): ChainLook => ({ id: "a", timing: timing(), then, ...extra });
 const circle = { every: { beats: 4 } } as NonNullable<ChainLook["move"]>;
+import { parseMidi } from "../../../src/plugins/light/midi/parse.js";
+import { MappingSchema } from "../../../src/plugins/light/midi/mapping.js";
 
 describe("look hand-over (T59)", () => {
   describe("schema", () => {
@@ -211,6 +213,30 @@ describe("look hand-over (T59)", () => {
       frame();
       expect(plugin.runtime.activeLooks()).to.deep.equal([]);
     });
+
+    for (const [mode, type] of [["momentary", "note"], ["toggle", "note"], ["momentary", "cc"], ["latch", "cc"], ["toggle", "cc"]] as const) {
+      it(`ends the successor from a ${mode} MIDI button (${type}), through the mapper`, async () => {
+        await put(look("b"));
+        await put(look("a", { then: { look: "b", after: { seconds: 0.2 } } }));
+        plugin.mapper.setMappings([MappingSchema.parse({ id: "m", mode, input: { type, channel: 1, number: 36 }, on: { command: "look.go", args: { id: "a" } }, off: { command: "look.stop", args: { id: "a" } } })]);
+        const send = async (down: boolean) => {
+          const status = type === "cc" ? 0xb0 : down ? 0x90 : 0x80;
+          for (const call of plugin.mapper.handle(parseMidi([status, 36, down ? 127 : 0])).calls) await run(call.command, call.args);
+        };
+        // the plugin's own controllers feedback, which sets each button's state from what plays
+        const sync = () => plugin.syncMidiFeedback();
+        const frame = () => plugin.runtime.render([new Uint8Array(512)], () => undefined);
+        await send(true);
+        if (mode === "toggle") await send(false);
+        frame();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        frame();
+        expect(plugin.runtime.activeLooks()).to.deep.equal(["b"]);
+        sync();
+        await send(mode === "toggle");
+        expect(plugin.runtime.activeLooks()).to.deep.equal([]);
+      });
+    }
 
     it("warns that a look dosed by a playback fader ignores its hand-over", async () => {
       await put(look("next"));
