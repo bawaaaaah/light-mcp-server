@@ -560,7 +560,7 @@ Note : la **priorité entre couches de mouvement** (T25) et le **sous-look parta
 - **Plan** : `docs/plans/T59-enchainement-de-looks.md` (dossier non suivi) ; décisions du 2026-12-21 dans `decisions.md` et la spec. **Rang** : M à L, 4 lots.
 - **Fait (2026-12-21, branche `feat/t59-look-chain`)** : champ `then` (schéma, `look-chain.ts` pur, écriture, références, « Vérifier le show »), `advanceChains` dans `render` (compteur remis à zéro après un arrêt puis un lancement, règles contrôlées une fois au départ, chaîne comprise), éditeur « Ensuite », marque « ⇢ suivant » sur les boutons, événement `look.handover` pour rafraîchir Live. **Pas de décompte** sur le bouton (l'écran ne relit que sur événement). Tests : `look-chain`, `look-chain-runtime`, UI `look-chain.spec.ts`.
 - **Après revues (2026-12-29)** : un fader de playback suspend le passage, `look.stop` du look de départ arrête son successeur, un suivant changé en cours de jeu est contrôlé à son tour ; détails dans la spec.
-- **Reste** : une restauration (`show.revert`) d'un look dont la cible a été supprimée de force entre-temps peut être refusée (pas d'équivalent de `restoreMissing` des sous-looks) ; « Vérifier le show » signale la cible manquante.
+- **Fait (2026-12-29, seconde revue)** : restauration malgré un lien cassé avec proposition de restaurer les looks supprimés, avertissement des sous-looks sautés, nouvel essai au relancement, fader levé après le lancement, Panic répété, rappel non bloqué par une règle d'un look suivant, boutons de l'interface allumés comme ceux des contrôleurs, délai très court enregistrable.
 
 ## 🟡 Installation
 

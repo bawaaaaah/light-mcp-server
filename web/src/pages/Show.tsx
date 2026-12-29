@@ -387,14 +387,14 @@ export function ShowPage(): ReactElement {
         <div className="row look-heading">
           {folders.length > 0 && <span className="grip" aria-hidden />}
           <button
-            className={`look ${l.active ? "on" : ""}`}
+            className={`look ${l.active || l.standsFor ? "on" : ""}`}
             title={t.selectLooks}
             {...(l.partialKind ? { "aria-describedby": kindHelpId(l.id) } : {})}
             onClick={(e) => {
               if (pickClick(l, e)) return; // the click that ends a drag never comes here (the row's onClickCapture)
               // what the server says of the launch (a partial look that nothing lights, a conflict) is information, not an error
-              if (l.active) setNote(""); // stopped: what its launch said is stale
-              void run(l.active ? "look.stop" : "look.go", { id: l.id }).then((done) => !l.active && done && setNote(launchNotes(done as LookLaunch, t.subLooks).join(" · ")));
+              if (l.active || l.standsFor) setNote(""); // stopped: what its launch said is stale
+              void run(l.active || l.standsFor ? "look.stop" : "look.go", { id: l.id }).then((done) => !(l.active || l.standsFor) && done && setNote(launchNotes(done as LookLaunch, t.subLooks).join(" · ")));
             }}
           >
             {l.swatch && <span className="swatch-dot" style={{ background: l.swatch }} aria-hidden />}

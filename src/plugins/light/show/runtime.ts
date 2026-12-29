@@ -400,6 +400,7 @@ export class ShowRuntime {
    * faders count as at full, so that the frames show the look itself, whatever the desk holds.
    */
   private alone = false;
+  private replaying = false;
   lastErrors: string[] = [];
 
   constructor(
@@ -484,7 +485,7 @@ export class ShowRuntime {
   onAuditionInvalidated?: () => void;
   onDefinitionRecoveryRequired?: (reason: string) => void;
   /** A look handed over to another on its own (T59): no command ran, the screens must read what plays again. */
-  onHandOver?: (from: string, to: string) => void;
+  onHandOver?: (from: string, to: string, skipped: readonly { id: string; reason: string }[]) => void;
 
   /** The journal is unresolved. Keep the last committed in-memory scene and prevent further
    * disk/DMX activity until an exclusive startup has verified and recovered every member. */
@@ -655,7 +656,7 @@ export class ShowRuntime {
   }
 
   /** The state just before the last Panic, kept a minute: a Panic pressed by mistake is undone. */
-  private beforePanic: { snap: Omit<Snapshot, "id" | "name" | "notes">; until: number; after?: string; colours: Record<string, string> } | undefined;
+  private beforePanic: { snap: Omit<Snapshot, "id" | "name" | "notes">; until: number; after?: string; blackout: boolean; colours: Record<string, string> } | undefined;
 
   /** What a snapshot holds, timeless: two equal keys are the same live state. */
   private stateKey(blackout: boolean): string {
@@ -668,12 +669,12 @@ export class ShowRuntime {
     // A Panic again with nothing changed since the last (the finger insisted) keeps the state from
     // before the first one; anything played or moved in between makes this one the Panic to undo.
     if (this.panicUndoUntil(now) !== undefined && this.beforePanic?.after === this.stateKey(blackout)) return;
-    this.beforePanic = { snap: this.captureSnapshot(blackout), until: now + PANIC_UNDO_MS, colours: this.heldColours() };
+    this.beforePanic = { snap: this.captureSnapshot(blackout), blackout, until: now + PANIC_UNDO_MS, colours: this.heldColours() };
   }
 
   /** The state the Panic left, to tell a repeated Panic from a new one. */
   notePanicDone(blackout: boolean): void {
-    if (this.beforePanic) this.beforePanic.after = this.stateKey(blackout);
+    if (this.beforePanic) Object.assign(this.beforePanic, { after: this.stateKey(blackout), blackout });
   }
 
   /** Target coordinates a fresh Panic undo could still restore, even if the current targets have moved. */
@@ -782,6 +783,8 @@ export class ShowRuntime {
   /** Remember suppressed links as well as roots. An older snapshot has no edge list and follows the definitions. */
   restoreRoots(roots: Pick<Snapshot, "looks" | "playbackHolds" | "subLookHolds" | "lookGuards" | "lookOrder">, caller: LaunchCaller = {}, legacyMasters = false): string[] {
     const before = this.recalling;
+    const beforeReplaying = this.replaying;
+    this.replaying = true;
     const beforeRanks = this.recalledRanks;
     try {
       this.recalling = roots.subLookHolds && new Map(roots.subLookHolds.map(({ parent, children, blocked }) => [parent, { children: new Set(children), blocked: new Set(blocked), order: ++this.launches }]));
@@ -789,6 +792,7 @@ export class ShowRuntime {
       return this.replayRoots(roots, caller, legacyMasters && !roots.subLookHolds && !roots.playbackHolds);
     } finally {
       this.recalling = before;
+      this.replaying = beforeReplaying;
       this.recalledRanks = beforeRanks;
     }
   }
@@ -883,7 +887,8 @@ export class ShowRuntime {
     // they come — one that was not in the chain then (« Ensuite » changed while playing) is checked when it comes (T59)
     let chain = caller.chain;
     if (!chain?.checked.has(id)) {
-      const followers = chainFollowers(look, (other) => this.looks.get(other)).flatMap((other) => this.looks.get(other) ?? []);
+      // a recall or a resume puts back what played: a later look of the chain never keeps this one off, it is checked at its turn
+      const followers = this.replaying ? [] : chainFollowers(look, (other) => this.looks.get(other)).flatMap((other) => this.looks.get(other) ?? []);
       // nobody is there to answer for a look that comes on its own: the confirmation given at the start does not cover it
       const asking = chain ? { ...caller, confirm: false } : caller;
       for (const checked of [look, ...followers]) {
@@ -996,6 +1001,7 @@ export class ShowRuntime {
     }
     releasePeers(!existing && crossfade);
     if (!link && walk.root?.id === id) {
+      a.chainFailed = undefined; // asked for again: its hand-over is tried again (T59)
       if (walk.root.playbackGroup === undefined) this.playback.owners.holdDirect(id, walk.caller);
       else this.playback.owners.holdPlayback(id, walk.root.playbackGroup, walk.caller);
       if (existing) this.refreshHeld(a, walk, path);
@@ -1005,7 +1011,7 @@ export class ShowRuntime {
       const first = !this.heldBy(id).length;
       this.playback.owners.hold(id, { parent: parent.look.id, caller: walk.caller, order: parent.order, priority: parent.priority, settings });
       a.wasHeld = true;
-      if (existing && first && link.restart === "restart") a.player.restartClock(now, beats);
+      if (existing && first && link.restart === "restart") this.restartKeepingCount(a, now, beats);
       this.refreshHeld(a, walk, path);
       walk.touched.add(id);
     }
@@ -1463,6 +1469,14 @@ export class ShowRuntime {
     return next;
   }
 
+  /** A player sent back to its first step: what its hand-over has already counted stays counted (T59). */
+  private restartKeepingCount(a: ActiveLook, now: number, beats: number): void {
+    const before = this.chainClocks(a.look, a.player, now, beats);
+    a.player.restartClock(now, beats);
+    const after = this.chainClocks(a.look, a.player, now, beats);
+    a.chainFrom = { ...a.chainFrom, steps: a.chainFrom.steps + after.steps - before.steps, move: a.chainFrom.move + after.move - before.move };
+  }
+
   /** The clocks a look's hand-over counts from. */
   private chainClocks(look: Look, player: LookPlayer, now: number, beats: number): ChainClocks {
     return { ms: now, beats, steps: player.position(now, beats), move: look.move ? player.position(now, beats, look.move.every) : 0 };
@@ -1479,7 +1493,7 @@ export class ShowRuntime {
       const then = a.look.then;
       const id = a.look.id;
       if (!then || then.look === id || a.chainFailed !== undefined || this.active.get(id) !== a) continue;
-      if (this.heldBy(id).length || this.playback.owners.playbackGroups(id).length) continue;
+      if (this.heldBy(id).length || this.playback.owners.playbackGroups(id).length || this.raisedByFader(id)) continue;
       const at = this.chainClocks(a.look, a.player, now, beats);
       if (!chainDue(a.look, a.player.steps.length, a.chainFrom, at)) continue;
       try {
@@ -1489,17 +1503,26 @@ export class ShowRuntime {
         const held = this.playback.owners.direct.get(id) ?? a.caller;
         const chain = { from: [...(held.chain?.from ?? []), id], checked: held.chain?.checked ?? new Set([id]) };
         const caller = { ...held, chain };
-        this.launchRoot(then.look, caller);
+        const panic = this.beforePanic;
+        const untouched = panic?.after !== undefined && panic.after === this.stateKey(panic.blackout);
+        const launched = this.launchRoot(then.look, caller);
         // not in the next look's exclusive group: it leaves on its own exit fade, unless the next look holds it as a sub-look
         if (this.active.get(id) === a) {
           this.playback.owners.releaseDirect(id);
           this.settle(id, caller);
         }
-        this.onHandOver?.(id, then.look);
+        // a hand-over is no one's doing: a Panic repeated after it still undoes to the state before the first
+        if (panic && untouched) panic.after = this.stateKey(panic.blackout);
+        this.onHandOver?.(id, then.look, launched.subLooks?.skipped ?? []);
       } catch (error) {
         a.chainFailed = say(`enchaînement de « ${a.look.name} » impossible : ${(error as Error).message}`, `hand-over from “${a.look.name}” failed: ${(error as Error).message}`);
       }
     }
+  }
+
+  /** Whether a playback fader that is up counts this look among its own, even when the look was launched by hand. */
+  private raisedByFader(lookId: string): boolean {
+    return this.groups.list().some((g) => g.playback && g.presets.included.includes(lookId) && !g.master?.mute && (g.master?.level ?? 0) > 0);
   }
 
   private restart(lookId: string): void {

@@ -157,6 +157,35 @@ describe("look hand-over (T59)", () => {
       expect(await run("look.get", { id: "a" })).to.have.property("then").that.deep.equals({ look: "b", after: { cycles: 4 } });
     });
 
+    it("brings back a look whose links were deleted since, and offers to bring those back too", async () => {
+      await put(look("b"));
+      await put(look("sub"));
+      await put(look("a", { then: { look: "b", after: { cycles: 4 } }, subLooks: [{ look: "sub" }] }));
+      await put(look("a"));
+      await run("look.delete", { id: "b" });
+      await run("look.delete", { id: "sub" });
+      const [before] = (await run("history.list", { collection: "looks", id: "a" })) as { stamp: string }[];
+      const restored = (await run("history.restore", { collection: "looks", id: "a", stamp: before!.stamp })) as { missingLooks: { id: string; stamp: string }[] };
+      expect(restored.missingLooks.map((l) => l.id).sort()).to.deep.equal(["b", "sub"]);
+      for (const gone of restored.missingLooks) await run("history.restore", { collection: "looks", id: gone.id, stamp: gone.stamp });
+      for (const id of ["b", "sub"]) expect(await run("look.get", { id })).to.have.property("id", id);
+    });
+
+    it("takes back a proposal over a hand-over left dangling, and refuses to delete a look now handed over to", async () => {
+      await put(look("b"));
+      await put(look("c"));
+      await put(look("a", { then: { look: "b", after: { cycles: 4 } } }));
+      await run("look.delete", { id: "b", force: true });
+      const edit = (await run("show.propose", { changes: [{ command: "look.put", args: { look: look("a", { then: { look: "c", after: { cycles: 4 } } }) } }] })) as { id: string };
+      await run("show.apply", { id: edit.id });
+      await run("show.revert", { id: edit.id });
+      expect(await run("look.get", { id: "a" })).to.have.nested.property("then.look", "b");
+      const made = (await run("show.propose", { changes: [{ command: "look.put", args: { look: look("n") } }] })) as { id: string };
+      await run("show.apply", { id: made.id });
+      await put(look("c", { then: { look: "n", after: { cycles: 4 } } }));
+      expect(await refusal(run("show.revert", { id: made.id }))).to.be.instanceOf(CommandError);
+    });
+
     it("brings the controllers' LEDs and the DJ software up to date when a look hands over", async () => {
       await put(look("b"));
       await put(look("a", { then: { look: "b", after: { seconds: 0.5 } } }));

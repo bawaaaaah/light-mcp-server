@@ -32,7 +32,28 @@ export interface LookCommands {
 const restoredSubLookLinks = Symbol("restoredSubLookLinks");
 type LookRestoreContext = CommandContext & { [restoredSubLookLinks]?: ReadonlySet<string> };
 
-/** Only a server-side take-back may restore dangling links recorded before it changed the look. */
+/** The looks a look names: its sub-looks and the one it hands over to. */
+export const lookReferences = (look: Look): string[] => [...(look.subLooks ?? []).map((link) => link.look), ...(look.then ? [look.then.look] : [])];
+
+/**
+ * The deleted looks that `looks` name, and those they name in turn, whose last copy the history still holds: what a
+ * restore proposes to put back with them.
+ */
+export function restorableLooks(store: ShowCommandScope["show"]["looks"], looks: readonly Look[]): { id: string; name: string; stamp: string }[] {
+  const gone = new Map(store.deleted().map((entry) => [entry.id, entry]));
+  const found = new Map<string, { id: string; name: string; stamp: string }>();
+  const queue = looks.flatMap(lookReferences);
+  for (const id of queue) {
+    const entry = gone.get(id);
+    if (!entry || found.has(id)) continue;
+    found.set(id, { id, name: entry.name ?? id, stamp: entry.stamp });
+    const last = store.version(id, entry.stamp) as Look | undefined;
+    if (last) queue.push(...lookReferences(last));
+  }
+  return Array.from(found.values());
+}
+
+/** Only a server-side restore or take-back may bring back a look with links to looks deleted since. */
 export function lookRestoreContext(ctx: CommandContext, missing: ReadonlySet<string>): LookRestoreContext {
   return { ...ctx, [restoredSubLookLinks]: missing };
 }
@@ -66,7 +87,7 @@ export function registerLookCommands(common: ShowCommandScope): LookCommands {
     const warning = heldBy.length > 1 ? show.collision(look.id) : undefined;
     const partial = partialSummary(look, rawClass);
     const writes = partial ? writesSummary(look.channels?.targets ?? [], { fixture: (id) => venue.fixtures.get(id)?.name ?? id, channel: channelName }) : [];
-    return { active: show.isActive(look.id), swatch: swatch(look), ...(partial ? { partialKind: partial.kind, lights: partial.lights, lit: partial.lights || show.litByOthers(look, lighting), ...(writes.length ? { writes } : {}) } : {}), ...(heldBy.length ? { heldBy } : {}), ...(warning ? { warnings: [warning] } : {}) };
+    return { active: show.isActive(look.id), ...(!show.isActive(look.id) && show.isPlayingFor(look.id) ? { standsFor: true } : {}), swatch: swatch(look), ...(partial ? { partialKind: partial.kind, lights: partial.lights, lit: partial.lights || show.litByOthers(look, lighting), ...(writes.length ? { writes } : {}) } : {}), ...(heldBy.length ? { heldBy } : {}), ...(warning ? { warnings: [warning] } : {}) };
   };
   reg.register({
     name: "look.list",
@@ -136,7 +157,7 @@ export function registerLookCommands(common: ShowCommandScope): LookCommands {
       if (issue) throw new CommandError("invalid", subLookIssueMessage(issue), issue);
     }
     // a hand-over to another look (T59): it names a look that exists, not itself, and counts a move it has
-    const chainIssue = chainWriteIssue((id) => show.looks.get(id) !== undefined, look, stored);
+    const chainIssue = chainWriteIssue((id) => show.looks.get(id) !== undefined || restoreMissing?.has(id) === true, look, stored);
     if (chainIssue) throw new CommandError("invalid", chainIssueMessage(chainIssue), chainIssue);
     // a move following a target (T24) names one that exists; a look already following a target deleted since (with
     // force) stays editable, « Vérifier le show » says it

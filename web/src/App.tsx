@@ -9,6 +9,7 @@ import { DashboardsPage } from "./pages/Dashboards";
 import { newerBuild } from "./freshness";
 import { ReservedPage } from "./components/ReservedPage";
 import { LockToastHost, MotionLockButton } from "./components/MotionLockButton";
+import { HandOverNotices } from "./components/HandOverNotices";
 import { I18n } from "./i18n-context";
 import { usePageHistory } from "./hooks/usePageHistory";
 import { useDrawer, useNarrow } from "./nav-drawer";
@@ -426,6 +427,7 @@ export function App(): ReactElement | null {
           <MotionLockButton variant="bar" />
           {/* the lock controls' messages, one at a time, wherever the control is (a portal at the bottom of the window) */}
           <LockToastHost />
+          <HandOverNotices />
 
           <StatusBadges narrow={narrow} entries={states} />
         </div>

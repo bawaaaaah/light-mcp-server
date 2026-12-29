@@ -36,13 +36,20 @@ export async function restoreVersion(args: { collection: Versioned; id: string; 
     const warning = (r as { warning?: unknown } | undefined)?.warning;
     if (typeof warning === "string" && warning) onWarning?.(warning);
   };
+  let result: unknown;
   try {
-    said(await cmd("history.restore", args));
+    result = await cmd("history.restore", args);
   } catch (e) {
     const question = canvasQuestion(t, e);
     if (question === undefined) throw e;
     if (!(await askConfirm(t, question))) return false;
-    said(await cmd("history.restore", { ...args, ...canvasPass(e) }));
+    result = await cmd("history.restore", { ...args, ...canvasPass(e) });
+  }
+  said(result);
+  // a look restored without the looks it names (deleted since): they are offered too
+  const missing = (result as { missingLooks?: { id: string; name: string; stamp: string }[] } | undefined)?.missingLooks;
+  if (missing?.length && (await askConfirm(t, t.restoreAlsoLooks.replace("{names}", () => missing.map((l) => quoted(t, l.name)).join(", "))))) {
+    for (const look of missing) said(await cmd("history.restore", { collection: "looks", id: look.id, stamp: look.stamp }));
   }
   return true;
 }

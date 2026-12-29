@@ -8,6 +8,8 @@ export interface LookLinkStatus {
   /** The look that takes this one's place after a number of cycles or a time (T59). */
   then?: Chain;
   heldBy?: string[];
+  /** Not playing, but what took its place through its hand-overs is (T59): its button still stops it. */
+  standsFor?: boolean;
   warnings?: string[];
   /** A partial look (look.list): gobo, dimmer, move or a mix: its badge. */
   partialKind?: PartialKind;

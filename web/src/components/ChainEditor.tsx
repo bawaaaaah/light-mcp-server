@@ -13,7 +13,7 @@ type Candidate = { id: string; name: string };
 
 const unitOf = (after: ChainAfter): Unit => ("cycles" in after ? "cycles" : "beats" in after ? "beats" : after.seconds >= 60 && after.seconds % 60 === 0 ? "minutes" : "seconds");
 const amountOf = (after: ChainAfter, unit: Unit): number => ("cycles" in after ? after.cycles : "beats" in after ? after.beats : unit === "minutes" ? after.seconds / 60 : after.seconds);
-const limits: Record<Unit, { min: number; max: number }> = { cycles: { min: 0.25, max: 100_000 }, beats: { min: 0.25, max: 100_000 }, seconds: { min: 0.1, max: 86_400 }, minutes: { min: 0.1 / 60, max: 1_440 } };
+const limits: Record<Unit, { min: number; max: number }> = { cycles: { min: 0.25, max: 100_000 }, beats: { min: 0.001, max: 100_000 }, seconds: { min: 0.001, max: 86_400 }, minutes: { min: 0.001 / 60, max: 1_440 } };
 
 /** What the form says, as the look stores it (docs/specs/engine-effects-timing.md, « Enchaînement de looks »). */
 function afterOf(unit: Unit, amount: number, count: Count): ChainAfter {

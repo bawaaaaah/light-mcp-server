@@ -12,6 +12,7 @@ import { say } from "../../../core/lang.js";
 import { systemContext } from "./registry.js";
 import type { ShowCommandScope } from "./show-command-scope.js";
 import type { CanvasCommands } from "./canvas-commands.js";
+import { lookReferences, lookRestoreContext, restorableLooks } from "./look-commands.js";
 
 /** What the history commands lend the proposals: the live state a design put back never moves. */
 export interface HistoryCommands {
@@ -100,7 +101,9 @@ export function registerHistoryCommands(common: ShowCommandScope, { looksOn, put
       if (collection === "fixtures" && venue.fixtures.get(i)) throw new Error(say(`un projecteur « ${venue.fixtures.get(i)!.name} » porte déjà l'identifiant ${i}`, `a fixture « ${venue.fixtures.get(i)!.name} » already has the id ${i}`));
       // read before the put: a put under a new id drops the state a former fixture of that id left
       const forgotten = collection === "fixtures" ? show.settings.forgottenFixtures[i] : undefined;
-      const result = await reg.invoke(v.put, { [v.key]: keepLive(collection, old, v.coll.get(i)) }, ctx);
+      // a look comes back even when one it names was deleted since: « Vérifier le show » says it, and the answer offers it
+      const restoring = collection === "looks" ? lookRestoreContext(ctx, new Set(lookReferences(old as Look).filter((id) => !show.looks.has(id)))) : ctx;
+      const result = await reg.invoke(v.put, { [v.key]: keepLive(collection, old, v.coll.get(i)) }, restoring);
       // what the delete erased of the show's state about it (absent, rest position, motion lock) comes back with it
       if (forgotten) {
         // frozen first: an absent head is not an installed one, there is nothing to freeze
@@ -131,6 +134,10 @@ export function registerHistoryCommands(common: ShowCommandScope, { looksOn, put
           const r = result as { warning?: string };
           return { ...r, warning: r.warning ? `${r.warning} ; ${said}` : said };
         }
+      }
+      if (collection === "looks") {
+        const missingLooks = restorableLooks(show.looks, [old as Look]);
+        if (missingLooks.length) return { ...(result as object), missingLooks };
       }
       return result;
     },

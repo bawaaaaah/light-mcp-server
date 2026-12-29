@@ -10,7 +10,9 @@ import { StagePointSchema, TargetSchema, type Group, type Look } from "../show/m
 import { missingSubLookLinks, subLookExclusiveGroupIssue, subLookExclusiveWriteIssue, subLookIssueMessage, subLookWriteIssue } from "../show/sub-looks.js";
 import { FixtureEditSchema } from "../venue/venue.js";
 import { fixtureRollbackContext } from "./venue-commands.js";
-import { lookRestoreContext } from "./look-commands.js";
+import { lookReferences, lookRestoreContext, restorableLooks } from "./look-commands.js";
+import { chainIssueMessage } from "../show/look-chain-messages.js";
+import { chainWriteIssue } from "../show/look-chain.js";
 import { stableStringify } from "../data/store.js";
 import { fillBasis } from "../show/position-presets.js";
 import { newIntentionId } from "../knowledge/intentions.js";
@@ -179,6 +181,8 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
       const graph = staged ?? lookGraph();
       const issue = subLookWriteIssue(graph.looks, look) ?? subLookExclusiveWriteIssue(graph.looks, Array.from(graph.groups.values()), look);
       if (issue) return { valid: false as const, collection, issues: [subLookIssueMessage(issue)] };
+      const chain = chainWriteIssue((id) => graph.looks.has(id), look, graph.looks.get(look.id));
+      if (chain) return { valid: false as const, collection, issues: [chainIssueMessage(chain)] };
       current = graph.looks.get(look.id);
       staged?.looks.set(look.id, look);
     } else if (group) {
@@ -279,6 +283,13 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
       if (a.before === undefined) graph.delete(a.id);
       else graph.set(a.id, show.looks.parse(a.before));
     }
+    // the same for a look another now hands over to: deleting it would leave that hand-over with nowhere to go
+    for (const look of graph.values()) {
+      const target = look.then?.look;
+      if (target === undefined || graph.has(target) || !removed.has(target)) continue;
+      const issue = { kind: "missing", look: look.id, target } as const;
+      throw new CommandError("invalid", chainIssueMessage(issue), issue);
+    }
     for (const [parent, children] of missingSubLookLinks(graph)) {
       for (const child of children) {
         if (!removed.has(child) || appliedLookGraph?.missing.get(parent)?.has(child)) continue;
@@ -324,9 +335,9 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
         else if (a.collection === "canvases") await putCanvas(a.before, { ...pass, how: "restore" });
         else {
           const p = putOf(a.command);
-          const missing = a.collection === "looks" ? appliedLookGraph?.missing.get(a.id) : undefined;
           let restoreContext = ctx;
-          if (missing) restoreContext = lookRestoreContext(ctx, missing);
+          // a look goes back as it was, even when one it names was deleted since
+          if (a.collection === "looks") restoreContext = lookRestoreContext(ctx, new Set([...(appliedLookGraph?.missing.get(a.id) ?? []), ...lookReferences(show.looks.parse(a.before)).filter((id) => !show.looks.has(id))]));
           if (a.collection === "fixtures" && pass.rollback) restoreContext = fixtureRollbackContext(ctx, venue.fixtures.validate(a.before));
           await reg.invoke(p.restore ?? a.command, { ...Object.fromEntries((p.keep ?? []).map((k) => [k, a.args[k]])), [p.key]: keepLive(a.collection, a.before, coll.get(a.id)) }, restoreContext);
         }
@@ -511,7 +522,8 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
       let warnings: string[] = [];
       await takeBack(p.applied!, ctx, { force, shared }, p.appliedLookGraph, async () => { warnings = (await p.hooks?.revert()) ?? []; });
       p.status = "reverted";
-      return { id, reverted: p.applied!.length, ...(warnings.length ? { warnings } : {}) };
+      const missingLooks = restorableLooks(show.looks, p.applied!.flatMap((a) => (a.collection === "looks" ? (show.looks.get(a.id) ?? []) : [])));
+      return { id, reverted: p.applied!.length, ...(warnings.length ? { warnings } : {}), ...(missingLooks.length ? { missingLooks } : {}) };
     },
   });
   reg.register({

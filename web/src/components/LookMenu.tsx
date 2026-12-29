@@ -13,8 +13,9 @@ import { launchNotes, type LookLaunch } from "./SubLookStatus";
  * another folder or create one from here, duplicate or delete it, and its preview, as from its
  * button on the Live.
  */
-export function LookMenu({ look, parents, folder, folders, at, onEdit, onChanged, onClose }: { look: { id: string; name: string; active: boolean }; parents: string[]; folder?: string; folders: string[]; at: { x: number; y: number }; onEdit: (draft: LookDraft) => void; onChanged: () => void; onClose: () => void }): ReactElement {
+export function LookMenu({ look, parents, folder, folders, at, onEdit, onChanged, onClose }: { look: { id: string; name: string; active: boolean; standsFor?: boolean }; parents: string[]; folder?: string; folders: string[]; at: { x: number; y: number }; onEdit: (draft: LookDraft) => void; onChanged: () => void; onClose: () => void }): ReactElement {
   const t = useT();
+  const playing = look.active || look.standsFor === true;
   const { box, style } = useFloatingMenu(at, onClose);
   const [wide, setWide] = useState(false);
   const [error, setError] = useState("");
@@ -46,7 +47,7 @@ export function LookMenu({ look, parents, folder, folders, at, onEdit, onChanged
         <button className="primary" onClick={() => open(false)}>
           ✎ {t.edit}
         </button>
-        <button onClick={() => act(cmd<LookLaunch | undefined>(look.active ? "look.stop" : "look.go", { id: look.id }).then((done) => setNote(look.active || !done ? "" : launchNotes(done, t.subLooks).join(" · "))))}>{look.active ? `■ ${t.stop}` : `▶ ${t.launch}`}</button>
+        <button onClick={() => act(cmd<LookLaunch | undefined>(playing ? "look.stop" : "look.go", { id: look.id }).then((done) => setNote(playing || !done ? "" : launchNotes(done, t.subLooks).join(" · "))))}>{playing ? `■ ${t.stop}` : `▶ ${t.launch}`}</button>
         <button onClick={() => open(true)}>⧉ {t.duplicate}</button>
       </div>
       <label className="field">

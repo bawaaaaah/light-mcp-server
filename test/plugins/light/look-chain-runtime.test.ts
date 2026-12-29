@@ -422,6 +422,75 @@ describe("look hand-over at play time (T59)", () => {
     expect(show.activeLooks().sort()).to.deep.equal(["child", "parent"]);
   });
 
+  it("does not hand over while a fader raised after the launch counts the look", () => {
+    const { show, sequence, solid, play } = t;
+    solid("b");
+    sequence("a", { then: { look: "b", after: { seconds: 1 } } });
+    show.go("a");
+    show.groups.put({ id: "fader", name: "Fader", playback: true, master: { level: 1 }, presets: { included: ["a"] } });
+    play(2);
+    expect(show.activeLooks()).to.deep.equal(["a"]);
+    show.groups.put({ id: "fader", name: "Fader", playback: true, master: { level: 0 }, presets: { included: ["a"] } });
+    play(0.2);
+    expect(show.activeLooks()).to.deep.equal(["b"]);
+  });
+
+  it("tries a failed hand-over again when the look is asked for again", () => {
+    const { show, sequence, solid, play } = t;
+    sequence("a", { then: { look: "b", after: { seconds: 1 } } });
+    show.go("a");
+    play(1.5);
+    solid("b");
+    play(1);
+    expect(show.activeLooks()).to.deep.equal(["a"]);
+    show.go("a");
+    play(0.2);
+    expect(show.activeLooks()).to.deep.equal(["b"]);
+  });
+
+  it("keeps the cycles already counted when a parent sends the look back to its first step", () => {
+    const { show, sequence, solid, play } = t;
+    solid("b", { canvas: "two" });
+    sequence("a", { then: { look: "b", after: { cycles: 1 } } });
+    solid("p", { canvas: "two", subLooks: [{ look: "a", restart: "restart" }] });
+    show.go("a");
+    play(3);
+    show.go("p");
+    play(0.5);
+    show.stop("p");
+    show.go("a");
+    play(0.8);
+    expect(show.activeLooks()).to.include("b");
+  });
+
+  it("says which sub-looks a hand-over left out", () => {
+    const { show, sequence, solid, play } = t;
+    solid("child", { canvas: "two" });
+    solid("b", { subLooks: [{ look: "child" }] });
+    sequence("a", { then: { look: "b", after: { seconds: 1 } } });
+    const said: string[] = [];
+    show.onHandOver = (_from, _to, skipped) => said.push(...skipped.map((s) => s.id));
+    show.go("a");
+    show.looks.delete("child");
+    play(1.2);
+    expect(said).to.deep.equal(["child"]);
+  });
+
+  it("leaves a repeated Panic undoing to before the first, though the safe look handed over meanwhile", () => {
+    const { show, sequence, solid, play } = t;
+    solid("service", { canvas: "two" });
+    solid("next");
+    sequence("safe", { then: { look: "next", after: { seconds: 1 } } });
+    show.go("service");
+    show.rememberBeforePanic(false);
+    show.stop("service");
+    show.go("safe");
+    show.notePanicDone(false);
+    play(1.2);
+    show.rememberBeforePanic(false);
+    expect(show.takeBeforePanic()?.looks).to.deep.equal(["service"]);
+  });
+
   describe("rules", () => {
     const limit = (rigged: ReturnType<typeof rig>) => rigged.show.rules.put({ id: "max-red", name: "Max red", level: "show", scope: { fixture: "two" }, target: { color: "red" }, max: 100, onViolation: "reject" });
 
