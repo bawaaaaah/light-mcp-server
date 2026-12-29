@@ -11,6 +11,7 @@ import { useDomainEvents } from "../hooks/useTopic";
 import type { Texts } from "../i18n";
 import { quoted } from "../typography";
 import { revertPass } from "./DmxModeSection";
+import { offerMissingLooks } from "./Versions";
 
 interface Preview {
   command: string;
@@ -58,6 +59,7 @@ export function Proposals({ onChanged }: { onChanged: () => void }): ReactElemen
         if (r?.warnings?.length) setNotice(t.fixtureMode.undoWarnings.replace("{list}", () => r.warnings!.join(" ; ")));
         load();
         onChanged();
+        void offerMissingLooks(t, r).then(onChanged, (e: Error) => setError(e.message));
       },
       async (e: Error) => {
         // a mode change edited since: taken back only on a yes that names what would be lost

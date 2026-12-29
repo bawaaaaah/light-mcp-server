@@ -16,7 +16,6 @@ export function OscAccess(): ReactElement | null {
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   useEffect(() => {
-    // refused without the right: the section is simply not there
     void cmd<Access>("osc.access.get").then(setAccess, () => undefined);
   }, []);
   if (!access) return null;
@@ -67,7 +66,7 @@ export function OscAccess(): ReactElement | null {
       >
         {t.oscAccess.save}
       </button>
-      <span role="status" className="hint">
+      <span aria-live="polite" className="hint">
         {saved ? `✔ ${t.oscAccess.saved}` : ""}
       </span>
       {error && <p className="error">{error}</p>}

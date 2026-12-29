@@ -19,7 +19,7 @@ describe("OSC rights", () => {
   it("lets « play » play, not change nor administer", () => {
     const play = oscMay("play");
     for (const right of ["commands:trigger", "commands:blackout", "commands:panic", "commands:level"]) expect(play(right), right).to.equal(true);
-    for (const right of ["show:write", "show:admin", "commands:output", "midi:configure", "auth:admin"]) expect(play(right), right).to.equal(false);
+    for (const right of ["midi:input", "show:write", "show:admin", "commands:output", "midi:configure", "auth:admin"]) expect(play(right), right).to.equal(false);
     expect(oscMay("edit")("show:write")).to.equal(true);
     expect(oscMay("edit")("show:admin")).to.equal(false);
     expect(oscMay("all")("show:admin")).to.equal(true);

@@ -11,8 +11,8 @@ export const OSC_LEVELS = ["none", "play", "edit", "all"] as const;
 export const OscLevelSchema = z.enum(OSC_LEVELS);
 export type OscLevel = z.infer<typeof OscLevelSchema>;
 
-/** Playing the show: nothing that changes its content, the output's setup or the accounts. */
-const PLAY = ["dashboards:view", "midi:input", ...["trigger", "level", "tempo", "blackout", "panic", "freeze", "position", "snapshot", "dmx"].map((r) => `commands:${r}`)];
+/** Playing the show: nothing that changes its content, the output's setup or the accounts. No `midi:input`: a mapped message runs any command, with every right. */
+const PLAY = ["dashboards:view", ...["trigger", "level", "tempo", "blackout", "panic", "freeze", "position", "snapshot", "dmx"].map((r) => `commands:${r}`)];
 
 const RIGHTS: Record<OscLevel, readonly string[]> = {
   none: [],

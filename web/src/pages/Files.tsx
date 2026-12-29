@@ -54,8 +54,10 @@ export function FilesPage({ role }: { role: Role }): ReactElement {
   useEffect(load, [setError]);
   const act = (p: Promise<unknown>, done?: string) =>
     void p.then(
-      () => {
-        setDone(done ?? "");
+      (r) => {
+        // a restore writes back what will not load: said with its success
+        const notLoaded = (r as { notLoaded?: string[] } | undefined)?.notLoaded;
+        setDone([done ?? "", ...(notLoaded?.length ? [t.notLoadedFiles.replace("{list}", () => notLoaded.join(" ; "))] : [])].filter(Boolean).join(" — "));
         load();
       },
       (e: Error) => setError(e.message),

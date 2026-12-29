@@ -186,6 +186,16 @@ describe("look hand-over (T59)", () => {
       expect(await refusal(run("show.revert", { id: made.id }))).to.be.instanceOf(CommandError);
     });
 
+    it("takes back and rolls back a proposal that recreated a look another one already pointed at", async () => {
+      await put(look("b"));
+      await put(look("a", { then: { look: "b", after: { cycles: 4 } } }));
+      await run("look.delete", { id: "b", force: true });
+      const made = (await run("show.propose", { changes: [{ command: "look.put", args: { look: look("b") } }] })) as { id: string };
+      await run("show.apply", { id: made.id });
+      await run("show.revert", { id: made.id });
+      expect(plugin.runtime.looks.has("b")).to.equal(false);
+    });
+
     it("brings the controllers' LEDs and the DJ software up to date when a look hands over", async () => {
       await put(look("b"));
       await put(look("a", { then: { look: "b", after: { seconds: 0.5 } } }));

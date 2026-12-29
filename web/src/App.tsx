@@ -467,7 +467,7 @@ export function App(): ReactElement | null {
         {shown === "library" && <LibraryPage />}
         {shown === "console" && <ConsolePage />}
         {shown === "midi" && <MidiPage showSession={output?.midiShowSession} />}
-        {shown === "osc" && <OscPage />}
+        {shown === "osc" && <OscPage role={role} />}
         {shown === "import" && <ImportPage />}
         {shown === "notes" && <NotesPage />}
         {shown === "files" && <FilesPage role={role} />}

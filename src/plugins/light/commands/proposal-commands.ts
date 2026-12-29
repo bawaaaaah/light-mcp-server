@@ -224,7 +224,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
   type Change = { command: string; args: Record<string, unknown> };
   /** `wrote`: a fingerprint of what the apply left (live levels aside), to tell a later edit before taking it back. */
   type Applied = Change & { collection: Diffable; id: string; before?: unknown; wrote?: string };
-  type AppliedLookGraph = { showDir: string; missing: ReturnType<typeof missingSubLookLinks> };
+  type AppliedLookGraph = { showDir: string; missing: ReturnType<typeof missingSubLookLinks>; /** « look>next » hand-overs already leading nowhere when it was applied. */ chains: Set<string> };
   /** An object as an undo compares it: a fader's level, a group's master and a target's point and engagement move live, they are no edit. */
   const fingerprint = (collection: string, obj: unknown): string => {
     if (obj === undefined) return "";
@@ -307,7 +307,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
     // the same for a look another now hands over to: deleting it would leave that hand-over with nowhere to go
     for (const look of graph.values()) {
       const target = look.then?.look;
-      if (target === undefined || graph.has(target) || !removed.has(target)) continue;
+      if (target === undefined || graph.has(target) || !removed.has(target) || appliedLookGraph?.chains.has(`${look.id}>${target}`)) continue;
       const issue = { kind: "missing", look: look.id, target } as const;
       throw new CommandError("invalid", chainIssueMessage(issue), issue);
     }
@@ -462,7 +462,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
       onItsShow(p);
       p.hooks?.beforeApply?.();
       const done: Applied[] = [];
-      const appliedLookGraph: AppliedLookGraph = { showDir: show.store.root, missing: missingSubLookLinks(new Map(show.looks.list().map((look) => [look.id, look]))) };
+      const appliedLookGraph: AppliedLookGraph = { showDir: show.store.root, missing: missingSubLookLinks(new Map(show.looks.list().map((look) => [look.id, look]))), chains: new Set(show.looks.list().flatMap((look) => (look.then && !show.looks.has(look.then.look) ? [`${look.id}>${look.then.look}`] : []))) };
       try {
         for (const c of p.changes) {
           const { collection, object } = targetOf(c.command, c.args);

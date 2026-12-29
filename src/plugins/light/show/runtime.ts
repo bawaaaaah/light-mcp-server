@@ -373,6 +373,8 @@ export class ShowRuntime {
   private orphans = 0;
   /** group id → flash held */
   private readonly flashes = new Set<string>();
+  /** The live connection holding a flash from a screen: gone, the flash goes with it. */
+  private readonly flashHolders = new Map<string, string>();
   /** The motion layer (T25, show/motion-controller.ts): claims, manual positions, targets, named positions, locks. */
   private readonly motion: MotionController;
   /** Colours applied by hand (T41, show/colour-layer.ts): above the looks, one per fixture, until released. */
@@ -1559,11 +1561,18 @@ export class ShowRuntime {
     this.drop(lookId);
   }
 
-  setFlash(groupId: string, on: boolean): void {
+  setFlash(groupId: string, on: boolean, holder?: string): void {
     if (!this.groups.get(groupId)) throw new Error(say(`groupe inconnu : ${groupId}`, `unknown group: ${groupId}`));
     this.onAuditionInvalidated?.();
     if (on) this.flashes.add(groupId);
     else this.flashes.delete(groupId);
+    if (on && holder !== undefined) this.flashHolders.set(groupId, holder);
+    else this.flashHolders.delete(groupId);
+  }
+
+  /** The groups a connection holds in flash. */
+  flashesOf(holder: string): string[] {
+    return Array.from(this.flashHolders).filter(([, by]) => by === holder).map(([group]) => group);
   }
 
   isFlashing(groupId: string): boolean {

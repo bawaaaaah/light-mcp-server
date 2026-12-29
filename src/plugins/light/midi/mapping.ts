@@ -164,7 +164,7 @@ interface MappingState {
   /** pickup: true once the physical control met the current value */
   caught: boolean;
   /** pickup: where the physical control was at its last message. */
-  physical?: number;
+  physical?: { key: string; level: number };
   /** pickup: levels sent and maybe not back yet (with the one before them), so they are not taken for outside changes. */
   sent?: { level: number; at: number }[];
 }
@@ -249,6 +249,7 @@ export class MidiMapper {
   }
 
   private forget(gone: (key: string) => boolean, releaseHeld: boolean): void {
+    for (const s of this.state.values()) if (s.physical && gone(s.physical.key)) delete s.physical;
     for (const { received } of this.state.values()) for (const key of received?.keys() ?? []) if (gone(key)) received!.delete(key);
     for (const [id, pads] of [...this.pads]) {
       const keys = [...pads].filter(gone);
@@ -412,8 +413,10 @@ export class MidiMapper {
       } else if (m.input.type === "cc" || m.input.type === "pitchbend") {
         const raw = msg.type === "cc" ? msg.value : msg.type === "pitchbend" ? msg.value >> 7 : 0;
         const level = scaleValue(raw, m.scale);
-        const last = s.physical;
-        s.physical = level;
+        // only the same input crosses: another controller, or this one plugged back, is somewhere else
+        const from = holdKey(port, client);
+        const last = s.physical?.key === from ? s.physical.level : undefined;
+        s.physical = { key: from, level };
         if (m.pickup && !s.caught) {
           // near the value, or past it since the last message (a fast travel sends nothing near)
           if (Math.abs(level - s.level) > PICKUP_NEAR && !(last !== undefined && (last - s.level) * (level - s.level) < 0)) continue;

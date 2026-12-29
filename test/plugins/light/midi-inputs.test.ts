@@ -80,6 +80,22 @@ describe("MIDI pickup (soft takeover)", () => {
     expect(master(plugin).level).to.equal(0.787);
   });
 
+  it("does not take an input plugged back elsewhere for a crossing", async () => {
+    const { plugin, run } = await setup();
+    const pad = async (v: number) => {
+      plugin.hub.dispatch("local", "USB Pad", [0xb0, 20, v]);
+      await settle();
+    };
+    await pad(64);
+    await pad(115);
+    await run("group.level", { id: "master", level: 0.5 });
+    await settle();
+    plugin.hub.closeInput("USB Pad", "local");
+    await settle();
+    await pad(10);
+    expect(master(plugin).level).to.equal(0.5);
+  });
+
   it("still loses the catch when the level is changed elsewhere", async () => {
     const { plugin, run, cc } = await setup();
     await cc(64);
@@ -149,6 +165,17 @@ describe("a held momentary pad whose input disappears", () => {
     await settle();
     expect(flashes(plugin)).to.deep.equal(["master"]);
     plugin.hub.closeInput("USB Pad", "local");
+    await settle();
+    expect(flashes(plugin)).to.deep.equal([]);
+  });
+
+  it("drops a flash held from a screen whose connection closes", async () => {
+    const { plugin } = await make();
+    await plugin.commands.invoke("group.flash", { id: "master", on: true }, { ...systemContext("ui"), connection: "tab" });
+    plugin.liveConnectionClosed("other");
+    await settle();
+    expect(flashes(plugin)).to.deep.equal(["master"]);
+    plugin.liveConnectionClosed("tab");
     await settle();
     expect(flashes(plugin)).to.deep.equal([]);
   });
@@ -244,7 +271,8 @@ describe("RTP-MIDI peers that vanish without BY", () => {
     return { hub, remote, port, closed };
   }
 
-  it("keeps an idle peer that answers, drops one that is gone, and rejoins it when kept", async () => {
+  it("keeps an idle peer that answers, drops one that is gone, and rejoins it when kept", async function () {
+    this.timeout(10_000); // it waits for real silences: about two seconds
     const { hub, remote, port, closed } = await joined();
     let back: RtpMidiSession | undefined;
     try {

@@ -65,7 +65,7 @@ import { dataRoot as defaultDataRoot } from "../../core/paths.js";
 import { LiveSnapshotFile } from "./data/live-snapshot.js";
 import { openApiDocument } from "./commands/openapi.js";
 import { getPackageVersion } from "../../core/version.js";
-import { argsShape, CommandError, CommandRegistry, commandTitle, type CommandContext, type CommandDef, type Origin } from "./commands/registry.js";
+import { argsShape, CommandError, CommandRegistry, commandTitle, type CommandContext, systemContext, type CommandDef, type Origin } from "./commands/registry.js";
 import { invalidatesGamepad } from "./commands/domains.js";
 import { toolHints } from "./commands/tool-hints.js";
 import { realClock, type TickerClock } from "./engine/ticker.js";
@@ -997,6 +997,8 @@ export class LightPlugin implements McpPlugin {
   /** A browser's connection closed: the Web MIDI inputs it relayed go (as the « web » port-loss setting says). */
   liveConnectionClosed(id: string): void {
     this.midi.clientClosed(id);
+    // a flash held on a screen is released as a pad whose input is gone: through the command, so every screen and LED follows
+    for (const group of this.runtime.flashesOf(id)) void this.commands.invoke("group.flash", { id: group, on: false }, systemContext()).catch(() => undefined);
   }
 
   liveTopics(): Record<string, LiveTopic> {

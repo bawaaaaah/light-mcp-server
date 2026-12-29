@@ -159,5 +159,5 @@ export function registerGroupCommands(common: ShowCommandScope): void {
     },
   });
   reg.register({ name: "group.mute", title: "Mute de groupe", titleEn: "Group mute", hints: "I", changes: ["groups"], description: "Mutes or unmutes a group master (the level is kept).", right: "commands:level", profiles: ["live"], schema: z.object({ id: z.string(), mute: z.boolean() }), run: ({ id: i, mute }, ctx) => withMaster(i, { mute }, ctx) });
-  reg.register({ name: "group.flash", title: "Flash de groupe", titleEn: "Group flash", hints: "I", changes: ["groups"], description: "Holds a group at 100 % while on.", right: "commands:trigger", profiles: ["live"], schema: z.object({ id: z.string(), on: z.boolean() }), run: ({ id: i, on }) => (show.setFlash(i, on), { id: i, flash: on }) });
+  reg.register({ name: "group.flash", title: "Flash de groupe", titleEn: "Group flash", hints: "I", changes: ["groups"], description: "Holds a group at 100 % while on.", right: "commands:trigger", profiles: ["live"], schema: z.object({ id: z.string(), on: z.boolean() }), run: ({ id: i, on }, ctx) => (show.setFlash(i, on, ctx.connection), { id: i, flash: on }) });
 }
