@@ -19,6 +19,11 @@ export const MidiProfileSchema = z.object({
   feedbackOutput: z.string().optional(),
   /** Where the MIDI clock out goes (the light's tempo, 24 per beat): an output name, or "rtp". */
   clockOutput: z.string().optional(),
+  /**
+   * The input whose MIDI clock and transport the tempo follows (a name or part of it). Absent: the first input sending
+   * them leads, another taking over only once it is silent.
+   */
+  clockInput: z.string().optional(),
   rtp: z
     .object({
       enabled: z.boolean().default(true),
@@ -178,7 +183,7 @@ export function registerMidiCommands(reg: CommandRegistry, s: MidiServices): voi
     titleEn: "Save an input profile",
     hints: "DIO",
     changes: ["machine"],
-    description: "Saves a MIDI input profile (watched inputs, feedback output, RTP-MIDI session) under a name, e.g. « local IAC » or « RTP régie ».",
+    description: "Saves a MIDI input profile (watched inputs, feedback output, RTP-MIDI session; clockInput: the input whose MIDI clock and Start/Stop the tempo follows, absent = the first one sending them) under a name, e.g. « local IAC » or « RTP régie ».",
     right: "midi:configure",
     profiles: ["setup"],
     schema: z.object({ name: z.string().min(1), profile: MidiProfileSchema }),
@@ -207,10 +212,11 @@ export function registerMidiCommands(reg: CommandRegistry, s: MidiServices): voi
   });
 
   /** Adds or removes a session from those the active profile keeps joining. */
-  const keep = async (name: string, on: boolean) => {
+  const keep = async (name: string | string[], on: boolean) => {
     const active = s.activeProfile();
     const profile = MidiProfileSchema.parse(s.profiles()[active] ?? {});
-    const connect = on ? [...new Set([...profile.rtp.connect, name])] : profile.rtp.connect.filter((n) => n !== name);
+    const names = [name].flat();
+    const connect = on ? [...new Set([...profile.rtp.connect, ...names])] : profile.rtp.connect.filter((n) => !names.includes(n));
     await s.saveProfile(active, { ...profile, rtp: { ...profile.rtp, connect } });
   };
 
@@ -280,8 +286,9 @@ export function registerMidiCommands(reg: CommandRegistry, s: MidiServices): voi
     profiles: ["setup"],
     schema: z.object({ name: z.string().min(1) }),
     run: async ({ name }) => {
+      const names = s.hub.rtpNames(name); // asked first: once left, the peer's own name is gone with it
       const left = s.hub.rtpDisconnect(name);
-      await keep(name, false);
+      await keep(names, false);
       return { left };
     },
   });

@@ -99,7 +99,8 @@ export function decodeLink(buf: Buffer): LinkMessage | undefined {
   const sess = entries.get(SESS);
   if (sess && sess.length >= 8) msg.session = sess.subarray(0, 8).toString("hex");
   const mep4 = entries.get(MEP4);
-  if (mep4 && mep4.length >= 6) msg.endpoint = { address: [...mep4.subarray(0, 4)].join("."), port: mep4.readUInt16BE(4) };
+  // port 0 cannot be sent to (dgram throws): such a peer counts for the tempo but is never measured
+  if (mep4 && mep4.length >= 6 && mep4.readUInt16BE(4) > 0) msg.endpoint = { address: [...mep4.subarray(0, 4)].join("."), port: mep4.readUInt16BE(4) };
   return msg;
 }
 

@@ -242,6 +242,8 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
     at: number;
     status: "pending" | "applied" | "reverted" | "discarded";
     changes: Change[];
+    /** The show (and venue) folders it was made on: it applies and is taken back there only. */
+    madeOn: { show: string; venue: string };
     applied?: Applied[];
     appliedLookGraph?: AppliedLookGraph;
     appliedAt?: number;
@@ -259,6 +261,17 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
     // `gone`: nothing to act on any more (a screen may forget it), unlike a refusal it could pass
     if (!p) throw new CommandError("failed", say(`proposition inconnue : ${id}`, `unknown proposal: ${id}`), { gone: true });
     return p;
+  };
+  /** Collections of the venue's folder: the others are the show's. */
+  const VENUE_COLLECTIONS: readonly Diffable[] = ["fixtures", "canvases", "zones", "venueRules"];
+  const openPlace = () => ({ show: show.store.root, venue: venue.store.root });
+  /** Refuses another show than the proposal's, and another venue for one that writes to it. */
+  const onItsShow = (p: Proposal) => {
+    const now = openPlace();
+    if (now.show !== p.madeOn.show) throw new CommandError("invalid", say("cette proposition a été faite sur un autre show que celui ouvert : le rouvrir", "this proposal was made on another show than the open one: open it again"));
+    if (now.venue !== p.madeOn.venue && p.changes.some((c) => VENUE_COLLECTIONS.includes(putOf(c.command).collection(c.args)))) {
+      throw new CommandError("invalid", say("cette proposition change un autre lieu que celui ouvert : le rouvrir", "this proposal changes another venue than the open one: open it again"));
+    }
   };
   const previewOf = (c: Change, staged: LookGraph) => {
     let target: { collection: Diffable; object: unknown; impact?: Impact };
@@ -392,7 +405,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
       const now = Date.now();
       for (const [k, p] of proposals) if (now - p.at > PROPOSAL_KEEP_MS) proposals.delete(k);
       const id = `p-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-      proposals.set(id, { id, ...(title ? { title } : {}), ...(ctx.who ? { who: ctx.who } : {}), origin: ctx.origin, at: now, status: "pending", changes });
+      proposals.set(id, { id, ...(title ? { title } : {}), ...(ctx.who ? { who: ctx.who } : {}), origin: ctx.origin, at: now, status: "pending", changes, madeOn: openPlace() });
       return { valid: true, id, preview };
     },
   });
@@ -436,12 +449,10 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
       if (p.status !== "pending" && p.status !== "reverted") throw new Error(say(`proposition déjà ${p.status === "applied" ? "appliquée" : "écartée"}`, `proposal already ${p.status}`));
       // writes made beside the puts were planned on what was there then: they are not replayed later
       if (p.status === "reverted" && p.hooks) throw new CommandError("invalid", say(`« ${p.title ?? id} » ne se refait pas : le relancer (son plan est relu sur ce qui est là maintenant)`, `“${p.title ?? id}” cannot be redone: run it again (its plan is read again on what is there now)`));
+      onItsShow(p);
       p.hooks?.beforeApply?.();
       const done: Applied[] = [];
-      const appliedLookGraph = p.changes.some((c) => c.command === "look.put") ? {
-        showDir: show.store.root,
-        missing: missingSubLookLinks(new Map(show.looks.list().map((look) => [look.id, look]))),
-      } : undefined;
+      const appliedLookGraph: AppliedLookGraph = { showDir: show.store.root, missing: missingSubLookLinks(new Map(show.looks.list().map((look) => [look.id, look]))) };
       try {
         for (const c of p.changes) {
           const { collection, object } = targetOf(c.command, c.args);
@@ -501,6 +512,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
       const p = proposalOf(id);
       if (p.status !== "applied") throw new CommandError("failed", say("proposition non appliquée : rien à défaire", "proposal not applied: nothing to take back"), { gone: true });
       p.hooks?.guard?.({ shared }); // made on another show or venue than the one open now: refused before anything moves
+      onItsShow(p);
       if (p.hooks) {
         const storeOf = (a: Applied) => DIFFABLE[a.collection] as Store;
         const changed = p.applied!.filter((a) => a.wrote !== undefined && fingerprint(a.collection, storeOf(a).get(a.id)) !== a.wrote);

@@ -1566,6 +1566,16 @@ export class ShowRuntime {
     else this.flashes.delete(groupId);
   }
 
+  isFlashing(groupId: string): boolean {
+    return this.flashes.has(groupId);
+  }
+
+  /** Every held flash dropped (Panic): none is put back by an undo. */
+  clearFlashes(): void {
+    this.onAuditionInvalidated?.();
+    this.flashes.clear();
+  }
+
   /** Fixtures of a group, including sub-groups and dynamic selector members. */
   fixturesOf(groupId: string, seen = new Set<string>()): Set<string> {
     const out = new Set<string>();

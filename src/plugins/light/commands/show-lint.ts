@@ -70,6 +70,12 @@ export function registerShowLint(reg: CommandRegistry, { runtime, songs, mapping
       for (const loadError of runtime.store.loadErrors.filter((message) => message.startsWith("looks/"))) {
         err("looks", say(`fichier de look ignoré, illisible : ${loadError}`, `look file left out, unreadable: ${loadError}`));
       }
+      // the other objects left out of the show and its venue (looks above, intentions with their own check)
+      const otherFiles = [
+        ...runtime.store.loadErrors.filter((message) => !/^(looks|intentions)\//.test(message)),
+        ...runtime.venue.store.loadErrors.filter((message) => /^(fixtures|canvases|zones|rules|models|aliases)\//.test(message)),
+      ];
+      for (const loadError of otherFiles) err("fichiers", say(`fichier ignoré : ${loadError}`, `file left out: ${loadError}`));
       for (const l of looks) {
         const syncIssue = colorStepSyncIssue(l);
         if (syncIssue) err(`look ${l.id}`, syncIssue);

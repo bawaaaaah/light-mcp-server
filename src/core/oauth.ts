@@ -131,6 +131,11 @@ class TokenStore {
   }
 
   async revokeGrant(grantId: string): Promise<void> {
+    if (this.dropGrant(grantId)) await this.persist();
+  }
+
+  /** Out of memory only: the caller persists. */
+  dropGrant(grantId: string): boolean {
     let changed = false;
     for (const [hash, stored] of this.tokens) {
       if (stored.grantId === grantId) {
@@ -138,7 +143,7 @@ class TokenStore {
         changed = true;
       }
     }
-    if (changed) await this.persist();
+    return changed;
   }
 
   async revokeClient(clientId: string): Promise<number> {
@@ -153,7 +158,19 @@ class TokenStore {
     return removed;
   }
 
-  summarize(clientId: string): { activeGrants: number; lastIssuedAt: number | null; users: string[] } {
+  /** Every grant a user approved; out of memory at once, then persisted. */
+  async revokeUser(userId: string): Promise<void> {
+    let changed = false;
+    for (const [hash, stored] of this.tokens) {
+      if (stored.userId === userId) {
+        this.tokens.delete(hash);
+        changed = true;
+      }
+    }
+    if (changed) await this.persist();
+  }
+
+  summarize(clientId: string):{ activeGrants: number; lastIssuedAt: number | null; users: string[] } {
     const grants = new Set<string>();
     const users = new Set<string>();
     let lastIssuedAt: number | null = null;
@@ -277,8 +294,16 @@ export class LightOAuthProvider implements OAuthServerProvider {
     const stored = this.tokens.findValid(refreshToken, "refresh");
     if (!stored || stored.clientId !== client.client_id) throw new InvalidGrantError("Invalid refresh token");
     const granted = scopes?.length ? scopes.filter((s) => stored.scopes.includes(s)) : stored.scopes;
-    await this.tokens.revokeGrant(stored.grantId);
+    // the old grant out and the new one in before any await (issue persists both at once): a user deleted in between
+    // must not get the new pair issued after all
+    this.tokens.dropGrant(stored.grantId);
     return this.tokens.issue(client.client_id, stored.userId, granted, stored.resource);
+  }
+
+  /** A user deleted (or their id given to someone else): their codes and grants end. */
+  async revokeUser(userId: string): Promise<void> {
+    for (const [code, issued] of this.codes) if (issued.userId === userId) this.codes.delete(code);
+    await this.tokens.revokeUser(userId);
   }
 
   async verifyAccessToken(token: string): Promise<AuthInfo> {
@@ -447,6 +472,7 @@ export function createOAuthIntegration(publicUrl: URL, auth: AuthService, config
     const grant = provider.grantOf(token);
     return grant ? { userId: grant.userId } : undefined;
   });
+  auth.onUserIdReleased((userId) => provider.revokeUser(userId));
   const resourceServerUrl = new URL("/mcp", publicUrl);
   const router = express.Router();
   router.use(mcpAuthRouter({ provider, issuerUrl: new URL(publicUrl.origin), resourceServerUrl, resourceName: "Light MCP" }));

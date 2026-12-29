@@ -34,7 +34,7 @@ import { registerInstallCommands } from "./commands/install-commands.js";
 import { registerInstallRoutes } from "./commands/install-routes.js";
 import { attachmentFileName, OWN_EXTENSION_TYPE, registerDownloadCommands, registerDownloadRoute, type PreparedDownload } from "./commands/download-commands.js";
 import { ONE_TIME_TOKEN_TTL_MS, OneTimeTokens } from "../../core/one-time-tokens.js";
-import { settingsOn } from "./data/show-folders.js";
+import { settingsOn, unreadableWhy } from "./data/show-folders.js";
 import { registerFixturePatchMove } from "./commands/fixture-patch-move.js";
 import { registerFileCommands, sharedWith, showsOnVenueOrThrow, type FileServices } from "./commands/file-commands.js";
 import { registerFixtureModeCommands, showFolder } from "./commands/fixture-mode-commands.js";
@@ -456,6 +456,9 @@ export class LightPlugin implements McpPlugin {
     // the open show again is a no-op, unless its venue changed (show.venue.set / detach): then it follows
     if (id === this.config.show && venue === this.config.venue) return;
     const activate = () => {
+      // all or nothing: both folders are read through before anything live is stopped or retargeted
+      this.show.assertReadable(showRoot);
+      this.venue.store.assertReadable(path.join(this.dataRoot, "venues", venue)); // re-read even when unchanged
       // where the locked heads are frozen goes to the show they were frozen in, before it is left (T26)
       this.runtime.flushHeld();
       this.saveLive();
@@ -505,6 +508,13 @@ export class LightPlugin implements McpPlugin {
       definitionDirs: this.definitionDirs(this.config.venue),
       fixturesDir: path.join(this.dataRoot, "fixtures"),
       ...machineRestoreHooks(this.intentions, this.colours),
+      fileIssue: (part, file, value) => {
+        if (part === "venue") return this.venue.store.fileIssue(file, value);
+        if (file !== "show.json") return this.show.fileIssue(file, value);
+        const settings = ShowSettingsSchema.safeParse(value);
+        // a show.json that does not read stops the show from opening
+        return settings.success ? undefined : { why: unreadableWhy(settings.error), fatal: true };
+      },
     };
   }
 

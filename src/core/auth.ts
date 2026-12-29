@@ -281,6 +281,10 @@ export class AuthService implements AuthMiddleware {
   /** Sync the live service after the combined installation settings have been saved. */
   loadInstallationState(state: AuthState, masterToken: string, restoreSessions: readonly InstallationSession[] = []): void {
     const retained = this.retainedInstallationUsers(state);
+    // removed, or replaced under the same id: the grants end as the sessions do
+    for (const { id } of this.state.users) {
+      if (!retained.has(id)) void Promise.resolve(this.idReleased?.(id)).catch((err: unknown) => console.warn("OAuth grants of a removed user not revoked:", err));
+    }
     this.state = structuredClone(state);
     this.authorizationRevision++;
     if (this.masterToken !== masterToken) this.masterGeneration = crypto.randomUUID();
@@ -344,6 +348,16 @@ export class AuthService implements AuthMiddleware {
   /** OAuth (or any other issuer) tokens: resolved to a user (or to the administrator), on /mcp only. */
   setTokenResolver(fn: (token: string) => { userId?: string } | undefined): void {
     this.resolveToken = fn;
+  }
+
+  private idReleased: ((userId: string) => unknown) | undefined;
+
+  /**
+   * Told when a user id no longer names the person it named (user deleted), or names a new one (an id reused):
+   * whatever an issuer holds under that id (OAuth grants, codes) must go before anyone can use it.
+   */
+  onUserIdReleased(fn: (userId: string) => unknown): void {
+    this.idReleased = fn;
   }
 
   private role(id: string): Role {
@@ -413,7 +427,9 @@ export class AuthService implements AuthMiddleware {
     const user: User = UserSchema.parse({ id, name: input.name.trim(), role: input.role });
     if (input.pin) this.giveSecret(user, "pin", input.pin);
     if (input.password) this.giveSecret(user, "password", input.password);
+    const released = this.idReleased?.(id); // grants left under this id by a user deleted before
     this.state.users.push(user);
+    await released;
     await this.save();
     return this.summary(user);
   }
@@ -434,6 +450,7 @@ export class AuthService implements AuthMiddleware {
     this.user(id);
     this.state.users = this.state.users.filter((u) => u.id !== id);
     this.closeSessions(id);
+    await this.idReleased?.(id);
     await this.save();
   }
 
@@ -448,7 +465,9 @@ export class AuthService implements AuthMiddleware {
     const user: User = existing ?? { id: role!.id, name: role!.name, role: role!.id, disabled: false };
     if (value === null) delete user[`${kind}Hash`];
     else this.giveSecret(user, kind, value);
+    const released = existing ? undefined : this.idReleased?.(user.id);
     if (!existing) this.state.users.push(user);
+    await released;
     await this.save();
   }
 

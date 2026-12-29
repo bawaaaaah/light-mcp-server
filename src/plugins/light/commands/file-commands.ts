@@ -83,9 +83,18 @@ function withBackupWriter<T>(s: FileServices, now: Date, work: (save: (label: st
     s.flush();
     // backups/ itself is checked: a link there must not take an archive into another folder
     const backupsDir = realDirectory(s.dataRoot, ["backups"], true)!;
-    const name = `${show}-${stamp(now)}${label ? `-${slugify(label)}` : ""}.lightshow`;
-    writeFileSync(path.join(backupsDir, name), pack({ dataRoot: s.dataRoot, show: { id: show, dir: path.join(s.dataRoot, "shows", show), extra: s.showExtra?.() }, venue: { id: venue, dir: path.join(s.dataRoot, "venues", venue) } }));
-    return name;
+    const base = `${show}-${stamp(now)}${label ? `-${slugify(label)}` : ""}`;
+    const bytes = pack({ dataRoot: s.dataRoot, show: { id: show, dir: path.join(s.dataRoot, "shows", show), extra: s.showExtra?.() }, venue: { id: venue, dir: path.join(s.dataRoot, "venues", venue) } });
+    // never over another backup made in the same second: the next free number, the file created only if absent
+    for (let i = 1; ; i++) {
+      const name = `${base}${i > 1 ? `-${i}` : ""}.lightshow`;
+      try {
+        writeFileSync(path.join(backupsDir, name), bytes, { flag: "wx" });
+        return name;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+    }
   }));
 }
 
@@ -151,6 +160,21 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
   const writeSettings = (id: string, patch: Record<string, unknown>) => {
     mkdirSync(showDir(id), { recursive: true });
     new FolderStore(showDir(id)).writeManifest("show.json", { ...settingsOf(id), ...patch });
+  };
+  /**
+   * The object history of a show that is gone moves away from its id (never destroyed): a new show of
+   * that id starts with none. `entry`: the name it is kept under, in backups/deleted-history.
+   */
+  const setAsideHistory = (id: string, entry: string) => {
+    const history = path.join(backupsDir, "shows", id);
+    if (lstatSync(history, { throwIfNoEntry: false })) moveToDeleted(history, path.join(backupsDir, "deleted-history"), entry);
+  };
+  /** Removes a venue's JSON (patch, canvases, zones, rules); its other files, its own definitions (.qxf) first, stay: a backup holds JSON only. */
+  const emptyVenue = (root: string) => {
+    mkdirSync(root, { recursive: true });
+    for (const name of readdirSync(root, { recursive: true, encoding: "utf8" })) {
+      if (name.endsWith(".json") && statSync(path.join(root, name)).isFile()) rmSync(path.join(root, name));
+    }
   };
   const known = (id: string) => {
     if (!ID_RE.test(id) || !existsSync(showDir(id))) throw new Error(say(`show inconnu : ${id}`, `unknown show: ${id}`));
@@ -267,6 +291,7 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
       if (venue !== "new") requirePublishedVenue(baseVenue);
       s.flush();
       const id = freeId(name, showsDir);
+      setAsideHistory(id, `${stamp()}-${id}`); // left by a show of this id deleted before
       if (from) cpSync(showDir(from), showDir(id), { recursive: true });
       else mkdirSync(showDir(id), { recursive: true });
       let venueId = baseVenue;
@@ -461,7 +486,8 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
     right: "show:write",
     profiles: ["setup"],
     schema: z.object({ from: z.string(), apply: z.boolean().default(false) }),
-    run: async ({ from, apply }, ctx) => {
+    dry: ({ apply }) => !apply,
+    run:async ({ from, apply }, ctx) => {
       knownVenue(from);
       if (from === s.current().venue) throw new Error(say("c'est le lieu ouvert", "that is the open venue"));
       const mine = PatchedFixtureSchema.array().parse(await reg.invoke("venue.fixture.list", {}, ctx));
@@ -533,7 +559,7 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
     titleEn: "Delete a show",
     hints: "D",
     changes: ["shows"],
-    description: "Moves a show that is not open to data/backups/deleted/ (recoverable by hand). Its venue stays.",
+    description: "Moves a show that is not open to data/backups/deleted/, and its earlier versions to data/backups/deleted-history/ under the same name (both recoverable by hand). Its venue stays.",
     right: "show:admin",
     profiles: ["setup"],
     schema: z.object({ id: z.string() }),
@@ -541,6 +567,7 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
       known(id);
       if (id === s.current().show) throw new Error(say("impossible de supprimer le show ouvert : en ouvrir un autre d'abord", "the open show cannot be deleted: open another one first"));
       const target = moveToDeleted(showDir(id), path.join(backupsDir, "deleted"), `${stamp()}-${id}`);
+      setAsideHistory(id, path.basename(target));
       return { id, movedTo: path.relative(s.dataRoot, target) };
     },
   });
@@ -552,24 +579,35 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
     hints: "DI",
     changes: ["show", "backups"],
     description:
-      "Empties the open show (looks, groups, faders, songs, mappings, dashboards, rules, settings) and, with venue true, its venue too (patch, canvases, zones). A .lightshow backup is written first; its name is returned.",
+      "Empties the open show (looks, groups, faders, songs, mappings, dashboards, rules, settings) and, with venue true, its venue too (patch, canvases, zones). A venue other shows play on is left untouched: the reset show gets an empty venue of its own (`sharedWith` names the others). The venue's own fixture definitions (.qxf) are kept. A .lightshow backup is written first; its name is returned.",
     right: "show:admin",
     profiles: ["setup"],
     schema: z.object({ venue: z.boolean().default(false) }),
-    run: ({ venue }) => withBackupWriter(s, new Date(), save => {
-      const saved = save("avant-reinitialisation");
+    run: async ({ venue }) => {
       const { show, venue: venueId } = s.current();
-      const { name, absentFixtures } = settingsOf(show);
-      rmSync(showDir(show), { recursive: true, force: true });
-      // the venue kept, what is not installed stays so (its fixtures often share addresses with installed ones)
-      writeSettings(show, { name, venue: venueId, ...(venue ? {} : { absentFixtures }) });
-      if (venue) {
-        rmSync(path.join(venuesDir, venueId), { recursive: true, force: true });
-        mkdirSync(path.join(venuesDir, venueId), { recursive: true });
+      const others = venue ? showsOn(venueId, show) : [];
+      const empty = (on: string) => {
+        const { name, absentFixtures } = settingsOf(show);
+        rmSync(showDir(show), { recursive: true, force: true });
+        // the venue kept, what is not installed stays so (its fixtures often share addresses with installed ones)
+        writeSettings(show, { name, venue: on, ...(venue ? {} : { absentFixtures }) });
+        if (venue && !others.length) emptyVenue(path.join(venuesDir, on));
+        s.reload();
+      };
+      if (!others.length) {
+        const backupName = withBackupWriter(s, new Date(), save => {
+          const file = save("avant-reinitialisation");
+          empty(venueId);
+          return file;
+        });
+        return { show, venue: venue ? venueId : undefined, backup: backupName };
       }
-      s.reload();
-      return { show, venue: venue ? venueId : undefined, backup: saved };
-    }),
+      // the copy first (it can be refused: a busy library), so that a refusal leaves the show as it was
+      const saved = backup("avant-reinitialisation");
+      const own = await detach(show, emptyVenue);
+      withDefinitionLocks(sharedDefinitions, false, () => empty(own.venue));
+      return { show, venue: own.venue, sharedWith: others, backup: saved };
+    },
   });
 
   reg.register({
@@ -626,6 +664,7 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
     right: "show:write",
     profiles: ["setup"],
     schema: z.object({ file: z.string(), fixtures: FixturePolicySchema.default("missing"), dryRun: z.boolean().default(false), keepMachine: z.array(z.string()).default([]) }),
+    dry: ({ dryRun }) => dryRun,
     run: ({ file, fixtures, dryRun, keepMachine }) => {
       const bytes = new Uint8Array(readFileSync(backupFile(file)));
       return dryRun ? s.preview(bytes, fixtures) : s.restore(bytes, fixtures, keepMachine);

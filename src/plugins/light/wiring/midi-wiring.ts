@@ -13,6 +13,7 @@ import type { OutputRouter } from "../output/output-router.js";
 import { publishedPosition } from "../show/position-output.js";
 import type { ShowRuntime } from "../show/runtime.js";
 import { ClockOut } from "../timing/clock-out.js";
+import { ClockSource, isTransport } from "../timing/clock-source.js";
 import type { TempoClock } from "../timing/tempo.js";
 import type { Collection, FolderStore } from "../data/store.js";
 import type { LoopDelay } from "../../../core/loop-delay.js";
@@ -82,6 +83,8 @@ export class MidiWiring {
   /** The light's tempo as MIDI clock, to the profile's clock output (none set: nothing is sent). */
   private readonly clockOut = new ClockOut(() => this.deps.tempo.state(), (bytes) => this.hub.sendClock(bytes));
   private clockTimer: NodeJS.Timeout | undefined;
+  /** Which input the tempo follows. */
+  private readonly clockSource = new ClockSource();
   /** Web MIDI requests (batches) dropped past their rate (since the server started), and those not yet said on the monitor. */
   private droppedTotal = 0;
   private droppedUnsaid = 0;
@@ -284,7 +287,12 @@ export class MidiWiring {
     const out: number[][] = [];
     for (const m of mapper.list()) {
       const target = argText(m.on.args.id);
-      if (m.on.command === "look.go") out.push(...mapper.syncState(m.id, runtime.isPlayingFor(target)));
+      // a switch (its next press depends on its state) is on when the desk is as its `on` command leaves it
+      const latching = m.mode !== "trigger" && (m.mode !== "momentary" || m.input.type === "programchange");
+      if (latching && m.on.command === "blackout") out.push(...mapper.syncState(m.id, this.deps.engine.isBlackout() === (m.on.args.on ?? true)));
+      else if (latching && m.on.command === "group.mute") out.push(...mapper.syncState(m.id, (runtime.groups.get(target)?.master?.mute ?? false) === m.on.args.mute));
+      else if (latching && m.on.command === "group.flash") out.push(...mapper.syncState(m.id, runtime.isFlashing(target) === m.on.args.on));
+      else if (m.on.command === "look.go") out.push(...mapper.syncState(m.id, runtime.isPlayingFor(target)));
       else if (m.on.command === "motion.freeze") out.push(...mapper.syncState(m.id, frozenFor(runtime, m.on.args)));
       else if (m.on.command === "group.level") {
         const g = runtime.groups.get(target);
@@ -316,10 +324,11 @@ export class MidiWiring {
    * goes to the monitor and the journal: a note that « did not work » shows why.
    */
   private onMessage(m: HubMessage): void {
-    const { engine, runtime, mapper, tempo, publish } = this.deps;
+    const { engine, runtime, mapper, tempo, publish, config } = this.deps;
     const started = performance.now();
-    tempo.handleMidi(m.msg);
     const t = m.msg.type;
+    const midi = config.get();
+    if (isTransport(t) && this.clockSource.accepts(t, m.port, m.client, midi.profiles[midi.active]?.clockInput)) tempo.handleMidi(m.msg);
     // a transport restart on this port rearms its wheels (mapper.handle answers it with nothing to do); the tempo is above
     if (t === "start" || t === "continue" || t === "songposition") mapper.handle(m.msg, m.port, m.client);
     if (t === "clock" || t === "start" || t === "stop" || t === "continue" || t === "songposition") return;

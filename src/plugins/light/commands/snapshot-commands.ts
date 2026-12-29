@@ -58,7 +58,8 @@ export function registerSnapshotCommands(common: ShowCommandScope): void {
     schema: z.object({ name: z.string().min(1), id: z.string().optional(), notes: z.string().optional() }),
     run: ({ name, id: given, notes }) => {
       let target = given ?? slugify(name);
-      for (let i = 2; !given && show.snapshots.get(target); i++) target = `${slugify(name)}-${i}`;
+      // the number fits within the 64 characters of an id
+      for (let i = 2; !given && show.snapshots.get(target); i++) target = `${slugify(name).slice(0, 63 - String(i).length)}-${i}`;
       return show.snapshots.put({ id: target, name, notes, ...show.captureSnapshot(engine.isBlackout()) });
     },
   });
@@ -104,6 +105,7 @@ export function registerSnapshotCommands(common: ShowCommandScope): void {
     show.disengageTargets();
     show.stopAll();
     show.clearColours(); // the colours applied by hand go too (T41)
+    show.clearFlashes(); // a flash held by a pad or a screen that is gone must not stay up
     show.releasePositions();
     engine.release();
     const snap = show.settings.safeSnapshot ? show.snapshots.get(show.settings.safeSnapshot) : undefined;
@@ -133,7 +135,7 @@ export function registerSnapshotCommands(common: ShowCommandScope): void {
     hints: "I",
     changes: ["playback", "motion", "colours", "targets", "settings", "rules", "output"],
     description:
-      "Safety: stops every look and the colours applied by hand (colour.apply), a voluntary reset under way (fixture.reset), the DMX console parks and the manual head positions, disengages every target, then recalls the show's safe state: its safe snapshot (the whole state saved ahead), else its safe look, else a Blackout. No moving head moves by itself: they hold where they really are (position.release or position.releaseTop lets them go) until a claim takes them; a safe snapshot or look that carries a move takes them, gliding. A safe snapshot's motion lock only freezes or hardens heads, never lifts the lock.",
+      "Safety: stops every look and the colours applied by hand (colour.apply), a voluntary reset under way (fixture.reset), the DMX console parks, the held group flashes and the manual head positions, disengages every target, then recalls the show's safe state: its safe snapshot (the whole state saved ahead), else its safe look, else a Blackout. No moving head moves by itself: they hold where they really are (position.release or position.releaseTop lets them go) until a claim takes them; a safe snapshot or look that carries a move takes them, gliding. A safe snapshot's motion lock only freezes or hardens heads, never lifts the lock.",
     right: "commands:panic",
     profiles: ["setup", "design", "live"],
     schema: z.object({}),

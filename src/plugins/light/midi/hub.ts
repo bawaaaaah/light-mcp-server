@@ -19,7 +19,7 @@ import { createRequire } from "node:module";
 import { say } from "../../../core/lang.js";
 import type { CcScope } from "./relative-cc.js";
 import { parseMidi, type MidiMessage } from "./parse.js";
-import { RtpMidiSession } from "./rtp/session.js";
+import { RtpMidiSession, type RtpTiming } from "./rtp/session.js";
 import { advertise, browse, localHost, type FoundService } from "../../../core/mdns.js";
 
 export type MidiSource = "local" | "rtp" | "web" | "os2l";
@@ -114,14 +114,18 @@ export class MidiHub extends EventEmitter {
   private browser: { ask: () => void; list: () => FoundService[]; stop: () => Promise<void> } | undefined;
   private joinTimer: NodeJS.Timeout | undefined;
   private readonly joining = new Set<string>();
+  private readonly rtpTiming: RtpTiming;
+  /** The names of the sessions joined, by address. */
+  private readonly joinedAt = new Map<string, Set<string>>();
   /** Why the RTP-MIDI session could not open (port taken); the rest of MIDI keeps working. */
   private rtpError: string | undefined;
 
   constructor(
     private config: HubConfig,
-    options: { native?: NativeMidi | null } = {},
+    options: { native?: NativeMidi | null; rtpTiming?: RtpTiming } = {},
   ) {
     super();
+    this.rtpTiming = options.rtpTiming ?? {};
     if (options.native === null) {
       this.localError = LOCAL_DISABLED;
     } else if (options.native) {
@@ -201,7 +205,7 @@ export class MidiHub extends EventEmitter {
     if (!enabled) return;
     // its own port, else the next free pair: the control port and the next one, so by twos
     for (let port = wanted; port < wanted + 10; port += 2) {
-      const session = new RtpMidiSession({ name, port });
+      const session = new RtpMidiSession({ name, port, ...this.rtpTiming });
       session.on("midi", (bytes: number[], ssrc: number) => {
         const peer = session.listPeers().find((p) => p.ssrc === ssrc);
         this.dispatch("rtp", `RTP · ${peer?.name ?? "session"}`, bytes);
@@ -212,7 +216,8 @@ export class MidiHub extends EventEmitter {
       });
       session.on("peerLeft", (peer?: { name?: string }) => {
         this.feedbackRevision++;
-        this.emit("inputClosed", `RTP · ${peer?.name ?? "session"}`, "rtp");
+        // another peer under the same name still is that input
+        if (!session.listPeers().some((p) => p.name === peer?.name)) this.emit("inputClosed", `RTP · ${peer?.name ?? "session"}`, "rtp");
         this.emit("ports");
       });
       try {
@@ -266,16 +271,34 @@ export class MidiHub extends EventEmitter {
     if ("name" in target && !found) throw new Error(`session RTP-MIDI introuvable : ${target.name}`);
     const { address, port } = found ?? (target as { address: string; port: number });
     const peer = await this.rtp.invite(address, port);
+    this.joinedAt.set(address, (this.joinedAt.get(address) ?? new Set()).add(found?.name ?? peer.name));
     this.emit("ports");
     return { name: peer.name, address, port };
   }
 
-  /** Leaves a session, by its name or its address. */
+  /**
+   * The names a session given by name or address goes by: as given, as its peers say, as Bonjour announces it (what is
+   * kept), and as it was joined (a session gone is in neither list any more).
+   */
+  rtpNames(nameOrAddress: string): string[] {
+    const peers = this.rtp?.listPeers() ?? [];
+    const names = new Set([nameOrAddress, ...(this.joinedAt.get(nameOrAddress) ?? [])]);
+    for (const p of peers) if (p.address === nameOrAddress) names.add(p.name);
+    for (const s of this.rtpSessions()) {
+      if (s.address === nameOrAddress || peers.some((p) => p.name === nameOrAddress && p.address === s.address && p.controlPort === s.port)) names.add(s.name);
+    }
+    return [...names];
+  }
+
+  /** Leaves a session, by its name or its address (all those of that name or address). */
   rtpDisconnect(nameOrAddress: string): boolean {
-    const peer = this.rtp?.listPeers().find((p) => p.name === nameOrAddress || p.address === nameOrAddress);
-    if (!peer) return false;
-    this.rtp!.bye(peer.ssrc);
-    return true;
+    const names = this.rtpNames(nameOrAddress);
+    const sessions = this.rtpSessions().filter((s) => names.includes(s.name));
+    const gone = (this.rtp?.listPeers() ?? []).filter(
+      (p) => names.includes(p.name) || p.address === nameOrAddress || sessions.some((s) => s.address === p.address && s.port === p.controlPort),
+    );
+    for (const peer of gone) this.rtp!.bye(peer.ssrc);
+    return gone.length > 0;
   }
 
   /** The sessions to keep joining, when seen and not joined yet. */
