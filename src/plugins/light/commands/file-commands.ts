@@ -5,7 +5,7 @@
  * show.json names; everything is saved as it changes, so « Enregistrer sous » is a copy.
  */
 import { assertStandbyIfRequired } from "./standby-guard.js";
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync,statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { withArchivePacker, readArchive, type ArchiveManifest, type RestorePreview, type RestoreResult } from "../data/archive.js";
@@ -29,6 +29,8 @@ export interface FileServices {
   open(id: string, beforeStagedActivation?: () => void): Promise<void>;
   /** Whether the output is on standby (nothing goes out): read for `requireStandby` just before a copy is activated. */
   standby?: () => boolean;
+  /** Throws, naming the file, when a venue's folder holds one that would stop it from opening. */
+  checkVenue?(venue: string): void;
   /** Writes pending live values, so a copy or an archive has them. */
   flush(): void;
   /** Re-reads the current show and venue from disk (after a reset or a restore). */
@@ -162,12 +164,37 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
     new FolderStore(showDir(id)).writeManifest("show.json", { ...settingsOf(id), ...patch });
   };
   /**
-   * The object history of a show that is gone moves away from its id (never destroyed): a new show of
-   * that id starts with none. `entry`: the name it is kept under, in backups/deleted-history.
+   * The object history of a show or venue that is gone moves away from its id (never destroyed): a new one of
+   * that id starts with none. `entry`: the name it is kept under, in backups/<bin>.
    */
-  const setAsideHistory = (id: string, entry: string) => {
-    const history = path.join(backupsDir, "shows", id);
-    if (lstatSync(history, { throwIfNoEntry: false })) moveToDeleted(history, path.join(backupsDir, "deleted-history"), entry);
+  const setAsideHistory = (kind: "shows" | "venues", id: string, entry: string) => {
+    const history = path.join(backupsDir, kind, id);
+    const bin = kind === "shows" ? "deleted-history" : "deleted-venue-history";
+    if (lstatSync(history, { throwIfNoEntry: false })) moveToDeleted(history, path.join(backupsDir, bin), entry);
+  };
+  /**
+   * The automatic backups of a show that is gone stop being automatic (`-auto-kept`): the rotation of a new show
+   * of the same id, which finds them under its name, never removes them.
+   */
+  const keepAutoBackups = (id: string) => {
+    if (!lstatSync(backupsDir, { throwIfNoEntry: false })?.isDirectory()) return;
+    for (const file of autoBackupsOf(readdirSync(backupsDir), id)) {
+      const base = file.replace(/\.lightshow$/, "-kept");
+      let name = `${base}.lightshow`;
+      for (let i = 2; existsSync(path.join(backupsDir, name)); i++) name = `${base}-${i}.lightshow`;
+      renameSync(path.join(backupsDir, file), path.join(backupsDir, name));
+    }
+  };
+  /** What a show of this id left behind, moved out of the way of a new one (and of a deletion). */
+  const setAsideShow = (id: string, entry: string) => {
+    setAsideHistory("shows", id, entry);
+    keepAutoBackups(id);
+  };
+  /** A free id for a new venue, clear of the history a venue of that id left. */
+  const newVenueId = (base: string) => {
+    const id = freeId(base, venuesDir);
+    setAsideHistory("venues", id, `${stamp()}-${id}`);
+    return id;
   };
   /** Removes a venue's JSON (patch, canvases, zones, rules); its other files, its own definitions (.qxf) first, stay: a backup holds JSON only. */
   const emptyVenue = (root: string) => {
@@ -291,12 +318,12 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
       if (venue !== "new") requirePublishedVenue(baseVenue);
       s.flush();
       const id = freeId(name, showsDir);
-      setAsideHistory(id, `${stamp()}-${id}`); // left by a show of this id deleted before
+      setAsideShow(id, `${stamp()}-${id}`); // left by a show of this id deleted before
       if (from) cpSync(showDir(from), showDir(id), { recursive: true });
       else mkdirSync(showDir(id), { recursive: true });
       let venueId = baseVenue;
       if (venue !== "current") {
-        venueId = freeId(id, venuesDir);
+        venueId = newVenueId(id);
         if (venue === "copy") copyVenue(baseVenue, venueId);
         else mkdirSync(path.join(venuesDir, venueId), { recursive: true });
       }
@@ -361,7 +388,7 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
     hints: "D",
     changes: [],
     description:
-      "Moves a venue that no show plays on to data/backups/deleted-venues/ (recoverable by hand: move the folder back under data/venues), with its patch, canvases, zones and own fixture definitions. Refused while a show still plays on it: the error names those shows (point them at another venue with show.venue.set, or give them a copy with show.venue.detach, or delete them). A show whose settings cannot be read refuses it too, named. The open show's venue is always in use.",
+      "Moves a venue that no show plays on to data/backups/deleted-venues/ (recoverable by hand: move the folder back under data/venues), with its patch, canvases, zones and own fixture definitions; its earlier versions go to data/backups/deleted-venue-history/ under the same name. Refused while a show still plays on it: the error names those shows (point them at another venue with show.venue.set, or give them a copy with show.venue.detach, or delete them). A show whose settings cannot be read refuses it too, named. The open show's venue is always in use.",
     right: "show:admin",
     profiles: ["setup"],
     schema: z.object({ id: z.string() }),
@@ -387,6 +414,7 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
           ));
         }
         const target = moveToDeleted(path.join(venuesDir, id), path.join(backupsDir, "deleted-venues"), `${stamp()}-${id}`);
+        setAsideHistory("venues", id, path.basename(target));
         return { id, movedTo: path.relative(s.dataRoot, target) };
       });
     },
@@ -408,6 +436,7 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
       knownVenue(venue);
       const was = settingsOf(target).venue;
       requirePublishedVenue(was);
+      s.checkVenue?.(venue); // before show.json is written: a venue that does not read changes nothing
       await attach(target, venue);
       const here = new Set(fixturesOfVenue(venue).map((f) => f.id));
       // the absent ids it keeps: those this venue has are dark for this show from now on
@@ -422,7 +451,7 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
     if (!others.length) return { show: target, venue: from, detached: false, sharedWith: [] };
     return withDefinitionLocks(sharedDefinitions, false, async () => {
       s.flush();
-      const copy = freeId(target, venuesDir);
+      const copy = newVenueId(target);
       const root = path.join(venuesDir, copy);
       preparingVenues.add(copy);
       try {
@@ -567,7 +596,7 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
       known(id);
       if (id === s.current().show) throw new Error(say("impossible de supprimer le show ouvert : en ouvrir un autre d'abord", "the open show cannot be deleted: open another one first"));
       const target = moveToDeleted(showDir(id), path.join(backupsDir, "deleted"), `${stamp()}-${id}`);
-      setAsideHistory(id, path.basename(target));
+      setAsideShow(id, path.basename(target));
       return { id, movedTo: path.relative(s.dataRoot, target) };
     },
   });

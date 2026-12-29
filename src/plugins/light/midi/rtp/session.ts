@@ -130,16 +130,25 @@ export class RtpMidiSession extends EventEmitter {
     }
   }
 
-  stop(): void {
+  /**
+   * Ends every peer's session (BY) and closes. The socket closes only once each BY has left (closing right after `send`
+   * loses it): resolved then, the ports free again.
+   */
+  async stop(): Promise<void> {
     if (this.syncTimer) clearInterval(this.syncTimer);
-    for (const peer of this.peers.values()) {
-      const by = encodeControl({ command: "BY", version: PROTOCOL_VERSION, token: 0, ssrc: this.ssrc, name: "" });
-      this.control.send(by, peer.controlPort, peer.address);
-    }
+    const { control, data } = this;
+    // nothing is heard any more while the BY leave: an invitation must not bring a peer back
+    control.removeAllListeners("message");
+    data.removeAllListeners("message");
+    const by = encodeControl({ command: "BY", version: PROTOCOL_VERSION, token: 0, ssrc: this.ssrc, name: "" });
+    const said = [...this.peers.values()].map(
+      (peer) => new Promise<void>((sent) => control.send(by, peer.controlPort, peer.address, () => sent())),
+    );
     this.peers.clear();
     this.life.clear();
-    this.control.close();
-    this.data.close();
+    data.close();
+    await Promise.all(said);
+    await new Promise<void>((closed) => control.close(closed));
   }
 
   listPeers(): Peer[] {

@@ -265,13 +265,21 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
   /** Collections of the venue's folder: the others are the show's. */
   const VENUE_COLLECTIONS: readonly Diffable[] = ["fixtures", "canvases", "zones", "venueRules"];
   const openPlace = () => ({ show: show.store.root, venue: venue.store.root });
-  /** Refuses another show than the proposal's, and another venue for one that writes to it. */
-  const onItsShow = (p: Proposal) => {
+  /** Where the proposal belongs when it is not what is open: another show, or another venue for one that writes to it. */
+  const elsewhereOf = (p: Proposal): "show" | "venue" | undefined => {
     const now = openPlace();
-    if (now.show !== p.madeOn.show) throw new CommandError("invalid", say("cette proposition a été faite sur un autre show que celui ouvert : le rouvrir", "this proposal was made on another show than the open one: open it again"));
-    if (now.venue !== p.madeOn.venue && p.changes.some((c) => VENUE_COLLECTIONS.includes(putOf(c.command).collection(c.args)))) {
-      throw new CommandError("invalid", say("cette proposition change un autre lieu que celui ouvert : le rouvrir", "this proposal changes another venue than the open one: open it again"));
-    }
+    if (now.show !== p.madeOn.show) return "show";
+    return now.venue !== p.madeOn.venue && p.changes.some((c) => VENUE_COLLECTIONS.includes(putOf(c.command).collection(c.args))) ? "venue" : undefined;
+  };
+  const onItsShow = (p: Proposal) => {
+    const elsewhere = elsewhereOf(p);
+    if (elsewhere === "show") throw new CommandError("invalid", say("cette proposition a été faite sur un autre show que celui ouvert : le rouvrir", "this proposal was made on another show than the open one: open it again"));
+    if (elsewhere === "venue") throw new CommandError("invalid", say("cette proposition change un autre lieu que celui ouvert : le rouvrir", "this proposal changes another venue than the open one: open it again"));
+  };
+  /** A change named without reading what is open: its command and the object it writes. */
+  const nameOf = (c: Change) => {
+    const id = (c.args[putOf(c.command).key] as { id?: unknown } | undefined)?.id ?? c.args.id;
+    return { command: c.command, valid: true, collection: putOf(c.command).collection(c.args), ...(typeof id === "string" ? { id } : {}), changes: [] };
   };
   const previewOf = (c: Change, staged: LookGraph) => {
     let target: { collection: Diffable; object: unknown; impact?: Impact };
@@ -413,7 +421,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
     name: "show.proposals",
     title: "Propositions",
     titleEn: "Proposals",
-    description: "Proposals of the last day, newest first: who made them, from where, their status (pending, applied, reverted, discarded) and, for one not applied, what applying it now would change.",
+    description: "Proposals of the last day, newest first: who made them, from where, their status (pending, applied, reverted, discarded) and, for one not applied, what applying it now would change. `elsewhere` (show or venue): made on another show (or changing another venue) than the open one: its changes are only named, and it can be neither applied nor taken back until that one is open again.",
     right: "show:propose",
     readOnly: true,
     profiles: ["setup", "design"],
@@ -422,8 +430,10 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
       [...proposals.values()]
         .filter((p) => Date.now() - p.at <= PROPOSAL_KEEP_MS)
         .sort((a, b) => b.at - a.at)
-        .map((p) => ({
+        .map((p) => [p, elsewhereOf(p)] as const)
+        .map(([p, elsewhere]) => ({
           id: p.id,
+          ...(elsewhere ? { elsewhere } : {}),
           title: p.title,
           who: p.who,
           origin: p.origin,
@@ -431,7 +441,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
           status: p.status,
           appliedAt: p.appliedAt,
           appliedBy: p.appliedBy,
-          preview: p.status === "applied" ? p.applied!.map((a) => ({ command: a.command, valid: true, collection: a.collection, id: a.id, new: a.before === undefined, changes: [] })) : previewChanges(p.changes),
+          preview: p.status === "applied" ? p.applied!.map((a) => ({ command: a.command, valid: true, collection: a.collection, id: a.id, new: a.before === undefined, changes: [] })) : elsewhere ? p.changes.map(nameOf) : previewChanges(p.changes),
         })),
   });
   reg.register({

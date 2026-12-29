@@ -261,8 +261,8 @@ describe("RTP-MIDI peers that vanish without BY", () => {
       await sleep(200);
       expect(hub.status().rtp.peers).to.have.length(1);
     } finally {
-      hub.stop();
-      back?.stop();
+      await hub.stop();
+      await back?.stop();
     }
   });
 
@@ -279,7 +279,7 @@ describe("RTP-MIDI peers that vanish without BY", () => {
       await sleep(900);
       expect(a.listPeers()).to.deep.equal([]);
     } finally {
-      a.stop();
+      await a.stop();
     }
   });
 
@@ -295,8 +295,8 @@ describe("RTP-MIDI peers that vanish without BY", () => {
       await sleep(900);
       expect(closed, "the live input is not said closed later").to.deep.equal([]);
     } finally {
-      hub.stop();
-      back.stop();
+      await hub.stop();
+      await back.stop();
     }
   });
 });
@@ -316,8 +316,8 @@ describe("midi.rtp.disconnect by address", () => {
       await run("midi.rtp.disconnect", { name: "127.0.0.1" });
       expect((await status()).profileConfig.rtp.connect).to.deep.equal([]);
     } finally {
-      plugin.hub.stop();
-      remote.stop();
+      await plugin.hub.stop();
+      await remote.stop();
     }
   });
 

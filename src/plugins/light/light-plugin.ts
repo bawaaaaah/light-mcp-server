@@ -309,6 +309,7 @@ export class LightPlugin implements McpPlugin {
       current: () => ({ show: this.config.show, venue: this.config.venue }),
       open: (id, beforeStagedActivation) => this.openShow(id, beforeStagedActivation),
       standby: () => this.router.isStandby(),
+      checkVenue: (venue) => this.venue.store.assertReadable(path.join(dataRoot, "venues", venue)),
       flush: () => {
         this.runtime.flushHeld(); // where a locked head is held, before a copy, an archive or a rename re-reads the show
         this.show.flushLive();
@@ -743,7 +744,7 @@ export class LightPlugin implements McpPlugin {
     await this.ableset.stop();
     await this.link.stop();
     await this.sync.stopOs2l();
-    this.hub.stop();
+    await this.hub.stop();
     const stopped = await stopping;
     this.router.stop();
     this.started = false;

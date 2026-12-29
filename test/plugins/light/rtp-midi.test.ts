@@ -72,8 +72,28 @@ describe("RTP-MIDI session (loopback)", () => {
       b.send([[0xb0, 7, 64]]);
       expect(await gotA).to.deep.equal([0xb0, 7, 64]);
     } finally {
-      a.stop();
-      b.stop();
+      await a.stop();
+      await b.stop();
+    }
+  });
+
+  it("says BY before closing when it stops, and frees its port once stopped", async () => {
+    const a = new RtpMidiSession({ name: "A", port: 0, host: "127.0.0.1" });
+    const b = new RtpMidiSession({ name: "B", port: 0, host: "127.0.0.1" });
+    const portA = await a.start();
+    await b.start();
+    const again = new RtpMidiSession({ name: "A", port: portA, host: "127.0.0.1" });
+    try {
+      await b.invite("127.0.0.1", portA);
+      let left: string | undefined;
+      b.once("peerLeft", (p: { name: string }) => (left = p.name));
+      await a.stop();
+      await again.start(); // a session restarted at once takes its own port again
+      await new Promise((res) => setTimeout(res, 100));
+      expect(left).to.equal("A");
+    } finally {
+      await b.stop();
+      await again.stop();
     }
   });
 
@@ -108,7 +128,7 @@ describe("RTP-MIDI session: socket errors", () => {
       expect(said.map((a) => a.join(" ")).join()).to.contain("control down").and.contain("data down");
     } finally {
       console.warn = warn;
-      session.stop();
+      await session.stop();
     }
   });
 });

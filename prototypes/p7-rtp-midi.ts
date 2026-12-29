@@ -55,8 +55,8 @@ if (values.bench) {
   rtts.sort((x, y) => x - y);
   const pct = (p: number) => rtts[Math.min(rtts.length - 1, Math.floor((p / 100) * rtts.length))]!;
   console.log(`${total} notes aller-retour en boucle locale : p50 ${pct(50).toFixed(3)} · p95 ${pct(95).toFixed(3)} · p99 ${pct(99).toFixed(3)} · max ${rtts.at(-1)!.toFixed(3)} ms`);
-  a.stop();
-  b.stop();
+  await a.stop();
+  await b.stop();
 } else if (values.listen || values.invite) {
   const session = new RtpMidiSession({ name: values.name!, port: Number(values.port) });
   await session.start();
@@ -81,8 +81,7 @@ if (values.bench) {
     if (s.receiving) console.log(`— horloge : ${s.bpm?.toFixed(2)} BPM · ${s.running ? "lecture" : "arrêt"} · ${s.beats.toFixed(2)} temps`);
   }, 1000);
   process.on("SIGINT", () => {
-    session.stop();
-    process.exit(0);
+    void session.stop().then(() => process.exit(0));
   });
 } else {
   console.log("Voir --bench, --listen, --invite (en-tête du fichier).");

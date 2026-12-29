@@ -7,7 +7,9 @@ import { z } from "zod";
 import { EventBus } from "../../../src/core/event-bus.js";
 import { LightPlugin } from "../../../src/plugins/light/light-plugin.js";
 import { systemContext } from "../../../src/plugins/light/commands/registry.js";
-import { writeBackup, type FileServices } from "../../../src/plugins/light/commands/file-commands.js";
+import { runAutoBackup, writeBackup, type FileServices } from "../../../src/plugins/light/commands/file-commands.js";
+import { inventoryInstallFiles } from "../../../src/plugins/light/data/install-inventory.js";
+import { AUTO_KEEP } from "../../../src/plugins/light/data/retention.js";
 import { FolderStore } from "../../../src/plugins/light/data/store.js";
 
 describe("review bugs: shows, venues, proposals and backups on disk", () => {
@@ -182,6 +184,71 @@ describe("review bugs: shows, venues, proposals and backups on disk", () => {
     // kept, beside the deleted show
     const kept = join(dataRoot, "backups/deleted-history");
     expect(readdirSync(kept, { recursive: true }).some((f) => String(f).endsWith("secret.json"))).to.equal(true);
+  });
+
+  it("does not hand a deleted venue's history to a new venue of the same id", async () => {
+    await run("show.create", { name: "Old", venue: "new" });
+    await run("venue.fixture.put", { fixture: { id: "f1", name: "F1", manufacturer: "Generic", model: "Generic Dimmer", mode: "1 Channel", universe: 1, address: 1 } });
+    await run("venue.fixture.delete", { id: "f1" });
+    await run("show.open", { id: "default" });
+    await run("show.delete", { id: "old" });
+    await run("venue.delete", { id: "old" });
+    expect(existsSync(join(dataRoot, "backups/venues/old"))).to.equal(false);
+    const kept = join(dataRoot, "backups/deleted-venue-history");
+    expect(readdirSync(kept, { recursive: true }).some((f) => String(f).endsWith("f1.json"))).to.equal(true);
+    // history left by a deletion made before this: moved away when the id is taken again
+    mkdirSync(join(dataRoot, "backups/venues/older/x"), { recursive: true });
+    const created = await run("show.create", { name: "Older", venue: "new" });
+    expect(created.venue).to.equal("older");
+    expect(existsSync(join(dataRoot, "backups/venues/older/x"))).to.equal(false);
+  });
+
+  it("never rotates away the automatic backups of a deleted show", async () => {
+    mkdirSync(join(dataRoot, "backups"), { recursive: true });
+    const auto = (day: number) => `old-2026-01-${String(day).padStart(2, "0")}_10-00-00-auto.lightshow`;
+    await run("show.create", { name: "Old", venue: "current", open: false });
+    writeFileSync(join(dataRoot, "backups", auto(1)), "of the deleted show");
+    await run("show.delete", { id: "old" });
+    // one left by a show deleted before this
+    writeFileSync(join(dataRoot, "backups", auto(2)), "older still");
+    await run("show.create", { name: "Old", venue: "current" });
+    const files = (plugin as unknown as { files: FileServices }).files;
+    for (let day = 3; day < 3 + AUTO_KEEP + 2; day++) runAutoBackup(files, true, new Date(2026, 0, day, 10, 0, 0));
+    const texts = readdirSync(join(dataRoot, "backups")).filter((f) => f.endsWith(".lightshow")).map((f) => readFileSync(join(dataRoot, "backups", f), "latin1"));
+    expect(texts).to.include("of the deleted show");
+    expect(texts).to.include("older still");
+  });
+
+  it("changes nothing when the open show is pointed at a broken venue", async () => {
+    await run("show.create", { name: "B", venue: "new", open: false });
+    mkdirSync(join(dataRoot, "venues/b/zones"), { recursive: true });
+    writeFileSync(join(dataRoot, "venues/b/zones/x.json"), "{ truncated");
+    const before = content(join(dataRoot, "shows/default"));
+    await fails("show.venue.set", { venue: "b" }, /x\.json/);
+    expect(content(join(dataRoot, "shows/default"))).to.deep.equal(before);
+    expect(plugin.getInstallationConfig().venue).to.equal("default");
+  });
+
+  it("says a proposal belongs to another show instead of previewing it on the open one", async () => {
+    const pending = await run("show.propose", { changes: [{ command: "group.put", args: { group: { id: "front", name: "meant for A" } } }] });
+    await run("show.create", { name: "B", venue: "current" });
+    await run("group.put", { group: { id: "front", name: "B front" } });
+    type Listed = { id: string; elsewhere?: string; preview: { id?: string; changes?: unknown[] }[] }[];
+    const [listed] = await run<Listed>("show.proposals");
+    expect(listed).to.include({ id: pending.id, elsewhere: "show" });
+    expect(listed!.preview).to.deep.equal([{ command: "group.put", valid: true, collection: "groups", id: "front", changes: [] }]);
+    await run("show.open", { id: "default" });
+    const [back] = await run<Listed>("show.proposals");
+    expect(back!.elsewhere).to.equal(undefined);
+  });
+
+  it("carries the history of deleted shows and venues in an installation export", () => {
+    for (const bin of ["deleted-history", "deleted-venue-history"]) {
+      const file = `backups/${bin}/2026-01-01_10-00-00-old/2026-01-01T09-00-00-000Z-abcdef/groups/a.json`;
+      mkdirSync(join(dataRoot, file, ".."), { recursive: true });
+      writeFileSync(join(dataRoot, file), "{}");
+      expect(inventoryInstallFiles(dataRoot).map((item) => item.key)).to.include(file);
+    }
   });
 
   it("publishes no change for a restore or a positions import that only previews", async () => {

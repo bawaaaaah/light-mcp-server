@@ -148,7 +148,8 @@ export class MidiHub extends EventEmitter {
     await this.applyRtp();
   }
 
-  stop(): void {
+  /** Resolved once the RTP peers were told. */
+  async stop(): Promise<void> {
     if (this.scanTimer) clearInterval(this.scanTimer);
     for (const input of this.openInputs.values()) release(input);
     this.openInputs.clear();
@@ -156,7 +157,7 @@ export class MidiHub extends EventEmitter {
     this.feedbackPort = undefined;
     release(this.clockPort?.out);
     this.clockPort = undefined;
-    void this.stopRtp(false); // the server stopping: nothing let go, the show stops as it stands
+    await this.stopRtp(false); // the server stopping: nothing let go, the show stops as it stands
   }
 
   /** `said`: its peers said gone (a session replaced); not when the server stops. */
@@ -165,12 +166,12 @@ export class MidiHub extends EventEmitter {
     this.joinTimer = undefined;
     // the session's peers go with it (a profile with another session): said as when one leaves
     if (said) for (const peer of this.rtp?.listPeers() ?? []) this.emit("inputClosed", `RTP · ${peer.name}`, "rtp");
-    this.rtp?.stop();
+    const session = this.rtp?.stop(); // awaited below: a session restarted takes the same port
     this.rtp = undefined;
     this.rtpPort = undefined;
     const [bonjour, browser] = [this.bonjour, this.browser];
     this.bonjour = this.browser = undefined;
-    await Promise.all([bonjour?.stop(), browser?.stop()]);
+    await Promise.all([session, bonjour?.stop(), browser?.stop()]);
   }
 
   async setConfig(config: HubConfig): Promise<void> {
