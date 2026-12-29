@@ -4,6 +4,8 @@ Liste de travail issue des notes prises en utilisant le logiciel (2026-11-07), p
 Pour reprendre ce chantier avec une IA : voir [plan-agent.md](plan-agent.md).
 
 Les décisions de conception qui en sortiront vont dans [decisions.md](decisions.md) **et** dans la spec concernée.
+**2026-12-29 : revue complète des bugs** (branche `fix/review-bugs`, décisions du même jour). Restent : le démarrage sur un show au fichier tronqué échoue ; les définitions ne sont pas annulées par une restauration refusée ; le délai des pairs RTP (30 et 90 s) est à essayer avec un vrai logiciel ; zones non relues : moteur de mouvement, lieu, éditeur de look, canevas, bibliothèque, import, réglages, passkeys, CLI.
+
 Légende : 🔴 bloquant pour jouer · 🟠 important · 🟡 confort · ⚪ plus tard. « ◐ » = déjà en partie fait.
 
 ## 🟠 Convertir les dernières confirmations natives (décision du 2026-11-25)

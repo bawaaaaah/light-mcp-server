@@ -22,6 +22,7 @@ describe("OSC rights", () => {
     for (const right of ["midi:input", "show:write", "show:admin", "commands:output", "midi:configure", "auth:admin"]) expect(play(right), right).to.equal(false);
     expect(oscMay("edit")("show:write")).to.equal(true);
     expect(oscMay("edit")("show:admin")).to.equal(false);
+    expect(oscMay("edit")("midi:input"), "a mapping would run any command").to.equal(false);
     expect(oscMay("all")("show:admin")).to.equal(true);
     expect(oscMay("none")("dashboards:view")).to.equal(false);
   });

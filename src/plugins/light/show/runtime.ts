@@ -809,7 +809,9 @@ export class ShowRuntime {
         if (!this.looks.has(id)) { skipped.push(id); continue; }
         const hold = roots.playbackHolds && Object.hasOwn(roots.playbackHolds, id) ? roots.playbackHolds[id] : undefined;
         const guard = roots.lookGuards && Object.hasOwn(roots.lookGuards, id) ? roots.lookGuards[id] : undefined;
+        let launched = false;
         const record = (r: LookLaunch) => {
+          launched = true;
           for (const child of r.subLooks?.skipped ?? []) skipped.push(`${child.id} (${child.reason})`);
         };
         if (hold) {
@@ -819,6 +821,8 @@ export class ShowRuntime {
           }
         }
         if (hold ? hold.direct : !(legacyMasters && this.playback.owners.isRoot(id))) record(this.go(id, recallCaller(caller, guard?.direct)));
+        // held by faders only, and none of them up any more: said, not dropped in silence
+        if (hold && !launched) skipped.push(`${id} (${say("aucun fader levé ne le tient", "no raised fader holds it")})`);
       } catch (e) {
         skipped.push(`${id} (${e instanceof Error ? e.message : String(e)})`);
       }
@@ -894,7 +898,8 @@ export class ShowRuntime {
       // nobody is there to answer for a look that comes on its own: the confirmation given at the start does not cover it
       const asking = chain ? { ...caller, confirm: false } : caller;
       for (const checked of [look, ...followers]) {
-        if (caller.checkRules || checked.subLooks?.length) this.checkLaunchRules(checked.id, asking, undefined, checked === look ? undefined : checked.name);
+        // a look coming by a hand-over that nothing checked at the start (a recall, « Ensuite » changed) is checked now
+        if (caller.checkRules || chain || checked.subLooks?.length) this.checkLaunchRules(checked.id, asking, undefined, checked === look ? undefined : checked.name);
       }
       if (chain || followers.length) chain = { from: chain?.from ?? [], checked: new Set([...(chain?.checked ?? []), id, ...followers.map((f) => f.id)]) };
     }

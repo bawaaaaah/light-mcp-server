@@ -525,6 +525,26 @@ describe("look hand-over at play time (T59)", () => {
       expect(show.lastErrors.join(" ")).to.contain("Max red");
     });
 
+    it("checks a next look at its turn after a recall, which did not check it", () => {
+      const { show, sequence, solid, play } = t;
+      solid("b", { canvas: "two" });
+      sequence("a", { then: { look: "b", after: { seconds: 1 } } });
+      limit(t);
+      show.restoreRoots({ looks: ["a"] }, {});
+      expect(show.activeLooks()).to.deep.equal(["a"]);
+      play(1.2);
+      expect(show.activeLooks()).to.deep.equal(["a"]);
+      expect(show.lastErrors.join(" ")).to.contain("Max red");
+    });
+
+    it("says a look held by faders only when no raised fader holds it any more", () => {
+      const { show, solid } = t;
+      solid("a");
+      const skipped = show.restoreRoots({ looks: ["a"], playbackHolds: { a: { groups: ["gone"], direct: false } } });
+      expect(show.activeLooks()).to.deep.equal([]);
+      expect(skipped.join(" ")).to.contain("a (");
+    });
+
     it("does not check the next looks again when they come", () => {
       const { show, sequence, solid, play } = t;
       solid("b", { canvas: "two" });
