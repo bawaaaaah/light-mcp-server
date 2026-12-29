@@ -15,6 +15,8 @@ import { TempoFromAudio } from "./TempoFromAudio";
 import { quoted, beforeMark } from "../typography";
 import { EditorActions } from "./EditorActions";
 import { useAsk } from "./AskConfirm";
+import { useDraftGuard } from "../hooks/useDraftGuard";
+import { sameDraft } from "../draft-guard";
 
 export interface SectionDraft {
   id: string;
@@ -98,7 +100,11 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
   const [groups, setGroups] = useState<Named[]>([]);
   const [programs, setPrograms] = useState<Named[]>([]);
   const [error, setError] = useState("");
-  const isNew = !song.id;
+  /** The id the song was saved under: a save after a failed grid fill writes the same song again, never a second one. */
+  const [savedId, setSavedId] = useState(initial.id);
+  const isNew = !savedId;
+  /** The draft as last written: what closing would lose is what differs from it. */
+  const written = useRef(initial);
 
   useEffect(() => {
     void cmd<Named[]>("look.list", { brief: true }).then(setLooks);
@@ -114,7 +120,7 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
   useDomainEvents(["intentions"], readKnowledge);
   const themes = useMemo(() => themesOf(knowledge), [knowledge]);
 
-  const id = isNew ? uniqueId(slug(song.title, "chant"), existing) : song.id;
+  const id = savedId || uniqueId(slug(song.title, "chant"), existing);
   const set = (patch: Partial<SongDraft>) => setSong((s) => ({ ...s, ...patch }));
   const setSection = (i: number, patch: Partial<SectionDraft>) => set({ sections: song.sections.map((s, j) => (j === i ? { ...s, ...patch } : s)) });
   const move = (i: number, d: -1 | 1) => {
@@ -132,6 +138,8 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
     if (!song.title.trim()) return void setError(t.nameRequired);
     try {
       await cmd("song.put", { song: { ...song, id } });
+      setSavedId(id);
+      written.current = song;
       return id;
     } catch (e) {
       setError((e as Error).message);
@@ -143,7 +151,10 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
     try {
       await cmd("song.grid_fill", { song: saved, canvas, save: true });
       const fresh = (await cmd<SongDraft[]>("song.list")).find((s) => s.id === saved);
-      if (fresh) setSong(fresh);
+      if (fresh) {
+        written.current = fresh;
+        setSong(fresh);
+      }
       void cmd<Named[]>("look.list", { brief: true }).then(setLooks);
     } catch (e) {
       setError((e as Error).message);
@@ -172,20 +183,16 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
   const spans = placed(song.sections);
   const total = Math.max(1, ...spans.map((p) => p.end), ...cues.map((c) => c.atBar + 1));
 
-  // opened: the keyboard goes to it; Escape closes it while nothing changed (nothing to lose)
-  const box = useRef<HTMLElement>(null);
-  useEffect(() => box.current?.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true }), []);
-  const unchanged = JSON.stringify(song) === JSON.stringify(initial);
+  // « Fermer », Escape and the browser's back button (the Modal around it): asked before changes are thrown away
+  const { requestClose, saving, track } = useDraftGuard({
+    changed: () => !sameDraft(song, written.current),
+    message: t.draftGuard.song,
+    close: onClose,
+  });
 
   return (
-    <section
-      ref={box}
-      className="song-editor look-editor"
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && !e.defaultPrevented && unchanged) onClose();
-      }}
-    >
-      <h2>{isNew ? t.newSong : `${t.editLook} · ${initial.title}`}</h2>
+    <section className="song-editor look-editor">
+      <h2>{isNew ? t.newSong : `${t.editLook} · ${initial.id ? initial.title : song.title}`}</h2>
       <div className="fields">
         <label className="field">
           <span>{t.title}</span>
@@ -414,19 +421,21 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
       <div className="fields">
         <label className="field">
           <span>tags</span>
-          <input defaultValue={song.tags.join(", ")} onBlur={(e) => set({ tags: splitList(e.target.value) })} />
+          <input defaultValue={song.tags.join(", ")} onChange={(e) => set({ tags: splitList(e.target.value) })} />
         </label>
       </div>
       <textarea placeholder={t.notes} value={song.notes ?? ""} onChange={(e) => set({ notes: e.target.value || undefined })} />
 
       <EditorActions
-        onSave={() => void save().then((ok) => ok && onClose())}
-        onClose={onClose}
+        onSave={() => void track(save().then((ok) => ok && onClose()))}
+        saveDisabled={saving}
+        onClose={requestClose}
+        closeDisabled={saving}
         onDelete={
           isNew
             ? undefined
             : () => {
-                void ask(`${t.delete} ${quoted(t, initial.title)}${beforeMark(t)}?`, { danger: true, yes: t.delete }).then((yes) => (yes ? cmd("song.delete", { id: initial.id }).then(onClose) : undefined));
+                void ask(`${t.delete} ${quoted(t, initial.id ? initial.title : song.title)}${beforeMark(t)}?`, { danger: true, yes: t.delete }).then((yes) => (yes ? cmd("song.delete", { id: savedId }).then(onClose) : undefined));
               }
         }
         error={error}

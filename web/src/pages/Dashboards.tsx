@@ -43,6 +43,9 @@ import { holdTouch, useLongPresses, type TouchHold } from "../components/menu";
 import { launchNotes, SubLookWarnings, type LookLaunch } from "../components/SubLookStatus";
 import { askConfirm } from "../components/AskConfirm";
 import { PHONE_QUERY } from "../media";
+import { windowOpen } from "../hooks/useDialogBehaviour";
+import { sameDraft } from "../draft-guard";
+import { changedElsewhere, drafts, emptyBook, readBook, unwritten, written, type DashboardBook } from "../dashboard-drafts";
 
 /** How long the failed reads of one refresh wait for each other before they are said (ms). */
 const FAILURES_TOGETHER_MS = 150;
@@ -70,8 +73,15 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   const editor = may("show:write");
   /** The dashboards this role sees (role.dashboards), all when it names none. */
   const mine = (list: Dashboard[]) => (role.dashboards?.length ? list.filter((d) => role.dashboards!.includes(d.id)) : list).map(minimal);
-  const [dashboards, setDashboards] = useState<Dashboard[]>([]);
-  const [current, setCurrent] = useState(0);
+  /** The tabs, and what each was last read or written as (dashboard-drafts.ts). */
+  const [book, setBook] = useState<DashboardBook<Dashboard>>(emptyBook);
+  const dashboards = book.list;
+  const setDashboards = (fn: (ds: Dashboard[]) => Dashboard[]) => setBook((b) => ({ ...b, list: fn(b.list) }));
+  const bookRef = useRef(book);
+  bookRef.current = book;
+  /** The tab chosen, by id: dashboards read again may come, go or move. */
+  const [currentId, setCurrentId] = useState<string>();
+  const current = Math.max(0, dashboards.findIndex((d) => d.id === currentId));
   const [looks, setLooks] = useState<Look[]>([]);
   // the intentions, to say a look's ambiance: tags by label (T15b)
   const [knowledge, setKnowledge] = useState<KnowledgeIntentions | null>(null);
@@ -94,6 +104,8 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   /** Folders named ahead (show.folder.create): offered in the look editor like the Show page does. */
   const [namedFolders, setNamedFolders] = useState<string[]>([]);
   const [edit, setEditState] = useState(false);
+  /** `edit` as of now, for a read that answers later. */
+  const editRef = useRef(edit);
   /**
    * Where the page was when edit mode was entered or left. WebKit (Safari, the iPad) sends the page back to the top when
    * the grid's scroller changes its layout for editing (display: flex, styles.css): it is put back before the first
@@ -103,6 +115,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   const scrollAtSwitch = useRef<number | null>(null);
   const setEdit = (on: boolean) => {
     scrollAtSwitch.current = window.scrollY;
+    editRef.current = on;
     setEditState(on);
   };
   const [paletteSearch, setPaletteSearch] = useState("");
@@ -187,9 +200,27 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
       root.style.removeProperty("--live-top");
     };
   }, [pinned]);
-  /** Layout undo / redo while editing (⌘Z, ⇧⌘Z); a whole drag is one step. */
-  const past = useRef<Dashboard[]>([]);
-  const future = useRef<Dashboard[]>([]);
+  /** Layout undo / redo while editing (⌘Z, ⇧⌘Z), a stack per dashboard; a whole drag is one step. */
+  const past = useRef(new Map<string, Dashboard[]>());
+  const future = useRef(new Map<string, Dashboard[]>());
+  const stackOf = (stacks: Map<string, Dashboard[]>, id: string): Dashboard[] => {
+    let stack = stacks.get(id);
+    if (!stack) stacks.set(id, (stack = []));
+    return stack;
+  };
+  const forget = (id?: string) => {
+    for (const stacks of [past.current, future.current]) {
+      if (id === undefined) stacks.clear();
+      else stacks.delete(id);
+    }
+  };
+  /** A step to undo: `before`, as its dashboard was; what was undone can no longer be redone. */
+  const push = (before: Dashboard) => {
+    const stack = stackOf(past.current, before.id);
+    stack.push(before);
+    if (stack.length > 100) stack.shift();
+    future.current.delete(before.id);
+  };
   const dragging = useRef(false);
   /** The widgets selected while editing: one gets the full panel, several the panel for all of them. */
   const [selection, setSelection] = useState<string[]>([]);
@@ -325,15 +356,12 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     if (g) update((d) => ({ ...d, widgets: settle(d.widgets, g.id) }));
     // the whole drag, one step to undo, kept at the drop: and only if the widget moved
     const cur = g && dash?.widgets.find((c) => c.id === g.id);
-    if (g && before && cur && (cur.x !== g.x0 || cur.y !== g.y0 || cur.w !== g.w0 || cur.h !== g.h0)) {
-      past.current.push(before);
-      if (past.current.length > 100) past.current.shift();
-      future.current = [];
-    }
+    if (g && before && cur && (cur.x !== g.x0 || cur.y !== g.y0 || cur.w !== g.w0 || cur.h !== g.h0)) push(before);
     // dropped by the finger that held it, far from where it pressed: no click follows, the panel need not wait for one.
     // A small slide (within a tap's tolerance) is followed by a click: the panel waits for it, or it would take it
     if (g && e.type === "pointerup" && dragFar.current) editHolds.get(e.pointerId)?.end();
     dragging.current = false;
+    readAfterDrag();
   };
   /** Escape, a lost release or ⌘Z while a widget is held: it goes back where it was; undo and redo stay as they were. */
   const cancelDrag = () => {
@@ -343,8 +371,35 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     setHolding(false);
     dragging.current = false;
     if (before) replaceCurrent(before);
+    readAfterDrag();
   };
   const [error, setError] = useState("");
+  // ---- the dashboards as the server has them: read when the page opens and again when they change elsewhere
+  const dashboardsRead = useRef(0);
+  const readPutOff = useRef(false);
+  const readDashboards = useCallback(() => {
+    const stamp = ++dashboardsRead.current;
+    void cmd<Dashboard[]>("dashboard.list").then(
+      (list) => {
+        if (stamp !== dashboardsRead.current) return; // a newer read is on its way
+        if (drag.current) return void (readPutOff.current = true); // nothing moves under a held widget: read at its drop
+        const fetched = mine(list);
+        // a tab replaced by a change made elsewhere: its undo steps led to what it was before
+        const shown = bookRef.current;
+        const kept = new Set(editRef.current ? drafts(shown).map((d) => d.id) : []);
+        for (const f of fetched) if (!kept.has(f.id) && shown.saved[f.id] && !sameDraft(f, shown.saved[f.id])) forget(f.id);
+        setBook((b) => readBook(b, fetched, editRef.current));
+      },
+      (e: Error) => setError(e.message),
+    );
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `mine` and `forget` only read the role (it does not change under the page) and refs
+  }, []);
+  const readAfterDrag = () => {
+    if (!readPutOff.current) return;
+    readPutOff.current = false;
+    readDashboards();
+  };
+  useDomainEvents(["dashboards", "show"], readDashboards);
   /** The widget removed by « Retirer du dashboard », and where: the removal is said, and the widget can be given back. */
   const [removed, setRemoved] = useState<{ dashboard: string; widget: Widget } | null>(null);
   /** The pointer is on the message, or the user put the focus on it: its time does not run down under the finger. */
@@ -431,9 +486,8 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   }, [applyRead, readGroups, readList]);
   useEffect(() => {
     refresh();
-    void cmd<Dashboard[]>("dashboard.list").then((l) => setDashboards(mine(l))).catch((e: Error) => setError(e.message));
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `mine` is a new closure on every render; the list is filtered once, when the page opens (the role does not change under it)
-  }, [refresh]);
+    readDashboards();
+  }, [refresh, readDashboards]);
   useDomainEvents(["looks", "playback", "canvases", "groups", "faders", "settings", "snapshots", "songs", "show"], refresh);
   // an effective level read while the group still glided is stale (a fader left at 5 % kept showing
   // the 43 % it had half-way there): the topic announces the gliders still running, so a group that
@@ -446,7 +500,9 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   }, [glide.groups, readGroups]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+      // a window over the page (an editor, a question) has the keys, and so has a field being typed in
+      if (windowOpen()) return;
+      if (e.target instanceof HTMLElement && (e.target.matches("input, select, textarea") || e.target.isContentEditable)) return;
       if (edit && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) redo();
@@ -459,7 +515,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
         return;
       }
       const n = Number(e.key);
-      if (n >= 1 && n <= 9 && n <= dashboards.length) setCurrent(n - 1);
+      if (n >= 1 && n <= 9 && n <= dashboards.length && !drag.current) setCurrentId(dashboards[n - 1]!.id);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -477,6 +533,12 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     );
   };
   const dash = dashboards[current];
+  // the first tab read is the one chosen: one sorting before it, created elsewhere, does not take its place
+  useEffect(() => {
+    if (currentId === undefined && dash) setCurrentId(dash.id);
+  }, [currentId, dash]);
+  const canUndo = Boolean(dash && past.current.get(dash.id)?.length);
+  const canRedo = Boolean(dash && future.current.get(dash.id)?.length);
   // the target pads' plan (T24): the venue's fixtures and zones, read once for all of them, only when there is one; the
   // XY pads' zone chips (T27, lot 4) read the same zones
   const hasTargetPad = Boolean(dash?.widgets.some((w) => w.kind === "target" || w.kind === "xy" || w.kind === "zones"));
@@ -505,24 +567,23 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
 
   /** Keeps the layout as it is, before a change (undo); a drag remembers once, at its first change of geometry. */
   const remember = () => {
-    if (!dash) return;
-    past.current.push(clone(dash));
-    if (past.current.length > 100) past.current.shift();
-    future.current = [];
+    if (dash) push(clone(dash));
   };
-  const replaceCurrent = (next: Dashboard) => setDashboards((ds) => ds.map((d, i) => (i === current ? next : d)));
+  const replaceCurrent = (next: Dashboard) => setDashboards((ds) => ds.map((d) => (d.id === next.id ? next : d)));
   const undo = () => {
     if (drag.current) return cancelDrag(); // ⌘Z while a widget is held undoes that gesture, no earlier step
-    const prev = past.current.pop();
-    if (!prev || !dash) return;
-    future.current.push(clone(dash));
+    if (!dash) return;
+    const prev = past.current.get(dash.id)?.pop();
+    if (!prev) return;
+    stackOf(future.current, dash.id).push(clone(dash));
     replaceCurrent(prev);
   };
   const redo = () => {
     if (drag.current) return; // nothing to redo over a gesture under way
-    const next = future.current.pop();
-    if (!next || !dash) return;
-    past.current.push(clone(dash));
+    if (!dash) return;
+    const next = future.current.get(dash.id)?.pop();
+    if (!next) return;
+    stackOf(past.current, dash.id).push(clone(dash));
     replaceCurrent(next);
   };
   const update = (fn: (d: Dashboard) => Dashboard) => {
@@ -537,9 +598,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   const updateFromPanel = (fn: (d: Dashboard) => Dashboard) => {
     const before = dragBefore.current;
     if (!edit || !before) return update(fn);
-    past.current.push(before);
-    if (past.current.length > 100) past.current.shift();
-    future.current = [];
+    push(before);
     dragBefore.current = fn(before);
     setDashboards((ds) => ds.map((d, i) => (i === current ? fn(d) : d)));
   };
@@ -554,19 +613,30 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   const persist = (fn: (d: Dashboard) => Dashboard) => {
     if (!dash) return;
     const next = fn(dash);
-    setDashboards((ds) => ds.map((d, i) => (i === current ? next : d)));
-    void cmd("dashboard.put", { dashboard: next }).catch((e: Error) => setError(e.message));
+    replaceCurrent(next);
+    void write(next);
   };
-  const save = () =>
-    dash &&
-    void cmd("dashboard.put", { dashboard: dash })
-      .then(() => {
-        setEdit(false);
-        setSelected(null);
-        past.current = [];
-        future.current = [];
-      })
-      .catch((e: Error) => setError(e.message));
+  /** Writes one dashboard; false when refused (said), the tab a draft again. */
+  const write = async (next: Dashboard): Promise<boolean> => {
+    const before = bookRef.current;
+    setBook((b) => written(b, next));
+    try {
+      await cmd("dashboard.put", { dashboard: next });
+      return true;
+    } catch (e) {
+      setBook((b) => unwritten(b, next.id, before));
+      setError((e as Error).message);
+      return false;
+    }
+  };
+  /** Every tab edited is written, not only the one shown; editing ends once all are. */
+  const save = async () => {
+    for (const d of drafts(bookRef.current)) if (!(await write(d))) return;
+    setEdit(false);
+    setSelected(null);
+    forget();
+    readDashboards();
+  };
   /** A new widget: where it is dropped (what is under it goes down), or under the others. */
   const addWidget = (kind: WidgetKind, at?: { x: number; y: number }, target?: string) => {
     if (!dash) return;
@@ -650,13 +720,18 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     if (!toolsPinned) toolsRef.current?.scrollIntoView({ block: "start" });
   }, [showTools, toolsPinned]);
   // ---- dashboards themselves: the current one is saved first, then the action applies
-  const reloadDashboards = async (select?: string) => {
-    const list = mine(await cmd<Dashboard[]>("dashboard.list"));
-    setDashboards(list);
-    const i = select ? list.findIndex((d) => d.id === select) : 0;
-    setCurrent(Math.max(0, i));
-    past.current = [];
-    future.current = [];
+  const reloadDashboards = (select?: string) => {
+    setCurrentId(select);
+    readDashboards();
+  };
+  /** A dashboard put back from a former version: its draft gives way to it (the other tabs keep theirs). */
+  const restoredVersion = (id: string) => {
+    forget(id);
+    setBook((b) => {
+      const tab = b.list.find((d) => d.id === id);
+      return tab ? written(b, tab) : b;
+    });
+    reloadDashboards(id);
   };
   const freeId = (base: string) => {
     let id = base;
@@ -666,17 +741,17 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   const manage = async (action: "new" | "duplicate" | "generate" | "delete") => {
     if (!dash) return;
     try {
-      await cmd("dashboard.put", { dashboard: dash });
+      if (!(await write(dash))) return;
       if (action === "delete") {
         if (dashboards.length < 2 || !(await askConfirm(t, `${t.deleteDashboardConfirm} ${quoted(t, dash.name)}`, { danger: true, yes: t.delete }))) return;
         await cmd("dashboard.delete", { id: dash.id });
-        return await reloadDashboards();
+        return reloadDashboards();
       }
       const id = freeId(action === "duplicate" ? `${dash.id}-copie` : action === "generate" ? "genere" : "dashboard");
       if (action === "new") await cmd("dashboard.put", { dashboard: { id, name: t.newDashboardName, columns: 12, widgets: [] } });
       if (action === "duplicate") await cmd("dashboard.put", { dashboard: { ...clone(dash), id, name: `${dash.name} (${t.copySuffix})` } });
       if (action === "generate") await cmd("dashboard.generate", { id, name: t.generatedDashboardName });
-      await reloadDashboards(id);
+      reloadDashboards(id);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -764,6 +839,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     songsRead.read();
   };
   const alert = alertLines(readStates);
+  const elsewhere = edit ? changedElsewhere(book) : [];
   /** The removal offered back only on the dashboard it was made on. */
   const removedShown = Boolean(removed && dash && removed.dashboard === dash.id);
   // the removal said: « Annuler » takes the focus (the menu that had it is gone), so it is one key away
@@ -799,21 +875,18 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   });
   // on the widgets the panel shows (`panelOf`), not a selection a finger changed meanwhile
   const patchMany = (fn: (w: Widget) => Partial<Widget> | undefined) => updateFromPanel((d) => ({ ...d, widgets: d.widgets.map((w) => (panelOf.includes(w.id) ? { ...w, ...fn(w) } : w)) }));
+  /** The tab shown, changed without a step to undo of its own (a number still being typed). */
+  const setCurrentDashboard = (fn: (d: Dashboard) => Dashboard) => setDashboards((ds) => ds.map((d, i) => (i === current ? fn(d) : d)));
   // the dashboard's settings: in the bar on a computer, where they have the room; folded with the tools on a touch screen,
   // whose bar must keep one row on an iPad upright. Kept together, so that one never sits alone on a line.
   const settings = dash && (
     <span className="dash-settings">
       <label className="inline" title={t.columnsHelp}>
         {t.columns}
-        <input
-          type="number"
-          min={4}
-          max={64}
+        <ColumnsInput
+          key={dash.id}
           value={dash.columns}
-          onChange={(e) => {
-            const columns = Math.max(4, Math.min(64, Number(e.target.value) || 12));
-            update((d) => ({ ...d, columns }));
-          }}
+          onColumns={(columns, first) => (first ? update : setCurrentDashboard)((d) => ({ ...d, columns }))}
         />
       </label>
       <button
@@ -829,7 +902,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
       <div ref={topRef} className={`dash-top${pinned ? " pinned" : ""}${edit ? " editing" : ""}`}>
       <section className="bar">
         {dashboards.map((d, i) => (
-          <button key={d.id} className={i === current ? "tab active" : "tab"} onClick={() => setCurrent(i)}>
+          <button key={d.id} className={i === current ? "tab active" : "tab"} onClick={() => setCurrentId(d.id)}>
             {i < 9 ? `${i + 1}. ` : ""}
             {d.name}
           </button>
@@ -842,10 +915,10 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
                 <span aria-hidden>{showTools ? "▾" : "▸"}</span> {t.editTools}
               </button>
             )}
-            <button className="icon" title={`${t.liveWidgets.undoLayout} (⌘Z)`} aria-label={t.liveWidgets.undoLayout} disabled={!past.current.length} onClick={undo}>
+            <button className="icon" title={`${t.liveWidgets.undoLayout} (⌘Z)`} aria-label={t.liveWidgets.undoLayout} disabled={!canUndo} onClick={undo}>
               ↶
             </button>
-            <button className="icon" title={`${t.redo} (⇧⌘Z)`} aria-label={t.redo} disabled={!future.current.length} onClick={redo}>
+            <button className="icon" title={`${t.redo} (⇧⌘Z)`} aria-label={t.redo} disabled={!canRedo} onClick={redo}>
               ↷
             </button>
             <button className={touchPick === "add" ? "toggle on" : "toggle"} aria-pressed={touchPick === "add"} title={t.pickAddHelp} onClick={() => setTouchPick(touchPick === "add" ? null : "add")}>
@@ -861,7 +934,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
             <button className={toolsPinned ? "toggle pin icon on" : "toggle pin icon"} aria-pressed={toolsPinned} aria-label={t.pinTools} title={t.pinToolsHelp} onClick={() => setToolsPinned(!toolsPinned)}>
               📌
             </button>
-            <button className="primary icon" title={t.liveWidgets.saveHelp} aria-label={t.liveWidgets.save} onClick={save}>
+            <button className="primary icon" title={t.liveWidgets.saveHelp} aria-label={t.liveWidgets.save} onClick={() => void save()}>
               ✔
             </button>
             <button
@@ -870,12 +943,11 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
               aria-label={t.liveWidgets.leave}
               onClick={() => void (async () => {
                 // changes made since the last save are lost: asked first
-                if (past.current.length && !(await askConfirm(t, t.liveWidgets.leaveConfirm))) return;
+                if (drafts(bookRef.current).length && !(await askConfirm(t, t.liveWidgets.leaveConfirm))) return;
                 setEdit(false);
                 setSelected(null);
-                past.current = [];
-                future.current = [];
-                void cmd<Dashboard[]>("dashboard.list").then((l) => setDashboards(mine(l)));
+                forget();
+                readDashboards();
               })()}
             >
               ✕
@@ -923,6 +995,12 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
           </>
         )}
         {!edit && !may("commands:trigger") && <span className="read-only-note">{t.liveWidgets.readOnly}</span>}
+        {/* a draft whose dashboard changed elsewhere: kept, and said (always there while editing, a live region) */}
+        {edit && (
+          <div className="live-status" role="status">
+            {elsewhere.length > 0 && <span className="warn">{t.liveWidgets.changedElsewhere.replace("{names}", () => elsewhere.map((d) => quoted(t, d.name)).join(", "))}</span>}
+          </div>
+        )}
         {/* what a command or a read said, and a removal that can be given back: on a line of its own, under the buttons,
             read out as it comes, and closed by its ✕ */}
         {/* always there, empty: a live region must exist before what it says */}
@@ -990,8 +1068,8 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
           </button>
           {touch && settings}
           <div className="dash-history">
-            <Versions key={dash.id} collection="dashboards" id={dash.id} onRestored={() => void reloadDashboards(dash.id)} />
-            <RecentlyDeleted collections={["dashboards"]} onRestored={() => void reloadDashboards(dash.id)} />
+            <Versions key={dash.id} collection="dashboards" id={dash.id} onRestored={() => restoredVersion(dash.id)} />
+            <RecentlyDeleted collections={["dashboards"]} onRestored={() => reloadDashboards(dash.id)} />
           </div>
         </section>
         <Palette looks={looks} snapshots={snapshots} positions={positions} search={paletteSearch} onSearch={setPaletteSearch} onAdd={(kind, target) => addWidget(kind, undefined, target)} carry={(item) => chip.source(item, { hold: true })} />
@@ -1109,7 +1187,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
         </div>
       )}
       {/* under the grid: the safety bar stays at the top, where the hand looks for it */}
-      {!edit && !kiosk && <GettingStarted role={role} looks={looks.length} dashboards={dashboards} current={dash} onDashboard={() => void cmd<Dashboard[]>("dashboard.list").then((l) => setDashboards(mine(l)))} />}
+      {!edit && !kiosk && <GettingStarted role={role} looks={looks.length} dashboards={dashboards} current={dash} onDashboard={readDashboards} />}
       {hoverPeek.node}
       {previewing && lookById.get(previewing.id) && (
         <PreviewBeforeLaunch
@@ -1172,5 +1250,41 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
         }}
       />
     </div>
+  );
+}
+
+/**
+ * The number of columns as typed: kept as text, applied as soon as it reads as 4 to 64, brought into those bounds when
+ * the field is left (or Enter pressed); an emptied field changes nothing. `first`: the first change of this typing (one
+ * step to undo for the whole of it).
+ */
+function ColumnsInput({ value, onColumns }: { value: number; onColumns: (columns: number, first: boolean) => void }): ReactElement {
+  const [text, setText] = useState<string | null>(null);
+  const applied = useRef(false);
+  const apply = (columns: number) => {
+    if (columns === value) return;
+    onColumns(columns, !applied.current);
+    applied.current = true;
+  };
+  const commit = () => {
+    const n = Math.round(Number(text));
+    if (text !== null && text.trim() !== "" && Number.isFinite(n)) apply(Math.max(4, Math.min(64, n)));
+    setText(null);
+    applied.current = false;
+  };
+  return (
+    <input
+      type="number"
+      min={4}
+      max={64}
+      value={text ?? value}
+      onChange={(e) => {
+        setText(e.target.value);
+        const n = Number(e.target.value);
+        if (Number.isInteger(n) && n >= 4 && n <= 64) apply(n);
+      }}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === "Enter" && commit()}
+    />
   );
 }

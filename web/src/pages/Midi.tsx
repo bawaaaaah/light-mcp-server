@@ -4,7 +4,7 @@ import { cmd } from "../api";
 import { useT } from "../i18n-context";
 import { control } from "../ws";
 import { plain } from "../util";
-import { useTopic } from "../hooks/useTopic";
+import { useDomainEvents, useTopic } from "../hooks/useTopic";
 import { MappingEditor, newMapping, type LearntInput, type MappingDraft } from "../components/MappingEditor";
 import { withInputType, type MidiType } from "../mappingActions";
 import { Modal } from "../components/Modal";
@@ -26,7 +26,7 @@ interface Status {
   node?: { p50: number; p99: number; max: number; worst: { ms: number; at: number } | null };
   profile: string;
   profiles: string[];
-  profileConfig?: { inputs: string[]; feedbackOutput?: string; clockOutput?: string; rtp: { enabled: boolean; port: number; name: string; advertise?: boolean; connect?: string[] } };
+  profileConfig?: { inputs: string[]; feedbackOutput?: string; clockOutput?: string; clockInput?: string; rtp: { enabled: boolean; port: number; name: string; advertise?: boolean; connect?: string[] } };
   /** What a wheel holding an action does when its input goes, by kind of input (commands/midi-commands.ts PortLossSchema). */
   portLoss?: Record<PortKind, "release" | "keep">;
 }
@@ -401,6 +401,8 @@ export function MidiPage({ showSession }: { showSession?: string }): ReactElemen
     .filter((m) => !heard || playedBy(m, heard))
     .filter((m) => !needle || [`${m.input.type} ${m.input.number}`, inputName(m.input), m.label, m.on.command, plain(m.on.args.id)].some((x) => x.toLowerCase().includes(needle)));
   const loadMappings = () => void cmd<Mapping[]>("midi.mapping.list").then(setMappings).catch(() => undefined);
+  // mappings changed elsewhere (another tab, the assistant, an import, a show opened) are read again
+  useDomainEvents(["midi", "show"], loadMappings);
   const listen = () => {
     setListening(true);
     setError("");
@@ -508,6 +510,18 @@ export function MidiPage({ showSession }: { showSession?: string }): ReactElemen
               {tempo.bpm.toFixed(1)} BPM{tempo.clock ? ` · ${t.clockArriving}` : ""}
               {tempo.source === "link" && link && ` · Link${t.colon} ${link.peers} ${t.linkPeers}${link.phase ? `, ${t.linkPhase}` : ""}${link.listening ? "" : ` (${t.linkDeaf})`}`}
             </small>
+          </label>
+        )}
+        {/* whose MIDI clock and Start/Stop the tempo follows, when two inputs send them */}
+        {status?.profileConfig && (
+          <label title={t.clockInHelp}>
+            {t.clockIn}{" "}
+            <select aria-label={t.clockIn} value={status.profileConfig.clockInput ?? ""} onChange={(e) => saveProfile({ clockInput: e.target.value || undefined })}>
+              <option value="">{t.clockInFirst}</option>
+              {[...new Set([...status.inputs.filter((i) => i.watched).map((i) => i.name), ...(status.profileConfig.clockInput ? [status.profileConfig.clockInput] : [])])].map((name) => (
+                <option key={name}>{name}</option>
+              ))}
+            </select>
           </label>
         )}
         {/* the light's tempo as MIDI clock, for Ableton or a drum machine set to follow it */}
