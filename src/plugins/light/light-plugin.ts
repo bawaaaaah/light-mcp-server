@@ -56,6 +56,7 @@ import { FolderStore, ID_RE } from "./data/store.js";
 import type { MidiHub } from "./midi/hub.js";
 import { MidiMapper } from "./midi/mapping.js";
 import { OscServer } from "./osc/server.js";
+import { registerOscCommands } from "./commands/osc-commands.js";
 import type { Os2lServer } from "./os2l/server.js";
 import type { AbleSetClient } from "./ableset/ableset.js";
 import { LinkListener } from "./link/link.js";
@@ -393,7 +394,8 @@ export class LightPlugin implements McpPlugin {
     this.backups.watch([this.show, personal, this.venue.store]);
 
     // OSC, then the DJ (OS2L), AbleSet and Link
-    this.osc = new OscServer(this.config.osc, this.commands, (command, args) => this.commands.invoke(command, args, { origin: "osc", can: () => true }));
+    this.osc = new OscServer(this.config.osc, this.commands, (command, args, can) => this.commands.invoke(command, args, { origin: "osc", can }));
+    registerOscCommands(this.commands, config.section("osc"), (next) => this.osc.setAccess(next));
     this.sync = new ExternalSync({ commands: this.commands, runtime: this.runtime, songs, tempo: this.tempo, link: this.link, hub: this.hub, os2l: config.section("os2l"), ableset: config.section("ableset") });
     this.os2l = this.sync.os2l;
     this.ableset = this.sync.ableset;

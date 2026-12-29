@@ -7,12 +7,16 @@
 import { createSocket, type Socket } from "node:dgram";
 import { allowsOrigin, argsShape, commandTitle, type CommandDef, type CommandRegistry } from "../commands/registry.js";
 import { decodeOsc, encodeOsc, type OscArg } from "./codec.js";
+import { oscLevel, oscMay, type OscLevel, type OscPeer } from "./access.js";
 
 export interface OscConfig {
   enabled: boolean;
   port: number;
   /** Allowed sender IPs; empty = any. */
   allow: string[];
+  /** What a sender may do, and the exceptions by address (access.ts). */
+  level: OscLevel;
+  peers: OscPeer[];
 }
 
 export const oscAddress = (command: string): string => `/light/${command.replace(/\./g, "/")}`;
@@ -52,7 +56,7 @@ export class OscServer {
   constructor(
     private config: OscConfig,
     private readonly registry: CommandRegistry,
-    private readonly invoke: (command: string, args: unknown) => Promise<unknown>,
+    private readonly invoke: (command: string, args: unknown, may: (right: string) => boolean) => Promise<unknown>,
   ) {}
 
   get port(): number | undefined {
@@ -82,6 +86,11 @@ export class OscServer {
     await this.start();
   }
 
+  /** New rights, for the next message: the socket stays. */
+  setAccess(config: OscConfig): void {
+    this.config = config;
+  }
+
   private reply(address: string, args: OscArg[], host: string, port: number): void {
     this.socket?.send(encodeOsc({ address, args }), port, host);
   }
@@ -106,7 +115,7 @@ export class OscServer {
         continue;
       }
       try {
-        await this.invoke(route.command, oscArgsToObject(msg.args, route.params));
+        await this.invoke(route.command, oscArgsToObject(msg.args, route.params), oscMay(oscLevel(this.config, host)));
         this.log.push({ at: Date.now(), address: msg.address, ok: true });
       } catch (err) {
         this.log.push({ at: Date.now(), address: msg.address, ok: false, error: (err as Error).message });

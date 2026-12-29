@@ -121,7 +121,7 @@ Une note qui « ne marche pas » se lit, au lieu de se deviner (l'utilisateur so
 - **Jamais de Start ni de Stop** : ils lanceraient ou arrêteraient le transport de ce qui suit. **Rien** pendant que le tempo suit lui-même une horloge MIDI (il la renverrait). Une sortie qui est aussi une entrée surveillée est **refusée**, comme pour le retour : le tempo suivrait sa propre horloge.
 
 ## Contrôle externe : OSC
-- **Serveur OSC** (UDP, port configurable). Toutes les adresses passent par la couche de commandes et les droits du rôle. Exemples d'adresses :
+- **Serveur OSC** (UDP, port configurable). Toutes les adresses passent par la couche de commandes et les droits de l'émetteur (décision du 2026-12-29) : un niveau pour tout le monde (**Jouer** par défaut) et des **exceptions par adresse IPv4 ou plage** (`adresse/bits`, la plus précise l'emporte), réglables sur la page OSC par un administrateur (`osc.access.get` / `set`, jamais par OSC). Niveaux : **Aucun** ; **Jouer** (looks, niveaux, tempo, blackout, Panic, positions, lecture) ; **Modifier** (en plus : contenu du show, réglages de sortie, MIDI) ; **Tout** (en plus : shows et lieux, suppression, réinitialisation). OSC n'a pas de mot de passe et une adresse UDP se falsifie : ces droits protègent des erreurs, pas d'une machine hostile. La liste `osc.allow`, quand elle n'est pas vide, filtre toujours en premier. Exemples d'adresses :
   - `/light/song/{id}/select` ;
   - `/light/section/{id}/go` ;
   - `/light/group/{id}/level f` ;

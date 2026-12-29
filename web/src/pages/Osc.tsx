@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { cmd } from "../api";
 import { useT } from "../i18n-context";
+import { OscAccess } from "../components/OscAccess";
 
 interface Route {
   address: string;
@@ -40,6 +41,7 @@ export function OscPage(): ReactElement {
   };
   return (
     <div className="osc">
+      <OscAccess />
       <section className="bar">
         <input className="search" type="search" aria-label={t.search} placeholder={t.search} value={query} onChange={(e) => setQuery(e.target.value)} />
         <button onClick={exportTable}>{t.copyTable}</button>

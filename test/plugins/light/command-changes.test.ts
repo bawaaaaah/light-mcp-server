@@ -135,7 +135,7 @@ describe("what a command changes, measured (T45)", () => {
   const measure = async (name: string, args: unknown = {}): Promise<Domain[]> => {
     const before = await observe();
     const reloadsBefore = reloads;
-    if (name === "midi.web.configure" || name === "tempo.configure") await plugin.commands.invoke(name, args, systemContext("ui"));
+    if (name === "midi.web.configure" || name === "tempo.configure" || name === "osc.access.set") await plugin.commands.invoke(name, args, systemContext("ui"));
     else await run(name, args);
     const after = await observe();
     const changed = (Object.keys(after) as Domain[]).filter((d) => after[d] !== before[d]);
@@ -365,6 +365,7 @@ describe("what a command changes, measured (T45)", () => {
     ["midi.profile.save", { name: "x", profile: { inputs: [], rtp: { enabled: false } } }],
     ["midi.web.configure", { ratePerSecond: 123 }],
     ["midi.portloss.set", { web: "keep" }],
+    ["osc.access.set", { level: "edit", peers: [] }],
     ["selftest.run", {}],
     ["dashboard.generate", { id: "d1", name: "Principal" }],
     ["dashboard.put", async () => ({ dashboard: { ...((await run("dashboard.list")) as { id: string }[]).find((d) => d.id === "d1"), name: "Principal 2" } })],
