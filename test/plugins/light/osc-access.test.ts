@@ -27,6 +27,21 @@ describe("OSC rights", () => {
     expect(oscMay("none")("dashboards:view")).to.equal(false);
   });
 
+  it("lets « edit » wire only the commands it may run itself, never one that wires others", async () => {
+    const root = mkdtempSync(join(tmpdir(), "light-osc-mapping-"));
+    try {
+      const cfg = { discovery: false, output: { routes: [] }, osc: { enabled: false }, midi: { active: "x", profiles: { x: { inputs: [], rtp: { enabled: false } } } } };
+      const plugin = new LightPlugin({ eventBus: new EventBus(), config: { get: () => cfg, set: async () => undefined }, dataRoot: root, midiNative: null });
+      const put = (command: string) => plugin.commands.invoke("midi.mapping.put", { mapping: { id: "m", input: { type: "note", channel: 1, number: 40 }, on: { command, args: { id: "x" } } } }, { origin: "osc", can: oscMay("edit") }) as Promise<unknown>;
+      const refused = async (command: string) => put(command).then(() => "accepted", (e: Error) => e.message);
+      expect(await refused("show.reset")).to.contain("show:admin");
+      expect(await refused("midi.mapping.put")).to.not.equal("accepted");
+      expect(await refused("look.go")).to.equal("accepted");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("refuses a change from a sender who may only play, until its address is let do it", async () => {
     const root = mkdtempSync(join(tmpdir(), "light-osc-access-"));
     try {

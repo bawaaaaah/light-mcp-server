@@ -332,6 +332,10 @@ export function registerMidiCommands(reg: CommandRegistry, s: MidiServices): voi
     profiles: ["setup", "design"],
     schema: z.object({ mapping: MappingSchema }),
     run: ({ mapping }, ctx) => {
+      // a mapping that wrote mappings would wire any command at its next message, past the check below
+      if ([mapping.on, mapping.off].some((call) => call?.command === "midi.mapping.put")) {
+        throw new CommandError("invalid", say("un mapping ne peut pas créer de mapping", "a mapping cannot create mappings"));
+      }
       // a mapping runs its command with every right: only who may run it themselves can wire it
       const missing = [mapping.on, mapping.off]
         .flatMap((call) => (call ? [isPositionControl(call.command) ? "commands:position" : undefined, reg.get(call.command)?.right] : []))
