@@ -14,10 +14,11 @@ import { can, cmd, type Role } from "../api";
 import { useMe } from "../app-context";
 import { useT } from "../i18n-context";
 import { useDomainEvents, useTopic } from "../hooks/useTopic";
-import { useThrottledSend } from "../hooks/useThrottledSend";
+import { useThrottledSend, type ThrottledSender } from "../hooks/useThrottledSend";
 import { rangeAt, type NamedRange } from "../fader-functions";
 import { quoted } from "../typography";
 import { stream } from "../ws";
+import { LevelHolds } from "../level-holds";
 import { FaderTrack } from "./FaderTrack";
 import { FloatingSearchPicker } from "./SearchPicker";
 import type { SearchItem } from "../search-picker";
@@ -98,8 +99,24 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
   /** By offset: the range last asked from the panel, and who held the channel higher then (or the blackout). */
   const [asked, setAsked] = useState<Record<number, { min: number; max: number; above: string; below: string }>>({});
 
+  /** The levels still being written: a read answering meanwhile does not put the older one back. */
+  const [holds] = useState(() => new LevelHolds());
+  /** The latest fader.list asked: an older one answering after it is dropped. */
+  const fadersAsked = useRef(0);
   const read = useCallback(() => {
-    void cmd<FaderRow[]>("fader.list").then(setFaders).catch(() => undefined);
+    const stamp = ++fadersAsked.current;
+    void cmd<FaderRow[]>("fader.list")
+      .then((rows) => {
+        if (stamp !== fadersAsked.current) return;
+        // a fader still being created has its gesture's level in `working`, not yet in the holds
+        const creatingLevel = (f: FaderRow) => {
+          const offset = wholeChannelOf(f, fixture.id);
+          const pending = offset === undefined ? undefined : working.current.get(offset)?.pending;
+          return pending === undefined ? f : { ...f, level: pending };
+        };
+        setFaders(holds.keep("fader", rows, (f, level) => ({ ...f, level })).map(creatingLevel));
+      })
+      .catch(() => undefined);
     // channels that can be dosed: everything but the pan and tilt of a moving head, whatever the rest does
     void cmd<{ id: string; channels: ChannelRow[] }[]>("venue.fixture.channels")
       .then((rows) => setChannels((rows.find((r) => r.id === fixture.id)?.channels ?? []).filter((c) => c.attribute !== "pan" && c.attribute !== "tilt")))
@@ -110,7 +127,7 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
         setPatch(row ? { universe: row.universe, address: row.address } : null);
       })
       .catch(() => undefined);
-  }, [fixture.id]);
+  }, [fixture.id, holds]);
   useEffect(read, [read]);
   // The shared motion store follows positions itself; this read concerns the light faders and patch.
   useDomainEvents(["patch", "faders", "playback", "colours", "settings", "show"], read);
@@ -167,11 +184,18 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
   }, [channels, patch, byOffset]);
 
   /** The levels on their way, by fader: one write on the wire at a time, so that a slow one never lands after a later one. */
-  const levelSend = useThrottledSend<Record<string, number>>(
+  const levelSend: ThrottledSender<Record<string, number>> = useThrottledSend<Record<string, number>>(
     async (pending) => {
       for (const [id, level] of Object.entries(pending)) await cmd("fader.level", { id, level }).catch((e: Error) => onError(e.message));
     },
-    { merge: (pending, next) => ({ ...pending, ...next }) },
+    {
+      merge: (pending, next) => ({ ...pending, ...next }),
+      onSettled: () => {
+        if (!levelSend.idle()) return;
+        // read what the server made of the levels held (a refused write differs)
+        if (holds.release(levelSend).size) read();
+      },
+    },
   );
 
   /** A channel's level: creates its fader on the first touch, from the level the fixture has now. */
@@ -193,6 +217,7 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
     }
     const existing = byOffset.get(c.offset);
     if (existing) {
+      holds.hold(levelSend, "fader", existing.id, level);
       levelSend.send({ [existing.id]: level });
       return;
     }
@@ -214,6 +239,7 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
       .catch((e: Error) => onError(e.message))
       .finally(() => {
         working.current.delete(c.offset);
+        read();
         setCreating((offsets) => {
           const rest = new Set(offsets);
           rest.delete(c.offset);

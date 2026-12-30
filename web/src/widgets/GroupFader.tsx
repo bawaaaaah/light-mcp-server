@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactElement } from "react";
 import { control } from "../ws";
 import { useT } from "../i18n-context";
-import { useThrottledSend } from "../hooks/useThrottledSend";
+import { useThrottledSend, type ThrottledSender } from "../hooks/useThrottledSend";
 import { FaderTrack } from "../components/FaderTrack";
 import { applyColour, ColourPresetPicker, releaseColour } from "../components/ColourFavorites";
 import { useColoursApplied } from "../hooks/useColourPresets";
@@ -17,7 +17,9 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
   const { edit, may, locked, run } = env;
   const g = env.groupById.get(w.target ?? "");
   // one write on the wire at a time, the latest level next: a slow one never lands after a later one
-  const send = useThrottledSend(async (v: { id: string; level: number }) => void (await run("group.level", v)));
+  const send: ThrottledSender<{ id: string; level: number }> = useThrottledSend(async (v: { id: string; level: number }) => void (await run("group.level", v)), {
+    onSettled: () => send.idle() && env.releaseLevel(send),
+  });
   const press = usePressHandlers(env);
   // Flash is a held button: on while pressed, off on release wherever the pointer is, in the edit mode and when the
   // widget leaves (usePressHandlers, « momentary »)
@@ -87,6 +89,7 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
           // clamp mode: the fader stops at the DCA limits (position = level)
           const level = g.limits?.mode === "scale" ? raw : Math.min(g.limits?.max ?? 1, Math.max(g.limits?.min ?? 0, raw));
           env.setGroups((gs) => gs.map((x) => (x.id === g.id ? { ...x, master: { ...x.master, level, mute: x.master?.mute ?? false } } : x)));
+          env.holdLevel(send, "group", g.id, level);
           send.send({ id: g.id, level });
         }}
       >

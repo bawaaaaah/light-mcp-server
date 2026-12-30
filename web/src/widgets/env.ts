@@ -2,6 +2,7 @@
  * What a dashboard widget is given by its page: the lists and live topics the page reads once for all its widgets, the
  * commands, the rights, and the press helpers shared by the buttons (one button armed at a time on the page).
  */
+import type { HeldKind } from "../level-holds";
 import type { Dispatch, SetStateAction } from "react";
 import type { HoverPeek } from "../components/HoverPeek";
 import type { PadFixture, PadZone } from "../components/TargetPad";
@@ -91,6 +92,9 @@ export interface WidgetEnv {
   /** The grand master as dragged, until the server says it (a fader must not jump back mid-gesture). */
   gm: number | null;
   setGm: (level: number) => void;
+  /** A level on its way to the server: reads keep it until `releaseLevel` (level-holds.ts). */
+  holdLevel: (owner: object, kind: HeldKind, id: string, level: number) => void;
+  releaseLevel: (owner: object) => void;
   lookById: Map<string, Look>;
   groupById: Map<string, Group>;
   /** The groups are read (none read yet: a widget's group is not said deleted). */

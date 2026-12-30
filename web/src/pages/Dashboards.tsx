@@ -45,6 +45,7 @@ import { askConfirm } from "../components/AskConfirm";
 import { PHONE_QUERY } from "../media";
 import { windowOpen } from "../hooks/useDialogBehaviour";
 import { sameDraft } from "../draft-guard";
+import { LevelHolds, type HeldKind } from "../level-holds";
 import { changedElsewhere, drafts, emptyBook, readBook, unwritten, written, type DashboardBook } from "../dashboard-drafts";
 
 /** How long the failed reads of one refresh wait for each other before they are said (ms). */
@@ -421,8 +422,16 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   }, [removed, messageHeld]);
   const state = useTopicRead<LightState | null>("light:state", lightState, null);
   // the grand master as dragged, until the server says it (a fader must not jump back mid-gesture)
+  /** The faders' levels still being written: a read answering meanwhile does not put the older one back. */
+  const [holds] = useState(() => new LevelHolds());
   const [gm, setGm] = useState<number | null>(null);
-  useEffect(() => setGm(null), [state?.grandMaster]);
+  /** Changes of the grand master heard, and reads of it asked: a read is applied only if nothing newer came since. */
+  const gmHeard = useRef(0);
+  const gmAsked = useRef(0);
+  useEffect(() => {
+    gmHeard.current++;
+    if (!holds.has("gm", "gm")) setGm(null);
+  }, [holds, state?.grandMaster]);
   const tempo = useTopic<Tempo | null>("light:tempo", null);
   // smoothed faders on their way: the level really sent, drawn as a ghost bar (groups-masters.md, « Lissage »)
   const glide = useTopic<Glide>("light:glide", { groups: {}, faders: {} });
@@ -447,8 +456,8 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     return {
       folders: (s: { folders: string[] }) => (setNamedFolders(s.folders ?? []), done("folders")),
       looks: (v: Look[]) => (setLooks(v), readOnce("looks")),
-      groups: (v: Group[]) => (setGroups(v), readOnce("groups")),
-      faders: (v: ChannelFader[]) => (setFaders(v), readOnce("faders")),
+      groups: (v: Group[]) => (setGroups(holds.keep("group", v, (g, level) => ({ ...g, master: { ...g.master, level, mute: g.master?.mute ?? false } }))), readOnce("groups")),
+      faders: (v: ChannelFader[]) => (setFaders(holds.keep("fader", v, (f, level) => ({ ...f, level }))), readOnce("faders")),
       snapshots: (v: { id: string; name: string }[]) => (setSnapshots(v), readOnce("snapshots")),
     };
   });
@@ -477,6 +486,25 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
       latestRead(reads.current, list, read, apply, retry);
     });
   const readGroups = useCallback(() => readList("groups", () => cmd<Group[]>("group.list"), applyRead.groups), [applyRead, readList]);
+  const readGrandMaster = () => {
+    const stamp = ++gmAsked.current;
+    const heard = gmHeard.current;
+    const still = () => !gone.current && stamp === gmAsked.current && heard === gmHeard.current && !holds.has("gm", "gm");
+    void lightState().then(
+      (s) => still() && setGm(s.grandMaster ?? null),
+      () => still() && setGm(null),
+    );
+  };
+  const holdLevel = (owner: object, kind: HeldKind, id: string, level: number) => holds.hold(owner, kind, id, level);
+  // the last write is through: read what the server made of it (a refused or bounded level differs from the one held,
+  // and a change from elsewhere may have been passed over meanwhile)
+  const releaseLevel = (owner: object) => {
+    for (const kind of holds.release(owner)) {
+      if (kind === "group") readGroups();
+      else if (kind === "fader") readList("faders", () => cmd<ChannelFader[]>("fader.list"), applyRead.faders);
+      else readGrandMaster();
+    }
+  };
   const refresh = useCallback(() => {
     readList("looks", () => cmd<Look[]>("look.list", { brief: true }), applyRead.looks);
     readGroups();
@@ -782,6 +810,8 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     glide,
     gm,
     setGm,
+    holdLevel,
+    releaseLevel,
     lookById,
     groupById,
     groupsRead: listsRead.groups,

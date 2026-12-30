@@ -87,6 +87,8 @@ type WriteBatch = { writes: PositionWrite[]; requireStandby?: boolean };
 type LayerChip = { text: string; layer: MotionLayer; count: number };
 
 const AXES: readonly Axis[] = ["pan", "tilt"];
+/** How long after its last write the pad compares a change it passed over (past a gesture's one-second local window). */
+const QUIET_MS = 1500;
 /** Display order of the layers, strongest first (a soft lock under a manual claim never reaches the pad as top). */
 const LAYER_ORDER: readonly MotionLayer[] = ["lock", "manual", "target", "look", "hold", "rest"];
 const rankOf = (layer: MotionLayer): number => LAYER_ORDER.indexOf(layer);
@@ -160,7 +162,7 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
   const target: MotionTarget = padTarget(fixture, group);
   // a head asked but not known yet (the guided calibration before its list is read): an empty target would mean every head
   const noHead = controlsNoHead(target);
-  const { heads: scopedHeads, loaded, refresh, markGesture } = useMotionHeads(target);
+  const { heads: scopedHeads, loaded, refresh, markGesture, readSince } = useMotionHeads(target);
   // « Figer les lyres » (T26): every targeted head frozen hard → the pad is off, with the reason and « Défiger »; frozen
   // soft → the pad still moves them; some frozen hard on a group → the others move (decision U1), those stay
   const lockView = useMotionLock();
@@ -235,6 +237,22 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
   /** Who waits for the direct operations to end (`whenIdle`). */
   const directWaiters = useRef(new Set<() => void>());
 
+  /** A manual change heard while a write of ours was out was passed over: compared again once the pad is quiet. */
+  const missedManual = useRef(false);
+  const [quietAt, setQuietAt] = useState(0);
+  const quietTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(quietTimer.current), []);
+
+  /** Compares once a read that started after our last write (at `settledAt`) has answered: an older one still says where we were. */
+  const compareWhenRead = (settledAt: number): void => {
+    window.clearTimeout(quietTimer.current);
+    quietTimer.current = window.setTimeout(() => {
+      if (readSince(settledAt)) return setQuietAt((n) => n + 1);
+      refresh();
+      compareWhenRead(settledAt);
+    }, QUIET_MS);
+  };
+
   /** Latest wins: never enqueued behind an in-flight request; at most one batch every 40 ms (useThrottledSend). */
   const sender = useThrottledSend<WriteBatch>(
     async (batch) => {
@@ -262,6 +280,9 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
     { onSettled: () => {
       markGesture();
       reportWritePending();
+      if (!missedManual.current || !sender.idle()) return;
+      // after the read that follows a gesture: an echo of our own earlier point must not pull the pad back
+      compareWhenRead(Date.now());
     } },
   );
 
@@ -305,11 +326,13 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
   useEffect(() => refresh(), [refresh, resync]);
   const manualSignature = scopedHeads.map((h) => `${h.id}:${h.manual?.pan},${h.manual?.tilt}`).join("|");
   useEffect(() => {
+    if (!sender.idle()) missedManual.current = true;
     if (dragging || !sender.idle() || !pos) return;
+    missedManual.current = false;
     // Only a changed manual report can supersede the requested point; motion/sent-only events must not pull it back.
     if (!scopedHeads.length || !scopedHeads.every((h) => samePoint(h.manual, pos))) setPos(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the signature is the manual value, not the frequently updated sent report
-  }, [manualSignature, dragging]);
+  }, [manualSignature, dragging, quietAt]);
   useEffect(() => {
     if (!confirmation) return;
     const timer = window.setTimeout(() => setConfirmation(""), 2500);
