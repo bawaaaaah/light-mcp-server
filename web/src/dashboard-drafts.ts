@@ -55,5 +55,5 @@ export function unwritten<D extends { id: string }>(book: DashboardBook<D>, refu
     return next;
   };
   // a read made while it was being written took the server's tab: the refused one is put back
-  return { list: book.list.map((d) => (d.id === refused.id ? refused : d)), saved: put(before.saved, book.saved), remote: put(before.remote, book.remote) };
+  return { list: book.list.map((d) => (d.id === refused.id && sameDraft(d, book.remote[d.id]) ? refused : d)), saved: put(before.saved, book.saved), remote: put(before.remote, book.remote) };
 }

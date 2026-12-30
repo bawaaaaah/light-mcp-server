@@ -32,7 +32,10 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
     flash.current = { id, on };
     setFlashing(on);
     // over the live connection while it is up: the server then releases the flash of a screen that goes
-    const post = () => void latest.current.run("group.flash", { id, on });
+    const post = () => {
+      if (on && !(flash.current?.id === id && flash.current.on)) return; // let go since: the off follows
+      void latest.current.run("group.flash", { id, on });
+    };
     if (!control.online) return post();
     void control.request("POST", "/api/plugins/light/commands/group.flash", { id, on }).then((r) => r.status !== 200 && post(), post);
   };

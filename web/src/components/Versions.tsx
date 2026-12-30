@@ -56,7 +56,10 @@ export async function restoreVersion(args: { collection: Versioned; id: string; 
   }
   said(result);
   // the version is back whatever happens to the offer: its failure is a warning, the screen is still read again
-  await offerMissingLooks(t, result, said).catch((e: Error) => onWarning?.(e.message));
+  await offerMissingLooks(t, result, said).catch((e: Error) => {
+    if (!onWarning) throw e;
+    onWarning(e.message);
+  });
   return true;
 }
 
