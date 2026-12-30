@@ -46,8 +46,14 @@ export function readBook<D extends { id: string }>(book: DashboardBook<D>, fetch
 export const written = <D extends { id: string }>(book: DashboardBook<D>, d: D): DashboardBook<D> => ({ ...book, saved: { ...book.saved, [d.id]: d }, remote: { ...book.remote, [d.id]: d } });
 
 /** The write of a dashboard was refused: what the tab was compared with comes back. */
-export const unwritten = <D extends { id: string }>(book: DashboardBook<D>, id: string, before: DashboardBook<D>): DashboardBook<D> => ({
-  ...book,
-  saved: { ...book.saved, [id]: before.saved[id]! },
-  remote: { ...book.remote, [id]: before.remote[id]! },
-});
+export function unwritten<D extends { id: string }>(book: DashboardBook<D>, refused: D, before: DashboardBook<D>): DashboardBook<D> {
+  const put = (from: Record<string, D>, to: Record<string, D>): Record<string, D> => {
+    const next = { ...to };
+    const old = from[refused.id];
+    if (old) next[refused.id] = old;
+    else delete next[refused.id];
+    return next;
+  };
+  // a read made while it was being written took the server's tab: the refused one is put back
+  return { list: book.list.map((d) => (d.id === refused.id ? refused : d)), saved: put(before.saved, book.saved), remote: put(before.remote, book.remote) };
+}

@@ -373,8 +373,8 @@ export class ShowRuntime {
   private orphans = 0;
   /** group id → flash held */
   private readonly flashes = new Set<string>();
-  /** The live connection holding a flash from a screen: gone, the flash goes with it. */
-  private readonly flashHolders = new Map<string, string>();
+  /** Who holds each flash (a screen's live connection, "" for anything else): the last one gone, the flash goes. */
+  private readonly flashHolders = new Map<string, Set<string>>();
   /** The motion layer (T25, show/motion-controller.ts): claims, manual positions, targets, named positions, locks. */
   private readonly motion: MotionController;
   /** Colours applied by hand (T41, show/colour-layer.ts): above the looks, one per fixture, until released. */
@@ -899,7 +899,7 @@ export class ShowRuntime {
       const asking = chain ? { ...caller, confirm: false } : caller;
       for (const checked of [look, ...followers]) {
         // a look coming by a hand-over that nothing checked at the start (a recall, « Ensuite » changed) is checked now
-        if (caller.checkRules || chain || checked.subLooks?.length) this.checkLaunchRules(checked.id, asking, undefined, checked === look ? undefined : checked.name);
+        if ((caller.checkRules && !chain?.checked.has(checked.id)) || (chain && !chain.checked.has(checked.id)) || checked.subLooks?.length) this.checkLaunchRules(checked.id, asking, undefined, checked === look ? undefined : checked.name);
       }
       if (chain || followers.length) chain = { from: chain?.from ?? [], checked: new Set([...(chain?.checked ?? []), id, ...followers.map((f) => f.id)]) };
     }
@@ -1446,6 +1446,7 @@ export class ShowRuntime {
     this.onAuditionInvalidated?.();
     this.playback = new Playback();
     this.flashes.clear();
+    this.flashHolders.clear();
     this.colours.reset();
     // the layer starts afresh; what was sent is kept, so that the heads glide from where they are
     this.motion.resetLive();
@@ -1571,13 +1572,13 @@ export class ShowRuntime {
     this.onAuditionInvalidated?.();
     if (on) this.flashes.add(groupId);
     else this.flashes.delete(groupId);
-    if (on && holder !== undefined) this.flashHolders.set(groupId, holder);
+    if (on) this.flashHolders.set(groupId, (this.flashHolders.get(groupId) ?? new Set<string>()).add(holder ?? ""));
     else this.flashHolders.delete(groupId);
   }
 
-  /** The groups a connection holds in flash. */
-  flashesOf(holder: string): string[] {
-    return Array.from(this.flashHolders).filter(([, by]) => by === holder).map(([group]) => group);
+  /** A connection gone: it holds no flash any more. The groups nothing else holds, to be released. */
+  dropFlashHolder(holder: string): string[] {
+    return Array.from(this.flashHolders).filter(([, by]) => by.delete(holder) && by.size === 0).map(([group]) => group);
   }
 
   isFlashing(groupId: string): boolean {
@@ -1588,6 +1589,7 @@ export class ShowRuntime {
   clearFlashes(): void {
     this.onAuditionInvalidated?.();
     this.flashes.clear();
+    this.flashHolders.clear();
   }
 
   /** Fixtures of a group, including sub-groups and dynamic selector members. */

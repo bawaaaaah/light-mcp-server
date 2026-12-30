@@ -5,6 +5,7 @@
  */
 import { BlockList, isIPv4 } from "node:net";
 import { z } from "zod";
+import { say } from "../../../core/lang.js";
 import { rightMatches } from "../../../core/auth.js";
 
 export const OSC_LEVELS = ["none", "play", "edit", "all"] as const;
@@ -28,7 +29,7 @@ const parsePeer = (text: string): { address: string; bits: number } | undefined 
   return !rest.length && isIPv4(address) && /^\d{1,2}$/.test(bits) && n <= 32 ? { address, bits: n } : undefined;
 };
 
-export const OscPeerSchema = z.object({ address: z.string().refine((text) => parsePeer(text) !== undefined, "IPv4 address or range (address/bits) expected"), level: OscLevelSchema });
+export const OscPeerSchema = z.object({ address: z.string().refine((text) => parsePeer(text) !== undefined, { error: () => say("adresse IPv4 ou plage (adresse/bits) attendue", "IPv4 address or range (address/bits) expected") }), level: OscLevelSchema });
 export type OscPeer = z.infer<typeof OscPeerSchema>;
 
 /** The sender's level: the narrowest range naming it, else the level of everybody. */

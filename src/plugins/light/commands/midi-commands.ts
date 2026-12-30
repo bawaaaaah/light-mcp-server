@@ -21,7 +21,7 @@ export const MidiProfileSchema = z.object({
   clockOutput: z.string().optional(),
   /**
    * The input whose MIDI clock and transport the tempo follows (a name or part of it). Absent: the first input sending
-   * them leads, another taking over only once it is silent.
+   * them leads until it is silent, or another sends a Start or a Continue.
    */
   clockInput: z.string().optional(),
   rtp: z
@@ -332,9 +332,11 @@ export function registerMidiCommands(reg: CommandRegistry, s: MidiServices): voi
     profiles: ["setup", "design"],
     schema: z.object({ mapping: MappingSchema }),
     run: ({ mapping }, ctx) => {
-      if ([mapping.on, mapping.off].some((call) => isPositionControl(call?.command)) && !ctx.can("commands:position")) {
-        throw new CommandError("forbidden", say("droit requis : commands:position", "right required: commands:position"));
-      }
+      // a mapping runs its command with every right: only who may run it themselves can wire it
+      const missing = [mapping.on, mapping.off]
+        .flatMap((call) => (call ? [isPositionControl(call.command) ? "commands:position" : undefined, reg.get(call.command)?.right] : []))
+        .find((right) => right !== undefined && !ctx.can(right));
+      if (missing) throw new CommandError("forbidden", say(`droit requis : ${missing}`, `right required: ${missing}`));
       const feedback = ccFeedbackKey(mapping);
       if (feedback !== undefined) {
         const conflict = s.mappings.list().find((other) => other.id !== mapping.id &&

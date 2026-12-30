@@ -8467,3 +8467,11 @@ main:focus {
   border: 1px solid var(--line);
   color: var(--text);
 }
+
+/* who may do what over OSC */
+.osc-access { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.osc-access ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.osc-access li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.osc-access .osc-access-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+.dash-top .tab[data-draft]::after { content: " •"; color: var(--accent); }

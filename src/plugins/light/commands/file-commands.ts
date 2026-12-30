@@ -5,7 +5,7 @@
  * show.json names; everything is saved as it changes, so « Enregistrer sous » is a copy.
  */
 import { assertStandbyIfRequired } from "./standby-guard.js";
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync,statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { withArchivePacker, readArchive, type ArchiveManifest, type RestorePreview, type RestoreResult } from "../data/archive.js";
@@ -516,7 +516,7 @@ export function registerFileCommands(reg: CommandRegistry, s: FileServices): Cop
     profiles: ["setup"],
     schema: z.object({ from: z.string(), apply: z.boolean().default(false) }),
     dry: ({ apply }) => !apply,
-    run:async ({ from, apply }, ctx) => {
+    run: async ({ from, apply }, ctx) => {
       knownVenue(from);
       if (from === s.current().venue) throw new Error(say("c'est le lieu ouvert", "that is the open venue"));
       const mine = PatchedFixtureSchema.array().parse(await reg.invoke("venue.fixture.list", {}, ctx));

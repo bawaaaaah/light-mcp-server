@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactElement } from "react";
+import { control } from "../ws";
 import { useT } from "../i18n-context";
 import { useThrottledSend } from "../hooks/useThrottledSend";
 import { FaderTrack } from "../components/FaderTrack";
@@ -30,7 +31,10 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
     if (on && !latest.current.allowed) return;
     flash.current = { id, on };
     setFlashing(on);
-    void latest.current.run("group.flash", { id, on });
+    // over the live connection while it is up: the server then releases the flash of a screen that goes
+    const post = () => void latest.current.run("group.flash", { id, on });
+    if (!control.online) return post();
+    void control.request("POST", "/api/plugins/light/commands/group.flash", { id, on }).then((r) => r.status !== 200 && post(), post);
   };
   // What a DCA's cell can hold, by the real layout rather than by sizes (decisions of 2026-11-26 and 2026-12-01): the name
   // on two lines if the rail keeps 40 px, else on one; the limits on their own line if that fits, else beside the level,

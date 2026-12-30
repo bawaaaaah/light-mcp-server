@@ -31,6 +31,33 @@ test("a hand-over says on screen the sub-look it had to leave out", async ({ pag
   }
 });
 
+test("a flash held on a dashboard goes over the live connection, and is let go with its page", async ({ page, browser }) => {
+  await open(page, "Show");
+  await run(page, "group.put", { group: { id: "rv-dca", name: "DCA relu", members: { fixtures: ["spot"] }, master: { level: 0.5, mute: false } } });
+  await run(page, "dashboard.put", { dashboard: { id: "rv-dash", name: "Relu", columns: 12, widgets: [{ id: "rv-w", kind: "group-fader", target: "rv-dca", x: 0, y: 0, w: 2, h: 6 }] } });
+  const level = async () => (await run<{ id: string; effectiveLevel: number }[]>(page, "group.list")).find((g) => g.id === "rv-dca")?.effectiveLevel;
+  const other = await browser.newContext();
+  try {
+    const screen = await other.newPage();
+    const posted: string[] = [];
+    screen.on("request", (r) => r.url().includes("group.flash") && posted.push(r.url()));
+    await loginWithPin(screen, "9999");
+    await openPage(screen, "Live");
+    await screen.locator(".dash-top .bar .tab", { hasText: "Relu" }).click();
+    const button = screen.locator(".fader").getByRole("button", { name: /Flash/ });
+    await button.hover();
+    await screen.mouse.down();
+    await expect.poll(level).toBe(1);
+    expect(posted).toEqual([]);
+    await screen.close();
+    await expect.poll(level).toBe(0.5);
+  } finally {
+    await other.close();
+    await run(page, "dashboard.delete", { id: "rv-dash" });
+    await run(page, "group.delete", { id: "rv-dca", force: true });
+  }
+});
+
 test("restoring a deleted look offers the deleted look it hands over to", async ({ page }) => {
   await open(page, "Show");
   const stop = onDialog(page, (d) => d.accept());

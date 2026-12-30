@@ -82,7 +82,6 @@ export class MidiWiring {
   /** The light's tempo as MIDI clock, to the profile's clock output (none set: nothing is sent). */
   private readonly clockOut = new ClockOut(() => this.deps.tempo.state(), (bytes) => this.hub.sendClock(bytes));
   private clockTimer: NodeJS.Timeout | undefined;
-  /** Which input the tempo follows. */
   /** Web MIDI requests (batches) dropped past their rate (since the server started), and those not yet said on the monitor. */
   private droppedTotal = 0;
   private droppedUnsaid = 0;

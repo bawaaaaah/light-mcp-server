@@ -34,6 +34,11 @@ describe("web dashboard drafts", () => {
     const sent = written(edited, edited.list[0]!);
     expect(drafts(sent)).to.deep.equal([]);
     expect(changedElsewhere(readBook(edit(sent, "a", "More"), [{ id: "a", name: "Local" }, b], true))).to.deep.equal([]);
-    expect(names(drafts(unwritten(sent, "a", edited)))).to.deep.equal(["Local"]);
+    expect(names(drafts(unwritten(sent, edited.list[0]!, edited)))).to.deep.equal(["Local"]);
+  });
+  it("keeps a refused draft even when a read was made while it was being written", () => {
+    const edited = edit(loaded, "a", "Local");
+    const read = readBook(written(edited, edited.list[0]!), [a, b], true);
+    expect(names(drafts(unwritten(read, edited.list[0]!, edited)))).to.deep.equal(["Local"]);
   });
 });

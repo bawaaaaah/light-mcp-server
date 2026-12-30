@@ -102,7 +102,7 @@ export function registerHistoryCommands(common: ShowCommandScope, { looksOn, put
       // read before the put: a put under a new id drops the state a former fixture of that id left
       const forgotten = collection === "fixtures" ? show.settings.forgottenFixtures[i] : undefined;
       // a look comes back even when one it names was deleted since: « Vérifier le show » says it, and the answer offers it
-      const restoring = collection === "looks" ? lookRestoreContext(ctx, new Set(lookReferences(old as Look).filter((id) => !show.looks.has(id)))) : ctx;
+      const restoring = collection === "looks" ? lookRestoreContext(ctx, new Set(lookReferences(show.looks.parse(old)).filter((id) => !show.looks.has(id)))) : ctx;
       const result = await reg.invoke(v.put, { [v.key]: keepLive(collection, old, v.coll.get(i)) }, restoring);
       // what the delete erased of the show's state about it (absent, rest position, motion lock) comes back with it
       if (forgotten) {
@@ -136,7 +136,7 @@ export function registerHistoryCommands(common: ShowCommandScope, { looksOn, put
         }
       }
       if (collection === "looks") {
-        const missingLooks = restorableLooks(show.looks, [old as Look]);
+        const missingLooks = restorableLooks(show.looks, [show.looks.parse(old)]);
         if (missingLooks.length) return { ...(result as object), missingLooks };
       }
       return result;

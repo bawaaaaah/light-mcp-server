@@ -396,7 +396,7 @@ export function SongEditor({ initial, existing, onClose }: { initial: SongDraft;
                         ))}
                       </select>
                     )}
-                    {!kind && <input aria-label="args" defaultValue={JSON.stringify(c.args)} onBlur={(e) => { try { setCue(i, { args: JSON.parse(e.target.value) as Record<string, unknown> }); } catch { setError("JSON"); } }} />}
+                    {!kind && <input aria-label="args" defaultValue={JSON.stringify(c.args)} onChange={(e) => { try { setCue(i, { args: JSON.parse(e.target.value) as Record<string, unknown> }); } catch { /* not whole yet: said on leaving */ } }} onBlur={(e) => { try { setCue(i, { args: JSON.parse(e.target.value) as Record<string, unknown> }); } catch { setError("JSON"); } }} />}
                   </td>
                   <td data-label={t.value} className={kind?.value ? undefined : "empty-field"}>
                     {kind?.value === "level" && <input type="number" min={0} max={100} step={5} aria-label={`${t.value} ${i + 1}`} value={Math.round(Number(c.args.level ?? 1) * 100)} onChange={(e) => setCue(i, { args: { ...c.args, level: Number(e.target.value) / 100 } })} />}

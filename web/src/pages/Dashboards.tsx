@@ -624,7 +624,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
       await cmd("dashboard.put", { dashboard: next });
       return true;
     } catch (e) {
-      setBook((b) => unwritten(b, next.id, before));
+      setBook((b) => unwritten(b, next, before));
       setError((e as Error).message);
       return false;
     }
@@ -745,6 +745,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
       if (action === "delete") {
         if (dashboards.length < 2 || !(await askConfirm(t, `${t.deleteDashboardConfirm} ${quoted(t, dash.name)}`, { danger: true, yes: t.delete }))) return;
         await cmd("dashboard.delete", { id: dash.id });
+        forget(dash.id); // its id may be given to the next one, which has no past
         return reloadDashboards();
       }
       const id = freeId(action === "duplicate" ? `${dash.id}-copie` : action === "generate" ? "genere" : "dashboard");
@@ -902,7 +903,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
       <div ref={topRef} className={`dash-top${pinned ? " pinned" : ""}${edit ? " editing" : ""}`}>
       <section className="bar">
         {dashboards.map((d, i) => (
-          <button key={d.id} className={i === current ? "tab active" : "tab"} onClick={() => setCurrentId(d.id)}>
+          <button key={d.id} className={i === current ? "tab active" : "tab"} data-draft={drafts(book).some((x) => x.id === d.id) || undefined} onClick={() => setCurrentId(d.id)}>
             {i < 9 ? `${i + 1}. ` : ""}
             {d.name}
           </button>

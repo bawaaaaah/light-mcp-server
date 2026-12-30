@@ -998,7 +998,7 @@ export class LightPlugin implements McpPlugin {
   liveConnectionClosed(id: string): void {
     this.midi.clientClosed(id);
     // a flash held on a screen is released as a pad whose input is gone: through the command, so every screen and LED follows
-    for (const group of this.runtime.flashesOf(id)) void this.commands.invoke("group.flash", { id: group, on: false }, systemContext()).catch(() => undefined);
+    for (const group of this.runtime.dropFlashHolder(id)) void this.commands.invoke("group.flash", { id: group, on: false }, systemContext()).catch((e: Error) => console.warn(`[light] flash of ${group} not released:`, e.message));
   }
 
   liveTopics(): Record<string, LiveTopic> {

@@ -170,7 +170,7 @@ class TokenStore {
     if (changed) await this.persist();
   }
 
-  summarize(clientId: string):{ activeGrants: number; lastIssuedAt: number | null; users: string[] } {
+  summarize(clientId: string): { activeGrants: number; lastIssuedAt: number | null; users: string[] } {
     const grants = new Set<string>();
     const users = new Set<string>();
     let lastIssuedAt: number | null = null;

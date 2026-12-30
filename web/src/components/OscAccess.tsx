@@ -16,9 +16,9 @@ export function OscAccess(): ReactElement | null {
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   useEffect(() => {
-    void cmd<Access>("osc.access.get").then(setAccess, () => undefined);
+    void cmd<Access>("osc.access.get").then(setAccess, (e: Error) => setError(e.message));
   }, []);
-  if (!access) return null;
+  if (!access) return error ? <p className="error">{error}</p> : null;
   const change = (next: Access) => {
     setAccess(next);
     setSaved(false);
@@ -51,24 +51,26 @@ export function OscAccess(): ReactElement | null {
           </li>
         ))}
       </ul>
-      <button onClick={() => change({ ...access, peers: [...access.peers, { address: "", level: "all" }] })}>{t.oscAccess.add}</button>{" "}
-      <button
-        className="primary"
-        onClick={() =>
-          void cmd<Access>("osc.access.set", { ...access }).then(
-            (next) => {
-              change(next);
-              setSaved(true);
-            },
-            (e: Error) => setError(e.message),
-          )
-        }
-      >
-        {t.oscAccess.save}
-      </button>
-      <span aria-live="polite" className="hint">
-        {saved ? `✔ ${t.oscAccess.saved}` : ""}
-      </span>
+      <div className="osc-access-actions">
+        <button onClick={() => change({ ...access, peers: [...access.peers, { address: "", level: "all" }] })}>{t.oscAccess.add}</button>{" "}
+        <button
+          className="primary"
+          onClick={() =>
+            void cmd<Access>("osc.access.set", { ...access }).then(
+              (next) => {
+                change(next);
+                setSaved(true);
+              },
+              (e: Error) => setError(e.message),
+            )
+          }
+        >
+          {t.oscAccess.save}
+        </button>
+        <span aria-live="polite" className="hint">
+          {saved ? `✔ ${t.oscAccess.saved}` : ""}
+        </span>
+      </div>
       {error && <p className="error">{error}</p>}
     </section>
   );

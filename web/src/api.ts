@@ -463,7 +463,7 @@ export interface IntentionTwin {
 }
 
 /** `keepMachine`: the backup's intentions (ids) whose twin of this machine is kept instead (T15b). */
-export async function restoreArchive(file: File, fixtures: FixturePolicy = "missing", keepMachine: readonly string[] = []): Promise<{ files: { show: number; venue: number }; backup: string; fixtures: FixtureSummary }> {
+export async function restoreArchive(file: File, fixtures: FixturePolicy = "missing", keepMachine: readonly string[] = []): Promise<{ files: { show: number; venue: number }; backup: string; fixtures: FixtureSummary; notLoaded?: string[] }> {
   const keep = keepMachine.length ? `&keepMachine=${encodeURIComponent(keepMachine.join(","))}` : "";
   return authed(`/api/plugins/light/archive?fixtures=${fixtures}${keep}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file });
 }

@@ -480,7 +480,7 @@ export function applyRestore(content: ArchiveContent, t: RestoreTargets, policy:
   // Acquire before restoring any show/venue object: a busy definition writer must leave the whole archive untouched.
   return withDefinitionLocks(t.definitionDirs.concat(t.fixturesDir), false, () => {
     const notLoaded = checkArchiveContent(content, t);
-    const plan =planFixtures(content.fixtures, content.rejectedFixtures, t.definitionDirs, t.fixturesDir, content.invalidFixtures);
+    const plan = planFixtures(content.fixtures, content.rejectedFixtures, t.definitionDirs, t.fixturesDir, content.invalidFixtures);
     const blobs = content.gobos ?? {};
     checkArchiveGobos(content.manifest.gobos, blobs, Object.values(content.fixtures));
     const store = new GoboImageStore(t.dataRoot ?? path.dirname(t.fixturesDir));

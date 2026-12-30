@@ -31,7 +31,7 @@ export function canvasPass(e: unknown): { shared: true } | { force: true } {
  */
 export async function offerMissingLooks(t: Texts, result: unknown, said: (reply: unknown) => void = () => undefined): Promise<void> {
   const missing = (result as { missingLooks?: { id: string; name: string; stamp: string }[] } | undefined)?.missingLooks;
-  if (!missing?.length || !(await askConfirm(t, t.restoreAlsoLooks.replace("{names}", () => missing.map((l) => quoted(t, l.name)).join(", "))))) return;
+  if (!missing?.length || !(await askConfirm(t, t.restoreAlsoLooks.replace("{names}", () => missing.map((l) => quoted(t, l.name)).join(", ")), { yes: t.restoreAlsoYes, no: t.restoreAlsoNo }))) return;
   for (const look of missing) said(await cmd("history.restore", { collection: "looks", id: look.id, stamp: look.stamp }));
 }
 
@@ -55,7 +55,8 @@ export async function restoreVersion(args: { collection: Versioned; id: string; 
     result = await cmd("history.restore", { ...args, ...canvasPass(e) });
   }
   said(result);
-  await offerMissingLooks(t, result, said);
+  // the version is back whatever happens to the offer: its failure is a warning, the screen is still read again
+  await offerMissingLooks(t, result, said).catch((e: Error) => onWarning?.(e.message));
   return true;
 }
 
