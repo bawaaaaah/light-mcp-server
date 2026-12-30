@@ -11,6 +11,7 @@ import { useDomainEvents } from "../hooks/useTopic";
 import type { Texts } from "../i18n";
 import { quoted } from "../typography";
 import { revertPass } from "./DmxModeSection";
+import { offerMissingLooks } from "./Versions";
 
 interface Preview {
   command: string;
@@ -29,6 +30,8 @@ interface Proposal {
   at: number;
   status: "pending" | "applied" | "reverted" | "discarded";
   appliedBy?: string;
+  /** Made on another show (or venue) than the open one: only discardable from here. */
+  elsewhere?: "show" | "venue";
   preview: Preview[];
 }
 
@@ -56,6 +59,7 @@ export function Proposals({ onChanged }: { onChanged: () => void }): ReactElemen
         if (r?.warnings?.length) setNotice(t.fixtureMode.undoWarnings.replace("{list}", () => r.warnings!.join(" ; ")));
         load();
         onChanged();
+        void offerMissingLooks(t, r).then(onChanged, (e: Error) => setError(e.message));
       },
       async (e: Error) => {
         // a mode change edited since: taken back only on a yes that names what would be lost
@@ -92,25 +96,28 @@ export function Proposals({ onChanged }: { onChanged: () => void }): ReactElemen
             <span className="grow" />
             {p.status === "pending" && (
               <>
-                <button className="primary" onClick={() => act("show.apply", p.id)}>
-                  {t.proposalApply}
-                </button>
+                {!p.elsewhere && (
+                  <button className="primary" onClick={() => act("show.apply", p.id)}>
+                    {t.proposalApply}
+                  </button>
+                )}
                 <button onClick={() => act("show.discard", p.id)}>{t.proposalDiscard}</button>
               </>
             )}
-            {p.status === "applied" && <button onClick={() => act("show.revert", p.id)}>↶ {t.proposalRevert}</button>}
+            {p.status === "applied" && !p.elsewhere && <button onClick={() => act("show.revert", p.id)}>↶ {t.proposalRevert}</button>}
             {p.status === "reverted" && (
               <>
-                <button onClick={() => act("show.apply", p.id)}>↷ {t.proposalRedo}</button>
+                {!p.elsewhere && <button onClick={() => act("show.apply", p.id)}>↷ {t.proposalRedo}</button>}
                 <button onClick={() => act("show.discard", p.id)}>{t.proposalDiscard}</button>
               </>
             )}
           </div>
+          {p.elsewhere && <p className="warn">{t.proposalElsewhere[p.elsewhere]}</p>}
           <ul>
             {p.preview.map((c, i) => (
               <li key={i}>
                 <code>{c.command}</code> {c.id && <strong>{c.id}</strong>}{" "}
-                {!c.valid ? <span className="error">{c.issues?.join(" · ")}</span> : c.new ? <span className="badge">{t.proposalNew}</span> : p.status !== "applied" && !c.changes?.length ? <small className="hint">{t.proposalSame}</small> : null}
+                {!c.valid ? <span className="error">{c.issues?.join(" · ")}</span> : c.new ? <span className="badge">{t.proposalNew}</span> : p.status !== "applied" && !p.elsewhere && !c.changes?.length ? <small className="hint">{t.proposalSame}</small> : null}
                 {c.valid && !!c.changes?.length && (
                   <ul className="changes">
                     {c.changes.slice(0, 8).map((d) => (

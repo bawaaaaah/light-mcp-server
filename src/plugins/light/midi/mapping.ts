@@ -10,7 +10,10 @@
  *   momentary (« Momentané ») active while held: note on → on (level = velocity); a new note on on
  *             the same note while held updates the level; optional aftertouch follows the level;
  *             note off → off (level 0).
- * CC / pitch bend drive a level directly (absolute), with optional pickup (soft takeover), and
+ * A held momentary pad whose input goes (`forgetPort`, `forgetClient`) is released, whatever `releaseHeld` says (that
+ * setting is for wheels): nothing else would ever release it.
+ * CC / pitch bend drive a level directly (absolute), with optional pickup (soft takeover: the control takes over once it
+ * comes near the value or crosses it; the mapping's own commands coming back are not a change made elsewhere), and
  * follow the same modes as buttons — with a threshold: a CC (or pitch bend) is « engaged » while its
  * raw value is above the mapping's threshold (0..126, 0 by default = immediate), and only then
  * answers. A trigger answers while engaged and releases once below the threshold (the exclusive group
@@ -138,6 +141,13 @@ function release(m: Mapping, out: MappingOutput): void {
   if (call) out.calls.push(call);
 }
 
+/** Within this, two levels are the same one: a command carries its level rounded to 3 decimals. */
+const SAME_LEVEL = 0.001;
+/** A level sent is expected back within this: its command runs after the mapper answered. */
+const ECHO_MS = 250;
+/** pickup: how near the control must come to the value to take it over. */
+const PICKUP_NEAR = 0.03;
+
 /**
  * How close an equal value must follow the previous one to be a repetition (`ignoreRepeats`): a double send of one press
  * (a controller's, Live's chase or a resend) comes within a few ms; no hand presses one pad twice in 150 ms (over six
@@ -153,6 +163,10 @@ interface MappingState {
   level: number;
   /** pickup: true once the physical control met the current value */
   caught: boolean;
+  /** pickup: where the physical control was at its last message. */
+  physical?: { key: string; level: number };
+  /** pickup: levels sent and maybe not back yet (with the one before them), so they are not taken for outside changes. */
+  sent?: { level: number; at: number }[];
 }
 
 /** A pitch bend to a button action: played by edges (see the header). */
@@ -185,6 +199,8 @@ export class MidiMapper {
   private readonly holds = new Map<string, Map<string, Hold>>();
   /** The mappings whose action a wheel fired and still holds: set at its push, cleared once released, here or elsewhere. */
   private readonly wheelHeld = new Set<string>();
+  /** The momentary pads held, by mapping id: the inputs (keyed as in `holds`) holding each. */
+  private readonly pads = new Map<string, Set<string>>();
   /** Each release made outside a message, by mapping, with the input it came from: the host runs its calls and feedback. */
   onRelease: (out: MappingOutput, cause: ReleaseCause, port: string) => void = () => undefined;
 
@@ -210,6 +226,7 @@ export class MidiMapper {
     }
     for (const id of [...this.state.keys()]) if (!this.mappings.some((m) => m.id === id)) this.state.delete(id);
     for (const id of [...this.wheelHeld]) if (!this.mappings.some((m) => m.id === id)) this.wheelHeld.delete(id);
+    for (const id of [...this.pads.keys()]) if (!this.mappings.some((m) => m.id === id)) this.pads.delete(id);
   }
 
   /** A transport restart on a port (Start, Continue, Song Position): its wheels rearmed, whoever relays it; nothing released yet. */
@@ -218,7 +235,7 @@ export class MidiMapper {
   }
 
   /**
-   * An input gone: its wheels forgotten. A port with a client is that client's input only (a browser's); without one, the
+   * An input gone: its wheels and pads forgotten, a held momentary pad released. A port with a client is that client's input only (a browser's); without one, the
    * port whoever relays it. With `releaseHeld`, an action no other input holds any more is released (a toggle keeps its
    * state: no input holds it).
    */
@@ -232,7 +249,25 @@ export class MidiMapper {
   }
 
   private forget(gone: (key: string) => boolean, releaseHeld: boolean): void {
+    for (const s of this.state.values()) if (s.physical && gone(s.physical.key)) delete s.physical;
     for (const { received } of this.state.values()) for (const key of received?.keys() ?? []) if (gone(key)) received!.delete(key);
+    for (const [id, pads] of [...this.pads]) {
+      const keys = [...pads].filter(gone);
+      if (!keys.length) continue;
+      for (const key of keys) pads.delete(key);
+      if (pads.size) continue;
+      this.pads.delete(id);
+      const m = this.mappings.find((x) => x.id === id);
+      const s = this.state.get(id);
+      if (!m || m.mode !== "momentary" || !s?.held) continue;
+      s.held = false;
+      s.active = false;
+      s.level = restLevel(m);
+      const out: MappingOutput = { calls: [], feedback: [], matched: [{ id: m.id, label: m.label, mode: m.mode }] };
+      release(m, out);
+      out.feedback.push(...this.feedbackFor(m, s));
+      this.onRelease(out, "input", portOfKey(keys[0]!));
+    }
     for (const [id, holds] of [...this.holds]) {
       const keys = [...holds.keys()].filter(gone);
       if (!keys.length) continue;
@@ -274,6 +309,12 @@ export class MidiMapper {
     const repeat = before !== undefined && before.raw === raw && now >= before.at && now - before.at < REPEAT_MS;
     received.set(from, { raw, at: now });
     return repeat;
+  }
+
+  private holdPad(id: string, key: string): void {
+    let keys = this.pads.get(id);
+    if (!keys) this.pads.set(id, (keys = new Set()));
+    keys.add(key);
   }
 
   private st(id: string): MappingState {
@@ -327,6 +368,7 @@ export class MidiMapper {
       }
       const s = this.st(m.id);
       const before = { active: s.active, level: s.level };
+      const callsBefore = out.calls.length;
       // a note in « toggle » is a latch: each note on above the threshold flips it
       const mode = m.mode === "toggle" ? "latch" : m.mode;
 
@@ -371,8 +413,13 @@ export class MidiMapper {
       } else if (m.input.type === "cc" || m.input.type === "pitchbend") {
         const raw = msg.type === "cc" ? msg.value : msg.type === "pitchbend" ? msg.value >> 7 : 0;
         const level = scaleValue(raw, m.scale);
+        // only the same input crosses: another controller, or this one plugged back, is somewhere else
+        const from = holdKey(port, client);
+        const last = s.physical?.key === from ? s.physical.level : undefined;
+        s.physical = { key: from, level };
         if (m.pickup && !s.caught) {
-          if (Math.abs(level - s.level) > 0.03) continue;
+          // near the value, or past it since the last message (a fast travel sends nothing near)
+          if (Math.abs(level - s.level) > PICKUP_NEAR && !(last !== undefined && (last - s.level) * (level - s.level) < 0)) continue;
           s.caught = true;
         }
         const engaged = raw > m.threshold; // the raw value is the control's own domain (CC: 0..127)
@@ -397,12 +444,14 @@ export class MidiMapper {
           case "momentary": {
             // engaged while held (above the threshold): a fader's travel is its level
             if (engaged) {
+              this.holdPad(m.id, holdKey(port, client));
               const first = !s.held;
               s.held = true;
               s.active = true;
               s.level = level;
               if (first || m.levelArg) out.calls.push(withLevel(m.on, m.levelArg, level));
             } else if (s.held) {
+              this.pads.delete(m.id);
               s.held = false;
               s.active = false;
               s.level = rest;
@@ -469,6 +518,7 @@ export class MidiMapper {
             else release(m, out);
           } else {
             // momentary: first press turns on; a re-press while held updates the level only
+            this.holdPad(m.id, holdKey(port, client));
             s.level = level;
             if (!s.held || m.levelArg) out.calls.push(withLevel(m.on, m.levelArg, level));
             s.held = true;
@@ -477,6 +527,7 @@ export class MidiMapper {
         }
       } else if (msg.type === "noteoff") {
         if (m.mode === "momentary" && s.held) {
+          this.pads.delete(m.id);
           s.held = false;
           s.active = false;
           s.level = restLevel(m);
@@ -488,9 +539,23 @@ export class MidiMapper {
         out.calls.push(withLevel(m.on, m.levelArg, level));
       }
 
+      if (m.pickup && m.levelArg) this.expectBack(s, out.calls.slice(callsBefore), m.levelArg, before.level);
       if (before.active !== s.active || before.level !== s.level) out.feedback.push(...this.feedbackFor(m, s));
     }
     return out;
+  }
+
+  /** pickup: keeps the levels just sent, to know them when they come back (`syncState`). */
+  private expectBack(s: MappingState, calls: CommandCall[], levelArg: string, previous: number): void {
+    for (const call of calls) {
+      const level = call.args[levelArg];
+      if (typeof level !== "number") continue;
+      const at = this.now();
+      const sent = (s.sent ?? []).filter((e) => at - e.at < ECHO_MS);
+      if (!sent.length) sent.push({ level: previous, at });
+      sent.push({ level, at });
+      s.sent = sent;
+    }
   }
 
   /**
@@ -503,10 +568,16 @@ export class MidiMapper {
     const s = this.st(mappingId);
     if (!active) this.wheelHeld.delete(mappingId); // released elsewhere: no longer the wheel's to release
     const nextLevel = level ?? (active ? 1 : 0);
-    if (s.active === active && s.level === nextLevel) return [];
+    const same = Math.abs(s.level - nextLevel) <= SAME_LEVEL;
+    if (same) s.sent = undefined; // the last value sent is there: every command before it has run
+    else if (s.sent?.some((e) => this.now() - e.at < ECHO_MS && Math.abs(e.level - nextLevel) <= SAME_LEVEL)) return []; // an earlier one of ours
+    if (s.active === active && same) return [];
     s.active = active;
-    s.level = nextLevel;
-    if (m.pickup) s.caught = false;
+    if (!same) {
+      s.level = nextLevel;
+      s.sent = undefined;
+      if (m.pickup) s.caught = false;
+    }
     return this.feedbackFor(m, s);
   }
 

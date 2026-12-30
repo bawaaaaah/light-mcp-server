@@ -19,6 +19,11 @@ export const MidiProfileSchema = z.object({
   feedbackOutput: z.string().optional(),
   /** Where the MIDI clock out goes (the light's tempo, 24 per beat): an output name, or "rtp". */
   clockOutput: z.string().optional(),
+  /**
+   * The input whose MIDI clock and transport the tempo follows (a name or part of it). Absent: the first input sending
+   * them leads until it is silent, or another sends a Start or a Continue.
+   */
+  clockInput: z.string().optional(),
   rtp: z
     .object({
       enabled: z.boolean().default(true),
@@ -178,7 +183,7 @@ export function registerMidiCommands(reg: CommandRegistry, s: MidiServices): voi
     titleEn: "Save an input profile",
     hints: "DIO",
     changes: ["machine"],
-    description: "Saves a MIDI input profile (watched inputs, feedback output, RTP-MIDI session) under a name, e.g. « local IAC » or « RTP régie ».",
+    description: "Saves a MIDI input profile (watched inputs, feedback output, RTP-MIDI session; clockInput: the input whose MIDI clock and Start/Stop the tempo follows, absent = the first one sending them) under a name, e.g. « local IAC » or « RTP régie ».",
     right: "midi:configure",
     profiles: ["setup"],
     schema: z.object({ name: z.string().min(1), profile: MidiProfileSchema }),
@@ -207,10 +212,11 @@ export function registerMidiCommands(reg: CommandRegistry, s: MidiServices): voi
   });
 
   /** Adds or removes a session from those the active profile keeps joining. */
-  const keep = async (name: string, on: boolean) => {
+  const keep = async (name: string | string[], on: boolean) => {
     const active = s.activeProfile();
     const profile = MidiProfileSchema.parse(s.profiles()[active] ?? {});
-    const connect = on ? [...new Set([...profile.rtp.connect, name])] : profile.rtp.connect.filter((n) => n !== name);
+    const names = [name].flat();
+    const connect = on ? [...new Set([...profile.rtp.connect, ...names])] : profile.rtp.connect.filter((n) => !names.includes(n));
     await s.saveProfile(active, { ...profile, rtp: { ...profile.rtp, connect } });
   };
 
@@ -280,8 +286,9 @@ export function registerMidiCommands(reg: CommandRegistry, s: MidiServices): voi
     profiles: ["setup"],
     schema: z.object({ name: z.string().min(1) }),
     run: async ({ name }) => {
+      const names = s.hub.rtpNames(name); // asked first: once left, the peer's own name is gone with it
       const left = s.hub.rtpDisconnect(name);
-      await keep(name, false);
+      await keep(names, false);
       return { left };
     },
   });
@@ -325,9 +332,15 @@ export function registerMidiCommands(reg: CommandRegistry, s: MidiServices): voi
     profiles: ["setup", "design"],
     schema: z.object({ mapping: MappingSchema }),
     run: ({ mapping }, ctx) => {
-      if ([mapping.on, mapping.off].some((call) => isPositionControl(call?.command)) && !ctx.can("commands:position")) {
-        throw new CommandError("forbidden", say("droit requis : commands:position", "right required: commands:position"));
+      // a mapping that wrote mappings would wire any command at its next message, past the check below
+      if ([mapping.on, mapping.off].some((call) => call?.command === "midi.mapping.put")) {
+        throw new CommandError("invalid", say("un mapping ne peut pas créer de mapping", "a mapping cannot create mappings"));
       }
+      // a mapping runs its command with every right: only who may run it themselves can wire it
+      const missing = [mapping.on, mapping.off]
+        .flatMap((call) => (call ? [isPositionControl(call.command) ? "commands:position" : undefined, reg.get(call.command)?.right] : []))
+        .find((right) => right !== undefined && !ctx.can(right));
+      if (missing) throw new CommandError("forbidden", say(`droit requis : ${missing}`, `right required: ${missing}`));
       const feedback = ccFeedbackKey(mapping);
       if (feedback !== undefined) {
         const conflict = s.mappings.list().find((other) => other.id !== mapping.id &&

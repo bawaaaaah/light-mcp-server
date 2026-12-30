@@ -34,7 +34,7 @@ import { registerInstallCommands } from "./commands/install-commands.js";
 import { registerInstallRoutes } from "./commands/install-routes.js";
 import { attachmentFileName, OWN_EXTENSION_TYPE, registerDownloadCommands, registerDownloadRoute, type PreparedDownload } from "./commands/download-commands.js";
 import { ONE_TIME_TOKEN_TTL_MS, OneTimeTokens } from "../../core/one-time-tokens.js";
-import { settingsOn } from "./data/show-folders.js";
+import { settingsOn, unreadableWhy } from "./data/show-folders.js";
 import { registerFixturePatchMove } from "./commands/fixture-patch-move.js";
 import { registerFileCommands, sharedWith, showsOnVenueOrThrow, type FileServices } from "./commands/file-commands.js";
 import { registerFixtureModeCommands, showFolder } from "./commands/fixture-mode-commands.js";
@@ -56,6 +56,7 @@ import { FolderStore, ID_RE } from "./data/store.js";
 import type { MidiHub } from "./midi/hub.js";
 import { MidiMapper } from "./midi/mapping.js";
 import { OscServer } from "./osc/server.js";
+import { registerOscCommands } from "./commands/osc-commands.js";
 import type { Os2lServer } from "./os2l/server.js";
 import type { AbleSetClient } from "./ableset/ableset.js";
 import { LinkListener } from "./link/link.js";
@@ -64,7 +65,7 @@ import { dataRoot as defaultDataRoot } from "../../core/paths.js";
 import { LiveSnapshotFile } from "./data/live-snapshot.js";
 import { openApiDocument } from "./commands/openapi.js";
 import { getPackageVersion } from "../../core/version.js";
-import { argsShape, CommandError, CommandRegistry, commandTitle, type CommandContext, type CommandDef, type Origin } from "./commands/registry.js";
+import { argsShape, CommandError, CommandRegistry, commandTitle, type CommandContext, systemContext, type CommandDef, type Origin } from "./commands/registry.js";
 import { invalidatesGamepad } from "./commands/domains.js";
 import { toolHints } from "./commands/tool-hints.js";
 import { realClock, type TickerClock } from "./engine/ticker.js";
@@ -309,6 +310,7 @@ export class LightPlugin implements McpPlugin {
       current: () => ({ show: this.config.show, venue: this.config.venue }),
       open: (id, beforeStagedActivation) => this.openShow(id, beforeStagedActivation),
       standby: () => this.router.isStandby(),
+      checkVenue: (venue) => this.venue.store.assertReadable(path.join(dataRoot, "venues", venue)),
       flush: () => {
         this.runtime.flushHeld(); // where a locked head is held, before a copy, an archive or a rename re-reads the show
         this.show.flushLive();
@@ -373,6 +375,13 @@ export class LightPlugin implements McpPlugin {
     // the personal intentions a show uses go into its backups (T15): a change there is a change of the backup
     this.backups = new AutoBackup(this.files);
     this.runtime.assertExclusiveDefinitionPublication = () => this.commands.assertExclusiveCommand();
+    // a hand-over between looks (T59) runs no command: say it as a command of the system, so the screens read what plays again
+    this.runtime.onHandOver = (_from, to, skipped) => {
+      this.publish("command", { name: "look.handover", origin: "system", ok: true, at: Date.now(), target: to, changes: ["playback"], ...(skipped.length ? { skipped } : {}) });
+      // the controllers' LEDs and the DJ software follow what plays, as after any command
+      this.syncMidiFeedback();
+      this.sync.syncOs2lFeedback();
+    };
     this.runtime.onDefinitionRecoveryRequired = reason => {
       this.commands.suspend(reason);
       personal.quarantine(reason);
@@ -385,7 +394,8 @@ export class LightPlugin implements McpPlugin {
     this.backups.watch([this.show, personal, this.venue.store]);
 
     // OSC, then the DJ (OS2L), AbleSet and Link
-    this.osc = new OscServer(this.config.osc, this.commands, (command, args) => this.commands.invoke(command, args, { origin: "osc", can: () => true }));
+    this.osc = new OscServer(this.config.osc, this.commands, (command, args, can) => this.commands.invoke(command, args, { origin: "osc", can }));
+    registerOscCommands(this.commands, config.section("osc"), (next) => this.osc.setAccess(next));
     this.sync = new ExternalSync({ commands: this.commands, runtime: this.runtime, songs, tempo: this.tempo, link: this.link, hub: this.hub, os2l: config.section("os2l"), ableset: config.section("ableset") });
     this.os2l = this.sync.os2l;
     this.ableset = this.sync.ableset;
@@ -449,6 +459,9 @@ export class LightPlugin implements McpPlugin {
     // the open show again is a no-op, unless its venue changed (show.venue.set / detach): then it follows
     if (id === this.config.show && venue === this.config.venue) return;
     const activate = () => {
+      // all or nothing: both folders are read through before anything live is stopped or retargeted
+      this.show.assertReadable(showRoot);
+      this.venue.store.assertReadable(path.join(this.dataRoot, "venues", venue)); // re-read even when unchanged
       // where the locked heads are frozen goes to the show they were frozen in, before it is left (T26)
       this.runtime.flushHeld();
       this.saveLive();
@@ -498,6 +511,13 @@ export class LightPlugin implements McpPlugin {
       definitionDirs: this.definitionDirs(this.config.venue),
       fixturesDir: path.join(this.dataRoot, "fixtures"),
       ...machineRestoreHooks(this.intentions, this.colours),
+      fileIssue: (part, file, value) => {
+        if (part === "venue") return this.venue.store.fileIssue(file, value);
+        if (file !== "show.json") return this.show.fileIssue(file, value);
+        const settings = ShowSettingsSchema.safeParse(value);
+        // a show.json that does not read stops the show from opening
+        return settings.success ? undefined : { why: unreadableWhy(settings.error), fatal: true };
+      },
     };
   }
 
@@ -726,7 +746,7 @@ export class LightPlugin implements McpPlugin {
     await this.ableset.stop();
     await this.link.stop();
     await this.sync.stopOs2l();
-    this.hub.stop();
+    await this.hub.stop();
     const stopped = await stopping;
     this.router.stop();
     this.started = false;
@@ -977,6 +997,8 @@ export class LightPlugin implements McpPlugin {
   /** A browser's connection closed: the Web MIDI inputs it relayed go (as the « web » port-loss setting says). */
   liveConnectionClosed(id: string): void {
     this.midi.clientClosed(id);
+    // a flash held on a screen is released as a pad whose input is gone: through the command, so every screen and LED follows
+    for (const group of this.runtime.dropFlashHolder(id)) void this.commands.invoke("group.flash", { id: group, on: false }, systemContext()).catch((e: Error) => console.warn(`[light] flash of ${group} not released:`, e.message));
   }
 
   liveTopics(): Record<string, LiveTopic> {

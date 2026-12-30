@@ -202,8 +202,8 @@ describe("MIDI hub", () => {
       expect(m.port).to.equal("RTP · Régie");
       expect(m.msg).to.deep.equal({ type: "cc", channel: 1, controller: 7, value: 64 });
     } finally {
-      hub.stop();
-      if (remoteStarted) remote.stop();
+      await hub.stop();
+      if (remoteStarted) await remote.stop();
     }
   });
 
@@ -228,11 +228,11 @@ describe("MIDI hub", () => {
       expect(closed).to.deep.equal([["RTP · Régie", "rtp"]]);
       await remote.invite("127.0.0.1", hub.status().rtp.port);
       await until(() => hub.status().rtp.peers.length === 1);
-      hub.stop(); // the server stopping: nothing said, the show stops as it stands
+      await hub.stop(); // the server stopping: nothing said, the show stops as it stands
       expect(closed).to.have.length(1);
     } finally {
-      hub.stop();
-      if (remoteStarted) remote.stop();
+      await hub.stop();
+      if (remoteStarted) await remote.stop();
     }
   });
 
@@ -242,7 +242,7 @@ describe("MIDI hub", () => {
     let squatter = new RtpMidiSession({ name: "occupied", port: 0 });
     let wanted = await squatter.start();
     while (wanted > 60000) {
-      squatter.stop();
+      await squatter.stop();
       squatter = new RtpMidiSession({ name: "occupied", port: 0 });
       wanted = await squatter.start();
     }
@@ -253,8 +253,8 @@ describe("MIDI hub", () => {
       expect(status).to.deep.include({ wanted, error: undefined });
       expect([2, 4, 6, 8]).to.include(status.port - wanted);
     } finally {
-      hub.stop();
-      squatter.stop();
+      await hub.stop();
+      await squatter.stop();
     }
   });
 
@@ -273,7 +273,7 @@ describe("MIDI hub", () => {
       expect(hub.status().rtp.error).to.match(/address already in use/);
     } finally {
       RtpMidiSession.prototype.start = real;
-      hub.stop();
+      await hub.stop();
     }
   });
 
@@ -316,9 +316,9 @@ describe("MIDI hub", () => {
         (e: Error) => expect(e.message).to.match(/introuvable/),
       );
     } finally {
-      hub.stop();
-      if (remoteStarted) remote.stop();
-      if (concurrentRemoteStarted) concurrentRemote.stop();
+      await hub.stop();
+      if (remoteStarted) await remote.stop();
+      if (concurrentRemoteStarted) await concurrentRemote.stop();
     }
   });
 });

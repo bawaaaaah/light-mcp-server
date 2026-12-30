@@ -10,7 +10,7 @@ import { fill, plural } from "../intentions";
  * A .lightshow file of the open show (and its venue): download it, or restore one after seeing what
  * it would change (added, changed, removed files) — nothing is written before confirming.
  */
-export function ArchiveButtons({ onError, onInfo, onRestored }: { onError: (msg: string) => void; /** What is not a failure (a file identical to the open show) */ onInfo: (msg: string) => void; onRestored: () => void }): ReactElement {
+export function ArchiveButtons({ onError, onInfo, onRestored }: { onError: (msg: string) => void; /** What is not a failure (a file identical to the open show) */ onInfo: (msg: string) => void; onRestored: (notLoaded?: string[]) => void }): ReactElement {
   const t = useT();
   // intentions made apart on another machine (T15b): the restore waits for a choice per intention
   const [pending, setPending] = useState<{ file: File; policy: FixturePolicy; list: IntentionTwin[] } | null>(null);
@@ -50,8 +50,7 @@ export function ArchiveButtons({ onError, onInfo, onRestored }: { onError: (msg:
       if (policy === "missing" && folders && p.fixtures.missing.length === 0) return;
       // made apart on another machine: one choice per intention before anything is written
       if (twins.length) return setPending({ file: f, policy, list: twins });
-      await restoreArchive(f, policy);
-      onRestored();
+      onRestored((await restoreArchive(f, policy)).notLoaded);
     } catch (err) {
       onError((err as Error).message);
     }
@@ -66,7 +65,7 @@ export function ArchiveButtons({ onError, onInfo, onRestored }: { onError: (msg:
             const { file, policy } = pending;
             setPending(null);
             void restoreArchive(file, policy, keep)
-              .then(onRestored)
+              .then((r) => onRestored(r.notLoaded))
               .catch((err: Error) => onError(err.message));
           }}
         />

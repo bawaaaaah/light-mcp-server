@@ -12,6 +12,11 @@ export interface LaunchCaller {
   checkRules?: boolean;
   /** live.adjust restricts every descendant to non-dangerous, manually eligible looks. */
   safeOnly?: boolean;
+  /**
+   * A look with a hand-over (T59). `checked`: the looks whose rules were checked with the launch that began the chain.
+   * `from`: the looks this one took the place of, empty once it is asked for by itself.
+   */
+  chain?: { from: readonly string[]; checked: ReadonlySet<string> };
 }
 
 export const automaticLaunch = (caller: LaunchCaller): boolean =>
@@ -75,7 +80,18 @@ export class PlaybackOwners {
   }
 
   holdDirect(look: string, caller: LaunchCaller): void {
-    this.direct.set(look, this.source(this.direct.get(look), caller));
+    const previous = this.direct.get(look);
+    const kept = this.source(previous, caller);
+    // the hold stays a successor only while every launch of it came from a hand-over
+    const successor = caller.chain?.from.length && (!previous || previous.chain?.from.length);
+    const from = successor ? Array.from(new Set([...(previous?.chain?.from ?? []), ...(caller.chain?.from ?? [])])) : [];
+    // what any of these launches had checked stays checked, whichever caller is kept
+    const checked = new Set([...(previous?.chain?.checked ?? []), ...(caller.chain?.checked ?? [])]);
+    this.direct.set(look, previous?.chain || caller.chain ? { ...kept, chain: { from, checked } } : kept);
+  }
+
+  releaseDirect(look: string): void {
+    this.direct.delete(look);
   }
 
   needsPlayback(look: string, group: string, caller: LaunchCaller): boolean {
@@ -91,6 +107,11 @@ export class PlaybackOwners {
 
   playbackHolds(): Record<string, { groups: string[]; direct: boolean }> {
     return Object.fromEntries(Array.from(this.playbacks, ([id, groups]) => [id, { groups: Array.from(groups.keys()), direct: this.direct.has(id) }]));
+  }
+
+  /** The playback faders that keep this look running. */
+  playbackGroups(look: string): string[] {
+    return Array.from(this.playbacks.get(look)?.keys() ?? []);
   }
 
   releasePlayback(look: string, group: string): boolean {

@@ -101,7 +101,7 @@ export function FaderEditor({ initial, existing, onClose }: { initial: FaderDraf
     close: onClose,
   });
 
-  const save = () => {
+  const save = async () => {
     const r = settled();
     setRange(r);
     setTyping({});
@@ -109,9 +109,14 @@ export function FaderEditor({ initial, existing, onClose }: { initial: FaderDraf
     if (!channels.length) return setError(t.faderNoChannel);
     if (r.min > r.max) return setError(t.rangeOrder);
     const ranged = r.min > 0 || r.max < 255;
-    return cmd("fader.put", { fader: { id, name, channels, level: initial.level, ...(ranged ? { range: r } : {}), dca: dca || undefined, smoothing, notes } })
-      .then(onClose)
-      .catch((e: Error) => setError(e.message));
+    try {
+      // the level is live: the one the fader has now, not the one it had when the editor opened (the light would move)
+      const level = isNew ? initial.level : ((await cmd<FaderDraft[]>("fader.list")).find((f) => f.id === id)?.level ?? initial.level);
+      await cmd("fader.put", { fader: { id, name, channels, level, ...(ranged ? { range: r } : {}), dca: dca || undefined, smoothing, notes } });
+      onClose();
+    } catch (e) {
+      setError((e as Error).message);
+    }
   };
 
   return (
@@ -159,7 +164,7 @@ export function FaderEditor({ initial, existing, onClose }: { initial: FaderDraf
       </p>
       <textarea placeholder={t.notes} value={notes ?? ""} onChange={(e) => setNotes(e.target.value || undefined)} />
       <EditorActions
-        onSave={() => void track(Promise.resolve(save()))}
+        onSave={() => void track(save())}
         saveDisabled={saving}
         onClose={requestClose}
         closeDisabled={saving}

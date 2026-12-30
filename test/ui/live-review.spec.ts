@@ -47,12 +47,18 @@ async function withDashboards<T>(page: Page, body: () => Promise<T>): Promise<T>
   }
 }
 
-/** The calls to `group.flash` the page makes, in order. */
+/** The calls to `group.flash` the page makes, in order: over its live connection, or over HTTP while it is down. */
 function recordFlash(page: Page): boolean[] {
   const calls: boolean[] = [];
   page.on("request", (r) => {
     if (r.url().endsWith("/commands/group.flash")) calls.push((r.postDataJSON() as { on: boolean }).on);
   });
+  page.on("websocket", (ws) =>
+    ws.on("framesent", ({ payload }) => {
+      const frame = JSON.parse(String(payload)) as { path?: string; body?: { on: boolean } };
+      if (frame.path?.endsWith("/commands/group.flash")) calls.push(frame.body!.on);
+    }),
+  );
   return calls;
 }
 

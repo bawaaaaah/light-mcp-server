@@ -10,7 +10,9 @@ import { StagePointSchema, TargetSchema, type Group, type Look } from "../show/m
 import { missingSubLookLinks, subLookExclusiveGroupIssue, subLookExclusiveWriteIssue, subLookIssueMessage, subLookWriteIssue } from "../show/sub-looks.js";
 import { FixtureEditSchema } from "../venue/venue.js";
 import { fixtureRollbackContext } from "./venue-commands.js";
-import { lookRestoreContext } from "./look-commands.js";
+import { lookReferences, lookRestoreContext, restorableLooks } from "./look-commands.js";
+import { chainIssueMessage } from "../show/look-chain-messages.js";
+import { chainWriteIssue } from "../show/look-chain.js";
 import { stableStringify } from "../data/store.js";
 import { fillBasis } from "../show/position-presets.js";
 import { newIntentionId } from "../knowledge/intentions.js";
@@ -179,6 +181,8 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
       const graph = staged ?? lookGraph();
       const issue = subLookWriteIssue(graph.looks, look) ?? subLookExclusiveWriteIssue(graph.looks, Array.from(graph.groups.values()), look);
       if (issue) return { valid: false as const, collection, issues: [subLookIssueMessage(issue)] };
+      const chain = chainWriteIssue((id) => graph.looks.has(id), look, graph.looks.get(look.id));
+      if (chain) return { valid: false as const, collection, issues: [chainIssueMessage(chain)] };
       current = graph.looks.get(look.id);
       staged?.looks.set(look.id, look);
     } else if (group) {
@@ -220,7 +224,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
   type Change = { command: string; args: Record<string, unknown> };
   /** `wrote`: a fingerprint of what the apply left (live levels aside), to tell a later edit before taking it back. */
   type Applied = Change & { collection: Diffable; id: string; before?: unknown; wrote?: string };
-  type AppliedLookGraph = { showDir: string; missing: ReturnType<typeof missingSubLookLinks> };
+  type AppliedLookGraph = { showDir: string; missing: ReturnType<typeof missingSubLookLinks>; /** « look>next » hand-overs already leading nowhere when it was applied. */ chains: Set<string> };
   /** An object as an undo compares it: a fader's level, a group's master and a target's point and engagement move live, they are no edit. */
   const fingerprint = (collection: string, obj: unknown): string => {
     if (obj === undefined) return "";
@@ -238,6 +242,8 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
     at: number;
     status: "pending" | "applied" | "reverted" | "discarded";
     changes: Change[];
+    /** The show (and venue) folders it was made on: it applies and is taken back there only. */
+    madeOn: { show: string; venue: string };
     applied?: Applied[];
     appliedLookGraph?: AppliedLookGraph;
     appliedAt?: number;
@@ -255,6 +261,25 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
     // `gone`: nothing to act on any more (a screen may forget it), unlike a refusal it could pass
     if (!p) throw new CommandError("failed", say(`proposition inconnue : ${id}`, `unknown proposal: ${id}`), { gone: true });
     return p;
+  };
+  /** Collections of the venue's folder: the others are the show's. */
+  const VENUE_COLLECTIONS: readonly Diffable[] = ["fixtures", "canvases", "zones", "venueRules"];
+  const openPlace = () => ({ show: show.store.root, venue: venue.store.root });
+  /** Where the proposal belongs when it is not what is open: another show, or another venue for one that writes to it. */
+  const elsewhereOf = (p: Proposal): "show" | "venue" | undefined => {
+    const now = openPlace();
+    if (now.show !== p.madeOn.show) return "show";
+    return now.venue !== p.madeOn.venue && p.changes.some((c) => VENUE_COLLECTIONS.includes(putOf(c.command).collection(c.args))) ? "venue" : undefined;
+  };
+  const onItsShow = (p: Proposal) => {
+    const elsewhere = elsewhereOf(p);
+    if (elsewhere === "show") throw new CommandError("invalid", say("cette proposition a été faite sur un autre show que celui ouvert : le rouvrir", "this proposal was made on another show than the open one: open it again"));
+    if (elsewhere === "venue") throw new CommandError("invalid", say("cette proposition change un autre lieu que celui ouvert : le rouvrir", "this proposal changes another venue than the open one: open it again"));
+  };
+  /** A change named without reading what is open: its command and the object it writes. */
+  const nameOf = (c: Change) => {
+    const id = (c.args[putOf(c.command).key] as { id?: unknown } | undefined)?.id ?? c.args.id;
+    return { command: c.command, valid: true, collection: putOf(c.command).collection(c.args), ...(typeof id === "string" ? { id } : {}), changes: [] };
   };
   const previewOf = (c: Change, staged: LookGraph) => {
     let target: { collection: Diffable; object: unknown; impact?: Impact };
@@ -278,6 +303,13 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
       if (a.collection !== "looks") continue;
       if (a.before === undefined) graph.delete(a.id);
       else graph.set(a.id, show.looks.parse(a.before));
+    }
+    // the same for a look another now hands over to: deleting it would leave that hand-over with nowhere to go
+    for (const look of graph.values()) {
+      const target = look.then?.look;
+      if (target === undefined || graph.has(target) || !removed.has(target) || appliedLookGraph?.chains.has(`${look.id}>${target}`)) continue;
+      const issue = { kind: "missing", look: look.id, target } as const;
+      throw new CommandError("invalid", chainIssueMessage(issue), issue);
     }
     for (const [parent, children] of missingSubLookLinks(graph)) {
       for (const child of children) {
@@ -324,9 +356,9 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
         else if (a.collection === "canvases") await putCanvas(a.before, { ...pass, how: "restore" });
         else {
           const p = putOf(a.command);
-          const missing = a.collection === "looks" ? appliedLookGraph?.missing.get(a.id) : undefined;
           let restoreContext = ctx;
-          if (missing) restoreContext = lookRestoreContext(ctx, missing);
+          // a look goes back as it was, even when one it names was deleted since
+          if (a.collection === "looks") restoreContext = lookRestoreContext(ctx, new Set([...(appliedLookGraph?.missing.get(a.id) ?? []), ...lookReferences(show.looks.parse(a.before)).filter((id) => !show.looks.has(id))]));
           if (a.collection === "fixtures" && pass.rollback) restoreContext = fixtureRollbackContext(ctx, venue.fixtures.validate(a.before));
           await reg.invoke(p.restore ?? a.command, { ...Object.fromEntries((p.keep ?? []).map((k) => [k, a.args[k]])), [p.key]: keepLive(a.collection, a.before, coll.get(a.id)) }, restoreContext);
         }
@@ -381,7 +413,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
       const now = Date.now();
       for (const [k, p] of proposals) if (now - p.at > PROPOSAL_KEEP_MS) proposals.delete(k);
       const id = `p-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-      proposals.set(id, { id, ...(title ? { title } : {}), ...(ctx.who ? { who: ctx.who } : {}), origin: ctx.origin, at: now, status: "pending", changes });
+      proposals.set(id, { id, ...(title ? { title } : {}), ...(ctx.who ? { who: ctx.who } : {}), origin: ctx.origin, at: now, status: "pending", changes, madeOn: openPlace() });
       return { valid: true, id, preview };
     },
   });
@@ -389,7 +421,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
     name: "show.proposals",
     title: "Propositions",
     titleEn: "Proposals",
-    description: "Proposals of the last day, newest first: who made them, from where, their status (pending, applied, reverted, discarded) and, for one not applied, what applying it now would change.",
+    description: "Proposals of the last day, newest first: who made them, from where, their status (pending, applied, reverted, discarded) and, for one not applied, what applying it now would change. `elsewhere` (show or venue): made on another show (or changing another venue) than the open one: its changes are only named, and it can be neither applied nor taken back until that one is open again.",
     right: "show:propose",
     readOnly: true,
     profiles: ["setup", "design"],
@@ -398,8 +430,10 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
       [...proposals.values()]
         .filter((p) => Date.now() - p.at <= PROPOSAL_KEEP_MS)
         .sort((a, b) => b.at - a.at)
-        .map((p) => ({
+        .map((p) => [p, elsewhereOf(p)] as const)
+        .map(([p, elsewhere]) => ({
           id: p.id,
+          ...(elsewhere ? { elsewhere } : {}),
           title: p.title,
           who: p.who,
           origin: p.origin,
@@ -407,7 +441,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
           status: p.status,
           appliedAt: p.appliedAt,
           appliedBy: p.appliedBy,
-          preview: p.status === "applied" ? p.applied!.map((a) => ({ command: a.command, valid: true, collection: a.collection, id: a.id, new: a.before === undefined, changes: [] })) : previewChanges(p.changes),
+          preview: p.status === "applied" ? p.applied!.map((a) => ({ command: a.command, valid: true, collection: a.collection, id: a.id, new: a.before === undefined, changes: [] })) : elsewhere ? p.changes.map(nameOf) : previewChanges(p.changes),
         })),
   });
   reg.register({
@@ -425,12 +459,10 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
       if (p.status !== "pending" && p.status !== "reverted") throw new Error(say(`proposition déjà ${p.status === "applied" ? "appliquée" : "écartée"}`, `proposal already ${p.status}`));
       // writes made beside the puts were planned on what was there then: they are not replayed later
       if (p.status === "reverted" && p.hooks) throw new CommandError("invalid", say(`« ${p.title ?? id} » ne se refait pas : le relancer (son plan est relu sur ce qui est là maintenant)`, `“${p.title ?? id}” cannot be redone: run it again (its plan is read again on what is there now)`));
+      onItsShow(p);
       p.hooks?.beforeApply?.();
       const done: Applied[] = [];
-      const appliedLookGraph = p.changes.some((c) => c.command === "look.put") ? {
-        showDir: show.store.root,
-        missing: missingSubLookLinks(new Map(show.looks.list().map((look) => [look.id, look]))),
-      } : undefined;
+      const appliedLookGraph: AppliedLookGraph = { showDir: show.store.root, missing: missingSubLookLinks(new Map(show.looks.list().map((look) => [look.id, look]))), chains: new Set(show.looks.list().flatMap((look) => (look.then && !show.looks.has(look.then.look) ? [`${look.id}>${look.then.look}`] : []))) };
       try {
         for (const c of p.changes) {
           const { collection, object } = targetOf(c.command, c.args);
@@ -490,6 +522,7 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
       const p = proposalOf(id);
       if (p.status !== "applied") throw new CommandError("failed", say("proposition non appliquée : rien à défaire", "proposal not applied: nothing to take back"), { gone: true });
       p.hooks?.guard?.({ shared }); // made on another show or venue than the one open now: refused before anything moves
+      onItsShow(p);
       if (p.hooks) {
         const storeOf = (a: Applied) => DIFFABLE[a.collection] as Store;
         const changed = p.applied!.filter((a) => a.wrote !== undefined && fingerprint(a.collection, storeOf(a).get(a.id)) !== a.wrote);
@@ -511,7 +544,8 @@ export function registerProposalCommands(common: ShowCommandScope, { checkCanvas
       let warnings: string[] = [];
       await takeBack(p.applied!, ctx, { force, shared }, p.appliedLookGraph, async () => { warnings = (await p.hooks?.revert()) ?? []; });
       p.status = "reverted";
-      return { id, reverted: p.applied!.length, ...(warnings.length ? { warnings } : {}) };
+      const missingLooks = restorableLooks(show.looks, p.applied!.flatMap((a) => (a.collection === "looks" ? (show.looks.get(a.id) ?? []) : [])));
+      return { id, reverted: p.applied!.length, ...(warnings.length ? { warnings } : {}), ...(missingLooks.length ? { missingLooks } : {}) };
     },
   });
   reg.register({

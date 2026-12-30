@@ -13,7 +13,7 @@ type Fade = SubLook["entryFade"];
 type Tempo = SubLook["tempo"];
 type Candidate = { id: string; name: string; subLooks?: string[]; technique: { kind: string }; move?: { shape: string }; swatch?: string; partialKind?: PartialKind };
 
-function NumberField({ label, value, min, max, onChange }: { label: string; value: number; min: number; max: number; onChange: (value: number) => void }): ReactElement {
+export function NumberField({ label, value, min, max, onChange }: { label: string; value: number; min: number; max: number; onChange: (value: number) => void }): ReactElement {
   return <label className="field"><span>{label}</span><input type="number" min={min} max={max} step="any" required defaultValue={value} onChange={(e) => { if (e.target.validity.valid) onChange(e.target.valueAsNumber); }} /></label>;
 }
 

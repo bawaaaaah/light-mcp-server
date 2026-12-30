@@ -1,5 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactElement } from "react";
+import { control } from "../ws";
 import { useT } from "../i18n-context";
+import { useThrottledSend } from "../hooks/useThrottledSend";
 import { FaderTrack } from "../components/FaderTrack";
 import { applyColour, ColourPresetPicker, releaseColour } from "../components/ColourFavorites";
 import { useColoursApplied } from "../hooks/useColourPresets";
@@ -14,6 +16,8 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
   const appliedColours = useColoursApplied();
   const { edit, may, locked, run } = env;
   const g = env.groupById.get(w.target ?? "");
+  // one write on the wire at a time, the latest level next: a slow one never lands after a later one
+  const send = useThrottledSend(async (v: { id: string; level: number }) => void (await run("group.level", v)));
   const press = usePressHandlers(env);
   // Flash is a held button: on while pressed, off on release wherever the pointer is, in the edit mode and when the
   // widget leaves (usePressHandlers, « momentary »)
@@ -27,7 +31,13 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
     if (on && !latest.current.allowed) return;
     flash.current = { id, on };
     setFlashing(on);
-    void latest.current.run("group.flash", { id, on });
+    // over the live connection while it is up: the server then releases the flash of a screen that goes
+    const post = () => {
+      if (on && !(flash.current?.id === id && flash.current.on)) return; // let go since: the off follows
+      void latest.current.run("group.flash", { id, on });
+    };
+    if (!control.online) return post();
+    void control.request("POST", "/api/plugins/light/commands/group.flash", { id, on }).then((r) => r.status !== 200 && post(), post);
   };
   // What a DCA's cell can hold, by the real layout rather than by sizes (decisions of 2026-11-26 and 2026-12-01): the name
   // on two lines if the rail keeps 40 px, else on one; the limits on their own line if that fits, else beside the level,
@@ -77,7 +87,7 @@ export function GroupFaderWidget({ w, env }: WidgetProps): ReactElement {
           // clamp mode: the fader stops at the DCA limits (position = level)
           const level = g.limits?.mode === "scale" ? raw : Math.min(g.limits?.max ?? 1, Math.max(g.limits?.min ?? 0, raw));
           env.setGroups((gs) => gs.map((x) => (x.id === g.id ? { ...x, master: { ...x.master, level, mute: x.master?.mute ?? false } } : x)));
-          void run("group.level", { id: g.id, level });
+          send.send({ id: g.id, level });
         }}
       >
         {g.limits?.mode !== "scale" && g.limits?.max !== undefined && <span className="mark max" style={{ bottom: `${g.limits.max * 100}%` }} title={`max ${Math.round(g.limits.max * 100)} %`} />}

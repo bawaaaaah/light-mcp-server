@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactElement } from "rea
 import { can, cmd, downloadSongMidi } from "../api";
 import { useMe } from "../app-context";
 import { askConfirm } from "../components/AskConfirm";
+import { Modal } from "../components/Modal";
 import { RecentlyDeleted } from "../components/Versions";
 import { beforeMark, quoted } from "../typography";
 import { useT } from "../i18n-context";
@@ -244,15 +245,17 @@ export function SongsPage(): ReactElement {
         )}
       </section>
       {editing && (
-        <SongEditor
-          key={editing.id || "new"}
-          initial={editing}
-          existing={songs.map((s) => s.id)}
-          onClose={() => {
-            setEditing(null);
-            refresh();
-          }}
-        />
+        <Modal label={editing.title || t.newSong}>
+          <SongEditor
+            key={editing.id || "new"}
+            initial={editing}
+            existing={songs.map((s) => s.id)}
+            onClose={() => {
+              setEditing(null);
+              refresh();
+            }}
+          />
+        </Modal>
       )}
       {editingSetlist && (
         <div ref={editorBox}>

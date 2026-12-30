@@ -27,7 +27,15 @@ export interface RtpSessionOptions {
   name: string;
   port: number; // control port; data port is port + 1
   host?: string;
+  /** How often a peer is checked, and one this session invited is asked for its clock (10 s). */
+  syncIntervalMs?: number;
+  /** A peer this session invited, silent for this long, is gone (30 s: three clock exchanges missed). */
+  syncTimeoutMs?: number;
+  /** A peer that invited this session, silent for this long, is gone (90 s: its clock exchanges may be a minute apart). */
+  silenceTimeoutMs?: number;
 }
+
+export type RtpTiming = Pick<RtpSessionOptions, "syncIntervalMs" | "syncTimeoutMs" | "silenceTimeoutMs">;
 
 /** AppleMIDI timestamps are in 100 µs units. */
 const now100us = (): bigint => BigInt(Math.round(performance.now() * 10));
@@ -37,6 +45,9 @@ export class RtpMidiSession extends EventEmitter {
   private control!: Socket;
   private data!: Socket;
   private peers = new Map<number, Peer>();
+  /** Per peer: when it was last heard, and whether this session invited it (then this one runs the clock exchanges). */
+  private readonly life = new Map<number, { heard: number; invited: boolean }>();
+  private syncTimer: NodeJS.Timeout | undefined;
   private sequence = randomInt(0, 0xffff);
   private lastError: string | undefined;
   private pendingInvites = new Map<number, { resolve: (p: Peer) => void; reject: (e: Error) => void; stage: "control" | "data"; address: string; port: number }>();
@@ -66,6 +77,8 @@ export class RtpMidiSession extends EventEmitter {
         }
         await bindUdp(this.data, port + 1, host);
         this.watchErrors(this.data);
+        this.syncTimer = setInterval(() => this.checkPeers(), this.options.syncIntervalMs ?? 10_000);
+        this.syncTimer.unref();
         return port;
       } catch (err) {
         this.control.close();
@@ -87,14 +100,55 @@ export class RtpMidiSession extends EventEmitter {
     });
   }
 
-  stop(): void {
-    for (const peer of this.peers.values()) {
-      const by = encodeControl({ command: "BY", version: PROTOCOL_VERSION, token: 0, ssrc: this.ssrc, name: "" });
-      this.control.send(by, peer.controlPort, peer.address);
+  /**
+   * A machine asleep, crashed or unplugged says no BY: a peer silent too long is let go, as if it had said it. Those this
+   * session invited are asked for their clock, which any live one answers.
+   */
+  private checkPeers(): void {
+    const now = performance.now();
+    for (const peer of [...this.peers.values()]) {
+      const life = this.life.get(peer.ssrc);
+      if (!life) continue;
+      const limit = life.invited ? (this.options.syncTimeoutMs ?? 30_000) : (this.options.silenceTimeoutMs ?? 90_000);
+      if (now - life.heard > limit) this.bye(peer.ssrc);
+      else if (life.invited) this.data.send(encodeControl({ command: "CK", ssrc: this.ssrc, count: 0, timestamps: [now100us(), 0n, 0n] }), peer.dataPort, peer.address);
     }
+  }
+
+  private heard(ssrc: number): void {
+    const life = this.life.get(ssrc);
+    if (life) life.heard = performance.now();
+  }
+
+  /** A machine that restarted comes back under another SSRC: its former entry goes. */
+  private dropStale(address: string, controlPort: number, ssrc: number): void {
+    for (const peer of [...this.peers.values()]) {
+      if (peer.ssrc === ssrc || peer.address !== address || peer.controlPort !== controlPort) continue;
+      this.peers.delete(peer.ssrc);
+      this.life.delete(peer.ssrc);
+      this.emit("peerLeft", peer);
+    }
+  }
+
+  /**
+   * Ends every peer's session (BY) and closes. The socket closes only once each BY has left (closing right after `send`
+   * loses it): resolved then, the ports free again.
+   */
+  async stop(): Promise<void> {
+    if (this.syncTimer) clearInterval(this.syncTimer);
+    const { control, data } = this;
+    // nothing is heard any more while the BY leave: an invitation must not bring a peer back
+    control.removeAllListeners("message");
+    data.removeAllListeners("message");
+    const by = encodeControl({ command: "BY", version: PROTOCOL_VERSION, token: 0, ssrc: this.ssrc, name: "" });
+    const said = [...this.peers.values()].map(
+      (peer) => new Promise<void>((sent) => control.send(by, peer.controlPort, peer.address, () => sent())),
+    );
     this.peers.clear();
-    this.control.close();
-    this.data.close();
+    this.life.clear();
+    data.close();
+    await Promise.all(said);
+    await new Promise<void>((closed) => control.close(closed));
   }
 
   listPeers(): Peer[] {
@@ -107,6 +161,7 @@ export class RtpMidiSession extends EventEmitter {
     if (!peer) return;
     this.control.send(encodeControl({ command: "BY", version: PROTOCOL_VERSION, token: 0, ssrc: this.ssrc, name: "" }), peer.controlPort, peer.address);
     this.peers.delete(ssrc);
+    this.life.delete(ssrc);
     this.emit("peerLeft", peer);
   }
 
@@ -153,7 +208,9 @@ export class RtpMidiSession extends EventEmitter {
       case "IN": {
         // Responder: accept on the port the invitation came to.
         sock.send(encodeControl({ command: "OK", version: PROTOCOL_VERSION, token: p.token, ssrc: this.ssrc, name: this.options.name }), port, address);
+        if (via === "control") this.dropStale(address, port, p.ssrc);
         const existing = this.peers.get(p.ssrc);
+        this.life.set(p.ssrc, { heard: performance.now(), invited: this.life.get(p.ssrc)?.invited ?? false });
         const peer: Peer = existing ?? { name: p.name, address, controlPort: port, dataPort: port + 1, ssrc: p.ssrc };
         if (via === "control") peer.controlPort = port;
         else peer.dataPort = port;
@@ -171,7 +228,9 @@ export class RtpMidiSession extends EventEmitter {
         }
         this.pendingInvites.delete(p.token);
         const peer: Peer = { name: p.name, address: pending.address, controlPort: pending.port, dataPort: pending.port + 1, ssrc: p.ssrc };
+        this.dropStale(peer.address, peer.controlPort, p.ssrc);
         this.peers.set(p.ssrc, peer);
+        this.life.set(p.ssrc, { heard: performance.now(), invited: true });
         this.data.send(encodeControl({ command: "CK", ssrc: this.ssrc, count: 0, timestamps: [now100us(), 0n, 0n] }), peer.dataPort, peer.address);
         pending.resolve(peer);
         this.emit("peer", peer);
@@ -186,10 +245,12 @@ export class RtpMidiSession extends EventEmitter {
       case "BY": {
         const peer = this.peers.get(p.ssrc);
         this.peers.delete(p.ssrc);
+        this.life.delete(p.ssrc);
         if (peer) this.emit("peerLeft", peer);
         return;
       }
       case "CK": {
+        this.heard(p.ssrc);
         const [t1, t2] = p.timestamps;
         if (p.count === 0) {
           this.data.send(encodeControl({ command: "CK", ssrc: this.ssrc, count: 1, timestamps: [t1, now100us(), 0n] }), port, address);
@@ -212,6 +273,7 @@ export class RtpMidiSession extends EventEmitter {
     }
     const packet = decodeRtpMidi(msg);
     if (!packet || !this.peers.has(packet.ssrc)) return;
+    this.heard(packet.ssrc);
     for (const m of packet.messages) this.emit("midi", m, packet.ssrc);
   }
 }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { cmd } from "../api";
+import { can, cmd, type Role } from "../api";
 import { useT } from "../i18n-context";
+import { OscAccess } from "../components/OscAccess";
 
 interface Route {
   address: string;
@@ -13,7 +14,7 @@ interface Route {
 const TABLE = "\u0000table";
 
 /** OSC explorer (docs/specs/midi.md): every address with its parameters, searchable, one-click copy. */
-export function OscPage(): ReactElement {
+export function OscPage({ role }: { role: Role }): ReactElement {
   const t = useT();
   const [routes, setRoutes] = useState<Route[]>([]);
   const [query, setQuery] = useState("");
@@ -40,6 +41,7 @@ export function OscPage(): ReactElement {
   };
   return (
     <div className="osc">
+      {can(role, "auth:admin") && <OscAccess />}
       <section className="bar">
         <input className="search" type="search" aria-label={t.search} placeholder={t.search} value={query} onChange={(e) => setQuery(e.target.value)} />
         <button onClick={exportTable}>{t.copyTable}</button>

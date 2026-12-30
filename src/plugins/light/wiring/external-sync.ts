@@ -205,10 +205,13 @@ export class ExternalSync {
     return true;
   }
 
-  /** The DJ's pad shows what plays: a look started or stopped elsewhere lights or darkens its button. */
-  private syncOs2lFeedback(): void {
+  /**
+   * The DJ's pad shows what plays: a look started or stopped elsewhere lights or darkens its button. Told after every
+   * command, and after a hand-over between looks (T59), which runs none.
+   */
+  syncOs2lFeedback(): void {
     for (const b of this.os2lButtons.values()) {
-      const on = this.deps.runtime.isActive(b.look);
+      const on = this.deps.runtime.isPlayingFor(b.look);
       if (on === b.on) continue;
       b.on = on;
       this.os2l.feedback(b.name, on, b.page);

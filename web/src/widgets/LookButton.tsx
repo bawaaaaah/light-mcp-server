@@ -21,11 +21,13 @@ export function LookButtonWidget({ w, env }: WidgetProps): ReactElement {
   const set = setOf(l.id);
   const title = [w.label ?? l.name, t.modes[w.mode ?? "latch"], ...(set ? [`${t.exclusiveSet}${t.colon} ${set.name}`] : []), ...tagsShown(env.knowledge, l.tags)].join(" · ");
   const go = () => void run("look.go", { id: l.id });
+  // lit, and stopped by a press, while what took its place through its hand-overs plays (T59)
+  const playing = l.active || l.standsFor === true;
   const marksShown = !edit && armed !== w.id; // the marks, and the badge's description they carry
-  const asksFirst = asksBeforeLaunch({ on: previewFirst, mode: w.mode, playing: l.active });
+  const asksFirst = asksBeforeLaunch({ on: previewFirst, mode: w.mode, playing });
   return (
     <button
-      className={`fill look ${l.active ? "on" : ""} ${l.danger ? "danger" : ""} ${armed === w.id ? "armed" : ""}`}
+      className={`fill look ${playing ? "on" : ""} ${l.danger ? "danger" : ""} ${armed === w.id ? "armed" : ""}`}
       title={hoverPeek.shows(l.id) ? undefined : title /* the whole name: a long one is cut on the button */}
       {...(marksShown && l.partialKind ? { "aria-describedby": kindHelpId(w.id) } : {})}
       {...hoverPeek.bind(l.id, title)}
@@ -33,7 +35,7 @@ export function LookButtonWidget({ w, env }: WidgetProps): ReactElement {
       onPointerDown={() => previewFirst && !edit && warmPeek(l.id)}
       {...press(
         w.mode ?? "latch",
-        l.active,
+        playing,
         asksFirst ? () => env.preview({ id: l.id, name: w.label ?? l.name, fire: go }) : go,
         () => void run("look.stop", { id: l.id }),
         // the preview takes the place of the two presses of « À confirmer »: not asked twice

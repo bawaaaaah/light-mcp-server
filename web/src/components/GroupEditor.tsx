@@ -88,7 +88,9 @@ export function GroupEditor({ initial, existing, onClose }: { initial: GroupDraf
   const dosedAtOpen = useRef<string[]>([]);
   const [error, setError] = useState("");
   const isNew = !initial.id;
-  const id = isNew ? uniqueId(slug(g.name, "groupe"), existing) : g.id;
+  /** The id a new group was saved under: a save that failed afterwards (a fader) writes the same group again, never a second one. */
+  const [savedId, setSavedId] = useState(initial.id);
+  const id = savedId || uniqueId(slug(g.name, "groupe"), existing);
 
   useEffect(() => {
     void cmd<Patched[]>("venue.fixture.list").then((list) => setFixtures(byAddress(list)));
@@ -115,15 +117,29 @@ export function GroupEditor({ initial, existing, onClose }: { initial: GroupDraf
     close: onClose,
   });
   const members = (k: keyof GroupDraft["members"], ids: string[]) => setG({ ...g, members: { ...g.members, [k]: ids } });
-  const save = () => {
+  const save = async () => {
     if (!g.name.trim()) return setError(t.nameRequired);
     // the faders ticked now dosed by this DCA, the ones unticked no longer (without a DCA, by none)
     const wanted = (f: { id: string }) => Boolean(g.master) && dosed.includes(f.id);
     const changed = faders.filter((f) => wanted(f) !== (f.dca === id));
-    return cmd("group.put", { group: { ...g, id } })
-      .then(() => Promise.all(changed.map((f) => cmd("fader.put", { fader: { ...f, dca: wanted(f) ? id : undefined } }))))
-      .then(onClose)
-      .catch((e: Error) => setError(e.message));
+    try {
+      // the DCA's level and mute, and the faders' levels, are live: read again, never written back as the editor opened them
+      const live = savedId ? (await cmd<GroupDraft[]>("group.list")).find((x) => x.id === savedId)?.master : undefined;
+      await cmd("group.put", { group: { ...g, id, ...(g.master && live ? { master: { ...g.master, level: live.level, mute: live.mute } } : {}) } });
+      setSavedId(id);
+      if (changed.length) {
+        const now = await cmd<(Named & { dca?: string })[]>("fader.list");
+        await Promise.all(
+          changed.flatMap((f) => {
+            const fresh = now.find((x) => x.id === f.id);
+            return fresh ? [cmd("fader.put", { fader: { ...fresh, dca: wanted(f) ? id : undefined } })] : []; // one deleted meanwhile is not brought back
+          }),
+        );
+      }
+      onClose();
+    } catch (e) {
+      setError((e as Error).message);
+    }
   };
 
   return (
@@ -174,7 +190,7 @@ export function GroupEditor({ initial, existing, onClose }: { initial: GroupDraf
       {!isNew && <GroupLock group={initial.id} edited={JSON.stringify(g.members) !== JSON.stringify(initial.members)} onError={setError} />}
       <textarea placeholder={t.notes} value={g.notes ?? ""} onChange={(e) => setG({ ...g, notes: e.target.value || undefined })} />
       <EditorActions
-        onSave={() => void track(Promise.resolve(save()))}
+        onSave={() => void track(save())}
         saveDisabled={saving}
         onClose={requestClose}
         closeDisabled={saving}

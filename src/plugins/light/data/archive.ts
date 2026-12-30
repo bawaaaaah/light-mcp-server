@@ -248,13 +248,15 @@ export function diffFolder(dir: string, files: Record<string, string>): FolderDi
  * `backupDir`. The archive carries JSON only: the folder's other files (a venue's own .qxf
  * definitions in `fixture-definitions/`) are not its to remove and are put back.
  */
-export function restoreFolder(dir: string, files: Record<string, string>, backupDir: string): void {
+export function restoreFolder(dir: string, files: Record<string, string>, backupDir: string, backedUp?: (existed: boolean) => void): void {
   const kept = filesOf(dir, false);
-  if (existsSync(dir)) {
+  const existed = existsSync(dir);
+  if (existed) {
     mkdirSync(path.dirname(backupDir), { recursive: true });
     cpSync(dir, backupDir, { recursive: true });
-    rmSync(dir, { recursive: true, force: true });
   }
+  backedUp?.(existed); // the copy is whole: from here a failure can be undone from it
+  if (existed) rmSync(dir, { recursive: true, force: true });
   for (const [rel, text] of Object.entries(files)) {
     const target = path.join(dir, rel);
     if (!target.startsWith(path.resolve(dir) + path.sep)) throw new Error(say(`chemin interdit : ${rel}`, `forbidden path: ${rel}`));
@@ -319,6 +321,33 @@ export interface RestoreTargets {
   machineIntentions?: () => MachineIntention[];
   /** The JSON this machine would pack for a colour preset of its personal library, if it has it (T41). */
   machineColour?: (id: string) => string | undefined;
+  /**
+   * Why this machine would not load a file of the archive (its schema, its id); undefined when it would.
+   * `fatal`: restoring it would leave the show or venue unable to load at all.
+   */
+  fileIssue?: (part: "show" | "venue", path: string, value: unknown) => { why: string; fatal: boolean } | undefined;
+}
+
+/**
+ * Checked before anything is touched. Refuses an archive that could not be written or would not open. An object
+ * alone that would not load does not refuse it (this server packs such files as they are on disk, and must be able
+ * to restore its own backups): it is written back as it was, not loaded, and returned here to be said.
+ */
+function checkArchiveContent(content: ArchiveContent, t: RestoreTargets): string[] {
+  const fatal: string[] = [];
+  const notLoaded: string[] = [];
+  for (const part of ["show", "venue"] as const) {
+    const files = content[part];
+    for (const [rel, text] of Object.entries(files)) {
+      const names = rel.split("/");
+      const inside = names.some((_, i) => i > 0 && Object.hasOwn(files, names.slice(0, i).join("/")));
+      const wrong = inside ? { why: say("à la fois un fichier et un dossier", "both a file and a folder"), fatal: true } : t.fileIssue?.(part, rel, JSON.parse(text));
+      if (wrong) (wrong.fatal ? fatal : notLoaded).push(`${part}/${rel} : ${wrong.why}`);
+    }
+  }
+  if (!fatal.length) return notLoaded;
+  const shown = fatal.slice(0, 5).join(" ; ") + (fatal.length > 5 ? ` (+${fatal.length - 5})` : "");
+  throw new Error(say(`archive refusée, rien n'est restauré : ${shown}`, `archive refused, nothing is restored: ${shown}`));
 }
 
 /** The colour presets the packing machine copied into the show part (manifest `colours`, T41); only its strings count. */
@@ -379,6 +408,8 @@ export interface RestorePreview {
   intentionTwins: IntentionTwin[];
   /** Colour presets of the packing machine this one has as they are in its personal library: left there, not copied into the show (T41). */
   coloursKnown: { id: string; name: string }[];
+  /** Files restored as they are but that would not be loaded (schema, id), each with why. */
+  notLoaded?: string[];
 }
 
 export interface CollectionCount {
@@ -408,6 +439,7 @@ function withPinnedSettings(diff: FolderDiff, files: Record<string, string>, t: 
 
 /** What restoring would change, definitions included. Writes nothing. The one function behind HTTP, commands, CLI and SDK previews. */
 export function previewRestore(content: ArchiveContent, t: RestoreTargets, policy: FixturePolicy = "missing"): RestorePreview {
+  const notLoaded = checkArchiveContent(content, t);
   const plan = planFixtures(content.fixtures, content.rejectedFixtures, t.definitionDirs, t.fixturesDir, content.invalidFixtures);
   const store = new GoboImageStore(t.dataRoot ?? path.dirname(t.fixturesDir));
   const gobos = planRestoreGobos(plan, policy, content.gobos ?? {}, store);
@@ -424,6 +456,7 @@ export function previewRestore(content: ArchiveContent, t: RestoreTargets, polic
     intentionsKnown: known,
     intentionTwins: intentionTwins(files, t.machineIntentions?.() ?? [], listedIntentions(content.manifest)),
     coloursKnown,
+    ...(notLoaded.length ? { notLoaded } : {}),
   };
 }
 
@@ -433,6 +466,8 @@ export interface RestoreResult {
   gobos?: GoboRestoreSummary;
   /** Folder (under backups) holding the copies of what was replaced. */
   backup: string;
+  /** Files restored as they are but not loaded (schema, id), each with why. */
+  notLoaded?: string[];
 }
 
 /**
@@ -444,6 +479,7 @@ export interface RestoreResult {
 export function applyRestore(content: ArchiveContent, t: RestoreTargets, policy: FixturePolicy, backups: string, keepMachine: readonly string[] = [], runtime?: { beforeWrite(): void; reload(): void }): RestoreResult {
   // Acquire before restoring any show/venue object: a busy definition writer must leave the whole archive untouched.
   return withDefinitionLocks(t.definitionDirs.concat(t.fixturesDir), false, () => {
+    const notLoaded = checkArchiveContent(content, t);
     const plan = planFixtures(content.fixtures, content.rejectedFixtures, t.definitionDirs, t.fixturesDir, content.invalidFixtures);
     const blobs = content.gobos ?? {};
     checkArchiveGobos(content.manifest.gobos, blobs, Object.values(content.fixtures));
@@ -451,18 +487,27 @@ export function applyRestore(content: ArchiveContent, t: RestoreTargets, policy:
     const gobos = planRestoreGobos(plan, policy, blobs, store);
     applyRestoreGobos(gobos, blobs, store);
     runtime?.beforeWrite();
+    // all or nothing: the folders already replaced are put back from their copies when a later write fails
+    const replaced: { dir: string; copy: string; existed: boolean }[] = [];
+    const replace = (dir: string, files: Record<string, string>, copy: string) => restoreFolder(dir, files, copy, (existed) => replaced.push({ dir, copy, existed }));
     try {
       if (Object.keys(content.show).length) {
         const { show } = showToRestore(content, t);
         // a twin of one of this machine's (T15b): the archive's copy, unless this machine's is kept
         const files = keepMachine.length ? keepMachineTwins(show, intentionTwins(show, t.machineIntentions?.() ?? [], listedIntentions(content.manifest)), keepMachine) : show;
-        restoreFolder(t.showDir, files, path.join(backups, "show"));
+        replace(t.showDir, files, path.join(backups, "show"));
         pinShowVenue(t.showDir, t.venueId); // the show stays on the venue it was restored with
       }
       // the venue's own definitions (fixture-definitions/) are not JSON: restoreFolder keeps them
-      if (Object.keys(content.venue).length) restoreFolder(t.venueDir, content.venue, path.join(backups, "venue"));
+      if (Object.keys(content.venue).length) replace(t.venueDir, content.venue, path.join(backups, "venue"));
       const fixtures = applyFixtures(plan, policy, backups);
-      return { files: { show: Object.keys(content.show).length, venue: Object.keys(content.venue).length }, fixtures, ...(gobos ? { gobos } : {}), backup: path.basename(backups) };
+      return { files: { show: Object.keys(content.show).length, venue: Object.keys(content.venue).length }, fixtures, ...(gobos ? { gobos } : {}), backup: path.basename(backups), ...(notLoaded.length ? { notLoaded } : {}) };
+    } catch (error) {
+      for (const { dir, copy, existed } of replaced) {
+        rmSync(dir, { recursive: true, force: true });
+        if (existed) cpSync(copy, dir, { recursive: true });
+      }
+      throw error;
     } finally { runtime?.reload(); }
   });
 }

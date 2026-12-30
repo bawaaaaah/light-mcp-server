@@ -284,7 +284,12 @@ export class MidiWiring {
     const out: number[][] = [];
     for (const m of mapper.list()) {
       const target = argText(m.on.args.id);
-      if (m.on.command === "look.go") out.push(...mapper.syncState(m.id, runtime.isActive(target)));
+      // a switch (its next press depends on its state) is on when the desk is as its `on` command leaves it
+      const latching = m.mode !== "trigger" && (m.mode !== "momentary" || m.input.type === "programchange");
+      if (latching && m.on.command === "blackout") out.push(...mapper.syncState(m.id, this.deps.engine.isBlackout() === (m.on.args.on ?? true)));
+      else if (latching && m.on.command === "group.mute") out.push(...mapper.syncState(m.id, (runtime.groups.get(target)?.master?.mute ?? false) === m.on.args.mute));
+      else if (latching && m.on.command === "group.flash") out.push(...mapper.syncState(m.id, runtime.isFlashing(target) === m.on.args.on));
+      else if (m.on.command === "look.go") out.push(...mapper.syncState(m.id, runtime.isPlayingFor(target)));
       else if (m.on.command === "motion.freeze") out.push(...mapper.syncState(m.id, frozenFor(runtime, m.on.args)));
       else if (m.on.command === "group.level") {
         const g = runtime.groups.get(target);
@@ -316,10 +321,13 @@ export class MidiWiring {
    * goes to the monitor and the journal: a note that « did not work » shows why.
    */
   private onMessage(m: HubMessage): void {
-    const { engine, runtime, mapper, tempo, publish } = this.deps;
+    const { engine, runtime, mapper, tempo, publish, config } = this.deps;
     const started = performance.now();
-    tempo.handleMidi(m.msg, `${m.port}\u0000${m.peer ?? m.client ?? ""}`);
     const t = m.msg.type;
+    const midi = config.get();
+    // the profile's clock input, when one is named, is the only one heard; among the heard the tempo follows one at a time
+    const clockInput = midi.profiles[midi.active]?.clockInput?.toLowerCase();
+    if (!clockInput || m.port.toLowerCase().includes(clockInput)) tempo.handleMidi(m.msg, `${m.port}\u0000${m.peer ?? m.client ?? ""}`);
     // a transport restart on this port rearms its wheels (mapper.handle answers it with nothing to do); the tempo is above
     if (t === "start" || t === "continue" || t === "songposition") mapper.handle(m.msg, m.port, m.client);
     if (t === "clock" || t === "start" || t === "stop" || t === "continue" || t === "songposition") return;

@@ -589,7 +589,7 @@ describe("server end to end", function () {
       expect(running.light.engine.isBlackout()).to.equal(false);
       expect((await status()).inputs.find((input) => input.name === "RTP · DAW")?.lastMessageAt).to.be.a("number");
     } finally {
-      daw.stop();
+      await daw.stop();
     }
   });
 

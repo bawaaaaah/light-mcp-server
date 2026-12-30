@@ -27,6 +27,15 @@ export function canvasPass(e: unknown): { shared: true } | { force: true } {
 }
 
 /**
+ * A look restored or taken back without the looks it names (deleted since, `missingLooks`): they are offered too.
+ */
+export async function offerMissingLooks(t: Texts, result: unknown, said: (reply: unknown) => void = () => undefined): Promise<void> {
+  const missing = (result as { missingLooks?: { id: string; name: string; stamp: string }[] } | undefined)?.missingLooks;
+  if (!missing?.length || !(await askConfirm(t, t.restoreAlsoLooks.replace("{names}", () => missing.map((l) => quoted(t, l.name)).join(", ")), { yes: t.restoreAlsoYes, no: t.restoreAlsoNo }))) return;
+  for (const look of missing) said(await cmd("history.restore", { collection: "looks", id: look.id, stamp: look.stamp }));
+}
+
+/**
  * Puts a version back (history.restore). A canvas put back is checked as any canvas put (looks of exact
  * steps that would no longer line up, a shared venue): the refusal is said, and passed on a yes.
  */
@@ -36,14 +45,21 @@ export async function restoreVersion(args: { collection: Versioned; id: string; 
     const warning = (r as { warning?: unknown } | undefined)?.warning;
     if (typeof warning === "string" && warning) onWarning?.(warning);
   };
+  let result: unknown;
   try {
-    said(await cmd("history.restore", args));
+    result = await cmd("history.restore", args);
   } catch (e) {
     const question = canvasQuestion(t, e);
     if (question === undefined) throw e;
     if (!(await askConfirm(t, question))) return false;
-    said(await cmd("history.restore", { ...args, ...canvasPass(e) }));
+    result = await cmd("history.restore", { ...args, ...canvasPass(e) });
   }
+  said(result);
+  // the version is back whatever happens to the offer: its failure is a warning, the screen is still read again
+  await offerMissingLooks(t, result, said).catch((e: Error) => {
+    if (!onWarning) throw e;
+    onWarning(e.message);
+  });
   return true;
 }
 

@@ -4,6 +4,8 @@ Liste de travail issue des notes prises en utilisant le logiciel (2026-11-07), p
 Pour reprendre ce chantier avec une IA : voir [plan-agent.md](plan-agent.md).
 
 Les décisions de conception qui en sortiront vont dans [decisions.md](decisions.md) **et** dans la spec concernée.
+**2026-12-29 : revue complète des bugs** (branche `fix/review-bugs`, décisions du même jour). Restent : le démarrage sur un show au fichier tronqué échoue ; les définitions ne sont pas annulées par une restauration refusée ; le délai des pairs RTP (30 et 90 s) est à essayer avec un vrai logiciel ; zones non relues : moteur de mouvement, lieu, éditeur de look, canevas, bibliothèque, import, réglages, passkeys, CLI.
+
 Légende : 🔴 bloquant pour jouer · 🟠 important · 🟡 confort · ⚪ plus tard. « ◐ » = déjà en partie fait.
 
 ## 🟠 Convertir les dernières confirmations natives (décision du 2026-11-25)
@@ -553,6 +555,14 @@ Note : la **priorité entre couches de mouvement** (T25) et le **sous-look parta
 - **À trancher à l'attaque** (décisions à noter dans `decisions.md` + la spec) : une position porte **une lyre, un groupe ou toutes** ; ce que fait le rappel pendant qu'un look tourne ; les **plages pan/tilt** différentes (une position ne s'applique qu'aux lyres qui la couvrent) ; une position **périmée** après un déplacement ou une recalibration de lyre (T8).
 - **Interface** : partout où l'on choisit une position nommée — l'**éditeur de look** (référence du mouvement), le **panneau de la lyre sélectionnée** (rappel rapide) et le **Live** — le choix se fait dans une **liste déroulante avec recherche**, pas un `<select>` qui déborde dès qu'il y a beaucoup de positions. L'application n'a pas de combobox aujourd'hui : à créer à cette occasion (ou `<datalist>` natif, cf. le champ dossier du T17).
 - **Rang** : moyen-dur. **Phase 3-4** — l'enregistrement et le rappel d'une position (une lyre seule) est de la phase 3 ; la **référence dans les touches au modèle des looks** (T25 conçoit la couche Mouvement). S'articule avec T24 (la **cible** 3D est pilotée en continu, la position nommée est **statique** — complémentaires), T8, T27 et T28.
+
+### ✅ T59 — Enchaîner un look à un autre après N cycles ou un temps donné (demandé le 2026-12-19)
+- **Besoin** : un look peut lancer **un autre look à sa place** après un nombre de cycles, de secondes ou de temps, pour jouer une montée une ou plusieurs fois puis arriver sur un look stationnaire qui boucle. Séquentiel (A puis B), à ne pas confondre avec les sous-looks (simultanés).
+- **Proposition** : champ optionnel `then: { look, after: { cycles | seconds | beats } }` sur le look ; `advanceChains` en début de `render` relance par `launchRoot` (fondus, groupes exclusifs et règles réutilisés) ; cycles A → B → A permis (durée minimale d'un maillon) ; compteur remis à zéro seulement après un arrêt puis un nouveau lancement, et au rappel d'un instantané.
+- **Plan** : `docs/plans/T59-enchainement-de-looks.md` (dossier non suivi) ; décisions du 2026-12-21 dans `decisions.md` et la spec. **Rang** : M à L, 4 lots.
+- **Fait (2026-12-21, branche `feat/t59-look-chain`)** : champ `then` (schéma, `look-chain.ts` pur, écriture, références, « Vérifier le show »), `advanceChains` dans `render` (compteur remis à zéro après un arrêt puis un lancement, règles contrôlées une fois au départ, chaîne comprise), éditeur « Ensuite », marque « ⇢ suivant » sur les boutons, événement `look.handover` pour rafraîchir Live. **Pas de décompte** sur le bouton (l'écran ne relit que sur événement). Tests : `look-chain`, `look-chain-runtime`, UI `look-chain.spec.ts`.
+- **Après revues (2026-12-29)** : un fader de playback suspend le passage, `look.stop` du look de départ arrête son successeur, un suivant changé en cours de jeu est contrôlé à son tour ; détails dans la spec.
+- **Fait (2026-12-29, seconde revue)** : restauration malgré un lien cassé avec proposition de restaurer les looks supprimés, avertissement des sous-looks sautés, nouvel essai au relancement, fader levé après le lancement, Panic répété, rappel non bloqué par une règle d'un look suivant, boutons de l'interface allumés comme ceux des contrôleurs, délai très court enregistrable.
 
 ## 🟡 Installation
 

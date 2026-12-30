@@ -5,6 +5,7 @@ import type { ScopedConfigStore } from "../../core/config-store.js";
 import { MidiProfileSchema, PortLossSchema, WebMidiRelaySchema } from "./commands/midi-commands.js";
 import type { WebMidiRelayPolicy } from "./midi/relay-limits.js";
 import { portPath } from "./output/dmx-usb.js";
+import { OscLevelSchema, OscPeerSchema } from "./osc/access.js";
 import { MAX_ARTNET_PORT_ADDRESS } from "../../core/input-limits.js";
 
 const RouteSchema = z.object({
@@ -55,7 +56,7 @@ export const LightConfigSchema = z.object({
       webMidiRelay: WebMidiRelaySchema,
     })
     .prefault({}),
-  osc: z.object({ enabled: z.boolean().default(true), port: z.number().int().min(0).max(65535).default(9000), allow: z.array(z.string()).default([]) }).prefault({}),
+  osc: z.object({ enabled: z.boolean().default(true), port: z.number().int().min(0).max(65535).default(9000), allow: z.array(z.string()).default([]), level: OscLevelSchema.default("play"), peers: z.array(OscPeerSchema).default([]) }).prefault({}),
   /** DJ software (VirtualDJ…) over OS2L: TCP, any DJ computer of the network unless `allow` names some, as for OSC. */
   os2l: z
     .object({

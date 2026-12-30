@@ -14,6 +14,8 @@ import { colorStepSyncIssue, type Look } from "../show/model.js";
 import { deltaE, LOW_CONTRAST } from "../knowledge/knowledge.js";
 import { AMBIANCE, duplicateLabels, embeddedIntentions, originWord, refKey, resolveIntention, strictHint, type IntentionEntry, type ResolvedIntention } from "../knowledge/intentions.js";
 import { intentionUsesByKey } from "../show/references.js";
+import { chainClock, chainDelaySeconds, MIN_CHAIN_SECONDS } from "../show/look-chain.js";
+import { chainIssueMessage } from "../show/look-chain-messages.js";
 import { subLookDescendants, subLookExclusiveIssues, subLookGraphIssues, subLookIssueMessage } from "../show/sub-looks.js";
 import { flashesPerSecond, MAX_FLASHES_PER_SECOND } from "../show/flashes.js";
 import { applyRules, ruleApplies } from "../rules/rules.js";
@@ -68,6 +70,12 @@ export function registerShowLint(reg: CommandRegistry, { runtime, songs, mapping
       for (const loadError of runtime.store.loadErrors.filter((message) => message.startsWith("looks/"))) {
         err("looks", say(`fichier de look ignoré, illisible : ${loadError}`, `look file left out, unreadable: ${loadError}`));
       }
+      // the other objects left out of the show and its venue (looks above, intentions with their own check)
+      const otherFiles = [
+        ...runtime.store.loadErrors.filter((message) => !/^(looks|intentions)\//.test(message)),
+        ...runtime.venue.store.loadErrors.filter((message) => /^(fixtures|canvases|zones|rules|models|aliases)\//.test(message)),
+      ];
+      for (const loadError of otherFiles) err("fichiers", say(`fichier ignoré : ${loadError}`, `file left out: ${loadError}`));
       for (const l of looks) {
         const syncIssue = colorStepSyncIssue(l);
         if (syncIssue) err(`look ${l.id}`, syncIssue);
@@ -81,6 +89,28 @@ export function registerShowLint(reg: CommandRegistry, { runtime, songs, mapping
           if (!child) continue;
           if (child.technique.kind === "aucune" && !child.move && !child.channels && !child.subLooks?.length) {
             warn(`look ${l.id}`, say(`le sous-look « ${child.name} » n'a aucun effet`, `sub-look “${child.name}” has no effect`));
+          }
+        }
+        if (l.then) {
+          const next = looksById.get(l.then.look);
+          if (l.then.look === l.id) err(`look ${l.id}`, chainIssueMessage({ kind: "self", look: l.id }));
+          else if (!next) err(`look ${l.id}`, chainIssueMessage({ kind: "missing", look: l.id, target: l.then.look }));
+          else if (!l.danger && next.danger) warn(`look ${l.id}`, say(`s'enchaîne sur le look « ${next.name} » marqué dangereux`, `hands over to look “${next.name}” marked dangerous`));
+          if (next && next.manualOnly && !l.manualOnly) warn(`look ${l.id}`, say(`s'enchaîne sur le look « ${next.name} » en manuel seulement : le passage échoue si « ${l.name} » est lancé automatiquement`, `hands over to manual-only look “${next.name}”: the hand-over fails when “${l.name}” is launched automatically`));
+          if (looks.some((p) => p.subLooks?.some((link) => link.look === l.id))) warn(`look ${l.id}`, say("tenu comme sous-look par un autre look : son enchaînement est ignoré quand il est tenu", "held as a sub-look by another look: its hand-over is ignored while held"));
+          const fader = runtime.groups.list().find((g) => g.playback && g.presets.included.includes(l.id));
+          if (fader) warn(`look ${l.id}`, say(`dosé par le fader « ${fader.name} » : son enchaînement est ignoré tant que le fader le tient`, `dosed by fader “${fader.name}”: its hand-over is ignored while the fader holds it`));
+          const canvas = runtime.venue.canvases.get(l.canvas);
+          let stepCount: number | undefined;
+          try {
+            stepCount = canvas ? runtime.stepsOf(l, canvas).length : undefined;
+          } catch {
+            stepCount = undefined; // an unknown palette is reported below
+          }
+          if (stepCount !== undefined) {
+            if (chainClock(l, stepCount) === undefined) err(`look ${l.id}`, chainIssueMessage({ kind: "no-move", look: l.id }));
+            const seconds = chainDelaySeconds(l, stepCount, runtime.tempoBpm());
+            if (seconds !== undefined && seconds < MIN_CHAIN_SECONDS) warn(`look ${l.id}`, say(`l'enchaînement bascule en ${seconds.toFixed(2)} s, moins de ${MIN_CHAIN_SECONDS} s`, `the hand-over comes after ${seconds.toFixed(2)} s, under ${MIN_CHAIN_SECONDS} s`));
           }
         }
         if (!runtime.venue.canvases.get(l.canvas)) err(`look ${l.id}`, say(`canevas inconnu ${l.canvas}`, `unknown canvas ${l.canvas}`));

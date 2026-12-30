@@ -59,6 +59,20 @@ export const SubLookSchema = z.object({
 });
 export type SubLook = z.infer<typeof SubLookSchema>;
 
+/**
+ * When a look hands over to another (T59, docs/specs/engine-effects-timing.md, « Enchaînement de looks »): after a number of
+ * cycles of its steps or of its move (`of`; absent: the steps when there are several, else the move), after seconds, or
+ * after beats. The next look takes its place, as a direct launch would.
+ */
+export const ChainAfterSchema = z.union([
+  z.strictObject({ cycles: z.number().min(0.25).max(100_000), of: z.enum(["steps", "move"]).optional() }),
+  z.strictObject({ seconds: z.number().positive().max(86_400) }),
+  z.strictObject({ beats: z.number().positive().max(100_000) }),
+]);
+export const ChainSchema = z.strictObject({ look: z.string().min(1), after: ChainAfterSchema });
+export type ChainAfter = z.infer<typeof ChainAfterSchema>;
+export type Chain = z.infer<typeof ChainSchema>;
+
 export const LookSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -88,6 +102,8 @@ export const LookSchema = z.object({
   fixtureColour: z.record(z.string().min(1), z.enum(["off", "others"])).optional(),
   /** Looks started and stopped with this one. The settings apply to this link only. */
   subLooks: z.array(SubLookSchema).max(MAX_SUB_LOOKS).optional(),
+  /** The look that takes this one's place after a number of cycles or a time (T59). */
+  then: ChainSchema.optional(),
   /** Mirrored composition (paint the left half, fold it); default: the canvas topology. */
   mirror: z.boolean().optional(),
   /** Section safety flags (docs/specs/rules-limits.md). */

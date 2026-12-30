@@ -55,6 +55,22 @@ function writeAtomic(path: string, text: string): void {
   renameSync(tmp, path);
 }
 
+/** An id names its file (put writes `<id>.json`, delete removes it): one read from disk must be a plain id and match. */
+function idIssue(id: string, file: string): string | undefined {
+  if (!ID_RE.test(id)) return say(`identifiant invalide : « ${id} », objet non chargé`, `invalid id: “${id}”, object not loaded`);
+  if (file !== `${id}.json`) return say(`le fichier ne porte pas le nom de son identifiant « ${id} », objet non chargé`, `the file is not named after its id “${id}”, object not loaded`);
+  return undefined;
+}
+
+/** A file's JSON; a damaged one is named in the error. */
+function readJson(path: string, label: string): unknown {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    throw new Error(say(`fichier illisible : ${label} (${(error as Error).message})`, `unreadable file: ${label} (${(error as Error).message})`), { cause: error });
+  }
+}
+
 export interface ChangeEvent {
   collection: string;
   id: string;
@@ -99,13 +115,25 @@ export class Collection<T extends { id: string }> {
     const dir = join(store.root, name);
     if (!existsSync(dir)) return;
     for (const file of readdirSync(dir).filter((f) => f.endsWith(".json")).sort()) {
-      const parsed = schema.safeParse(JSON.parse(readFileSync(join(dir, file), "utf8")));
+      const parsed = schema.safeParse(readJson(join(dir, file), `${name}/${file}`));
       if (!parsed.success) {
         store.loadErrors.push(`${name}/${file} : ${parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`);
         continue;
       }
+      const wrong = idIssue(parsed.data.id, file);
+      if (wrong) {
+        store.loadErrors.push(`${name}/${file} : ${wrong}`);
+        continue;
+      }
       this.items.set(parsed.data.id, parsed.data);
     }
+  }
+
+  /** Why `value`, found in `file` of this collection, would not load; undefined when it would. */
+  fileIssue(value: unknown, file: string): string | undefined {
+    const parsed = this.schema.safeParse(value);
+    if (!parsed.success) return parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ");
+    return idIssue(parsed.data.id, file);
   }
 
   get(id: string): T | undefined {
@@ -295,9 +323,33 @@ export class FolderStore {
     return this.rootDir;
   }
 
-  /** Points the store at another folder (another show or venue) and reads it. */
+  /** Throws, naming the file, when a folder holds one that would stop its loading. Reads only. */
+  assertReadable(root: string): void {
+    for (const name of this.collections.keys()) {
+      const dir = join(root, name);
+      if (!existsSync(dir)) continue;
+      for (const file of readdirSync(dir).filter((f) => f.endsWith(".json"))) readJson(join(dir, file), `${name}/${file}`);
+    }
+  }
+
+  /**
+   * Why a file of an open collection would not load (`path` is `<collection>/<file>.json`); files of no collection pass.
+   * `fatal`: it would stop the whole folder from loading (a folder where a file is read), not only its own object.
+   */
+  fileIssue(path: string, value: unknown): { why: string; fatal: boolean } | undefined {
+    const [name, file, ...deeper] = path.split("/");
+    const collection = file === undefined ? undefined : this.collections.get(name!);
+    if (!collection) return undefined;
+    if (deeper.length) return file!.endsWith(".json") ? { why: say("dossier à la place d'un fichier", "a folder where a file is expected"), fatal: true } : undefined;
+    if (!file!.endsWith(".json")) return undefined;
+    const why = collection.fileIssue(value, file!);
+    return why === undefined ? undefined : { why, fatal: false };
+  }
+
+  /** Points the store at another folder (another show or venue) and reads it; a folder that does not read changes nothing. */
   retarget(root: string, backupRoot?: string): void {
     this.assertAvailable();
+    this.assertReadable(root);
     this.flushLive();
     this.rootDir = root;
     this.backupRoot = backupRoot;

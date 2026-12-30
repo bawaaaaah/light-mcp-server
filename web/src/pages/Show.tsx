@@ -3,6 +3,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSPr
 import { cmd } from "../api";
 import { useT } from "../i18n-context";
 import { useDomainEvents } from "../hooks/useTopic";
+import { dropReads, latestRead } from "../list-reads";
 import { usePointerCarry } from "../hooks/usePointerCarry";
 import { labelOf } from "../util";
 import { folderLabel, folderOf, foldersOf, inTree, withParents, withoutFolderTag } from "../../../src/plugins/light/show/folders.js";
@@ -149,8 +150,14 @@ export function ShowPage(): ReactElement {
   /** Fixture and channel names, to show what a channel fader drives instead of ids and offsets. */
   const [channelNames, setChannelNames] = useState<Record<string, { name: string; channels: string[] }>>({});
 
+  /** Only the latest read of the looks is applied: a late answer must not bring back an older list. */
+  const looksRead = useRef({ looks: 0, groups: 0, faders: 0, snapshots: 0, folders: 0 });
+  useEffect(() => {
+    const counters = looksRead.current;
+    return () => dropReads(counters);
+  }, []);
   const refresh = useCallback(() => {
-    void cmd<Look[]>("look.list", { brief: true }).then(setLooks).catch((e: Error) => setError(e.message));
+    latestRead(looksRead.current, "looks", () => cmd<Look[]>("look.list", { brief: true }), setLooks, { failures: { fail: (_list, message) => setError(message), drop: () => undefined } });
     void cmd<Group[]>("group.list").then(setGroups).catch(() => undefined);
     void cmd<ChannelFader[]>("fader.list").then(setFaders).catch(() => undefined);
     void cmd<Canvas[]>("venue.canvas.list").then((c) => {
@@ -387,14 +394,14 @@ export function ShowPage(): ReactElement {
         <div className="row look-heading">
           {folders.length > 0 && <span className="grip" aria-hidden />}
           <button
-            className={`look ${l.active ? "on" : ""}`}
+            className={`look ${l.active || l.standsFor ? "on" : ""}`}
             title={t.selectLooks}
             {...(l.partialKind ? { "aria-describedby": kindHelpId(l.id) } : {})}
             onClick={(e) => {
               if (pickClick(l, e)) return; // the click that ends a drag never comes here (the row's onClickCapture)
               // what the server says of the launch (a partial look that nothing lights, a conflict) is information, not an error
-              if (l.active) setNote(""); // stopped: what its launch said is stale
-              void run(l.active ? "look.stop" : "look.go", { id: l.id }).then((done) => !l.active && done && setNote(launchNotes(done as LookLaunch, t.subLooks).join(" · ")));
+              if (l.active || l.standsFor) setNote(""); // stopped: what its launch said is stale
+              void run(l.active || l.standsFor ? "look.stop" : "look.go", { id: l.id }).then((done) => !(l.active || l.standsFor) && done && setNote(launchNotes(done as LookLaunch, t.subLooks).join(" · ")));
             }}
           >
             {l.swatch && <span className="swatch-dot" style={{ background: l.swatch }} aria-hidden />}

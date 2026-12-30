@@ -26,6 +26,8 @@ type VenueChoice = "current" | "copy" | "new";
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
 
+const NOT_LOADED = "restore-not-loaded";
+
 /**
  * Shows and backups, as the File menu of a lighting console: open, new, duplicate (« Enregistrer
  * sous »), rename, delete, reset, and .lightshow backups kept on the server. Opening a show switches
@@ -52,10 +54,21 @@ export function FilesPage({ role }: { role: Role }): ReactElement {
     void cmd<BackupRow[]>("backup.list").then(setBackups).catch(() => undefined);
   };
   useEffect(load, [setError]);
+  // said after the reload a restored file asks for
+  useEffect(() => {
+    const list = sessionStorage.getItem(NOT_LOADED);
+    if (!list) return;
+    sessionStorage.removeItem(NOT_LOADED);
+    setMessage(note("warning", t.notLoadedFiles.replace("{list}", () => list)));
+  }, [t]);
   const act = (p: Promise<unknown>, done?: string) =>
     void p.then(
-      () => {
-        setDone(done ?? "");
+      (r) => {
+        // a restore writes back what will not load: said with its success
+        const notLoaded = (r as { notLoaded?: string[] } | undefined)?.notLoaded;
+        // files to repair: a warning, which stays until it is closed
+        if (notLoaded?.length) setMessage(note("warning", [done ?? "", t.notLoadedFiles.replace("{list}", () => notLoaded.join(" ; "))].filter(Boolean).join(" — ")));
+        else setDone(done ?? "");
         load();
       },
       (e: Error) => setError(e.message),
@@ -160,7 +173,14 @@ export function FilesPage({ role }: { role: Role }): ReactElement {
         )}
         <p className="hint">{t.archiveFileHelp}</p>
         <p className="hint">{t.autoBackupsHelp}</p>
-        <ArchiveButtons onError={setError} onInfo={setDone} onRestored={() => location.reload()} />
+        <ArchiveButtons
+          onError={setError}
+          onInfo={setDone}
+          onRestored={(notLoaded) => {
+            if (notLoaded?.length) sessionStorage.setItem(NOT_LOADED, notLoaded.join(" ; "));
+            location.reload();
+          }}
+        />
         {backups.length === 0 && <p className="hint">{t.noBackups}</p>}
         <table className="backups">
           <tbody>

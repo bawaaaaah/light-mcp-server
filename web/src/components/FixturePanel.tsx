@@ -14,6 +14,7 @@ import { can, cmd, type Role } from "../api";
 import { useMe } from "../app-context";
 import { useT } from "../i18n-context";
 import { useDomainEvents, useTopic } from "../hooks/useTopic";
+import { useThrottledSend } from "../hooks/useThrottledSend";
 import { rangeAt, type NamedRange } from "../fader-functions";
 import { quoted } from "../typography";
 import { stream } from "../ws";
@@ -165,6 +166,14 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channels, patch, byOffset]);
 
+  /** The levels on their way, by fader: one write on the wire at a time, so that a slow one never lands after a later one. */
+  const levelSend = useThrottledSend<Record<string, number>>(
+    async (pending) => {
+      for (const [id, level] of Object.entries(pending)) await cmd("fader.level", { id, level }).catch((e: Error) => onError(e.message));
+    },
+    { merge: (pending, next) => ({ ...pending, ...next }) },
+  );
+
   /** A channel's level: creates its fader on the first touch, from the level the fixture has now. */
   const setChannelLevel = (c: ChannelRow, level: number) => {
     if (fixture.absent || !patch) return;
@@ -184,7 +193,7 @@ export function FixturePanel({ fixture, onError, onClose }: { fixture: { id: str
     }
     const existing = byOffset.get(c.offset);
     if (existing) {
-      void cmd("fader.level", { id: existing.id, level }).catch((e: Error) => onError(e.message));
+      levelSend.send({ [existing.id]: level });
       return;
     }
     const wait: { pending?: number } = { pending: level };
