@@ -1,6 +1,6 @@
 import type { Browser, Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
-import { onceDialog } from "./dialogs.js";
+import { dismissQuestion, onceDialog } from "./dialogs.js";
 import { openPage } from "./nav.js";
 
 /**
@@ -279,13 +279,8 @@ test("T27: « Viser » aims at an aiming zone's point, Alt at the exact point; a
 
     // a rule scoped to the zone: deleting it says so, and deletes only on that yes
     await api(page, "rule.put", { where: "show", rule: { id: "t27-rule", name: "T27 règle", scope: { zone: "t27-aim" }, target: { attribute: "intensity" }, max: 200 } });
-    let question = "";
-    onceDialog(page, (dialog) => {
-      question = dialog.message();
-      void dialog.dismiss();
-    });
     await page.getByRole("button", { name: "Supprimer T27 visée" }).click();
-    await expect.poll(() => question).toContain("règle du show « T27 règle »");
+    expect(await dismissQuestion(page)).toContain("règle du show « T27 règle »");
     expect((await zones(page)).some((z) => z.id === "t27-aim")).toBe(true);
     onceDialog(page, (dialog) => void dialog.accept());
     await page.getByRole("button", { name: "Supprimer T27 visée" }).click();

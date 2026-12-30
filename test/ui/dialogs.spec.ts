@@ -108,13 +108,24 @@ test.describe("the dialog watchers", () => {
 
   test("a watcher cancelled while it fetches the window does not claim it", async ({ page }) => {
     await page.setContent("<body></body>");
-    // the fetch of the window's handle is slowed down, so that the cancel lands exactly between the fetch and the claim
+    let fetching!: () => void;
+    let release!: () => void;
+    const fetchingHandle = new Promise<void>((resolve) => { fetching = resolve; });
+    const resume = new Promise<void>((resolve) => { release = resolve; });
     const slow = new Proxy(page, {
       get(target, prop) {
         if (prop === "locator") {
           return (selector: string) => {
             const first = target.locator(selector).first();
-            return { first: () => ({ waitFor: (o?: Parameters<typeof first.waitFor>[0]) => first.waitFor(o), elementHandle: async (o?: Parameters<typeof first.elementHandle>[0]) => { await new Promise((r) => setTimeout(r, 400)); return first.elementHandle(o); } }) };
+            return { first: () => ({
+              waitFor: (o?: Parameters<typeof first.waitFor>[0]) => first.waitFor(o),
+              elementHandle: async (o?: Parameters<typeof first.elementHandle>[0]) => {
+                const handle = await first.elementHandle(o);
+                fetching();
+                await resume;
+                return handle;
+              },
+            }) };
           };
         }
         const value: unknown = Reflect.get(target, prop);
@@ -124,9 +135,10 @@ test.describe("the dialog watchers", () => {
     const seen: string[] = [];
     const cancel = onceDialog(slow, (d) => { seen.push(d.message()); return d.accept(); });
     await ask(page, "Pour personne");
-    await page.waitForTimeout(150); // the watcher has seen the window and waits for its handle
-    cancel();
-    await page.waitForTimeout(1200);
+    await fetchingHandle;
+    const finished = cancel();
+    release();
+    await finished;
     await expect(page.locator(".ask-confirm")).toHaveCount(1);
     expect(seen).toEqual([]);
   });
@@ -135,9 +147,8 @@ test.describe("the dialog watchers", () => {
     await page.setContent("<body></body>");
     const seen: string[] = [];
     const cancel = onceDialog(page, (d) => { seen.push(d.message()); return d.accept(); });
-    cancel();
+    await cancel();
     await ask(page, "Pour personne");
-    await page.waitForTimeout(400);
     await expect(page.locator(".ask-confirm")).toHaveCount(1);
     expect(seen).toEqual([]);
   });

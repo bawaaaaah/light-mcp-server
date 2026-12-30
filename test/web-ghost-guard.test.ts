@@ -1,3 +1,4 @@
+import { mock } from "node:test";
 import { expect } from "chai";
 import { GHOST_RADIUS_PX, swallows } from "../web/src/ghost-guard.js";
 import { SHEET_GUARD_MS } from "../web/src/preview-first.js";
@@ -40,7 +41,12 @@ describe("preview before launch: what the guard lets through while it lasts", ()
     listeners.get(type)!(e);
     return calls.length > 0; // true: swallowed
   };
-  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  let now = 0;
+  beforeEach(() => {
+    now = 0;
+    mock.method(performance, "now", () => now);
+  });
+  afterEach(() => mock.restoreAll());
 
   it("swallows the echo, but never Panic; its undo is an ordinary button", async () => {
     const { armGhostGuard } = await import("../web/src/ghost-guard.js");
@@ -55,7 +61,7 @@ describe("preview before launch: what the guard lets through while it lasts", ()
     const { armGhostGuard } = await import("../web/src/ghost-guard.js");
     armGhostGuard({ x: 100, y: 100 }, performance.now(), 40);
     expect(press("pointerdown", 7)).to.equal(true);
-    await wait(80); // held past the guard
+    now += 80; // held past the guard
     expect(press("pointerup", 7)).to.equal(true);
     expect(press("click", 7)).to.equal(true);
     expect(press("pointerdown", 7)).to.equal(false); // the next press of that pointer is its own

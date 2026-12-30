@@ -1,0 +1,10 @@
+{
+  // The documentation scripts run in Node but hand callbacks to the browser (page.evaluate): they need the DOM types
+  // the root config leaves out. The root config does not include this folder, so each script is checked once, here.
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"]
+  },
+  "include": ["**/*.ts"],
+  "exclude": []
+}

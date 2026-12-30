@@ -1,11 +1,18 @@
 import type { APIRequestContext, Page } from "@playwright/test";
-import { expect, test } from "./fixtures.js";
+import { expect, pauseClock, test } from "./fixtures.js";
 import { command } from "./command.js";
 import { openPage } from "./nav.js";
 
 /** The built-in question (components/AskConfirm.tsx), driven by the real output-standby button of Réglages. */
 const standbyButton = (page: Page) => page.getByRole("button", { name: "⏸ Mettre en veille" });
 const question = (page: Page) => page.locator(".ask-confirm");
+
+const guardTest = test.extend({
+  page: async ({ page }, provide) => {
+    await page.clock.install();
+    await provide(page);
+  },
+});
 
 test.beforeEach(async ({ page, request }) => {
   await command(request, "output.standby", { on: false });
@@ -20,7 +27,8 @@ test.afterEach(async ({ request }) => {
 
 const standby = async (request: APIRequestContext) => (await command<{ standby: boolean }>(request, "output.status")).standby;
 
-test("a press that lands on « Confirmer » right as the question opens is ignored", async ({ page, request }) => {
+guardTest("a press that lands on « Confirmer » right as the question opens is ignored", async ({ page, request }) => {
+  await pauseClock(page);
   await standbyButton(page).click();
   const yes = question(page).getByRole("button", { name: "Confirmer" });
   await yes.waitFor();
@@ -29,15 +37,16 @@ test("a press that lands on « Confirmer » right as the question opens is ignor
   await expect(question(page)).toHaveCount(1);
   expect(await standby(request)).toBe(false);
   // a deliberate press, after the guard, does confirm
-  await page.waitForTimeout(600);
+  await page.clock.fastForward(600);
   await yes.click();
   await expect(question(page)).toHaveCount(0);
   await expect.poll(() => standby(request)).toBe(true);
 });
 
-test("Enter on « Confirmer » right as the question opens confirms: the guard is for presses, not keys", async ({ page, request }) => {
+guardTest("Enter on « Confirmer » right as the question opens confirms: the guard is for presses, not keys", async ({ page, request }) => {
+  await pauseClock(page);
   await standbyButton(page).click();
-  await question(page).getByRole("button", { name: "Annuler" }).waitFor();
+  await expect(question(page).getByRole("button", { name: "Annuler" })).toBeFocused();
   await page.keyboard.press("Tab"); // the focus starts on « Annuler »
   await expect(question(page).getByRole("button", { name: "Confirmer" })).toBeFocused();
   await page.keyboard.press("Enter");

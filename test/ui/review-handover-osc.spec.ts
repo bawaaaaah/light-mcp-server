@@ -44,7 +44,7 @@ test("restoring a deleted look offers the deleted look it hands over to", async 
     await deleted.locator("li", { hasText: "Parent relu" }).getByRole("button", { name: "Restaurer" }).click();
     await expect.poll(async () => (await ids(page)).filter((id) => id.startsWith("rv-")).sort()).toEqual(["rv-next", "rv-parent"]);
   } finally {
-    stop();
+    await stop();
     await clean(page);
   }
 });

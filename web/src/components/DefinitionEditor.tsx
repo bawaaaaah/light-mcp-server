@@ -80,6 +80,7 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, read
   const errorBox = useRef<HTMLParagraphElement>(null);
   const reviewTitle = useRef<HTMLHeadingElement>(null);
   const focusReview = useRef(false);
+  const focusError = useRef(false);
   const previewButton = useRef<HTMLButtonElement>(null);
   const privateFile = source.kind === "library" && source.action === "edit";
   const sharedFile = privateFile && opened?.folder === "shared";
@@ -119,6 +120,12 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, read
     focusReview.current = false;
     reviewTitle.current?.focus({ preventScroll: true });
   }, [review]);
+
+  useEffect(() => {
+    if (busy || !focusError.current) return;
+    focusError.current = false;
+    errorBox.current?.focus();
+  }, [busy, error]);
 
   const sourceChanged = useCallback(() => {
     setStale("source");
@@ -167,7 +174,7 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, read
         const changedPlan = review && typeof detail?.token === "string" && detail.token !== review.plan.token;
         if (detail?.stale === true || changedPlan) await verifyVersion();
         else setError((cause as Error).message);
-        window.requestAnimationFrame(() => errorBox.current?.focus());
+        focusError.current = true;
       }
     } finally {
       working.current = false;
@@ -188,7 +195,7 @@ export function DefinitionEditor({ initialSource, initialMode, showSession, read
       const again = review && (review.change.kind !== "save" || change.kind !== "save" || !review.change.args.copy === !change.args.copy);
       if (again && next.sourceVersion !== review.plan.sourceVersion) {
         sourceChanged();
-        window.requestAnimationFrame(() => errorBox.current?.focus());
+        focusError.current = true;
         return undefined;
       }
       return next;

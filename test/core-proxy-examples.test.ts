@@ -2,11 +2,13 @@ import { expect } from "chai";
 import { readFileSync } from "node:fs";
 import { NGINX_LOCATIONS, nginxServer } from "../src/core/proxy-examples.js";
 
-/** The nginx example has one source: the README quotes it word for word, the Connect page wraps it (T57). */
+/** The nginx example has one source: the remote-access page quotes it (comments aside, which are translated there), the Connect page wraps it (T57). */
 describe("nginx example, one source for the README and the Connect page", () => {
-  it("is quoted word for word by the README", () => {
-    const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
-    expect(readme).to.contain("```nginx\n" + NGINX_LOCATIONS + "\n```");
+  it("is quoted by the remote-access page, whose comments are in English", () => {
+    const code = (text: string): string => text.split("\n").map((line) => line.replace(/\s*#.*$/, "")).filter((line) => line.trim() !== "").join("\n");
+    const page = readFileSync(new URL("../docs/remote-access.md", import.meta.url), "utf8");
+    const block = /```nginx\n([\s\S]*?)\n```/.exec(page)?.[1] ?? "";
+    expect(code(block)).to.equal(code(NGINX_LOCATIONS));
   });
 
   it("keeps the download links out of nginx's logs: no access log, only critical errors, no temporary file", () => {

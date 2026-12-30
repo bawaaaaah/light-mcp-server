@@ -9,7 +9,7 @@ import { SHEET_GUARD_MS } from "../../web/src/preview-first.js";
 export type Asked = Pick<Dialog, "type" | "message" | "accept" | "dismiss">;
 
 /** Stops a watcher that waits for a question (one already being answered is finished). */
-export type Cancel = () => void;
+export type Cancel = () => Promise<void>;
 
 function builtIn(page: Page, handler: (d: Asked) => unknown, once: boolean): Cancel {
   let closed = false;
@@ -19,7 +19,7 @@ function builtIn(page: Page, handler: (d: Asked) => unknown, once: boolean): Can
   page.once("close", () => { closed = true; });
   // a failure that is not the page going away fails the test, instead of silencing the watcher
   const fail = (e: unknown): void => { if (!closed) void Promise.reject(e instanceof Error ? e : new Error(String(e))); };
-  void (async () => {
+  const finished = (async () => {
     while (!closed && !cancelled) {
       const fresh = page.locator(".ask-confirm:not([data-answered])").first();
       try {
@@ -74,7 +74,7 @@ function builtIn(page: Page, handler: (d: Asked) => unknown, once: boolean): Can
       if (once) return;
     }
   })();
-  return () => { cancelled = true; wake(); };
+  return () => { cancelled = true; wake(); return finished; };
 }
 
 /**
@@ -93,6 +93,15 @@ export async function pressYes(yes: Locator): Promise<void> {
  */
 export async function discardDraft(page: Page): Promise<void> {
   await pressYes(page.getByRole("dialog", { name: /^Abandonner les modifications de ce/ }).getByRole("button", { name: "Abandonner", exact: true }));
+}
+
+/** Reads and declines a question that the test has triggered, returning once the window is gone. */
+export async function dismissQuestion(page: Page): Promise<string> {
+  const box = page.locator(".ask-confirm");
+  const message = await box.locator(".ask-confirm-text").innerText({ timeout: 5000 });
+  await box.getByRole("button").first().click({ timeout: 5000 });
+  await box.waitFor({ state: "detached", timeout: 5000 });
+  return message;
 }
 
 /** Answers the next question in the built-in window; the result stops the wait when no question was asked. */

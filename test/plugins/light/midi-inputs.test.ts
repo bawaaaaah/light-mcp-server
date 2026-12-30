@@ -216,21 +216,6 @@ describe("MIDI clock from two inputs", () => {
     plugin.hub.dispatch("local", "Drum box", [0xf8]);
     expect(running()).to.equal(true);
   });
-
-  it("hands the lead over only once the leader is silent", async () => {
-    const { ClockSource } = await import("../../../src/plugins/light/timing/clock-source.js");
-    let now = 0;
-    const source = new ClockSource(() => now);
-    expect(source.accepts("clock", "A")).to.equal(true);
-    for (now = 0; now < 2000; now += 20) {
-      expect(source.accepts("clock", "A")).to.equal(true);
-      expect(source.accepts("clock", "B")).to.equal(false);
-      expect(source.accepts("clock", "A", "browser-2")).to.equal(false); // the same port name, another browser
-    }
-    now += 600;
-    expect(source.accepts("start", "B")).to.equal(true);
-    expect(source.accepts("clock", "A")).to.equal(false);
-  });
 });
 
 describe("Link announcements", () => {

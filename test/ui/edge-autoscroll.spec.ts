@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, test } from "./fixtures.js";
+import { expect, pauseClock, test } from "./fixtures.js";
 import { openEditTools, openPage } from "./nav.js";
 import { discardDraft } from "./dialogs.js";
 
@@ -65,16 +65,13 @@ const settled = (page: Page, selector?: string) =>
     };
     requestAnimationFrame(f);
   }), selector);
-/** How fast the page (or the element `selector` names) scrolls now (px/s), measured frame by frame in the page over `ms`. */
-const speedOver = (page: Page, ms: number, selector?: string) =>
-  page.evaluate(([span, sel]) => new Promise<number>((done) => {
-    const el = sel ? document.querySelector(sel) : null;
-    const top = () => (el ? el.scrollTop : window.scrollY);
-    const t0 = performance.now();
-    const y0 = top();
-    const f = () => (performance.now() - t0 < span ? requestAnimationFrame(f) : done(((top() - y0) / (performance.now() - t0)) * 1000));
-    requestAnimationFrame(f);
-  }), [ms, selector] as const);
+/** The pointer stays put for exactly this many milliseconds of animation frames on the paused page clock. */
+async function speedOver(page: Page, ms: number, selector?: string): Promise<number> {
+  const top = () => selector ? page.locator(selector).evaluate((el) => el.scrollTop) : scrollY(page);
+  const start = await top();
+  await page.clock.runFor(ms);
+  return ((await top()) - start) * 1000 / ms;
+}
 const saved = async (page: Page, id: string) => (await api<{ id: string; widgets: W[] }[]>(page, "dashboard.list")).find((d) => d.id === DASH)?.widgets.find((w) => w.id === id);
 const savedY = async (page: Page, id: string) => (await saved(page, id))?.y;
 
@@ -90,10 +87,12 @@ test.describe("edge autoscroll", () => {
 
   test("a widget held near the bottom edge scrolls the page, follows the still mouse, and drops at the very bottom", async ({ page }) => {
     await page.setViewportSize({ width: 1200, height: 640 });
+    await page.clock.install();
     await login(page);
     await tallDashboard(page);
     await editLayout(page);
     const grab = page.locator(".dgrid .cell", { hasText: "Attrape-moi" });
+    await pauseClock(page);
     const box = (await grab.boundingBox())!;
     const start = await scrollY(page);
     const x = box.x + box.width / 2;
@@ -108,6 +107,7 @@ test.describe("edge autoscroll", () => {
       const r = el.getBoundingClientRect();
       return y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
     }, vh - 4);
+    await page.clock.runFor(200);
     await expect.poll(() => scrollY(page), { message: "the page scrolls under the still mouse" }).toBeGreaterThan(start + 150);
     expect(await gap(), "the widget stays under the mouse").toBeLessThan(150);
     // never faster than the top speed (1400 px/s; with room for the timing): the browser's scroll anchoring, following
@@ -116,6 +116,7 @@ test.describe("edge autoscroll", () => {
     expect(v, "px/s").toBeGreaterThan(500);
     expect(v, "px/s").toBeLessThan(1600);
     expect(await gap(), "the widget stays under the mouse").toBeLessThan(150);
+    await page.clock.resume();
     await settled(page); // held long enough to reach the bottom: the page stops there
     // ...with the widget, not 8 rows past it: still under the mouse, and in view under the pinned tools
     expect(await gap(), "the widget stays under the mouse at the bottom").toBeLessThan(150);
@@ -160,8 +161,8 @@ test.describe("edge autoscroll", () => {
     const box = (await grab.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
-    await page.mouse.move(box.x + box.width / 2, 636, { steps: 12 });
     const start = await scrollY(page);
+    await page.mouse.move(box.x + box.width / 2, 636, { steps: 12 });
     await expect.poll(() => scrollY(page), { message: "it scrolls" }).toBeGreaterThan(start + 300);
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-edge-autoscroll][role=status]"), "said to a screen reader").toHaveText("Glisser annulé.");
@@ -263,8 +264,8 @@ test.describe("edge autoscroll", () => {
       const box = (await grab.boundingBox())!;
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       await page.mouse.down();
-      await page.mouse.move(box.x + box.width / 2, 636, { steps: 12 });
       const from = await scrollY(page);
+      await page.mouse.move(box.x + box.width / 2, 636, { steps: 12 });
       await expect.poll(() => scrollY(page), { message: "it scrolls" }).toBeGreaterThan(from + 100);
       return box.x + box.width / 2;
     };
@@ -285,15 +286,18 @@ test.describe("edge autoscroll", () => {
   test("with reduced motion, the scroll still works, slower (500 px/s at most)", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width: 1200, height: 640 });
+    await page.clock.install();
     await login(page);
     await tallDashboard(page);
     await editLayout(page);
+    await pauseClock(page);
     const box = (await page.locator(".dgrid .cell", { hasText: "Attrape-moi" }).boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
     await page.mouse.move(box.x + box.width / 2, 639, { steps: 12 }); // on the edge: the top speed
     const speed = await speedOver(page, 600);
     await page.mouse.up();
+    await page.clock.resume();
     expect(speed, "px/s").toBeGreaterThan(300);
     expect(speed, "px/s").toBeLessThan(600);
   });
@@ -502,12 +506,14 @@ test.describe("carried by pointer events: palette chips and path stops", () => {
 
   test("a palette chip carried near the bottom edge scrolls the page progressively (never twice as fast), and drops where it is let go", async ({ page }) => {
     await page.setViewportSize({ width: 1200, height: 640 });
+    await page.clock.install();
     await login(page);
     await tallDashboard(page);
     await editLayout(page);
     const chip = chipOf(page);
     expect(await chip.getAttribute("draggable"), "no HTML5 drag: the browser's own edge scroll stays out").toBeNull();
     const before = await cells(page).count();
+    await pauseClock(page);
     const box = (await chip.boundingBox())!;
     const start = await scrollY(page);
     // the band the page shows under its sticky bars (the pinned edit tools): its bottom zone is 64 px, or a fifth of it
@@ -528,6 +534,7 @@ test.describe("carried by pointer events: palette chips and path stops", () => {
     // let go over the grid, in the middle of what the page shows, inside a free cell (column 8, away from both widgets)
     const midY = (covered + 640) / 2;
     await page.mouse.move(600, midY, { steps: 4 });
+    await page.clock.resume();
     await settled(page);
     // the cell under the pointer, read from the grid as it stands right before the release (12 columns, rows of 4 sub-rows)
     const grid = await page.locator(".dgrid").evaluate((el) => {
@@ -608,6 +615,7 @@ const backdropTop = (page: Page) => page.locator(".modal-backdrop").evaluate((el
 
 test("a path's stop carried near the bottom of the editor scrolls it progressively, the row under the still pointer follows, Escape calls it off, a release moves it", async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 700 });
+  await page.clock.install();
   await login(page);
   await withPathLook(page, 24, async () => {
     await openPathEditor(page);
@@ -639,6 +647,7 @@ test("a path's stop carried near the bottom of the editor scrolls it progressive
     await expect(page.locator(".drag-ghost")).toHaveCount(0);
     await expect(said, "no « Arrêt 1 déplacé en 1 »").not.toContainText("déplacé");
     expect(await stopNames(page)).toEqual(names);
+    await pauseClock(page);
     const x = await carryFirst(700 - 48); // a quarter into the bottom zone
     await expect(page.locator(".drag-ghost")).toHaveText(`1. ${names[0]}`);
     await expect(rows.first(), "the row it left, dimmed").toHaveClass(/carried/);
@@ -655,6 +664,7 @@ test("a path's stop carried near the bottom of the editor scrolls it progressive
     await page.keyboard.press("Escape");
     await expect(page.locator(".drag-ghost"), "put down").toHaveCount(0);
     await expect(page.locator(".path-stop.over"), "no row marked").toHaveCount(0);
+    await page.clock.resume();
     const stopped = await backdropTop(page);
     await page.waitForTimeout(300);
     expect((await backdropTop(page)) - stopped, "the scroll stopped").toBeLessThan(40);
@@ -674,9 +684,9 @@ test("a path's stop carried near the bottom of the editor scrolls it progressive
     await expect.poll(() => overRow(page), { message: "a row under the pointer" }).toBeGreaterThan(3); // marked at the next render
     const target = await overRow(page);
     await page.mouse.up();
+    await expect(said, "the move is said (the region is the right one)").toHaveText(`Arrêt 1 déplacé en ${target + 1}`);
     const after = await stopNames(page);
     expect(after.indexOf(names[0]!), "the first stop moved to the row it was let go on").toBe(target);
-    await expect(said, "the move is said (the region is the right one)").toHaveText(`Arrêt 1 déplacé en ${target + 1}`);
     expect([...after].sort(), "the same stops").toEqual([...names].sort());
     await page.getByRole("button", { name: "Fermer", exact: true }).click();
     await discardDraft(page);
@@ -699,11 +709,16 @@ touchTest("a finger carries a palette chip after a long press (a swipe from it s
     await openEditTools(page); // a touch screen folds them at the start in a short window
     const chip = page.locator(".palette .chips:not(.bound) .chip").first();
     const before = await page.locator(".dgrid .cell").count();
-    let box = (await chip.boundingBox())!;
-    let [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    const centre = async () => {
+      await chip.scrollIntoViewIfNeeded();
+      const box = (await chip.boundingBox())!;
+      return [box.x + box.width / 2, box.y + box.height / 2] as const;
+    };
+    let [x, y] = await centre();
     // a swipe up from a chip scrolls (the pinned edit tools, or the page): nothing carried, nothing added
     const scrolled = () => page.evaluate(() => window.scrollY + (document.querySelector(".dash-top.pinned")?.scrollTop ?? 0));
-    const start = await scrolled();
+    const origin = await page.evaluate(() => ({ page: window.scrollY, tools: document.querySelector(".dash-top.pinned")?.scrollTop ?? 0 }));
+    const start = origin.page + origin.tools;
     await touch("touchStart", x, y);
     await slide(x, y, x, y - 200);
     await touch("touchEnd", x, y - 200);
@@ -711,21 +726,24 @@ touchTest("a finger carries a palette chip after a long press (a swipe from it s
     await expect(page.locator(".drag-ghost")).toHaveCount(0);
     await expect(page.locator(".dgrid .cell")).toHaveCount(before);
     // held still, then carried onto the grid
-    await page.evaluate(() => document.querySelector(".dash-top.pinned")?.scrollTo({ top: 0, behavior: "instant" }));
+    if (await page.locator(".dash-top.pinned").count()) await settled(page, ".dash-top.pinned");
+    await settled(page);
+    await page.evaluate((from) => {
+      document.querySelector(".dash-top.pinned")?.scrollTo({ top: from.tools, behavior: "instant" });
+      window.scrollTo({ top: from.page, behavior: "instant" });
+    }, origin);
     await expect.poll(scrolled).toBe(start);
-    box = (await chip.boundingBox())!;
-    [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    [x, y] = await centre();
     // carried, then the system takes the touch (pointercancel): put down, nothing added
     await touch("touchStart", x, y);
-    await page.waitForTimeout(800); // longer than a long press (600 ms)
     await expect(page.locator(".drag-ghost"), "carried once held").toBeVisible();
     await slide(x, y, 550, 600);
     await touch("touchCancel", 550, 600);
     await expect(page.locator(".drag-ghost"), "put down by the cancel").toHaveCount(0);
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(300); // a drop would reach the grid within this
     await expect(page.locator(".dgrid .cell"), "nothing dropped").toHaveCount(before);
+    [x, y] = await centre();
     await touch("touchStart", x, y);
-    await page.waitForTimeout(800); // longer than a long press (600 ms)
     await expect(page.locator(".drag-ghost"), "carried once held").toBeVisible();
     const held = await scrolled();
     await slide(x, y, 550, 600);

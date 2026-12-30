@@ -271,7 +271,7 @@ export interface WsHubOptions {
   requestTimeoutMs?: number;
   heartbeatIntervalMs?: number;
   streamStallTimeoutMs?: number;
-  /** The clock of the lossy routes' limits, in milliseconds. */
+  /** The clock of the connection and lossy-route rate limits, in milliseconds. */
   now?: () => number;
 }
 
@@ -467,7 +467,7 @@ export class WsHub {
       alive: true,
       congestedSince: undefined,
       subscriptions: new Map(),
-      bucket: new TokenBucket(LIMITS[spec.channel]),
+      bucket: new TokenBucket(LIMITS[spec.channel], this.opts.now?.()),
       lossyBuckets: new Map(),
       remoteAddress: upgrade.socket.remoteAddress,
       forwardedHeaders: pickHeaders(upgrade, FORWARDED_HEADERS),
@@ -555,7 +555,7 @@ export class WsHub {
 
     const parsed = ClientMessageSchema.safeParse(decoded);
     if (!parsed.success) {
-      if (!conn.bucket.take(LIMITS[conn.channel])) {
+      if (!conn.bucket.take(LIMITS[conn.channel], this.opts.now?.())) {
         this.closeConnection(conn, WS_CLOSE.tooManyMessages, "too many messages");
         return;
       }
@@ -591,7 +591,7 @@ export class WsHub {
         }
         return;
       }
-    } else if (!conn.bucket.take(LIMITS[conn.channel])) {
+    } else if (!conn.bucket.take(LIMITS[conn.channel], this.opts.now?.())) {
       this.closeConnection(conn, WS_CLOSE.tooManyMessages, "too many messages");
       return;
     }

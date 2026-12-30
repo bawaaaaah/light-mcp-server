@@ -31,13 +31,16 @@ test("the Live's pinned stage on a landscape tablet keeps its names readable and
     await expect(plan).toBeVisible();
     const box = (await plan.boundingBox())!;
     expect(box.height, "the stage is capped, not the whole window").toBeLessThanOrEqual(820 * 0.42 + 1);
-    const measured = await plan.evaluate((svg) => {
+    const measure = () => plan.evaluate((svg) => {
       const scale = (svg as SVGSVGElement).getScreenCTM()!.a;
       return {
         names: [...svg.querySelectorAll<SVGTextElement>("text.fixture-name")].map((text) => parseFloat(getComputedStyle(text).fontSize) * scale),
         hits: [...svg.querySelectorAll<SVGGraphicsElement>(".fixture-hit")].map((hit) => Math.min(hit.getBoundingClientRect().width, hit.getBoundingClientRect().height)),
       };
     });
+    // the drawing takes the pinned cap into account from its resize observer, a frame after the button says pressed
+    await expect.poll(async () => Math.min(...(await measure()).names), { message: "the names' size under the pinned cap" }).toBeGreaterThanOrEqual(READABLE_PX - 0.05);
+    const measured = await measure();
     expect(measured.names.length).toBeGreaterThan(0);
     for (const size of measured.names) expect(size).toBeGreaterThanOrEqual(READABLE_PX - 0.05);
     expect(measured.hits.length).toBeGreaterThan(0);

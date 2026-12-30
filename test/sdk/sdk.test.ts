@@ -41,7 +41,10 @@ describe("SDK (TypeScript and Python) and OpenAPI", function () {
         }
       });
     });
-    await new Promise((r) => setTimeout(r, 300)); // let the live connection open
+    // The hub processes subscriptions on the socket in order. A tempo tick proves it has also taken light:state.
+    await new Promise<void>((ready) => {
+      const stop = light.subscribe("light:tempo", () => { stop(); ready(); });
+    });
     await light.call("blackout", { on: true });
     expect(await seen).to.deep.include({ blackout: true });
     expect((await light.state()).blackout).to.equal(true);

@@ -13,7 +13,6 @@ import type { OutputRouter } from "../output/output-router.js";
 import { publishedPosition } from "../show/position-output.js";
 import type { ShowRuntime } from "../show/runtime.js";
 import { ClockOut } from "../timing/clock-out.js";
-import { ClockSource, isTransport } from "../timing/clock-source.js";
 import type { TempoClock } from "../timing/tempo.js";
 import type { Collection, FolderStore } from "../data/store.js";
 import type { LoopDelay } from "../../../core/loop-delay.js";
@@ -84,7 +83,6 @@ export class MidiWiring {
   private readonly clockOut = new ClockOut(() => this.deps.tempo.state(), (bytes) => this.hub.sendClock(bytes));
   private clockTimer: NodeJS.Timeout | undefined;
   /** Which input the tempo follows. */
-  private readonly clockSource = new ClockSource();
   /** Web MIDI requests (batches) dropped past their rate (since the server started), and those not yet said on the monitor. */
   private droppedTotal = 0;
   private droppedUnsaid = 0;
@@ -328,7 +326,9 @@ export class MidiWiring {
     const started = performance.now();
     const t = m.msg.type;
     const midi = config.get();
-    if (isTransport(t) && this.clockSource.accepts(t, m.port, m.client, midi.profiles[midi.active]?.clockInput)) tempo.handleMidi(m.msg);
+    // the profile's clock input, when one is named, is the only one heard; among the heard the tempo follows one at a time
+    const clockInput = midi.profiles[midi.active]?.clockInput?.toLowerCase();
+    if (!clockInput || m.port.toLowerCase().includes(clockInput)) tempo.handleMidi(m.msg, `${m.port}\u0000${m.peer ?? m.client ?? ""}`);
     // a transport restart on this port rearms its wheels (mapper.handle answers it with nothing to do); the tempo is above
     if (t === "start" || t === "continue" || t === "songposition") mapper.handle(m.msg, m.port, m.client);
     if (t === "clock" || t === "start" || t === "stop" || t === "continue" || t === "songposition") return;

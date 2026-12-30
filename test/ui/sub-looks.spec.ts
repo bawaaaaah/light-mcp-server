@@ -120,6 +120,8 @@ test("T29: in the movement look opened over a look's editor, Tab and Shift+Tab m
     await page.getByRole("button", { name: `Modifier ${parent.name}` }).click();
     await page.getByRole("button", { name: "Nouveau look de mouvement" }).click(); // the sub-looks section is open by default
     await expect(page.getByRole("dialog", { name: "Nouveau look de mouvement" })).toBeVisible();
+    // a « mouvement » template takes the focus to its section a frame after it opens: a Tab pressed before would be undone
+    await expect(page.getByRole("dialog", { name: "Nouveau look de mouvement" }).locator("h3:focus")).toContainText("Mouvement (lyres)");
     const stops = (action: "index" | "first" | "last") =>
       page.evaluate((what) => {
         const box = document.querySelector('[role=dialog][aria-label="Nouveau look de mouvement"]')!;

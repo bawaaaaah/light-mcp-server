@@ -44,7 +44,7 @@ Point d'entrée pour un agent ou un humain qui reprend le projet. **À lire en p
   - **import QLC+ guidé** (définitions `.qxf` depuis le navigateur, workspace dans le show ouvert ou dans un nouveau show) ;
   - **clic droit sur les widgets** des dashboards (cible, libellé, mode, couleur, apprentissage MIDI, retrait ; appui long sur tablette) ;
   - **droits appliqués partout** (pages, contrôles du Live, outils MCP), **éditeur de rôles**, page **Mon compte** (clés), nouvelle **mise en page** (barre latérale ; onglets sur tablette, bande qui défile sur téléphone), tour Playwright de chaque rôle (ordinateur, tablette, téléphone, anglais, show vide) ;
-  - **connexion** : jeton d'authentification par défaut, PIN ou mot de passe pour un utilisateur choisi, liens de partage (utilisateur + PIN, jamais de mot de passe), essais faux limités ; `server.port` / `server.host` dans `data/machine/config.json` ; page **Connexion IA** et doc du reverse proxy (README) ;
+  - **connexion** : jeton d'authentification par défaut, PIN ou mot de passe pour un utilisateur choisi, liens de partage (utilisateur + PIN, jamais de mot de passe), essais faux limités ; `server.port` / `server.host` dans `data/machine/config.json` ; page **Connexion IA** et doc du reverse proxy ([remote-access.md](remote-access.md)) ;
   - **2026-10-16** :
     - dashboards : glisser-déposer, coins pour redimensionner, grille magnétique, jusqu'à 64 colonnes (défilement horizontal), palette, annuler/rétablir, plein écran, couleurs des widgets, appui long ;
     - séparation des deux workspaces en deux shows ; « autre console » reconnue au contenu des paquets (une autre instance sur la même machine est signalée « cette machine ») ;

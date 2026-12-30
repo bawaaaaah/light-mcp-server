@@ -260,7 +260,7 @@ export function registerSongCommands(reg: CommandRegistry, s: SongServices): voi
           steps = [];
         }
         const e = look.timing.every;
-        const cadence = `${"beats" in e ? `${e.beats} t` : `${e.seconds} s`} par pas · ${look.timing.attack < 0.2 ? "claque" : look.timing.attack > 0.8 ? "respire" : `attaque ${Math.round(look.timing.attack * 100)} %`} · ${look.technique.kind}`;
+        const cadence = `${"beats" in e ? `${e.beats} ${say("t", "beats")}` : `${e.seconds} s`} ${say("par pas", "per step")} · ${look.timing.attack < 0.2 ? say("claque", "snap") : look.timing.attack > 0.8 ? say("respire", "breathe") : say(`attaque ${Math.round(look.timing.attack * 100)} %`, `attack ${Math.round(look.timing.attack * 100)}%`)} · ${look.technique.kind}`;
         return { name: look.name, steps, cadence };
       }),
   });

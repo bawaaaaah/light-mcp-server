@@ -48,7 +48,7 @@ export function useDomainEvents(domains: readonly Domain[] | "any", fn: () => vo
       const offEvents = control.subscribe("light:command", (d) => {
         const e = d as { ok: boolean; changes?: readonly Domain[] };
         if (e.ok && (domains === "any" || changesAny(e.changes, domains))) fn();
-      });
+      }, undefined, fn);
       const offStatus = control.onStatus((up) => up && fn());
       return () => {
         offEvents();

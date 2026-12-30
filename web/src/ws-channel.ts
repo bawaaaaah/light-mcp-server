@@ -9,7 +9,9 @@ export type Handler = (data: unknown) => void;
 interface Sub {
   topic: string;
   params?: unknown;
-  handlers: Set<Handler>;
+  /** Each listener and its optional read-back once the hub acknowledges this subscription. */
+  handlers: Map<Handler, (() => void) | undefined>;
+  requestId?: number;
 }
 
 /** What the channel uses of a WebSocket. */
@@ -140,21 +142,25 @@ export class Channel {
         // inflates a compressed frame later), and a change made in between would be neither read nor heard.
         pending = new Set();
         for (const s of this.subs.values()) {
-          const id = this.nextId++;
-          pending.add(id);
-          this.send({ t: "sub", id, topic: s.topic, params: s.params });
+          pending.add(this.sendSubscription(s));
         }
         if (!pending.size) up();
         else fallback = this.deps.later(up, ACK_FALLBACK_MS);
-      } else if ((msg.t === "ack" || msg.t === "err") && msg.id !== undefined && pending?.delete(msg.id)) {
-        if (!pending.size) up();
+      } else if (msg.id !== undefined && (msg.t === "ack" || (msg.t === "err" && pending?.has(msg.id)))) {
+        const sub = msg.t === "ack" && msg.topic ? this.subs.get(msg.topic) : undefined;
+        // Link-up refreshes the initial subscriptions together. A topic added later has its own gap
+        // between the HTTP snapshot and the hub taking the subscription, even on a healthy link.
+        if (sub?.requestId === msg.id && this.up) {
+          for (const refresh of sub.handlers.values()) refresh?.();
+        }
+        if (pending?.delete(msg.id) && !pending.size) up();
       } else if ((msg.t === "res" || msg.t === "err") && msg.id !== undefined && this.requests.has(msg.id)) {
         const r = this.requests.get(msg.id)!;
         this.requests.delete(msg.id);
         if (msg.t === "res") r.resolve({ status: msg.status ?? 0, body: msg.body });
         else r.reject(new Error(msg.error ?? "refused"));
       } else if (msg.t === "evt" && msg.topic) {
-        for (const h of this.subs.get(msg.topic)?.handlers ?? []) h(msg.data);
+        for (const h of this.subs.get(msg.topic)?.handlers.keys() ?? []) h(msg.data);
       }
     };
     ws.onclose = () => {
@@ -211,17 +217,24 @@ export class Channel {
     this.ws.send(this.codec === "json" ? JSON.stringify(clean) : encode(clean));
   }
 
-  subscribe(topic: string, handler: Handler, params?: unknown): () => void {
+  private sendSubscription(sub: Sub): number {
+    const id = this.nextId++;
+    sub.requestId = id;
+    this.send({ t: "sub", id, topic: sub.topic, params: sub.params });
+    return id;
+  }
+
+  subscribe(topic: string, handler: Handler, params?: unknown, afterSubscribe?: () => void): () => void {
     let sub = this.subs.get(topic);
     if (!sub) {
-      sub = { topic, params, handlers: new Set() };
+      sub = { topic, params, handlers: new Map() };
       this.subs.set(topic, sub);
-      this.send({ t: "sub", id: this.nextId++, topic, params });
+      this.sendSubscription(sub);
     } else if (params !== undefined && JSON.stringify(params) !== JSON.stringify(sub.params)) {
       sub.params = params;
-      this.send({ t: "sub", id: this.nextId++, topic, params });
+      this.sendSubscription(sub);
     }
-    sub.handlers.add(handler);
+    sub.handlers.set(handler, afterSubscribe);
     return () => {
       sub!.handlers.delete(handler);
       if (sub!.handlers.size === 0) {

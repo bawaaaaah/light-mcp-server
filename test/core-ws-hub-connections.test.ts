@@ -135,6 +135,7 @@ describe("WebSocket hub: live connections", () => {
     });
 
   it("applies an edited burst to an open connection and starts each new connection with its own credit", async () => {
+    frozen = 0; // the burst changes between requests without earning another token
     const first = await open("token-a");
     expect(await flood(first.ws, 1, 0)).to.deep.equal([200]);
     limits = { ratePerSecond: 1, burst: 1 };
@@ -173,31 +174,35 @@ describe("WebSocket hub: live connections", () => {
     tab.ws.close();
   });
 
-  /** Sends `n` frames at once; resolves with the close code once the hub closes the socket (or undefined after 1 s). */
-  const closeCodeAfter = (ws: WebSocket, frame: (i: number) => string, n: number, waitMs = 1000) =>
-    new Promise<number | undefined>((resolve) => {
-      ws.on("close", (code: number) => resolve(code));
+  /** The hub either closes during the flood or answers the ping queued behind its last frame. */
+  const floodOutcome = (ws: WebSocket, frame: (i: number) => string, n: number) =>
+    new Promise<number | "pong">((resolve) => {
+      const onClose = (code: number) => { ws.off("pong", onPong); resolve(code); };
+      const onPong = () => { ws.off("close", onClose); resolve("pong"); };
+      ws.once("close", onClose);
+      ws.once("pong", onPong);
       for (let i = 0; i < n; i++) ws.send(frame(i));
-      setTimeout(() => resolve(undefined), waitMs);
+      ws.ping();
     });
-  /** A close expected after thousands of messages: a slow machine takes more than a second to read up to it. */
-  const SLOW_MS = 12_000;
 
   it("any other request past the common rate closes the connection (4429)", async () => {
+    frozen = 0;
     const tab = await open("token-a");
-    const code = await closeCodeAfter(tab.ws, (i) => JSON.stringify({ t: "req", id: i + 1, method: "POST", path: "/api/plugins/test/commands/other", body: {} }), 400);
+    const code = await floodOutcome(tab.ws, (i) => JSON.stringify({ t: "req", id: i + 1, method: "POST", path: "/api/plugins/test/commands/other", body: {} }), 400);
     expect(code).to.equal(4429);
   });
 
   it("invalid messages spend the common rate too: a flood of them closes (4429)", async () => {
+    frozen = 0;
     const tab = await open("token-a");
-    const code = await closeCodeAfter(tab.ws, () => JSON.stringify({ t: "nonsense" }), 400);
+    const code = await floodOutcome(tab.ws, () => JSON.stringify({ t: "nonsense" }), 400);
     expect(code).to.equal(4429);
   });
 
   it("the lossy rate is the control channel's only: a stream connection flooding that path is closed (4429)", async () => {
+    frozen = 0;
     const stream = await open("token-a", undefined, "stream");
-    const code = await closeCodeAfter(stream.ws, (i) => JSON.stringify({ t: "req", id: i + 1, method: "POST", path: "/api/plugins/test/commands/midi.in", body: {} }), 200);
+    const code = await floodOutcome(stream.ws, (i) => JSON.stringify({ t: "req", id: i + 1, method: "POST", path: "/api/plugins/test/commands/midi.in", body: {} }), 200);
     expect(code).to.equal(4429);
     expect(dropped).to.deep.equal([]);
   });
@@ -207,7 +212,7 @@ describe("WebSocket hub: live connections", () => {
   it("a lossy flood far past its rate closes the connection (4429), its drops counted until then", async () => {
     frozen = performance.now();
     const tab = await open("token-a");
-    expect(await closeCodeAfter(tab.ws, midi, 9000, SLOW_MS)).to.equal(4429);
+    expect(await floodOutcome(tab.ws, midi, 9000)).to.equal(4429);
     expect(dropped).to.have.length(8000 - limits.burst); // up to the ceiling's reserve, then nothing more is served
   });
 
@@ -216,18 +221,19 @@ describe("WebSocket hub: live connections", () => {
     const tab = await open("token-a");
     expect(await flood(tab.ws, 1, 0)).to.deep.equal([200]);
     limits = { ratePerSecond: 400, burst: 800, uncappedFlood: true };
-    expect(await closeCodeAfter(tab.ws, midi, 9000)).to.equal(undefined); // the ceiling's reserve is 8000
-    await until(() => dropped.length === 9000 - (limits.burst - 1), SLOW_MS / 10);
-    expect(tab.ws.readyState).to.equal(WebSocket.OPEN);
+    expect(await floodOutcome(tab.ws, midi, 9000)).to.equal("pong");
+    expect(tab.ws.readyState).to.equal(WebSocket.OPEN); // the ceiling's reserve is 8000
+    expect(dropped).to.have.length(9000 - (limits.burst - 1));
     limits = { ratePerSecond: 400, burst: 800 };
-    expect(await closeCodeAfter(tab.ws, midi, 9000, SLOW_MS)).to.equal(4429);
+    expect(await floodOutcome(tab.ws, midi, 9000)).to.equal(4429);
   });
 
   it("the ceiling stays far above a lowered rate: a page sending more than an administrator allows is only dropped", async () => {
     limits = { ratePerSecond: 1, burst: 1 };
     frozen = performance.now();
     const tab = await open("token-a");
-    expect(await closeCodeAfter(tab.ws, midi, 4000)).to.equal(undefined);
+    expect(await floodOutcome(tab.ws, midi, 4000)).to.equal("pong");
+    expect(tab.ws.readyState).to.equal(WebSocket.OPEN);
     expect(dropped).to.have.length(3999);
     tab.ws.close();
   });

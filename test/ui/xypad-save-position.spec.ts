@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
-import { expect, test } from "./fixtures.js";
-import { afterResize, openPage } from "./nav.js";
+import { pressYes } from "./dialogs.js";
+import { expect, pauseClock, test } from "./fixtures.js";
+import { OFF_CENTRE, afterResize, openFixturePanel, openPage } from "./nav.js";
 
 /**
  * « Enregistrer la position » under an XY pad (docs/specs/venue-fixtures-stage.md, « Positions nommées », Interface): the
@@ -158,14 +159,31 @@ test("a pad without a group saves every head it drives", async ({ page }) => {
   await withPad(
     page,
     async (cell) => {
-      await tapPad(page, cell, 0.4, 0.6);
-      await expect.poll(async () => Math.round(((await sentOf(page, "spot-c"))?.pan ?? 0) * 10)).toBe(4);
-      await cell.getByRole("button", { name: "Enregistrer la position" }).click();
-      const dialog = saveWindow(page);
-      await expect(dialog.getByTestId("pad-save-heads")).toHaveText("Toutes les lyres du pad : Lyre, Lyre B, Lyre C");
-      await expect(dialog).toHaveAttribute("aria-label", "Enregistrer la position : Lyre, Lyre B, Lyre C");
-      await dialog.getByRole("textbox", { name: "Nom" }).fill("Tout XY");
-      await dialog.getByRole("button", { name: "Enregistrer", exact: true }).click();
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      const lists = "**/commands/position.preset.list";
+      await page.route(lists, async (route) => { await held; await route.continue().catch(() => undefined); });
+      try {
+        await page.reload(); // the list is still on its way when the name is typed
+        await expect(cell.getByTestId("xy-sent-dot")).toHaveCount(3);
+        await tapPad(page, cell, 0.4, 0.6);
+        await expect.poll(async () => Math.round(((await sentOf(page, "spot-c"))?.pan ?? 0) * 10)).toBe(4);
+        await cell.getByRole("button", { name: "Enregistrer la position" }).click();
+        const dialog = saveWindow(page);
+        await expect(dialog.getByTestId("pad-save-heads")).toHaveText("Toutes les lyres du pad : Lyre, Lyre B, Lyre C");
+        await expect(dialog).toHaveAttribute("aria-label", "Enregistrer la position : Lyre, Lyre B, Lyre C");
+        const save = dialog.getByRole("button", { name: "Enregistrer", exact: true });
+        await expect(save).toBeDisabled();
+        const name = dialog.getByRole("textbox", { name: "Nom" });
+        await name.fill("Tout XY");
+        release();
+        await expect(save).toBeEnabled();
+        await expect(name).toHaveValue("Tout XY");
+        await save.click();
+      } finally {
+        release();
+        await page.unroute(lists);
+      }
       await expect(page.getByTestId("lock-toast")).toHaveText("Position « Tout XY » enregistrée");
       const saved = (await listed(page)).find((p) => p.name === "Tout XY")!;
       expect(Object.keys(saved.values).sort()).toEqual(["spot", "spot-b", "spot-c"]);
@@ -187,6 +205,7 @@ test("a name already taken asks before replacing for the pad's heads, or offers 
     await button.click();
     const dialog = saveWindow(page);
     const name = dialog.getByRole("textbox", { name: "Nom" });
+    await expect(name).toHaveValue(/^Position \d+$/);
     const offered = await name.inputValue();
     // a point carries the name: said in the window, nothing asked, nothing saved
     await name.fill("point xy");
@@ -215,8 +234,7 @@ test("a name already taken asks before replacing for the pad's heads, or offers 
     // asked again, replaced: the pad's heads take the new values, « Lyre C » keeps its own; no second position
     await name.fill("Face XY");
     await dialog.getByRole("button", { name: "Enregistrer", exact: true }).click();
-    await page.waitForTimeout(500); // a « oui » in the window's first moments is a double click's second press: ignored
-    await ask.getByRole("button", { name: "Remplacer" }).click();
+    await pressYes(ask.getByRole("button", { name: "Remplacer" }));
     await expect(page.getByTestId("lock-toast")).toHaveText("Position « Face XY » remplacée");
     const all = await listed(page);
     expect(all.filter((p) => p.name === "Face XY")).toHaveLength(1);
@@ -237,11 +255,7 @@ test("the head's panel saves its head only; a read-only account sees the Live bu
     await desk(page, "venue.fixture.put", { fixture: { ...spot, position: { x: 0, y: 1, z: 4 }, mount: "hung" } });
     await openPage(page, "Lieu");
     const body = page.locator('.stage-plan g.fixture[data-fixture="spot"] > g').first();
-    const bodyBox = (await body.boundingBox())!;
-    for (const [fx, fy] of [[0.85, 0.85], [0.15, 0.85], [0.85, 0.15], [0.15, 0.15]]) {
-      await body.click({ position: { x: bodyBox.width * fx!, y: bodyBox.height * fy! }, timeout: 1500 }).catch(() => undefined);
-      if (await page.locator(".fixture-panel").isVisible()) break;
-    }
+    await openFixturePanel(page, body, OFF_CENTRE);
     const panel = page.locator(".fixture-panel");
     await expect(panel).toBeVisible();
     await tapPad(page, panel.locator(".xy").first(), 0.3, 0.5);
@@ -324,8 +338,7 @@ test("replacing takes only the pad's heads held by hand: not one following a loo
         await expect(ask).toContainText("Pas tenues à la main, elles gardent leur valeur : Lyre B, Lyre C, Lyre D.");
         await expect(ask).toContainText("Elle est rappelée en ce moment : Lyre D.");
         await page.screenshot({ path: "test-results/xysave-replace-held-1280.png" });
-        await page.waitForTimeout(500); // a « oui » in the window's first moments is a double click's second press: ignored
-        await ask.getByRole("button", { name: "Remplacer" }).click();
+        await pressYes(ask.getByRole("button", { name: "Remplacer" }));
         await expect(page.getByTestId("lock-toast")).toHaveText("Position « Face XY » remplacée");
         const face = (await listed(page)).find((p) => p.id === "xysave-face")!;
         expect(face.values.spot).toEqual({ pan: expect.closeTo(0.7, 2), tilt: expect.closeTo(0.7, 2) });
@@ -359,8 +372,7 @@ test("a head handed back while the question is open is left out of the replaceme
     // someone hands « Lyre B » back meanwhile
     await desk(page, "position.releaseTop", { fixtures: ["spot-b"] });
     await expect.poll(async () => (await heads(page)).find((h) => h.id === "spot-b")?.manual ?? null).toBe(null);
-    await page.waitForTimeout(500); // a « oui » in the window's first moments is a double click's second press: ignored
-    await ask.getByRole("button", { name: "Remplacer" }).click();
+    await pressYes(ask.getByRole("button", { name: "Remplacer" }));
     await expect(page.getByTestId("lock-toast")).toHaveText("Position « Duo pos XY » remplacée · plus tenues à la main au moment d'enregistrer, gardent leur valeur : Lyre B");
     const saved = (await listed(page)).find((p) => p.id === "xysave-duo-pos")!;
     expect(saved.values.spot).toEqual({ pan: expect.closeTo(0.7, 2), tilt: expect.closeTo(0.7, 2) });
@@ -388,20 +400,21 @@ test("replacing sends no name: a position renamed meanwhile keeps its new name, 
     // renamed while the question is open: replaced, under its new name
     await askReplace();
     await desk(page, "position.preset.put", { position: { id: "xysave-moving", name: "Renommée XY", values } });
-    await page.waitForTimeout(500); // a « oui » in the window's first moments is a double click's second press: ignored
-    await ask.getByRole("button", { name: "Remplacer" }).click();
+    await pressYes(ask.getByRole("button", { name: "Remplacer" }));
     await expect(page.getByTestId("lock-toast")).toHaveText("Position « Renommée XY » remplacée");
     const renamed = (await listed(page)).find((p) => p.id === "xysave-moving")!;
     expect(renamed.name).toBe("Renommée XY");
     expect(renamed.values.spot).toEqual({ pan: expect.closeTo(0.7, 2), tilt: expect.closeTo(0.7, 2) });
     // the old name back, then deleted while the question is open: refused, said, nothing made again
+    await openPage(page, "Show");
+    const row = page.locator('.position-row[data-position="xysave-moving"]');
+    await expect(row).toContainText("Renommée XY");
     await desk(page, "position.preset.put", { position: { id: "xysave-moving", name: "Mouvante XY", values } });
-    await expect.poll(async () => (await listed(page)).find((p) => p.id === "xysave-moving")?.name).toBe("Mouvante XY");
-    await page.waitForTimeout(300); // the page's list reads the name back
+    await expect(row).toContainText("Mouvante XY"); // the shared positions list has heard the rename
+    await openPage(page, "Live");
     const dialog = await askReplace();
     await desk(page, "position.preset.delete", { id: "xysave-moving", force: true });
-    await page.waitForTimeout(500);
-    await ask.getByRole("button", { name: "Remplacer" }).click();
+    await pressYes(ask.getByRole("button", { name: "Remplacer" }));
     await expect(dialog.getByRole("alert")).toHaveText("Cette position n'existe plus.");
     expect((await listed(page)).filter((p) => p.id === "xysave-moving" || p.name === "Mouvante XY")).toEqual([]);
   });
@@ -409,13 +422,14 @@ test("replacing sends no name: a position renamed meanwhile keeps its new name, 
 
 test("a pad still sending saves nothing and says so; once its write has landed, the position is where it was let go", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
+  await page.clock.install();
   await login(page);
   await withPad(page, async (cell) => {
-    // the pad's write held on its way (2.5 s at most): the save, asked meanwhile, gives up after its second of waiting
+    // the pad's write held until the refusal has been checked: the save, asked meanwhile, gives up after its second of waiting
     let release: () => void = () => undefined;
     const held = new Promise<void>((resolve) => (release = resolve));
     await page.route("**/commands/position.set", async (route) => {
-      await Promise.race([held, new Promise((resolve) => setTimeout(resolve, 2500))]);
+      await held;
       await route.continue().catch(() => undefined); // the page may have moved on (the test over)
     });
     try {
@@ -424,11 +438,14 @@ test("a pad still sending saves nothing and says so; once its write has landed, 
       await cell.getByRole("button", { name: "Enregistrer la position" }).click();
       const dialog = saveWindow(page);
       await dialog.getByRole("textbox", { name: "Nom" }).fill("Attente XY");
+      await pauseClock(page);
       await dialog.getByRole("button", { name: "Enregistrer", exact: true }).click();
       await expect(dialog.getByRole("button", { name: "Fermer" }), "« Fermer » waits for the save under way").toBeDisabled();
+      await page.clock.runFor(1000);
       await expect(dialog.getByRole("alert")).toHaveText("Le pad envoie encore, réessayez.", { timeout: 2000 });
       await expect(dialog.getByRole("button", { name: "Fermer" }), "free again once answered").toBeEnabled();
       expect((await listed(page)).length, "nothing saved").toBe(before);
+      await page.clock.resume();
       release();
       await expect.poll(async () => Math.round(((await sentOf(page, "spot-b"))?.pan ?? 0) * 10)).toBe(7);
       await dialog.getByRole("button", { name: "Enregistrer", exact: true }).click();
@@ -454,7 +471,7 @@ test("a zone aim still on its way counts as the pad sending: nothing saved until
       let release: () => void = () => undefined;
       const held = new Promise<void>((resolve) => (release = resolve));
       await page.route("**/commands/position.aim", async (route) => {
-        await Promise.race([held, new Promise((resolve) => setTimeout(resolve, 2500))]);
+        await held;
         await route.continue().catch(() => undefined); // the page may have moved on (the test over)
       });
       try {
@@ -484,16 +501,12 @@ test("while the dashboard is arranged, neither a click nor Enter on the button o
     await page.getByRole("button", { name: "Modifier la disposition" }).click();
     const button = cell.getByRole("button", { name: "Enregistrer la position" });
     await expect(button, "not disabled: the widget is still selected and moved").toBeEnabled();
-    try {
-      // the arranged grid lays its own layer over the cells: the click is sent to the button itself
-      await button.dispatchEvent("click");
-      await button.focus();
-      await page.keyboard.press("Enter");
-      await page.waitForTimeout(300);
-      await expect(page.getByRole("form", { name: "Enregistrer la position" })).toHaveCount(0);
-    } finally {
-      await page.getByRole("button", { name: "Quitter sans enregistrer" }).click();
-    }
+    // the arranged grid lays its own layer over the cells: the click is sent to the button itself
+    await button.dispatchEvent("click");
+    await button.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(300);
+    await expect(page.getByRole("form", { name: "Enregistrer la position" })).toHaveCount(0);
   });
 });
 

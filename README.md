@@ -1,128 +1,88 @@
 [![M8ven Score](https://m8ven.ai/badge/mcp/bawaaaaah-light-mcp-server-1ese9f)](https://m8ven.ai/mcp/bawaaaaah-light-mcp-server-1ese9f?s=readme)
 # light-mcp-server
 
-Contrôleur lumière DMX (Art-Net / sACN) open source. On le pilote depuis une interface web temps réel (WebSocket), en MIDI ou OSC depuis Ableton et les contrôleurs, ou par une IA via MCP.
+Open-source DMX lighting controller (Art-Net 4, sACN, DMX USB) that an AI assistant can operate **within the rules you set**. Everything (a dashboard button, a MIDI note from Ableton, an OSC message, a song's timeline, the `light` CLI, or one of the 270-plus MCP tools) goes through **one command layer**: same rights, same safety rules, same activity log. Bring an existing QLC+ show, run it from a tablet, and let an assistant patch the rig, check it against the venue's notes and fix what is wrong, with a dry run first.
 
-> **Statut : en développement (v0).** Installation et premiers pas : [`docs/install.md`](docs/install.md) (sources, Docker) ou [`docs/install-npm.md`](docs/install-npm.md) (paquet `@bawaaaaah/light-mcp-server` sur GitHub Packages ; image `ghcr.io/bawaaaaah/light-mcp-server`).
-> Sur le Mac de régie, une app de barre de menus lance et surveille le serveur : [`macos/README.md`](macos/README.md). Sur un PC Windows, la même app vit dans la zone de notification : [`windows/README.md`](windows/README.md).
-> Reprendre le projet : [`docs/HANDOFF.md`](docs/HANDOFF.md). Feuille de route : [`docs/roadmap.md`](docs/roadmap.md).
+> **Status: in development (v0).** Install and first steps: [`docs/install.md`](docs/install.md) (sources, Docker; in French) or [`docs/install-npm.md`](docs/install-npm.md) (the `@bawaaaaah/light-mcp-server` package on GitHub Packages; image `ghcr.io/bawaaaaah/light-mcp-server`; in French). A menu-bar app starts and watches the server on a Mac ([`macos/README.md`](macos/README.md)) and in the Windows notification area ([`windows/README.md`](windows/README.md)).
 
-## En bref
-- Architecture inspirée de [bawaaaaah/wing-mcp-server](https://github.com/bawaaaaah/wing-mcp-server) : Node/TypeScript, un `core/` générique et un plugin `light`, avec **une seule couche de commandes** pour l'UI, le MIDI, l'OSC, le MCP, la timeline et la CLI.
-- Sortie **Art-Net 4** avec découverte des nodes, et **sACN**. Jusqu'à 16 univers.
-- **Lieu, scène et canevas** : on écrit les effets sur un canevas abstrait, rendu ensuite sur le kit de chaque salle. La scène virtuelle (zones, hauteurs, orientations, rôles) est lisible par l'IA.
-- **Techniques à pas** (damier, palette qui tourne, masques, orage…) avec attaque et cadence au BPM, et **effets par forme d'onde**.
-- **Groupes** unifiés : sous-groupes, master proportionnel façon DCA, exclusivité, limites.
-- **Règles** de sécurité : modes interdits, max UV, zones protégées, scènes sans intensité, politique strobe, Panic neutre et Blackout.
-- **MIDI** :
-  - entrées locales et RTP-MIDI auto-détectées ;
-  - modes Déclencher, Latch et Momentané, registre de notes, retour sur port distinct, MIDI clock et SPP ;
-  - export de **MIDI Effect Rack** Ableton et génération de Live Set.
-- **Chants et setlist** : grille de conception, boutons et/ou timeline, feuille de conduite, planche.
-- **Dashboards** modulables FR/EN : glisser-déposer, redimensionnement par les coins, grille magnétique, couleurs, plein écran, sur ordinateur, tablette et téléphone ; console DMX par projecteur ; éditeurs d'effets, d'easing et de timing ; notes partout.
-- **Shows et sauvegardes** comme une console lumière : nouveau, dupliquer, réinitialiser, sauvegarde automatique quotidienne, **versions précédentes** et objets supprimés récupérables ; un objet encore utilisé ne se supprime pas par mégarde.
-- **Utilisateurs et rôles** (PIN ou mot de passe, clés de sécurité, OAuth pour claude.ai), droits appliqués à l'interface comme au MCP, **journal d'activité** (qui a fait quoi, d'où).
-- **Données** en fichiers texte (git) et archives `.lightshow`, **CLI** `light` et **SDK** de scripts, **plugins**.
+## Ask your assistant
+Connected over MCP, an assistant can set up a rig, write looks and songs, check the show against a message from the venue, fix what is wrong (previewing each change with a dry run, then reading the result back from the node) and produce a sheet for the crew. Below, the check step: the assistant reads the show without changing anything and sorts each request into OK, to fix or missing. The [whole conversation](docs/examples/conversation.md) lists every tool call.
 
-## Démarrer
+<a href="docs/examples/conversation.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/conversation-5-check-dark.png"><img alt="Chat, step 5, Check against the venue&#x27;s message. The person writes: “got this from the venue, can you check it against what we have? don&#x27;t change anything, just tell me what&#x27;s ok, what&#x27;s wrong and what&#x27;s missing”. It pastes a message from the venue (7 lines). The assistant calls light_venue_fixture_list, light_group_list, light_rule_list, light_setlist_list, light_venue_patch_check, light_show_lint and answers: “Nothing changed, this was read-only. Compared with what is in the show:”" src="docs/screenshots/conversation-5-check-light.png" width="760"></picture></a>
+
+And the colourful part, once the show is checked: the assistant adds a checkerboard, a breathing blue and a pop look, snapshots the state, maps three MIDI pads and takes a backup.
+
+<a href="docs/examples/conversation.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/conversation-8-doors-dark.png"><img alt="Chat, step 8, Before the doors open. The person writes: “last bits before doors. add a checkerboard look in the opening colours, a slow breathing blue for the ballad, and a colourful pop one, pink cyan yellow green, then switch to it so i can see it. dim the floor bars to 40 % and the back spots to 70 %. save how it is now as a snapshot called Doors open and use it when the show starts. note that spot 2 needs a new gel, and that the ballad should fade over 8 bars. put my pad controller (notes 36, 37, 38 on channel 1) on the three main looks. then back it all up”. The assistant calls light_look_put x3, light_group_level x2, light_snapshot_save, light_show_settings_set, light_notes_set x2, light_midi_mapping_put x3, light_backup_create, light_dashboard_generate, light_dashboard_put, light_look_stop, light_look_go, light_look_list, light_snapshot_list, light_notes_search, light_midi_mapping_list, light_backup_list, light_dashboard_list and answers: “Done. Three new looks: Checker (a checkerboard of the Opening amber and the Ballad blue), Breathe (a slow blue that breathes) and Pop (pink, cyan, yellow and green), and the live page has a button for each of the 6 looks. Pop is running on its own (I stopped Opening first): on the simulated light the washes and bars now show 4 different colours.”" src="docs/screenshots/conversation-8-doors-light.png" width="760"></picture></a>
+
+The example is replayed by a scripted MCP client, with no language model in the loop: the messages and comments are hand-written, but every tool call and every figure is real, run against the real server driving a simulated Art-Net node, and the script stops if a value it reads back differs from what a comment claims ([how it is made](docs/screenshots.md)).
+
+## The dashboard at a glance
+A real-time web dashboard for desktop, tablet and phone: your own pages of look buttons, faders and pads, every DMX value in plain view, the patch, the songs. Select a screenshot to open its page of the [dashboard guide](docs/ui/README.md). The dashboard has a dark theme only.
+
+<a href="docs/ui/live.md"><img alt="Live page of the Showcase night show: the safety bar (Neutral panic, Blackout, Tap, tempo 124, Stop all), six look buttons, each in its own colour, with Pop lit in bright green, a Doors open snapshot button, faders for the Front wash (60%, range 0 to 80%), Floor bars (40%) and Back spots (70%) groups and the grand master, a live stage preview of the eight fixtures, and the moving-head pad labelled Back spots." src="docs/screenshots/ui-live.png" width="380"></a> <a href="docs/ui/live.md"><img alt="Live page with the pointer over the Finale look: a hover preview shows what it would do on each of the eight fixtures, pink and cyan alternating in pairs, while the six coloured look buttons stay in place and Pop stays lit." src="docs/screenshots/ui-live-preview.png" width="380"></a>
+<a href="docs/ui/live.md"><img alt="Live page after a right-click on the Checker look button: its menu shows a preview of the look on the eight fixtures (orange and blue squares), the label, a palette to colour the button, the mode (on / off latch), the exclusive group, the two-press confirm option and MIDI learn." src="docs/screenshots/ui-live-menu.png" width="380"></a> <a href="docs/ui/console.md"><img alt="DMX console, universe 1: one strip of faders per patched fixture showing the values being sent by the Pop look, with varied red, green and blue levels on the washes and bars." src="docs/screenshots/ui-console.png" width="380"></a>
+<a href="docs/ui/venue.md"><img alt="Venue page, Live stage section: a top view of the eight fixtures in a row, each drawn in the colour it is sending now (pink and cyan washes, olive bars, amber spots), with the view buttons Top, Front and 3D and the options to place fixtures, move zones and aim the moving heads." src="docs/screenshots/ui-venue-stage.png" width="380"></a> <a href="docs/ui/venue.md"><img alt="Venue page, Live stage section in the 3D view: the stage as a lit floor seen in perspective, the four front washes in pink and cyan along its front edge, the two bars in olive across the middle and the two back spots in amber hung at the back, with their beams." src="docs/screenshots/ui-venue-stage-3d.png" width="380"></a>
+<a href="docs/ui/show.md"><img alt="Show page, looks and groups: the six looks Opening, Ballad, Finale, Checker, Breathe and Pop with their techniques, and the groups Front wash, Floor bars and Back spots." src="docs/screenshots/ui-show-looks.png" width="380"></a> <a href="docs/ui/songs.md"><img alt="Songs page: Opening at 124 BPM (Joy), Ballad at 68 BPM (Calm) and Finale at 132 BPM (Party), each with its sections and cues, and the setlist Showcase night." src="docs/screenshots/ui-songs.png" width="380"></a>
+
+## Highlights
+- **An AI with guard-rails.** Over 270 MCP tools plus MCP resources. Rules can target the assistant ("it may not launch a look above 60 % UV"); a change can be previewed with `show.diff` or proposed for a human to apply; the assistant's live adjustments stay off until the operator allows them; the activity log says who did what.
+- **One command layer** shared by the dashboard, MIDI, OSC, MCP, song timelines, the CLI and the SDK: no surface bypasses the rules of another.
+- **Bring your QLC+ show.** Imports `.qxw` workspaces and `.qxf` fixture definitions, rebuilds looks, faders and MIDI mappings, and self-tests the result. A standby mode lets QLC+ keep the network until you take over ([`docs/bascule-qlc.md`](docs/bascule-qlc.md), in French).
+- **Output:** Art-Net 4 with node discovery, sACN, and DMX USB (Open DMX, USB Pro). Up to 16 universes.
+- **Venue, stage and canvas:** write an effect once on an abstract canvas, render it on each venue's rig. Zones, heights, orientations and roles are readable by the AI.
+- **Looks and effects:** step techniques (checkerboard, rotating palette, masks, storm…) and waveform effects, with attack and cadence locked to the BPM; moving heads with pan/tilt, aim at a zone and guided calibration.
+- **Groups like DCAs:** sub-groups, proportional master, exclusivity, limits.
+- **Safety rules:** forbidden modes, UV maximum, protected zones, no-intensity scenes, strobe policy, a neutral Panic and Blackout; "Check the show" flags address overlaps and missing definitions.
+- **Tempo and sync:** MIDI (local and RTP-MIDI, Trigger / Latch / Momentary modes, feedback), MIDI clock, AbleSet, tap tempo; Ableton MIDI Effect Rack export.
+- **Songs and setlists:** sections, cues and a timeline, a cue sheet for the crew and an SVG storyboard.
+- **Like a lighting console:** shows, daily backups, previous versions and recoverable deletions; users and roles (PIN, password, security keys, OAuth for claude.ai) enforced in the dashboard and over MCP; text-file data (git-friendly), `.lightshow` archives, a `light` CLI, a script SDK and plugins.
+- Architecture shared with [bawaaaaah/wing-mcp-server](https://github.com/bawaaaaah/wing-mcp-server): Node/TypeScript, a generic `core/` and a `light` plugin.
+
+## Quick start
+Requires Node 22.6 or later.
+
 ```bash
-npm run build && npm start        # http://localhost:8790 ; MCP sur /mcp
-npm run light -- token            # le jeton d'authentification (jamais écrit dans les journaux)
+git clone https://github.com/bawaaaaah/light-mcp-server.git && cd light-mcp-server
+npm install                       # more on native modules and npm 12: docs/install.md (French)
+npm run build && npm start        # http://localhost:8790 ; MCP at /mcp
+npm run light -- token            # the authentication token (never written to the logs)
 ```
-On entre dans l'interface avec ce **jeton**, avec une **clé de sécurité** (YubiKey, passkey ; par `localhost` ou l'adresse publique HTTPS), ou avec le **PIN ou le mot de passe** d'un utilisateur choisi dans la liste. Les utilisateurs (nom, rôle, PIN ou mot de passe, clés) se gèrent dans **Réglages**. Sur le Mac, l'app de barre de menus ouvre l'interface déjà connectée. Le port et l'interface d'écoute se règlent dans `data/machine/config.json` (`server.port`, `server.host`) : voir [install.md](docs/install.md#port-et-interface-réseau).
+Sign in to the dashboard with that **token**, with a **security key** (YubiKey, passkey; through `localhost` or the public HTTPS address only), or with the **PIN or password** of a user picked from the list. Users are managed in **Settings**. The port and the listening interface are set in `data/machine/config.json` (`server.port`, `server.host`): see [install.md](docs/install.md#port-et-interface-réseau).
 
-## Connecter un client MCP
-La page **Connexion IA** de l'interface donne l'adresse, le jeton et la marche à suivre pour Claude Code, Claude Desktop, claude.ai, le stdio, MCP Inspector et `curl`. En bref :
-
-### À distance, en HTTP
-Le serveur parle MCP en **HTTP streamable** sur `/mcp`, avec le jeton en en-tête `Authorization: Bearer`. Les droits du jeton sont ceux de l'administrateur, et les règles du show s'appliquent à l'IA comme à l'interface.
+## Connect an MCP client
+The server speaks MCP over **streamable HTTP** at `/mcp`, with the token in an `Authorization: Bearer` header. The token carries the administrator's rights, and the show's rules apply to the assistant as they do to the dashboard. The **AI connection** page ([guide](docs/ui/connect.md)) shows the address, the token and the steps for each client.
 
 ```bash
 claude mcp add --transport http light http://<machine>:8790/mcp \
-  --header "Authorization: Bearer VOTRE_JETON"
+  --header "Authorization: Bearer YOUR_TOKEN"
 ```
 
-Pour Claude Desktop : Réglages → Connecteurs → Ajouter un connecteur personnalisé, avec l'adresse et l'en-tête. Sans en-têtes dans votre version, passer par `mcp-remote` :
+Claude Desktop: Settings → Connectors → Add custom connector, with the address and the header. If your version has no header field, go through `mcp-remote`:
 
 ```json
 {
   "mcpServers": {
     "light": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "https://lumiere.example.com/mcp", "--header", "Authorization: Bearer VOTRE_JETON"]
+      "args": ["-y", "mcp-remote", "https://lumiere.example.com/mcp", "--header", "Authorization: Bearer YOUR_TOKEN"]
     }
   }
 }
 ```
 
-claude.ai (web) n'accepte que des connecteurs **OAuth**, que le serveur propose dès que `server.publicUrl` est défini (adresse HTTPS, voir plus bas) : Réglages → Connecteurs → Ajouter un connecteur personnalisé, avec l'adresse `https://<votre-domaine>/mcp`, puis autoriser sur la page qui s'ouvre, avec une **clé de sécurité** (YubiKey, passkey) ou le jeton. claude.ai reçoit ses propres jetons, valables sur `/mcp` seulement, avec les droits de qui l'a autorisé ; ils se révoquent depuis la page **Connexion IA**.
-
-### En local, en stdio
-Le client lance son propre serveur, sans réseau ni jeton :
+Local stdio (the client starts its own server, no network, no token):
 
 ```bash
-claude mcp add light -- node /chemin/vers/light-mcp-server/dist/cli/main.js serve --stdio --no-http
+claude mcp add light -- node /path/to/light-mcp-server/dist/cli/main.js serve --stdio --no-http
 ```
 
-Pas pendant que le serveur HTTP tourne sur les mêmes données : le show aurait deux écrivains.
+Not while the HTTP server runs on the same data: the show would have two writers.
 
-## Accès depuis l'extérieur (reverse proxy)
-Pour un client hors du réseau local (claude.ai, un téléphone, un régisseur à distance), publier le serveur derrière un **reverse proxy HTTPS** sur votre domaine, comme pour wing-mcp-server. Dans `data/machine/config.json` :
+From outside the local network, and for claude.ai: [remote access](docs/remote-access.md).
 
-```json
-{ "server": { "publicUrl": "https://lumiere.example.com", "trustProxy": 1, "host": "127.0.0.1", "port": 8790 } }
-```
-
-- `publicUrl` : l'adresse publique. Les liens de partage la reprennent, son origine peut ouvrir le WebSocket, OAuth (claude.ai) et les clés de sécurité s'y activent.
-- `trustProxy` : le nombre de proxys devant le serveur (`1` pour un Caddy ou un nginx). Sans lui, toutes les requêtes arrivent avec l'adresse du proxy : la limite des essais de connexion serait commune à tous, et un seul attaquant bloquerait tout le monde. Un nombre, jamais « tout » : sinon un client pourrait inventer son adresse. Avec un nombre, le serveur croit le premier intermédiaire quel qu'il soit : si le port reste joignable sans passer par le proxy (`host` à `0.0.0.0`), un appareil du réseau peut annoncer une fausse adresse. Dans ce cas, donner plutôt la liste des adresses du proxy (`"trustProxy": ["127.0.0.1"]`, réseaux en notation CIDR admis, comme `"10.0.0.0/8"`) : seule une requête venue de l'une d'elles peut nommer son client. La limite des essais et la liaison d'un lien de téléchargement à son lecteur reposent sur cette adresse.
-- `host` : `127.0.0.1` quand le proxy tourne sur la même machine (seul le proxy joint alors le serveur) ; `0.0.0.0` pour garder aussi le réseau local (tablettes).
-- Redémarrer le serveur après la modification.
-
-Avec Caddy (certificat automatique) :
-
-```
-lumiere.example.com {
-  reverse_proxy 127.0.0.1:8790
-}
-```
-
-Avec nginx, garder les en-têtes `Upgrade` (WebSocket de l'interface), transmettre l'adresse du client (`X-Forwarded-For`, lu grâce à `trustProxy`), couper la mise en tampon (réponses en flux de MCP) et accepter les gros envois (sauvegardes `.lightshow`, workspaces QLC+) :
-
-```nginx
-location / {
-  proxy_pass http://127.0.0.1:8790;   # ou l'adresse du Mac de régie sur le réseau local
-  proxy_http_version 1.1;
-  proxy_set_header Host $host;
-  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-  proxy_set_header X-Forwarded-Proto $scheme;
-  proxy_set_header Upgrade $http_upgrade;
-  proxy_set_header Connection "upgrade";
-  proxy_buffering off;
-  proxy_read_timeout 1h;
-  client_max_body_size 64m;
-}
-
-# Liens de téléchargement de l’interface : le chemin porte un jeton court, qui ne doit finir dans aucun journal
-location /api/plugins/light/public/download/ {
-  access_log off;
-  # une erreur (serveur arrêté…) écrirait l’adresse complète : seulement les erreurs graves ici (chemin à adapter)
-  error_log /var/log/nginx/error.log crit;
-  proxy_pass http://127.0.0.1:8790;
-  proxy_http_version 1.1;
-  proxy_set_header Host $host;
-  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-  proxy_set_header X-Forwarded-Proto $scheme;
-  # pas de fichier temporaire : son avertissement écrirait l’adresse complète dans le journal d’erreurs
-  proxy_buffering off;
-}
-```
-
-Ces liens ne passent jamais par un journal du serveur lui-même. Un autre maillon (proxy, CDN, pare-feu applicatif) qui journalise les adresses complètes les y écrirait : y désactiver aussi le journal de ce chemin. Dans nginx, le journal d’erreurs écrit aussi l’adresse complète quand le serveur ne répond pas : le bloc ci-dessus ne garde pour ce chemin que les erreurs graves (`crit`). Adapter le chemin du fichier à celui du journal d’erreurs habituel. Ce bloc est le même que celui de la page **Connexion** de l’interface (`src/core/proxy-examples.ts`).
-
-Une fois exposé sur Internet :
-- le **jeton** donne la main sur toute la lumière : le garder secret. Pour le changer, retirer `server.authToken` du fichier puis redémarrer ;
-- préférer les **clés de sécurité** aux PIN et mots de passe pour qui entre par Internet : une clé ne se devine pas ;
-- les essais de **PIN** et de **mot de passe** sont limités à 5 faux par minute et par adresse (celle du client, avec `trustProxy`) : préférer tout de même un mot de passe, ou un PIN de 8 chiffres ;
-- un **lien de partage** (Réglages, utilisateur + PIN) fait entrer avec ce rôle quiconque l'a. Changer le PIN annule le lien ;
-- les **clés de sécurité** sont liées à l'adresse : une clé enregistrée par `localhost` ne marche pas par l'adresse publique, et inversement. Enregistrer la clé depuis l'adresse où on s'en servira ;
-- un tunnel (`npx tunnelmole 8790`, ngrok, Cloudflare Tunnel) dépanne, mais son adresse change souvent : penser à mettre `publicUrl` à jour (et les clés sont à refaire).
+## More
+- [Dashboard guide](docs/ui/README.md): one page per tab.
+- [Example conversation](docs/examples/conversation.md).
+- [How the screenshots are made](docs/screenshots.md): `npm run docs:screenshots`.
+- License: [LICENSE](LICENSE).
+- Project documents (in French): [handoff](docs/HANDOFF.md), [roadmap](docs/roadmap.md), [architecture](docs/architecture.md), [specifications](docs/specs/), [decisions](docs/decisions.md).
