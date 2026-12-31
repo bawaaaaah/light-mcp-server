@@ -184,11 +184,15 @@ test("dashboard undo belongs to its tab, and saving saves every edited tab", asy
   });
 });
 
-test("dashboards changed elsewhere are read again; an open draft is kept and the change is said", async ({ page }) => {
+test("dashboards changed elsewhere are read when asked for; an open draft is kept and the change is said", async ({ page }) => {
   await withDashboards(page, FADERS, async () => {
     await showAlpha(page);
     const alpha = (await dashboardsOnServer(page)).find((d) => d.id === A)!;
     await run(page, "dashboard.put", { dashboard: { ...alpha, name: "Alpha ailleurs" } });
+    const reload = page.locator(".dash-newer").getByRole("button", { name: /Recharger/ });
+    await expect(reload).toBeVisible();
+    await page.waitForTimeout(500); // a press as it appears is not taken
+    await reload.click();
     await expect(tab(page, "Alpha ailleurs")).toBeVisible();
 
     await editLayout(page);

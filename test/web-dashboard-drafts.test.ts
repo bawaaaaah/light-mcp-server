@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { changedElsewhere, drafts, emptyBook, readBook, unwritten, written } from "../web/src/dashboard-drafts.js";
+import { changedElsewhere, drafts, emptyBook, holdBook, latest, readBook, unwritten, waiting, written } from "../web/src/dashboard-drafts.js";
 
 type D = { id: string; name: string };
 const a: D = { id: "a", name: "Alpha" };
@@ -40,5 +40,30 @@ describe("web dashboard drafts", () => {
     const edited = edit(loaded, "a", "Local");
     const read = readBook(written(edited, edited.list[0]!), [a, b], true);
     expect(names(drafts(unwritten(read, edited.list[0]!, edited)))).to.deep.equal(["Local"]);
+  });
+  it("holds a change made elsewhere without moving a tab, and says it waits", () => {
+    for (const fetched of [[{ id: "a", name: "Remote" }, b], [a], [a, b, { id: "c", name: "Charlie" }]]) {
+      const held = holdBook(loaded, fetched);
+      expect(held.list).to.equal(loaded.list);
+      expect(waiting(held, false)).to.equal(true);
+      expect(waiting(readBook(held, fetched, false), false)).to.equal(false);
+    }
+  });
+  it("has nothing waiting after its own write, or once the change elsewhere is taken back", () => {
+    const edited = edit(loaded, "a", "Local");
+    const sent = written(edited, edited.list[0]!);
+    expect(waiting(holdBook(sent, [{ id: "a", name: "Local" }, b]), false)).to.equal(false);
+    expect(waiting(holdBook(holdBook(loaded, [b]), [a, b]), false)).to.equal(false);
+  });
+  it("leaves to the draft's warning a change of a tab being edited", () => {
+    const held = holdBook(edit(loaded, "a", "Local"), [{ id: "a", name: "Remote" }, b]);
+    expect(waiting(held, true)).to.equal(false);
+    expect(names(changedElsewhere(held))).to.deep.equal(["Local"]);
+  });
+  it("puts a change made at once onto the version of the server", () => {
+    const held = holdBook(loaded, [{ id: "a", name: "Remote" }]);
+    expect(latest(held, held.list[0]!, false)).to.deep.equal({ id: "a", name: "Remote" });
+    expect(latest(held, held.list[1]!, false)).to.equal(undefined);
+    expect(latest(loaded, loaded.list[0]!, false)).to.equal(loaded.list[0]);
   });
 });
