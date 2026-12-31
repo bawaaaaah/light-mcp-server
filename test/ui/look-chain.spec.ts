@@ -72,6 +72,7 @@ for (const [device, viewport] of [["desktop", { width: 1400, height: 960 }], ["p
         await again.getByRole("combobox", { name: "Unité", exact: true }).selectOption("seconds");
         await expect(again.getByRole("spinbutton", { name: "Après", exact: true })).toHaveValue("90");
         await page.getByRole("dialog", { name: first.name }).getByRole("button", { name: "Enregistrer", exact: true }).click();
+        await expect(page.getByRole("dialog", { name: first.name })).toHaveCount(0);
         expect((await desk<{ then: Chain }>(page, "look.get", { id: first.id })).then).toEqual({ look: next.id, after: { seconds: 90 } });
 
         await openPage(page, "Live");
@@ -87,6 +88,7 @@ for (const [device, viewport] of [["desktop", { width: 1400, height: 960 }], ["p
         await last.getByRole("combobox", { name: "Look suivant", exact: true }).selectOption("");
         await expect(last.getByRole("spinbutton", { name: "Après", exact: true })).toHaveCount(0);
         await last.getByRole("button", { name: "Enregistrer", exact: true }).click();
+        await expect(last).toHaveCount(0);
         expect(await desk<Record<string, unknown>>(page, "look.get", { id: first.id })).not.toHaveProperty("then");
         expect(errors).toEqual([]);
       } finally {
