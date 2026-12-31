@@ -14,13 +14,20 @@ describe("event loop delay", () => {
   });
 
   it("measures the running loop", async () => {
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const d = new LoopDelay(100);
     d.start();
-    await new Promise((r) => setTimeout(r, 30));
-    const until = Date.now() + 80;
-    while (Date.now() < until); // an 80 ms stall
-    await new Promise((r) => setTimeout(r, 250));
-    d.stop();
-    expect(d.stats().worst!.ms).to.be.greaterThan(40);
+    try {
+      // a stall before the histogram's first tick, after start or after a window's reset, goes unseen: stall again
+      for (let tries = 0; tries < 20 && (d.stats().worst?.ms ?? 0) <= 40; tries++) {
+        await sleep(30);
+        const end = Date.now() + 80;
+        while (Date.now() < end); // an 80 ms stall
+        await sleep(150);
+      }
+      expect(d.stats().worst?.ms).to.be.greaterThan(40);
+    } finally {
+      d.stop();
+    }
   });
 });

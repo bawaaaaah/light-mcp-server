@@ -58,6 +58,7 @@ test("invalid Art-Net address is rejected before confirmation", async ({ page })
 test("OSC copy states its scope and reports success", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await openPage(page, "OSC");
+  await expect(page.locator(".osc")).toContainText("/light/blackout"); // the table is there: a copy before it is empty
   await page.getByRole("searchbox").fill("/look");
   await page.getByRole("button", { name: "Copier toutes les adresses" }).click();
   await expect(page.locator(".osc").getByRole("status")).toHaveText("✔ Table copiée");

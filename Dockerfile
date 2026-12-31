@@ -1,6 +1,7 @@
 # light-mcp-server — remote server image (Linux amd64/arm64, e.g. Raspberry Pi).
 # MIDI reaches it over RTP-MIDI (built in); local MIDI needs the host's ALSA sequencer (see docs).
-FROM node:22-bookworm-slim AS build
+# Built once, on the builder's own architecture: the output is plain JavaScript, and Vite can hang under emulation.
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY web/package.json web/

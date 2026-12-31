@@ -325,7 +325,8 @@ test("T28 review: a NEW path look saved with warnings and saved again is one loo
         await expect(editor.getByTestId("look-saved-warnings")).toBeVisible();
         const looks = await named();
         expect(looks).toHaveLength(1);
-        expect(((await desk(page, "look.get", { id: looks[0]!.id })) as { move: { at: { path: { order: string } } } }).move.at.path.order).toBe("pingpong");
+        // the warnings of the first save are still shown: only the server says the second one is in
+        await expect.poll(async () => ((await desk(page, "look.get", { id: looks[0]!.id })) as { move: { at: { path: { order: string } } } }).move.at.path.order).toBe("pingpong");
         await editor.getByTestId("look-saved-close").click();
         await expect(editor).toHaveCount(0);
       } finally {

@@ -56,7 +56,7 @@ jobs:
       - name: Build the Windows tray app
         shell: pwsh
         run: .\windows\build-app.ps1 -NoInstall
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-menubar
           path: windows/build/LightMCP/
@@ -94,7 +94,7 @@ jobs:
             exit 1
           fi
       - run: npm run test:ui -- --shard=${{ matrix.shard }}/4
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: playwright-results-${{ matrix.shard }}

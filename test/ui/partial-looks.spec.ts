@@ -390,8 +390,17 @@ test.describe("the editor: templates, several fixtures, percentages, names", () 
     const second = page.locator(".look-editor");
     await nameField(second).fill("PL Mouvement ici");
     await second.locator("label.field", { hasText: /^Canevas/ }).locator("select").selectOption("pl-canvas");
+    // on a slow link the positions come after the choice: nothing is saved before them
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    await page.route("**/commands/position.list", async (route) => {
+      await held;
+      await route.fallback();
+    });
     await second.getByRole("radio", { name: "Position actuelle des lyres" }).check();
     await expect(second.getByRole("radio", { name: "Position actuelle des lyres" })).toBeChecked();
+    await expect(second.getByRole("button", { name: "Enregistrer", exact: true })).toBeDisabled();
+    answer();
     await second.getByRole("button", { name: "Enregistrer", exact: true }).click();
     await expect(second).toHaveCount(0);
     owned.push("pl-mouvement-ici");
@@ -912,6 +921,7 @@ test.describe("touch and keyboard", () => {
     expect(await small([page.getByRole("button", { name: "Autres modèles de look" }), page.getByRole("menuitem")])).toEqual([]);
     await page.getByRole("menuitem", { name: "Gradateur seul" }).click();
     const editor = page.locator(".look-editor");
+    await expect(editor.locator(".raw-fixture").first()).toBeVisible(); // « Tous » before the list arrives ticks nothing
     await editor.getByRole("button", { name: "Tous", exact: true }).click();
     await expect(editor.locator(".dimmer-alone label")).toHaveCount(2); // the dimmer-only option, under a finger too
     expect(await small([

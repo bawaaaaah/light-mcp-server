@@ -251,7 +251,7 @@ test("I6: a widget removed from its menu is said, and given back by « Annuler �
     await page.getByRole("button", { name: "Retirer du dashboard" }).click();
     const status = page.locator(".live-status[role=status]");
     await expect(status).toContainText("Widget retiré");
-    expect(((await desk(page, "dashboard.list")) as Dashboard[]).find((d) => d.id === "revue")!.widgets).toHaveLength(0);
+    await expect.poll(async () => ((await desk(page, "dashboard.list")) as Dashboard[]).find((d) => d.id === "revue")!.widgets.length).toBe(0);
     await status.getByRole("button", { name: "Annuler" }).click();
     await expect.poll(async () => ((await desk(page, "dashboard.list")) as Dashboard[]).find((d) => d.id === "revue")!.widgets.length).toBe(1);
     await expect(page.locator(".dgrid .cell", { hasText: "Garde-moi" })).toBeVisible();
