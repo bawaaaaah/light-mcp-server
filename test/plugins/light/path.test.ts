@@ -308,8 +308,8 @@ describe("path checks, review 2 (T28)", () => {
       return cpuMilliseconds() - start;
     });
     // a budget against the algorithm going back to sampling whole trips (0.6 s), with room for the slowest engine
-    // supported: the CI runner on Node 22 takes about 55 ms, a recent Node and a desktop about 16
-    expect(Math.min(...times)).to.be.below(100);
+    // supported: the CI runner on Node 22 takes about 55 ms, at times over 100, a recent Node and a desktop about 16
+    expect(Math.min(...times)).to.be.below(200);
     expect(run().some((w) => w.kind === "noAim")).to.equal(true);
   });
 
