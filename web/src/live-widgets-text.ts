@@ -42,6 +42,7 @@ export const liveWidgetsFr = {
   changedElsewhere: "Modifié ailleurs pendant votre édition : {names}. Votre brouillon est gardé : ✔ l'enregistre par-dessus, ✕ l'abandonne.",
   newerElsewhere: "Dashboard modifié ailleurs.",
   deletedElsewhere: "Ce dashboard a été supprimé ailleurs : rechargez.",
+  widgetDeletedElsewhere: "Ce widget a été retiré ailleurs.",
   undoLayout: "Défaire",
   /** The Live's bar. */
   editLayout: "Modifier la disposition",
@@ -104,6 +105,7 @@ export const liveWidgetsEn: typeof liveWidgetsFr = {
   changedElsewhere: "Changed elsewhere while you were editing: {names}. Your draft is kept: ✔ saves over it, ✕ throws it away.",
   newerElsewhere: "Dashboard changed elsewhere.",
   deletedElsewhere: "This dashboard was deleted elsewhere: reload.",
+  widgetDeletedElsewhere: "This widget was removed elsewhere.",
   undoLayout: "Undo",
   editLayout: "Edit the layout",
   fullScreenExit: "Leave full screen",

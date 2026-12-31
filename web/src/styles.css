@@ -7943,7 +7943,7 @@ button.position-button.on {
   position: relative;
   display: inline-flex;
 }
-.dash-newer.waiting > :not(.reload) {
+.dash-newer.waiting > :not(.reload, .sr-only) {
   visibility: hidden;
 }
 .dash-newer .reload {

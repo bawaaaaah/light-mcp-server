@@ -76,13 +76,15 @@ test("a change from another device is signalled, shown on « Recharger » only, 
       await expect(reload(other)).toBeHidden();
 
       // the author renames the tab in edit mode and saves
-      await (await editName(page)).fill("Renommé");
+      const field = await editName(page);
+      const told = await watchSignal(page);
+      await field.fill("Renommé");
       await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
       await expect(tab(page, "Renommé")).toBeVisible();
 
       await expect(reload(other)).toBeVisible();
       await expect(tab(other, "Ailleurs")).toBeVisible(); // nothing changed by itself
-      await expect(reload(page)).toBeHidden();
+      expect(await told()).toBe(0);
 
       await press(other);
       await expect(tab(other, "Renommé")).toBeVisible();
@@ -248,6 +250,7 @@ test("in full screen on a tablet the signal is there, finger-sized, and nothing 
 });
 
 for (const lang of ["fr", "en"]) test(`the signal's words fit the setting they cover, in ${lang}`, async ({ page }) => {
+  test.slow(); // four page loads
   const fits = () => page.evaluate<boolean>(`(() => { const b = document.querySelector(".dash-newer .reload"); return b.scrollWidth <= b.clientWidth && b.scrollHeight <= b.clientHeight; })()`);
   await withOwnDashboard(page, async () => {
     await login(page);
@@ -265,5 +268,100 @@ for (const lang of ["fr", "en"]) test(`the signal's words fit the setting they c
       await expect(reload(page)).toBeVisible();
       expect(await fits(), `while editing at ${width}`).toBe(true);
     }
+  });
+});
+
+test("the signal is announced, and a double press on it does not flip the setting under it", async ({ page }) => {
+  await withOwnDashboard(page, async () => {
+    await open(page);
+    const setting = page.getByRole("button", { name: "Aperçus sans flash" });
+    const before = await setting.getAttribute("aria-pressed");
+    await put(page, "Renommé", [label("one", "Premier")]);
+    await expect(page.getByRole("status").filter({ hasText: "Dashboard modifié ailleurs." })).toBeVisible();
+    await page.waitForTimeout(SHEET_GUARD_MS + 100);
+    // the second press of the pair, made in the page as soon as the first one's signal is gone: however slow the machine
+    await page.evaluate(`new Promise((done) => {
+      const button = document.querySelector(".dash-newer .reload");
+      const setting = button.parentElement.querySelector("button[aria-pressed]");
+      new MutationObserver((_, o) => { if (!button.isConnected) { o.disconnect(); setting.click(); done(); } }).observe(document.body, { childList: true, subtree: true });
+      button.click();
+    })`);
+    await expect(tab(page, "Renommé")).toBeVisible();
+    expect(await setting.getAttribute("aria-pressed")).toBe(before);
+    await page.waitForTimeout(SHEET_GUARD_MS + 100);
+    await setting.click(); // later, it is the setting's own press
+    await expect(setting).not.toHaveAttribute("aria-pressed", before!);
+    await setting.click();
+  });
+});
+
+test("a menu change on a tab behind the server leaves no redo that would write the old version back", async ({ page }) => {
+  await withOwnDashboard(page, async () => {
+    await put(page, "Ailleurs", [label("one", "Premier"), label("two", "Second", 1)]);
+    await open(page);
+    await page.getByRole("button", { name: "Modifier la disposition" }).click();
+    await cell(page, "Premier").click();
+    await page.getByRole("button", { name: "Retirer le widget" }).click();
+    await page.getByRole("button", { name: "Défaire", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Rétablir", exact: true })).toBeEnabled();
+    await put(page, "Ailleurs", [label("one", "Premier"), label("two", "Second", 1), label("three", "Troisième", 2)]);
+    await expect(reload(page)).toBeVisible();
+    await cell(page, "Second").click({ button: "right" });
+    await page.getByRole("dialog", { name: "Réglages du widget" }).getByRole("button", { name: /Retirer du dashboard/ }).click();
+    await expect(cell(page, "Troisième")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Rétablir", exact: true })).toBeDisabled();
+  });
+});
+
+test("moving a widget on a tab behind the server does not move the grid under the finger", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await withOwnDashboard(page, async () => {
+    await open(page);
+    await page.evaluate("localStorage.setItem('dashboardToolsOpen', 'false')"); // the grid in view on a phone
+    await page.reload();
+    await tab(page, "Ailleurs").click();
+    await page.getByRole("button", { name: "Modifier la disposition" }).click();
+    await put(page, "Renommé", [label("one", "Premier")]);
+    await expect(reload(page)).toBeVisible();
+    const grid = () => page.locator(".dgrid").evaluate((e) => e.getBoundingClientRect().top);
+    await cell(page, "Premier").scrollIntoViewIfNeeded();
+    const box = (await cell(page, "Premier").boundingBox())!;
+    await page.mouse.move(box.x + 10, box.y + box.height / 2);
+    await page.mouse.down();
+    const top = await grid(); // held: its panel is open above the grid, as on any press with a mouse
+    await page.mouse.move(box.x + 10, box.y + box.height * 2.5, { steps: 8 });
+    await expect(reload(page)).toBeHidden(); // a draft now
+    expect(await grid()).toBe(top);
+    await page.mouse.up();
+    await expect(page.getByText("Modifié ailleurs pendant votre édition")).toBeVisible(); // said once the widget is down
+  });
+});
+
+test("a menu change on a widget removed elsewhere writes nothing and says so", async ({ page }) => {
+  await withOwnDashboard(page, async () => {
+    await put(page, "Ailleurs", [label("one", "Premier"), label("two", "Second", 1)]);
+    await open(page);
+    await put(page, "Ailleurs", [label("two", "Second", 1)]);
+    await expect(reload(page)).toBeVisible();
+    await cell(page, "Premier").click({ button: "right" });
+    await page.getByRole("dialog", { name: "Réglages du widget" }).getByRole("button", { name: /Retirer du dashboard/ }).click();
+    await expect(page.getByText("Ce widget a été retiré ailleurs.")).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Réglages du widget" })).toBeHidden();
+    await expect(cell(page, "Premier")).toHaveCount(0);
+    await expect(cell(page, "Second")).toBeVisible();
+    await expect(reload(page)).toBeHidden(); // the screen shows what the server has, and nothing is a draft
+    expect((await saved(page))!.widgets.map((w) => w.id)).toEqual(["two"]);
+  });
+});
+
+test("adding a dashboard does not bring back one deleted elsewhere", async ({ page }) => {
+  await withOwnDashboard(page, async () => {
+    await open(page);
+    await page.getByRole("button", { name: "Modifier la disposition" }).click();
+    await desk(page, "dashboard.delete", { id: DASH });
+    await expect(reload(page)).toBeVisible();
+    await page.getByRole("button", { name: "+ Nouveau" }).click();
+    await page.waitForTimeout(800);
+    expect(await saved(page)).toBeUndefined();
   });
 });

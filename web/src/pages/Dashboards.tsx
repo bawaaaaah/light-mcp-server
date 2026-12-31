@@ -393,7 +393,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
         if (drag.current) return void (readPutOff.current = true); // nothing moves under a held widget: read at its drop
         const fetched = mine(list);
         const shown = bookRef.current;
-        if (!showRead.current && writing.current) return; // read again once they are answered
+        if (writing.current) return; // read again once they are answered, and shown then if it was asked for
         // nothing on screen yet: there is nothing to move
         if (!showRead.current && shown.list.length) return setBook((b) => holdBook(b, fetched));
         showRead.current = false;
@@ -653,13 +653,26 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   };
   const updateWidgetNow = (id: string, patch: Partial<Widget>) => update((d) => ({ ...d, widgets: d.widgets.map((w) => (w.id === id ? { ...w, ...patch } : w)) }));
   /** A change from the right-click menu: applied and saved at once (no edit mode needed). */
-  const persist = (fn: (d: Dashboard) => Dashboard) => {
-    if (!dash) return;
+  /** `on`: the widget the change is about. False when it could not be made (said). */
+  const persist = (fn: (d: Dashboard) => Dashboard, on?: string): boolean => {
+    if (!dash) return false;
     const base = latest(bookRef.current, dash, edit);
-    if (!base) return setError(t.liveWidgets.deletedElsewhere);
+    if (!base) {
+      setError(t.liveWidgets.deletedElsewhere);
+      return false;
+    }
+    if (base !== dash) forget(dash.id); // its undo steps led to the version behind the server's: they would write it back
+    if (on && !base.widgets.some((w) => w.id === on)) {
+      replaceCurrent(base);
+      setBook((b) => written(b, base)); // the server's own version, shown: nothing to write, and no draft
+      setMenu(null);
+      setError(t.liveWidgets.widgetDeletedElsewhere);
+      return false;
+    }
     const next = fn(base);
     replaceCurrent(next);
     void write(next);
+    return true;
   };
   /** Writes one dashboard; false when refused (said), the tab a draft again. */
   const write = async (next: Dashboard): Promise<boolean> => {
@@ -672,6 +685,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     } catch (e) {
       setBook((b) => unwritten(b, next, before));
       setError((e as Error).message);
+      if (!editRef.current) showRead.current = true; // no draft to keep: the screen goes back to what the server has
       return false;
     } finally {
       if (--writing.current === 0) readDashboards();
@@ -791,7 +805,9 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     try {
       // the tab shown is saved first, unless it changed elsewhere and was not edited here: it would be written over
       const b = bookRef.current;
-      if (latest(b, dash, true) === dash && !(await write(dash))) return;
+      const server = latest(b, dash, true); // undefined: deleted elsewhere, writing it would bring it back
+      const base = server ?? dash;
+      if (server === dash && !(await write(dash))) return;
       if (action === "delete") {
         if (dashboards.length < 2 || !(await askConfirm(t, `${t.deleteDashboardConfirm} ${quoted(t, dash.name)}`, { danger: true, yes: t.delete }))) return;
         showRead.current = true; // this page's own change: shown, even if heard before it answers
@@ -802,7 +818,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
       const id = freeId(action === "duplicate" ? `${dash.id}-copie` : action === "generate" ? "genere" : "dashboard");
       showRead.current = true;
       if (action === "new") await cmd("dashboard.put", { dashboard: { id, name: t.newDashboardName, columns: 12, widgets: [] } });
-      if (action === "duplicate") await cmd("dashboard.put", { dashboard: { ...clone(dash), id, name: `${dash.name} (${t.copySuffix})` } });
+      if (action === "duplicate") await cmd("dashboard.put", { dashboard: { ...clone(base), id, name: `${base.name} (${t.copySuffix})` } });
       if (action === "generate") await cmd("dashboard.generate", { id, name: t.generatedDashboardName });
       reloadDashboards(id);
     } catch (e) {
@@ -895,35 +911,54 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     songsRead.read();
   };
   const alert = alertLines(readStates);
-  const elsewhere = edit ? changedElsewhere(book) : [];
+  // not under a held widget: the warning takes a line above the grid, which would move under the finger
+  const elsewhereShown = useRef<Dashboard[]>([]);
+  if (!holding) elsewhereShown.current = edit ? changedElsewhere(book) : [];
+  const elsewhere = elsewhereShown.current;
   const newer = waiting(book, edit);
-  /** When the signal showed: it lands on a setting, and a press aimed at that setting must not reload. */
+  /**
+   * When the signal showed and when it went: it lands on a setting, so for a moment a press aimed at that setting must
+   * not reload, and the second press of a double one on « Recharger » must not flip the setting.
+   */
   const newerSince = useRef(0);
+  const newerGone = useRef(-SHEET_GUARD_MS);
   useLayoutEffect(() => {
-    if (newer) newerSince.current = performance.now();
+    if (!newer) return;
+    newerSince.current = performance.now();
+    return () => void (newerGone.current = performance.now());
   }, [newer]);
   /**
    * A change made elsewhere is signalled on top of a display setting of the bar, which gives it its box: nothing is
    * reserved for it, and nothing moves nor wraps when it shows.
    */
   const underSignal = (setting: ReactElement) => (
-    <span className={newer ? "dash-newer waiting" : "dash-newer"} role="status">
+    <span
+      className={newer ? "dash-newer waiting" : "dash-newer"}
+      onClickCapture={(e) => {
+        if (!newer && performance.now() - newerGone.current < SHEET_GUARD_MS) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }}
+    >
       {setting}
+      {/* always there, empty: a live region must exist before what it says */}
+      <span className="sr-only" role="status">
+        {newer && t.liveWidgets.newerElsewhere}
+      </span>
       {newer && (
-        <>
-          <span className="sr-only">{t.liveWidgets.newerElsewhere}</span>
-          <button
-            className="reload"
-            title={t.liveWidgets.newerElsewhere}
-            onClick={() => {
-              if (performance.now() - newerSince.current < SHEET_GUARD_MS) return;
-              focusBar();
-              readDashboards(true);
-            }}
-          >
-            <span aria-hidden>⟳</span> {t.reload}
-          </button>
-        </>
+        <button
+          className="reload"
+          title={t.liveWidgets.newerElsewhere}
+          onClick={() => {
+            if (performance.now() - newerSince.current < SHEET_GUARD_MS) return;
+            focusBar();
+            setError(""); // what was said about the version behind no longer holds
+            readDashboards(true);
+          }}
+        >
+          <span aria-hidden>⟳</span> {t.reload}
+        </button>
       )}
     </span>
   );
@@ -1307,11 +1342,11 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
           onRetry={rereadAll}
           exclusives={editor ? sets : undefined}
           onGroupsChange={refresh}
-          onChange={(patch) => persist((d) => ({ ...d, widgets: d.widgets.map((w) => (w.id === menu.id ? { ...w, ...patch } : w)) }))}
+          onChange={(patch) => void persist((d) => ({ ...d, widgets: d.widgets.map((w) => (w.id === menu.id ? { ...w, ...patch } : w)) }), menu.id)}
           onRemove={() => {
             const removedWidget = dash?.widgets.find((w) => w.id === menu.id);
-            if (dash && removedWidget) setRemoved({ dashboard: dash.id, widget: removedWidget });
-            persist((d) => ({ ...d, widgets: d.widgets.filter((w) => w.id !== menu.id) }));
+            const done = persist((d) => ({ ...d, widgets: d.widgets.filter((w) => w.id !== menu.id) }), menu.id);
+            if (done && dash && removedWidget) setRemoved({ dashboard: dash.id, widget: removedWidget });
             setMenu(null);
           }}
           onClose={() => setMenu(null)}
