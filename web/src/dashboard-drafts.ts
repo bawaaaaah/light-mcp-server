@@ -1,7 +1,8 @@
 /**
  * The dashboards of the Live and what each tab holds that is not written yet (docs/specs/ui-dashboards.md,
- * « Dashboards »): while editing, a tab changed here is a draft, kept when the dashboards are read again; every other
- * tab takes what the server says. Pure, tested without a browser.
+ * « Dashboards »): while editing, a tab changed here is a draft, kept when the dashboards are read again. A change made
+ * elsewhere is not shown until it is asked for: it is kept aside (`remote`), the tabs stay as they are. Pure, tested
+ * without a browser.
  */
 import { sameDraft } from "./draft-guard.js";
 
@@ -40,6 +41,24 @@ export function readBook<D extends { id: string }>(book: DashboardBook<D>, fetch
     list.splice(book.list.indexOf(draft), 0, draft);
   }
   return { list, saved, remote: Object.fromEntries(fetched.map((f) => [f.id, f])) };
+}
+
+/** What the server says now, heard but not shown: nothing moves on the screen. */
+export const holdBook = <D extends { id: string }>(book: DashboardBook<D>, fetched: D[]): DashboardBook<D> => ({ ...book, remote: Object.fromEntries(fetched.map((f) => [f.id, f])) });
+
+/** Whether reading again would change a tab: one changed, added or deleted elsewhere (a draft being edited is kept, so it does not count). */
+export function waiting<D extends { id: string }>(book: DashboardBook<D>, editing: boolean): boolean {
+  const kept = new Set(editing ? drafts(book).map((d) => d.id) : []);
+  return Object.keys({ ...book.saved, ...book.remote }).some((id) => !kept.has(id) && !sameDraft(book.saved[id], book.remote[id]));
+}
+
+/**
+ * The version of the tab `d` a change made at once (a widget's menu) goes onto: the server's when it changed elsewhere
+ * and was not read yet, or the change would write over it; undefined when it was deleted there.
+ */
+export function latest<D extends { id: string }>(book: DashboardBook<D>, d: D, editing: boolean): D | undefined {
+  if ((editing && isDraft(book, d)) || sameDraft(book.saved[d.id], book.remote[d.id])) return d;
+  return book.remote[d.id];
 }
 
 /** `d` is being written: it is what the tab is compared with from now on. */

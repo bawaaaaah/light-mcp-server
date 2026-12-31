@@ -43,10 +43,11 @@ import { holdTouch, useLongPresses, type TouchHold } from "../components/menu";
 import { launchNotes, SubLookWarnings, type LookLaunch } from "../components/SubLookStatus";
 import { askConfirm } from "../components/AskConfirm";
 import { PHONE_QUERY } from "../media";
+import { SHEET_GUARD_MS } from "../preview-first";
 import { windowOpen } from "../hooks/useDialogBehaviour";
 import { sameDraft } from "../draft-guard";
 import { LevelHolds, type HeldKind } from "../level-holds";
-import { changedElsewhere, drafts, emptyBook, readBook, unwritten, written, type DashboardBook } from "../dashboard-drafts";
+import { changedElsewhere, drafts, emptyBook, holdBook, latest, readBook, unwritten, waiting, written, type DashboardBook } from "../dashboard-drafts";
 
 /** How long the failed reads of one refresh wait for each other before they are said (ms). */
 const FAILURES_TOGETHER_MS = 150;
@@ -375,23 +376,36 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     readAfterDrag();
   };
   const [error, setError] = useState("");
-  // ---- the dashboards as the server has them: read when the page opens and again when they change elsewhere
+  // ---- the dashboards as the server has them: read when the page opens; a change made elsewhere is only signalled,
+  // and shown when asked for (nothing moves under the fingers during a show)
   const dashboardsRead = useRef(0);
   const readPutOff = useRef(false);
-  const readDashboards = useCallback(() => {
+  /** Writes of this page not answered yet: a read made meanwhile may show one of them and not the next. */
+  const writing = useRef(0);
+  /** A read asked for here (an action of this page, « Recharger »): it, or the newer one overtaking it, is shown. */
+  const showRead = useRef(false);
+  const readDashboards = useCallback((show = false) => {
+    if (show) showRead.current = true;
     const stamp = ++dashboardsRead.current;
     void cmd<Dashboard[]>("dashboard.list").then(
       (list) => {
         if (stamp !== dashboardsRead.current) return; // a newer read is on its way
         if (drag.current) return void (readPutOff.current = true); // nothing moves under a held widget: read at its drop
         const fetched = mine(list);
-        // a tab replaced by a change made elsewhere: its undo steps led to what it was before
         const shown = bookRef.current;
+        if (!showRead.current && writing.current) return; // read again once they are answered
+        // nothing on screen yet: there is nothing to move
+        if (!showRead.current && shown.list.length) return setBook((b) => holdBook(b, fetched));
+        showRead.current = false;
+        // a tab replaced by a change made elsewhere: its undo steps led to what it was before
         const kept = new Set(editRef.current ? drafts(shown).map((d) => d.id) : []);
         for (const f of fetched) if (!kept.has(f.id) && shown.saved[f.id] && !sameDraft(f, shown.saved[f.id])) forget(f.id);
         setBook((b) => readBook(b, fetched, editRef.current));
       },
-      (e: Error) => setError(e.message),
+      (e: Error) => {
+        if (stamp === dashboardsRead.current) showRead.current = false; // not shown later, unasked
+        setError(e.message);
+      },
     );
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `mine` and `forget` only read the role (it does not change under the page) and refs
   }, []);
@@ -400,7 +414,8 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     readPutOff.current = false;
     readDashboards();
   };
-  useDomainEvents(["dashboards", "show"], readDashboards);
+  const hearDashboards = useCallback(() => readDashboards(), [readDashboards]);
+  useDomainEvents(["dashboards", "show"], hearDashboards);
   /** The widget removed by « Retirer du dashboard », and where: the removal is said, and the widget can be given back. */
   const [removed, setRemoved] = useState<{ dashboard: string; widget: Widget } | null>(null);
   /** The pointer is on the message, or the user put the focus on it: its time does not run down under the finger. */
@@ -640,7 +655,9 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   /** A change from the right-click menu: applied and saved at once (no edit mode needed). */
   const persist = (fn: (d: Dashboard) => Dashboard) => {
     if (!dash) return;
-    const next = fn(dash);
+    const base = latest(bookRef.current, dash, edit);
+    if (!base) return setError(t.liveWidgets.deletedElsewhere);
+    const next = fn(base);
     replaceCurrent(next);
     void write(next);
   };
@@ -648,6 +665,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   const write = async (next: Dashboard): Promise<boolean> => {
     const before = bookRef.current;
     setBook((b) => written(b, next));
+    writing.current++;
     try {
       await cmd("dashboard.put", { dashboard: next });
       return true;
@@ -655,6 +673,8 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
       setBook((b) => unwritten(b, next, before));
       setError((e as Error).message);
       return false;
+    } finally {
+      if (--writing.current === 0) readDashboards();
     }
   };
   /** Every tab edited is written, not only the one shown; editing ends once all are. */
@@ -663,7 +683,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
     setEdit(false);
     setSelected(null);
     forget();
-    readDashboards();
+    readDashboards(true);
   };
   /** A new widget: where it is dropped (what is under it goes down), or under the others. */
   const addWidget = (kind: WidgetKind, at?: { x: number; y: number }, target?: string) => {
@@ -750,7 +770,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   // ---- dashboards themselves: the current one is saved first, then the action applies
   const reloadDashboards = (select?: string) => {
     setCurrentId(select);
-    readDashboards();
+    readDashboards(true);
   };
   /** A dashboard put back from a former version: its draft gives way to it (the other tabs keep theirs). */
   const restoredVersion = (id: string) => {
@@ -769,19 +789,24 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   const manage = async (action: "new" | "duplicate" | "generate" | "delete") => {
     if (!dash) return;
     try {
-      if (!(await write(dash))) return;
+      // the tab shown is saved first, unless it changed elsewhere and was not edited here: it would be written over
+      const b = bookRef.current;
+      if (latest(b, dash, true) === dash && !(await write(dash))) return;
       if (action === "delete") {
         if (dashboards.length < 2 || !(await askConfirm(t, `${t.deleteDashboardConfirm} ${quoted(t, dash.name)}`, { danger: true, yes: t.delete }))) return;
+        showRead.current = true; // this page's own change: shown, even if heard before it answers
         await cmd("dashboard.delete", { id: dash.id });
         forget(dash.id); // its id may be given to the next one, which has no past
         return reloadDashboards();
       }
       const id = freeId(action === "duplicate" ? `${dash.id}-copie` : action === "generate" ? "genere" : "dashboard");
+      showRead.current = true;
       if (action === "new") await cmd("dashboard.put", { dashboard: { id, name: t.newDashboardName, columns: 12, widgets: [] } });
       if (action === "duplicate") await cmd("dashboard.put", { dashboard: { ...clone(dash), id, name: `${dash.name} (${t.copySuffix})` } });
       if (action === "generate") await cmd("dashboard.generate", { id, name: t.generatedDashboardName });
       reloadDashboards(id);
     } catch (e) {
+      showRead.current = false;
       setError((e as Error).message);
     }
   };
@@ -871,6 +896,37 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
   };
   const alert = alertLines(readStates);
   const elsewhere = edit ? changedElsewhere(book) : [];
+  const newer = waiting(book, edit);
+  /** When the signal showed: it lands on a setting, and a press aimed at that setting must not reload. */
+  const newerSince = useRef(0);
+  useLayoutEffect(() => {
+    if (newer) newerSince.current = performance.now();
+  }, [newer]);
+  /**
+   * A change made elsewhere is signalled on top of a display setting of the bar, which gives it its box: nothing is
+   * reserved for it, and nothing moves nor wraps when it shows.
+   */
+  const underSignal = (setting: ReactElement) => (
+    <span className={newer ? "dash-newer waiting" : "dash-newer"} role="status">
+      {setting}
+      {newer && (
+        <>
+          <span className="sr-only">{t.liveWidgets.newerElsewhere}</span>
+          <button
+            className="reload"
+            title={t.liveWidgets.newerElsewhere}
+            onClick={() => {
+              if (performance.now() - newerSince.current < SHEET_GUARD_MS) return;
+              focusBar();
+              readDashboards(true);
+            }}
+          >
+            <span aria-hidden>⟳</span> {t.reload}
+          </button>
+        </>
+      )}
+    </span>
+  );
   /** The removal offered back only on the dashboard it was made on. */
   const removedShown = Boolean(removed && dash && removed.dashboard === dash.id);
   // the removal said: « Annuler » takes the focus (the menu that had it is gone), so it is one key away
@@ -958,9 +1014,11 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
             <button className={touchPick === "frame" ? "toggle on" : "toggle"} aria-pressed={touchPick === "frame"} title={t.pickFrameHelp} onClick={() => setTouchPick(touchPick === "frame" ? null : "frame")}>
               {t.pickFrame}
             </button>
-            <button className={snap ? "toggle on" : "toggle"} aria-pressed={snap} title={t.snapHelp} onClick={toggleSnap}>
-              {t.snapGrid}
-            </button>
+            {underSignal(
+              <button className={snap ? "toggle on" : "toggle"} aria-pressed={snap} title={t.snapHelp} onClick={toggleSnap}>
+                {t.snapGrid}
+              </button>,
+            )}
             {!touch && settings}
             <button className={toolsPinned ? "toggle pin icon on" : "toggle pin icon"} aria-pressed={toolsPinned} aria-label={t.pinTools} title={t.pinToolsHelp} onClick={() => setToolsPinned(!toolsPinned)}>
               📌
@@ -978,7 +1036,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
                 setEdit(false);
                 setSelected(null);
                 forget();
-                readDashboards();
+                readDashboards(true);
               })()}
             >
               ✕
@@ -996,9 +1054,11 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
                 {t.previewFirstToggle}
               </button>
             )}
-            <button className={freezeFast ? "ghost on" : "ghost"} aria-pressed={freezeFast} title={t.freezeFastHelp} onClick={() => setFreezeFast(!freezeFast)}>
-              {t.freezeFastToggle}
-            </button>
+            {underSignal(
+              <button className={freezeFast ? "ghost on" : "ghost"} aria-pressed={freezeFast} title={t.freezeFastHelp} onClick={() => setFreezeFast(!freezeFast)}>
+                {t.freezeFastToggle}
+              </button>,
+            )}
             <button className={stageShown ? "ghost on" : "ghost"} title={t.liveStageHelp} aria-pressed={stageShown} onClick={toggleStage}>
               {t.liveStageToggle}
             </button>
@@ -1017,6 +1077,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
                 aria-label={t.liveWidgets.editLayout}
                 onClick={() => {
                   refresh(); // the lists the editor offers (looks, groups, faders) are read afresh
+                  if (newer) readDashboards(true); // a draft starts from the server's version, not from one behind it
                   setEdit(true);
                 }}
               >
@@ -1218,7 +1279,7 @@ export function DashboardsPage({ role, gamepadGeneration, gamepadShow }: { role:
         </div>
       )}
       {/* under the grid: the safety bar stays at the top, where the hand looks for it */}
-      {!edit && !kiosk && <GettingStarted role={role} looks={looks.length} dashboards={dashboards} current={dash} onDashboard={readDashboards} />}
+      {!edit && !kiosk && <GettingStarted role={role} looks={looks.length} dashboards={dashboards} current={dash} onDashboard={() => readDashboards(true)} />}
       {hoverPeek.node}
       {previewing && lookById.get(previewing.id) && (
         <PreviewBeforeLaunch

@@ -40,6 +40,8 @@ export const liveWidgetsFr = {
   leaveHelp: "Quitter le mode édition sans enregistrer les changements",
   leaveConfirm: "Quitter sans enregistrer ? Les changements de la disposition seront perdus.",
   changedElsewhere: "Modifié ailleurs pendant votre édition : {names}. Votre brouillon est gardé : ✔ l'enregistre par-dessus, ✕ l'abandonne.",
+  newerElsewhere: "Dashboard modifié ailleurs.",
+  deletedElsewhere: "Ce dashboard a été supprimé ailleurs : rechargez.",
   undoLayout: "Défaire",
   /** The Live's bar. */
   editLayout: "Modifier la disposition",
@@ -100,6 +102,8 @@ export const liveWidgetsEn: typeof liveWidgetsFr = {
   leaveHelp: "Leave edit mode without saving the changes",
   leaveConfirm: "Leave without saving? The layout changes will be lost.",
   changedElsewhere: "Changed elsewhere while you were editing: {names}. Your draft is kept: ✔ saves over it, ✕ throws it away.",
+  newerElsewhere: "Dashboard changed elsewhere.",
+  deletedElsewhere: "This dashboard was deleted elsewhere: reload.",
   undoLayout: "Undo",
   editLayout: "Edit the layout",
   fullScreenExit: "Leave full screen",
