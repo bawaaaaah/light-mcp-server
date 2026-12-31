@@ -11154,6 +11154,37 @@ test("motion pad: latest write wins on a slow link and shared polling sleeps at 
   expect(errors).toEqual([]);
 });
 
+test("motion pad: a move made elsewhere while the pad's write is still out is not lost", async ({ page }) => {
+  const errors = watchErrors(page);
+  await login(page);
+  await api(page, "look.stopall");
+  await api(page, "position.home", {});
+  const pad = page.locator(".xy .pad");
+  await expect(pad.getByTestId("xy-sent-dot")).toBeVisible();
+  let held: Route | undefined;
+  await page.route("**/api/plugins/light/commands/position.set", async (route) => {
+    if (held) return route.continue();
+    held = route;
+  });
+  try {
+    const box = (await pad.boundingBox())!;
+    await page.mouse.click(box.x + box.width * 0.2, box.y + box.height / 2);
+    await expect.poll(() => Boolean(held)).toBe(true);
+    // the write reaches the server, its answer does not reach the pad yet; then another hand moves the head
+    const answer = await held!.fetch();
+    const reread = page.waitForResponse((r) => r.url().endsWith("/commands/position.list"));
+    await api(page, "position.set", { fixtures: ["spot"], pan: 0.8, tilt: 0.5 });
+    await reread;
+    await page.waitForTimeout(300);
+    await held!.fulfill({ response: answer });
+    await expect(page.getByTestId("xy-requested-dot"), "the pad no longer shows its own old point").toHaveCount(0, { timeout: 6000 });
+  } finally {
+    await page.unroute("**/api/plugins/light/commands/position.set");
+    await api(page, "position.home", {}).catch(() => undefined);
+  }
+  expect(errors).toEqual([]);
+});
+
 test("motion pad: a dashboard pad never asks the server to check the standby", async ({ page }) => {
   const errors = watchErrors(page);
   const bodies: Record<string, unknown>[] = [];

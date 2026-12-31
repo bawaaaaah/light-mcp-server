@@ -117,6 +117,36 @@ test("Live faders: the server ends on the last level, even with a slow first wri
   });
 });
 
+test("Live faders: a list read while a level is still on its way does not move the fader back", async ({ page }) => {
+  await withDashboards(page, FADERS, async () => {
+    await showAlpha(page);
+    for (const { cell, write, outside, read } of [
+      { cell: 1, write: "group.level", outside: { id: "web-dca", level: 0.2 }, read: "group.list" },
+      { cell: 2, write: "fader.level", outside: { id: "web-fader", level: 0.2 }, read: "fader.list" },
+    ]) {
+      const fader = page.locator(".cell .fader").nth(cell).locator("input[type=range]");
+      let held: Route | undefined;
+      // the page's first write stays on the wire: the next level waits behind it
+      await page.route(`**/commands/${write}`, async (route) => {
+        if (!held) held = route;
+        else await route.continue();
+      });
+      await fader.fill("600");
+      await expect.poll(() => Boolean(held)).toBe(true);
+      await fader.fill("900");
+      // another screen writes meanwhile, and the page reads the list again: it says the other level
+      const reread = page.waitForResponse((r) => r.url().endsWith(`/commands/${read}`));
+      await run(page, write, outside);
+      await reread;
+      await expect(fader, write).toHaveValue("900");
+      await held!.continue();
+      await expect.poll(async () => (await run<{ id: string; level?: number; master?: { level: number } }[]>(page, read)).find((x) => x.id === outside.id), { message: write }).toMatchObject(write === "group.level" ? { master: { level: 0.9 } } : { level: 0.9 });
+      await expect(fader, write).toHaveValue("900");
+      await page.unroute(`**/commands/${write}`);
+    }
+  });
+});
+
 test("fixture panel: a channel's level ends on the last one asked, even with a slow first write", async ({ page }) => {
   await loginWithPin(page, "9999");
   const before = await run<{ id: string; level: number }[]>(page, "fader.list");

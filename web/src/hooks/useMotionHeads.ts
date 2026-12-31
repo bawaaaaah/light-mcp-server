@@ -57,6 +57,8 @@ class MotionHeadsStore {
   private reading = false;
   private motionSequence = 0;
   private gestureUntil = 0;
+  /** When the latest position.list whose answer was applied had started. */
+  private appliedReadStart = 0;
   private timer: number | undefined;
   /** Set while a scope never read yet waits to be asked again. */
   private retry: number | undefined;
@@ -107,6 +109,11 @@ class MotionHeadsStore {
     if (!scope) return;
     this.enqueue({ key: `scope:${key}`, target: scope.target, scope });
     this.pump();
+  }
+
+  /** Whether a read that started at or after `time` has been applied. */
+  readSince(time: number): boolean {
+    return this.appliedReadStart >= time;
   }
 
   markGesture(): void {
@@ -210,6 +217,7 @@ class MotionHeadsStore {
     this.reading = true;
     const generation = this.generation;
     const motionAtStart = this.motionSequence;
+    const startedAt = Date.now();
     void cmd<MotionHead[]>("position.list", job.target)
       .then((list) => {
         if (generation !== this.generation) return;
@@ -217,6 +225,7 @@ class MotionHeadsStore {
         // Overtaken by the topic: still apply what only this answer carries (manual, name, sent, membership), keep the
         // newer layers and owners, and read again once — never in a loop that a busy topic would starve.
         this.apply(job, list, overtaken);
+        this.appliedReadStart = startedAt;
         // never over a newer read of the same key queued meanwhile: it already asks for what this retry would
         if (overtaken && !job.retried && !this.queue.has(job.key)) this.enqueue({ ...job, retried: true });
       })
@@ -329,7 +338,7 @@ const store = new MotionHeadsStore();
 const NOT_LOADED: MotionScope = { heads: [], loaded: false };
 
 /** The scoped motion report shared by all mounted consumers; `loaded` is false until this target was resolved once. */
-export function useMotionHeads(target: MotionTarget = {}): MotionScope & { refresh: () => void; markGesture: () => void } {
+export function useMotionHeads(target: MotionTarget = {}): MotionScope & { refresh: () => void; markGesture: () => void; readSince: (time: number) => boolean } {
   const key = targetKey(target);
   const current = useRef(target);
   current.current = target;
@@ -337,7 +346,8 @@ export function useMotionHeads(target: MotionTarget = {}): MotionScope & { refre
   useEffect(() => store.subscribe(key, current.current, (next) => setScope({ ...next, key })), [key]);
   const refresh = useCallback(() => store.refresh(key), [key]);
   const markGesture = useCallback(() => store.markGesture(), []);
+  const readSince = useCallback((time: number) => store.readSince(time), []);
   // Until the new target's first answer, never show the previous target's heads.
   const shown = scope.key === key ? scope : NOT_LOADED;
-  return { heads: shown.heads, loaded: shown.loaded, refresh, markGesture };
+  return { heads: shown.heads, loaded: shown.loaded, refresh, markGesture, readSince };
 }

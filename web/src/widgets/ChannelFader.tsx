@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 import { ActiveFunction } from "../components/ActiveFunction";
 import { useT } from "../i18n-context";
-import { useThrottledSend } from "../hooks/useThrottledSend";
+import { useThrottledSend, type ThrottledSender } from "../hooks/useThrottledSend";
 import { FaderTrack } from "../components/FaderTrack";
 import { dmxOf, sharedRanges } from "../fader-functions";
 import { MissingCell, Sent, SmoothedMark } from "./marks";
@@ -12,7 +12,9 @@ export function ChannelFaderWidget({ w, env }: WidgetProps): ReactElement {
   const t = useT();
   const { glide } = env;
   // one write on the wire at a time, the latest level next: a slow one never lands after a later one
-  const send = useThrottledSend(async (v: { id: string; level: number }) => void (await env.run("fader.level", v)));
+  const send: ThrottledSender<{ id: string; level: number }> = useThrottledSend(async (v: { id: string; level: number }) => void (await env.run("fader.level", v)), {
+    onSettled: () => send.idle() && env.releaseLevel(send),
+  });
   const f = env.faders.find((x) => x.id === w.target);
   if (!f) return <MissingCell target={w.target} read={env.listsRead.faders} canChoose={env.may("show:write")} />;
   const ranges = sharedRanges(env.fixtureChannels, f.channels);
@@ -26,6 +28,7 @@ export function ChannelFaderWidget({ w, env }: WidgetProps): ReactElement {
         interactive={!env.edit}
         onChange={(level) => {
           env.setFaders((fs) => fs.map((x) => (x.id === f.id ? { ...x, level } : x)));
+          env.holdLevel(send, "fader", f.id, level);
           send.send({ id: f.id, level });
         }}
         ranges={ranges}
