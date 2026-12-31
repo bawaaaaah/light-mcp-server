@@ -57,8 +57,8 @@ class MotionHeadsStore {
   private reading = false;
   private motionSequence = 0;
   private gestureUntil = 0;
-  /** When the latest position.list whose answer was applied had started. */
-  private appliedReadStart = 0;
+  /** Per head, when the latest position.list whose answer was applied to it had started. */
+  private readonly readStart = new Map<string, number>();
   private timer: number | undefined;
   /** Set while a scope never read yet waits to be asked again. */
   private retry: number | undefined;
@@ -97,6 +97,7 @@ class MotionHeadsStore {
       this.scopes.clear();
       this.heads.clear();
       this.stillSince.clear();
+      this.readStart.clear();
       this.stopTopic?.();
       this.stopCommands?.();
       this.stopStatus?.();
@@ -111,9 +112,9 @@ class MotionHeadsStore {
     this.pump();
   }
 
-  /** Whether a read that started at or after `time` has been applied. */
-  readSince(time: number): boolean {
-    return this.appliedReadStart >= time;
+  /** Whether every one of these heads was read by a position.list that started at or after `time`. */
+  readSince(ids: readonly string[], time: number): boolean {
+    return ids.every((id) => (this.readStart.get(id) ?? 0) >= time);
   }
 
   markGesture(): void {
@@ -225,7 +226,7 @@ class MotionHeadsStore {
         // Overtaken by the topic: still apply what only this answer carries (manual, name, sent, membership), keep the
         // newer layers and owners, and read again once — never in a loop that a busy topic would starve.
         this.apply(job, list, overtaken);
-        this.appliedReadStart = startedAt;
+        for (const entry of list) this.readStart.set(entry.id, startedAt);
         // never over a newer read of the same key queued meanwhile: it already asks for what this retry would
         if (overtaken && !job.retried && !this.queue.has(job.key)) this.enqueue({ ...job, retried: true });
       })
@@ -346,8 +347,10 @@ export function useMotionHeads(target: MotionTarget = {}): MotionScope & { refre
   useEffect(() => store.subscribe(key, current.current, (next) => setScope({ ...next, key })), [key]);
   const refresh = useCallback(() => store.refresh(key), [key]);
   const markGesture = useCallback(() => store.markGesture(), []);
-  const readSince = useCallback((time: number) => store.readSince(time), []);
+  const ids = useRef<string[]>([]);
+  const readSince = useCallback((time: number) => store.readSince(ids.current, time), []);
   // Until the new target's first answer, never show the previous target's heads.
   const shown = scope.key === key ? scope : NOT_LOADED;
+  ids.current = shown.heads.map((head) => head.id);
   return { heads: shown.heads, loaded: shown.loaded, refresh, markGesture, readSince };
 }
