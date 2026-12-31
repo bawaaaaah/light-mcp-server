@@ -241,11 +241,19 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
   const missedManual = useRef(false);
   const [quietAt, setQuietAt] = useState(0);
   const quietTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(quietTimer.current), []);
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true; // the last write still goes out after this: it arms no timer
+      window.clearTimeout(quietTimer.current);
+    };
+  }, []);
 
   /** Compares once a read that started after our last write (at `settledAt`) has answered: an older one still says where we were. */
   const compareWhenRead = (settledAt: number): void => {
     window.clearTimeout(quietTimer.current);
+    if (gone.current) return;
     quietTimer.current = window.setTimeout(() => {
       if (readSince(settledAt)) return setQuietAt((n) => n + 1);
       refresh();
@@ -298,6 +306,7 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
   };
 
   const sendBatch = (writes: PositionWrite[], requested: Position | null): void => {
+    window.clearTimeout(quietTimer.current); // a comparison armed for an earlier point: this write arms its own
     setPos(requested);
     setKeyboardHint("");
     onWritePending?.(true);
