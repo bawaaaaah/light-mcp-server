@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { openPage } from "./nav.js";
+import { lookEditorLoaded } from "./look-editor.js";
 import type { SubLook } from "../../src/plugins/light/show/model.js";
 
 const captureDir = process.env.UI_T29_CAPTURE_DIR;
@@ -122,6 +123,7 @@ test("T29: in the movement look opened over a look's editor, Tab and Shift+Tab m
     await expect(page.getByRole("dialog", { name: "Nouveau look de mouvement" })).toBeVisible();
     // a « mouvement » template takes the focus to its section a frame after it opens: a Tab pressed before would be undone
     await expect(page.getByRole("dialog", { name: "Nouveau look de mouvement" }).locator("h3:focus")).toContainText("Mouvement (lyres)");
+    await lookEditorLoaded(page.getByRole("dialog", { name: "Nouveau look de mouvement" }));
     const stops = (action: "index" | "first" | "last") =>
       page.evaluate((what) => {
         const box = document.querySelector('[role=dialog][aria-label="Nouveau look de mouvement"]')!;

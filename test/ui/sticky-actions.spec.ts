@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { openPage } from "./nav.js";
+import { lookEditorLoaded } from "./look-editor.js";
 
 /**
  * The footer of an editor window (EditorActions) below 1000 px: stuck to the bottom of the window so that « Enregistrer »
@@ -29,6 +30,7 @@ async function openLook(page: Page): Promise<Locator> {
   await page.getByRole("button", { name: `Modifier ${look.name}` }).click();
   const editor = page.getByRole("dialog", { name: look.name });
   await expect(editor.getByRole("button", { name: "Enregistrer", exact: true })).toBeAttached();
+  await lookEditorLoaded(editor);
   return editor;
 }
 

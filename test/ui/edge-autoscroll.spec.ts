@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 import { expect, pauseClock, test } from "./fixtures.js";
 import { openEditTools, openPage } from "./nav.js";
 import { discardDraft } from "./dialogs.js";
+import { lookEditorLoaded } from "./look-editor.js";
 
 /**
  * Edge autoscroll while dragging (docs/specs/ui-dashboards.md, « Défilement près des bords »): a widget held near the
@@ -608,6 +609,7 @@ async function openPathEditor(page: Page): Promise<void> {
   await openPage(page, "Show", true);
   await page.getByRole("button", { name: "Modifier Glisser parcours" }).click();
   await expect(page.locator(".look-editor").getByTestId("path-stop").first()).toBeVisible();
+  await lookEditorLoaded(page.locator(".look-editor"));
 }
 const stopNames = (page: Page) => page.getByTestId("path-stop").locator(".path-stop-name > span:first-child").allTextContents();
 const overRow = (page: Page) => page.locator(".path-stop.over").evaluateAll((els) => (els[0] ? Number((els[0] as HTMLElement).dataset.stop) : -1));
