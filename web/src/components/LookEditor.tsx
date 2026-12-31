@@ -500,6 +500,8 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   const [moveStart, setMoveStart] = useState<"center" | "current">("center");
   const moveStartRequest = useRef(0);
   const [moveStartNote, setMoveStartNote] = useState("");
+  /** The heads' positions are being read for « Position actuelle »: saving now would keep the start chosen before. */
+  const [readingStart, setReadingStart] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState("");
   /** The live preview's own error: kept apart so a preview that succeeds never wipes a refused save. */
@@ -693,9 +695,11 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
     const from = look.move?.at?.path ?? NEW_PATH;
     setMoveStartNote("");
     setMoveStart(mode); // at once: the positions are read next, and the choice falls back to the centre when none is known
+    setReadingStart(mode === "current");
     if (mode === "current") {
       const now = await cmd<{ id: string; sent?: { pan: number; tilt: number } | null }[]>("position.list").catch(() => []);
       if (request !== moveStartRequest.current) return;
+      setReadingStart(false);
       const known = Object.fromEntries(assignedHeads.flatMap((h) => { const at = now.find((x) => x.id === h.id)?.sent; return at ? [[h.id, { pan: at.pan, tilt: at.tilt }] as const] : []; }));
       if (!Object.keys(known).length) {
         setMoveStartNote(t.partial.moveStartNone);
@@ -806,7 +810,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   ];
 
   const save = async (andPlay = false) => {
-    if (restored) return;
+    if (restored || readingStart) return;
     if (!look.name.trim()) return setError(t.nameRequired);
     // a number that does not read in a folded section is never saved as the value before it
     for (const [section, message] of [[subLookSection.current, t.subLooks.invalid], [chainSection.current, t.chain.invalid]] as const) {
@@ -1360,7 +1364,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
 
       <EditorActions
         onSave={() => void track(save())}
-        saveDisabled={restored || saving}
+        saveDisabled={restored || saving || readingStart}
         onClose={requestClose}
         closeDisabled={saving}
         onDelete={isNew ? undefined : () => void confirmDelete("look", initial.id, initial.name, t, undefined, {}, undefined, signal()).then((done) => (done ? closeDraft() : undefined), (e: Error) => setError(e.message))}
@@ -1370,7 +1374,7 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
         errorRef={errorEl}
         versions={isNew ? undefined : { collection: "looks", id: initial.id, onRestored: () => (setRestored(true), void closeDraft()) }}
       >
-        <button disabled={restored || saving} onClick={() => void track(save(true))}>{t.saveAndPlay}</button>
+        <button disabled={restored || saving || readingStart} onClick={() => void track(save(true))}>{t.saveAndPlay}</button>
         {!isNew && <button disabled={restored} onClick={duplicate}>{t.duplicate}</button>}
       </EditorActions>
       {savedWarnings && (
