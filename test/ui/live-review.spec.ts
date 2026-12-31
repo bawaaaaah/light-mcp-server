@@ -55,6 +55,7 @@ function recordFlash(page: Page): boolean[] {
   });
   page.on("websocket", (ws) =>
     ws.on("framesent", ({ payload }) => {
+      if (typeof payload !== "string") return; // the stream connection speaks msgpack, the control one JSON
       const frame = JSON.parse(String(payload)) as { path?: string; body?: { on: boolean } };
       if (frame.path?.endsWith("/commands/group.flash")) calls.push(frame.body!.on);
     }),
