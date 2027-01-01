@@ -788,7 +788,7 @@ export function ManualCalibration({
         )}
         {padSpan ? (
           <div className="calibration-pad">
-            <XyPad fixture={head} label={name} onError={(msg) => say("aim", msg)} span={padSpan} requireStandby={standbyOnly === true} onOutputLive={onOutputLive} onWritePending={onPadPending} />
+            <XyPad fixture={head} label={name} onError={(msg) => say("aim", msg)} span={padSpan} centreIsAim requireStandby={standbyOnly === true} onOutputLive={onOutputLive} onWritePending={onPadPending} />
           </div>
         ) : (
           <p className="hint">{m.notAimed}</p>

@@ -8063,6 +8063,33 @@ test("manual calibration: an arrow pressed right after aiming again steps from t
     await pad.press("ArrowRight");
     const { pan } = (await sent).postDataJSON() as { pan: number };
     expect(Math.abs(pan - aim) * 540).toBeLessThan(0.5);
+    // what the pad says it shows: the point asked while it holds one, else the head's
+    const shown = box.locator(".calibration-pad .xy-position");
+    open();
+    await expect(pad).toHaveAttribute("aria-valuetext", /^pan \+0,/);
+    // aimed again, and another console puts the head back where this panel last read it before the panel reads again:
+    // the read brings no change, and the pad must still end up showing it, not the aim
+    for (let i = 0; i < 5; i++) await pad.press("Shift+ArrowRight");
+    await expect(pad).toHaveAttribute("aria-valuetext", /^pan \+10,/);
+    await expect.poll(async () => Math.round(((await calManual(page))!.pan - aim) * 540)).toBe(10);
+    const away = (await calManual(page))!;
+    // past the comparison the arrows armed themselves (1.5 s after the last write), which would hide a missing one
+    await page.waitForTimeout(2500);
+    const again = new Promise<void>((resolve) => (open = resolve));
+    await page.unroute("**/commands/position.list");
+    await page.route("**/commands/position.list", async (route) => {
+      await again;
+      await route.continue().catch(() => undefined);
+    });
+    const second = page.waitForResponse((r) => r.url().endsWith("/commands/position.aim"));
+    await box.getByRole("button", { name: /^Viser/ }).click();
+    await (await second).finished();
+    await expect(shown).toHaveText(/^[+−]?0,00°/);
+    await page.evaluate(async (at) => {
+      await fetch("/api/plugins/light/commands/position.set", { method: "POST", headers: { authorization: `Bearer ${sessionStorage.getItem("token")}`, "content-type": "application/json" }, body: JSON.stringify({ fixtures: ["spot"], ...at }) });
+    }, away);
+    open();
+    await expect(shown).toHaveText(/^\+10,/);
   } finally {
     open();
     await page.unrouteAll({ behavior: "ignoreErrors" });

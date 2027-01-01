@@ -44,6 +44,8 @@ type XyPadProps = {
    * calibration computes) instead of the whole travel, on the output's grid (correctionPad.ts). Absent: the whole travel.
    */
   span?: PadSpan;
+  /** The correction pad's centre is where the head has just been aimed (not merely where it was read). */
+  centreIsAim?: boolean;
   /** Called on each move sent from this pad (a drag, a tap, an arrow key): the Show page's « Modifier à la main » keeps the heads adjusted (T32, Q-A). */
   onMoved?: () => void;
   /** Keep capture and aim actions from overtaking a pending pad write. */
@@ -121,7 +123,7 @@ const sameChips = (a: LayerChip[], b: LayerChip[]): boolean => a.length === b.le
  * XY pad for moving heads: X = pan, Y = tilt (top = 1). One write is in flight and only the latest pending batch is
  * kept (useThrottledSend, at most 25 a second), so a slow link never builds a queue behind the finger. The shared store supplies sent positions and owners.
  */
-export function XyPad({ group, fixture, label, onError, disabled: disabledByCaller = false, resync, restControls = false, compact = false, span, onMoved, onWritePending, requireStandby, onOutputLive, zones, showZones = false, inert = false, savePosition }: XyPadProps): ReactElement {
+export function XyPad({ group, fixture, label, onError, disabled: disabledByCaller = false, resync, restControls = false, compact = false, span, centreIsAim = false, onMoved, onWritePending, requireStandby, onOutputLive, zones, showZones = false, inert = false, savePosition }: XyPadProps): ReactElement {
   const t = useT();
   // the aiming zones as this head sees them (T27, lot 5): its own pad only, never a group's (each head its own frame)
   const zonesOn = showZones && Boolean(fixture) && !span;
@@ -332,16 +334,18 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
     setZoomed(false);
     tap.current = null;
   }, [group, fixture]);
-  // a correction pad centred anew (aimed, re-centred): the head is there before this pad has read it. An arrow steps from
+  // aimed anew: the head is there before this pad has read it. An arrow steps from
   // the new centre, never from the position read before, which on a slow link would throw the head back there.
   /** When this pad was last centred: a position read before that says nothing about where the head is now. */
   const centredAt = useRef(0);
   useEffect(() => {
-    if (!span) return;
+    if (!centreIsAim || !span) return;
     centredAt.current = Date.now();
     keyBurst.current = null;
     setPos(padCenter(span));
     refresh();
+    // compared even when the read brings the same position as before (another client moved the head back there)
+    compareWhenRead(centredAt.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a new aim is a new centre object, whatever else the span carries
   }, [span?.center]);
   useEffect(() => refresh(), [refresh, resync]);
@@ -349,7 +353,7 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
   useEffect(() => {
     if (!sender.idle()) missedManual.current = true;
     if (dragging || !sender.idle() || !pos) return;
-    if (span && !readSince(centredAt.current)) return;
+    if (centreIsAim && !readSince(centredAt.current)) return;
     missedManual.current = false;
     // Only a changed manual report can supersede the requested point; motion/sent-only events must not pull it back.
     if (!scopedHeads.length || !scopedHeads.every((h) => samePoint(h.manual, pos))) setPos(null);
