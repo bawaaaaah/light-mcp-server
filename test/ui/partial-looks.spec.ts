@@ -457,6 +457,36 @@ test.describe("the editor: templates, several fixtures, percentages, names", () 
     expect(saved.move.at.path.stops).toEqual([{ axes: { common: { pan: 0.5, tilt: 0.5 } } }]);
   });
 
+  test("a stop added while the positions are read is kept, after the current one", async ({ page, request }) => {
+    await login(page);
+    const initial = page.waitForResponse((response) => response.url().endsWith("/commands/position.list"));
+    await openTemplate(page, "Déplacement seul");
+    await (await initial).finished();
+    const editor = page.locator(".look-editor");
+    await nameField(editor).fill("PL Arrêt pendant lecture");
+    await editor.locator("label.field", { hasText: /^Canevas/ }).locator("select").selectOption("pl-canvas");
+
+    let releaseResponse!: () => void;
+    const release = new Promise<void>((resolve) => { releaseResponse = resolve; });
+    await page.route("**/commands/position.list", async (route) => {
+      await release;
+      await route.fulfill({ json: { result: SPOTS.map(([id]) => ({ id, sent: { pan: 0.25, tilt: 0.75 } })) } });
+    });
+    const add = editor.getByRole("button", { name: "+ Arrêt au pad X/Y" });
+    await editor.getByRole("radio", { name: "Position actuelle des lyres" }).check();
+    await add.click();
+    releaseResponse();
+    await expect(editor.getByRole("button", { name: "Enregistrer", exact: true })).toBeEnabled();
+
+    owned.push("pl-arret-pendant-lecture");
+    await editor.getByRole("button", { name: "Enregistrer", exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    const saved = await command<{ move: { at: { path: { stops: { axes: { fixtures?: object } }[] } } } }>(request, "look.get", { id: "pl-arret-pendant-lecture" });
+    const [first, ...added] = saved.move.at.path.stops;
+    expect(Object.keys(first!.axes.fixtures ?? {}).sort()).toEqual(["pl-a", "pl-b", "pl-c"]);
+    expect(added).toHaveLength(1);
+  });
+
   test("Look couleur stays the default of « + Nouveau look »", async ({ page }) => {
     await login(page);
     await openPage(page, "Show");
@@ -1018,6 +1048,26 @@ test.describe("a readable preview: the canvas of the ticked fixtures, and the wa
       await expect(editor.locator("label.field", { hasText: /^Canevas/ }).locator("select")).toHaveValue("pl-canvas");
     });
   }
+
+  test("a group cannot be chosen before the fixtures are read, so that choosing it ticks them", async ({ page }) => {
+    await login(page);
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    await page.route("**/commands/venue.fixture.channels", async (route) => {
+      await held;
+      await route.continue().catch(() => undefined);
+    });
+    const groups = page.waitForResponse((res) => res.url().endsWith("/commands/group.list"));
+    await openTemplate(page, "Gradateur seul");
+    await (await groups).finished();
+    const editor = page.locator(".look-editor");
+    const group = editor.getByLabel("Groupe de projecteurs");
+    await expect(group.locator("option", { hasText: "PL Duo (2)" })).toHaveCount(1);
+    await expect(group).toBeDisabled();
+    answer();
+    await group.selectOption({ label: "PL Duo (2)" });
+    await expect(editor.getByRole("checkbox", { name: "Lyre Un" })).toBeChecked();
+  });
 
   test("the preview before launch warns that a gobo look lights nothing, and stays quiet for a dimmer look", async ({ page, request }) => {
     await put(request, raw("pl-peek-gobo", "PL Peek Gobo", { [GOBO]: 20 }));
