@@ -8070,6 +8070,48 @@ test("manual calibration: an arrow pressed right after aiming again steps from t
   }
 });
 
+test("manual calibration: the assistant keeps its heads when its first read is answered after a later one", async ({ page }) => {
+  await login(page);
+  const spot = await calSetup(page);
+  let open = () => {};
+  try {
+    // the patch is read after the assistant's first read has left, and that first read is answered last
+    let first = () => {};
+    const firstLeft = new Promise<void>((resolve) => (first = resolve));
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    let patched = false;
+    let early = 0;
+    await page.route("**/commands/position.list", async (route) => {
+      if (!patched) {
+        early++;
+        first();
+        await gate;
+      }
+      await route.continue().catch(() => undefined);
+    });
+    await page.route("**/commands/venue.fixture.list", async (route) => {
+      await firstLeft;
+      await page.waitForTimeout(500); // every read of the page's first render has left
+      patched = true;
+      await route.continue().catch(() => undefined);
+    });
+    await openPage(page, "Lieu");
+    await page.getByText("Calibrer les lyres").click();
+    const tab = page.locator(".calibration").getByRole("tab", { name: "Manuelle" });
+    await expect(tab).toBeVisible();
+    let answered = 0;
+    page.on("response", (r) => void (r.url().endsWith("/commands/position.list") && answered++));
+    open();
+    await expect.poll(() => answered).toBeGreaterThanOrEqual(early);
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    await expect(tab).toBeVisible();
+  } finally {
+    open();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await calRestore(page, spot);
+  }
+});
+
 test("manual calibration: an 8-bit head moves by whole steps, opens wider and is offered its 16-bit mode", async ({ page }) => {
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1400, height: 900 });
