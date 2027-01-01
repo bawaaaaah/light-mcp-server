@@ -11652,13 +11652,14 @@ test("motion pad: a group shows and releases only its own heads", async ({ page 
     await expect(xy.locator('.xy-layers [data-axis~="pan"]')).toHaveText("Pan/Tilt : Repos");
     const other = ((await api(page, "position.list")) as { id: string; motion: { pan: { layer: string } } | null }[]).find((h) => h.id === "other-head");
     expect(other?.motion?.pan.layer).toBe("manual"); // the other pad's head is not released
+    // before the clean-up: deleting the group under the open pad may refuse a read of it already on its way
+    expect(errors).toEqual([]);
   } finally {
     await api(page, "position.home", {}).catch(() => undefined);
     await api(page, "dashboard.delete", { id: "motion-group" }).catch(() => undefined);
     await api(page, "group.delete", { id: "motion-only" }).catch(() => undefined);
     await api(page, "venue.fixture.delete", { id: "other-head" }).catch(() => undefined);
   }
-  expect(errors).toEqual([]);
 });
 
 test("motion pad: selectors, a sub-group, mixed keyboard offsets and strongest-only release fit a Live cell", async ({ page }) => {
