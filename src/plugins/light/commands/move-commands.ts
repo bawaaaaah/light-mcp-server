@@ -574,13 +574,16 @@ export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, en
     hints: "DI",
     changes: ["calibration", "patch", "motion"],
     description:
-      "Manual calibration: once the head, aimed at a known spot (position.aim with the calibration as it is), has been corrected by hand (XY pad, position.set) until its beam is really on that spot — a zone's geometric centre (never its placed aiming point; for a concave zone, a point inside it) at `height` metres above its floor (default 0, the floor), or a point {x,y,z} — gives the pan and tilt offsets that make the calibration agree, with the angular error on that mark before and after (degrees). With apply, writes them into the patch (one write; nothing else of the orientation changes) and keeps the held position when it already points at the spot with the new offsets, else aims the head at the spot again from where it is held (the same solution, never a half turn, the stops left to the output): it should not move. With `apply` and `requireStandby: true`, refuses live output before writing the patch or applying a position (detail reason: output-live). Measuring alone leaves the patch and position untouched and ignores `requireStandby`. A pad pushed beyond a useful stop leaves the head at the stop: measured there, `note` says so (calibration.record too). One mark corrects the rigid error only (heading, tilt offset): a pan or tilt running backwards or a wrong travel needs two marks or more (calibration.record, calibration.solve) — `advice` says so when the correction is large. Refused as calibration.record is (frozen hard, held by a look or a target, gliding, not arrived, no frame rendered).",
+      "Manual calibration: once the head, aimed at a known spot (position.aim with the calibration as it is), has been corrected by hand (XY pad, position.set) until its beam is really on that spot — a zone's geometric centre (never its placed aiming point; for a concave zone, a point inside it) at `height` metres above its floor (default 0, the floor), or a point {x,y,z} — gives the pan and tilt offsets that make the calibration agree, with the angular error on that mark before and after (degrees), and `manual`, the position asked by hand it was measured at (as position.list; null when none). With apply, writes them into the patch (one write; nothing else of the orientation changes) and keeps the held position when it already points at the spot with the new offsets, else aims the head at the spot again from where it is held (the same solution, never a half turn, the stops left to the output): it should not move. With `apply` and `requireStandby: true`, refuses live output before writing the patch or applying a position (detail reason: output-live). Measuring alone leaves the patch and position untouched and ignores `requireStandby`. A pad pushed beyond a useful stop leaves the head at the stop: measured there, `note` says so (calibration.record too). One mark corrects the rigid error only (heading, tilt offset): a pan or tilt running backwards or a wrong travel needs two marks or more (calibration.record, calibration.solve) — `advice` says so when the correction is large. Refused as calibration.record is (frozen hard, held by a look or a target, gliding, not arrived, no frame rendered).",
     right: "show:write",
     profiles: ["setup"],
     schema: z.object({ fixture: z.string(), zone: z.string().optional(), point: z.object({ x: z.number(), y: z.number(), z: z.number() }).optional(), height: z.number().default(0), apply: z.boolean().default(false), requireStandby: z.boolean().optional() }),
     run: async ({ fixture, zone, point, height, apply, requireStandby }) => {
       const target = pointOf(zone, point, height);
       const { sent: held, beyondStops } = await aimedByHand(head(fixture).f, { fr: "corriger", en: "correct" });
+      // the manual position this gap is measured at, as position.list reports it: a client tells by it that the head
+      // moved since (not by its own copy, which a slow link leaves behind, nor by `held`, which a stop bounds)
+      const manual = show.manualPosition(fixture) ?? null;
       // read again after the frame waited for: the patch may have changed meanwhile (another correction, a new travel)
       const { f, r } = head(fixture);
       const result = correctionOf(aimSetupOf(r)!, target, held);
@@ -611,7 +614,7 @@ export function registerMoveCommands(reg: CommandRegistry, show: ShowRuntime, en
           aimed = again && { ...(sent ? { pan: sent.pan, tilt: sent.tilt } : {}), ...(again.error ? { error: again.error } : {}) };
         }
       }
-      return { fixture, target, applied: apply, ...result, ...(advice ? { advice } : {}), ...(aimed ? { aimed } : {}), ...(beyondStops ? { note: BEYOND_STOPS_NOTE } : {}) };
+      return { fixture, target, applied: apply, manual, ...result, ...(advice ? { advice } : {}), ...(aimed ? { aimed } : {}), ...(beyondStops ? { note: BEYOND_STOPS_NOTE } : {}) };
     },
   });
 }

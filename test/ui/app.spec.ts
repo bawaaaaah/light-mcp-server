@@ -7481,6 +7481,8 @@ test("manual calibration: applying on a standby that went live unheard is refuse
     const pad = box.locator(".calibration-pad .xy .pad");
     await expect.poll(() => calManual(page)).not.toBeNull();
     const center = (await calManual(page))!;
+    // the panel reads the aim after the server has it: an arrow pressed before would step from where the head was
+    await expect(pad).toHaveAttribute("aria-valuetext", /^pan [+−]?0,00°, tilt [+−]?0,00°$/);
     await pad.focus();
     for (let i = 0; i < 3; i++) await pad.press("ArrowRight");
     await expect.poll(async () => Math.round(((await calManual(page))!.pan - center.pan) * 540 * 10) / 10).toBe(0.6);
@@ -7964,6 +7966,32 @@ test("manual calibration: the correction pad moves the head around the aim, then
     await box.screenshot({ path: "test-results/t8-manual-stale.png" });
     await box.getByRole("button", { name: "Mesurer l'écart" }).click();
     await expect(box.getByTestId("manual-stale")).toHaveCount(0);
+    // a slow link: the measure is answered while the panel's own read of the position is still on its way. Nothing
+    // moved since, so it is not announced; « Appliquer » only waits for that read
+    let open = () => {};
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    await page.route("**/commands/position.list", async (route) => {
+      await gate;
+      await route.continue().catch(() => undefined);
+    });
+    try {
+      const sent = page.waitForResponse((r) => r.url().endsWith("/commands/position.set"));
+      await pad.focus();
+      await pad.press("ArrowRight");
+      await sent;
+      // a press while the pad's write is still on its way is ignored: wait for it
+      await expect(box.getByRole("button", { name: "Mesurer l'écart" })).not.toHaveAttribute("aria-disabled", "true");
+      await box.getByRole("button", { name: "Mesurer l'écart" }).click();
+      await expect(box.getByRole("button", { name: "Mesurer l'écart" })).not.toHaveAttribute("aria-busy", "true");
+      await expect(box.getByTestId("manual-gap")).toContainText("avant");
+      await expect(box.getByTestId("manual-stale")).toHaveCount(0);
+      await expect(box.getByRole("button", { name: "Appliquer" })).toHaveCount(0);
+    } finally {
+      open();
+    }
+    await expect(box.getByRole("button", { name: "Appliquer" })).toBeVisible();
+    await expect(box.getByTestId("manual-stale")).toHaveCount(0);
+    await page.unroute("**/commands/position.list");
     // applied (a double press writes once): the offsets written, the head keeps its aim, the fields show them
     await box.getByRole("button", { name: "Appliquer" }).dblclick();
     await expect(box.locator(".manual-cal-report")).toContainText("Correction appliquée");

@@ -204,10 +204,13 @@ describe("fixture orientation", () => {
     const real = aimAt(truth, mark) as { pan: number; tilt: number };
     await run("position.aim", { fixtures: ["lyre"], point: mark }); // aimed with the calibration as it is: off the mark
     await run("position.set", { fixtures: ["lyre"], pan: real.pan, tilt: real.tilt }); // corrected by hand on the pad
-    type Corrected = { panOffset: number; tiltOffset: number; beforeDeg: number; afterDeg: number; applied: boolean; aimed?: { pan: number; tilt: number }; advice?: string };
+    type Corrected = { panOffset: number; tiltOffset: number; beforeDeg: number; afterDeg: number; applied: boolean; aimed?: { pan: number; tilt: number }; advice?: string; manual: { pan: number; tilt: number } | null };
     const dry = (await run("calibration.correct", { fixture: "lyre", point: mark })) as Corrected;
     expect(dry.applied).to.equal(false);
     expect(dry.beforeDeg).to.be.above(2);
+    // the manual position the gap was measured at, as position.list reports it (a client's « moved since » reference)
+    const [listed] = (await run("position.list", { fixtures: ["lyre"] })) as { manual: { pan: number; tilt: number } }[];
+    expect(dry.manual).to.deep.equal(listed!.manual);
     expect(plugin.venue.fixtures.get("lyre")!.orientation).to.include({ panOffset: 0, tiltOffset: 0 }); // nothing written
     const done = (await run("calibration.correct", { fixture: "lyre", point: mark, apply: true })) as Corrected;
     expect(done.afterDeg).to.be.below(0.2);
