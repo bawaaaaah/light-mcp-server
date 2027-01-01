@@ -151,7 +151,10 @@ export function Calibration({
 
   const placedKey = [...placed].sort().join(",");
   useEffect(() => {
+    // the first read leaves before the patch is read (no head placed yet): answered late, it must not undo a later one
+    let current = true;
     void cmd<Head[]>("position.list").then((h) => {
+      if (!current) return;
       const usable = h.filter((x) => placed.has(x.id));
       setHeads(usable);
       setHead((cur) => {
@@ -165,6 +168,9 @@ export function Calibration({
         return usable[0]?.id ?? "";
       });
     });
+    return () => {
+      current = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `placed` is a new Set on every render of the page: its content (`placedKey`) is the dependency
   }, [placedKey, follow]);
   useEffect(() => {

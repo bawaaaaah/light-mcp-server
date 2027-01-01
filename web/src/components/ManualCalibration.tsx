@@ -85,6 +85,8 @@ interface Correction {
   advice?: string;
   note?: string;
   aimed?: { pan?: number; tilt?: number; error?: string };
+  /** The position asked by hand the gap was measured at, as the server saw it. */
+  manual: Point | null;
 }
 /** The mark, as position.aim and calibration.correct take it. */
 export type Mark = { zone: string; height: number } | { point: { x: number; y: number; z: number } };
@@ -474,8 +476,8 @@ export function ManualCalibration({
   const [center, setCenter] = useState<Point | null>(null);
   const [span, setSpan] = useState<CorrectionSpan | null>(null);
   const [preview, setPreview] = useState<Correction | null>(null);
-  /** Where the head was (logical) when the gap was measured: moved since by more than half a real step, the preview is stale. */
-  const [measuredAt, setMeasuredAt] = useState<Point | null>(null);
+  /** Where the head was (logical) when the server measured the gap (moved since by more than half a real step, the preview is stale), and when its answer came. */
+  const [measured, setMeasured] = useState<{ at: Point | null; answered: number } | null>(null);
   /** A measure or an application on its way: a double press sends once (aria-disabled: the button keeps the focus). */
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -495,10 +497,8 @@ export function ManualCalibration({
   const [travelDraft, setTravelDraft] = useState<Partial<Record<Axis, string>>>({});
   const lockView = useMotionLock();
   const frozenHard = Boolean(lockView && stricter(lockView.lock.heads[head] ?? "off", lockView.lock.level) === "hard");
-  const { heads } = useMotionHeads({ fixtures: [head] });
+  const { heads, refresh, readSince } = useMotionHeads({ fixtures: [head] });
   const manual = heads[0]?.manual ?? null;
-  const manualRef = useRef(manual);
-  manualRef.current = manual;
   const say = useCallback((key: keyof typeof errors, message = "") => setErrors((e) => ({ ...e, [key]: message })), []);
   const markKey = JSON.stringify(mark);
   const standbyOnlyRef = useRef(standbyOnly);
@@ -587,7 +587,7 @@ export function ManualCalibration({
     correctSequence.current++;
     setCenter(null);
     setPreview(null);
-    setMeasuredAt(null);
+    setMeasured(null);
   }, [markKey]);
   const aimedOnce = center !== null;
   /** After a write, the head aims the mark again with it, live: not when frozen hard (it cannot move), nor on a height being typed. */
@@ -644,7 +644,6 @@ export function ManualCalibration({
     busyRef.current = true;
     setBusy(true);
     const sequence = ++correctSequence.current;
-    const at = manualRef.current;
     say("correct");
     try {
       const r = await cmd<Correction>("calibration.correct", {
@@ -657,7 +656,9 @@ export function ManualCalibration({
         return;
       }
       setPreview(r);
-      setMeasuredAt(apply ? null : at);
+      setMeasured(apply ? null : { at: r.manual, answered: Date.now() });
+      // the panel's own copy of the position may be older than the one measured: read it again
+      refresh();
       if (apply) {
         if (r.aimed?.pan !== undefined && r.aimed.tilt !== undefined) {
           setCenter({ pan: r.aimed.pan, tilt: r.aimed.tilt });
@@ -697,8 +698,22 @@ export function ManualCalibration({
   useEffect(() => say("stops"), [limitsKey, say]);
   const travelPoint = travel ? { pan: travel.panMax, tilt: travel.tiltMax } : null;
   const beyond = manual && travelPoint && travel ? beyondStops(manual, travelPoint, o.limits, travel.step) : [];
-  /** The measured gap no longer says where the head is: it moved (pad, another client, a re-aim) since. */
-  const stale = Boolean(preview && !preview.applied && travelPoint && travel && (!measuredAt || !manual || movedSince(measuredAt, manual, travelPoint, travel.step)));
+  /** The panel's position is not the one measured: « Appliquer » waits. */
+  const moved = Boolean(preview && !preview.applied && travelPoint && travel && (!measured?.at || !manual || movedSince(measured.at, manual, travelPoint, travel.step)));
+  /**
+   * The measured gap no longer says where the head is: it moved (pad, another client, a re-aim) since. Said only once
+   * the position was read again after the measure, or a slow link would announce a move that never happened.
+   */
+  const stale = moved && measured !== null && heads.length > 0 && readSince(measured.answered);
+  // a read that failed is not tried again by itself: ask until the panel knows where the head is
+  const unread = moved && !stale;
+  useEffect(() => {
+    if (!unread) {
+      return;
+    }
+    const timer = window.setInterval(refresh, 1000);
+    return () => window.clearInterval(timer);
+  }, [unread, refresh]);
   const spanNow = travel ? (span ?? defaultSpan(travel.step)) : null;
   const stepOf = (axis: Axis) => (travel ? `${axis} ${stepText(t, travel.step[axis])} (${travel.fine[axis] ? m.stepFine : m.stepCoarse})` : "");
   const coarse = travel ? AXES.filter((a) => !travel.fine[a]) : [];
@@ -773,7 +788,7 @@ export function ManualCalibration({
         )}
         {padSpan ? (
           <div className="calibration-pad">
-            <XyPad fixture={head} label={name} onError={(msg) => say("aim", msg)} span={padSpan} requireStandby={standbyOnly === true} onOutputLive={onOutputLive} onWritePending={onPadPending} />
+            <XyPad fixture={head} label={name} onError={(msg) => say("aim", msg)} span={padSpan} centreIsAim requireStandby={standbyOnly === true} onOutputLive={onOutputLive} onWritePending={onPadPending} />
           </div>
         ) : (
           <p className="hint">{m.notAimed}</p>
@@ -792,7 +807,7 @@ export function ManualCalibration({
           <button type="button" disabled={frozenHard || !aimedOnce || !markValid} aria-disabled={busy || padPending || undefined} aria-busy={busy || undefined} onClick={() => void correct(false)}>
             {m.measure}
           </button>
-          {preview && !preview.applied && !stale && (
+          {preview && !preview.applied && !moved && (
             <button type="button" className={smallGap ? "" : "primary"} disabled={frozenHard} aria-disabled={busy || padPending || undefined} aria-busy={busy || undefined} onClick={() => void correct(true)}>
               {t.apply}
             </button>

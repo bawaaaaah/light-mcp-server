@@ -244,14 +244,15 @@ export function RawChannelsEditor({ value, selectedStep, colorSteps, all, preset
         <div className="fields">
           <label className="field">
             <span>{t.partial.group}</span>
-            <select aria-label={t.partial.group} value={group} onChange={(e) => chooseGroup(e.target.value)}>
+            {/* the fixtures come after the groups: a group chosen before them would tick nothing */}
+            <select aria-label={t.partial.group} value={group} disabled={!all.length} onChange={(e) => chooseGroup(e.target.value)}>
               <option value="">—</option>
               {groups.filter((g) => g.fixtureIds?.length).map((g) => (
                 <option key={g.id} value={g.id}>{g.name} ({g.fixtureIds!.length})</option>
               ))}
             </select>
           </label>
-          <button type="button" className="ghost" onClick={() => (setGroup(""), pick(all.map((f) => f.id)))}>{t.partial.all}</button>
+          <button type="button" className="ghost" disabled={!all.length} onClick={() => (setGroup(""), pick(all.map((f) => f.id)))}>{t.partial.all}</button>
           <button type="button" className="ghost" onClick={() => (setGroup(""), pick([]))}>{t.partial.none}</button>
         </div>
         <div className="raw-fixture-list" role="group" aria-label={t.partial.fixtures}>

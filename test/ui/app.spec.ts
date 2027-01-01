@@ -7481,6 +7481,8 @@ test("manual calibration: applying on a standby that went live unheard is refuse
     const pad = box.locator(".calibration-pad .xy .pad");
     await expect.poll(() => calManual(page)).not.toBeNull();
     const center = (await calManual(page))!;
+    // the panel reads the aim after the server has it: an arrow pressed before would step from where the head was
+    await expect(pad).toHaveAttribute("aria-valuetext", /^pan [+−]?0,00°, tilt [+−]?0,00°$/);
     await pad.focus();
     for (let i = 0; i < 3; i++) await pad.press("ArrowRight");
     await expect.poll(async () => Math.round(((await calManual(page))!.pan - center.pan) * 540 * 10) / 10).toBe(0.6);
@@ -7964,6 +7966,32 @@ test("manual calibration: the correction pad moves the head around the aim, then
     await box.screenshot({ path: "test-results/t8-manual-stale.png" });
     await box.getByRole("button", { name: "Mesurer l'écart" }).click();
     await expect(box.getByTestId("manual-stale")).toHaveCount(0);
+    // a slow link: the measure is answered while the panel's own read of the position is still on its way. Nothing
+    // moved since, so it is not announced; « Appliquer » only waits for that read
+    let open = () => {};
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    await page.route("**/commands/position.list", async (route) => {
+      await gate;
+      await route.continue().catch(() => undefined);
+    });
+    try {
+      const sent = page.waitForResponse((r) => r.url().endsWith("/commands/position.set"));
+      await pad.focus();
+      await pad.press("ArrowRight");
+      await sent;
+      // a press while the pad's write is still on its way is ignored: wait for it
+      await expect(box.getByRole("button", { name: "Mesurer l'écart" })).not.toHaveAttribute("aria-disabled", "true");
+      await box.getByRole("button", { name: "Mesurer l'écart" }).click();
+      await expect(box.getByRole("button", { name: "Mesurer l'écart" })).not.toHaveAttribute("aria-busy", "true");
+      await expect(box.getByTestId("manual-gap")).toContainText("avant");
+      await expect(box.getByTestId("manual-stale")).toHaveCount(0);
+      await expect(box.getByRole("button", { name: "Appliquer" })).toHaveCount(0);
+    } finally {
+      open();
+    }
+    await expect(box.getByRole("button", { name: "Appliquer" })).toBeVisible();
+    await expect(box.getByTestId("manual-stale")).toHaveCount(0);
+    await page.unroute("**/commands/position.list");
     // applied (a double press writes once): the offsets written, the head keeps its aim, the fields show them
     await box.getByRole("button", { name: "Appliquer" }).dblclick();
     await expect(box.locator(".manual-cal-report")).toContainText("Correction appliquée");
@@ -8003,6 +8031,112 @@ test("manual calibration: the correction pad moves the head around the aim, then
     await calRestore(page, spot);
   }
   expect(errors.filter((e) => !calRefused(e, "calibration.correct"))).toEqual([]);
+});
+
+test("manual calibration: an arrow pressed right after aiming again steps from the aim, not from where the head was read before", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await login(page);
+  const spot = await calSetup(page);
+  let open = () => {};
+  try {
+    const box = await calOpenManual(page);
+    const pad = box.locator(".calibration-pad .xy .pad");
+    await expect(pad).toHaveAttribute("aria-valuetext", /^pan [+−]?0,00°, tilt [+−]?0,00°$/);
+    await pad.focus();
+    // five degrees away from the aim, and read by the panel
+    for (let i = 0; i < 5; i++) await pad.press("Shift+ArrowRight");
+    await expect(pad).toHaveAttribute("aria-valuetext", /^pan \+10,00°/);
+    await expect.poll(() => calManual(page)).not.toBeNull();
+    // a slow link: the position is not read again before the next press
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    await page.route("**/commands/position.list", async (route) => {
+      await gate;
+      await route.continue().catch(() => undefined);
+    });
+    const aimed = page.waitForResponse((r) => r.url().endsWith("/commands/position.aim"));
+    await box.getByRole("button", { name: /^Viser/ }).click();
+    const aim = ((await (await aimed).json()) as { result: { results: { pan: number }[] } }).result.results[0]!.pan;
+    // the answer drawn (the pad's spoken value follows the output, which this link has not read back)
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    const sent = page.waitForRequest((r) => r.url().endsWith("/commands/position.set"));
+    await pad.focus();
+    await pad.press("ArrowRight");
+    const { pan } = (await sent).postDataJSON() as { pan: number };
+    expect(Math.abs(pan - aim) * 540).toBeLessThan(0.5);
+    // what the pad says it shows: the point asked while it holds one, else the head's
+    const shown = box.locator(".calibration-pad .xy-position");
+    open();
+    await expect(pad).toHaveAttribute("aria-valuetext", /^pan \+0,/);
+    // aimed again, and another console puts the head back where this panel last read it before the panel reads again:
+    // the read brings no change, and the pad must still end up showing it, not the aim
+    for (let i = 0; i < 5; i++) await pad.press("Shift+ArrowRight");
+    await expect(pad).toHaveAttribute("aria-valuetext", /^pan \+10,/);
+    await expect.poll(async () => Math.round(((await calManual(page))!.pan - aim) * 540)).toBe(10);
+    const away = (await calManual(page))!;
+    // past the comparison the arrows armed themselves (1.5 s after the last write), which would hide a missing one
+    await page.waitForTimeout(2500);
+    const again = new Promise<void>((resolve) => (open = resolve));
+    await page.unroute("**/commands/position.list");
+    await page.route("**/commands/position.list", async (route) => {
+      await again;
+      await route.continue().catch(() => undefined);
+    });
+    const second = page.waitForResponse((r) => r.url().endsWith("/commands/position.aim"));
+    await box.getByRole("button", { name: /^Viser/ }).click();
+    await (await second).finished();
+    await expect(shown).toHaveText(/^[+−]?0,00°/);
+    await page.evaluate(async (at) => {
+      await fetch("/api/plugins/light/commands/position.set", { method: "POST", headers: { authorization: `Bearer ${sessionStorage.getItem("token")}`, "content-type": "application/json" }, body: JSON.stringify({ fixtures: ["spot"], ...at }) });
+    }, away);
+    open();
+    await expect(shown).toHaveText(/^\+10,/);
+  } finally {
+    open();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await calRestore(page, spot);
+  }
+});
+
+test("manual calibration: the assistant keeps its heads when its first read is answered after a later one", async ({ page }) => {
+  await login(page);
+  const spot = await calSetup(page);
+  let open = () => {};
+  try {
+    // the patch is read after the assistant's first read has left, and that first read is answered last
+    let first = () => {};
+    const firstLeft = new Promise<void>((resolve) => (first = resolve));
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    let patched = false;
+    let early = 0;
+    await page.route("**/commands/position.list", async (route) => {
+      if (!patched) {
+        early++;
+        first();
+        await gate;
+      }
+      await route.continue().catch(() => undefined);
+    });
+    await page.route("**/commands/venue.fixture.list", async (route) => {
+      await firstLeft;
+      await page.waitForTimeout(500); // every read of the page's first render has left
+      patched = true;
+      await route.continue().catch(() => undefined);
+    });
+    await openPage(page, "Lieu");
+    await page.getByText("Calibrer les lyres").click();
+    const tab = page.locator(".calibration").getByRole("tab", { name: "Manuelle" });
+    await expect(tab).toBeVisible();
+    let answered = 0;
+    page.on("response", (r) => void (r.url().endsWith("/commands/position.list") && answered++));
+    open();
+    await expect.poll(() => answered).toBeGreaterThanOrEqual(early);
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    await expect(tab).toBeVisible();
+  } finally {
+    open();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await calRestore(page, spot);
+  }
 });
 
 test("manual calibration: an 8-bit head moves by whole steps, opens wider and is offered its 16-bit mode", async ({ page }) => {
@@ -11545,13 +11679,14 @@ test("motion pad: a group shows and releases only its own heads", async ({ page 
     await expect(xy.locator('.xy-layers [data-axis~="pan"]')).toHaveText("Pan/Tilt : Repos");
     const other = ((await api(page, "position.list")) as { id: string; motion: { pan: { layer: string } } | null }[]).find((h) => h.id === "other-head");
     expect(other?.motion?.pan.layer).toBe("manual"); // the other pad's head is not released
+    // before the clean-up: deleting the group under the open pad may refuse a read of it already on its way
+    expect(errors).toEqual([]);
   } finally {
     await api(page, "position.home", {}).catch(() => undefined);
     await api(page, "dashboard.delete", { id: "motion-group" }).catch(() => undefined);
     await api(page, "group.delete", { id: "motion-only" }).catch(() => undefined);
     await api(page, "venue.fixture.delete", { id: "other-head" }).catch(() => undefined);
   }
-  expect(errors).toEqual([]);
 });
 
 test("motion pad: selectors, a sub-group, mixed keyboard offsets and strongest-only release fit a Live cell", async ({ page }) => {

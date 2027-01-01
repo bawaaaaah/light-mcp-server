@@ -668,6 +668,9 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
     ? (groupHeads?.group === movementGroup ? groupHeads.heads : [])
     : heads.filter((head) => canvas?.render?.some((range) => range.targets.some((target) => target.fixture === head.id)));
   const cells = canvas?.cells ?? 8;
+  /** The movement and its heads as last rendered, for what is answered after a wait (`chooseMoveStart`). */
+  const latestMove = useRef({ path: look.move?.at?.path, heads: assignedHeads });
+  latestMove.current = { path: look.move?.at?.path, heads: assignedHeads };
   // a template opens its own section (the channels, or the movement) once the editor is up, and a move starts on a canvas that has lyres
   useEffect(() => {
     if (!template) return;
@@ -692,26 +695,37 @@ export function LookEditor({ initial, existing, folders, onClose, movementShortc
   /** « Déplacement seul »: the first stop at the centre, or where each head of the look is now (position.list, read again at the choice). */
   const chooseMoveStart = async (mode: "center" | "current"): Promise<void> => {
     const request = ++moveStartRequest.current;
-    const from = look.move?.at?.path ?? NEW_PATH;
+    const asked = look.move?.at?.path;
     setMoveStartNote("");
     setMoveStart(mode); // at once: the positions are read next, and the choice falls back to the centre when none is known
     setReadingStart(mode === "current");
+    // the editor stays usable while the positions are read: what is built below is built on the movement as it is then
+    let from = asked ?? NEW_PATH;
     if (mode === "current") {
       const now = await cmd<{ id: string; sent?: { pan: number; tilt: number } | null }[]>("position.list").catch(() => []);
       if (request !== moveStartRequest.current) return;
       setReadingStart(false);
-      const known = Object.fromEntries(assignedHeads.flatMap((h) => { const at = now.find((x) => x.id === h.id)?.sent; return at ? [[h.id, { pan: at.pan, tilt: at.tilt }] as const] : []; }));
+      const latest = latestMove.current.path;
+      // the movement taken away meanwhile is not put back
+      if (asked && !latest) {
+        setMoveStart("center");
+        return;
+      }
+      from = latest ?? NEW_PATH;
+      const known = Object.fromEntries(latestMove.current.heads.flatMap((h) => { const at = now.find((x) => x.id === h.id)?.sent; return at ? [[h.id, { pan: at.pan, tilt: at.tilt }] as const] : []; }));
       if (!Object.keys(known).length) {
         setMoveStartNote(t.partial.moveStartNone);
         mode = "center";
       } else {
-        setPath({ ...from, stops: [{ axes: { common: MOVE.center, fixtures: known } }] });
+        setPath({ ...from, stops: [{ axes: { common: MOVE.center, fixtures: known } }, ...addedMeanwhile(from, asked)] });
         return;
       }
     }
     setMoveStart("center");
-    setPath({ ...from, stops: [{ axes: { common: MOVE.center } }] });
+    setPath({ ...from, stops: [{ axes: { common: MOVE.center } }, ...addedMeanwhile(from, asked)] });
   };
+  /** The stops added or changed after the first one while the choice waited for the heads: kept, not overwritten. */
+  const addedMeanwhile = (now: PathDraft, asked: PathDraft | undefined) => (!asked || now.stops === asked.stops ? [] : now.stops.slice(1));
   /** The partial look’s light channels and the colour looks an exclusive group would release. */
   const partial = fixtureChannels.length || !look.channels ? partialSummary(look, rawClassOfTarget(fixtureChannels)) : undefined;
   const releasing = partial && look.id
