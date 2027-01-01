@@ -332,11 +332,24 @@ export function XyPad({ group, fixture, label, onError, disabled: disabledByCall
     setZoomed(false);
     tap.current = null;
   }, [group, fixture]);
+  // a correction pad centred anew (aimed, re-centred): the head is there before this pad has read it. An arrow steps from
+  // the new centre, never from the position read before, which on a slow link would throw the head back there.
+  /** When this pad was last centred: a position read before that says nothing about where the head is now. */
+  const centredAt = useRef(0);
+  useEffect(() => {
+    if (!span) return;
+    centredAt.current = Date.now();
+    keyBurst.current = null;
+    setPos(padCenter(span));
+    refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new aim is a new centre object, whatever else the span carries
+  }, [span?.center]);
   useEffect(() => refresh(), [refresh, resync]);
   const manualSignature = scopedHeads.map((h) => `${h.id}:${h.manual?.pan},${h.manual?.tilt}`).join("|");
   useEffect(() => {
     if (!sender.idle()) missedManual.current = true;
     if (dragging || !sender.idle() || !pos) return;
+    if (span && !readSince(centredAt.current)) return;
     missedManual.current = false;
     // Only a changed manual report can supersede the requested point; motion/sent-only events must not pull it back.
     if (!scopedHeads.length || !scopedHeads.every((h) => samePoint(h.manual, pos))) setPos(null);

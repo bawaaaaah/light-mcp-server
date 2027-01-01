@@ -8033,6 +8033,43 @@ test("manual calibration: the correction pad moves the head around the aim, then
   expect(errors.filter((e) => !calRefused(e, "calibration.correct"))).toEqual([]);
 });
 
+test("manual calibration: an arrow pressed right after aiming again steps from the aim, not from where the head was read before", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await login(page);
+  const spot = await calSetup(page);
+  let open = () => {};
+  try {
+    const box = await calOpenManual(page);
+    const pad = box.locator(".calibration-pad .xy .pad");
+    await expect(pad).toHaveAttribute("aria-valuetext", /^pan [+−]?0,00°, tilt [+−]?0,00°$/);
+    await pad.focus();
+    // five degrees away from the aim, and read by the panel
+    for (let i = 0; i < 5; i++) await pad.press("Shift+ArrowRight");
+    await expect(pad).toHaveAttribute("aria-valuetext", /^pan \+10,00°/);
+    await expect.poll(() => calManual(page)).not.toBeNull();
+    // a slow link: the position is not read again before the next press
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    await page.route("**/commands/position.list", async (route) => {
+      await gate;
+      await route.continue().catch(() => undefined);
+    });
+    const aimed = page.waitForResponse((r) => r.url().endsWith("/commands/position.aim"));
+    await box.getByRole("button", { name: /^Viser/ }).click();
+    const aim = ((await (await aimed).json()) as { result: { results: { pan: number }[] } }).result.results[0]!.pan;
+    // the answer drawn (the pad's spoken value follows the output, which this link has not read back)
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    const sent = page.waitForRequest((r) => r.url().endsWith("/commands/position.set"));
+    await pad.focus();
+    await pad.press("ArrowRight");
+    const { pan } = (await sent).postDataJSON() as { pan: number };
+    expect(Math.abs(pan - aim) * 540).toBeLessThan(0.5);
+  } finally {
+    open();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await calRestore(page, spot);
+  }
+});
+
 test("manual calibration: an 8-bit head moves by whole steps, opens wider and is offered its 16-bit mode", async ({ page }) => {
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1400, height: 900 });
